@@ -219,6 +219,18 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
+		case "shift":
+			// shift moves every positional parameter down. On a line that
+			// defines a function named shift anywhere, no shift is
+			// followed, builtin shift and command shift included, nor is
+			// one that may not run or runs in a subshell (a pipeline, a
+			// condition, an and-or list, a loop; see probeHold): the
+			// positional parameters are unknown after it.
+			if c.lineDefinesShift() || c.probeHold > 0 {
+				losePositional(sc)
+			} else {
+				shiftPositional(sc, own[1:])
+			}
 		}
 		if mover && c.chain == nil {
 			sc.forgetMoves()
@@ -240,7 +252,13 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		}
 	}
-	if !c.allowlistedArgv(argv, sc) {
+	allowed := c.allowlistedArgv(argv, sc)
+	if own := builtinTarget(argv); !allowed && len(own) > 0 && len(own) < len(argv) && foldName(own[0].val) == "shift" {
+		// builtin shift and command shift run the builtin, which changes
+		// only the positional parameters.
+		allowed = c.allowlistedArgv(own, sc)
+	}
+	if !allowed {
 		sc.breakVars()
 	}
 }
@@ -664,6 +682,12 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			} else {
 				sc.noteWrite(name)
 			}
+			if c.probing && base == "read" {
+				// In a probe the line read is the matched file's name
+				// (find | while read f). read isn't allowlisted, so the
+				// scope's values break after it: the name is kept here.
+				c.probeRead[name] = sc
+			}
 			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
 				c.intNames[name] = true
@@ -756,8 +780,22 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 		return true
 	case "cd":
 		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
+	case "shift":
+		// shift changes only the positional parameters, which
+		// shiftPositional moves or forgets; a function named shift may do
+		// anything.
+		if c.lineDefinesShift() {
+			return false
+		}
+		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
 	}
 	return false
+}
+
+// lineDefinesShift reports a line that defines a function named shift
+// anywhere: this walk has read one, or an earlier walk of the line did.
+func (c *classifier) lineDefinesShift() bool {
+	return c.shiftFunc || c.shiftDefined
 }
 
 // cd follows a cd, chdir or pushd into sc's directory. prefixHome says the
@@ -1497,7 +1535,7 @@ var readOnly = map[string]bool{
 	"df": true, "realpath": true, "readlink": true, "seq": true, "yes": true, "id": true,
 	"whoami": true, "hostname": true, "uname": true, "column": true, "fold": true, "nl": true,
 	"paste": true, "rev": true, "tac": true, "od": true, "xxd": true, "hexdump": true, "shasum": true,
-	"sha256sum": true, "md5sum": true, "md5": true, "base64": true, "mkdir": true, "touch": true,
+	"sha256sum": true, "md5sum": true, "md5": true, "base64": true, "mkdir": true,
 	"exit": true, "return": true, "break": true, "continue": true, "shift": true, "read": true,
 	"wait": true, "set": true, "unset": true, "local": true, "export": true, "readonly": true,
 	"declare": true, "typeset": true, "getopts": true, "hash": true, "history": true, "jobs": true,
@@ -1561,7 +1599,7 @@ var wrappers = map[string]wrapperRow{
 var remotes = map[string]bool{"ssh": true, "docker": true, "podman": true, "kubectl": true, "oc": true, "nerdctl": true}
 
 // producers supply words at run time.
-var producers = map[string]bool{"xargs": true, "find": true, "fd": true, "fdfind": true, "parallel": true}
+var producers = map[string]bool{"xargs": true, "find": true, "gfind": true, "fd": true, "fdfind": true, "parallel": true}
 
 // shellTextWrappers take their command as shell text.
 var shellTextWrappers = map[string]bool{"watch": true, "script": true, "su": true, "tmux": true, "at": true, "batch": true}
@@ -1570,7 +1608,7 @@ var shellTextWrappers = map[string]bool{"watch": true, "script": true, "su": tru
 var writers = map[string]bool{
 	"tee": true, "cp": true, "install": true, "ln": true, "chmod": true, "chown": true, "chgrp": true,
 	"truncate": true, "dd": true, "mv": true, "rm": true, "rmdir": true, "unlink": true,
-	"link": true, "gcp": true, "gln": true,
+	"link": true, "gcp": true, "gln": true, "touch": true, "shred": true,
 }
 
 // gnuWriterNames are the names coreutils installs its programs under on
@@ -1725,12 +1763,14 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.shellTextWrapper(base, rest, argvW, sc, depth, nameVia, in)
 	case writers[base]:
 		c.writer(base, rest, sc, nameVia)
+	case base == "gofmt":
+		c.gofmt(rest, sc, nameVia)
 	case base == "sed" || base == "gsed":
 		c.sed(rest, argvW, sc, nameVia)
 	case execSlotPrograms[base] != "":
 		c.execSlots(execSlotPrograms[base], rest, sc, depth, nameVia)
 		if execSlotPrograms[base] == "rsync" {
-			c.rsyncWrites(rest, sc, nameVia)
+			c.rsyncWrites(rest, sc, depth, nameVia)
 		}
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
 		// Decided by command rules on Commands.
@@ -2062,10 +2102,22 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			return
 		}
 		cs := c.child(sc)
-		if c.probing {
-			bindPositional(cs, rest[i+1:])
-		}
+		// The words after the text are its positional parameters, so a
+		// literal one is what $1 or "$@" names there: sh -c 'rm "$1"' sh x.
+		bindPositional(cs, rest[i+1:])
+		// The new shell's statements run, or not, on their own terms: a
+		// condition around the shell's command doesn't hold its shift or
+		// its assignments (probeHold).
+		hold, outerRead := c.probeHold, c.lostRead
+		c.probeHold, c.lostRead = 0, false
 		c.classifyExact(text.val, d, cs, depth+1, ViaShellText) // -c text runs as written
+		read := c.lostRead
+		c.probeHold, c.lostRead = hold, outerRead
+		// In a probe a parameter nothing binds stands for the match
+		// already.
+		if read && !c.probing {
+			c.unplacedWrites(text.val, d, rest[i+1:], sc, depth)
+		}
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
@@ -2545,32 +2597,68 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		if in != nil && len(in.findPaths) > 0 && c.matchWritten(probe, sc, depth, via) {
 			c.addLiteralWrites(in.findPaths, sc, via)
 		}
-	case "find":
+	case "find", "gfind":
 		// -delete, and an -exec, -execdir, -ok or -okdir whose command
 		// writes the file it's given, act on what find matches, which is
 		// anywhere under the paths it searches: those paths are write
 		// targets. A match's own name is only known at run time.
+		//
+		// A word of the expression known only at run time may be -delete
+		// (find .niwa $X): the literal paths count as written then. So
+		// does one among the paths after a literal one, where find reads
+		// a word starting with - as the expression's start. With a write,
+		// a search path known only at run time isn't a target, as rm "$f"'s
+		// operand isn't, and -files0-from, which reads the paths from a
+		// file, is unresolved.
 		writes := false
-		for i := 0; i < len(rest); i++ {
+		paths := findPaths(rest)
+		expr := len(rest)
+		for k, a := range rest {
+			if !a.literal {
+				continue
+			}
+			leading := findFlagGroup(a.val) || findFlagF(a.val) >= 0 && !findFPrimaries[a.val] || strings.HasPrefix(a.val, "-O") || a.val == "-D" || a.val == "--"
+			if strings.HasPrefix(a.val, "-") && !leading || a.val == "(" || a.val == "!" || a.val == "," {
+				expr = k
+				break
+			}
+		}
+		files0, seenLit := false, false
+		for _, p := range paths {
+			if p.literal {
+				seenLit = true
+			} else if seenLit {
+				writes = true
+			}
+		}
+		// execEnd is where the last -exec's command ends on its long
+		// reading: a run-time word before it belongs to the command.
+		execEnd := -1
+		for i := expr; i < len(rest); i++ {
 			v, lit := rest[i].val, rest[i].literal
 			switch {
-			case lit && v == "-delete":
-				writes = true
-			case lit && (v == "-fprint" || v == "-fprint0" || v == "-fprintf" || v == "-fls"):
-				// These write the file they name, -fprintf with content
-				// of the caller's choosing.
-				if i+1 < len(rest) {
-					i++
-					if rest[i].literal {
-						c.addContentWrite(rest[i].val, sc, via)
+			case !lit:
+				if i > execEnd {
+					writes = true
+				}
+			case findValues(v) > 0:
+				if v == "-files0-from" {
+					files0 = true
+				}
+				i += findValues(v)
+				if v == "-fprint" || v == "-fprint0" || v == "-fprintf" || v == "-fls" {
+					// These write the file they name, -fprintf with content
+					// of the caller's choosing.
+					if f := i - findValues(v) + 1; f < len(rest) && rest[f].literal {
+						c.addContentWrite(rest[f].val, sc, via)
 					}
 				}
-				if v == "-fprintf" {
-					i++
-				}
-			case lit && (v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir"):
+			case v == "-delete":
+				writes = true
+			case v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir":
 				j := i + 1
 				var cmd, probe []arg
+				var holders []int // the words of cmd that held {}
 				// short is the first word that might end the command once
 				// the line runs: a run-time word (it may be ;), or a + after
 				// one (it may be {}). The long reading is classified, and
@@ -2589,11 +2677,22 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						cmd, probe = append(cmd, rest[j]), append(probe, rest[j])
 						continue
 					}
+					holders = append(holders, len(cmd))
 					cmd = append(cmd, runtimeArg)
 					if rest[j].literal && j > i+1 {
 						probe = append(probe, arg{val: strings.ReplaceAll(rest[j].val, "{}", findMatch), literal: true})
 					} else {
 						probe = append(probe, runtimeArg)
+					}
+				}
+				// A word holding {} is one word under ;, and the {} before
+				// + is the matched files, one or more, ending the command:
+				// either way the words before it keep their places
+				// (bindPositional).
+				if j < len(rest) {
+					for _, k := range holders {
+						cmd[k].oneField = rest[j].val == ";"
+						cmd[k].last = rest[j].val == "+" && k == len(cmd)-1
 					}
 				}
 				if len(cmd) > 0 {
@@ -2602,14 +2701,20 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						writes = true
 					}
 				}
-				i = j
+				i, execEnd = j, j
 				if short >= 0 {
 					i = short
 				}
 			}
 		}
-		if writes {
-			c.addLiteralWrites(findPaths(rest), sc, via)
+		if !writes {
+			return
+		}
+		// A search path known only at run time is left out, as rm "$f"
+		// leaves its operand.
+		c.addLiteralWrites(paths, sc, via)
+		if files0 {
+			c.unresolved(ReasonFindPathsFromFile, c.catalog(), argvW, sc, via)
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -2650,33 +2755,57 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		prev := c.rewritable
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
-		if !quoted {
-			// Without -q parallel joins the command's words with spaces
-			// and runs the result in a shell.
-			c.parallelShellText(rest[i:], reps, argvW, sc, depth, via)
-			return
-		}
-		var cmd []arg
+		start := i
+		// probe is cmd with the match where a replace string is, or at the
+		// end without one.
+		var cmd, probe []arg
 		replaced := false
+		args := false // ::: and its kin give the arguments: stdin isn't read
 		for ; i < len(rest); i++ {
 			if parallelSeparator(rest[i].val) {
+				args = true
 				break
 			}
 			// A word holding a replace string is filled in at run time.
 			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
 			// the --plus ones) are all in braces, so any word with a { and
 			// a later } counts too.
-			a := rest[i]
-			if open := strings.Index(a.val, "{"); open >= 0 && strings.Contains(a.val[open:], "}") {
-				a, replaced = runtimeArg, true
-			}
+			// The probe puts the match where the string is, so an option
+			// attached to it (-t{}, --log-file={}) keeps its name.
+			a, held := rest[i], false
+			filled := a.val
 			for _, r := range reps {
-				if a.literal && strings.Contains(a.val, r) {
-					a, replaced = runtimeArg, true
-					break
+				if r != "" && a.literal && strings.Contains(filled, r) {
+					filled, held = strings.ReplaceAll(filled, r, findMatch), true
 				}
 			}
-			cmd = append(cmd, a)
+			if open := strings.Index(filled, "{"); open >= 0 && strings.Contains(filled[open:], "}") {
+				filled, held = braceStrings.ReplaceAllString(filled, findMatch), true
+			}
+			switch {
+			case !held:
+				cmd, probe = append(cmd, a), append(probe, a)
+				continue
+			case a.literal && filled != findMatch:
+				probe = append(probe, arg{val: filled, literal: true})
+			default:
+				probe = append(probe, matchArg)
+			}
+			cmd, replaced = append(cmd, runtimeArg), true
+		}
+		if !replaced {
+			probe = append(probe, matchArg)
+		}
+		if !args && len(cmd) > 0 && in != nil && len(in.findPaths) > 0 && c.matchWritten(probe, sc, depth, via) {
+			// The names a find on the left prints, as xargs reads them,
+			// with -q or without.
+			c.addLiteralWrites(in.findPaths, sc, via)
+		}
+		if !quoted {
+			// Without -q parallel joins the command's words with spaces
+			// and runs the result in a shell.
+			c.parallelShellText(rest[start:], reps, argvW, sc, depth, via)
+			return
 		}
 		if len(cmd) == 0 {
 			// parallel reads whole commands from stdin.
@@ -2695,6 +2824,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		c.dispatch(cmd, nil, sc, depth, via, nil)
 	}
 }
+
+// braceStrings matches each of parallel's own replace strings in a word.
+var braceStrings = regexp.MustCompile(`\{[^{}]*\}`)
 
 // parallelEnv are the variables parallel reads its options ($PARALLEL), its
 // config directories ($PARALLEL_HOME, $XDG_CONFIG_HOME, $XDG_CONFIG_DIRS,
@@ -3160,7 +3292,33 @@ func findFlagGroup(v string) bool {
 // and searches the current directory.
 var findFPrimaries = map[string]bool{
 	"-false": true, "-follow": true, "-fstype": true, "-fls": true,
-	"-fprint": true, "-fprint0": true, "-fprintf": true,
+	"-fprint": true, "-fprint0": true, "-fprintf": true, "-files0-from": true,
+}
+
+// findValuePrimaries are find's primaries and options that take values,
+// with how many words follow: a run-time word there is a value, not a
+// primary. -fprintf takes a file and a format.
+var findValuePrimaries = map[string]int{
+	"-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-wholename": 1, "-iwholename": 1,
+	"-regex": 1, "-iregex": 1, "-regextype": 1, "-lname": 1, "-ilname": 1,
+	"-type": 1, "-xtype": 1, "-user": 1, "-group": 1, "-uid": 1, "-gid": 1,
+	"-perm": 1, "-size": 1, "-links": 1, "-inum": 1, "-samefile": 1, "-fstype": 1,
+	"-mtime": 1, "-atime": 1, "-ctime": 1, "-mmin": 1, "-amin": 1, "-cmin": 1,
+	"-newer": 1, "-anewer": 1, "-cnewer": 1, "-used": 1, "-context": 1,
+	"-maxdepth": 1, "-mindepth": 1, "-printf": 1, "-files0-from": 1,
+	"-fprint": 1, "-fprint0": 1, "-fls": 1, "-fprintf": 2,
+}
+
+// findValues is how many value words follow find's primary v, with GNU's
+// -newerXY (-newermt, -newerBa) taking one.
+func findValues(v string) int {
+	if n := findValuePrimaries[v]; n > 0 {
+		return n
+	}
+	if len(v) == len("-newerXY") && strings.HasPrefix(v, "-newer") {
+		return 1
+	}
+	return 0
 }
 
 // findFlagF returns the index of BSD find's f in a leading word made of
@@ -3197,15 +3355,41 @@ var matchArg = arg{val: findMatch, literal: true, base: findMatch, baseLit: true
 // shell's -c text reading its positional parameters, rsync and sed -i all
 // count the same way.
 func (c *classifier) matchWritten(cmd []arg, sc *scope, depth int, via string) bool {
-	if c.tripped || len(cmd) == 0 {
+	if len(cmd) == 0 {
 		return false
 	}
-	sub := run(c.opts, c, func(sub *classifier) {
-		sub.probing = true
+	return c.probeWrites(func(sub *classifier) {
 		sub.dispatch(cmd, nil, sub.copy(sc), depth, via, nil)
 	})
+}
+
+// probeWrites walks something in a probe whose operations are dropped, and
+// reports whether it writes the matched file: a write target holding
+// findMatch. In a probe a positional parameter nothing binds, a variable
+// read fills, and an expansion of either or of a variable holding the
+// match stand for it (probeParam). Any other target known only at run time
+// (> "$OUT") isn't the match.
+func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
+	if c.tripped {
+		return false
+	}
+	return c.probeMatch(walk).writesMatch()
+}
+
+// probeMatch walks something in a probe (probeWrites) and returns what it
+// found.
+func (c *classifier) probeMatch(walk func(sub *classifier)) *classifier {
+	sub := run(c.opts, c, func(sub *classifier) {
+		sub.probing, sub.probeRead = true, map[string]*scope{}
+		walk(sub)
+	})
 	c.absorb(sub)
-	for _, w := range sub.writes {
+	return sub
+}
+
+// writesMatch reports whether a probe wrote the matched file.
+func (c *classifier) writesMatch() bool {
+	for _, w := range c.writes {
 		if strings.Contains(w.Path, findMatch) {
 			return true
 		}
@@ -3213,22 +3397,134 @@ func (c *classifier) matchWritten(cmd []arg, sc *scope, depth int, via string) b
 	return false
 }
 
-// bindPositional binds a shell's positional parameters, in the probe, to
-// the words after its -c text: $0 to the first, $1 to $9 to the next, and
-// $@ and $* to the matched file when any of them holds it, or to the one
-// word there is. A word only known at run time binds nothing.
-func bindPositional(sc *scope, words []arg) {
-	match := false
-	for k, w := range words {
-		if !w.literal {
+// globsMatch reports whether cmd has a glob operand that holds the match, or
+// that expands in a directory that does: rm "$2"/* and cd "$2" && rm *. Such
+// an operand is no write target until the shell expands it; the gate reads
+// it from the command's Patterns.
+func globsMatch(cmd Command) bool {
+	return cmd.Patterns != nil && (strings.Contains(cmd.Dir, findMatch) || strings.Contains(strings.Join(cmd.Patterns, " "), findMatch))
+}
+
+// fillMatch puts word in the match's place in s.
+func fillMatch(s, word string) string { return strings.ReplaceAll(s, findMatch, word) }
+
+// fillDir is fillMatch for a directory, where an absolute word starts the
+// path again, as cd "$1" does.
+func fillDir(s, word string) string {
+	if at := strings.Index(s, findMatch); at >= 0 && path.IsAbs(word) {
+		s = s[at:]
+	}
+	return fillMatch(s, word)
+}
+
+// fillGlobs records each of a probe's commands that globsMatch holds for,
+// once for every literal or glob word, with the word in the match's place.
+func (c *classifier) fillGlobs(cmds []Command, words []arg) {
+	seen := map[string]bool{}
+	for _, cmd := range cmds {
+		if !globsMatch(cmd) || seen[commandKey(cmd)] {
 			continue
 		}
-		if strings.Contains(w.val, findMatch) && k > 0 {
+		seen[commandKey(cmd)] = true
+		for _, a := range words {
+			if a.val == "" || !a.literal && !a.glob {
+				continue
+			}
+			t := cmd
+			t.Dir, t.First, t.Assigns, t.Emits = fillDir(cmd.Dir, a.val), false, nil, ""
+			t.Argv, t.Patterns = make([]string, len(cmd.Argv)), make([]string, len(cmd.Patterns))
+			size := len(t.Dir)
+			for i, w := range cmd.Argv {
+				t.Argv[i] = fillMatch(w, a.val)
+				size += len(t.Argv[i])
+			}
+			for i, p := range cmd.Patterns {
+				t.Patterns[i] = fillMatch(p, a.val)
+				size += len(t.Patterns[i])
+			}
+			if !c.step() || !c.grow(0, size) {
+				return
+			}
+			c.cmds = append(c.cmds, t)
+		}
+	}
+}
+
+// unplacedWrites records what a shell's -c text may write through the
+// positional parameters the walker can't place (scope.posFrom), each of
+// which may be any of words. The text is probed with them standing for the
+// match, and a target holding the match is recorded once for every literal
+// or glob word after $0, with the word in the match's place: rm ".niwa/$2"
+// with notes.txt x.json after the text writes .niwa/notes.txt and
+// .niwa/x.json. A command with a glob that holds the match is recorded for
+// each word too (fillGlobs). Text that only reads them records nothing.
+func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *scope, depth int) {
+	if c.tripped || len(words) < 2 {
+		return
+	}
+	sub := c.probeMatch(func(sub *classifier) {
+		cs := sub.child(sc)
+		bindPositional(cs, words)
+		sub.classifyExact(text, d, cs, depth+1, ViaShellText)
+	})
+	seen, lost := map[WriteTarget]bool{}, false
+	for _, w := range sub.writes {
+		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
+			continue
+		}
+		seen[w] = true
+		for _, a := range words[1:] {
+			if a.val == "" || !a.literal && !a.glob {
+				continue
+			}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via}
+			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)) {
+				return
+			}
+			c.writes = append(c.writes, t)
+			lost = lost || t.Dir == "" && !path.IsAbs(t.Path)
+		}
+	}
+	c.fillGlobs(sub.cmds, words[1:])
+	// A relative target where the shell may be anywhere is unresolved
+	// (addWrite), which the probe recorded.
+	for _, o := range sub.ops {
+		if lost && o.Kind == Unresolved && (o.Reason == ReasonSourced || o.Reason == ReasonMovedDir) {
+			c.addOp(o)
+		}
+	}
+}
+
+// bindPositional binds a shell's positional parameters to the words after
+// its -c text: $0 to the first, $1, $2 and on to the next, every one of
+// them, and $@ and $* to the matched file when any of them holds it, or to
+// the one word there is. $# holds the word count, literal or not, so shift
+// can move them (shiftPositional) and a loop over them can skip a gap. A
+// word only known at run time binds nothing.
+func bindPositional(sc *scope, words []arg) {
+	match := false
+	// A word of unknown field count ($X, "$@", $(cmd)) may make any
+	// number of words, so it and every word after it have no known place:
+	// they bind nothing, and one may be any of the words (posFrom).
+	sc.posFrom = 0
+	countKnown := true
+	for k, w := range words {
+		if w.last && k == len(words)-1 && k > 0 {
+			// find's {} before +: the words before it keep their places,
+			// but how many follow isn't known.
+			countKnown = false
+			continue
+		}
+		if !w.literal && !w.oneField && sc.posFrom == 0 {
+			sc.posFrom = max(k, 1)
+		}
+		if strings.Contains(w.val, findMatch) && k > 0 && w.literal {
 			match = true
 		}
-		if k <= 9 {
-			sc.setVar(strconv.Itoa(k), w.val)
+		if !w.literal || sc.posFrom > 0 {
+			continue
 		}
+		sc.setVar(strconv.Itoa(k), w.val)
 	}
 	switch {
 	case match:
@@ -3238,6 +3534,90 @@ func bindPositional(sc *scope, words []arg) {
 		sc.setVar("@", words[1].val)
 		sc.setVar("*", words[1].val)
 	}
+	// $# is the count only when every word is one word: a run-time word
+	// that may split or vanish leaves it unknown, so ${!#}, a loop over
+	// the parameters and shift aren't followed.
+	if sc.posFrom == 0 && countKnown && len(words) > 0 {
+		sc.setVar("#", strconv.Itoa(len(words)-1))
+	}
+}
+
+// shiftPositional is shift with its operands rest: when $# is known and the
+// count is a literal number no larger, each positional parameter moves down
+// by it, and $@ and $* are rebound as bindPositional binds them. A known
+// count larger than $# leaves them as they are, as bash does (POSIX sh
+// exits there instead). Otherwise the walker doesn't follow the move, so
+// none of them is known afterwards (in a probe each then stands for the
+// matched file, see probeParam).
+func shiftPositional(sc *scope, rest []arg) {
+	n, ok := 1, len(rest) == 0
+	if len(rest) == 1 && rest[0].literal {
+		v, err := strconv.Atoi(rest[0].val)
+		n, ok = v, err == nil && v >= 0
+	}
+	count := -1
+	if v, known := sc.lookup("#"); known {
+		if c, err := strconv.Atoi(v); err == nil {
+			count = c
+		}
+	}
+	if ok && count >= 0 && n > count {
+		return
+	}
+	if !ok || count < 0 {
+		losePositional(sc)
+		return
+	}
+	words := []arg{{val: "", literal: true}} // $0 stays
+	if v, bound := sc.lookup("0"); bound {
+		words[0].val = v
+	}
+	for k := n + 1; k <= count; k++ {
+		v, bound := sc.lookup(strconv.Itoa(k))
+		words = append(words, arg{val: v, literal: bound})
+	}
+	forgetPositional(sc, count)
+	bindPositional(sc, words)
+}
+
+// losePositional is a shift the walker doesn't follow: the positional
+// parameters still hold words, but it can't say which, so every one is
+// unset and a later read of one, "$@" and a bare for loop included, may be
+// any of them (sc.posFrom). Positional parameters the walker never knew (a
+// script's own, a line's $1) were unknown already, so losing them changes
+// nothing.
+func losePositional(sc *scope) {
+	bound := sc.posFrom > 0
+	for _, n := range []string{"#", "@", "*"} {
+		if _, ok := sc.lookup(n); ok {
+			bound = true
+		}
+	}
+	for k := 1; !bound && k <= 9; k++ {
+		if _, ok := sc.lookup(strconv.Itoa(k)); ok {
+			bound = true
+		}
+	}
+	forgetPositional(sc, -1)
+	sc.posFrom = 0
+	if bound {
+		sc.posFrom = 1
+	}
+}
+
+// forgetPositional unsets every positional parameter: $1 up to count (or
+// $9 when count is smaller or unknown) and on while one is bound, then $@,
+// $* and $#.
+func forgetPositional(sc *scope, count int) {
+	for k := 1; ; k++ {
+		if _, bound := sc.lookup(strconv.Itoa(k)); !bound && k > count && k > 9 {
+			break
+		}
+		sc.unsetVar(strconv.Itoa(k))
+	}
+	sc.unsetVar("@")
+	sc.unsetVar("*")
+	sc.unsetVar("#")
 }
 
 // addLiteralWrites records each literal path in ps as a write target.
@@ -3281,11 +3661,19 @@ const rsyncShortValue = "eTfBM@"
 // take the word after it as its value, which moves the last operand off the
 // real destination, so then every literal operand after the first is
 // recorded.
-func (c *classifier) rsyncWrites(rest []arg, sc *scope, via string) {
+//
+// The remote shell (-e, --rsh) and the remote rsync (--rsync-path) are shell
+// text rsync runs, read here so -e's value is found however it is written:
+// -e cmd, -ecmd, at the end of a cluster (-ave cmd) or inside one (-avecmd).
+func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 	var operands, files, dirs []arg
 	removeSources, readBatch, options, loose := false, false, true, false
 	value := func(name string, v arg) {
 		switch name {
+		case "-e", "--rsh", "--rsync-path":
+			if v.literal || v.val != "" {
+				c.shellTextArg(v, sc, depth, ViaExecSlot)
+			}
 		case "--remove-source-files", "--remove-sent-files":
 			removeSources = true
 		case "--read-batch":
@@ -3984,7 +4372,8 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 }
 
 // cpLinks reports whether a cp's arguments ask for hard links: -l, or l
-// among combined short options (-al), or --link or an abbreviation of it
+// among combined short options (-al; what follows a t is -t's directory), or
+// --link or an abbreviation of it
 // down to --l, anywhere before a -- (GNU cp reads options after its
 // operands too). Its sources then share an inode with the new names, so a
 // later write through a link writes the source, and the sources count as
@@ -4002,8 +4391,10 @@ func cpLinks(rest []arg) bool {
 			if name, _, _ := strings.Cut(a.val, "="); len(name) >= 3 && strings.HasPrefix("--link", name) {
 				return true
 			}
-		case strings.HasPrefix(a.val, "-") && len(a.val) > 1 && strings.ContainsRune(a.val[1:], 'l'):
-			return true
+		case strings.HasPrefix(a.val, "-"):
+			if flags, _, _ := strings.Cut(a.val[1:], "t"); strings.Contains(flags, "l") {
+				return true
+			}
 		}
 	}
 	return false
@@ -4018,15 +4409,20 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		base = name
 	}
 	var operands []arg
+	// The options of a cp, install, mv or ln aren't here: readCopyOption
+	// reads them.
 	valueOpts := map[string]bool{}
 	switch base {
-	case "cp", "install", "mv", "ln":
-		// -T (--no-target-directory) takes no value.
-		valueOpts = opts("-t", "-S", "--suffix", "-m", "--mode", "-o", "--owner", "-g", "--group", "--target-directory")
 	case "truncate":
 		valueOpts = opts("-s", "--size", "-r", "--reference")
 	case "chown", "chmod", "chgrp":
 		valueOpts = opts("--reference")
+	case "touch":
+		// touch creates an operand that doesn't exist and changes the times
+		// of one that does; either is a write.
+		valueOpts = opts("-r", "--reference", "-t", "-d", "--date", "-A")
+	case "shred":
+		valueOpts = opts("-n", "--iterations", "-s", "--size", "--random-source")
 	}
 	target, targetSet, targetLit := "", false, false
 	// link is a cp that makes hard links (-l, --link, or -l among combined
@@ -4048,17 +4444,63 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			c.addWrite(o.val, sc, via)
 		}
 	}
+	copies := base == "cp" || base == "install" || base == "mv" || base == "ln"
+	// late are the target directories named after an operand. GNU reads the
+	// option there; a BSD command, or POSIXLY_CORRECT, reads the word as one
+	// more operand and still writes the last one. So the directory counts as
+	// written and the operands are read as they would be without it. The full
+	// --target-directory is read as the option wherever it is.
+	var late []arg
+	// last is the command's last word when an option after an operand takes
+	// it as its value: for the same commands it is the destination.
+	var last *arg
+	ended := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
-		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
-			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
-				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
-				write(rest[i+1], false)
+		if copies && !ended && a.literal && a.val == "--" {
+			ended = true
+			continue
+		}
+		option := !ended && a.literal && strings.HasPrefix(a.val, "-") && a.val != "-"
+		if copies && option {
+			o := readCopyOption(base, a.val)
+			dir := arg{val: o.dir, literal: true}
+			if o.target && !o.attached {
+				if i+1 < len(rest) {
+					dir = rest[i+1]
+				} else {
+					o.target = false
+				}
 			}
-			if v, ok := strings.CutPrefix(a.val, "--target-directory="); ok {
-				target, targetSet, targetLit = v, true, true
-				c.addWrite(target, sc, via)
+			name, _, _ := strings.Cut(a.val, "=")
+			switch {
+			case o.target && len(operands) > 0 && name != "--target-directory":
+				write(dir, false)
+				late = append(late, dir)
+			case o.target:
+				write(dir, false)
+				target, targetSet, targetLit = dir.val, true, dir.literal
+				if !o.attached {
+					i++
+				}
+				continue
+			case o.value && o.whole && (len(operands) == 0 || strings.HasPrefix(a.val, "--")):
+				// A short option after an operand isn't read here: it and
+				// its value stay operands.
+				i++
+				if len(operands) > 0 && i == len(rest)-1 {
+					last = &rest[i]
+					write(*last, false)
+				}
+				continue
+			case o.value && len(operands) == 0 && i+1 < len(rest) && strings.HasPrefix(rest[i+1].val, "-"):
+				// The next word is this option's value, not an option. One
+				// that doesn't look like an option is left as an operand.
+				i++
+				continue
 			}
+		}
+		if option && (len(operands) == 0 || strings.HasPrefix(a.val, "--")) {
 			if valueOpts[a.val] {
 				i++
 			}
@@ -4071,7 +4513,7 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		for _, o := range operands {
 			write(o, true)
 		}
-	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate":
+	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate", "touch", "shred":
 		for _, o := range operands {
 			write(o, false)
 		}
@@ -4098,10 +4540,109 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			}
 		}
 	}
-	switch base {
-	case "cp", "install", "mv", "ln":
+	if copies {
 		c.copiedContent(base, operands, target, targetSet, targetLit, sc, via)
+		for _, dir := range late {
+			c.copiedContent(base, operands, dir.val, true, dir.literal, sc, via)
+		}
+		if last != nil {
+			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, sc, via)
+		}
 	}
+}
+
+// copyOption is what one option word of a cp, install, mv or ln says about
+// its target directory.
+type copyOption struct {
+	// target: the word names the target directory, in dir when attached,
+	// else in the next word.
+	target, attached bool
+	dir              string
+	// value: the word ends with another option whose value is the next word.
+	value bool
+	// whole: the word is that option alone, by its full name (-S, --suffix),
+	// not in a group, abbreviated, or an option only a BSD command has.
+	whole bool
+}
+
+// copyValueOptions are the options of each command that copies, moves or
+// links that take a value, beside -t and --target-directory, which all four
+// have. short are the single letters of GNU's command, bsd letters only BSD's
+// gives a value (its install has more, -D and -T, which GNU's has without
+// one), long the long names that need one (--backup's is optional). The same
+// letter differs by command: -g is install's group, but a cp or mv that has it
+// (--progress) gives it no value. Only readCopyOption reads this.
+var copyValueOptions = map[string]struct {
+	short, bsd string
+	long       []string
+}{
+	"cp":      {short: "S", long: []string{"--no-preserve", "--sparse", "--suffix"}},
+	"mv":      {short: "S", long: []string{"--suffix"}},
+	"install": {short: "Smog", bsd: "BfM", long: []string{"--group", "--mode", "--owner", "--strip-program", "--suffix"}},
+	"ln":      {short: "S", long: []string{"--suffix"}},
+}
+
+// copyLongOptions are the long options of each GNU command that copies,
+// moves or links, without --help and --version, and the --progress uutils'
+// cp and mv add. All of them are listed, the ones that take no value too,
+// since an abbreviation is read against every name the command has.
+var copyLongOptions = map[string][]string{
+	"cp":      {"--archive", "--attributes-only", "--backup", "--context", "--copy-contents", "--debug", "--dereference", "--force", "--interactive", "--keep-directory-symlink", "--link", "--no-clobber", "--no-dereference", "--no-preserve", "--no-target-directory", "--one-file-system", "--parents", "--path", "--preserve", "--progress", "--recursive", "--reflink", "--remove-destination", "--sparse", "--strip-trailing-slashes", "--suffix", "--symbolic-link", "--target-directory", "--update", "--verbose"},
+	"mv":      {"--backup", "--context", "--debug", "--exchange", "--force", "--interactive", "--no-clobber", "--no-copy", "--no-target-directory", "--progress", "--strip-trailing-slashes", "--suffix", "--target-directory", "--update", "--verbose"},
+	"install": {"--backup", "--compare", "--context", "--debug", "--directory", "--group", "--mode", "--no-target-directory", "--owner", "--preserve-context", "--preserve-timestamps", "--strip", "--strip-program", "--suffix", "--target-directory", "--verbose"},
+	"ln":      {"--backup", "--directory", "--force", "--interactive", "--logical", "--no-dereference", "--no-target-directory", "--physical", "--relative", "--suffix", "--symbolic", "--target-directory", "--verbose"},
+}
+
+// copyLongOption is the long option of base that name, a word starting with
+// --, stands for, as getopt_long reads it: the option with exactly that name
+// (--strip, though --strip-program starts with it), else the only one name is
+// the start of. It is "" for a name that fits none or several; the command
+// stops at such a word, so nothing after it is taken for its value.
+func copyLongOption(base, name string) string {
+	found := ""
+	for _, l := range copyLongOptions[base] {
+		switch {
+		case l == name:
+			return l
+		case !strings.HasPrefix(l, name):
+		case found != "":
+			found = "several"
+		default:
+			found = l
+		}
+	}
+	if found == "several" {
+		return ""
+	}
+	return found
+}
+
+// readCopyOption reads one option word of base, a cp, install, mv or ln:
+// --target-directory or an abbreviation of it (copyLongOption), or a t in a
+// group of short options, whose value is the rest of the word or the next one
+// (-rt DIR, -ftDIR). An option before the t that takes a value takes the rest
+// of the group, so the t is part of that value (-St).
+func readCopyOption(base, word string) copyOption {
+	valued := copyValueOptions[base]
+	if strings.HasPrefix(word, "--") {
+		name, v, attached := strings.Cut(word, "=")
+		full := copyLongOption(base, name)
+		if full == "--target-directory" {
+			return copyOption{target: true, attached: attached, dir: v}
+		}
+		return copyOption{value: !attached && slices.Contains(valued.long, full), whole: name == full}
+	}
+	for k := 1; k < len(word); k++ {
+		if word[k] == 't' {
+			v := word[k+1:]
+			return copyOption{target: true, attached: v != "", dir: v}
+		}
+		short := strings.IndexByte(valued.short, word[k]) >= 0
+		if short || strings.IndexByte(valued.bsd, word[k]) >= 0 {
+			return copyOption{value: k == len(word)-1, whole: short && len(word) == 2}
+		}
+	}
+	return copyOption{}
 }
 
 // copiedContent records the destinations of a cp, install, mv or ln whose
@@ -4189,6 +4730,60 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 	w := WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via}
 	c.contentWrites = append(c.contentWrites, w)
 	c.indexContent(w)
+}
+
+// gofmt rewrites its operands in place under -w; without it, it only
+// prints. Its flags are Go's: one or two dashes, a value attached with = or
+// in the next word (-r, -cpuprofile), no clusters, and the first word that
+// isn't a flag ends them. -cpuprofile writes the file it names. A word known
+// only at run time might be -w, so the literal operands then count as
+// written. An operand known only at run time is left out, as rm's is
+// (writer), and a probe counts it.
+func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
+	write, maybe := false, false
+	i := 0
+	for ; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			maybe = true
+			continue
+		}
+		if a.val == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			break
+		}
+		name, val, attached := strings.Cut(strings.TrimLeft(a.val, "-"), "=")
+		switch name {
+		case "w":
+			write = !attached || val != "false" && val != "0" && val != "f" && val != "F" && val != "FALSE" && val != "False"
+		case "r":
+			if !attached {
+				i++
+			}
+		case "cpuprofile":
+			if attached {
+				c.addContentWrite(val, sc, via)
+			} else if i+1 < len(rest) {
+				if rest[i+1].literal {
+					c.addContentWrite(rest[i+1].val, sc, via)
+				}
+				i++
+			}
+		}
+	}
+	if !write && !maybe {
+		return
+	}
+	// An operand known only at run time isn't a target, as for rm "$f" (see
+	// writer).
+	for _, o := range rest[min(i, len(rest)):] {
+		if o.literal {
+			c.addWrite(o.val, sc, via)
+		}
+	}
 }
 
 // sed: -i makes its file operands write targets; a script holding the e
@@ -4537,11 +5132,7 @@ func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, vi
 				}
 			}
 		case "rsync":
-			for _, p := range []string{"-e", "--rsh", "--rsync-path"} {
-				if a, ok := val(p); ok {
-					text(a)
-				}
-			}
+			// rsyncWrites reads rsync's shell text with its options.
 		case "rg":
 			if a, ok := val("--pre"); ok {
 				text(a)
