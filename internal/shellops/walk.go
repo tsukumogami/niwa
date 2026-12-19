@@ -134,6 +134,12 @@ type classifier struct {
 	// before it did (see setXtrace).
 	xtrace  bool
 	heldPS4 []pendingPS4
+	// sureCalls are the commands known to have succeeded when the next
+	// command runs: on the left of &&, or under set -e outside a condition
+	// (markSure). Only their directory moves keep cd - and popd followed.
+	// cond counts the conditions the walk is in, where set -e is ignored.
+	sureCalls map[*syntax.CallExpr]bool
+	cond      int
 }
 
 func newClassifier(opts Options) *classifier {
@@ -155,6 +161,7 @@ func newClassifier(opts Options) *classifier {
 		funcCalls:   map[string]map[string]bool{},
 		funcCallers: map[string]map[string]bool{},
 		funcReach:   map[string]string{},
+		sureCalls:   map[*syntax.CallExpr]bool{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -479,6 +486,9 @@ type scope struct {
 	// allexport: set -a or set -o allexport is on, so every later
 	// assignment is exported.
 	allexport bool
+	// errexit: set -e or set -o errexit is on, written literally, so a
+	// command that fails outside a condition ends the shell (see markSure).
+	errexit bool
 	// lookupUnknown: the line wrote an array that rebinds how a command
 	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
 	// later command name means what it says (see taintLookup).
@@ -678,6 +688,7 @@ func (s *scope) childScope() *scope {
 	// A new process starts with an empty stack and an OLDPWD the walker
 	// doesn't follow.
 	n.oldSet, n.stack, n.stackBroken = false, nil, false
+	n.errexit = false
 	return n
 }
 
@@ -743,6 +754,7 @@ func (s *scope) clone() *scope {
 		cfgUnknown:    s.cfgUnknown,
 		exported:      make(map[string]bool, len(s.exported)),
 		allexport:     s.allexport,
+		errexit:       s.errexit,
 		lookupUnknown: s.lookupUnknown,
 		ghMoved:       s.ghMoved,
 		homeWritten:   s.homeWritten,
@@ -940,11 +952,37 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 		if c.tripped {
 			return
 		}
+		if sc.errexit && c.cond == 0 {
+			c.markSure(s)
+		}
 		c.walkStmt(s, sc, depth, via, nil)
 		if execRedirect(s) {
 			// exec >f sends every later command's output to f.
 			c.captured++
 			execs++
+		}
+	}
+}
+
+// markSure records the commands of s whose success the commands after s
+// depend on: a plain command, both sides of &&, the right of || (which
+// runs only when the left failed, so its own failure is the statement's),
+// and a pipeline's last command. A negated statement, a group, a loop or a
+// condition marks nothing.
+func (c *classifier) markSure(s *syntax.Stmt) {
+	if s == nil || s.Negated || s.Background || s.Coprocess {
+		return
+	}
+	switch x := s.Cmd.(type) {
+	case *syntax.CallExpr:
+		c.sureCalls[x] = true
+	case *syntax.BinaryCmd:
+		switch x.Op {
+		case syntax.AndStmt:
+			c.markSure(x.X)
+			c.markSure(x.Y)
+		case syntax.OrStmt, syntax.Pipe, syntax.PipeAll:
+			c.markSure(x.Y)
 		}
 	}
 }
@@ -1036,6 +1074,11 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.captured++
 		defer func() { c.captured-- }()
 	}
+	// set -e is ignored inside a negated statement.
+	if s.Negated {
+		c.cond++
+		defer func() { c.cond-- }()
+	}
 	switch cmd := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
@@ -1069,13 +1112,17 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
 	case *syntax.IfClause:
 		for cl := cmd; cl != nil; cl = cl.Else {
+			c.cond++
 			c.walkStmts(cl.Cond, sc, depth, via)
+			c.cond--
 			c.walkStmts(cl.Then, sc, depth, via)
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
 		c.loop(sc, func(sc *scope) {
+			c.cond++
 			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.cond--
 			c.walkStmts(cmd.Do, sc, depth, via)
 		})
 	case *syntax.ForClause:
@@ -1283,6 +1330,9 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.oldWritten {
 		dst.oldWritten = true
 	}
+	if after.errexit != entry.errexit {
+		dst.errexit = false
+	}
 	for k, v := range after.gitCfg {
 		if ev, ok := entry.gitCfg[k]; !ok || ev != v {
 			dst.gitCfg[k] = NonLiteral
@@ -1378,7 +1428,14 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 			sc.breakVars()
 		}
 	default:
+		// The right of && runs only once the left succeeded. set -e is
+		// ignored on the left of && and ||.
+		if b.Op == syntax.AndStmt {
+			c.markSure(b.X)
+		}
+		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
+		c.cond--
 		c.walkStmt(b.Y, sc, depth, via, nil)
 	}
 }
