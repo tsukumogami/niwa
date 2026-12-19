@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -669,9 +670,12 @@ func TestWakeEveryRecordRestartsTheCountAtAPersonsTurn(t *testing.T) {
 	})
 }
 
-// A send slot is taken at the end of PreDeliver: a run that finds none left
-// claims nothing, logs one deferred pass-full line and is refused pass-full;
-// a held run takes none; a run that sends nothing hands its slot back.
+// A send slot is taken at the end of PreDeliver, without waiting: a run that
+// finds none left claims nothing, logs one deferred pass-full line and is
+// refused pass-full; a run that finds an earlier wake unsettled is refused
+// inside the pass, writing no record and no log line and leaving its place
+// unresolved; a forced run takes out of order; a held run takes none; a run
+// that sends nothing hands its slot back.
 func TestWakeSendSlots(t *testing.T) {
 	ctx := context.Background()
 	snap := wakeTestSnapshot(stoppedWithEntry)
@@ -688,6 +692,45 @@ func TestWakeSendSlots(t *testing.T) {
 		_ = w.preDeliver(ctx, snap)
 		if got := logEvents(t, home); !reflect.DeepEqual(got, []string{"deferred:pass-full"}) {
 			t.Fatalf("log = %v", got)
+		}
+	})
+	t.Run("an earlier wake unsettled", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		w.slots, w.slotIndex = &wakeSlots{left: 1}, 1
+		start := time.Now()
+		err := w.preDeliver(ctx, snap)
+		if !errors.Is(err, errWakeSlotNotYet) || !w.slotNotYet {
+			t.Fatalf("err = %v, not yet %v; want the slot refusal", err, w.slotNotYet)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Fatalf("PreDeliver waited %v under the lock", d)
+		}
+		var hr *retaskHookRefusal
+		if errors.As(err, &hr) {
+			t.Fatalf("the slot refusal carries reason word %q", hr.Reason)
+		}
+		if w.claimed || w.slots.left != 1 {
+			t.Fatalf("claimed %v with %d slots left; want nothing taken", w.claimed, w.slots.left)
+		}
+		assertNoRecord(t, home)
+		if got := logEvents(t, home); len(got) != 0 {
+			t.Fatalf("log = %v, want nothing", got)
+		}
+		if got := w.slots.tryTake(0, false); got != slotGot {
+			t.Fatalf("index 0 after the refusal: %v; want index 1's place left unresolved, so 0 takes", got)
+		}
+	})
+	t.Run("forced takes out of order", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		w.slots, w.slotIndex, w.slotForce = &wakeSlots{left: 1}, 1, true
+		if err := w.preDeliver(ctx, snap); err != nil {
+			t.Fatal(err)
+		}
+		if !w.claimed || w.slots.left != 0 {
+			t.Fatalf("claimed %v with %d slots left; want the slot taken", w.claimed, w.slots.left)
+		}
+		if rec := readTestRecord(t, home); rec.State != wake.StateClaimed {
+			t.Fatalf("record = %+v, want claimed", rec)
 		}
 	})
 	t.Run("a hold takes none", func(t *testing.T) {

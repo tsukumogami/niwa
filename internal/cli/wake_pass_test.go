@@ -92,8 +92,11 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 			return retaskResult{Outcome: retaskRefused, State: wakeReasonRunning}, &retaskHookRefusal{Reason: wakeReasonRunning}
 		}
 		if err := c.PreDeliver(ctx, snap); err != nil {
-			errors.As(err, &hr)
-			res := retaskResult{Outcome: retaskRefused, State: hr.Reason}
+			// The slot refusal inside the pass carries no reason word.
+			res := retaskResult{Outcome: retaskRefused}
+			if errors.As(err, &hr) {
+				res.State = hr.Reason
+			}
 			_ = c.PostCommit(ctx, snap, res)
 			return res, err
 		}

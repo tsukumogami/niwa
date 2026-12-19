@@ -530,19 +530,28 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 	return nil
 }
 
-// wakeSlotWait bounds how long a wake waits for the wakes before it in the
-// pass's order to settle their slots; past it, the wake is deferred. A
-// variable so a test can shorten it.
+// wakeSlotWait bounds how long, in all, a wake waits for the wakes before it
+// in the pass's order to settle their slots; past it, the wake takes any
+// slot left out of order. A variable so a test can shorten it.
 var wakeSlotWait = wakePassBudget
+
+// wakeSlotReruns is the most times a delivery runs its wake again after
+// waiting for its slot. The last re-run takes out of order, so a wake never
+// ends still waiting.
+const wakeSlotReruns = 3
 
 // wakeSlots are the sends a pass has left, handed out in the pass's order.
 // Each due wake has its index in that order. A wake takes a slot at the last
 // step of PreDeliver, just before its claim, so only a wake about to send
-// takes one, and its take waits until every wake before it has resolved its
-// slot question: it took a slot, found none, or ended without reaching the
-// slot step (held, refused, can't tell, an error, or retaskCore refusing
-// before the hooks ran). So the eight sends go to the first eight in order
-// that reach the step, however the wakes in flight are timed.
+// takes one, and it takes one only once every wake before it has resolved
+// its slot question: it took a slot, found none, or ended without reaching
+// the slot step (held, refused, can't tell, an error, or retaskCore refusing
+// before the hooks ran). PreDeliver runs under the instance lock, so it
+// never waits for that: it refuses inside the pass, and the delivery waits
+// outside the lock and runs the wake again from the start (see
+// deliverWake). So the eight sends go to the first eight in order that reach
+// the step, however the wakes in flight are timed, as long as the earlier
+// ones settle within wakeSlotWait.
 //
 // A slot given back after a claim that sent nothing goes to whichever wake
 // still unresolved takes next, the earliest such by index since takes go in
@@ -596,11 +605,47 @@ func (s *wakeSlots) resolve(i int) {
 	s.mu.Unlock()
 }
 
-// take waits until every index before i is resolved, then takes a slot,
-// reporting false when none is left, and marks i resolved either way. A wait
-// past wakeSlotWait reports false: a stuck earlier wake can't hold the pass.
-func (s *wakeSlots) take(i int) bool {
-	timeout := time.NewTimer(wakeSlotWait)
+// slotAnswer is what a try for a send slot found.
+type slotAnswer int
+
+const (
+	// slotGot: the wake took a slot.
+	slotGot slotAnswer = iota
+	// slotNone: no slot is left, so the wake is deferred pass-full.
+	slotNone
+	// slotNotYet: a wake before this one in the pass's order hasn't
+	// resolved its slot question yet.
+	slotNotYet
+)
+
+// tryTake never waits: it is called under the instance lock. Once every
+// index before i is resolved it takes a slot, or finds none left, and marks
+// i resolved either way. While one isn't, it reports slotNotYet and leaves i
+// unresolved. force skips the order: a wake whose wait for the earlier ones
+// ran out takes whichever slot is left.
+func (s *wakeSlots) tryTake(i int, force bool) slotAnswer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !force && s.next < i {
+		return slotNotYet
+	}
+	ok := s.left > 0
+	if ok {
+		s.left--
+	}
+	s.resolveLocked(i)
+	if ok {
+		return slotGot
+	}
+	return slotNone
+}
+
+// wait blocks until every index before i is resolved, reporting true, or
+// until deadline passes or ctx ends, reporting false. The delivery calls it
+// outside every lock, so a wake waiting for its slot never holds its
+// instance's lock.
+func (s *wakeSlots) wait(ctx context.Context, i int, deadline time.Time) bool {
+	timeout := time.NewTimer(time.Until(deadline))
 	defer timeout.Stop()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -612,16 +657,13 @@ func (s *wakeSlots) take(i int) bool {
 			s.mu.Lock()
 		case <-timeout.C:
 			s.mu.Lock()
-			s.resolveLocked(i)
+			return false
+		case <-ctx.Done():
+			s.mu.Lock()
 			return false
 		}
 	}
-	ok := s.left > 0
-	if ok {
-		s.left--
-	}
-	s.resolveLocked(i)
-	return ok
+	return true
 }
 
 // give hands back a slot a wake took and then sent nothing with.
@@ -805,15 +847,37 @@ func deliverWakes(ctx context.Context, home string, checks *wakeChecks, slots *w
 	}
 }
 
-// deliverWake wakes one due session through retaskCore.
+// deliverWake wakes one due session through retaskCore. A run whose
+// PreDeliver found a wake before it in the pass's order still unsettled
+// ended with nothing written; the delivery waits for the earlier wakes here,
+// outside every lock, and runs the wake again from the start with fresh
+// hooks, so every limit and the quiet period are read again. One deadline,
+// wakeSlotWait, bounds all its waits; once it has passed, or on the last of
+// wakeSlotReruns re-runs, the re-run takes any slot left out of order.
 func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wakeSlots, d dueWake, out io.Writer) {
 	// However the wake ends, its slot question is resolved, so no later
 	// wake waits on it.
 	defer slots.resolve(d.index)
 	c, v, a := d.c, d.v, d.a
-	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
-	w.slots, w.slotIndex = slots, d.index
-	res, err := wakeRetaskCore(ctx, v, w.caller(a))
+	var (
+		w        *wakeRun
+		res      retaskResult
+		err      error
+		deadline time.Time
+		force    bool
+	)
+	for reruns := 0; ; reruns++ {
+		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
+		w.slots, w.slotIndex, w.slotForce = slots, d.index, force
+		res, err = wakeRetaskCore(ctx, v, w.caller(a))
+		if !w.slotNotYet {
+			break
+		}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(wakeSlotWait)
+		}
+		force = !slots.wait(ctx, d.index, deadline) || reruns+1 >= wakeSlotReruns
+	}
 	switch {
 	case err == nil && res.Outcome == retaskDelivered:
 		refreshActivityCheckpointAs(ctx, v.Root, v.SessionID, v.running(), "wake", io.Discard)

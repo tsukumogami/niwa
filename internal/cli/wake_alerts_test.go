@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The wake's alerts: what the pass sends a person after its deliveries, the
@@ -374,6 +375,45 @@ func TestWakeAlertAfterDelivery(t *testing.T) {
 	}
 	if stateAtSend != wake.StateDelivered {
 		t.Fatalf("the woken session's record read %q at the send, want delivered", stateAtSend)
+	}
+}
+
+// The send runs outside every instance lock: with each wake's run holding
+// its instance's real lock file, as retaskCore does, the woken session's
+// lock is free to take at the send.
+func TestWakeAlertSendsOutsideTheInstanceLock(t *testing.T) {
+	f := newWakePassFixture(t)
+	f.turnOn(t)
+	lockPath := workspace.InstanceLockPath(f.home, f.inst)
+	inner := wakeRetaskCore
+	wakeRetaskCore = func(ctx context.Context, v workerView, c retaskCaller) (retaskResult, error) {
+		release, err := workspace.TryFileLock(workspace.InstanceLockPath(f.home, v.InstancePath), "wake test")
+		if err != nil {
+			return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, err
+		}
+		defer release()
+		return inner(ctx, v, c)
+	}
+	rec := &alertRecorder{}
+	var probeErr error
+	probed := false
+	rec.before = func() {
+		release, err := workspace.TryFileLock(lockPath, "another niwa command")
+		probeErr, probed = err, true
+		if err == nil {
+			release()
+		}
+	}
+	rec.install(t)
+	setWakeAlertRoute(t, f.home)
+	since := time.Now().Add(-time.Hour).UTC()
+	writePassRecord(t, f, passNoRecordSession, wake.Record{WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonRunningOverdue, HeldSince: &since})
+	f.run(t)
+	if f.sent != 1 || !probed {
+		t.Fatalf("sent %d turns, probed %v; want one turn and a send", f.sent, probed)
+	}
+	if probeErr != nil {
+		t.Fatalf("the instance lock was held at the send: %v", probeErr)
 	}
 }
 

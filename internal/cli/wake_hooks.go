@@ -126,11 +126,21 @@ type wakeRun struct {
 	// record's, started again at a person's turn newer than its start.
 	count count
 	// slots are the pass's sends left, nil for no bound; slotTaken says
-	// this run took one.
-	slots     *wakeSlots
-	slotIndex int // the wake's place in the pass's order
-	slotTaken bool
+	// this run took one. slotForce takes out of the pass's order, for a
+	// re-run whose wait for the earlier wakes ran out. slotNotYet says
+	// PreDeliver refused because a wake before this one hadn't settled its
+	// slot, so the delivery waits outside the lock and runs again.
+	slots      *wakeSlots
+	slotIndex  int // the wake's place in the pass's order
+	slotForce  bool
+	slotTaken  bool
+	slotNotYet bool
 }
+
+// errWakeSlotNotYet is PreDeliver's refusal while a wake before this one in
+// the pass's order hasn't settled its slot. It isn't a reason word: it never
+// leaves the pass, which runs the wake again once it has waited.
+var errWakeSlotNotYet = errors.New("a wake before this one in the pass's order hasn't settled its send slot yet")
 
 // count is a session's wake count and when it began.
 type count struct {
@@ -473,7 +483,8 @@ func (w *wakeRun) runningHold(rec *wake.Record, now time.Time) heldFor {
 // ledger entry: the record, the wait, the wake limit and the quiet period
 // once more, the switch, a send slot, then the claim. A run that finds no
 // slot left is refused pass-full, logs deferred and claims nothing; the
-// next pass sends it first.
+// next pass sends it first. A run that finds an earlier wake unsettled is
+// refused errWakeSlotNotYet, writing nothing, and the delivery runs it again.
 func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 	rec, err := w.readRecord()
 	if err != nil {
@@ -498,11 +509,18 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 		return w.hold(s, rec, met, switchOffHold)
 	}
 	if w.slots != nil {
-		if !w.slots.take(w.slotIndex) {
+		switch w.slots.tryTake(w.slotIndex, w.slotForce) {
+		case slotNotYet:
+			// Never a wait under the instance lock: the run ends here with
+			// no record and no log line, and the delivery waits outside the
+			// lock and runs the wake again.
+			w.slotNotYet = true
+			return errWakeSlotNotYet
+		case slotNone:
 			// Change-only, so a wake deferred pass after pass keeps its
 			// oldest line, the one the next pass's order reads.
 			w.logChanged(wake.Entry{At: now, Event: wake.EventDeferred, Reason: wakeReasonPassFull, Met: met})
-			return wakeRefusal(wakeReasonPassFull, "the %d sends of this pass went to wakes before this one in its order, or those didn't settle within the pass's budget; the next pass sends this one first", wakeDeliveriesPerPass)
+			return wakeRefusal(wakeReasonPassFull, "the %d sends of this pass all went to other wakes; the next pass sends this one first", wakeDeliveriesPerPass)
 		}
 		w.slotTaken = true
 	}
