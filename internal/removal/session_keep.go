@@ -71,6 +71,47 @@ type SessionFacts struct {
 	// with no date. An unattributed turn unknown for any other reason keeps
 	// nothing, as the person's activity doesn't.
 	UnattributedUnreadable bool
+	// KotoWait is what the workspace's waits command said about the
+	// session's koto wait. The zero value is no wait, or none asked.
+	KotoWait KotoWait
+}
+
+// KotoWaitState is what a waits read said about a session.
+type KotoWaitState int
+
+const (
+	// KotoWaitNone is no wait in effect, or a workspace that configures no
+	// waits command, so nothing was asked. It keeps nothing.
+	KotoWaitNone KotoWaitState = iota
+	// KotoWaitInEffect is a wait in effect: it keeps the unit whatever its
+	// items say.
+	KotoWaitInEffect
+	// KotoWaitCantTell is a read that settled nothing. It keeps the unit,
+	// so a read fault never lets one go.
+	KotoWaitCantTell
+)
+
+// KotoWait is a session's koto wait as the removal keep reads it. The caller
+// asked the workspace's waits command; the dates are parsed here by the
+// caller so a keep is judged only on times.
+type KotoWait struct {
+	State KotoWaitState
+	// WaitID is the wait's id, for a wait in effect.
+	WaitID string
+	// HasTime is true when the wait has a time item. TimeAt is the earliest
+	// time item's time that parsed, and TimeBad is true when any time item's
+	// time didn't parse. Either way the wait's date then comes from its time
+	// items: a TimeBad wait has no date and is due at once, whatever TimeAt
+	// holds, since the item that didn't parse may be the earliest.
+	HasTime bool
+	TimeAt  time.Time
+	TimeBad bool
+	// RecordedAt is when koto recorded the wait, zero when it's missing or
+	// didn't parse. A wait with no time item is dated from it.
+	RecordedAt time.Time
+	// Reason says why a read can't be told; AskedAt is when it was asked.
+	Reason  string
+	AskedAt time.Time
 }
 
 // LatestActivity is the later of the session's person activity and its last
@@ -230,8 +271,63 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		if s.Wait.Unreadable {
 			keeps = append(keeps, undatedKeep(unread+"its wait record can't be read"))
 		}
+		if k, ok := kotoWaitKeep(s.ID, s.KotoWait, p.WaitKeep, p.Now); ok {
+			keeps = append(keeps, k)
+		}
 	}
 	return keeps
+}
+
+// kotoWaitKeep is the keep a session's koto wait gives, ok false when it
+// gives none. A wait in effect keeps whatever its items say, so the wake
+// pass has an instance to send the turn into. Its date is fixed by the wait,
+// never by the time of the reap, so the keep comes due: the earliest time
+// item's time when the wait has one, and otherwise the wait's recorded time
+// plus keep (KeepReview when keep is zero). A date that can't be read gives
+// none, and the keep is due at once. A read that settled nothing keeps as
+// could not check, looked at again AnswerReview after the ask, as the mode
+// command's can't-tell keep is.
+func kotoWaitKeep(id string, w KotoWait, keep time.Duration, now time.Time) (Check, bool) {
+	switch w.State {
+	case KotoWaitInEffect:
+		evidence := "held by session " + id + ": waits on koto (" + w.WaitID + ")"
+		if w.HasTime {
+			if w.TimeBad {
+				return fixedKeep(evidence, time.Time{}, now), true
+			}
+			return fixedKeep(evidence, w.TimeAt, now), true
+		}
+		if keep <= 0 {
+			keep = KeepReview
+		}
+		return datedKeep(evidence, w.RecordedAt, keep, now), true
+	case KotoWaitCantTell:
+		c := datedKeep("session "+id+": its koto wait can't be read ("+w.Reason+")", w.AskedAt, AnswerReview, now)
+		c.Class = KeepCouldNotCheck
+		return c, true
+	}
+	return Check{}, false
+}
+
+// fixedKeep is a held keep looked at again at review itself, a date a fact
+// fixed ahead of time (a koto wait's time item), so a review in the future
+// is trusted, unlike datedKeep's set time. A zero review, or a zero now,
+// gives no date and the keep is due at once. The evidence says the same in
+// words, as datedKeep's does.
+func fixedKeep(evidence string, review, now time.Time) Check {
+	c := Check{Class: KeepHeld, Evidence: evidence}
+	if review.IsZero() || now.IsZero() {
+		c.Due = true
+		c.Evidence += "; no date to look again, due"
+		return c
+	}
+	c.Review = review.UTC()
+	c.Due = now.After(c.Review)
+	c.Evidence += "; look again " + c.Review.Format(time.RFC3339)
+	if c.Due {
+		c.Evidence += ", due"
+	}
+	return c
 }
 
 // answerKeep is the mode keep a workspace mode command's answer gives, ok

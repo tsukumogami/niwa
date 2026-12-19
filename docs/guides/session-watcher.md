@@ -1576,6 +1576,17 @@ refused after its claim, with nothing sent, puts the record back as it was,
 so a later pass can try. Only the wake's own steps inside retask's core write
 the record, under the instance's lock; the pass writes none. `niwa sessions
 --json` shows it as the row's `wake` object ([program-results.md](program-results.md)).
+The record leaves with its instance: every removal route removes the
+records of the sessions mapped to an instance once its directory is gone,
+under the same lock, and never before.
+
+**A koto wait keeps the instance.** A reap asks the same waits command, on
+its own, about each session mapped to a unit it judges, and keeps the unit
+while a wait is in effect, with a look-again date from the wait's earliest
+time item or its recorded time plus `[session.removal] wait_keep`. So a
+stopped worker's instance stays for the wake that would come back to it.
+[ephemeral-session-instances.md](ephemeral-session-instances.md) has the
+keep's lines and how to let the unit go.
 
 **A claim whose outcome was lost.** A wake claims the wait just before it
 sends, and settles the record once the send is done. A record that still

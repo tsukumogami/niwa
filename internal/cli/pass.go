@@ -695,6 +695,7 @@ func removalPolicy(cfg *config.WorkspaceConfig, env *removal.Env) removal.Policy
 	r := cfg.Session.Removal
 	p.IgnoredUnique = r.IgnoredUnique()
 	p.JobScratchUnique = r.JobScratchUnique()
+	p.WaitKeep = r.WaitKeepDuration()
 	p.ProofRemotes = append([]string(nil), r.ProofRemotes...)
 	for _, d := range r.Disposable {
 		p.Disposable = append(p.Disposable, d.Pattern)
