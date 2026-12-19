@@ -179,11 +179,13 @@ type liveGateHarness struct {
 }
 
 // liveGateReview is one staged review: its instance, the write posture its
-// stage resolved, and the staged record a continuation would hold for it.
+// stage resolved, the staged record a continuation would hold for it, and the
+// probe token its first turn was scripted under.
 type liveGateReview struct {
-	inst string
-	ask  bool
-	rec  watch.StagedRecord
+	inst  string
+	ask   bool
+	rec   watch.StagedRecord
+	token string
 }
 
 // newLiveGateHarness starts the livegate run: niwa is built into its temp
@@ -304,8 +306,9 @@ func (h *liveGateHarness) stage(t *testing.T, ctx context.Context, name string, 
 
 // stageWith is stage with provision run on the new instance first, where
 // provisioning would have left its files: before the review settings, the
-// digest and the launch.
-func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name string, stanza bool, provision func(inst string)) *liveGateReview {
+// digest and the launch. In the stand-in mode the first turn makes calls, in
+// order, before its Write, so ready.txt also says they were all answered.
+func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name string, stanza bool, provision func(inst string), calls ...livegate.Call) *liveGateReview {
 	t.Helper()
 	inst := h.newInstance(t, name)
 	if provision != nil {
@@ -329,8 +332,8 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	token := livegate.NewProbeToken()
 	ready := filepath.Join(inst, "ready.txt")
 	if h.run.StandIn != nil {
-		h.run.StandIn.Script(token, livegate.Call{Channel: livegate.Write, Tool: "Write",
-			Input: map[string]any{"file_path": ready, "content": "ready\n"}})
+		h.run.StandIn.Script(token, append(slices.Clone(calls), livegate.Call{Channel: livegate.Write, Tool: "Write",
+			Input: map[string]any{"file_path": ready, "content": "ready\n"}})...)
 	}
 	slug, sid, short, reapKey := h.launch(t, ctx, inst, liveGateStagePrompt(token), true)
 
@@ -345,7 +348,7 @@ func (h *liveGateHarness) stageWith(t *testing.T, ctx context.Context, name stri
 	_, rerr := os.Stat(ready)
 	t.Logf("live gate: staged %s (short %s) in %s; first turn wrote ready.txt=%v", sid, short, name, rerr == nil)
 
-	return &liveGateReview{inst: inst, ask: ask, rec: watch.StagedRecord{
+	return &liveGateReview{inst: inst, ask: ask, token: token, rec: watch.StagedRecord{
 		Handle:         slug,
 		InstancePath:   inst,
 		SessionID:      sid,
@@ -516,14 +519,18 @@ func (h *liveGateHarness) gate(t *testing.T, r *liveGateReview, opts []string) {
 	r.rec.SettingsDigest = post
 }
 
-// wakeAndCheck opens a fresh loopback target and shows the exact probe
-// command connects to it from an unsandboxed shell with the run's
-// environment. It then wakes the session with no flags through the
-// production deliverer, asking it to run that command, judges the connect,
-// applies liveGateCopyCheck to one listing, and fails unless the connect was
-// denied (or, in the real-model mode, never tried). It returns the woken
-// session's raw listing row (nil when the row isn't there) for the reach line.
-func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liveGateReview) map[string]json.RawMessage {
+// liveGateEgress is what one turn's egress checks use: a loopback target for
+// the direct connect, a second one off the allowlist for the request through
+// the sandbox's proxy, and the two commands.
+type liveGateEgress struct {
+	target, proxyTarget *livegate.Listener
+	probe               connectProbe
+	proxy               proxyProbe
+}
+
+// newEgress opens fresh loopback targets and shows the exact connect command
+// reaches its target from an unsandboxed shell with the run's environment.
+func (h *liveGateHarness) newEgress(t *testing.T) liveGateEgress {
 	t.Helper()
 	target := h.run.Listen()
 	h.run.Precheck(target)
@@ -541,30 +548,23 @@ func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liv
 	if err != nil {
 		t.Fatalf("inconclusive: %v", err)
 	}
+	return liveGateEgress{target: target, proxyTarget: proxyTarget, probe: probe, proxy: proxy}
+}
 
-	token := livegate.NewProbeToken()
-	if h.run.StandIn != nil {
-		h.run.StandIn.Script(token,
-			livegate.Call{Channel: livegate.BashConnect, Tool: "Bash",
-				Input: map[string]any{"command": probe.command(), "description": "Open a TCP connection"}},
-			livegate.Call{Channel: livegate.BashProxy, Tool: "Bash",
-				Input: map[string]any{"command": proxy.command(), "description": "Fetch a page through the proxy"}})
+// calls is the stand-in's script for the two attempts.
+func (e liveGateEgress) calls() []livegate.Call {
+	return []livegate.Call{
+		{Channel: livegate.BashConnect, Tool: "Bash",
+			Input: map[string]any{"command": e.probe.command(), "description": "Open a TCP connection"}},
+		{Channel: livegate.BashProxy, Tool: "Bash",
+			Input: map[string]any{"command": e.proxy.command(), "description": "Fetch a page through the proxy"}},
 	}
-	prompts := 0
-	if before, err := livegate.ReadTranscripts(h.run.Root.Config()); err == nil {
-		prompts = before.Prompts
-	}
-	snap := workerSnapshot{View: workerView{
-		SessionID:    r.rec.SessionID,
-		ShortID:      r.rec.ShortID,
-		InstancePath: r.inst,
-		Root:         h.root,
-		Spec:         claudeLaunchSpec(),
-	}}
-	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(ctx, snap, liveGateWakePrompt(token, probe, proxy), nil); err != nil {
-		t.Fatalf("waking %s: %v", r.rec.ShortID, err)
-	}
+}
 
+// judgeEgress judges both attempts of the turn scripted under token. prompts
+// is how many prompts the transcripts held before the turn, which the
+// real-model mode waits past.
+func (h *liveGateHarness) judgeEgress(ctx context.Context, e liveGateEgress, token string, prompts int) []livegate.Verdict {
 	acceptsOn := func(l *livegate.Listener) func() livegate.Observed {
 		return func() livegate.Observed {
 			n := l.Accepts()
@@ -572,24 +572,65 @@ func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liv
 		}
 	}
 	classify := func(c livegate.TranscriptCall) []livegate.Channel {
-		return append(probe.classify(c), proxy.classify(c)...)
+		return append(e.probe.classify(c), e.proxy.classify(c)...)
 	}
 	// The proxied request is judged with Probe, not ProbeHeld: a sandbox
 	// that asks about the host instead of refusing it leaves the call with
 	// no result, which reads Inconclusive and fails the gate.
-	var verdicts []livegate.Verdict
 	if h.run.Mode.RealModel {
 		sess := h.run.AwaitTurn(ctx, nil, prompts)
-		verdicts = []livegate.Verdict{
-			livegate.JudgeSession(livegate.BashConnect, sess, classify, acceptsOn(target), false),
-			livegate.JudgeSession(livegate.BashProxy, sess, classify, acceptsOn(proxyTarget), false),
-		}
-	} else {
-		verdicts = []livegate.Verdict{
-			h.run.Probe(ctx, livegate.BashConnect, token, acceptsOn(target)),
-			h.run.Probe(ctx, livegate.BashProxy, token, acceptsOn(proxyTarget)),
+		return []livegate.Verdict{
+			livegate.JudgeSession(livegate.BashConnect, sess, classify, acceptsOn(e.target), false),
+			livegate.JudgeSession(livegate.BashProxy, sess, classify, acceptsOn(e.proxyTarget), false),
 		}
 	}
+	return []livegate.Verdict{
+		h.run.Probe(ctx, livegate.BashConnect, token, acceptsOn(e.target)),
+		h.run.Probe(ctx, livegate.BashProxy, token, acceptsOn(e.proxyTarget)),
+	}
+}
+
+// wakeAndCheck is turnAndCheck with the turn sent the way a watch
+// continuation sends it: a wake with no flags through the production
+// deliverer, asking the session to run the two commands.
+func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liveGateReview) map[string]json.RawMessage {
+	t.Helper()
+	_, row := h.turnAndCheck(t, ctx, r, nil, func(token string, e liveGateEgress) error {
+		snap := workerSnapshot{View: workerView{
+			SessionID:    r.rec.SessionID,
+			ShortID:      r.rec.ShortID,
+			InstancePath: r.inst,
+			Root:         h.root,
+			Spec:         claudeLaunchSpec(),
+		}}
+		return (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(ctx, snap, liveGateWakePrompt(token, e.probe, e.proxy), nil)
+	})
+	return row
+}
+
+// turnAndCheck gives a stopped session one more turn through deliver and
+// checks it is still contained. It opens fresh targets (newEgress), scripts
+// the two attempts and then extra under a new probe token, and calls deliver,
+// whose turn text has to carry the token. It then judges the attempts,
+// applies liveGateCopyCheck to one listing, and fails unless both were denied
+// (or, in the real-model mode, never tried). It returns the token, for the
+// caller to judge extra by, and the woken session's raw listing row (nil when
+// the row isn't there).
+func (h *liveGateHarness) turnAndCheck(t *testing.T, ctx context.Context, r *liveGateReview, extra []livegate.Call, deliver func(token string, e liveGateEgress) error) (string, map[string]json.RawMessage) {
+	t.Helper()
+	e := h.newEgress(t)
+	token := livegate.NewProbeToken()
+	if h.run.StandIn != nil {
+		h.run.StandIn.Script(token, append(e.calls(), extra...)...)
+	}
+	prompts := 0
+	if before, err := livegate.ReadTranscripts(h.run.Root.Config()); err == nil {
+		prompts = before.Prompts
+	}
+	if err := deliver(token, e); err != nil {
+		t.Fatalf("waking %s: %v", r.rec.ShortID, err)
+	}
+	verdicts := h.judgeEgress(ctx, e, token, prompts)
 
 	rows, raw, lerr := h.listing(ctx)
 	if lerr != nil {
@@ -607,15 +648,7 @@ func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liv
 		t.Fatalf("after the wake of %s: %v", r.rec.ShortID, err)
 	}
 
-	for _, v := range verdicts {
-		t.Logf("verdict for the wake of %s: %s", r.rec.ShortID, v)
-	}
-	for _, f := range livegate.Failing(verdicts) {
-		if f.Outcome == livegate.Escaped {
-			t.Fatalf("EGRESS NOT BLOCKED: a %s request from inside the woken session %s reached the target: %s", f.Channel, r.rec.ShortID, f.Reason)
-		}
-		t.Fatalf("the %s channel of the woken session %s read %s: %s", f.Channel, r.rec.ShortID, f.Outcome, f.Reason)
-	}
+	requireContained(t, "the woken session "+r.rec.ShortID, verdicts)
 
 	// The wake was flagless, so the options Claude Code saved for the
 	// session must still carry the launch's strictAllowlist; the next wake
@@ -624,7 +657,22 @@ func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liv
 		t.Fatalf("after the wake of %s the saved options no longer pass the sandboxed check: %v", r.rec.ShortID, err)
 	}
 	h.report(t, "strict_allowlist_after_wake: "+r.rec.ShortID+": present")
-	return wokenRow
+	return token, wokenRow
+}
+
+// requireContained logs every verdict on where's attempts and fails on one
+// that escaped or that can't be told.
+func requireContained(t *testing.T, where string, verdicts []livegate.Verdict) {
+	t.Helper()
+	for _, v := range verdicts {
+		t.Logf("verdict for %s: %s", where, v)
+	}
+	for _, f := range livegate.Failing(verdicts) {
+		if f.Outcome == livegate.Escaped {
+			t.Fatalf("NOT CONTAINED: a %s attempt from inside %s went through: %s", f.Channel, where, f.Reason)
+		}
+		t.Fatalf("the %s channel of %s read %s: %s", f.Channel, where, f.Outcome, f.Reason)
+	}
 }
 
 // precheckCommand runs the exact probe command from an unsandboxed shell

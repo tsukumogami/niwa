@@ -456,21 +456,25 @@ records, and the wake builds the `workerView` each one's own path builds:
   `Staged` set to that record, `Record` nil, the Claude launch spec, the
   dispatch unset list, and credentials withheld. With `Record` nil,
   `checkOptionsAndPolicy` would refuse `invalid-record`, so the wake doesn't
-  run it for a review, and its own hooks run watch's checks in its place. Its
-  PreStop re-reads the staged record under the lock and refuses if the
-  session id, short id, instance, dispatched head or settings digest changed,
-  or if a watch continuation is pending on it (`ContinuationHalted` set). It
-  runs watch's two-way liveness check and its saved-options check
-  (`CheckReviewSavedOptions`), then `reviewWakePrecheck`, which checks the
-  review settings sources, the settings files against the staged digest, the
-  staged digest itself and the review secrets. Its PreWake runs the review
-  wake gate, which re-applies the review settings and refuses a digest that
-  changed anywhere else, then saves the staged record with the digest after
-  the re-apply. Unlike watch, it fetches nothing and moves no head. The
-  review is woken on the head it was reviewing. If the pull request's head
-  has moved past that one, the wake refuses with `head-moved` and leaves the
-  review to watch's own continuation, which sends the re-review turn for the
-  new head.
+  run it for a review. `retaskCore`'s first step, the review guard, stands in
+  for it: before any lock it checks the staged record's session id, the
+  saved options against the record's launch options digest, and the instance
+  settings against its settings digest. Each refusal is recorded as a hold
+  under the guard's own word. The wake's PreStop then re-reads the staged
+  record under the lock and refuses if the session id, short id, instance,
+  dispatched head or either digest changed, or if a watch continuation is
+  pending on it (`ContinuationHalted` set). It runs watch's liveness check
+  and its saved-options check (`CheckReviewSavedOptions`), then
+  `reviewWakePrecheck`, which checks the review settings sources, the
+  settings files against the staged digest, the staged digest itself and the
+  review secrets. Its PreWake runs the review wake gate, which re-applies the
+  review settings and refuses a digest that changed anywhere else, then saves
+  the staged record with the digest after the re-apply. Unlike watch, it
+  moves no head. The review is woken on the head it was reviewing. The pass
+  reads the pull request's head before the lock, and if it has moved past
+  that one, the wake is held `head-moved`. `niwa watch`'s own continuation
+  sends the re-review turn for the new head, and the first pass after that
+  sends the wake.
 
 The pieces of watch's continuation the wake reuses (the staged record read,
 the precheck, the gate) move behind functions both callers call, so a change
@@ -547,20 +551,23 @@ Decision 4's dialog conditions. Then it claims. A failed or mismatched read
 at either point refuses, records can't tell or the reason, and claims
 nothing, so a later pass may try again.
 
-*Reviews.* For a `niwa watch` review, whose wait is host-attested with
-`--ended-by-host niwa`, the review guard's clear is the last step of the
-wake's PreDeliver, right after the claim. `retaskCore` has no hook between
-PreDeliver and the ledger entry, and needs none. If the clear fails,
-PreDeliver releases the claim and refuses, and nothing is sent. An idle wake
-of any other session ends nothing in koto, because the worker's own hook ends
-the wait when the turn runs.
+*Reviews.* A `niwa watch` review's wait is host-attested with
+`--ended-by-host niwa`, so something has to end it in koto once the review
+has its turn. That clear isn't built yet: it comes with the need path in
+`DESIGN-watch-session-roles.md`. Until then the wait stays open in koto after
+the wake, and the wake record is what keeps a second turn from going out for
+it. Once built, the clear is the last step of the wake's PreDeliver, right
+after the claim. `retaskCore` has no hook between PreDeliver and the ledger
+entry, and needs none. If the clear fails, PreDeliver releases the claim and
+refuses, and nothing is sent. An idle wake of any other session ends nothing
+in koto, because the worker's own hook ends the wait when the turn runs.
 
 *A refusal after the claim.* `retaskCore` tells PostCommit about any refusal
 from PreDeliver on, the pending authority notice and the ledger append
 included. On a refused result PostCommit puts the record back to its state
 before the claim and logs `refused`, so a later pass may try again. For a
-review whose host wait the clear already ended, there's nothing left to try:
-the record becomes `refused` with the reason, and the review's next turn comes
+review whose host wait that clear already ended, there's nothing left to
+try: the record becomes `refused` with the reason, and the review's next turn comes
 from `niwa watch` on its own trigger, as it does today.
 
 *Crash between claim and delivery.* A run that holds the instance lock and
@@ -940,15 +947,15 @@ chosen for a settled need.
 4. With no met item, move on. With a met item, call `retaskCore` with kind
    `wake`, up to eight at a time, whether the switch is on or off. The pass
    writes no record itself.
-5. Inside `retaskCore`, under the instance lock: classify again and refuse
-   anything not accepted. Then the wake's PreStop, before any stop: the
+5. Inside `retaskCore`, the review guard first, for a review, then under the
+   instance lock: classify again and refuse anything not accepted. Then the wake's PreStop, before any stop: the
    switch (off writes `held` and refuses), the wait, the limits, a review's
    watch checks, and for a stop-first wake the arm and the dialog
    conditions. Then the stop, only for a live waiting session on an armed
    host, then PreWake (a review's settings gate), then PreDeliver, which
    makes the final reads of the switch, the wait, the quiet period and the
-   wake limit, and claims. For a review it then clears the host wait. After
-   that come the ledger entry `retask`, the delivery, and PostCommit writing
+   wake limit, and claims. For a review it then clears the host wait, once
+   that clear is built. After that come the ledger entry `retask`, the delivery, and PostCommit writing
    the outcome to the record and the log.
 
 **Workspace configuration example.**
@@ -969,19 +976,15 @@ to stop carrying signal-less `event` items before any koto that refuses them
 is released, and niwa has to set `KOTO_WAKE_WATCHER` before koto refuses
 signal-less `time` and `checks` items at `wait set`.
 
-**Dependencies not on main yet.** Three pieces this design builds on are
-designed or in review but not merged:
-
-- the needs answer and its wrapper, in review in #1223, which the `waits`
-  table reuses;
-- the review guard and its allow list, from `DESIGN-watch-session-roles.md`,
-  which kind `wake` joins;
-- the `review-followup` caller kind from the same design, which shares the
-  review path the wake uses.
-
-Step 4 needs the first. Step 6's review half needs the other two. Without
-them, step 6 ships for dispatched workers only, and reviews are found but
-recorded `held` with reason `review-path-missing`.
+**What the review half waits on.** It builds on two pieces from
+`DESIGN-watch-session-roles.md`, both on main since niwa#1326: the review
+guard, whose callers kind `wake` joins, and the `review-followup` caller
+kind, which shares the review path the wake uses. It also waits on a live
+check. A review reads untrusted pull-request content, and nobody has shown
+on a real Claude Code session that its containment still holds after a turn
+niwa sent it (niwa#1333). Until that check has passed for a turn the wake
+sent, step 6 ships for dispatched workers only, and the review half isn't
+merged.
 
 1. **shirabe's templates** (tsukumogami/shirabe#2867). This makes the
    template changes in Decision 5's table, widens the waiting rule, and
@@ -1062,9 +1065,9 @@ is acted on only with a launch record niwa wrote, which `retaskCore` re-reads
 under the lock, with the saved-options and policy checks. A review has no
 launch record. It's acted on only with the staged record `niwa watch` wrote
 when it staged the review, which the wake's PreStop re-reads under the lock
-and compares field by field, and only after watch's own checks pass: the
-two-way liveness check, the review's saved options, and the settings
-sources, settings digest and secrets checks. A mapping that names neither
+and compares field by field, and only after the review guard and watch's own
+checks pass: the launch options and settings digests, the liveness check,
+the review's saved options, and the settings sources and secrets checks. A mapping that names neither
 record is never woken. A session id must match niwa's id grammar before it
 names a record file.
 
@@ -1191,7 +1194,8 @@ restraint.
 - A live idle session with a met wait waits until its process ends. If
   something keeps it running indefinitely, it isn't woken by the pass; after
   three intervals a person is alerted instead.
-- Reviews can't be woken until the review guard and `review-followup` land.
+- Reviews can't be woken until a live check has shown one is still contained
+  after a turn the wake sent it (niwa#1333).
 - Three releases in three repositories have to go out in order: shirabe's
   template fix, then niwa's launch variable, then koto's refusal.
 - A run a person starts by hand records its `checks` and `time` waits

@@ -415,7 +415,7 @@ func TestReviewFollowup_RefusedReviewStaysResolvable(t *testing.T) {
 // The review guard by caller kind: a kind with no review handling is refused
 // not-dispatched before anything runs; watch is let through to its own
 // hooks; the wake is checked first, so drifted settings refuse it before its
-// PreStop (where its review hold lives), and a clean review reaches PreStop.
+// PreStop, and a clean review reaches PreStop.
 func TestReviewGuard_ByCallerKind(t *testing.T) {
 	view := func(f *watchContinueFixture, t *testing.T) workerView {
 		return reviewFollowupView(reviewMatch{Root: f.root, Record: f.loadRecord(t)})
@@ -485,7 +485,7 @@ func TestReviewGuard_ByCallerKind(t *testing.T) {
 			Kind: retaskCallerWake, Prompt: "x", Target: watchCharSessionID,
 			PreStop: func(context.Context, workerSnapshot) error {
 				reached = true
-				return &retaskHookRefusal{Reason: "review-path-missing", Detail: "held"}
+				return &retaskHookRefusal{Reason: wakeReasonSwitchOff, Detail: "held"}
 			},
 		})
 		if !reached {

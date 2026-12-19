@@ -208,7 +208,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7" {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"head":{"sha":%q,"repo":{"clone_url":%q}}}`, f.currentHead(), watchCharCloneURL)
+			fmt.Fprintf(w, `{"state":"open","head":{"sha":%q,"repo":{"clone_url":%q}}}`, f.currentHead(), watchCharCloneURL)
 			return
 		}
 		if h := f.githubHandler(); h != nil {
