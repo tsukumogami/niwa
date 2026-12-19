@@ -581,18 +581,36 @@ an entry says, and their reason says no role lifts them:
   link anywhere below it, or more than 10,000 entries;
 - a glob that expands past the gate's bound, or whose protected matches
   aren't all lifted;
-- a write inside a path another write target on the same line names;
+- a path with a `..` after a name, since what it names depends on whether
+  that name is a link;
 - a write the gate can't place against the instance root.
 
 The path is checked both as written and with every symlink resolved, and
 both must be named by the session's entries, so a symlink already in the
 checkout can't carry a lifted write somewhere else. A link the same command
 line creates, copies or moves in doesn't exist yet when the gate decides, so
-the gate can't resolve it. So a write inside a path another write on the
-same line names is never lifted: after `cp -R src public/dot-niwa/.niwa/hooks/d`,
-a write to `public/dot-niwa/.niwa/hooks/d/x` on that line is refused, since
-`src` may hold a link. Two writes side by side, neither inside the other,
-are each lifted. A refused write names what would
+the gate can't resolve it. Two kinds of write that a role lifts as a call of
+their own are therefore refused on a longer line:
+
+- **A write at, or inside, another write target on the same line.** After
+  `cp -R src public/dot-niwa/.niwa/hooks/d`, a write to
+  `public/dot-niwa/.niwa/hooks/d/x` on that line is refused, and so is a
+  second write to `.../hooks/d` itself, since `src` may hold a link or be
+  one. The paths are compared as written and resolved, so another spelling of
+  the same directory counts. A write in a loop, or in the command `xargs`,
+  `find -exec`, `fd -x` or `parallel` runs, counts as more than one.
+  `cp a.sh .../hooks/ && chmod +x .../hooks/a.sh` is refused this way too.
+- **A write on a line with a command niwa can't list every path of.** niwa
+  knows where the shell's own commands and the common file commands write,
+  and which git subcommands leave the working tree alone (`add`, `commit`,
+  `status`, `diff` and the like). Any other program on the line, such as
+  `tar`, `unzip`, `ditto`, `rsync`, `git clone`, `git checkout`, `make` or a
+  script, may put a link at a path the gate doesn't see, so no write on that
+  line is lifted, whether or not its path exists yet.
+
+Each reason says to run the write as a separate Bash call, and the gate then
+resolves whatever the earlier call left. Two writes side by side, neither
+inside the other, are each lifted. Any other refused write names what would
 lift it: the declared role whose entry names it, or the base
 `[authority.roles.<name>] writes` key when no entry does, or that no role
 lifts it.

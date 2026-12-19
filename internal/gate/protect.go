@@ -133,10 +133,12 @@ func inWakeTree(cs []string) bool {
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
-// Dir is unknown is matched by pattern only.
-func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation {
+// Dir is unknown is matched by pattern only. cmds are the commands of the line
+// ws came from: what else the line writes decides whether a role can lift a
+// write (lineWrites.reason).
+func ResolveWrites(ws []shellops.WriteTarget, cmds []shellops.Command, env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
-	written := writtenPaths(ws, env)
+	line := newLineWrites(ws, cmds, env)
 	for i, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
@@ -189,11 +191,14 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 				lifts = LiftPaths(w.Path, e)
 			}
 		}
-		if lifts != nil && insideWritten(i, written) {
-			lifts = nil
+		lineReason := ""
+		if lifts != nil {
+			if lineReason = line.reason(i); lineReason != "" {
+				lifts = nil
+			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftPaths: lifts}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LineReason: lineReason, LiftPaths: lifts}
 			if wakeHit {
 				op.Reason = ReasonWakeFiles
 			}
@@ -201,63 +206,6 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		}
 	}
 	return out
-}
-
-// writtenPaths returns each write target's absolute, cleaned, case-folded
-// path, or "" for one the gate can't place; a glob target gives the
-// directory before its first glob component.
-func writtenPaths(ws []shellops.WriteTarget, env PathEnv) []string {
-	out := make([]string, len(ws))
-	for i, w := range ws {
-		if w.Path == "" || w.Path == shellops.NonLiteral {
-			continue
-		}
-		p := w.Path
-		if !filepath.IsAbs(p) {
-			cwd := env.Cwd
-			switch {
-			case w.Dir == "":
-				cwd = ""
-			case filepath.IsAbs(w.Dir):
-				cwd = w.Dir
-			case cwd != "":
-				cwd = filepath.Join(cwd, w.Dir)
-			}
-			if cwd == "" || !filepath.IsAbs(cwd) {
-				continue
-			}
-			p = filepath.Join(cwd, p)
-		}
-		p = filepath.Clean(p)
-		if hasGlob(p) {
-			cs := strings.Split(p, string(filepath.Separator))
-			for j, c := range cs {
-				if hasGlob(c) {
-					p = strings.Join(cs[:j], string(filepath.Separator))
-					break
-				}
-			}
-		}
-		out[i] = strings.Join(foldAll(strings.Split(p, string(filepath.Separator))), "/")
-	}
-	return out
-}
-
-// insideWritten reports whether write target i lies strictly inside a path
-// another write target on the same line names. That write may put a
-// symbolic link there (ln, cp or mv of a tree holding one) after the gate
-// decides, so target i's path can't be resolved now and no role lifts it.
-func insideWritten(i int, written []string) bool {
-	p := written[i]
-	if p == "" {
-		return false
-	}
-	for j, q := range written {
-		if j != i && q != "" && strings.HasPrefix(p, strings.TrimSuffix(q, "/")+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 // enclosesProtected reports whether p, a path ProtectedWrite protects, is
@@ -344,7 +292,7 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 {
 				continue
 			}
-			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via})
+			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Again: c.Again})
 		}
 	}
 	return out

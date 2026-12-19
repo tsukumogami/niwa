@@ -142,6 +142,10 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// LineReason, for Kind GateWrite, says why a write a role could lift
+	// isn't lifted on this line, or is empty. The gate's write resolver
+	// sets it, and then leaves LiftPaths nil.
+	LineReason string
 	// LiftPaths, for Kind GateWrite, are the instance-relative paths a
 	// role's writes entry must name for the write to be lifted: the target
 	// as written and resolved, each glob match's too. Nil when no role can
@@ -214,6 +218,9 @@ type Command struct {
 	// (tee's file operands count as a file), so a writer printing to the
 	// terminal has none.
 	Emits string
+	// Again is set when the line may run the command more than once, as
+	// WriteTarget's is.
+	Again bool
 }
 
 // WriteTarget is a literal path a command writes, removes or renames: a
@@ -224,6 +231,10 @@ type WriteTarget struct {
 	Path string
 	Dir  string
 	Via  string
+	// Again is set when the line may write the target more than once: two
+	// commands name it, or one that names it may run again (in a loop, a
+	// function, or under xargs, find -exec, fd -x or parallel).
+	Again bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may
@@ -399,8 +410,8 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 			c.addOp(o)
 		}
 		c.merge(first)
-		c.cmds = append(first.cmds, c.cmds...)
-		c.writes = append(first.writes, c.writes...)
+		c.cmds = mergeReadings(first.cmds, c.cmds, commandKey)
+		c.writes = mergeReadings(first.writes, c.writes, writeKey)
 		c.refs = append(first.refs, c.refs...)
 	}
 	c.arithVerdict()
