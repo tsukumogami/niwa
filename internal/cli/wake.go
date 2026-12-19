@@ -275,8 +275,11 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 		if f.Since != "" {
 			line += " since " + f.Since
 		}
-		if f.State == wake.StateHeld {
+		switch {
+		case f.State == wake.StateHeld:
 			line += wakeReleaseText(home, c.SessionID, f.Reason)
+		case f.State == wake.StateSpent && f.Reason == wakeReasonOutcomeLost:
+			line += "; the wake was lost, and niwa retask delivers the lost turn"
 		}
 		fmt.Fprintln(out, line)
 	}
@@ -318,6 +321,10 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	switch reason {
 	case wakeReasonSwitchOff:
 		return "; sent once niwa wake on is run"
+	case wakeReasonRunning:
+		return "; still running; woken once its process ends"
+	case wakeReasonRunningOverdue:
+		return "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
 	case wakeReasonQuietPeriod:
 		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.QuietUntil != nil {
 			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after a person's last turn in it"

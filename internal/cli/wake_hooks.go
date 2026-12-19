@@ -26,9 +26,11 @@ import (
 // the switch, in that order, before anything is stopped or sent. A claim it
 // finds was left by a claimer that died, since a live one would still hold
 // the lock: it marks the record spent and refuses, so that wait is never
-// woken. A limit, or the switch off, records the wake held under its reason
-// and refuses. A limit is named before the switch, since turning the switch
-// on wouldn't release it. PreDeliver makes the final reads of the wait, the
+// woken. A live idle session with a met item is held running, and marked
+// running-overdue once that hold has stood for wakeRunningOverdue; the pass
+// never stops it. A limit, or the switch off, records the wake held under
+// its reason and refuses. A limit is named before the switch, since turning
+// the switch on wouldn't release it. PreDeliver makes the final reads of the wait, the
 // wake limit, the quiet period and the switch, and then claims the wait, as
 // its last step, so a refusal anywhere before the claim leaves no claim.
 // PostCommit settles the claim: delivered when the turn was taken,
@@ -41,14 +43,20 @@ import (
 // internal/clidoc's WakeHoldReasons records; a test fails when one isn't
 // there.
 const (
-	wakeReasonSwitchOff    = "switch-off"
-	wakeReasonRunning      = "running"
-	wakeReasonAlreadyWoken = "already-woken"
-	wakeReasonOutcomeLost  = "outcome-lost"
-	wakeReasonWaitChanged  = "wait-changed"
-	wakeReasonNotMet       = "not-met"
-	wakeReasonCantTell     = "cant-tell"
-	wakeReasonRecord       = "record-unreadable"
+	wakeReasonSwitchOff = "switch-off"
+	// wakeReasonRunning holds a session the listing shows live and idle with
+	// a met item: the pass never stops it, and wakes it once its process ends.
+	// A session in any other live state is refused with it, holding nothing.
+	wakeReasonRunning = "running"
+	// wakeReasonRunningOverdue marks a running hold that has stood for the
+	// same wait for wakeRunningOverdue: a person is alerted.
+	wakeReasonRunningOverdue = "running-overdue"
+	wakeReasonAlreadyWoken   = "already-woken"
+	wakeReasonOutcomeLost    = "outcome-lost"
+	wakeReasonWaitChanged    = "wait-changed"
+	wakeReasonNotMet         = "not-met"
+	wakeReasonCantTell       = "cant-tell"
+	wakeReasonRecord         = "record-unreadable"
 	// wakeReasonStoppedOnPurpose holds a session a person stopped with niwa
 	// stop, until a turn in the session is newer than the stop note.
 	wakeReasonStoppedOnPurpose = "stopped-on-purpose"
@@ -73,6 +81,11 @@ const (
 	wakeLimit = 10
 	// wakeQuietPeriod is how long after a person's turn no wake is sent.
 	wakeQuietPeriod = 15 * time.Minute
+	// wakeRunningOverdue is how long a session may stay held running for one
+	// wait before it is marked running-overdue: three of the pass's
+	// two-minute intervals. Time decides it, not a count of passes, so two
+	// passes run back to back can't mark a session overdue.
+	wakeRunningOverdue = 3 * 2 * time.Minute
 )
 
 // The limits' reads, variables so a test can answer them: the person's last
@@ -180,12 +193,14 @@ func (w *wakeRun) switchOn() bool {
 	return err == nil
 }
 
-// heldFor is one hold: its reason, what the refusal says, and for a
-// quiet-period hold when the period ends.
+// heldFor is one hold: its reason, what the refusal says, for a
+// quiet-period hold when the period ends, and for a running-overdue mark the
+// time the running hold began, which the mark keeps.
 type heldFor struct {
 	reason     string
 	detail     string
 	quietUntil *time.Time
+	since      *time.Time
 }
 
 // hold records the wake held for h with the wait's met items, and refuses
@@ -196,7 +211,8 @@ type heldFor struct {
 // already-woken (the callers refuse that case before they hold). A claimed
 // record is never replaced whatever its wait: overwriting it would drop the
 // claim before a pass could mark it spent. The held record carries the
-// session's wake count forward.
+// session's wake count forward. A hold that names its own since (the
+// running-overdue mark) keeps that time.
 func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record, met []string, h heldFor) error {
 	if rec != nil && rec.WaitID == w.target.WaitID && wake.Woken(rec.State) {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
@@ -206,7 +222,10 @@ func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record, met []string, h heldF
 	}
 	now := w.now().UTC()
 	since := &now
-	if rec != nil && rec.State == wake.StateHeld && rec.WaitID == w.target.WaitID && rec.Reason == h.reason && rec.HeldSince != nil {
+	switch {
+	case h.since != nil:
+		since = h.since
+	case rec != nil && rec.State == wake.StateHeld && rec.WaitID == w.target.WaitID && rec.Reason == h.reason && rec.HeldSince != nil:
 		since = rec.HeldSince
 	}
 	held := wake.Record{
@@ -377,9 +396,11 @@ func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor,
 }
 
 // preStop runs under the lock before any stop: the record, the session's
-// state, the wait, the limits and the switch, in that order. A session that
-// isn't stopped is refused before anything else is read, so only a stopped
-// session's wake is ever held.
+// state, the wait, the limits and the switch, in that order. A live idle
+// session with a met item is held running, or running-overdue, after its
+// wait is read, and nothing past that is read; a session in any other live
+// state is refused running before its wait is read and holds nothing. So
+// only a stopped session reaches the limits and the switch.
 func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	rec, err := w.readRecord()
 	if err != nil {
@@ -393,12 +414,18 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	if rec != nil && rec.WaitID == w.target.WaitID && wake.Settled(rec.State) {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
 	}
-	if s.State != stoppedWithEntry {
+	if s.State != stoppedWithEntry && s.State != liveIdle {
 		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)
 	}
 	met, err := w.checkWait(s)
 	if err != nil {
 		return err
+	}
+	if s.State == liveIdle {
+		// The count is read first, so the hold carries it.
+		now := w.now().UTC()
+		w.readCount(s, rec, now)
+		return w.hold(s, rec, met, w.runningHold(rec, now))
 	}
 	h, err := w.limits(s, rec, w.now())
 	if err != nil {
@@ -415,6 +442,32 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 
 // switchOffHold is the hold the switch off gives.
 var switchOffHold = heldFor{reason: wakeReasonSwitchOff, detail: "the wake pass is off on this host"}
+
+// runningHold is the hold for a live idle session with a met item of the
+// run's wait, at now. A record already held running or running-overdue for
+// the same wait is marked running-overdue once wakeRunningOverdue has passed
+// since its held_since, keeping that time, and one already running-overdue
+// stays so. Any other record, or a newer wait, starts a running hold.
+func (w *wakeRun) runningHold(rec *wake.Record, now time.Time) heldFor {
+	running := heldFor{reason: wakeReasonRunning, detail: "the session is still running; the wake pass never stops it, and wakes it once its process ends"}
+	if rec == nil || rec.State != wake.StateHeld || rec.WaitID != w.target.WaitID || rec.HeldSince == nil {
+		return running
+	}
+	switch rec.Reason {
+	case wakeReasonRunningOverdue:
+	case wakeReasonRunning:
+		if now.Sub(*rec.HeldSince) < wakeRunningOverdue {
+			return running
+		}
+	default:
+		return running
+	}
+	return heldFor{
+		reason: wakeReasonRunningOverdue,
+		detail: fmt.Sprintf("the session is still running past three passes with a met item of wait %s; the pass alerts a person over the alert route, when one is set", w.target.WaitID),
+		since:  rec.HeldSince,
+	}
+}
 
 // preDeliver runs under the lock after the final re-read and before the
 // ledger entry: the record, the wait, the wake limit and the quiet period

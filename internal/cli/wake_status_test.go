@@ -46,6 +46,8 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 		{wakeReasonStoppedOnPurpose, nil, "; a person stopped it with niwa stop, and their next turn in the session releases it"},
 		{wakeReasonWakeLimit, nil, "; woken 10 times since a person last typed in it, and their next turn in the session releases it"},
 		{wakeReasonUnitOver, nil, "; its unit is marked over, and the removal takes the unit"},
+		{wakeReasonRunning, nil, "; still running; woken once its process ends"},
+		{wakeReasonRunningOverdue, nil, "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reason, func(t *testing.T) {
@@ -56,6 +58,17 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 				t.Fatalf("status = %q, want the line %q", got, want)
 			}
 		})
+	}
+}
+
+// A spent record whose wake was lost says niwa retask delivers the lost turn.
+func TestWakeStatusSaysALostWakeIsDeliveredByHand(t *testing.T) {
+	f := newWakePassFixture(t)
+	at := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	got := statusOf(t, f, wake.Record{WaitID: passWait, State: wake.StateSpent, Reason: wakeReasonOutcomeLost, SettledAt: &at})
+	want := answerTestSession + ": spent (outcome-lost) for wait w-1 since 2026-12-18T10:00:00Z; the wake was lost, and niwa retask delivers the lost turn\n"
+	if !strings.Contains(got, want) {
+		t.Fatalf("status = %q, want the line %q", got, want)
 	}
 }
 

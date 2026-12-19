@@ -53,6 +53,7 @@ func WakeUnknownReasons() []Reason {
 const (
 	WakeHoldSwitchOff        = "switch-off"
 	WakeHoldRunning          = "running"
+	WakeHoldRunningOverdue   = "running-overdue"
 	WakeHoldAlreadyWoken     = "already-woken"
 	WakeHoldOutcomeLost      = "outcome-lost"
 	WakeHoldWaitChanged      = "wait-changed"
@@ -68,7 +69,8 @@ const (
 
 var wakeHoldReasons = []Reason{
 	{WakeHoldSwitchOff, "The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake"},
-	{WakeHoldRunning, "The session isn't stopped; the wake pass wakes only a stopped session"},
+	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live session in any other state the wake reaches is refused with this word and holds nothing"},
+	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route"},
 	{WakeHoldAlreadyWoken, "The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent"},
 	{WakeHoldOutcomeLost, "A run claimed the wait and ended before it settled; the wait is spent and gets no wake"},
 	{WakeHoldWaitChanged, "Read again under the lock, the session's wait is no longer the one the pass read"},
