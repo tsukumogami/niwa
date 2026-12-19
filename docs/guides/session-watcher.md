@@ -1890,6 +1890,14 @@ read to the end, whatever they showed, and fails only when it couldn't
 observe a job. Run it again after each Claude Code version bump, since the
 behaviour can change with any release.
 
+Results, on Claude Code (pending: the probe hasn't run yet):
+
+| Job | Process after the turn | Classes read |
+|---|---|---|
+| `idle` | pending | pending |
+| `shell` | pending | pending |
+| `monitor` | pending | pending |
+
 ## Idle workers whose parent is gone
 
 A dispatched worker can record a question for the session that dispatched
