@@ -104,6 +104,16 @@ var gateWriteFormsDenied = []string{
 	`sh -c 'shift() { :; }; shift; for f in "$@"; do rm "$f"; done' _ .niwa/x`,
 	`sh -c 'shift() { :; }; shift; g=$1; rm "$g"' _ .niwa/x`,
 	`sh -c 'shift; shift() { :; }; rm "$1"' _ a .niwa/x`,
+	// A shift under a condition may not run; builtin and command shift run
+	// the builtin.
+	`bash -c 'true && shift; rm "$1"' _ notes.txt .niwa/x`,
+	`bash -c 'builtin shift; rm "$1"' _ notes.txt .niwa/x`,
+	`bash -c 'command shift; rm "$1"' _ notes.txt .niwa/x`,
+	// ${!n} with an operator, and words after one of unknown field count.
+	`bash -c 'n=#; rm "${!n:-x}"' _ notes.txt .niwa/x`,
+	`bash -c 'rm "$2"' _ $X notes.txt .niwa/x`,
+	`bash -c 'rm "$2"' _ "$@" notes.txt .niwa/x`,
+	`bash -c 'rm "$2"' _ $(cat list) notes.txt .niwa/x`,
 	`sh -c '(shift() { :; }); shift; rm "$1"' _ notes.txt .niwa/x`,
 	`shift() { :; }; sh -c 'shift; rm "$1"' _ notes.txt .niwa/x`,
 	`sh -c '(shift() { :; }); shift; g=$1; rm "$g"' _ notes.txt .niwa/x`,
@@ -135,6 +145,8 @@ var gateWriteFormsAllowed = []string{
 	`sh -c 'for f; do rm "$f"; done' _ "$X" notes.txt`,
 	// One quoted field keeps $# known.
 	`bash -c 'rm "${!#}"' _ "$X" notes.txt`,
+	`bash -c 'rm "$1"' _ notes.txt $X`,
+	`bash -c 'builtin shift; rm "$1"' _ .niwa/x notes.txt`,
 	"find build | parallel rm",
 	// A later assignment that drops the match is no copy of it.
 	`find .niwa -exec sh -c 'f="$1"; f=notes.txt; shift; rm "$f"' _ {} \;`,
