@@ -256,6 +256,11 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 	a.attributed = append(a.attributed, instances...)
 	if a.env == nil {
 		a.env = newRemovalEnv(a.root, userHomeDir(), os.Getenv("PATH"))
+		if a.verdictOnly {
+			// The question writes nothing into an instance: the scan's
+			// merge-tree runs on a scratch copy of the objects.
+			a.env.ReadOnlyScan()
+		}
 		a.policy = removalPolicy(a.cfg, a.env)
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir

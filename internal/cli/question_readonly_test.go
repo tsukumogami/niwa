@@ -1,0 +1,183 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The question niwa reap --verdict-only asks runs the scan an unforced niwa
+// destroy runs, so it must see what destroy sees, and it must write nothing
+// into the instance: not a file, a ref, an object, or a modification time.
+// merge-tree --write-tree stores the tree it merges, and touches the stored
+// file when git already has it, so the question's env runs it on a scratch
+// copy of the objects.
+
+// instanceSnapshot is every entry under dir (files and directories) with its
+// mode, size and modification time.
+func instanceSnapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	snap := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		snap[rel] = fmt.Sprintf("%v %d %d", info.Mode(), info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+type countingForge struct {
+	calls []string
+	inner workspace.Forge
+}
+
+func (f *countingForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
+	f.calls = append(f.calls, owner+"/"+repo+" "+branch)
+	return f.inner.HeadPR(ctx, owner, repo, branch)
+}
+
+// scanLike runs the destroy's scan on instanceDir through runDestroyScan with
+// env, the git calls of ls-remote and fetch following the fixture's insteadOf
+// (its github.com remote is a local bare repository) and every other call
+// built by env.ScanCommand.
+func scanLike(t *testing.T, env *removal.Env, root, instanceDir string, forge workspace.Forge) destroyScanResult {
+	t.Helper()
+	prev := extraScanOptions
+	extraScanOptions = []workspace.ScanOption{
+		workspace.WithForge(forge),
+		workspace.WithNetworkTimeout(10 * time.Second),
+		workspace.WithGitCommand(func(ctx context.Context, dir string, e []string, args ...string) (*exec.Cmd, error) {
+			if len(args) > 0 && args[0] == "ls-remote" {
+				return plainScanGit(ctx, dir, e, args...)
+			}
+			// The test's fetch makes stores the env didn't, so the
+			// alternates entry is added after the env built the call.
+			var keep, alt []string
+			for _, kv := range e {
+				if strings.HasPrefix(kv, "GIT_ALTERNATE_OBJECT_DIRECTORIES=") {
+					alt = append(alt, kv)
+				} else {
+					keep = append(keep, kv)
+				}
+			}
+			cmd, err := env.ScanCommand(ctx, dir, keep, args...)
+			if err == nil {
+				cmd.Env = append(cmd.Env, alt...)
+			}
+			return cmd, err
+		}),
+		workspace.WithRemoteFetch(plainScanFetch(t)),
+	}
+	t.Cleanup(func() { extraScanOptions = prev })
+	wt := newDestroyWorktrees(context.Background(), root, instanceDir, false)
+	defer wt.close()
+	res := runDestroyScan(context.Background(), env, root, instanceDir, wt, release.Set{}, false)
+	if res.judging != nil && res.judging != wt {
+		defer res.judging.close()
+	}
+	return res
+}
+
+func findingsOf(res destroyScanResult) []string {
+	var out []string
+	for _, r := range res.scan.Repos {
+		for _, l := range r.Losses {
+			out = append(out, fmt.Sprintf("%s|%s|%s|%s", r.Name, l.Kind, l.Branch, l.Detail))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestQuestionScan_WritesNothingAndAnswersAsDestroyDoes(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "test-token")
+	cases := map[string]bool{
+		"a branch the content test passes (merge-tree finds its tree already stored)": true,
+		"a branch a forge pull request lookup decides":                                false,
+	}
+	for name, squash := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv, _ := forkForgeServer(t)
+			t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
+			instanceDir, repo, other := forkFixture(t)
+			root := filepath.Dir(instanceDir)
+			if squash {
+				gitRunForCLITest(t, other, "merge", "-q", "--squash", "origin/feat")
+				gitRunForCLITest(t, other, "commit", "-q", "-m", "squash feat")
+				gitRunForCLITest(t, other, "push", "-q", "origin", "main")
+			}
+			// A commit only the clone holds, so the scan reads more than one branch.
+			gitRunForCLITest(t, repo, "checkout", "-q", "-b", "local-only")
+			writeTestFile(t, filepath.Join(repo, "l.txt"), "local\n")
+			gitRunForCLITest(t, repo, "add", "l.txt")
+			gitRunForCLITest(t, repo, "commit", "-q", "-m", "local")
+			gitRunForCLITest(t, repo, "checkout", "-q", "main")
+
+			home := canonicalTempDir(t)
+			destroyEnv := removal.NewEnv(root, home, os.Getenv("PATH"))
+			defer destroyEnv.Close()
+			destroyForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+			want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
+
+			questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
+			defer questionEnv.Close()
+			questionEnv.ReadOnlyScan()
+			questionForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+			// Let a modification time tick over, so a touched file shows.
+			time.Sleep(1100 * time.Millisecond)
+			before := instanceSnapshot(t, instanceDir)
+			got := scanLike(t, questionEnv, root, instanceDir, questionForge)
+			after := instanceSnapshot(t, instanceDir)
+
+			if !reflect.DeepEqual(before, after) {
+				for k, v := range after {
+					if before[k] != v {
+						t.Errorf("the question changed %s: %q -> %q", k, before[k], v)
+					}
+				}
+				for k := range before {
+					if _, ok := after[k]; !ok {
+						t.Errorf("the question removed %s", k)
+					}
+				}
+			}
+			if !reflect.DeepEqual(findingsOf(want), findingsOf(got)) {
+				t.Errorf("the question's findings differ from destroy's:\n destroy:  %q\n question: %q", findingsOf(want), findingsOf(got))
+			}
+			if len(findingsOf(want)) == 0 {
+				t.Errorf("the fixture produced no finding; the parity check proves nothing")
+			}
+			if !reflect.DeepEqual(destroyForge.calls, questionForge.calls) {
+				t.Errorf("forge lookups differ: destroy %q, question %q", destroyForge.calls, questionForge.calls)
+			}
+			if !squash && len(destroyForge.calls) == 0 {
+				t.Errorf("the forge was never consulted")
+			}
+			if strings.Contains(strings.Join(findingsOf(got), "\n"), "scratch") {
+				t.Errorf("the question's scan failed on its scratch copy: %q", findingsOf(got))
+			}
+		})
+	}
+}

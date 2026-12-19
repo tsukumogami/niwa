@@ -120,6 +120,13 @@ type Env struct {
 	// scan, by their objects directory: the only alternates a scan's call
 	// may name.
 	scanStores map[string]*store
+
+	// readOnlyScan makes a scan's merge-tree write into a scratch copy of
+	// the repository's objects (see ReadOnlyScan); scanCopies are the
+	// copies made, by the repository's objects directory.
+	readOnlyScan bool
+	scanCopyMu   sync.Mutex
+	scanCopies   map[string]string
 }
 
 // lsRemoteResult is one URL's ls-remote answer, cached for the pass: the
@@ -690,6 +697,13 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 		return nil, err
 	}
 	cmd.Env = append(cmd.Env, env...)
+	if e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree" {
+		copied, err := e.scanObjectsCopy(ctx, r, dir)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "GIT_OBJECT_DIRECTORY="+copied)
+	}
 	return cmd, nil
 }
 
