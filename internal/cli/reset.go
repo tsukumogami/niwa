@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -19,6 +21,10 @@ func init() {
 }
 
 var resetForce bool
+
+// resetPlace places the caller of niwa reset against the workspace at root.
+// A variable so a test can place its caller.
+var resetPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 var resetCmd = &cobra.Command{
 	Use:         "reset [instance]",
