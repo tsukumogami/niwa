@@ -1245,7 +1245,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the removal record of the dispatch instance lists the waived items printed
 
   @hand-removal
-  Scenario Outline: <verb> refuses a review clone holding a reviewer's commit
+  Scenario: destroy refuses a review cloneholding a reviewer's commit
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1274,22 +1274,17 @@ Feature: niwa destroy refuses what niwa reap keeps
     When I note the staged review of "acme/widget#1"
     When the reviewer commits in the noted review's pr-clone
     And the noted review's session is deleted from the Agent View
-    And I run niwa <command> on the noted review instance from the workspace root
+    And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was <done>"
+    And the error output contains "nothing was destroyed"
     And the error output contains "repository check: "
     And the error output contains "commits after the recorded pull-request head"
     And the error output does not contain "--force"
-    And the error output <discard> "--discard-unpushed"
+    And the error output does not contain "--discard-unpushed"
     And the noted review instance still exists
 
-    Examples:
-      | verb    | command | done      | discard          |
-      | destroy | destroy | destroyed | does not contain |
-      | cleanup | cleanup | removed   | contains         |
-
   @hand-removal
-  Scenario Outline: <verb> refuses a review clone holding a stash
+  Scenario: destroy refuses a review cloneholding a stash
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1318,19 +1313,14 @@ Feature: niwa destroy refuses what niwa reap keeps
     When I note the staged review of "acme/widget#1"
     When a stash is made in the noted review's pr-clone
     And the noted review's session is deleted from the Agent View
-    And I run niwa <command> on the noted review instance from the workspace root
+    And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was <done>"
+    And the error output contains "nothing was destroyed"
     And the error output contains "pr-clone"
     And the noted review instance still exists
 
-    Examples:
-      | verb    | command | done      |
-      | destroy | destroy | destroyed |
-      | cleanup | cleanup | removed   |
-
   @hand-removal
-  Scenario Outline: <verb> refuses a review clone holding an untracked file
+  Scenario: destroy refuses a review cloneholding an untracked file
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1359,19 +1349,14 @@ Feature: niwa destroy refuses what niwa reap keeps
     When I note the staged review of "acme/widget#1"
     When an untracked file is made in the noted review's pr-clone
     And the noted review's session is deleted from the Agent View
-    And I run niwa <command> on the noted review instance from the workspace root
+    And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was <done>"
+    And the error output contains "nothing was destroyed"
     And the error output contains "review-notes.txt"
     And the noted review instance still exists
 
-    Examples:
-      | verb    | command | done      |
-      | destroy | destroy | destroyed |
-      | cleanup | cleanup | removed   |
-
   @hand-removal
-  Scenario Outline: <verb> refuses a review clone whose review-head record is deleted
+  Scenario: destroy refuses a review clonewhose review-head record is deleted
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1400,19 +1385,14 @@ Feature: niwa destroy refuses what niwa reap keeps
     When I note the staged review of "acme/widget#1"
     When the noted review's review-head record is deleted
     And the noted review's session is deleted from the Agent View
-    And I run niwa <command> on the noted review instance from the workspace root
+    And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was <done>"
+    And the error output contains "nothing was destroyed"
     And the error output contains "pr-clone"
     And the noted review instance still exists
 
-    Examples:
-      | verb    | command | done      |
-      | destroy | destroy | destroyed |
-      | cleanup | cleanup | removed   |
-
   @hand-removal
-  Scenario: cleanup removes a review clone holding only the pull request's head
+  Scenario: cleanup refuses a review, even one whose clone holds only the pull request's head
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1440,8 +1420,10 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     And I run niwa cleanup on the noted review instance from the workspace root
-    Then the exit code is 0
-    And the noted review instance is gone
+    Then the exit code is 1
+    And the error output contains "run niwa watch discard"
+    And the error output does not contain "--discard-unpushed"
+    And the noted review instance still exists
 
   # Gaps closed after step 3: an interactive session's unit, the ending lines
   # at a terminal, the picker, and destroy from inside an instance.
