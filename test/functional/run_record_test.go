@@ -159,6 +159,12 @@ var expectedSkips = []expectedSkip{
 		GOOS:     "linux",
 		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
 	},
+	{
+		Feature:  "features/kept-set.feature",
+		Scenario: "a move that would leave the kept set's volume under the free-disk floor keeps the unit with nothing moved",
+		GOOS:     "linux",
+		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
+	},
 	// macOS has no network namespaces; the Linux job runs the offline reads
 	// in one, through sudo where an unprivileged one is refused.
 	{
