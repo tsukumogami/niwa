@@ -182,7 +182,23 @@ This step deliberately narrows the design's rule that an undispatched dispatcher
 
 ### Step 6: Sessions and people can see which roles apply
 
-`niwa authority check` text and JSON and the authority block show held roles and their source, the session's own id and whether the root binding names it, and the guides describe machine and overlay roles, the bind command, the takeover limit, and that a lifted bare command runs whatever the working directory and `PATH` resolve it to.
+**Goal**: A session and a person can see which roles apply and why. `niwa authority check` text and `--json` show each role the session holds with its source and the commands it gets, this host's machine identity with the instance's created time, and, for a session niwa didn't dispatch at an instance root, the session's own id and whether the root binding names it. The authority block a dispatched worker gets names its roles. The guides state that a lifted bare command runs whatever the working directory and `PATH` resolve it to, and the first niwa version that reads role `commands`. Machine and overlay roles, the bind command and the takeover limit are already in the guides from steps 3 to 5. This step adds no deny or ask rule.
+
+**Acceptance Criteria**:
+- [ ] `niwa authority check --json` carries an additive `roles` array of `{name, source, commands}`, with `source` `launch record` for a dispatched session's roles and `machine setting` for a bound root session's, and `commands` the role's entries the session gets; a session holding no role has no `roles` key, and every existing field keeps its meaning and the schema its version
+- [ ] A session whose authority `niwa authority change` withheld lists its roles with `commands` empty and a `withheld` mark, since withholding keeps the roles and drops their commands
+- [ ] `--json` carries a `machine` object with `identity` (this host's identity) and `instance_created` (the `created` time in the instance's `.niwa/instance.json`) when niwa reads both; a host with no identity has no `identity` key
+- [ ] For a session niwa didn't dispatch, run at an instance root, `--json` carries `root_session` with the session's own `session_id` (from its Claude Code session record, as dispatch places it) and `bound`, true only when `.niwa/root-session.json` passes the gate's reader checks and names that id; a dispatched session's answer has no `root_session`
+- [ ] The text form prints the same facts as `Roles:`, `Machine:` and `Root session:` lines
+- [ ] The authority block a dispatched worker gets carries a `Roles:` line naming its roles through the block's sanitizer, so a role name holding a line break or control character can't forge a line; the block never carries the machine identity; its nine rule statements are unchanged
+- [ ] The compatibility tests against the 0.60 check document and block pass unchanged
+- [ ] `docs/guides/authority-grants.md` describes the new check fields and the block's `Roles:` line, and `docs/guides/gate-policy.md` says a lifted bare command runs whatever the working directory and `PATH` resolve it to, and names the first niwa version that reads role `commands`
+
+**Check**: Run `go test ./internal/authority/... ./internal/cli/...` and see the check document cases (a dispatched worker with a role, one withheld, a bound root session, an unbound root session, a root with no binding) in `--json` and text, the block sanitizer case and the compatibility tests pass. Then, in a test workspace with base role `upkeep` (`commands = ["claude plugin list"]`), dispatch a worker with `--role upkeep` and see `roles` with source `launch record` in its `niwa authority check --json`, and at a bound instance root see `root_session.bound` true for the bound session and false for another.
+
+**Dependencies**: Step 5
+
+**Files**: `internal/authority/check.go`, `internal/authority/block.go`, `internal/cli/authority_check.go`, `internal/cli/dispatch_authority_block.go`, `docs/guides/authority-grants.md`, `docs/guides/gate-policy.md`
 
 ## Implementation Sequence
 

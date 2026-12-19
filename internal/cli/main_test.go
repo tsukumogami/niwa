@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -101,7 +102,16 @@ func TestMain(m *testing.M) {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
 		})
+		// For the same reason the suite finds no claude process above it,
+		// so no session record of the developer's own names a session in
+		// niwa authority check's answer; a test about the record stubs it
+		// itself (stubBoundSessionRecord).
+		callerplace.StubSessionRecord(0, "")
 	}
+	// The host's own identity would reach niwa authority check's machine
+	// object, so the suite's host has none; a test about it stubs it
+	// itself (stubMachineIdentity).
+	machineIdentity = func() (string, error) { return "", errors.New("the test suite's host has no machine identity") }
 	os.Exit(runWithAgentStubs(m))
 }
 

@@ -213,10 +213,25 @@ too.
 
 Name only commands that read state. A lifted command still runs whatever it
 runs: an entry that starts configured processes or loads code from the
-working tree lets the session do that unasked. A niwa older than the one that
-added the `commands` key refuses a workspace config that holds it, with
+working tree lets the session do that unasked. The entry's command word is a
+bare name, and the gate matches the name, not a program: a lifted line runs
+whatever program the session's `PATH` and working directory resolve that name
+to when the line runs, the working directory counting through any relative
+`PATH` entry such as `.`. A session that puts a program of that name earlier
+on its `PATH`, or works in a directory a relative entry finds one in, runs
+that program unasked.
+
+niwa 0.61.0 is the first version that reads a role's `commands`. niwa 0.60.0
+and older refuse a workspace config that holds the key, with
 `invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
-rather than widening anything; update niwa on every host before you add one.
+rather than widening anything. niwa 0.62.0 adds the rule that a dispatcher
+hands out only roles it holds, and the machine config's `[[instance_roles]]`
+(see below). On 0.61.0 a session holding no role can still dispatch a worker
+with any declared role, and so with its commands, so update every host to
+0.62.0 before you add one. `niwa authority check` lists the roles a session
+holds and the commands each gives it (see [Roles, the machine and the root
+session](authority-grants.md#roles-the-machine-and-the-root-session)). A
+niwa 0.61.0 `check` has none of those members; a later release adds them.
 
 #### Entries refused at load
 
@@ -320,9 +335,13 @@ roles            = ["upkeep"]
 that root's `.niwa/instance.json`, so an instance made later at the same path
 doesn't inherit the entry. `host` is this host's identity: `gethostuuid` on
 macOS, `/etc/machine-id` on Linux. Elsewhere niwa reads no identity, and no
-entry ever matches. `roles` names roles the workspace declares; a role no
-layer declares is skipped with an `unknown-role` warning, and the entry's other
-roles stand. Anything else wrong with the table, in any entry (a missing key,
+entry ever matches. To fill in `host` and `instance_created`, run `niwa
+authority check --json` from a session niwa didn't dispatch at the instance
+root: its `machine` member prints `identity` and `instance_created` as the
+entry needs them. An answer in a dispatched instance has no `machine`.
+`roles` names roles the workspace declares; a role no layer declares is
+skipped with an `unknown-role` warning, and the entry's other roles stand.
+Anything else wrong with the table, in any entry (a missing key,
 an unknown key, a relative path, a value of the wrong type), drops the whole
 table with one `instance-roles-invalid` warning, and the rest of the policy
 loads as before. `niwa config set instance-roles` and `niwa config unset
