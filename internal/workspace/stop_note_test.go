@@ -124,3 +124,37 @@ func TestStopNotesDontDisturbTheLaunchStore(t *testing.T) {
 		t.Errorf("launch records %v, %v; want none and no error", recs, err)
 	}
 }
+
+// TestStopNoteBy: the note records who wrote it, and only niwa stop's reads
+// as a stop on purpose. A note an older niwa wrote, with no by, reads and
+// isn't one.
+func TestStopNoteBy(t *testing.T) {
+	for _, by := range []string{StopNoteByNiwaStop, "cli", "watch", "observe", "authority-change", "wake", ""} {
+		root := t.TempDir()
+		if err := WriteStopNote(root, StopNote{SessionID: noteSID, PriorClass: "idle", By: by}); err != nil {
+			t.Fatal(err)
+		}
+		n, err := ReadStopNote(root, noteSID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.By != by || n.StoppedOnPurpose() != (by == StopNoteByNiwaStop) {
+			t.Errorf("by %q: read %+v, stopped on purpose %v", by, n, n.StoppedOnPurpose())
+		}
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(StopNoteDir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"schema":"niwa.stop-note/v1","session_id":"` + noteSID + `","pending_call_ids":[],"prior_class":"idle","written_at":"2026-01-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(StopNoteDir(root), noteSID+".json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := ReadStopNote(root, noteSID)
+	if err != nil {
+		t.Fatalf("an older niwa's note doesn't read: %v", err)
+	}
+	if n.By != "" || n.StoppedOnPurpose() {
+		t.Errorf("older note = %+v, want no by and not stopped on purpose", n)
+	}
+}
