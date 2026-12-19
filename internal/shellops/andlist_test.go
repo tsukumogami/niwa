@@ -26,10 +26,12 @@ func TestLongAndListIsFast(t *testing.T) {
 				best = d
 			}
 		}
-		// A tenth of the gate's 1.5 s watchdog: a list this long takes a few
-		// milliseconds when each && costs the same.
-		if best > 150*time.Millisecond {
-			t.Errorf("%d && joins then %q took %v, want under 150ms", n, tail, best)
+		// A third of the gate's 1.5 s watchdog. When each && costs the same
+		// a list this long takes about 10ms, and up to 225ms under the race
+		// detector on a hosted runner; a walk that is quadratic in the
+		// list's length takes over 900ms without it.
+		if best > 500*time.Millisecond {
+			t.Errorf("%d && joins then %q took %v, want under 500ms", n, tail, best)
 		}
 		// The write is recorded, or the walk stops at a limit and the line
 		// is unresolved; either is an answer the gate can act on.
