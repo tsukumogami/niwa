@@ -93,6 +93,7 @@ const (
 	stopSource  = "a source not spelled out"
 	stopWrites  = "a second write"
 	stopForm    = "a form not on the list"
+	stopDash    = "no -- (put -- before the variable)"
 )
 
 // liftLine reads one parse of a line.
@@ -366,7 +367,11 @@ func (l *liftLine) copy(name string, c liftCommand, operands []*syntax.Word, see
 	for _, w := range words {
 		s := readWord(w)
 		if s.one && !several && name != "mv" {
-			continue // "$SRC", one file whichever it is
+			// "$SRC", one file whichever it is, unless it holds an option.
+			if s.dash && !ended {
+				return stopDash
+			}
+			continue
 		}
 		dir, last := path.Split(s.text)
 		if !s.fixed && (!s.glob || last == "" || strings.ContainsAny(dir, "*?[]")) {
@@ -522,8 +527,9 @@ type liftWord struct {
 	// fixed: the word is text, whatever the shell holds. home: it started
 	// with an unquoted ~/. escaped: a backslash quoted part of it. glob: the
 	// word is text, whose only expansion is a glob bash and zsh read alike.
-	// one: the word is one word, whatever its variables hold ("$SRC").
-	fixed, home, escaped, glob, one bool
+	// one: the word is one word, whatever its variables hold ("$SRC"). dash:
+	// that word's first character could be a dash.
+	fixed, home, escaped, glob, one, dash bool
 }
 
 // shellRead are the characters, besides a plain glob's, that a shell may
@@ -545,7 +551,12 @@ func readWord(w *syntax.Word) liftWord {
 			}
 		case *syntax.DblQuoted:
 			if !p.Dollar && oneField(p.Parts) {
-				out.one = true
+				// A backslash may join a line starting with a dash.
+				out.one, out.dash = true, true
+				if len(p.Parts) > 0 {
+					l, ok := p.Parts[0].(*syntax.Lit)
+					out.dash = !ok || l.Value == "" || strings.ContainsAny(l.Value[:1], `-\`)
+				}
 			}
 		}
 	}
@@ -583,7 +594,7 @@ func readWord(w *syntax.Word) liftWord {
 			for _, q := range p.Parts {
 				l, ok := q.(*syntax.Lit)
 				if !ok || strings.Contains(l.Value, "\\") {
-					return liftWord{one: out.one}
+					return liftWord{one: out.one, dash: out.dash}
 				}
 				b.WriteString(l.Value)
 			}
