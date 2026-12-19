@@ -2770,17 +2770,28 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
 			// the --plus ones) are all in braces, so any word with a { and
 			// a later } counts too.
-			a, m := rest[i], rest[i]
-			if open := strings.Index(a.val, "{"); open >= 0 && strings.Contains(a.val[open:], "}") {
-				a, m, replaced = runtimeArg, matchArg, true
-			}
+			// The probe puts the match where the string is, so an option
+			// attached to it (-t{}, --log-file={}) keeps its name.
+			a, held := rest[i], false
+			filled := a.val
 			for _, r := range reps {
-				if a.literal && strings.Contains(a.val, r) {
-					a, m, replaced = runtimeArg, matchArg, true
-					break
+				if r != "" && a.literal && strings.Contains(filled, r) {
+					filled, held = strings.ReplaceAll(filled, r, findMatch), true
 				}
 			}
-			cmd, probe = append(cmd, a), append(probe, m)
+			if open := strings.Index(filled, "{"); open >= 0 && strings.Contains(filled[open:], "}") {
+				filled, held = braceStrings.ReplaceAllString(filled, findMatch), true
+			}
+			switch {
+			case !held:
+				cmd, probe = append(cmd, a), append(probe, a)
+				continue
+			case a.literal && filled != findMatch:
+				probe = append(probe, arg{val: filled, literal: true})
+			default:
+				probe = append(probe, matchArg)
+			}
+			cmd, replaced = append(cmd, runtimeArg), true
 		}
 		if !replaced {
 			probe = append(probe, matchArg)
@@ -2813,6 +2824,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		c.dispatch(cmd, nil, sc, depth, via, nil)
 	}
 }
+
+// braceStrings matches each of parallel's own replace strings in a word.
+var braceStrings = regexp.MustCompile(`\{[^{}]*\}`)
 
 // parallelEnv are the variables parallel reads its options ($PARALLEL), its
 // config directories ($PARALLEL_HOME, $XDG_CONFIG_HOME, $XDG_CONFIG_DIRS,
@@ -3359,17 +3373,81 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 	if c.tripped {
 		return false
 	}
+	return c.probeMatch(walk).writesMatch()
+}
+
+// probeMatch walks something in a probe (probeWrites) and returns what it
+// found.
+func (c *classifier) probeMatch(walk func(sub *classifier)) *classifier {
 	sub := run(c.opts, c, func(sub *classifier) {
 		sub.probing, sub.probeRead = true, map[string]*scope{}
 		walk(sub)
 	})
 	c.absorb(sub)
-	for _, w := range sub.writes {
+	return sub
+}
+
+// writesMatch reports whether a probe wrote the matched file.
+func (c *classifier) writesMatch() bool {
+	for _, w := range c.writes {
 		if strings.Contains(w.Path, findMatch) {
 			return true
 		}
 	}
 	return false
+}
+
+// globsMatch reports whether cmd has a glob operand that holds the match, or
+// that expands in a directory that does: rm "$2"/* and cd "$2" && rm *. Such
+// an operand is no write target until the shell expands it; the gate reads
+// it from the command's Patterns.
+func globsMatch(cmd Command) bool {
+	return cmd.Patterns != nil && (strings.Contains(cmd.Dir, findMatch) || strings.Contains(strings.Join(cmd.Patterns, " "), findMatch))
+}
+
+// fillMatch puts word in the match's place in s.
+func fillMatch(s, word string) string { return strings.ReplaceAll(s, findMatch, word) }
+
+// fillDir is fillMatch for a directory, where an absolute word starts the
+// path again, as cd "$1" does.
+func fillDir(s, word string) string {
+	if at := strings.Index(s, findMatch); at >= 0 && path.IsAbs(word) {
+		s = s[at:]
+	}
+	return fillMatch(s, word)
+}
+
+// fillGlobs records each of a probe's commands that globsMatch holds for,
+// once for every literal or glob word, with the word in the match's place.
+func (c *classifier) fillGlobs(cmds []Command, words []arg) {
+	seen := map[string]bool{}
+	for _, cmd := range cmds {
+		if !globsMatch(cmd) || seen[commandKey(cmd)] {
+			continue
+		}
+		seen[commandKey(cmd)] = true
+		for _, a := range words {
+			if a.val == "" || !a.literal && !a.glob {
+				continue
+			}
+			t := cmd
+			t.Dir, t.First, t.Assigns, t.Emits = fillDir(cmd.Dir, a.val), false, nil, ""
+			t.Argv, t.Patterns = make([]string, len(cmd.Argv)), make([]string, len(cmd.Patterns))
+			size := len(t.Dir)
+			for i, w := range cmd.Argv {
+				t.Argv[i] = fillMatch(w, a.val)
+				size += len(t.Argv[i])
+			}
+			for i, p := range cmd.Patterns {
+				t.Patterns[i] = fillMatch(p, a.val)
+				size += len(t.Patterns[i])
+			}
+			if !c.step() || !c.grow(0, size) {
+				return
+			}
+			c.cmds = append(c.cmds, t)
+		}
+	}
 }
 
 // unplacedWrites records what a shell's -c text may write through the
@@ -3378,26 +3456,17 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 // match, and a target holding the match is recorded once for every literal
 // or glob word after $0, with the word in the match's place: rm ".niwa/$2"
 // with notes.txt x.json after the text writes .niwa/notes.txt and
-// .niwa/x.json. Text that only reads them records nothing.
+// .niwa/x.json. A command with a glob that holds the match is recorded for
+// each word too (fillGlobs). Text that only reads them records nothing.
 func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *scope, depth int) {
 	if c.tripped || len(words) < 2 {
 		return
 	}
-	sub := run(c.opts, c, func(sub *classifier) {
-		sub.probing, sub.probeRead = true, map[string]*scope{}
+	sub := c.probeMatch(func(sub *classifier) {
 		cs := sub.child(sc)
 		bindPositional(cs, words)
 		sub.classifyExact(text, d, cs, depth+1, ViaShellText)
 	})
-	c.absorb(sub)
-	// fill puts a word in the match's place. An absolute word starts the
-	// path again, as cd "$1" does.
-	fill := func(s, word string) string {
-		if at := strings.Index(s, findMatch); at >= 0 && path.IsAbs(word) {
-			s = s[at:]
-		}
-		return strings.ReplaceAll(s, findMatch, word)
-	}
 	seen, lost := map[WriteTarget]bool{}, false
 	for _, w := range sub.writes {
 		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
@@ -3408,7 +3477,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fill(w.Path, a.val), Dir: fill(w.Dir, a.val), Via: w.Via}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)) {
 				return
 			}
@@ -3416,6 +3485,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			lost = lost || t.Dir == "" && !path.IsAbs(t.Path)
 		}
 	}
+	c.fillGlobs(sub.cmds, words[1:])
 	// A relative target where the shell may be anywhere is unresolved
 	// (addWrite), which the probe recorded.
 	for _, o := range sub.ops {
@@ -4302,7 +4372,8 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 }
 
 // cpLinks reports whether a cp's arguments ask for hard links: -l, or l
-// among combined short options (-al), or --link or an abbreviation of it
+// among combined short options (-al; what follows a t is -t's directory), or
+// --link or an abbreviation of it
 // down to --l, anywhere before a -- (GNU cp reads options after its
 // operands too). Its sources then share an inode with the new names, so a
 // later write through a link writes the source, and the sources count as
@@ -4320,8 +4391,10 @@ func cpLinks(rest []arg) bool {
 			if name, _, _ := strings.Cut(a.val, "="); len(name) >= 3 && strings.HasPrefix("--link", name) {
 				return true
 			}
-		case strings.HasPrefix(a.val, "-") && len(a.val) > 1 && strings.ContainsRune(a.val[1:], 'l'):
-			return true
+		case strings.HasPrefix(a.val, "-"):
+			if flags, _, _ := strings.Cut(a.val[1:], "t"); strings.Contains(flags, "l") {
+				return true
+			}
 		}
 	}
 	return false
@@ -4380,6 +4453,10 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 				write(rest[i+1], false)
 			}
 			if v, ok := strings.CutPrefix(a.val, "--target-directory="); ok {
+				target, targetSet, targetLit = v, true, true
+				c.addWrite(target, sc, via)
+			}
+			if v, ok := strings.CutPrefix(a.val, "-t"); ok && v != "" && (base == "cp" || base == "install" || base == "mv" || base == "ln") {
 				target, targetSet, targetLit = v, true, true
 				c.addWrite(target, sc, via)
 			}
@@ -4515,8 +4592,6 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 	c.indexContent(w)
 }
 
-// sed: -i makes its file operands write targets; a script holding the e
-// command or the e flag runs shell text and is unresolved.
 // gofmt rewrites its operands in place under -w; without it, it only
 // prints. Its flags are Go's: one or two dashes, a value attached with = or
 // in the next word (-r, -cpuprofile), no clusters, and the first word that
@@ -4571,6 +4646,8 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 	}
 }
 
+// sed: -i makes its file operands write targets; a script holding the e
+// command or the e flag runs shell text and is unresolved.
 func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	inPlace := false
 	var scripts []arg

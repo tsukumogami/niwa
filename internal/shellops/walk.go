@@ -209,14 +209,18 @@ func newClassifier(opts Options) *classifier {
 func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
-		Commands: dedupe(c.cmds, func(x Command) string {
-			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
-		}),
-		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
+		Commands:   dedupe(c.cmds, commandKey),
+		Writes:     dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
 		}),
 	}
+}
+
+// commandKey identifies a command for de-duplication. A glob word is
+// NonLiteral in Argv, so Patterns is what tells rm a/* from rm b/*.
+func commandKey(x Command) string {
+	return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Patterns, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
 }
 
 func dedupe[T any](xs []T, key func(T) string) []T {
@@ -1400,18 +1404,32 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		return
 	}
 	name := wi.Name.Value
-	if !c.probeWrites(func(sub *classifier) {
+	sub := c.probeMatch(func(sub *classifier) {
 		bsc := sub.copy(sc)
 		bsc.setVar(name, findMatch)
 		// Held as a name read fills is, so it stands for the match in a
 		// scope an earlier call broke too.
 		sub.probeRead[name] = bsc
 		sub.walkStmts(cmd.Do, bsc, depth, via)
-	}) {
-		return
+	})
+	if c.probing {
+		// A probe around this one fills in the words an item holding the
+		// match may be (unplacedWrites), so it gets the body's globs of the
+		// variable with that item in its place: rm "$f"/*.
+		var held []arg
+		for _, it := range items {
+			if strings.Contains(it.val, findMatch) {
+				held = append(held, it)
+			}
+		}
+		c.fillGlobs(sub.cmds, held)
 	}
-	if lost {
+	writes := sub.writesMatch()
+	if lost && (writes || slices.ContainsFunc(sub.cmds, globsMatch)) {
 		c.lostRead = true
+	}
+	if !writes {
+		return
 	}
 	for _, it := range items {
 		if it.literal || it.glob {
