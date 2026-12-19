@@ -438,9 +438,15 @@ type scope struct {
 	// Options.Home. Like ghMoved it is set up the chain, so a write in a
 	// function body or a subshell errs toward a home that isn't known.
 	homeWritten bool
-	// prefixEnv: this is the environment of one command, built from its
-	// prefix assignments (HOME=/x cmd). A HOME written here stops here: the
-	// line's own words and later commands still see the line's HOME.
+	// pwdWritten: the line wrote PWD, or a name the walker can't name, so ~+
+	// (the shell's $PWD) no longer names the directory the walker follows.
+	// It is set up the chain, as homeWritten is.
+	pwdWritten bool
+	// prefixEnv: this is the environment of one command while its prefix
+	// assignments (HOME=/x cmd) are applied. A HOME written by one stops
+	// here: the line's own words and later commands still see the line's
+	// HOME. walkCall clears it once they are applied, so a write by what the
+	// command then runs (eval text) reaches the line.
 	prefixEnv bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
@@ -486,6 +492,14 @@ func (s *scope) noteWrite(name string) {
 	if s != nil && (name == "" || name == "HOME") {
 		for p := s; p != nil; p = p.up {
 			p.homeWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
+	if s != nil && (name == "" || name == "PWD") {
+		for p := s; p != nil; p = p.up {
+			p.pwdWritten = true
 			if p.prefixEnv {
 				break
 			}
@@ -574,6 +588,7 @@ func (s *scope) spent() *scope {
 		lookupUnknown: true,
 		ghMoved:       true,
 		homeWritten:   true,
+		pwdWritten:    true,
 		up:            s,
 	}
 }
@@ -598,6 +613,7 @@ func (s *scope) clone() *scope {
 		lookupUnknown: s.lookupUnknown,
 		ghMoved:       s.ghMoved,
 		homeWritten:   s.homeWritten,
+		pwdWritten:    s.pwdWritten,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -1022,6 +1038,9 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.homeWritten {
 		dst.homeWritten = true
 	}
+	if after.pwdWritten {
+		dst.pwdWritten = true
+	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
 			dst.aliases[k] = &alias{literal: false}
@@ -1042,13 +1061,17 @@ func (c *classifier) itemsText(wi *syntax.WordIter, sc *scope) string {
 // funcScope is the scope a function body is walked in. The body runs at a
 // call, with the variables, directory and git configuration of that point,
 // which the text may change after the definition, so no variable from the
-// definition's scope resolves and the directory is unknown. Assignments in
-// the body itself still resolve for later uses in the body.
+// definition's scope resolves and the directory is unknown. HOME is one of
+// those variables, and a call may set it (HOME=/x f), so the body's home
+// isn't known either. Assignments in the body itself still resolve for
+// later uses in the body.
 func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.vars = map[string]string{}
 	n.broken = false
 	n.dirKnown = false
+	n.homeWritten = true
+	n.pwdWritten = true
 	if c.funcCfgUnknown {
 		n.cfgUnknown = true
 	}
@@ -2057,7 +2080,7 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 // of the prefix (the ~ and the name after it, up to the first /). only says
 // the part is the word's only one, so a prefix with no / ends at the word's
 // end. A bare ~ is the line's home (homeDir) and ~+ the current directory
-// when it is known. It reports false when tilde expansion is off
+// when it is known and the line hasn't written PWD. It reports false when tilde expansion is off
 // (Options.HomeOf nil) or the prefix can't be expanded: a quoted or escaped
 // character in it, a prefix running into a later part, ~-, ~N, a name HomeOf
 // doesn't know, or a home that isn't known or isn't an absolute path.
@@ -2087,7 +2110,9 @@ func (c *classifier) tildePrefix(s string, mask []bool, only bool, sc *scope) (s
 		}
 		home = h
 	case name == "+":
-		if sc == nil || !sc.dirKnown {
+		// ~+ is the shell's $PWD, which is the directory the walker follows
+		// until the line writes PWD.
+		if sc == nil || !sc.dirKnown || sc.pwdWritten {
 			return "", 0, false
 		}
 		home = sc.dir

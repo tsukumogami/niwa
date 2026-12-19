@@ -617,19 +617,25 @@ counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
 A target that starts with an unquoted `~` or `~name` is expanded the way the
-shell would before the check: `~` to `HOME`, `~+` to the current directory
-and `~name` to that account's home from the user database, up to the first
-`/`. The same goes for a `cd` target, and a bare `cd` moves to `HOME`, so
+shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
+that account's home from the user database, up to the first `/`. The same
+goes for a `cd` target, and a bare `cd` moves to `HOME`, so
 `cd ~/.claude && echo x > settings.json` is checked as a write to
 `~/.claude/settings.json`. `HOME` is the hook's until the command line
-assigns, exports, reads or loops over `HOME`; from then on `~` and a bare
-`cd` use the value the line gave it. A `HOME=` prefix on one command
-changes only that command, as in the shell, except that `HOME=/x cd` with
-no directory leaves the directory unknown. A quoted or escaped `~`, or one
-that isn't the word's first character, isn't expanded, as in the shell.
+assigns, exports, reads, loops over or unsets `HOME`; from then on `~` and
+a bare `cd` use the value the line gave it. `PWD` is the directory niwa
+follows through the line's `cd`s until the line writes `PWD`. A `HOME=`
+prefix on one command changes only that command, as in the shell, except
+that `HOME=/x cd` with no directory leaves the directory unknown. A
+variable written where niwa doesn't follow the value leaves `HOME` and
+`PWD` unknown from then on: `eval` text, a trap handler, a sourced file
+(`source f`, `. f`), and a function body, which runs with the caller's
+`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+first character, isn't expanded, as in the shell.
 
 A tilde niwa can't expand (`~name` for an account the user database doesn't
-know, `~-`, `~1`, or a `HOME` that isn't a known absolute path) makes a
+know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
+after the line wrote `PWD` or lost track of its directory) makes a
 write target, a write operand or a `cd` target unresolved, with the reason
 `tilde`; the same word anywhere else (`ls ~-`, `cat ~name/x`) is read as
 written. So is a write operand with a `~` after `NAME=` or after a `:` in
