@@ -112,6 +112,19 @@ const (
 	// a value that isn't literal, or options read from elsewhere (a
 	// PARALLEL variable the line sets, or a -J profile).
 	ReasonParallelOption = "parallel-option"
+	// ReasonTilde marks a write target, write operand or cd target whose ~
+	// prefix can't be expanded: a name the user database doesn't know, ~-,
+	// a HOME the line set to a value the walker can't know, or a ~ after
+	// NAME= in an argument, which bash expands and zsh doesn't.
+	ReasonTilde = "tilde"
+	// ReasonSourced marks a relative write target after the line sourced a
+	// file (source f, . f), which may have changed directory, with no cd to
+	// a known directory since.
+	ReasonSourced = "sourced"
+	// ReasonMovedDir marks a relative write target after eval text, a trap
+	// handler or a call to a function the line defines, whose text changes
+	// directory or sources a file, with no cd to a known directory since.
+	ReasonMovedDir = "moved-dir"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
@@ -288,6 +301,24 @@ type Options struct {
 	// Shell is the host shell hint (CLAUDE_CODE_SHELL or $SHELL). When it
 	// names zsh, a line only bash can parse is unresolved.
 	Shell string
+	// HomeOf turns on tilde expansion: a word starting with an unquoted ~
+	// or ~name (up to the first /) expands as the shell would, ~ to Home
+	// and ~name to HomeOf(name), and a bare cd moves to Home. A tilde it
+	// can't expand (an empty Home, a name HomeOf doesn't know, ~+, ~- or a
+	// zsh directory-stack entry) leaves the word non-literal and records an
+	// unresolved operation that could be a gate-write. Nil keeps the tilde
+	// unexpanded, as a glob word.
+	HomeOf func(name string) (string, bool)
+	// Home is the home directory ~ expands to when HomeOf is set.
+	Home string
+	// SourcedKeepsDir lists files, as absolute paths, ~/ paths under Home
+	// or paths relative to RepoRoot, that only set the environment when
+	// sourced, so a relative write target after source or . of one stays
+	// resolved (the base config's [gate] sourced_keeps_dir).
+	SourcedKeepsDir []string
+	// RepoRoot is the root of the git repository holding Cwd, or empty
+	// outside one. A relative SourcedKeepsDir entry names a file there.
+	RepoRoot string
 }
 
 // Limits. They count work, not time, so a command gets the same answer on
@@ -364,7 +395,11 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	c := newClassifier(opts)
 	if parent != nil {
 		c.inherit(parent)
+		// Text a command runs is in the leading segment only while the
+		// command that runs it is.
+		c.lead = parent.lead
 	}
+	lead := c.lead
 	walk(c)
 	if c.tripped {
 		return c
@@ -389,6 +424,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.inherit(first)
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
+		c.lead = lead
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)

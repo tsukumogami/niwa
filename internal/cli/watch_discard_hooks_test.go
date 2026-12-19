@@ -40,6 +40,11 @@ func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *te
 	if slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatal("the instance was destroyed with the hook still running")
 	}
+	// Nothing but the live process keeps it, which is read only once the
+	// session is gone, so the record still goes.
+	if got := d.stagedNumbers(t); len(got) != 0 || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
+		t.Errorf("staged %v, rms %v", got, d.claude.rms)
+	}
 }
 
 // A process niwa can't tie to the review's session keeps the instance
