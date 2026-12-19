@@ -64,12 +64,26 @@ woken, and a later pass sends nothing more for it. A session whose
 instance lock another niwa command holds, and one whose wait can't be read,
 are left as they are; a later pass tries again.
 
-The pass never stops a live session. One live and idle with a met item is
-held, with reason running, and sent nothing; once its process ends the next
-pass wakes it as any stopped session. Held running for the same wait for
-six minutes, three of the pass's two-minute intervals, it is marked
-running-overdue, and a person is alerted. A session busy mid-turn or
-waiting on a person is refused and nothing is held.
+The pass never stops a live idle or busy session. One live and idle with a
+met item is held, with reason running, and sent nothing; once its process
+ends the next pass wakes it as any stopped session. Held running for the
+same wait for six minutes, three of the pass's two-minute intervals, it is
+marked running-overdue, and a person is alerted. A session busy mid-turn is
+refused and nothing is held.
+
+The one live session the pass stops is one waiting on a question dialog
+whose need was settled elsewhere, and only on a host a person armed with
+niwa observe arm. Every open call must be an AskUserQuestion carrying a
+[need <identity>] tag, the wait's met need items must name every need
+tagged, the workspace's needs read, when one is configured, must not list
+one of them as non-blocking, and no PermissionRequest hook in the session's
+plugin directories may own its dialogs. The pass then stops the session
+through retask's path and sends the same turn a stopped session gets. On a
+host not armed the session is held, with reason not-armed, and while its
+wait holds a task item that hasn't ended it is held own-task, since the
+stop would end the task. Any other session waiting on a person, a
+permission prompt or a plan dialog among them, is refused and nothing is
+held.
 
 The pass reads niwa watch reviews too, found through their watch mappings
 and the record niwa watch staged for each. The wake can't deliver to a
@@ -256,7 +270,11 @@ the time the quiet period ends; stopped-on-purpose and wake-limit are
 released by a person's next turn in the session; for unit-over the
 removal takes the unit; and review-path-missing says the session is a
 niwa watch review, which the wake can't deliver to yet, and that niwa
-watch continues it on its own trigger. A spent outcome-lost line says niwa retask delivers
+watch continues it on its own trigger; not-armed says the need the
+session's question dialog asks is settled, that the dialog can be answered
+or dismissed by hand, and that niwa observe arm lets the pass clear it;
+own-task names the task that keeps the hold and says the hold is released
+when that task ends. A spent outcome-lost line says niwa retask delivers
 the lost turn.
 
 A running-overdue, wake-limit or outcome-lost line then says how its alert
@@ -382,6 +400,14 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; its unit is marked over, and the removal takes the unit"
 	case wakeReasonReviewPathMissing:
 		return "; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger"
+	case wakeReasonNotArmed:
+		return "; the need its question dialog asks is settled, and the dialog can be answered or dismissed by hand; niwa observe arm lets the pass clear it"
+	case wakeReasonOwnTask:
+		task := "a task"
+		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.Task != "" {
+			task = "task " + safeText(r.Task)
+		}
+		return "; its wait holds " + task + " that hasn't ended, which a stop would end; the hold is released when that task ends"
 	}
 	return ""
 }

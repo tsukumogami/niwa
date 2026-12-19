@@ -132,7 +132,8 @@ func TestWakePreStopRefusals(t *testing.T) {
 		}
 	})
 
-	for _, state := range []workerState{liveBusy, liveWaiting} {
+	// A live waiting session reads its wait: wake_dialog_test.go covers it.
+	for _, state := range []workerState{liveBusy} {
 		t.Run(state.String()+" is refused running and holds nothing", func(t *testing.T) {
 			w, home := wakeTestRun(t)
 			asked := false

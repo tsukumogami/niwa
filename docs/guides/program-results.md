@@ -2370,8 +2370,8 @@ line only, one of retask's [reason words](#reason-words), carried from the
 retask path the wake runs through. They never appear in a
 `niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
 `switch-off`, `running`, `running-overdue`, `quiet-period`,
-`stopped-on-purpose`, `wake-limit`, `unit-over` and `review-path-missing`
-what releases the hold or what the owner can do; for a spent `outcome-lost` record, that `niwa
+`stopped-on-purpose`, `wake-limit`, `unit-over`, `review-path-missing`,
+`not-armed` and `own-task` what releases the hold or what the owner can do; for a spent `outcome-lost` record, that `niwa
 retask` delivers the lost turn. For `running-overdue`, `wake-limit` and
 `outcome-lost` it also says how the alert to a person stands. [The session
 watcher guide](session-watcher.md) says more about each.
@@ -2379,7 +2379,7 @@ watcher guide](session-watcher.md) says more about each.
 | Word | Meaning |
 |---|---|
 | `switch-off` | The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake |
-| `running` | The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live session in any other state the wake reaches is refused with this word and holds nothing |
+| `running` | The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing |
 | `running-overdue` | The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route |
 | `already-woken` | The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent |
 | `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
@@ -2394,6 +2394,7 @@ watcher guide](session-watcher.md) says more about each.
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
 | `review-path-missing` | The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger |
 | `not-armed` | A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then |
+| `own-task` | The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends |
 
 ## Wake alerted lines
 

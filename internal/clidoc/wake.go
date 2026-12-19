@@ -67,11 +67,12 @@ const (
 	WakeHoldPassFull          = "pass-full"
 	WakeHoldReviewPathMissing = "review-path-missing"
 	WakeHoldNotArmed          = "not-armed"
+	WakeHoldOwnTask           = "own-task"
 )
 
 var wakeHoldReasons = []Reason{
 	{WakeHoldSwitchOff, "The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake"},
-	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live session in any other state the wake reaches is refused with this word and holds nothing"},
+	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing"},
 	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route"},
 	{WakeHoldAlreadyWoken, "The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent"},
 	{WakeHoldOutcomeLost, "A run claimed the wait and ended before it settled; the wait is spent and gets no wake"},
@@ -86,6 +87,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
 	{WakeHoldReviewPathMissing, "The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger"},
 	{WakeHoldNotArmed, "A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then"},
+	{WakeHoldOwnTask, "The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in

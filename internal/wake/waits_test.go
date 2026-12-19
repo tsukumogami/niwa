@@ -70,6 +70,32 @@ func TestReadWaitsMetValues(t *testing.T) {
 	}
 }
 
+// A task item's label and koto's met are read as printed into Task and Done,
+// and the item is never met for a wake. A met that isn't the boolean true
+// reads as not done, so a stop is never made on doubt.
+func TestReadWaitsTaskItem(t *testing.T) {
+	for _, tc := range []struct {
+		name, item, task string
+		done             bool
+	}{
+		{"running", `{"kind":"task","task":"heartbeat","met":false}`, "heartbeat", false},
+		{"ended", `{"kind":"task","task":"heartbeat","met":true}`, "heartbeat", true},
+		{"met unknown", `{"kind":"task","task":"heartbeat","met":"unknown"}`, "heartbeat", false},
+		{"label of the wrong kind", `{"kind":"task","task":7,"met":false}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := ReadWaits(inEffect(tc.item), waitsSession)
+			if a.Kind != InEffect || len(a.Items) != 1 {
+				t.Fatalf("kind = %v (%s), items %+v", a.Kind, a.Reason, a.Items)
+			}
+			it := a.Items[0]
+			if it.Task != tc.task || it.Done != tc.done || it.Met || len(a.MetItems()) != 0 {
+				t.Errorf("item = %+v, want task %q done %v and never met", it, tc.task, tc.done)
+			}
+		})
+	}
+}
+
 // A checks item's ref and check names are read as printed, and the item is
 // never met here, whatever koto's met says.
 func TestReadWaitsChecksItem(t *testing.T) {

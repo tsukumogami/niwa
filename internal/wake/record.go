@@ -70,6 +70,10 @@ type Record struct {
 	// QuietUntil is when a wake held for a person's recent turn
 	// (quiet-period) may next be sent. Only such a hold sets it.
 	QuietUntil *time.Time `json:"quiet_until,omitempty"`
+	// Task is the label of the task item that keeps a live session from
+	// being stopped (own-task), as the waits document printed it. Only such
+	// a hold sets it; it is display text from the workspace's command.
+	Task string `json:"task,omitempty"`
 }
 
 // AddWake is the count after one more wake at now: Wakes plus one, and
