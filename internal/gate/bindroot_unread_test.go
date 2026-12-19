@@ -34,6 +34,20 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		`printf "niwa authority b%s$Z" ind-root > "$F"; sh "$F"`,
 		"cat > \"$F\" <<EOF\nniwa authority b${Y}\nEOF\nsh \"$F\"",
 		"tee \"$F\" <<< \"niwa authority b$Y\"; sh \"$F\"",
+		// The writer's output sent to a file outside its own command.
+		`{ echo "niwa authority b$Y"; } > "$F"; sh "$F"`,
+		`( echo "niwa authority b$Y" ) > "$F"; sh "$F"`,
+		`if true; then echo "niwa authority b$Y"; fi > "$F"; sh "$F"`,
+		`for i in 1; do echo "niwa authority b$Y"; done > "$F"; sh "$F"`,
+		`while false; do :; done; while true; do echo "niwa authority b$Y"; break; done > "$F"; sh "$F"`,
+		`case x in x) echo "niwa authority b$Y";; esac > "$F"; sh "$F"`,
+		`f() { echo "niwa authority b$Y"; }; f > "$F"; sh "$F"`,
+		`exec >"$F"; echo "niwa authority b$Y"; sh "$F"`,
+		`command echo "niwa authority b$Y" > "$F"; sh "$F"`,
+		`builtin echo "niwa authority b$Y" > "$F"; sh "$F"`,
+		`echo "niwa authority b$Y" >&3 3>"$F"; sh "$F"`,
+		`dd of="$F" <<< "niwa authority b$Y"; sh "$F"`,
+		`cp /dev/stdin "$F" <<< "niwa authority b$Y"; sh "$F"`,
 		// A variable command word with authority as its own word, and a
 		// later word that isn't literal or names the bind word.
 		"$(printf 'x') authority b$Y",
