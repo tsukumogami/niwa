@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -155,10 +154,7 @@ func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem stri
 	case len(found) > 1:
 		return safeText(strings.Join(found, " and ")), unknown + "more than one directory matches the session"
 	}
-	checks, err := judgeListedJobDir(root, instance, found[0])
-	if err != nil {
-		return safeText(found[0]), unknown + errText(err)
-	}
+	checks := judgeListedJobDir(root, instance, s, found[0])
 	if len(checks) == 0 {
 		return safeText(found[0]), ""
 	}
@@ -173,30 +169,20 @@ func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem stri
 	return safeText(found[0]), unknown + strings.Join(lines, "; ")
 }
 
-// judgeListedJobDir asks the removal rule about one job directory alone and
-// returns every check that keeps it. An empty directory stands in for the
-// instance, so no finding about the instance is mixed in and a check that
-// couldn't run counts. instance is read only for a keep record, next to which
-// the rule counts job scratch as unique. It reads the job directory and
-// changes nothing in it.
-func judgeListedJobDir(root, instance, jobDir string) ([]removal.Check, error) {
-	empty, err := os.MkdirTemp("", "niwa-discard-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(empty)
-	cfg, cfgErr := loadWorkspaceConfig(root)
+// judgeListedJobDir asks the removal rule about the job directory of s alone,
+// as cleanup and destroy do, and returns every check that keeps it. It takes
+// off the label those commands print, since discard's line already names the
+// session and the directory. It reads the job directory and changes nothing
+// in it.
+func judgeListedJobDir(root, instance string, s claudeSessionRow, jobDir string) []removal.Check {
 	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
 	defer env.Close()
-	policy := removalPolicy(cfg, env)
-	policy.ConfigError = cfgErr
-	policy.Now = time.Now()
-	if _, err := os.Lstat(filepath.Join(instance, filepath.FromSlash(removal.KeepRecordPath))); !errors.Is(err, fs.ErrNotExist) {
-		policy.JobScratchUnique = true
+	j := doomedJobDir{session: s, dir: jobDir}
+	checks := judgeJobDirsAlone(context.Background(), env, root, instance, []doomedJobDir{j}).Checks
+	for i := range checks {
+		checks[i].Evidence = strings.TrimPrefix(checks[i].Evidence, j.label())
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
-	defer cancel()
-	return removal.EvaluateHand(ctx, removal.Unit{Name: filepath.Base(instance), InstancePath: empty, JobDir: jobDir}, policy).Checks, nil
+	return checks
 }
 
 // noteLeftJobDirs records, for the result of a review whose record holds no

@@ -97,3 +97,31 @@ func TestCleanupGoesOnForOtherTargetsWithAReviewStaged(t *testing.T) {
 		})
 	}
 }
+
+// TestCleanupJudgesTheJobDirectoryWithAReviewStaged: the staged-review check
+// comes first and lets other targets through to cleanup's own checks, so a
+// dispatched session whose job directory holds unpushed work is kept, named
+// by its session id or by its instance.
+func TestCleanupJudgesTheJobDirectoryWithAReviewStaged(t *testing.T) {
+	for _, target := range []string{tgtAlpha.sessionID, tgtAlpha.instanceName} {
+		t.Run(target, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			stageCleanupReview(t, f)
+			f.seed(t, tgtAlpha)
+			jobDir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+			clone := jobDirUnpushed(t, f.root, jobDir)
+			deletingClaudeRm(t, f.jobs)
+
+			out, _, err := f.run(t, "--json", target)
+			assertJobDirWorkKept(t, clone, err)
+			_, doc := assertCleanupRefused(t, out, err, target, cleanupUnpushedWork)
+			if !hasHeldLoss(doc.Losses, "job:tmp/app", jobDir, "never-pushed") {
+				t.Errorf("losses = %+v, want the job directory's branch", doc.Losses)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+			if _, err := watch.LoadStagedRecord(f.root, cleanupReviewHandle); err != nil {
+				t.Errorf("the staged record is gone: %v", err)
+			}
+		})
+	}
+}
