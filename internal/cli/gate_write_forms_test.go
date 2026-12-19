@@ -169,6 +169,43 @@ var gateWriteFormsDenied = []string{
 	`find .niwa | parallel cp --target-directory={} a`,
 	`find .niwa -type d | parallel -I,, cp -t,, a`,
 	`find .niwa -type d | parallel cp -t{//} a`,
+	// The target option in a group of short options, abbreviated, or after
+	// the operands.
+	`find .niwa -type d | parallel mv -ft{} a`,
+	`find .niwa -type d | parallel mv -vt{} a`,
+	`find .niwa -type d | parallel ln -st{} a`,
+	`find .niwa -type d | parallel ln -sft{} a`,
+	`find .niwa -type d | parallel mv --target-d={} a`,
+	`find .niwa -type d | parallel ln -s --target={} a`,
+	`find .niwa -type d | parallel cp a --target-d={}`,
+	`find .niwa -type d | parallel mv a --target-d={}`,
+	`find .niwa -type d | parallel ln a --target-d={}`,
+	`find .niwa -type d | parallel install a --target-d={}`,
+	`find .niwa -type d | parallel cp -rt{} a`,
+	`find .niwa -type d | parallel cp -rt {} a`,
+	`find .niwa -type d | parallel cp -vt{} a`,
+	`find .niwa -type d | parallel install -Dt{} a`,
+	`cp -vt.niwa a`,
+	`cp -rt.niwa a`,
+	`cp -rt .niwa a`,
+	`mv -ft.niwa a`,
+	`ln -st.niwa a`,
+	`install -Dt .niwa a`,
+	`cp --t .niwa a`,
+	`cp a -t.niwa`,
+	`cp a b -rt .niwa c`,
+	// -l makes the sources count as written.
+	`cp -rt build .niwa/workspace.toml -l`,
+	// A word that only looks like the target option: after --, as another
+	// option's value, or after an operand, where a cp that stops reading
+	// options at the first operand still writes the last one.
+	`cp -- -tbuild .niwa`,
+	`cp -- a -tbuild .niwa`,
+	`cp -rS -tbuild a .niwa`,
+	`cp --suf -tbuild a .niwa`,
+	`install -Bt a .niwa`,
+	`cp a -tbuild .niwa`,
+	`cp a --target=build .niwa`,
 	// A copy of the match survives an assignment that may not run, runs
 	// elsewhere, or has no known value.
 	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
@@ -222,6 +259,19 @@ var gateWriteFormsAllowed = []string{
 	`find .niwa | parallel cp {} build`,
 	`find build -type d | parallel cp -t{} a`,
 	`cp -tbuild .niwa/workspace.toml`,
+	`cp -rt build a`,
+	`cp -rt build .niwa/workspace.toml`,
+	`cp -vtbuild .niwa/workspace.toml`,
+	`cp --target=build .niwa/workspace.toml`,
+	`cp --target-d build .niwa/workspace.toml`,
+	`cp .niwa/workspace.toml -tbuild`,
+	`cp .niwa/workspace.toml -rt build`,
+	`cp .niwa/workspace.toml --target-directory=build`,
+	`mv -ft build a`,
+	// The t belongs to -S's value.
+	`cp -St.niwa a b`,
+	`touch -t 202601010000 notes.txt`,
+	`find build -type d | parallel mv -ft{} a`,
 	`rm build/*; rm dist/*`,
 	`find .niwa | parallel grep --file={} a`,
 	// A glob joined to a parameter the gate can't place: reading what it
