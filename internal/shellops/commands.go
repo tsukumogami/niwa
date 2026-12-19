@@ -137,21 +137,26 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
 		case "shift":
-			// shift moves every positional parameter down. A function the
-			// line names shift runs instead of the builtin, unless builtin
-			// or command reaches past it, and leaves them as they are (see
-			// the break below).
-			if !c.shiftIsFunc(argv) {
+			// shift moves every positional parameter down. On a line that
+			// defines a function named shift anywhere, no shift is
+			// followed, builtin shift and command shift included, nor is
+			// one that may not run or runs in a subshell (a pipeline, a
+			// condition, an and-or list, a loop; see probeHold): the
+			// positional parameters are unknown after it.
+			if c.lineDefinesShift() || c.probeHold > 0 {
+				losePositional(sc)
+			} else {
 				shiftPositional(sc, own[1:])
 			}
 		}
 	}
-	switch {
-	case c.shiftIsFunc(argv):
-		// The function may assign any variable, but the caller's
-		// positional parameters come back as they were when it returns.
-		sc.breakKeepingPositional()
-	case !c.allowlistedArgv(argv, sc):
+	allowed := c.allowlistedArgv(argv, sc)
+	if own := builtinTarget(argv); !allowed && len(own) > 0 && len(own) < len(argv) && foldName(own[0].val) == "shift" {
+		// builtin shift and command shift run the builtin, which changes
+		// only the positional parameters.
+		allowed = c.allowlistedArgv(own, sc)
+	}
+	if !allowed {
 		sc.breakVars()
 	}
 }
@@ -500,7 +505,7 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 				// In a probe the line read is the matched file's name
 				// (find | while read f). read isn't allowlisted, so the
 				// scope's values break after it: the name is kept here.
-				c.probeRead[name] = true
+				c.probeRead[name] = sc
 			}
 			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
@@ -598,7 +603,7 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 		// shift changes only the positional parameters, which
 		// shiftPositional moves or forgets; a function named shift may do
 		// anything.
-		if c.shiftIsFunc(argv) {
+		if c.lineDefinesShift() {
 			return false
 		}
 		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
@@ -606,10 +611,10 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 	return false
 }
 
-// shiftIsFunc reports a call of shift, written plainly, on a line that
-// defines a function named shift: the function runs, not the builtin.
-func (c *classifier) shiftIsFunc(argv []arg) bool {
-	return len(argv) > 0 && argv[0].literal && foldName(argv[0].val) == "shift" && c.funcNames["shift"]
+// lineDefinesShift reports a line that defines a function named shift
+// anywhere: this walk has read one, or an earlier walk of the line did.
+func (c *classifier) lineDefinesShift() bool {
+	return c.shiftFunc || c.shiftDefined
 }
 
 func (c *classifier) cd(argv []arg, sc *scope) {
@@ -1743,7 +1748,13 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		// The words after the text are its positional parameters, so a
 		// literal one is what $1 or "$@" names there: sh -c 'rm "$1"' sh x.
 		bindPositional(cs, rest[i+1:])
+		// The new shell's statements run, or not, on their own terms: a
+		// condition around the shell's command doesn't hold its shift or
+		// its assignments (probeHold).
+		hold := c.probeHold
+		c.probeHold = 0
 		c.classifyExact(text.val, d, cs, depth+1, ViaShellText) // -c text runs as written
+		c.probeHold = hold
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
@@ -2284,6 +2295,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			case v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir":
 				j := i + 1
 				var cmd, probe []arg
+				var holders []int // the words of cmd that held {}
 				// short is the first word that might end the command once
 				// the line runs: a run-time word (it may be ;), or a + after
 				// one (it may be {}). The long reading is classified, and
@@ -2302,11 +2314,22 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						cmd, probe = append(cmd, rest[j]), append(probe, rest[j])
 						continue
 					}
+					holders = append(holders, len(cmd))
 					cmd = append(cmd, runtimeArg)
 					if rest[j].literal && j > i+1 {
 						probe = append(probe, arg{val: strings.ReplaceAll(rest[j].val, "{}", findMatch), literal: true})
 					} else {
 						probe = append(probe, runtimeArg)
+					}
+				}
+				// A word holding {} is one word under ;, and the {} before
+				// + is the matched files, one or more, ending the command:
+				// either way the words before it keep their places
+				// (bindPositional).
+				if j < len(rest) {
+					for _, k := range holders {
+						cmd[k].oneField = rest[j].val == ";"
+						cmd[k].last = rest[j].val == "+" && k == len(cmd)-1
 					}
 				}
 				if len(cmd) > 0 {
@@ -2369,12 +2392,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		prev := c.rewritable
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
-		if !quoted {
-			// Without -q parallel joins the command's words with spaces
-			// and runs the result in a shell.
-			c.parallelShellText(rest[i:], reps, argvW, sc, depth, via)
-			return
-		}
+		start := i
 		var cmd []arg
 		replaced := false
 		args := false // ::: and its kin give the arguments: stdin isn't read
@@ -2401,8 +2419,15 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		if !args && len(cmd) > 0 && in != nil && len(in.findPaths) > 0 &&
 			c.matchWritten(append(append([]arg(nil), cmd...), matchArg), sc, depth, via) {
-			// The names a find on the left prints, as xargs reads them.
+			// The names a find on the left prints, as xargs reads them,
+			// with -q or without.
 			c.addLiteralWrites(in.findPaths, sc, via)
+		}
+		if !quoted {
+			// Without -q parallel joins the command's words with spaces
+			// and runs the result in a shell.
+			c.parallelShellText(rest[start:], reps, argvW, sc, depth, via)
+			return
 		}
 		if len(cmd) == 0 {
 			// parallel reads whole commands from stdin.
@@ -2968,7 +2993,7 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 		return false
 	}
 	sub := run(c.opts, c, func(sub *classifier) {
-		sub.probing, sub.probeRead = true, map[string]bool{}
+		sub.probing, sub.probeRead = true, map[string]*scope{}
 		walk(sub)
 	})
 	c.absorb(sub)
@@ -2988,12 +3013,26 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 // word only known at run time binds nothing.
 func bindPositional(sc *scope, words []arg) {
 	match := false
+	// A word of unknown field count ($X, "$@", $(cmd)) may make any
+	// number of words, so it and every word after it have no known place:
+	// they bind nothing, and reading one is unresolved (posFrom).
+	sc.posFrom = 0
+	countKnown := true
 	for k, w := range words {
-		if !w.literal {
+		if w.last && k == len(words)-1 && k > 0 {
+			// find's {} before +: the words before it keep their places,
+			// but how many follow isn't known.
+			countKnown = false
 			continue
 		}
-		if strings.Contains(w.val, findMatch) && k > 0 {
+		if !w.literal && !w.oneField && sc.posFrom == 0 {
+			sc.posFrom = max(k, 1)
+		}
+		if strings.Contains(w.val, findMatch) && k > 0 && w.literal {
 			match = true
+		}
+		if !w.literal || sc.posFrom > 0 {
+			continue
 		}
 		sc.setVar(strconv.Itoa(k), w.val)
 	}
@@ -3005,7 +3044,10 @@ func bindPositional(sc *scope, words []arg) {
 		sc.setVar("@", words[1].val)
 		sc.setVar("*", words[1].val)
 	}
-	if len(words) > 0 {
+	// $# is the count only when every word is one word: a run-time word
+	// that may split or vanish leaves it unknown, so ${!#}, a loop over
+	// the parameters and shift aren't followed.
+	if sc.posFrom == 0 && countKnown && len(words) > 0 {
 		sc.setVar("#", strconv.Itoa(len(words)-1))
 	}
 }
@@ -3033,7 +3075,7 @@ func shiftPositional(sc *scope, rest []arg) {
 		return
 	}
 	if !ok || count < 0 {
-		forgetPositional(sc, count)
+		losePositional(sc)
 		return
 	}
 	words := []arg{{val: "", literal: true}} // $0 stays
@@ -3046,6 +3088,31 @@ func shiftPositional(sc *scope, rest []arg) {
 	}
 	forgetPositional(sc, count)
 	bindPositional(sc, words)
+}
+
+// losePositional is a shift the walker doesn't follow: the positional
+// parameters still hold words, but it can't say which, so every one is
+// unset and a later read of one, "$@" and a bare for loop included, is
+// unresolved (sc.posFrom). Positional parameters the walker never knew (a
+// script's own, a line's $1) were unknown already, so losing them changes
+// nothing.
+func losePositional(sc *scope) {
+	bound := sc.posFrom > 0
+	for _, n := range []string{"#", "@", "*"} {
+		if _, ok := sc.lookup(n); ok {
+			bound = true
+		}
+	}
+	for k := 1; !bound && k <= 9; k++ {
+		if _, ok := sc.lookup(strconv.Itoa(k)); ok {
+			bound = true
+		}
+	}
+	forgetPositional(sc, -1)
+	sc.posFrom = 0
+	if bound {
+		sc.posFrom = 1
+	}
 }
 
 // forgetPositional unsets every positional parameter: $1 up to count (or

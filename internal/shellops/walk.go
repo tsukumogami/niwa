@@ -30,8 +30,12 @@ type classifier struct {
 	// positional parameter nothing binds, or a variable read fills, stands
 	// for the matched file.
 	probing bool
-	// probeRead are the names read filled in a probe.
-	probeRead map[string]bool
+	// probeRead are the names read filled in a probe, or that copy the
+	// match, each with the scope it was filled in. probeHold counts the
+	// statements being walked that may not run, or not in that scope
+	// (walkStmt): no assignment inside one ends a copy.
+	probeRead map[string]*scope
+	probeHold int
 	ops       []Operation
 	opSeen    map[string]bool
 	cmds      []Command
@@ -100,7 +104,13 @@ type classifier struct {
 	// funcNames the functions the line defines (settleIFS).
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
-	declAssoc bool // assign is reading a declare -A argument
+	// shiftDefined: the walk read a function named shift, anywhere in the
+	// text, a subshell, a function body or a sub-call's text included.
+	// shiftFunc: an earlier walk of the line did, so every shift on it
+	// leaves the positional parameters unknown (see run).
+	shiftDefined bool
+	shiftFunc    bool
+	declAssoc    bool // assign is reading a declare -A argument
 	// firstCalls are the calls that can be a line's First command, one per
 	// reading of the line (firstCall); inFirst is set while walkCall is in
 	// one of them and no Command has been recorded for it yet.
@@ -412,9 +422,12 @@ func (c *classifier) catalog() []Kind { return catalogFor(c.opts) }
 type scope struct {
 	vars   map[string]string // literal assignments still usable
 	broken bool              // a statement off the allowlist ran: no $NAME resolves any more
-	// pos, once broken, holds the positional parameters a break kept
-	// (breakKeepingPositional): only they still resolve.
-	pos      map[string]string
+	// posFrom, when not 0, is the first positional parameter the walker
+	// can't place: a word of unknown field count was bound before it
+	// (bindPositional), or a shift it didn't follow ran (losePositional,
+	// which makes it 1). Reading it or a later one, $#, $@ or $* is
+	// unresolved (lostPositional).
+	posFrom  int
 	aliases  map[string]*alias
 	dir      string
 	dirKnown bool
@@ -458,9 +471,6 @@ func (s *scope) setVar(name, v string) {
 		return
 	}
 	s.vars[name] = v
-	if s.broken && s.pos != nil && positionalVar(name) {
-		s.pos[name] = v
-	}
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -470,7 +480,6 @@ func (s *scope) setVar(name, v string) {
 // unsetVar forgets name's value: it is assigned, but not to a known value.
 func (s *scope) unsetVar(name string) {
 	delete(s.vars, name)
-	delete(s.pos, name)
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -524,7 +533,7 @@ func newScope(cwd string) *scope {
 func (s *scope) childScope() *scope {
 	n := s.clone()
 	n.vars = map[string]string{}
-	n.pos = nil
+	n.posFrom = 0 // a new shell gets its own positional parameters
 	for k, v := range s.vars {
 		if s.exported[k] {
 			n.vars[k] = v
@@ -594,6 +603,7 @@ func (s *scope) clone() *scope {
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
 		ghMoved:       s.ghMoved,
+		posFrom:       s.posFrom,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -601,12 +611,6 @@ func (s *scope) clone() *scope {
 	}
 	for k, v := range s.vars {
 		n.vars[k] = v
-	}
-	if s.pos != nil {
-		n.pos = make(map[string]string, len(s.pos))
-		for k, v := range s.pos {
-			n.pos[k] = v
-		}
 	}
 	for k, v := range s.aliases {
 		n.aliases[k] = v
@@ -628,32 +632,6 @@ func (s *scope) dirOrEmpty() string {
 func (s *scope) breakVars() {
 	s.broken = true
 	s.vars = map[string]string{}
-	s.pos = nil
-}
-
-// breakKeepingPositional is breakVars for a call that can't change the
-// positional parameters, a function's: the shell gives the function its
-// own and puts the caller's back when it returns. The caller's stay known
-// through the break.
-func (s *scope) breakKeepingPositional() {
-	kept := map[string]string{}
-	for k, v := range s.vars {
-		if positionalVar(k) {
-			kept[k] = v
-		}
-	}
-	if s.broken {
-		for k, v := range s.pos {
-			kept[k] = v
-		}
-	}
-	s.breakVars()
-	s.pos = kept
-}
-
-// positionalVar reports a positional parameter's name, or $#, $@ or $*.
-func positionalVar(name string) bool {
-	return name == "#" || name == "@" || name == "*" || name != "" && name != "0" && isDigits(name)
 }
 
 func (s *scope) lookup(name string) (string, bool) {
@@ -664,8 +642,7 @@ func (s *scope) lookup(name string) (string, bool) {
 		return "", false
 	}
 	if s.broken {
-		v, ok := s.pos[name]
-		return v, ok && positionalVar(name)
+		return "", false
 	}
 	v, ok := s.vars[name]
 	return v, ok
@@ -899,6 +876,18 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	}
 
+	// Anything but a plain command or a { } group, run in the foreground,
+	// may not run, or runs elsewhere (see probeRead).
+	plain := !s.Negated && !s.Background && !s.Coprocess
+	switch s.Cmd.(type) {
+	case nil, *syntax.CallExpr, *syntax.Block:
+	default:
+		plain = false
+	}
+	if !plain {
+		c.probeHold++
+		defer func() { c.probeHold-- }()
+	}
 	switch cmd := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
@@ -957,9 +946,11 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
 			c.funcNames[cmd.Name.Value] = true
+			c.shiftDefined = c.shiftDefined || foldName(cmd.Name.Value) == "shift"
 		}
 		for _, n := range cmd.Names {
 			c.funcNames[n.Value] = true
+			c.shiftDefined = c.shiftDefined || foldName(n.Value) == "shift"
 		}
 		if cmd.Body != nil {
 			c.walkStmt(cmd.Body, c.funcScope(sc), depth, via, nil)
@@ -1004,6 +995,9 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		return
 	}
 	var items []arg
+	// A bare for loop after a shift the walker didn't follow iterates
+	// words it can't place.
+	lost := !wi.InPos.IsValid() && sc.posFrom > 0
 	if wi.InPos.IsValid() {
 		items = c.evalArgs(wi.Items, sc)
 	} else {
@@ -1035,16 +1029,22 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 			items = append(items, arg{val: findMatch, literal: true})
 		}
 	}
-	if len(items) == 0 {
+	if len(items) == 0 && !lost {
 		return
 	}
 	name := wi.Name.Value
 	if !c.probeWrites(func(sub *classifier) {
 		bsc := sub.copy(sc)
 		bsc.setVar(name, findMatch)
+		// Held as a name read fills is, so it stands for the match in a
+		// scope an earlier call broke too.
+		sub.probeRead[name] = bsc
 		sub.walkStmts(cmd.Do, bsc, depth, via)
 	}) {
 		return
+	}
+	if lost {
+		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
 	}
 	for _, it := range items {
 		if it.literal || it.glob {
@@ -1316,12 +1316,29 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull) {
 				c.paramAssign(x, sc, depth, via)
 			}
+			// A positional parameter the walker can't place may hold any
+			// of the words the shell was given.
+			if x.Param != nil && lostPositional(sc, x.Param.Value) {
+				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+			}
 			// ${!x} reads the variable x's value names, subscript and all.
 			// An unknown x stays unresolved by design: its value may name
 			// a($(cmd)). ${!a[@]} and ${!prefix*} list names instead.
 			if x.Excl && x.Param != nil && x.Names == 0 && x.Index == nil {
-				if v, ok := sc.lookup(x.Param.Value); !ok || hasSubstText(v) {
+				// x naming $# or a positional parameter the walker doesn't
+				// know (n=#; ${!n} with $# unknown) is unresolved as ${!#}
+				// is: the value names a parameter it can't place.
+				v, ok := sc.lookup(x.Param.Value)
+				if !ok || hasSubstText(v) {
 					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				} else if v == "#" || positionalName(v) {
+					// With an operator (${!n:-x}) too: the walker gives no
+					// value for one, so the parameter named isn't placed.
+					if _, known := sc.lookup(v); !known || lostPositional(sc, v) {
+						c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+					} else if _, ok := c.paramValue(x, sc); !ok {
+						c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+					}
 				}
 			}
 			// An indexed array's subscript and a slice are arithmetic.
@@ -1912,10 +1929,15 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	if c.probing {
 		// A copy of the matched file (g=$f, f="$1") is still the match
 		// once read or shift breaks the scope's values, as the name read
-		// filled is; a later value that doesn't hold it ends the copy.
-		if strings.Contains(v, findMatch) {
-			c.probeRead[name] = true
-		} else {
+		// filled is. Only a literal value without it, assigned where it
+		// surely runs (probeHold) in the scope the copy was made in, ends
+		// the copy: one in a subshell, a pipeline, a $( ), a condition, an
+		// and-or list, a case arm, a loop or a function body may not run
+		// or doesn't reach the copy, and an unknown value may be the match.
+		switch {
+		case strings.Contains(v, findMatch):
+			c.probeRead[name] = sc
+		case info.literal && c.probeHold == 0 && c.probeRead[name] == sc:
 			delete(c.probeRead, name)
 		}
 	}
@@ -2038,6 +2060,13 @@ type arg struct {
 	hasQual bool
 	// procSubst: see wordInfo.
 	procSubst bool
+	// oneField: the word is one word whatever its run-time parts hold: a
+	// literal, or one whose expansions are all quoted and none of them
+	// makes several words ("$X", not $X, "$@" or $(cmd)).
+	oneField bool
+	// last: find's {} before +, one or more matched files that end the
+	// command's words.
+	last bool
 }
 
 type wordInfo struct {
@@ -2053,6 +2082,31 @@ type wordInfo struct {
 	// procSubst: the word holds a process substitution, <(...) or >(...),
 	// which names a pipe carrying text the line makes.
 	procSubst bool
+	// fields: the word holds a quoted expansion that makes any number of
+	// words ("$@", "${a[@]}", "${!p@}"), see quotedFields. split: it holds
+	// an unquoted expansion or substitution the walker can't resolve, which
+	// the shell splits into any number of words.
+	fields bool
+	split  bool
+}
+
+// quotedFields reports whether double-quoted parts hold an expansion that
+// makes any number of words, none included: "$@", "${@:2}", "${a[@]}" and
+// "${!prefix@}". "$*" and "${a[*]}" make one.
+func quotedFields(parts []syntax.WordPart) bool {
+	for _, p := range parts {
+		x, ok := p.(*syntax.ParamExp)
+		if !ok || x.Length {
+			continue
+		}
+		if x.Names != 0 || x.Param != nil && x.Param.Value == "@" && x.Index == nil {
+			return true
+		}
+		if w, ok := x.Index.(*syntax.Word); ok && w.Lit() == "@" {
+			return true
+		}
+	}
+	return false
 }
 
 // evalArgs evaluates a command's words. A word with an unquoted brace
@@ -2151,6 +2205,8 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	info.glob = info.glob || scanGlob(v, active, zsh)
 	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via, procSubst: info.procSubst}
+	// An unquoted run-time part may split into several words or none.
+	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
 	}
@@ -2224,6 +2280,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				write(x.Value, false)
 			}
 		case *syntax.DblQuoted:
+			if quotedFields(x.Parts) {
+				info.fields = true
+			}
 			v, sub := c.dblValue(x.Parts, sc)
 			if !sub.literal {
 				info.literal = false
@@ -2242,6 +2301,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				continue
 			}
 			info.literal = false
+			info.split = true
 			write(NonLiteral, false)
 		case *syntax.ExtGlob:
 			info.glob = true
@@ -2257,6 +2317,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		case *syntax.CmdSubst, *syntax.ArithmExp:
 			// Run-time text; the sweep walks what it runs.
 			info.literal = false
+			info.split = true
 			write(NonLiteral, false)
 		default:
 			c.unmodelled(sc, "")
@@ -2475,12 +2536,28 @@ func isParamName(v string) bool {
 func (c *classifier) probeName(name string, sc *scope) (string, bool) {
 	v, ok := sc.lookup(name)
 	switch {
-	case c.probeRead[name], !ok && positionalName(name):
+	case c.probeRead[name] != nil, !ok && positionalName(name):
 		return findMatch, true
 	case ok && strings.Contains(v, findMatch):
 		return v, true
 	}
 	return "", false
+}
+
+// lostPositional reports a positional parameter, or $#, the walker can't
+// place (scope.posFrom).
+func lostPositional(sc *scope, name string) bool {
+	if sc.posFrom == 0 {
+		return false
+	}
+	switch {
+	case name == "#" || name == "@" || name == "*":
+		return true
+	case name != "" && isDigits(name):
+		n, err := strconv.Atoi(name)
+		return err != nil || n >= sc.posFrom
+	}
+	return false
 }
 
 // positionalName reports $1, $2, ..., $@ and $*.
