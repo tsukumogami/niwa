@@ -81,7 +81,7 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(doc.Reason, "a sourced file may change directory") ||
-			!strings.Contains(doc.Reason, "run the source as its own command") {
+			!strings.Contains(doc.Reason, "only the working directory carries over") || strings.Contains(doc.Reason, "as its own command") {
 			t.Errorf("%s: reason %q, want one naming the sourced file and the way out", c, doc.Reason)
 		}
 	}
@@ -119,6 +119,30 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"f() { cd /etc; }; f; echo x > settings.json",
 		"f() { source g; }; f; cp x settings.json",
 		"trap 'cd /etc' DEBUG; echo x > settings.json",
+		// A function that calls one the line defines later passes the
+		// callee's move back, at any depth.
+		"f() { g; }; g() { cd $HOME/.claude; }; f; echo x > settings.json",
+		"f() { g; }; g() { k; }; k() { cd $HOME/.claude; }; f; echo x > settings.json",
+		"f() { g; }; g() { k; }; k() { source x; }; f; echo x > settings.json",
+		"f() { g; }; g() { h; }; h() { k; }; k() { cd $HOME/.claude; }; f; echo x > settings.json",
+		// Alias text runs in this shell.
+		"alias g='cd $HOME/.claude'\ng\necho x > settings.json",
+		"alias g='source x'\ng\necho x > settings.json",
+		"alias g='eval cd /tmp'\ng\necho x > settings.json",
+		// zsh runs a pipeline's last command in this shell.
+		"true | cd $HOME/.claude; echo x > settings.json",
+		"true | { cd $HOME/.claude; }; echo x > settings.json",
+		"true | eval 'cd /tmp'; echo x > settings.json",
+		// The previous directory and the stack aren't followed, so going
+		// back to them loses the directory whether or not anything was
+		// sourced.
+		"cd $HOME/.claude; cd /tmp; cd -; echo x > settings.json",
+		"cd $HOME/.claude; cd /tmp; cd ~-; echo x > settings.json",
+		"cd /tmp; OLDPWD=$HOME/.claude; cd -; echo x > settings.json",
+		"pushd $HOME/.claude; pushd /tmp; popd; echo x > settings.json",
+		"pushd $HOME/.claude; pushd /tmp; pushd; echo x > settings.json",
+		"pushd $HOME/.claude; pushd /tmp; pushd +1; echo x > settings.json",
+		"cd /tmp; cd -; echo x > notes.txt",
 	} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		if doc.Verdict == gate.VerdictNone {
@@ -128,12 +152,19 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		if !strings.Contains(doc.Reason, "may change directory") || !strings.Contains(doc.Reason, "absolute path") {
 			t.Errorf("%s: reason %q, want one saying the directory may have changed and naming the way out", c, doc.Reason)
 		}
+		// A separate command starts in the directory this one left, so the
+		// way out is the absolute path, not running the move on its own.
+		if strings.Contains(doc.Reason, "as its own command") || !strings.Contains(doc.Reason, "only the working directory carries over") {
+			t.Errorf("%s: reason %q, want the absolute path first and no advice to run the move on its own", c, doc.Reason)
+		}
 	}
 	for _, c := range []string{
 		"eval echo hi; echo x > notes.txt",
 		"f() { echo hi; }; f; echo x > notes.txt",
 		"eval \"cd /tmp\"; echo x > /tmp/out",
-		"cd /tmp; cd -; echo x > notes.txt",
+		"f() { g; }; g() { echo hi; }; f; echo x > notes.txt",
+		"alias ll='ls -la'\nll\necho x > notes.txt",
+		"true | echo hi; echo x > notes.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
