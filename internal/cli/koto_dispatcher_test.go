@@ -316,7 +316,10 @@ func writeKotoTestRecord(t *testing.T, env map[string]string) string {
 // the corrections it writes.
 type fakeOrigin struct {
 	dispatcher, prefix string
-	corrections        int
+	// changedBy is what last changed the record after the anchor was
+	// opened, "" for none: koto's origin document leaves the key out then.
+	changedBy   string
+	corrections int
 }
 
 func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
@@ -326,7 +329,11 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 		if f.dispatcher != "" {
 			state = "dispatched"
 		}
-		doc := map[string]any{"session": args[2], "origin": map[string]string{"state": state, "dispatcher": f.dispatcher, "dispatcher_prefix": f.prefix}}
+		origin := map[string]string{"state": state, "dispatcher": f.dispatcher, "dispatcher_prefix": f.prefix}
+		if f.changedBy != "" {
+			origin["changed_by"] = f.changedBy
+		}
+		doc := map[string]any{"session": args[2], "origin": origin}
 		out, _ := json.Marshal(doc)
 		return out, 0, nil
 	case "session anchor correct":
@@ -346,7 +353,7 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 		if old != f.dispatcher {
 			return []byte(`{"error":"mismatch"}`), 2, nil
 		}
-		f.dispatcher, f.prefix = nw, prefix
+		f.dispatcher, f.prefix, f.changedBy = nw, prefix, "correction"
 		f.corrections++
 		return []byte("corrected=yes\n"), 0, nil
 	}
@@ -374,6 +381,44 @@ func TestCorrectKotoDispatcherMismatch(t *testing.T) {
 	// A second start finds the record matching and writes nothing.
 	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 1 {
 		t.Errorf("second run: notice %q, %d corrections; want none and one", notice, koto.corrections)
+	}
+}
+
+// TestCorrectKotoDispatcherChangedBy: a dispatcher koto changed after it
+// opened the anchor stands, though the launch record names another. One koto
+// reports no change for, as a koto that doesn't know changed_by reports every
+// record, is corrected.
+func TestCorrectKotoDispatcherChangedBy(t *testing.T) {
+	for _, c := range []struct {
+		name, changedBy string
+		corrected       bool
+	}{
+		{"continues", "continues", false},
+		{"adopted", "adopted", false},
+		{"correction naming another dispatcher", "correction", false},
+		{"absent", "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher, config.KotoDispatcherPrefixEnv: testDispatcherPrefix})
+			koto := &fakeOrigin{dispatcher: callerDispatcher, prefix: callerPrefix, changedBy: c.changedBy}
+			calls := stubKoto(t, true, koto.run)
+			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			if c.corrected {
+				if koto.corrections != 1 || koto.dispatcher != testDispatcher || koto.prefix != testDispatcherPrefix || notice == "" {
+					t.Errorf("koto holds %q at %q after %d corrections, notice %q; want the launch record's after one, with a notice", koto.dispatcher, koto.prefix, koto.corrections, notice)
+				}
+				return
+			}
+			if notice != "" {
+				t.Errorf("notice %q for a record koto changed", notice)
+			}
+			if koto.corrections != 0 || koto.dispatcher != callerDispatcher || koto.prefix != callerPrefix {
+				t.Errorf("koto holds %q at %q after %d corrections; want its own record kept", koto.dispatcher, koto.prefix, koto.corrections)
+			}
+			if len(*calls) != 1 {
+				t.Errorf("koto calls = %v, want the origin read alone", *calls)
+			}
+		})
 	}
 }
 

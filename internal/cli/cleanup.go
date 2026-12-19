@@ -112,7 +112,9 @@ niwa cleanup --discard-unpushed <target> as what a session above it in
 its dispatch lineage, or a person from a terminal outside any agent
 session, runs to let the work go;
 --discard-unpushed removes it anyway, for whatever the scan finds at the time
-of the call. After the
+of the call. The session's job directory, which Claude Code deletes with the
+agent's entry, is judged the same way, also when the instance is already
+gone. After the
 scan the linked worktrees are read again (their configuration and a fresh
 status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
@@ -375,6 +377,9 @@ func cleanupWorkLine(verb string, l clidoc.Loss) string {
 	}
 	if l.Detail != "" {
 		line += ": " + l.Detail
+	}
+	if l.Evidence != "" {
+		line += ": " + l.Evidence
 	}
 	return line
 }
@@ -711,12 +716,28 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		releasedRels []release.Release
 		waived       []release.Waived
 		created      time.Time
+		jobs         []doomedJobDir
+		vetErr       error
 	)
 	home := userHomeDir()
-	if p.onDisk {
+	if p.onDisk || p.removeEntry {
 		env = newRemovalEnv(root, home, os.Getenv("PATH"))
 		defer env.Close()
+	}
 
+	// The job-directory vet claude rm makes, run here as destroy and the pass
+	// run it before their first removal: the judgment below reads the
+	// directory it passed. One that fails refuses after every other check, so
+	// each check's own refusal word comes first. claude rm still lists the
+	// session and vets the directory again right before its call.
+	if p.removeEntry {
+		rows := []claudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
+		if vetErr = cleanupVetFunc(ctx, cc, rows); vetErr == nil {
+			jobs, vetErr = vettedJobDirs(cc, rows)
+		}
+	}
+
+	if p.onDisk {
 		if err := listingRefusal(env); err != nil {
 			return cleanupResult{}, err
 		}
@@ -752,7 +773,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		// and the scan doesn't, judged with the worktrees cleanup judges
 		// itself left out of the outside check's count. The scan's findings
 		// and the rule's keeps are one refusal, as destroy's are.
-		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found))
+		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found), jobs)
 		released, releasedRels = handReleased(scan, verdict)
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 			withWorktrees(findings, worktrees.listed).
@@ -772,21 +793,26 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if err := cleanupRecheck(worktrees, env); err != nil {
 			return cleanupResult{}, err
 		}
-	}
-
-	// The job-directory vet claude rm makes, run here as destroy and the pass
-	// run it before their first removal, so a job directory that fails it
-	// refuses with every check's refusal word and nothing removed. claude rm
-	// still lists the session and vets the directory again right before its
-	// call.
-	if p.removeEntry {
-		row := claudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
-		if err := cleanupVetFunc(ctx, cc, []claudeSessionRow{row}); err != nil {
-			// A vet that couldn't finish is state-unknown; one that found
-			// something is held, whatever word the reason carries.
-			_, refusal := refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
-			return cleanupResult{}, withAnswer(refusal, vetAnswer(err))
+	} else if len(jobs) > 0 {
+		// The instance is gone and the session isn't: its job directory is
+		// all that claude rm would delete.
+		refusal := newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, judgeJobDirsAlone(ctx, env, root, dir, jobs)).
+			withWayOut("nothing was removed", cleanupWayOut(target))
+		if !refusal.empty() {
+			if !p.discard {
+				return cleanupResult{}, &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+			}
+			waived = refusal.waived()
 		}
+	}
+	jobLosses := waivedLosses(jobWaived(waived))
+	losses = append(losses, jobLosses...)
+
+	if vetErr != nil {
+		// A vet that couldn't finish is state-unknown; one that found
+		// something is held, whatever word the reason carries.
+		_, refusal := refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(vetErr.Error(), 400), c.ShortID, vetRemedy(vetErr))
+		return cleanupResult{}, withAnswer(refusal, vetAnswer(vetErr))
 	}
 
 	restoreMarker := func() {}
@@ -828,11 +854,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// lists losses only once the removal of the worktrees and the instance
 	// directory has started: before that the work is still there, and the
 	// refusal names nothing as discarded. The unpushed-work refusal above
-	// means losses is empty here unless --discard-unpushed was given, and it
-	// is empty too when the instance wasn't on disk. So when it lists any
-	// work, that work may already be gone, and no other document names it.
-	// The human lines say it was discarded once the instance is removed, and
-	// that it may have been when its removal failed.
+	// means losses is empty here unless --discard-unpushed was given, and
+	// with the instance already gone it holds only the job directory's work.
+	// So when it lists any work, that work may already be gone, and no other
+	// document names it. The human lines say it was discarded once the
+	// instance is removed, and that it may have been when its removal failed.
 	incomplete := func(failed *clidoc.RecordOutcome, reason string) (cleanupResult, error) {
 		failed.Outcome = cleanupFailed
 		failed.Reason = reason
@@ -841,7 +867,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		switch instance.Outcome {
 		case cleanupNotAttempted:
 			listed = nil
-		case cleanupRemoved:
+		case cleanupRemoved, cleanupAlreadyGone:
 			verb = cleanupVerbDiscarded
 		}
 		return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, detail, verb, listed, records())
@@ -863,10 +889,23 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// own word. The record is taken back when nothing in the instance was
 	// removed after all: claude rm stopped cleanup, or no worktree was due
 	// to go and the directory's removal failed before it began. Otherwise
-	// it stays, since released work may already be gone.
+	// it stays, since released work may already be gone. It stays too once
+	// claude rm has run over a job directory that held waived work: even one
+	// that kept the entry may have deleted some of the directory.
 	var record string
-	if p.onDisk && (len(releasedRels) > 0 || len(waived) > 0) {
+	takeBack := func() {
+		if len(jobLosses) == 0 || entry.Outcome == cleanupNotAttempted {
+			takeBackRemovalRecord(errOut, root, record)
+		}
+	}
+	if len(releasedRels) > 0 || len(waived) > 0 {
 		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived)
+		if err != nil && !p.onDisk {
+			entry.Outcome = cleanupFailed
+			entry.Reason = "the removal record of the waived items couldn't be written, so the session was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": session %s was kept: the removal record of the waived items couldn't be written: %v", c.ShortID, err)
+			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
+		}
 		if err != nil {
 			instance.Outcome = cleanupFailed
 			restoreMarker()
@@ -878,8 +917,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		printWaived(errOut, waived)
 	}
 	if p.removeEntry {
-		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, records); err != nil {
-			takeBackRemovalRecord(errOut, root, record)
+		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, jobLosses, records); err != nil {
+			takeBack()
 			// A claude rm that kept the entry removed nothing: the instance
 			// is as it was, so the marker goes back too.
 			if entry.Outcome != cleanupRemoved {
@@ -906,7 +945,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			var started *workspace.RemovalStartedError
 			errors.As(err, &started)
 			if !worktreesDue && started == nil {
-				takeBackRemovalRecord(errOut, root, record)
+				takeBack()
 			}
 			reason := "the instance directory couldn't be removed"
 			if started != nil && started.Step != "" {
@@ -943,9 +982,17 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 // (claude rm didn't run), a claude rm that kept the entry, a worktree that
 // couldn't be put back, or a journal that couldn't be removed. Nothing is
 // removed after any of them. records is the records the refusal lists, read
-// after entry and instance are set.
-func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, records func() []clidoc.RecordOutcome) error {
+// after entry and instance are set. jobLosses is the waived work in the
+// session's job directory: a refusal after claude rm ran lists it, as gone
+// when the entry went and as possibly gone when it didn't.
+func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
 	refuse := func(detail string) error {
+		switch entry.Outcome {
+		case cleanupRemoved:
+			return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbDiscarded, jobLosses, records())
+		case cleanupFailed:
+			return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbMaybeGone, jobLosses, records())
+		}
 		return cleanupRefuseWith(target, cleanupIncomplete, detail, cleanupVerbFound, nil, records())
 	}
 	var aside *asideSet
