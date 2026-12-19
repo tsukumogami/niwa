@@ -548,6 +548,15 @@ func TestValidateConfig_SourcedKeepsDir(t *testing.T) {
 	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{"/opt/env.sh", "~/.config/dev.sh"}) {
 		t.Errorf("SourcedKeepsDir = %v", got)
 	}
+	// A repo-relative entry names a file in the line's repository.
+	rel := RawLayer{Table: table("sourced_keeps_dir", list(".env", "scripts/env.sh", "env.sh"))}
+	p, _, err = ValidateConfig(rel, RawLayer{}, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{".env", "scripts/env.sh", "env.sh"}) {
+		t.Errorf("repo-relative SourcedKeepsDir = %v", got)
+	}
 	overlay := RawLayer{Table: table("sourced_keeps_dir", list("/tmp/mine.sh"))}
 	p, w, err := ValidateConfig(base, overlay, MachineLayer{})
 	if err != nil {
@@ -565,7 +574,8 @@ func TestValidateConfig_SourcedKeepsDir(t *testing.T) {
 	if !found {
 		t.Errorf("warnings %q, want one saying only the base config sets sourced_keeps_dir", w)
 	}
-	for _, bad := range []string{"env.sh", "./env.sh", "~other/env.sh", "/opt/*.sh", "/opt/env.sh ", "$HOME/env.sh"} {
+	for _, bad := range []string{"./env.sh", "~other/env.sh", "/opt/*.sh", "/opt/env.sh ", "$HOME/env.sh",
+		"../env.sh", "scripts/../env.sh", "scripts/*.sh", "scripts/", "scripts//env.sh", ".", "/opt/../env.sh"} {
 		_, _, err := ValidateConfig(RawLayer{Table: table("sourced_keeps_dir", list(bad))}, RawLayer{}, MachineLayer{})
 		var ce *authority.ConfigError
 		if !errors.As(err, &ce) || ce.Problems[0].Key != "[gate] sourced_keeps_dir entry" {

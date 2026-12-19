@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -111,6 +112,14 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 	for _, c := range []string{
 		"echo 'cd ~/.claude' > venv/bin/activate; source venv/bin/activate; echo x > settings.json",
 		"HOME=/tmp/h; source ~/.cargo/env; echo x > settings.json",
+		// So is a file the line copies, moves, links or installs there.
+		"cp x venv/bin/activate; source venv/bin/activate; echo x > settings.json",
+		"mv x ~/.cargo/env; source ~/.cargo/env; echo x > settings.json",
+		"ln -sf x ~/.cargo/env; . ~/.cargo/env; echo x > settings.json",
+		"install x ~/.ghcup/env && . ~/.ghcup/env && echo x > settings.json",
+		"cp -r d ~/.cargo; source ~/.cargo/env; echo x > settings.json",
+		"tee venv/bin/activate < x; source venv/bin/activate; echo x > settings.json",
+		"cd sub; cp x venv/bin/activate; cd ..; source sub/venv/bin/activate; echo x > settings.json",
 	} {
 		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
 			t.Errorf("%s: verdict none, want a deny or the unresolved rule's verdict", c)
@@ -178,8 +187,29 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"cd ~/.claude; pushd /tmp; chdir +1; echo x > settings.json",
 		"cd /tmp; cd +0; echo x > notes.txt",
 		// A cd that fails leaves OLDPWD and the stack alone, so cd - and
-		// popd are followed only through moves known to have succeeded:
-		// joined by && to what follows, or under set -e.
+		// popd are followed only when the move they go back to and every
+		// move since sit on their left in one list of plain commands joined
+		// by && alone. set -e doesn't count.
+		"cd ~/.claude; cd /tmp; cd /nope && true; cd - && echo x > settings.json",
+		"cd ~/.claude && cd /tmp || cd /var && cd - && echo x > settings.json",
+		"cd ~/.claude && cd /tmp && cd /nope && true; cd -; echo x > settings.json",
+		"cd ~/.claude && { cd /tmp; } && cd - && echo x > settings.json",
+		"cd build && make; cd - && echo ok > status.txt",
+		"set -e; cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"set -o errexit; cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"set -e; pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
+		"set -e; cd build; make; cd -; echo ok > status.txt",
+		"if true; then set -e; fi; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"true && set -e; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"false || set -e; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"case x in x) set -e;; esac; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"set -e; f() { set +e; }; f; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"set -e; eval 'set +e'; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"set -e; trap 'set +e' DEBUG; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"set -e; cd ~/.claude && cd /tmp && cd /nope; cd -; echo x > settings.json",
+		// The line's writes to the stack itself.
+		"pushd /tmp && DIRSTACK[1]=$HOME/.claude && popd && echo x > settings.json",
+		"pushd /tmp && DIRSTACK=($HOME/.claude $HOME/.claude) && popd && echo x > settings.json",
 		"cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
 		"cd ~/.claude && cd /tmp && cd /nope || true; cd -; echo x > settings.json",
 		"cd ~/.claude && cd /tmp && ! cd /nope && cd - && echo x > settings.json",
@@ -227,11 +257,18 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"pushd ~/.claude && pushd /tmp && popd && echo x > settings.json",
 		"cd ~/.claude && pushd /tmp && popd && echo x > settings.json",
 		"cd ~/.claude && pushd /tmp && pushd /etc && popd && popd && echo x > settings.json",
-		"set -e; cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
-		"set -o errexit; cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
-		"set -e; pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
+		"x=1 && cd ~/.claude && cd /tmp && cd - && echo x > settings.json",
+		// The move cd - and popd go back through is on their list; where
+		// the line was before it is the walker's own reading of the cd
+		// before the list.
+		"cd ~/.claude; cd /tmp && cd - && echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp && popd && echo x > settings.json",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
+	}
+	// zsh's dirstack array, written whole, leaves the line unresolved.
+	if c := "pushd /tmp && dirstack=($HOME/.claude) && popd && echo x > settings.json"; bash(t, inst, showSessionA, c, "default").Verdict == gate.VerdictNone {
+		t.Errorf("%s: verdict none, want unresolved", c)
 	}
 	for _, c := range []string{
 		"eval echo hi; echo x > notes.txt",
@@ -243,11 +280,20 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		// Going back to where the line was, through what it built.
 		"pushd x && make && popd && echo done > status.txt",
 		"cd build && make && cd - && echo ok > status.txt",
-		"cd build && make; cd - && echo ok > status.txt",
 		"pushd a && pushd b && popd && popd && echo x > notes.txt",
-		"set -e; cd build; make; cd -; echo ok > status.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	// A cd - or popd the rule doesn't follow says how to write the line so
+	// it does.
+	for _, c := range []string{
+		"set -e; cd build; make; cd -; echo ok > status.txt",
+		"pushd x; make; popd; echo done > status.txt",
+	} {
+		doc := bash(t, inst, showSessionA, c, "default")
+		if !strings.Contains(doc.Reason, "join") || !strings.Contains(doc.Reason, "&&") {
+			t.Errorf("%s: reason %q, want one naming the && rewrite", c, doc.Reason)
+		}
 	}
 }
 
@@ -275,5 +321,56 @@ func TestGateHookSourcedKeepsDir(t *testing.T) {
 		if doc.Verdict == gate.VerdictNone || !strings.Contains(doc.Reason, "[gate] sourced_keeps_dir") {
 			t.Errorf("%s: verdict %q reason %q, want unresolved naming the key", c, doc.Verdict, doc.Reason)
 		}
+		if !strings.Contains(doc.Reason, ".env") {
+			t.Errorf("%s: reason %q, want a repo-relative example of an entry", c, doc.Reason)
+		}
+	}
+}
+
+// TestGateHookSourcedKeepsDirRepoRelative pins a sourced_keeps_dir entry
+// written relative to a repository (.env, scripts/env.sh): it names that file
+// in the repository holding the line's start directory, and only there.
+func TestGateHookSourcedKeepsDirRepoRelative(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, checkPolicy+"\n[gate]\nsourced_keeps_dir = [\".env\", \"scripts/env.sh\"]\n")
+	inst := w.instance(t, "ws-1")
+	writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	repo := filepath.Join(inst, "public", "app")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, "sub")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(cwd, c string) gate.HookDoc {
+		t.Helper()
+		return hookDoc(t, inst, gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": c}, "default", cwd))
+	}
+	for _, c := range []string{
+		"source .env; echo x > notes.txt",
+		"set -a; source .env; set +a; echo x > notes.txt",
+		". scripts/env.sh && make > log.txt",
+		"source ./.env; echo x > notes.txt",
+	} {
+		wantVerdict(t, c, run(repo, c), gate.VerdictNone)
+	}
+	// From a directory inside the repository the entry still names the
+	// file at its root.
+	wantVerdict(t, "sub: source ../.env", run(filepath.Join(repo, "sub"), "source ../.env; echo x > notes.txt"), gate.VerdictNone)
+	for _, c := range []string{
+		// Another file of the same name.
+		"cd sub; source .env; echo x > notes.txt",
+		"source sub/.env; echo x > notes.txt",
+		"source scripts/env.sh.bak; echo x > notes.txt",
+		// The line wrote it first.
+		"cp x .env; source .env; echo x > notes.txt",
+	} {
+		if doc := run(repo, c); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want unresolved", c)
+		}
+	}
+	// Outside any repository the entry names nothing.
+	if doc := run(inst, "source .env; echo x > notes.txt"); doc.Verdict == gate.VerdictNone {
+		t.Errorf("instance root: source .env gave none, want unresolved")
 	}
 }
