@@ -131,9 +131,10 @@ type layerDecl struct {
 }
 
 // keepsDirPaths reads [gate] sourced_keeps_dir: each entry a literal
-// absolute path or a ~/ path under the gate's home, with no glob, no
-// variable and no surrounding space, since the walker compares it with the
-// sourced file's name as written.
+// absolute path, a ~/ path under the gate's home, or a path relative to the
+// repository holding the command's start directory (.env, scripts/env.sh),
+// with no glob, no variable, no surrounding space and no empty, . or ..
+// component, since the walker compares it with the sourced file's name.
 func (v *validator) keepsDirPaths(m map[string]any, key string) *[]string {
 	items, ok := v.list(m, "sourced_keeps_dir", key)
 	if !ok {
@@ -145,10 +146,14 @@ func (v *validator) keepsDirPaths(m map[string]any, key string) *[]string {
 		if !underHome {
 			rest = strings.TrimPrefix(s, "/")
 		}
-		ok := (underHome || strings.HasPrefix(s, "/")) && rest != "" &&
-			s == strings.TrimSpace(s) && !strings.ContainsAny(rest, "*?[]{}$`\\\"'~")
+		ok := rest != "" && s == strings.TrimSpace(s) && !strings.ContainsAny(rest, "*?[]{}$`\\\"'~")
+		for _, part := range strings.Split(rest, "/") {
+			if part == "" || part == "." || part == ".." {
+				ok = false
+			}
+		}
 		if !ok {
-			v.invalid(key+" entry", s, "an absolute path or a ~/ path, written out")
+			v.invalid(key+" entry", s, "an absolute path, a ~/ path or a path in the repository, written out with no . or .. part")
 			continue
 		}
 		out = appendUnique(out, s)

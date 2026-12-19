@@ -148,14 +148,16 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 		// Every move sets the previous directory to the one it left. A move
 		// that fails leaves OLDPWD and the stack alone, so cd - and popd are
-		// followed only through moves known to have succeeded (markSure):
-		// one that may not have forgets both, for itself and what follows.
+		// followed only through the moves of the list of plain commands
+		// joined by && they are on (classifier.chain), each of which ran
+		// only once the one before it succeeded. A move anywhere else
+		// forgets both, for itself and what follows.
 		prev := sc.here()
 		mover := false
 		switch foldName(own[0].val) {
 		case "cd", "chdir", "pushd", "popd":
 			mover = true
-			if !c.sureCalls[call] {
+			if c.chain == nil {
 				sc.forgetMoves()
 			}
 		}
@@ -184,7 +186,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			sc.old, sc.oldSet = prev, true
 		case "popd":
 			sc.moved = true
-			if len(own) == 1 && !sc.stackBroken && len(sc.stack) > 0 {
+			if len(own) == 1 && !sc.stackBroken && !sc.stackWritten && len(sc.stack) > 0 {
 				// Back to the entry the line's own pushd left.
 				top := sc.stack[len(sc.stack)-1]
 				sc.stack = sc.stack[:len(sc.stack)-1]
@@ -212,7 +214,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
 		}
-		if mover && !c.sureCalls[call] {
+		if mover && c.chain == nil {
 			sc.forgetMoves()
 		}
 	}
@@ -329,10 +331,6 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 			sc.allexport = on
 		case "noallexport":
 			sc.allexport = !on
-		case "errexit":
-			sc.errexit = on
-		case "noerrexit":
-			sc.errexit = !on
 		case "xtrace":
 			if on {
 				c.setXtrace()
@@ -346,9 +344,6 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 	unknown := func() {
 		sc.allexport = true
 		c.setXtrace()
-		// errexit only ever keeps cd - followed, so an unknown word turns
-		// it off.
-		sc.errexit = false
 	}
 	base := foldName(argv[0].val)
 	if base != "set" {
@@ -374,9 +369,6 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 		on, letters := v[0] == '-', v[1:]
 		if strings.Contains(letters, "a") {
 			sc.allexport = on
-		}
-		if strings.Contains(letters, "e") {
-			sc.errexit = on
 		}
 		if on && strings.Contains(letters, "x") {
 			c.setXtrace()
@@ -876,19 +868,26 @@ func (c *classifier) keepsDir(argv []arg, sc *scope) bool {
 		return false
 	}
 	name := path.Clean(argv[1].val)
-	if path.Base(name) == "activate" && path.Base(path.Dir(name)) == "bin" {
-		return true
+	home := ""
+	if c.opts.HomeOf != nil && path.IsAbs(c.opts.Home) {
+		home = path.Clean(c.opts.Home)
 	}
 	switch {
 	case path.IsAbs(name):
 	case sc.dirKnown && path.IsAbs(sc.dir):
 		name = path.Join(sc.dir, name)
 	default:
+		// Where the file is isn't known, so any file the line wrote may be
+		// the one sourced (wroteFile).
+		return path.Base(name) == "activate" && path.Base(path.Dir(name)) == "bin" && !c.wroteFile(name, home)
+	}
+	// A file the line wrote (cp, mv, ln, install, a redirection, any write
+	// operand) holds what the line put there, not what the name promises.
+	if c.wroteFile(name, home) {
 		return false
 	}
-	home := ""
-	if c.opts.HomeOf != nil && path.IsAbs(c.opts.Home) {
-		home = path.Clean(c.opts.Home)
+	if path.Base(name) == "activate" && path.Base(path.Dir(name)) == "bin" {
+		return true
 	}
 	if home != "" {
 		for _, f := range homeKeepsDir {
@@ -907,6 +906,52 @@ func (c *classifier) keepsDir(argv []arg, sc *scope) bool {
 			if name == path.Clean(f) {
 				return true
 			}
+		default:
+			// Relative to the repository holding the line's start
+			// directory (.env, scripts/env.sh).
+			if path.IsAbs(c.opts.RepoRoot) && name == path.Join(c.opts.RepoRoot, f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// wroteFile reports whether a write target the line recorded so far may be
+// name or a directory holding it: cp -r d ~/.cargo writes ~/.cargo/env. A
+// target or a name whose place isn't known (a relative path in an unknown
+// directory, a word known only at run time, a glob, another user's ~)
+// counts, so only /dev/null and targets known to be elsewhere don't.
+func (c *classifier) wroteFile(name, home string) bool {
+	for _, w := range c.writes {
+		p := w.Path
+		if p == "/dev/null" {
+			continue
+		}
+		if strings.Contains(p, NonLiteral) || strings.ContainsAny(p, "*?[") {
+			return true
+		}
+		switch {
+		case p == "~" || strings.HasPrefix(p, "~/"):
+			if home == "" {
+				return true
+			}
+			p = path.Join(home, strings.TrimPrefix(p, "~"))
+		case strings.HasPrefix(p, "~"):
+			return true
+		}
+		if !path.IsAbs(p) {
+			if !path.IsAbs(w.Dir) {
+				return true
+			}
+			p = path.Join(w.Dir, p)
+		}
+		if !path.IsAbs(name) {
+			return true
+		}
+		p = path.Clean(p)
+		if p == name || strings.HasPrefix(name, p+"/") || p == "/" {
+			return true
 		}
 	}
 	return false

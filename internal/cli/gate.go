@@ -810,6 +810,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		opts := policy.ShellopsOptions()
 		opts.Identify = shellops.NewFileIdentify(os.Getenv("PATH"), cwd)
 		opts.Cwd = cwd
+		if len(opts.SourcedKeepsDir) > 0 {
+			opts.RepoRoot = gate.RepoRoot(cwd)
+		}
 		opts.Home = env.Home
 		opts.HomeOf = gate.LookupHome
 		opts.Shell = os.Getenv("CLAUDE_CODE_SHELL")

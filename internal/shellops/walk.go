@@ -134,12 +134,14 @@ type classifier struct {
 	// before it did (see setXtrace).
 	xtrace  bool
 	heldPS4 []pendingPS4
-	// sureCalls are the commands known to have succeeded when the next
-	// command runs: on the left of &&, or under set -e outside a condition
-	// (markSure). Only their directory moves keep cd - and popd followed.
-	// cond counts the conditions the walk is in, where set -e is ignored.
-	sureCalls map[*syntax.CallExpr]bool
-	cond      int
+	// chain is the list of plain commands joined by && alone that the walk
+	// is in (plainAndList), or nil. A move in it keeps cd - and popd
+	// followed: the commands after it on the list run only once it
+	// succeeded. cond counts the conditions the walk is in (an if or while
+	// condition, the left of && or ||, a negation); a list in one is no
+	// chain.
+	chain *syntax.BinaryCmd
+	cond  int
 }
 
 func newClassifier(opts Options) *classifier {
@@ -161,7 +163,6 @@ func newClassifier(opts Options) *classifier {
 		funcCalls:   map[string]map[string]bool{},
 		funcCallers: map[string]map[string]bool{},
 		funcReach:   map[string]string{},
-		sureCalls:   map[*syntax.CallExpr]bool{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -486,9 +487,6 @@ type scope struct {
 	// allexport: set -a or set -o allexport is on, so every later
 	// assignment is exported.
 	allexport bool
-	// errexit: set -e or set -o errexit is on, written literally, so a
-	// command that fails outside a condition ends the shell (see markSure).
-	errexit bool
 	// lookupUnknown: the line wrote an array that rebinds how a command
 	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
 	// later command name means what it says (see taintLookup).
@@ -537,8 +535,12 @@ type scope struct {
 	// stack is the directory stack the line built with pushd, top last, and
 	// popd goes back through it. stackBroken: a plain cd or a move the
 	// walker didn't follow came since, so the stack popd reads isn't known.
-	stack       []dirState
-	stackBroken bool
+	// stackWritten: the line wrote DIRSTACK (or dirstack), or a name the
+	// walker can't name, so popd no longer reads stack; it is set up the
+	// chain, as oldWritten is.
+	stack        []dirState
+	stackBroken  bool
+	stackWritten bool
 	// prefixEnv: this is the environment of one command while its prefix
 	// assignments (HOME=/x cmd) are applied. A HOME written by one stops
 	// here: the line's own words and later commands still see the line's
@@ -610,6 +612,16 @@ func (s *scope) noteWrite(name string) {
 			}
 		}
 	}
+	// bash's DIRSTACK and zsh's dirstack are the stack itself: writing
+	// either, whole or one element, changes where popd goes.
+	if s != nil && (name == "" || name == "DIRSTACK" || name == "dirstack") {
+		for p := s; p != nil; p = p.up {
+			p.stackWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
 }
 
 // markGHMoved sets ghMoved here and in every scope this one was copied
@@ -658,6 +670,13 @@ func (s *scope) forgetMoves() {
 	s.oldSet, s.stackBroken = false, true
 }
 
+// startChain begins a list of plain commands joined by &&: no previous
+// directory, and an empty stack the list's pushd builds, so cd - and popd
+// go back only through the list's own moves.
+func (s *scope) startChain() {
+	s.oldSet, s.stack, s.stackBroken = false, nil, false
+}
+
 func newScope(cwd string) *scope {
 	return &scope{
 		vars:     map[string]string{},
@@ -688,7 +707,6 @@ func (s *scope) childScope() *scope {
 	// A new process starts with an empty stack and an OLDPWD the walker
 	// doesn't follow.
 	n.oldSet, n.stack, n.stackBroken = false, nil, false
-	n.errexit = false
 	return n
 }
 
@@ -733,6 +751,7 @@ func (s *scope) spent() *scope {
 		pwdWritten:    true,
 		oldWritten:    true,
 		stackBroken:   true,
+		stackWritten:  true,
 		up:            s,
 	}
 }
@@ -754,7 +773,6 @@ func (s *scope) clone() *scope {
 		cfgUnknown:    s.cfgUnknown,
 		exported:      make(map[string]bool, len(s.exported)),
 		allexport:     s.allexport,
-		errexit:       s.errexit,
 		lookupUnknown: s.lookupUnknown,
 		ghMoved:       s.ghMoved,
 		homeWritten:   s.homeWritten,
@@ -765,9 +783,10 @@ func (s *scope) clone() *scope {
 		oldSet:        s.oldSet,
 		oldWritten:    s.oldWritten,
 		// Shared: pushd appends to a copy (see pushDir).
-		stack:       s.stack,
-		stackBroken: s.stackBroken,
-		up:          s,
+		stack:        s.stack,
+		stackBroken:  s.stackBroken,
+		stackWritten: s.stackWritten,
+		up:           s,
 	}
 	for k := range s.exported {
 		n.exported[k] = true
@@ -840,6 +859,11 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.unresolved(ReasonDepth, c.catalog(), nil, sc, via)
 		return
 	}
+	// Text a command runs (eval, alias text, a trap) isn't part of the
+	// && list that command is on: its own moves aren't the list's.
+	outerChain := c.chain
+	c.chain = nil
+	defer func() { c.chain = outerChain }()
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
@@ -885,14 +909,15 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// OLDPWD, see noteWrite) reaches what follows the text, not
 			// the bash reading's start, where a ~ or cd - before the write
 			// still reads as it would.
-			hw, pw, ow := sc.homeWritten, sc.pwdWritten, sc.oldWritten
+			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			walk(zf, true, c.copy(sc))
-			zh, zp, zo := sc.homeWritten, sc.pwdWritten, sc.oldWritten
-			sc.homeWritten, sc.pwdWritten, sc.oldWritten = hw, pw, ow
+			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
 			sc.homeWritten = sc.homeWritten || zh
 			sc.pwdWritten = sc.pwdWritten || zp
 			sc.oldWritten = sc.oldWritten || zo
+			sc.stackWritten = sc.stackWritten || zs
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -952,9 +977,6 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 		if c.tripped {
 			return
 		}
-		if sc.errexit && c.cond == 0 {
-			c.markSure(s)
-		}
 		c.walkStmt(s, sc, depth, via, nil)
 		if execRedirect(s) {
 			// exec >f sends every later command's output to f.
@@ -964,26 +986,30 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 	}
 }
 
-// markSure records the commands of s whose success the commands after s
-// depend on: a plain command, both sides of &&, the right of || (which
-// runs only when the left failed, so its own failure is the statement's),
-// and a pipeline's last command. A negated statement, a group, a loop or a
-// condition marks nothing.
-func (c *classifier) markSure(s *syntax.Stmt) {
-	if s == nil || s.Negated || s.Background || s.Coprocess {
-		return
-	}
-	switch x := s.Cmd.(type) {
-	case *syntax.CallExpr:
-		c.sureCalls[x] = true
-	case *syntax.BinaryCmd:
-		switch x.Op {
-		case syntax.AndStmt:
-			c.markSure(x.X)
-			c.markSure(x.Y)
-		case syntax.OrStmt, syntax.Pipe, syntax.PipeAll:
-			c.markSure(x.Y)
+// plainAndList reports whether b is a list of plain commands joined by &&
+// alone: no ||, no pipe, and each command a simple one, not negated, not in
+// the background, not a group, subshell, loop or condition. It walks the
+// list's left spine once, so it costs the list's length.
+func plainAndList(b *syntax.BinaryCmd) bool {
+	plain := func(s *syntax.Stmt) bool {
+		if s == nil || s.Negated || s.Background || s.Coprocess {
+			return false
 		}
+		_, ok := s.Cmd.(*syntax.CallExpr)
+		return ok
+	}
+	for {
+		if b.Op != syntax.AndStmt || !plain(b.Y) {
+			return false
+		}
+		if b.X == nil || b.X.Negated || b.X.Background || b.X.Coprocess {
+			return false
+		}
+		next, ok := b.X.Cmd.(*syntax.BinaryCmd)
+		if !ok {
+			return plain(b.X)
+		}
+		b = next
 	}
 }
 
@@ -1074,7 +1100,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.captured++
 		defer func() { c.captured-- }()
 	}
-	// set -e is ignored inside a negated statement.
+	// A negated statement is a condition.
 	if s.Negated {
 		c.cond++
 		defer func() { c.cond-- }()
@@ -1105,6 +1131,15 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.funcEmits[c.curFunc] = c.joinEmits(c.funcEmits[c.curFunc], e)
 		}
 	case *syntax.BinaryCmd:
+		if c.chain == nil && c.cond == 0 && !s.Background && !s.Coprocess && plainAndList(cmd) {
+			// A move before the list isn't one the list's cd - or popd may
+			// go back through: only the list's own moves count.
+			c.chain = cmd
+			sc.startChain()
+			c.walkBinary(cmd, sc, depth, via, in)
+			c.chain = nil
+			break
+		}
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
 		c.walkStmts(cmd.Stmts, sc, depth, via)
@@ -1330,8 +1365,8 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.oldWritten {
 		dst.oldWritten = true
 	}
-	if after.errexit != entry.errexit {
-		dst.errexit = false
+	if after.stackWritten {
+		dst.stackWritten = true
 	}
 	for k, v := range after.gitCfg {
 		if ev, ok := entry.gitCfg[k]; !ok || ev != v {
@@ -1428,11 +1463,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 			sc.breakVars()
 		}
 	default:
-		// The right of && runs only once the left succeeded. set -e is
-		// ignored on the left of && and ||.
-		if b.Op == syntax.AndStmt {
-			c.markSure(b.X)
-		}
+		// The left of && and || is a condition: a list there is no chain.
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--

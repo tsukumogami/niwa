@@ -311,11 +311,14 @@ type Options struct {
 	HomeOf func(name string) (string, bool)
 	// Home is the home directory ~ expands to when HomeOf is set.
 	Home string
-	// SourcedKeepsDir lists files, as absolute paths or ~/ paths under
-	// Home, that only set the environment when sourced, so a relative
-	// write target after source or . of one stays resolved (the base
-	// config's [gate] sourced_keeps_dir).
+	// SourcedKeepsDir lists files, as absolute paths, ~/ paths under Home
+	// or paths relative to RepoRoot, that only set the environment when
+	// sourced, so a relative write target after source or . of one stays
+	// resolved (the base config's [gate] sourced_keeps_dir).
 	SourcedKeepsDir []string
+	// RepoRoot is the root of the git repository holding Cwd, or empty
+	// outside one. A relative SourcedKeepsDir entry names a file there.
+	RepoRoot string
 }
 
 // Limits. They count work, not time, so a command gets the same answer on
