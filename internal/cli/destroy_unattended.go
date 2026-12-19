@@ -24,8 +24,10 @@ const unattendedLogName = "unattended.log"
 
 // unattendedRoute is what a refusal of a caller with no controlling terminal
 // adds, so the owner of a scheduled job learns the one way it can run.
-const unattendedRoute = "a scheduled job with no terminal runs it once the account's ~/.config/niwa/config.toml " +
-	"lists destroy in " + config.UnattendedPersonKey
+func unattendedRoute(command string) string {
+	return "a scheduled job with no terminal runs it once the account's ~/.config/niwa/config.toml lists " +
+		command + " in " + config.UnattendedPersonKey
+}
 
 // unattendedUse is one line of the use log. Target is the instance, or the
 // workspace root for a destroy that removes it.

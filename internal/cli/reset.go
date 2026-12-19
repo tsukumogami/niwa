@@ -40,7 +40,18 @@ configuration would be lost; use destroy + init instead.
 By default, reset refuses to proceed if any repository in the instance has
 uncommitted changes, or if any can't be checked: a recorded repository name
 that leads outside the instance, a configuration key that names a program,
-or a repository git can't safely read. Use --force to skip this check.`,
+or a repository git can't safely read. Use --force to skip this check.
+
+Before anything else, reset places its caller as niwa destroy does, and
+--force doesn't reach that check. A person at a terminal outside any agent
+session may reset any instance. A dispatched agent session may reset an
+instance only when at least one session records it and every such session
+is in its own dispatch subtree, a reaped worker counting through its lineage
+entry. Every other caller is refused before the lock, with nothing changed.
+A scheduled job with no terminal is let through as a person when the
+account's ~/.config/niwa/config.toml lists reset in [global]
+unattended_person_commands, under the same rules as destroy: see niwa
+destroy --help.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runReset,
 }
@@ -72,6 +83,15 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	// Determine the workspace root (parent of instance directories).
 	workspaceRoot := filepath.Dir(instanceDir)
+
+	// Who runs this is settled first, before the lock and the uncommitted
+	// check, and --force doesn't reach it: reset removes the instance, so it
+	// takes destroy's rule, an agent session resetting only an instance
+	// whose every session is in its own dispatch subtree.
+	place := unattendedPerson(cmd.ErrOrStderr(), "reset", instanceDir, resetPlace(workspaceRoot))
+	if err := instanceCallerRefusal(verbReset, workspaceRoot, instanceDir, place); err != nil {
+		return err
+	}
 
 	// Reset holds the instance's lock once, from before it judges the
 	// instance until the new one is ready: it destroys and then creates under
