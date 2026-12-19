@@ -1,8 +1,6 @@
 package shellops
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"path"
 	"slices"
 	"strconv"
@@ -31,10 +29,6 @@ type classifier struct {
 	// probing: the walk is matchWritten's probe, where a shell's -c text
 	// sees its positional parameters bound to the words after it.
 	probing bool
-	// repeats is above zero while the walk is in text that may run more than
-	// once but is walked once: a function's body, and the command find,
-	// xargs, fd or parallel runs. (A loop's body is walked twice.)
-	repeats int
 	ops     []Operation
 	opSeen  map[string]bool
 	cmds    []Command
@@ -192,96 +186,24 @@ func newClassifier(opts Options) *classifier {
 	return c
 }
 
-// entryKey is a digest of what makes two recorded commands or writes the
-// same one: a line can hold words too large to join into a key each time.
-type entryKey [sha256.Size]byte
-
-func commandKey(x Command) entryKey {
-	return digest(x.Argv, x.Assigns, []string{x.Dir, x.Via, strconv.FormatBool(x.First)})
-}
-
-func writeKey(x WriteTarget) entryKey { return digest([]string{x.Path, x.Dir, x.Via}) }
-
-// digest hashes lists of words, each list and word preceded by its length so
-// no two different inputs hash the same bytes.
-func digest(lists ...[]string) entryKey {
-	h := sha256.New()
-	var buf [512]byte
-	size := func(n int) {
-		binary.LittleEndian.PutUint64(buf[:8], uint64(n))
-		h.Write(buf[:8])
-	}
-	for _, l := range lists {
-		size(len(l))
-		for _, w := range l {
-			size(len(w))
-			for len(w) > 0 {
-				n := copy(buf[:], w)
-				h.Write(buf[:n])
-				w = w[n:]
-			}
-		}
-	}
-	var k entryKey
-	h.Sum(k[:0])
-	return k
-}
-
-// mergeReadings joins what two readings of one text found. Each entry of
-// second that has a counterpart in first, one for one, is dropped, so an
-// entry's count in the result is the larger of its counts in the two: only
-// a command or write the text itself repeats is still there twice.
-func mergeReadings[T any](first, second []T, key func(T) entryKey) []T {
-	counts := map[entryKey]int{}
-	for _, x := range first {
-		counts[key(x)]++
-	}
-	out := append([]T(nil), first...)
-	for _, x := range second {
-		if k := key(x); counts[k] > 0 {
-			counts[k]--
-			continue
-		}
-		out = append(out, x)
-	}
-	return out
-}
-
-// markAgain sets the mark on the first entry of each key that occurs more
-// than once.
-func markAgain[T any](xs []T, key func(T) entryKey, mark func(*T) *bool) {
-	first := map[entryKey]int{}
-	for i := range xs {
-		k := key(xs[i])
-		j, dup := first[k]
-		if !dup {
-			first[k] = i
-			continue
-		}
-		// dedupe keeps the first.
-		*mark(&xs[j]) = true
-	}
-}
-
-// result returns what the walk found, with duplicates dropped in first-seen
-// order. The two readings of a line are merged before this (mergeReadings),
-// so a write or command found twice here is one the line repeats, which
-// Again keeps.
+// result returns what the walk found. The host dialect walks a line once as
+// zsh and once as bash, so the same command, write or ref is usually found
+// twice; duplicates are dropped here, keeping first-seen order.
 func (c *classifier) result() Result {
-	markAgain(c.cmds, commandKey, func(x *Command) *bool { return &x.Again })
-	markAgain(c.writes, writeKey, func(x *WriteTarget) *bool { return &x.Again })
 	return Result{
 		Operations: c.ops,
-		Commands:   dedupe(c.cmds, commandKey),
-		Writes:     dedupe(c.writes, writeKey),
+		Commands: dedupe(c.cmds, func(x Command) string {
+			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
+		}),
+		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
 		}),
 	}
 }
 
-func dedupe[T any, K comparable](xs []T, key func(T) K) []T {
-	seen := map[K]bool{}
+func dedupe[T any](xs []T, key func(T) string) []T {
+	seen := map[string]bool{}
 	var out []T
 	for _, x := range xs {
 		k := key(x)
@@ -1001,9 +923,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// the bash reading's start, where a ~ or cd - before the write
 			// still reads as it would.
 			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			cmds, writes := len(c.cmds), len(c.writes)
 			walk(zf, true, c.copy(sc))
-			midCmds, midWrites := len(c.cmds), len(c.writes)
 			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
@@ -1011,10 +931,6 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			sc.pwdWritten = sc.pwdWritten || zp
 			sc.oldWritten = sc.oldWritten || zo
 			sc.stackWritten = sc.stackWritten || zs
-			// mergeReadings returns a new slice, so only this text's own
-			// entries are copied, not all the line has recorded.
-			c.cmds = append(c.cmds[:cmds], mergeReadings(c.cmds[cmds:midCmds], c.cmds[midCmds:], commandKey)...)
-			c.writes = append(c.writes[:writes], mergeReadings(c.writes[writes:midWrites], c.writes[midWrites:], writeKey)...)
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -1324,9 +1240,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			fs := c.funcScope(sc)
 			saved := c.defining
 			c.defining = append(append([]string(nil), saved...), names...)
-			c.repeats++
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
-			c.repeats--
 			c.defining = saved
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)

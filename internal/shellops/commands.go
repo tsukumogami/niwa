@@ -1628,7 +1628,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable, Again: c.repeats > 0})
+	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 
 	if c.scripts[base] {
@@ -2511,18 +2511,6 @@ func xargsOptions(rest []arg) (int, xargsReplace, bool) {
 // producer handles xargs, find -exec, fd -x and parallel, whose command gets
 // words at run time.
 func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
-	// The command runs once per name or batch of names. What find itself
-	// writes, and the paths its matches are under, are written by the one
-	// find (once).
-	outer := c.repeats
-	c.repeats++
-	defer func() { c.repeats = outer }()
-	once := func(record func()) {
-		inner := c.repeats
-		c.repeats = outer
-		record()
-		c.repeats = inner
-	}
 	switch base {
 	case "xargs":
 		i, rep, ok := xargsOptions(rest)
@@ -2555,7 +2543,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		// paths it searches, so a command that writes the names it reads
 		// writes those paths.
 		if in != nil && len(in.findPaths) > 0 && c.matchWritten(probe, sc, depth, via) {
-			once(func() { c.addLiteralWrites(in.findPaths, sc, via) })
+			c.addLiteralWrites(in.findPaths, sc, via)
 		}
 	case "find":
 		// -delete, and an -exec, -execdir, -ok or -okdir whose command
@@ -2574,7 +2562,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				if i+1 < len(rest) {
 					i++
 					if rest[i].literal {
-						once(func() { c.addContentWrite(rest[i].val, sc, via) })
+						c.addContentWrite(rest[i].val, sc, via)
 					}
 				}
 				if v == "-fprintf" {
@@ -2621,7 +2609,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 		}
 		if writes {
-			once(func() { c.addLiteralWrites(findPaths(rest), sc, via) })
+			c.addLiteralWrites(findPaths(rest), sc, via)
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -4182,7 +4170,7 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		// file nobody knows.
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: sc.sourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via, Again: c.repeats > 0})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
 }
 
 // addContentWrite records a file whose content the line produced. It is a
