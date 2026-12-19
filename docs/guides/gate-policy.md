@@ -756,7 +756,7 @@ exec slot or a non-literal directory isn't lifted. It never changes a close,
 a release, a command rule or any other operation, and it never applies to a
 dispatched session. It's a machine key on purpose: it widens, so neither a
 workspace nor an overlay can set it. The one other machine gate key is
-`gate_policy_failure` (see [While the policy can't
+`on_gate_policy_failure` (see [While the policy can't
 load](#while-the-policy-cant-load)); any other `gate_` key under `[global]`
 is invalid.
 
@@ -1005,15 +1005,20 @@ next word must not start with `-`. Operands (revisions, paths, numbers) are
 free, and so is anything after a lone `--`. The same rules as the two
 diagnostics hold: the form must be the line's first command, the program word
 the bare `git`, `gh` or `niwa` (or `NIWA_BIN`), with no assignment prefix, no
-wrapper, every word literal and no write target. Later commands on the line
-must be ones that couldn't be gated (`| head`, `| jq`).
+wrapper, every word literal and no write target other than `/dev/null`
+itself (`git log 2>/dev/null` gets through). git's `--no-pager` (or `-P`)
+may come once before a git form (`git --no-pager log -3`); no other program
+option may. Later commands on the line must be ones that couldn't be gated
+(`| head`, `| jq`).
 
 So these still fail while the policy can't load:
 
 - any other subcommand: `git push`, `git commit`, `git config`, `gh pr merge`,
   `gh api`, `gh alias`, `niwa list`, `niwa apply`;
-- a program option before the subcommand: `git -c core.pager=x log`,
-  `git -C dir log`, `git --exec-path=... log`, `git -p log`;
+- a program option before the subcommand other than `--no-pager`:
+  `git -c core.pager=x log`, `git --exec-path=... log`, `git -p log`, and
+  `git -C dir log`, since another repository's config can name programs git
+  runs;
 - a flag the form doesn't list, which covers every flag that writes a file,
   runs a program or opens a browser: `git diff --output=...`, `git log
   --output=...`, `--ext-diff`, `--textconv`, `--no-index`, `gh ... --web`,
@@ -1024,16 +1029,17 @@ So these still fail while the policy can't load:
 - a read after anything else on the line (`ls; git log`, `PATH=/tmp; git
   log`), since an earlier statement could change which program the word
   names;
-- any write target, a redirect included (`git log > file`), so the gate's own
-  files, `workspace.toml` and the machine config stay closed;
+- any write target but `/dev/null`, a redirect included (`git log > file`,
+  `git log 2>/dev/null > file`), so the gate's own files, `workspace.toml`
+  and the machine config stay closed;
 - every edit tool call to a protected path and every `mcp__` call.
 
-`[global] gate_policy_failure` in the machine config sets this:
+`[global] on_gate_policy_failure` in the machine config sets this:
 
 ```toml
 # ~/.config/niwa/config.toml
 [global]
-gate_policy_failure = "closed"
+on_gate_policy_failure = "closed"
 ```
 
 `"reads"`, the default, lets the forms above through. `"closed"` fails every
@@ -1041,9 +1047,12 @@ call that could be gated, as niwa did before the setting existed; the two
 diagnostics still get through. Any other value is invalid: it fails the
 policy itself, naming the key, and the reads stay closed. It's a machine key
 because the workspace config is the thing that failed to load. When the
-machine config can't load either, the default applies. A niwa older than the
-setting reads it as an unknown `gate_` key and fails every policy on the
-host, so set it only once every niwa the host runs knows it.
+machine config is missing, the default applies; one that exists but can't be
+read or parsed closes the reads, since it may hold `"closed"`. The key's name
+starts with neither `gate_` nor `authority_`, so a niwa older than the
+setting ignores it and keeps its own closed behaviour. An older niwa that
+rewrites the machine config (`niwa config set`) drops keys it doesn't know,
+this one included.
 
 A policy failure's reason names the fix: `the gate failed (policy); the
 workspace config didn't load (see cause), ...`, followed by `niwa apply` and
