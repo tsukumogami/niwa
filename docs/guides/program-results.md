@@ -208,6 +208,7 @@ marked unverified.
 | `niwa.destroy/v1` | `niwa destroy --json`, destroying one instance |
 | `niwa.worktree.destroy/v1` | `niwa worktree destroy --json`, destroying one worktree |
 | `niwa.authority.change/v1` | `niwa authority change --json` |
+| `niwa.kept.clear/v1` | `niwa kept clear --json` |
 | `niwa.refusal/v1` | Every command above but `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
@@ -1646,6 +1647,29 @@ target with `unknown-target`, and a missing `--session` or `--add`, an
 unknown authority name, a `--reason` over 200 characters or holding a control
 or format character, and a flag error with `usage`.
 
+### niwa.kept.clear/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.kept.clear/v1` |
+| `removed` | Each part removed, in the order removed: `entry` (`<instance>/<entry>`), `part` (`files` or `discarded`), `due`, `first_shown_due` (left out when no pass had shown it due) and `bytes`. Never `null` |
+| `held` | Each part that was to go and stayed because one of its files is missing, isn't a regular file of yours with one link, or doesn't have the SHA-256 its `entry.json` records, as `<instance>/<entry>/<part>: <what was found>`. Never `null` |
+| `unknown` | Each named entry that was gone by the time the clear took the kept set's lock. Never `null` |
+| `problems` | Each entry whose `entry.json` couldn't be read (nothing in it is removed), or that couldn't be removed or recorded in the removal log. Never `null` |
+
+A clear that removed nothing, or held a part, is still a success, exit 0: read
+`held` and `problems`. The strings came from the kept set and were scrubbed;
+show them to a person and never parse them.
+
+Before it removes anything, clear refuses from inside an instance of the
+workspace, from a dispatched session or a reap's on-reap command, or when
+niwa can't tell (`inside-instance`), and a name the kept set holds no entry
+for (`kept-entry-unknown`). A named entry with a part not yet due needs a
+person: an agent session is refused (`session-context`), a caller niwa can't
+place (`caller-unplaced`), no terminal (`no-terminal`) and a code that doesn't
+match (`not-confirmed`). A lock another command holds past the wait is
+`concurrency`. None of these refusals removes anything.
+
 ### niwa.refusal/v1
 
 | Field | Value |
@@ -2140,7 +2164,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
 | `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
 | `stray-session` | retask | Another session is rooted in the instance |
-| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | Claude Code's stop of the session failed |
@@ -2159,16 +2183,17 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `check-failed` | cleanup, destroy | No item is held, but a check couldn't run, so the instance was kept; the refusal's `removal_answer` is `could-not-check` and its `checks` lists each check that couldn't run. Run the command again |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
-| `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |
+| `inside-instance` | retire, kept clear | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. `niwa kept clear` was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
-| `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
-| `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
-| `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set, authority change | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
+| `no-terminal` | retire, kept clear | `--override-not-over`, or `niwa kept clear` of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
+| `kept-entry-unknown` | kept clear | `niwa kept clear` was given an `<instance>/<entry>` name the kept set holds no entry for; nothing was removed |
+| `not-confirmed` | retire, kept clear | The code typed at the confirmation prompt didn't match, or nothing was typed |
+| `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set, authority change, kept clear | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
 | `unbound-session` | wait set, wait clear, mode set, retire, stop, cleanup, sessions, instance state-path, destroy, reset | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa instance state-path`, `CLAUDE_CODE_SESSION_ID` is unset or malformed, so niwa can't tell which session is calling; for `niwa wait clear` and `niwa mode set`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy` and `niwa reset`, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
-| `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys |
-| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key |
+| `session-context` | wait clear, mode set, retire, stop, cleanup, sessions, destroy, reset, kept clear | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give; for `niwa destroy` and `niwa reset`, an agent session that named an instance one of whose sessions is outside its subtree, or for `niwa destroy` the whole workspace, which only a person destroys; for `niwa kept clear`, an agent session that named an entry not yet due, which only a person clears |
+| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change, dispatch, destroy, reset, kept clear | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for `niwa destroy` and `niwa reset`, a caller whose one mark is that it has no terminal goes through as a person instead when the account's `~/.config/niwa/config.toml` lists the command in `[global] unattended_person_commands` and neither `HOME` nor `XDG_CONFIG_HOME` names a directory elsewhere, and the refusal names that key |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
@@ -2187,7 +2212,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path, kept clear | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check, authority change | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |

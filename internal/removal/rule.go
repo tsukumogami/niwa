@@ -381,6 +381,12 @@ type Policy struct {
 	// as DefaultTrimAfter.
 	Trim      bool
 	TrimAfter time.Duration
+	// KeptHolds returns which of the named files the workspace's kept set
+	// already holds for the unit's instance: moved there by an earlier pass
+	// whose removal didn't finish (KeptSet.Holds). A named file that is
+	// missing from the unit and held there keeps nothing, so a later pass
+	// can finish the removal. Nil holds none, and a missing file keeps.
+	KeptHolds func(u Unit, files []KeepFile) map[string]bool
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,

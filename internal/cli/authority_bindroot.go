@@ -83,8 +83,14 @@ was bound and this host's identity.`,
 			// gives one to whatever it runs. An agent's variables or a
 			// claude or codex ancestor refuse it whatever the streams are,
 			// so this holds even where the gate doesn't see the command.
-			if p := bindRootPlace(wsRoot); p.Kind == attribution.Agent {
+			// Only a caller placed as a person goes on: one niwa can't
+			// place, with an ancestor it couldn't read, say, is refused
+			// too, since that ancestor could be an agent.
+			switch p := bindRootPlace(wsRoot); {
+			case p.Kind == attribution.Agent:
 				return fmt.Errorf("bind-root: the caller is an agent session (%s); a person runs this from their own terminal, never a session", p.Evidence)
+			case !p.IsPerson():
+				return fmt.Errorf("bind-root: niwa can't place the caller as a person (%s); a person runs this from their own terminal, never a session", p.Evidence)
 			}
 			if !bindRootIsTerminal(cmd.InOrStdin()) || !bindRootIsTerminal(cmd.OutOrStdout()) {
 				return errors.New("bind-root: standard input and output must be a terminal; a person runs this, never a session")

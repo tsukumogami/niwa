@@ -24,6 +24,11 @@ const (
 	// ClassDisposable is a path a disposable pattern matches, a git-ignored
 	// path, or job scratch in a unit with no handoff brief.
 	ClassDisposable Class = "disposable"
+	// ClassKept is a regular file the unit's keep record names. It keeps the
+	// unit on its own only through the named-files check, which lets it go
+	// once its hash matches the record's; the reap then moves it into the
+	// kept set before the instance goes.
+	ClassKept Class = "kept"
 	// ClassUnique is anything else. It keeps the unit.
 	ClassUnique Class = "unique"
 )
