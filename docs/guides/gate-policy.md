@@ -886,20 +886,28 @@ Every literal word after the text is bound, past `$9` too (`${10}`), and
 `${!#}` is the last of them. A word known only at run time that is one
 word whatever it holds (`"$X"`) leaves a gap the loop skips. One that may
 make any number of words, or none (`$X`, `"$@"`, `"${a[@]}"`, `$(cmd)`),
-leaves it and every later word without a known place, and `$#` unknown:
-reading any of them, `$#`, `$@`, `${!#}` or a loop with no `in` list is
-unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
+leaves it and every later word without a known place, and `$#` unknown; so
+does a glob. Text that only reads a parameter without a known place gets no
+verdict (`xargs sh -c 'gofmt -l "$@"' _`). Text that writes one, through
+`$@` or a loop with no `in` list too, may write any of the words, so each
+literal or glob word after `$0` is checked in its place, so this is a
+`gate-write`: `sh -c 'rm "$2"' _ $X notes.txt .niwa/x`. `${!#}` with `$#`
+unknown is unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
 the words. A `shift` by a literal count within the parameters moves them
 down, gaps included; a count past `$#` leaves them as they are, as bash
-does. `builtin shift` and `command shift` move them the same way. Any
-other `shift` the gate doesn't follow leaves the parameters it had bound
-unplaced, so a later read of one is unresolved: a count that isn't a
-literal number, a `shift` that may not run or runs in a subshell (under a
-condition, in an `&&` or `||` list, a pipeline or a loop), and every
-`shift` on a line that defines a function named `shift` anywhere, in a
-subshell or another shell's text included, before or after it. Under
-`find -exec sh -c '...' {} +`, where the match is `$0` and nothing binds
-`$@`, such a loop writes the match.
+does. `builtin shift` and `command shift` move them the same way. These
+leave the parameters the gate had bound without a known place: a `shift`
+whose count isn't a literal number, one under a condition or in an `&&` or
+`||` list, and every `shift` on a line that defines a function named
+`shift` anywhere, in a subshell or another shell's text included, before or
+after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
+nothing binds `$@`, a loop with no `in` list writes the match.
+
+The gate doesn't follow a `shift` in a loop or in a pipeline: after one, it
+no longer knows the parameters, and a write of one isn't checked against
+the words the shell was given. Nor is a write of a parameter without a known
+place once a loop's body has copied it to another variable (`g=$f`) or a
+command substitution has changed it (`$(basename "$1")`).
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.

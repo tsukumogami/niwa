@@ -2108,10 +2108,16 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		// The new shell's statements run, or not, on their own terms: a
 		// condition around the shell's command doesn't hold its shift or
 		// its assignments (probeHold).
-		hold := c.probeHold
-		c.probeHold = 0
+		hold, outerRead := c.probeHold, c.lostRead
+		c.probeHold, c.lostRead = 0, false
 		c.classifyExact(text.val, d, cs, depth+1, ViaShellText) // -c text runs as written
-		c.probeHold = hold
+		read := c.lostRead
+		c.probeHold, c.lostRead = hold, outerRead
+		// In a probe a parameter nothing binds stands for the match
+		// already.
+		if read && !c.probing {
+			c.unplacedWrites(text.val, d, rest[i+1:], sc, depth)
+		}
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
@@ -2750,7 +2756,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
 		start := i
-		var cmd []arg
+		// probe is cmd with the match where a replace string is, or at the
+		// end without one.
+		var cmd, probe []arg
 		replaced := false
 		args := false // ::: and its kin give the arguments: stdin isn't read
 		for ; i < len(rest); i++ {
@@ -2762,20 +2770,22 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
 			// the --plus ones) are all in braces, so any word with a { and
 			// a later } counts too.
-			a := rest[i]
+			a, m := rest[i], rest[i]
 			if open := strings.Index(a.val, "{"); open >= 0 && strings.Contains(a.val[open:], "}") {
-				a, replaced = runtimeArg, true
+				a, m, replaced = runtimeArg, matchArg, true
 			}
 			for _, r := range reps {
 				if a.literal && strings.Contains(a.val, r) {
-					a, replaced = runtimeArg, true
+					a, m, replaced = runtimeArg, matchArg, true
 					break
 				}
 			}
-			cmd = append(cmd, a)
+			cmd, probe = append(cmd, a), append(probe, m)
 		}
-		if !args && len(cmd) > 0 && in != nil && len(in.findPaths) > 0 &&
-			c.matchWritten(append(append([]arg(nil), cmd...), matchArg), sc, depth, via) {
+		if !replaced {
+			probe = append(probe, matchArg)
+		}
+		if !args && len(cmd) > 0 && in != nil && len(in.findPaths) > 0 && c.matchWritten(probe, sc, depth, via) {
 			// The names a find on the left prints, as xargs reads them,
 			// with -q or without.
 			c.addLiteralWrites(in.findPaths, sc, via)
@@ -3362,6 +3372,51 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 	return false
 }
 
+// unplacedWrites records what a shell's -c text may write through the
+// positional parameters the walker can't place (scope.posFrom), each of
+// which may be any of words. The text is probed with them standing for the
+// match, and a target holding the match is recorded once for every literal
+// or glob word after $0, with the word in the match's place: rm ".niwa/$2"
+// with notes.txt x.json after the text writes .niwa/notes.txt and
+// .niwa/x.json. Text that only reads them records nothing.
+func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *scope, depth int) {
+	if c.tripped || len(words) < 2 {
+		return
+	}
+	sub := run(c.opts, c, func(sub *classifier) {
+		sub.probing, sub.probeRead = true, map[string]*scope{}
+		cs := sub.child(sc)
+		bindPositional(cs, words)
+		sub.classifyExact(text, d, cs, depth+1, ViaShellText)
+	})
+	c.absorb(sub)
+	// fill puts a word in the match's place. An absolute word starts the
+	// path again, as cd "$1" does.
+	fill := func(s, word string) string {
+		if at := strings.Index(s, findMatch); at >= 0 && path.IsAbs(word) {
+			s = s[at:]
+		}
+		return strings.ReplaceAll(s, findMatch, word)
+	}
+	seen := map[WriteTarget]bool{}
+	for _, w := range sub.writes {
+		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
+			continue
+		}
+		seen[w] = true
+		for _, a := range words[1:] {
+			if a.val == "" || !a.literal && !a.glob {
+				continue
+			}
+			t := WriteTarget{Path: fill(w.Path, a.val), Dir: fill(w.Dir, a.val), Via: w.Via}
+			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)) {
+				return
+			}
+			c.writes = append(c.writes, t)
+		}
+	}
+}
+
 // bindPositional binds a shell's positional parameters to the words after
 // its -c text: $0 to the first, $1, $2 and on to the next, every one of
 // them, and $@ and $* to the matched file when any of them holds it, or to
@@ -3372,7 +3427,7 @@ func bindPositional(sc *scope, words []arg) {
 	match := false
 	// A word of unknown field count ($X, "$@", $(cmd)) may make any
 	// number of words, so it and every word after it have no known place:
-	// they bind nothing, and reading one is unresolved (posFrom).
+	// they bind nothing, and one may be any of the words (posFrom).
 	sc.posFrom = 0
 	countKnown := true
 	for k, w := range words {
@@ -3449,8 +3504,8 @@ func shiftPositional(sc *scope, rest []arg) {
 
 // losePositional is a shift the walker doesn't follow: the positional
 // parameters still hold words, but it can't say which, so every one is
-// unset and a later read of one, "$@" and a bare for loop included, is
-// unresolved (sc.posFrom). Positional parameters the walker never knew (a
+// unset and a later read of one, "$@" and a bare for loop included, may be
+// any of them (sc.posFrom). Positional parameters the walker never knew (a
 // script's own, a line's $1) were unknown already, so losing them changes
 // nothing.
 func losePositional(sc *scope) {
