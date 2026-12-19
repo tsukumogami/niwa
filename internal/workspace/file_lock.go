@@ -66,8 +66,9 @@ func ApplyLockPath(home, workspaceRoot string) string {
 // and either would give the lock file a new inode under a holder, so a second
 // taker would lock a different file. The file name is a hash of the instance
 // path after CanonicalPath, so the same instance named through a symlinked
-// root, another letter case, a trailing slash or a ".." step maps to one lock. The name is "i-"
-// and the hash alone, so it carries no component of the path.
+// root, another letter case, a trailing slash or a ".." step maps to one
+// lock. The name is "i-" and the hash alone, so it carries no component of
+// the path.
 func InstanceLockPath(home, instancePath string) string {
 	sum := sha256.Sum256([]byte(CanonicalPath(instancePath)))
 	return filepath.Join(home, ".niwa", "locks", "i-"+hex.EncodeToString(sum[:])[:32]+".lock")

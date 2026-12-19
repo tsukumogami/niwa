@@ -24,8 +24,9 @@ func init() {
 // sessionChild starts this test binary as a sleeper in its own temporary
 // directory, with env and sleeperVar as its whole environment, and returns it
 // as the host's process listing sees it. It isn't /bin/sleep, because macOS
-// shows no environment for a program of its own. os/exec returns from Start only once the child has run exec, so the
-// environment read afterwards is the child's own.
+// shows no environment for a program of its own. os/exec returns from Start
+// only once the child has run exec, so the environment read afterwards is the
+// child's own.
 func sessionChild(t *testing.T, env []string) Process {
 	t.Helper()
 	e := hostEnv(t)

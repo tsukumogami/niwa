@@ -58,6 +58,9 @@ func CanonicalPath(p string) string {
 // any part that is missing or can't be read is an error, never a path left as
 // it was given.
 func ResolvePath(p string) (string, error) {
+	if p == "" {
+		return "", errors.New("the path is empty")
+	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", err

@@ -214,6 +214,46 @@ func TestDestroy_AnUnreadableSessionStoreKeeps(t *testing.T) {
 	}
 }
 
+// The directory a command starts from is settled where it is taken in: every
+// spelling of the workspace gives the root as it is on disk, so nothing below
+// has two spellings to compare.
+func TestSpelledWorkingDirectory_IsTheOneOnDisk(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	prev := getwdFunc
+	t.Cleanup(func() { getwdFunc = prev })
+	for _, how := range []string{"symlink", "case"} {
+		t.Run(how, func(t *testing.T) {
+			asked := spelledRoot(t, f.root, how)
+			getwdFunc = func() (string, error) { return filepath.Join(asked, "test-ws-pass"), nil }
+			if got, err := resolvedCwd(); err != nil || got != f.inst {
+				t.Errorf("resolvedCwd = %q, %v, want %q", got, err, f.inst)
+			}
+			if got, err := sessionWorkspaceRoot(verbCleanup, cleanupWorkspaceFlag, false, ""); err != nil || got != f.root {
+				t.Errorf("sessionWorkspaceRoot = %q, %v, want %q", got, err, f.root)
+			}
+		})
+	}
+}
+
+// cleanup can't tell whether another session uses the instance when that
+// session's mapping may name it and can't be placed.
+func TestUnresolvedPath_CleanupRefuses(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+		SessionID: otherMappedID, InstancePath: loopedPath(t, tgtAlpha.instanceName), Agent: "claude",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, err := runCleanupCommand(t, "--workspace", f.root, tgtAlpha.sessionID)
+	if _, serr := os.Stat(f.inst); serr != nil {
+		t.Fatalf("cleanup removed the instance: %v\n%s", serr, errOut)
+	}
+	if err == nil || !strings.Contains(err.Error(), "can't tell whether another session uses instance") || !strings.Contains(err.Error(), "can't be resolved") {
+		t.Errorf("cleanup: %v, want a refusal for the unplaced mapping", err)
+	}
+}
+
 // A working directory niwa can't resolve answers nothing and removes nothing.
 func TestUnresolvedWorkingDirectory(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
