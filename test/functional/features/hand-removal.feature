@@ -1245,7 +1245,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the removal record of the dispatch instance lists the waived items printed
 
   @hand-removal
-  Scenario: destroy refuses a review cloneholding a reviewer's commit
+  Scenario: destroy refuses a review clone holding a reviewer's commit
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1284,7 +1284,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the noted review instance still exists
 
   @hand-removal
-  Scenario: destroy refuses a review cloneholding a stash
+  Scenario: destroy refuses a review clone holding a stash
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1320,7 +1320,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the noted review instance still exists
 
   @hand-removal
-  Scenario: destroy refuses a review cloneholding an untracked file
+  Scenario: destroy refuses a review clone holding an untracked file
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -1356,7 +1356,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the noted review instance still exists
 
   @hand-removal
-  Scenario: destroy refuses a review clonewhose review-head record is deleted
+  Scenario: destroy refuses a review clone whose review-head record is deleted
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit

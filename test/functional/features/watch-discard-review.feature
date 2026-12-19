@@ -106,11 +106,11 @@ Feature: niwa watch discard removes one staged review by name
     And the noted review is whole
 
     Examples:
-      | holds                             | change                                                  | names                                        |
-      | holds a reviewer's commit         | the reviewer commits in the noted review's pr-clone     | commits after the recorded pull-request head |
-      | holds a stash                     | a stash is made in the noted review's pr-clone          | pr-clone                                     |
-      | holds an untracked file           | an untracked file is made in the noted review's pr-clone | review-notes.txt                            |
-      | has lost its review-head record   | the noted review's review-head record is deleted        | pr-clone                                     |
+      | holds                           | change                                                   | names                                        |
+      | holds a reviewer's commit       | the reviewer commits in the noted review's pr-clone      | commits after the recorded pull-request head |
+      | holds a stash                   | a stash is made in the noted review's pr-clone           | stashes: stash@{0}                           |
+      | holds an untracked file         | an untracked file is made in the noted review's pr-clone | review-notes.txt                             |
+      | has lost its review-head record | the noted review's review-head record is deleted         | pr-clone                                     |
 
   @critical
   Scenario: an instance that can't be removed keeps the record, and the same command finishes it
