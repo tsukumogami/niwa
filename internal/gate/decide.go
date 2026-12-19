@@ -517,6 +517,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		switch {
 		case op.Reason == ReasonWakeFiles:
 			it.why = reasonWakeWrite
+		case op.Reason == ReasonPathSpace:
+			it.why = reasonGateWriteSpace
 		case op.Encloses:
 			it.why = reasonGateWriteEncloses
 		case op.SharesLine:

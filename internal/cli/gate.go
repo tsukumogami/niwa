@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -430,6 +431,12 @@ func gateEditPath(tool string, input map[string]any) (string, bool) {
 		}
 	}
 	return p, true
+}
+
+// trimEditPath is p without the space around it, U+FEFF included: a tool
+// written in JavaScript trims that too.
+func trimEditPath(p string) string {
+	return strings.TrimFunc(p, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
 }
 
 // exactObject decodes raw as one JSON object and returns its members. It
@@ -932,11 +939,15 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
 			if known && gate.WakeWrite(expanded, env) {
 				op.Reason = gate.ReasonWakeFiles
-			} else if !strings.HasPrefix(p, "~") && strings.TrimSpace(p) == p {
+			} else if q := trimEditPath(p); !strings.HasPrefix(q, "~") {
 				// No role lifts a path starting with ~: the tool writes
 				// under a home directory, and the lift is judged on the path
 				// as given. A path with space around it may be trimmed first.
-				op.LiftPaths = gate.LiftPaths(p, env)
+				if lifts := gate.LiftPaths(q, env); q == p {
+					op.LiftPaths = lifts
+				} else if lifts != nil {
+					op.Reason = gate.ReasonPathSpace
+				}
 			}
 			in.Operations = []shellops.Operation{op}
 		}
