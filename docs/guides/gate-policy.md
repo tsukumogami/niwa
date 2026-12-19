@@ -891,7 +891,9 @@ does a glob. Text that only reads a parameter without a known place gets no
 verdict (`xargs sh -c 'gofmt -l "$@"' _`). Text that writes one, through
 `$@` or a loop with no `in` list too, may write any of the words, so each
 literal or glob word after `$0` is checked in its place, so this is a
-`gate-write`: `sh -c 'rm "$2"' _ $X notes.txt .niwa/x`. `${!#}` with `$#`
+`gate-write`: `sh -c 'rm "$2"' _ $X notes.txt .niwa/x`. A glob joined to such
+a parameter, or run in a directory it names, is read the same way and then
+expanded: `rm "$2"/*`, `cd "$2" && rm *`. `${!#}` with `$#`
 unknown is unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
 the words. A `shift` by a literal count within the parameters moves them
 down, gaps included; a count past `$#` leaves them as they are, as bash
