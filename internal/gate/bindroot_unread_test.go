@@ -83,4 +83,16 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 			t.Errorf("%s denied by %s", line, RuleBindRoot)
 		}
 	}
+	// A variable command word the shell may split keeps the unresolved
+	// rule's ask for a session no dispatch started; quoted, it is one word
+	// and the literal words after it decide, so it isn't asked as a bind.
+	for _, line := range []string{`$NIWA authority check`, `"$NIWA" authority check`} {
+		v := decideCmd(line, Floor(), notDispatched(false), "default")
+		if v.Rule == RuleBindRoot {
+			t.Errorf("%s denied by %s", line, RuleBindRoot)
+		}
+		if v.Verdict == VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's ask", line)
+		}
+	}
 }
