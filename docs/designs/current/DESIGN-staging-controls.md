@@ -334,12 +334,11 @@ the Claude Code session is stopped (`stopSessionFunc`, over
 (`removeClaudeSessionFunc`, over `realRemoveClaudeSession`, which never
 passes the unpushed-work option); then `discardStagedRecord` destroys the
 instance and deletes the record. A refusal at any of the first three steps
-(the check fails, Claude Code refuses, the record has no session id,
-another niwa command holds the instance) is printed with its reason, the
-record is kept, and the loop goes on. When niwa's removal rule keeps the
-instance, the session is already gone and the record is deleted, so it's
-reported as a removal with the instance kept, not a failure. The command
-exits 1 if any record was kept. Tests drive each step through those
+(the check fails, Claude Code refuses, another niwa command holds the
+instance, or the record has no session id while a session is listed in the
+instance) is printed with its reason, the record is kept, and the loop goes
+on. When niwa's removal rule keeps the instance, the record stays too, and
+the review is reported as kept. The command exits 1 if any record was kept. Tests drive each step through those
 function variables and the existing removal-gate and `destroyInstanceFunc`
 seams.
 

@@ -416,7 +416,10 @@ When you no longer need a review, run `niwa watch discard <handle>`, which
 removes its session, its instance and its record at once; see
 [Discarding staged reviews](#discarding-staged-reviews), also for every
 review of a source. Dismissing its session in `claude agents`, or with
-`claude rm <short id>`, works too: the next pass cleans up after it.
+`claude rm <short id>`, works too: the next pass cleans up after it. Doing it
+that way deletes the session's job directory, `~/.claude/jobs/<short id>/`,
+and niwa doesn't check it for unpushed work first, as discard does. Save
+anything you want from it before you dismiss the session.
 
 ## Listing staged reviews
 
@@ -599,10 +602,11 @@ stop or remove its session; discard goes on to the rest and exits 1 at the
 end. So a commit nobody pushed, in the instance or in the session's job
 directory, keeps the whole review. One kept at steps 1 to 3 hasn't been
 touched, its session included. If another command removed the instance in the
-meantime and the job directory is still there, discard keeps the review too,
-since the rule can't judge that directory alone: take what you want from it
-and dismiss the session in `claude agents`, and the next pass removes the
-record.
+meantime and the job directory is still there, discard keeps the review too.
+It names the directory and says whether it found unpushed work there, found
+none, or couldn't tell. Dismissing the session in `claude agents` deletes that
+directory, so save what you want from it first; once the session is gone, the
+next pass removes the record.
 
 The staged record goes last, so a review keeps its handle until nothing else
 is left of it. When a later step fails, say because the instance can't be
@@ -613,19 +617,23 @@ command again: it does only the steps that remain.
 ### A review with no recorded session id
 
 A staged record can lack its session id, when the stage couldn't read it
-after the launch. Discard then looks for the session in Claude Code's own
-list, stopped sessions included, by its working directory:
+after the launch. niwa then can't prove which session is the review's, so
+discard never stops or removes one for it. It reads Claude Code's own list,
+stopped sessions included, for sessions working in the review's instance or
+below it:
 
-- One session in the review's instance or below it, launched with the key
-  niwa made for this one review, is the review's. Discard names it before it
-  asks, reads the list again right before the stop and right before
-  `claude rm`, and goes on only while it's still that one session. The result
-  names it too.
-- No session there leaves nothing to stop. Discard removes the rest, unless a
-  process still runs in the instance or a job directory for it turns up; it
-  names that directory and leaves it alone.
-- More than one session, a session without that key, or a list niwa can't
-  read in full keeps the review.
+- **Any session listed there keeps the review whole**, and so does a list
+  niwa can't read in full. Discard names each session and its job directory,
+  and says whether it found unpushed work there, found none, or couldn't
+  tell. The review needs one step from you: remove those sessions in `claude
+  agents`, then run the same command again. Removing a session deletes its
+  job directory, so when discard found work or couldn't tell, save what you
+  want to keep before you remove it.
+- **With none listed**, discard goes on as for any review, with every check
+  in the list above and the one for live processes from the start. A job
+  directory left by a session that ran in the instance doesn't keep the
+  review. Discard leaves it where it is, unchecked, and names it in the
+  result; delete it yourself once you've looked at it.
 
 This is for reviews only. A document session with no session id is kept.
 
@@ -634,14 +642,19 @@ This is for reviews only. A document session with no session id is kept.
 A review refuses a follow-up with `settings-drift` once a file niwa put under
 its instance's `.claude/` (`.claude/settings.json`, for one), or its
 `CLAUDE.md` or `CLAUDE.local.md`, was changed. Discard still removes such a
-review, and **the edit is deleted with the instance**. It names each edited
-file before it asks and again in the result, so copy anything you want first.
+review, and **it deletes the changed settings files with the instance, after
+listing them**. That includes what the workspace's setup scripts wrote under
+`.claude/`. Every file is named in full before anything is stopped or deleted
+and again in the result. `--yes` and `--json` don't wait for you to read the
+list, so to keep an edit, copy it out before you run either.
 
 Only an edit to a file that was there when the review was staged counts, and
-only while it's still a regular file. A file added since, or one replaced by a
-link, keeps the review, and so does a review whose record holds no settings
-digest to compare with. A file edited after discard asked keeps it too; run
-discard again to see that file named. Only discard works this way: every
+only while it's still a regular file. Anything else the removal rule finds
+keeps the review as it does elsewhere: a file nobody recorded, under
+`.claude/` or not; one replaced by a link; or an edited file niwa put
+somewhere the follow-up check doesn't compare. So does a review whose record
+holds no settings digest, and a file edited after discard listed the others;
+run discard again to see that one named. Only discard works this way: every
 other removal keeps an instance on an edited file.
 
 ### What the checks cover

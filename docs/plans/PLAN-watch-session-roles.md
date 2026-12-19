@@ -167,7 +167,7 @@ Tests and guide text go in the step whose behaviour they cover. Each step's chec
 - [ ] After the follow-up, `drafted_commit` and `dispatched_sha` are unchanged, and a new draft changes only the draft digest.
 - [ ] Each of the five cases refuses with exit non-zero, nothing sent, and its own word in text and in the `niwa.refusal/v1` document: a held instance lock gives `review-locked`; the fake claude working on a turn gives `review-working`; no session id gives `no-session-id`; saved launch options changed after staging give `options-drift`; a changed containment settings file gives `settings-drift`.
 - [ ] A review staged before this feature, with no `launch_options_digest`, is refused with `invalid-record` until a pass records one.
-- [ ] A refused or failed follow-up leaves the draft, the staged record and the need as they were and says so, and the review stays listed and discardable.
+- [ ] A refused or failed follow-up leaves the draft, the staged record and the need as they were and says so, and the review stays listed and discardable; one with no known session id can be discarded once no session is listed in its instance.
 - [ ] The follow-up runs through `retaskCore` with caller kind `review-followup`, and the core's review guard re-applies the review's settings before the turn, as a continuation's preWake does.
 - [ ] After a follow-up, the row still reports `session_role` `pr-reviewer`.
 - [ ] niwa's existing review containment tests (egress, MCP, out-of-instance write, `gh pr review` and `gh pr comment`, session reach) pass against a staged review with the role and mode recorded, and again after a follow-up wake.
@@ -187,6 +187,7 @@ Tests and guide text go in the step whose behaviour they cover. Each step's chec
 
 - [ ] `niwa watch discard --yes -- <handle>` discards that review alone: it marks the pull request handled at `head_commit`, stops and removes the session, removes the instance, the `watch` mapping and the staged record, in that order, and exits 0. Another staged review is untouched.
 - [ ] A review that fails a check (another holder of the pass or instance lock, a failed handle or path check, unpushed work) is kept whole, named with its reason, and the command exits 1.
+- [ ] A review with no known session id is discarded once no session is listed in its instance; until then discard keeps it whole, names the sessions and exits 1. The same command finishes it once those sessions are removed.
 - [ ] With a stand-in that fails the instance removal, the command exits 1 naming what's left, and the mapping and record are still there. A rerun on the same handle does only the steps whose target remains and exits 0 printing the review as discarded.
 - [ ] The staged record is deleted only after the instance is gone, so the review keeps its handle until nothing else is left.
 - [ ] On a terminal without `--yes`, the command asks once, naming the handle, request and title and whether a draft exists. Off a terminal without `--yes` or `--json` it exits 2. A name with `--source` is a usage error.

@@ -639,6 +639,15 @@ Key assumptions:
   `--yes` skips the question. Off a terminal, without `--yes` or `--json`,
   it exits 2. A name together with `--source` is a usage error. `--json`
   prints each review discarded or kept, with the reason for each one kept.
+
+  With no session id on the record, niwa can't prove which session is the
+  review's, so discard never stops or removes one. While Claude Code lists
+  any session in the instance, or the list can't be read, the checks keep
+  the review whole and name each session, with what the removal rule finds
+  in its job directory, since removing the session by hand deletes that
+  directory. With none listed, the whole rule runs, live processes
+  included, and the steps go on without step 5. A job directory left behind
+  is named and not touched.
 - **cleanup.** `niwa cleanup` given a review refuses, names `niwa watch
   discard <handle>`, and changes nothing.
 - **Gates and authority.** A follow-up is a `retask` and discard is a
