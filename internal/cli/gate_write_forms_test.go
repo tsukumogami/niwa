@@ -234,6 +234,28 @@ var gateWriteFormsDenied = []string{
 	`install --strip-p -tbuild a .niwa`,
 	`install --strip- -tbuild a .niwa`,
 	`install --mod -tbuild a .niwa`,
+	// A short option takes a value only for the commands that give it one:
+	// cp and mv may have a -g (--progress) that takes none, and only
+	// install's -m, -o and -g take one.
+	`cp -rg -t .niwa a`,
+	`cp -rg --target-directory=.niwa a`,
+	`mv -fg --target-directory=.niwa a`,
+	`cp -g -t .niwa a`,
+	`gcp -rg -t .niwa a`,
+	`cp -rg -t.niwa a`,
+	`cp -rgt .niwa a`,
+	`mv -fg -t.niwa a`,
+	`mv -g -t .niwa a`,
+	`cp --progress -t .niwa a`,
+	`mv --prog -t .niwa a`,
+	`find .niwa -type d -exec cp -rg -t {} a \;`,
+	`find .niwa -type d | parallel cp -rg -t {} a`,
+	`install -Dm -tbuild a .niwa`,
+	`install -Do -tbuild a .niwa`,
+	`install -Dg -tbuild a .niwa`,
+	`install -g -tbuild a .niwa`,
+	`ln -sS -tbuild a .niwa`,
+	`mv -fS -tbuild a .niwa`,
 	// A copy of the match survives an assignment that may not run, runs
 	// elsewhere, or has no known value.
 	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
@@ -300,6 +322,14 @@ var gateWriteFormsAllowed = []string{
 	`install --stri -t build .niwa/x`,
 	`cp --s -t build .niwa/x`,
 	`install --preserve-context -t build .niwa/x`,
+	`cp -rg -t build .niwa/x`,
+	`cp -g -t build .niwa/x`,
+	`install -Dm 755 -t build a`,
+	`install -m 755 -o root -g wheel -t build .niwa/x`,
+	// The value of --no-preserve and --sparse isn't one of the sources,
+	// which -l counts as written.
+	`cp -l --no-preserve .niwa/x a build`,
+	`cp -l --sparse .niwa/x a build`,
 	// The t belongs to -S's value.
 	`cp -St.niwa a b`,
 	`touch -t 202601010000 notes.txt`,
