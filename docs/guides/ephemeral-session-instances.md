@@ -555,8 +555,15 @@ It asks the question `niwa destroy` and `niwa cleanup` ask: the
 repository scans with the forge's findings, and the rule, naming each reason
 as an item (`gate`, `session`, `scan`, `forge`, `lock`) that is held or could
 not be checked. It reads the instance's lock and never takes it, except in a
-workspace with `[session.over]` configured. See `program-results.md` for the
-document.
+workspace with `[session.over]` configured. Nothing inside the workspace root
+is written: the scan's merge-tree runs on a scratch copy of each repository's
+objects, so no file, ref or object under the root changes, whatever its
+modification time. A repository that borrows objects from a host mirror
+outside the root keeps that mirror as an alternate of the copy, and git may
+refresh the mirror's object modification times. A repository whose objects
+can't be copied (over the size cap, or an alternate that can't be resolved)
+is a could-not-check item, never a removable instance. See
+`program-results.md` for the document.
 
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
 a person's direct request, and removes or resets the instance whatever its

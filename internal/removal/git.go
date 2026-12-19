@@ -697,6 +697,9 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 		return nil, err
 	}
 	cmd.Env = append(cmd.Env, env...)
+	// Any future scan call that writes objects (merge-tree is the only one
+	// today) must be routed through the scratch copy here too, or the
+	// read-only mode's guarantee no longer holds.
 	if e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree" {
 		copied, err := e.scanObjectsCopy(ctx, r, dir)
 		if err != nil {

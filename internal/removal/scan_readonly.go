@@ -13,23 +13,28 @@ import (
 	"strings"
 )
 
-// ReadOnlyScan makes the scan's calls write nothing into the repositories
-// they read. Right now that is the one call that writes objects: a
-// merge-tree --write-tree, which stores the tree it merges and, when git
-// already has that tree, touches the stored file's modification time. With
-// the mode on, such a call runs against a private copy of the repository's
-// objects under the pass's scratch directory, which is where it writes and
-// what it freshens. The answer is the same: the copy holds every object the
-// repository does, its alternates inside the workspace root copied in and
-// the ones outside it (a host mirror) still alternates of the copy. niwa destroy, which removes what it judges, leaves the
-// mode off.
+// ReadOnlyScan makes the scan's calls write nothing inside the workspace
+// root. Right now that is the one call that writes objects: a merge-tree
+// --write-tree, which stores the tree it merges and, when git already has
+// that tree, touches the stored file's modification time. With the mode on,
+// such a call runs against a private copy of the repository's objects under
+// the pass's scratch directory, which is where it writes and what it
+// freshens. The answer is the same: the copy holds every object the
+// repository does. Its alternates inside the root are copied in; the ones
+// outside it (a host mirror) stay alternates of the copy, so git may refresh
+// the mirror's object modification times: the guarantee is that nothing
+// inside the workspace root is written, not that nothing anywhere is. niwa
+// destroy, which removes what it judges, leaves the mode off.
 func (e *Env) ReadOnlyScan() { e.readOnlyScan = true }
 
 var looseDirName = regexp.MustCompile(`^[0-9a-f]{2}$`)
 
 // scanObjectsCopy returns the objects directory a read-only scan's
 // merge-tree runs against for the repository r: a copy of the repository's
-// own, made once per pass.
+// own, made once per pass on the first merge-tree and kept until Env.Close
+// removes the scratch directory. A repository over storeCap, or one with an
+// alternate that can't be resolved or read, fails the call; the scan then
+// reports the repository as could-not-check, so the unit is kept.
 func (e *Env) scanObjectsCopy(ctx context.Context, r repoDirs, dir string) (string, error) {
 	cmd, err := e.gitCommand(ctx, r, callOpts{dir: dir}, "rev-parse", "--path-format=absolute", "--git-path", "objects")
 	if err != nil {

@@ -260,8 +260,11 @@ would write are shown; such a unit is judged on that mark. reap writes no
 mark and removes one the command writes during the call. A working unit and a
 marked unit aren't asked. It runs the workspace's before_remove and
 [session.over] commands, so it is read-only only as far as those commands are;
-it runs no on-reap command, settles no session record and sweeps no worktree; one it doesn't reach within the 30 seconds is
-printed as not reached. --json prints the same as a niwa.verdicts/v1
+it runs no on-reap command, settles no session record and sweeps no worktree.
+Nothing inside the workspace root is written, object modification times
+included; a host mirror outside the root that a repository borrows from may
+have its object modification times refreshed by git. One it doesn't reach
+within the 30 seconds is printed as not reached. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every
 older field. When the workspace's removal settings are invalid, or the pass
 can't run, or the instances can't be listed or the working directory can't be
