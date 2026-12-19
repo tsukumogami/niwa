@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -180,9 +181,20 @@ const (
 	// CheckRunning is a named check listed and not complete, or one only a
 	// run still in progress could list.
 	CheckRunning
-	// CheckUnlisted is a named check no source lists, or no names at all.
+	// CheckUnlisted is a named check no source lists, no names at all, or
+	// AllChecks with no check listed or beside another name.
 	CheckUnlisted
 )
+
+// AllChecks is the reserved name that stands for every check on the pull
+// request. It is a list's only name or the list is invalid.
+const AllChecks = "*"
+
+// ValidCheckNames reports whether names uses AllChecks properly: not at all,
+// or alone.
+func ValidCheckNames(names []string) bool {
+	return len(names) < 2 || !slices.Contains(names, AllChecks)
+}
 
 // PullCheckState is what one read of a pull request found.
 type PullCheckState struct {
@@ -203,6 +215,16 @@ type PullCheckState struct {
 	Fallback      bool
 	Jobs          map[string]bool
 	RunInProgress bool
+	// Unfinished says some check run, status or fallback job at the head
+	// isn't complete. The maps can't say so: they keep one answer a name,
+	// and a completed run hides an unfinished one of the same name.
+	Unfinished bool
+}
+
+// add records one listed check, complete or not, in m, one of s's maps.
+func (s *PullCheckState) add(m map[string]bool, name string, complete bool) {
+	m[name] = m[name] || complete
+	s.Unfinished = s.Unfinished || !complete
 }
 
 // Evaluate answers for names. A merged or closed pull request has finished.
@@ -214,6 +236,12 @@ type PullCheckState struct {
 // unlisted name makes the whole item unlisted, then any running one makes it
 // running, and otherwise it has finished. No names at all is unlisted, so a
 // list naming nothing never finishes an open pull request.
+//
+// AllChecks alone asks about every check at the head: running while any of
+// them, or on the fallback any Actions run, isn't complete; unlisted when
+// there are none; and finished otherwise. It can finish early, since nothing
+// at the head announces a check that only starts after the others end.
+// AllChecks beside another name is unlisted.
 func (s *PullCheckState) Evaluate(names []string) CheckOutcome {
 	if s == nil {
 		return CheckUnlisted
@@ -221,8 +249,17 @@ func (s *PullCheckState) Evaluate(names []string) CheckOutcome {
 	if s.Closed {
 		return CheckFinished
 	}
-	if len(names) == 0 {
+	if len(names) == 0 || !ValidCheckNames(names) {
 		return CheckUnlisted
+	}
+	if names[0] == AllChecks {
+		switch {
+		case s.Unfinished || s.RunInProgress:
+			return CheckRunning
+		case len(s.Runs)+len(s.Statuses)+len(s.Jobs) == 0:
+			return CheckUnlisted
+		}
+		return CheckFinished
 	}
 	running := false
 	for _, n := range names {
@@ -315,7 +352,7 @@ func (c *APIClient) ReadPullChecks(ctx context.Context, owner, repo string, numb
 			return 0, &ChecksError{Kind: ChecksUnreadable}
 		}
 		for _, r := range *page.CheckRuns {
-			st.Runs[r.Name] = st.Runs[r.Name] || r.Status == "completed"
+			st.add(st.Runs, r.Name, r.Status == "completed")
 		}
 		return len(*page.CheckRuns), nil
 	})
@@ -344,7 +381,7 @@ func (c *APIClient) ReadPullChecks(ctx context.Context, owner, repo string, numb
 			if s.State == "" {
 				return 0, &ChecksError{Kind: ChecksUnreadable}
 			}
-			st.Statuses[s.Context] = st.Statuses[s.Context] || s.State != "pending"
+			st.add(st.Statuses, s.Context, s.State != "pending")
 		}
 		return len(*page.Statuses), nil
 	})
@@ -398,7 +435,7 @@ func (c *APIClient) readFallback(ctx context.Context, base string, st *PullCheck
 				return 0, &ChecksError{Kind: ChecksUnreadable}
 			}
 			for _, j := range *page.Jobs {
-				st.Jobs[j.Name] = st.Jobs[j.Name] || j.Status == "completed"
+				st.add(st.Jobs, j.Name, j.Status == "completed")
 			}
 			return len(*page.Jobs), nil
 		})

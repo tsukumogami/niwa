@@ -211,8 +211,10 @@ func DiscardedDue(moved time.Time, window time.Duration) time.Time {
 }
 
 // keptRel is where a named path goes under an entry part: the in-unit
-// path, with a "job:" path under a "job:" directory, which no instance path
-// can start with.
+// path, with a "job:" path under a "job:" directory. A file in the instance
+// can have a name that starts with "job:", but no record can name it: a
+// recorded "job:" path is always the job directory's, so nothing else goes
+// under that directory.
 func keptRel(p string) string {
 	if r, ok := strings.CutPrefix(p, jobPrefix); ok {
 		return jobPrefix + "/" + r
