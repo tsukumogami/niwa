@@ -169,7 +169,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			sc.moved = true
 			if last := own[len(own)-1]; len(own) >= 2 && stackIndex(last) {
 				// zsh's cd +N and -N go to an entry of the stack.
-				sc.backToUnfollowed()
+				sc.backToUnfollowed(c.chain != nil && sc.oldSet)
 			} else {
 				c.cd(own, sc, prefixHome, prefixOld)
 			}
@@ -181,7 +181,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			// pushd with no directory or +N/-N rotates the stack, and
 			// pushd -n adds an entry without moving.
 			if last := own[len(own)-1]; len(own) != 2 || strings.HasPrefix(last.val, "-") || strings.HasPrefix(last.val, "+") {
-				sc.backToUnfollowed()
+				sc.backToUnfollowed(c.chain != nil && sc.oldSet)
 			} else {
 				c.cd(own, sc, prefixHome, prefixOld)
 				sc.stack = append(slices.Clip(sc.stack), prev)
@@ -195,7 +195,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				sc.stack = sc.stack[:len(sc.stack)-1]
 				sc.goBack(top)
 			} else {
-				sc.backToUnfollowed()
+				sc.backToUnfollowed(c.chain != nil && sc.oldSet)
 			}
 			sc.old, sc.oldSet = prev, true
 		case "source", ".":
@@ -252,7 +252,7 @@ func moveRank(why string) int {
 	switch why {
 	case ReasonSourced:
 		return 2
-	case ReasonMovedDir:
+	case ReasonMovedDir, ReasonMovedJoined:
 		return 1
 	}
 	return 0
@@ -788,7 +788,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	// other is a directory the walker doesn't know.
 	back := func(rest string) {
 		if !sc.oldSet || sc.oldWritten || prefixOld {
-			sc.backToUnfollowed()
+			sc.backToUnfollowed(c.chain != nil && sc.oldSet)
 			return
 		}
 		sc.goBack(sc.old)
@@ -863,13 +863,14 @@ var homeKeepsDir = []string{".cargo/env", ".nvm/nvm.sh", ".sdkman/bin/sdkman-ini
 
 // leadCall reports whether call may stay in the line's leading segment
 // (classifier.lead): a cd, pushd, popd, source or . whose words are all
-// plain literals or start with $HOME (homeWord), with no assignment.
+// literals, plain or quoted (quotedLit), or start with $HOME (homeWord),
+// with no assignment.
 func leadCall(call *syntax.CallExpr) bool {
 	if len(call.Assigns) > 0 || len(call.Args) == 0 {
 		return false
 	}
 	for _, w := range call.Args {
-		if w.Lit() == "" && !homeWord(w) {
+		if w.Lit() == "" && !quotedLit(w) && !homeWord(w) {
 			return false
 		}
 	}
@@ -878,6 +879,37 @@ func leadCall(call *syntax.CallExpr) bool {
 		return true
 	}
 	return false
+}
+
+// quotedLit reports whether w is made only of literal text, some of it in
+// plain single or double quotes ("/tmp/x", sub/"a b"), and isn't empty. An
+// expansion inside the quotes, or a $'...' or $"..." string, isn't literal.
+func quotedLit(w *syntax.Word) bool {
+	text := false
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit:
+			text = text || p.Value != ""
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return false
+			}
+			text = text || p.Value != ""
+		case *syntax.DblQuoted:
+			if p.Dollar {
+				return false
+			}
+			for _, q := range p.Parts {
+				if _, ok := q.(*syntax.Lit); !ok {
+					return false
+				}
+				text = true
+			}
+		default:
+			return false
+		}
+	}
+	return text
 }
 
 // homeWord reports whether w is a plain $HOME followed by literal text, the

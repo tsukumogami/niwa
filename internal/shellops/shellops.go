@@ -126,6 +126,11 @@ const (
 	// handler or a call to a function the line defines, whose text changes
 	// directory or sources a file, with no cd to a known directory since.
 	ReasonMovedDir = "moved-dir"
+	// ReasonMovedJoined marks a relative write target after a cd -, popd or
+	// other stack move the walker can't follow though it is already joined
+	// to its list by &&: a file sourced since the pushd may have changed
+	// the stack, say. Joining it, ReasonMovedDir's way out, wouldn't help.
+	ReasonMovedJoined = "moved-joined"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
