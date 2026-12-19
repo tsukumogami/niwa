@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/testfault"
 )
@@ -23,13 +25,24 @@ const (
 
 // Discover walks up from startDir looking for .niwa/workspace.toml.
 // It returns the absolute path to the config file and the config directory.
+//
+// Inside an instance it binds the instance's own workspace: every directory
+// within the instance is passed over, so a repository checkout there (a
+// group clone, a .niwa/worktrees checkout, or any directory below one) whose
+// source carries a .niwa/workspace.toml is never taken as the workspace.
+// Outside every instance the innermost .niwa/workspace.toml wins, as before.
 func Discover(startDir string) (configPath string, configDir string, err error) {
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
 		return "", "", fmt.Errorf("resolving start directory: %w", err)
 	}
+	instance := EnclosingInstance(dir)
 
 	for {
+		if instance != "" && pathWithin(dir, instance) {
+			dir = filepath.Dir(dir)
+			continue
+		}
 		candidate := filepath.Join(dir, ConfigDir, ConfigFile)
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate, filepath.Join(dir, ConfigDir), nil
@@ -48,6 +61,71 @@ func Discover(startDir string) (configPath string, configDir string, err error) 
 	}
 
 	return "", "", fmt.Errorf("no %s/%s found in any parent of %s", ConfigDir, ConfigFile, startDir)
+}
+
+// instanceStateFile is the marker an instance holds at .niwa/instance.json.
+// It mirrors workspace.StateFile, which this package can't import.
+const instanceStateFile = "instance.json"
+
+// EnclosingInstance returns the outermost instance directory dir lies in or
+// is, or "" when it lies in none. It mirrors the gate's workspace.FindInstance
+// rule with stat calls only: an instance is a directory with a valid name,
+// holding .niwa/instance.json and no .niwa/workspace.toml, directly under a
+// directory holding .niwa/workspace.toml (or the .niwa.prev an interrupted
+// refresh leaves). The outermost wins, so markers a repository checkout
+// inside the instance carries never shadow the instance itself.
+func EnclosingInstance(dir string) string {
+	found := ""
+	for d := filepath.Clean(dir); ; {
+		parent := filepath.Dir(d)
+		if parent == d {
+			return found
+		}
+		if isInstanceUnder(parent, d) {
+			found = d
+		}
+		d = parent
+	}
+}
+
+func isInstanceUnder(root, dir string) bool {
+	if !validInstanceName(filepath.Base(dir)) {
+		return false
+	}
+	if !isRegular(filepath.Join(root, ConfigDir, ConfigFile)) &&
+		!isRegular(filepath.Join(root, ConfigDir+PrevSuffix, ConfigFile)) {
+		return false
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, ConfigDir, instanceStateFile)); err != nil {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, ConfigDir, ConfigFile))
+	return err != nil
+}
+
+func isRegular(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// validInstanceName mirrors workspace.ValidName: no control or format
+// characters and no line or paragraph separators.
+func validInstanceName(name string) bool {
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return false
+		}
+	}
+	return true
+}
+
+// pathWithin reports whether p is dir or lies below it.
+func pathWithin(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // restoreWorkspaceConfigDir puts back dir's config dir when a refresh died

@@ -431,6 +431,31 @@ in summary:
 `Authorization: Bearer <token>` on outbound requests. The token
 never appears in error messages, log lines, or surfaced API types.
 
+### Which workspace a command binds
+
+Commands that find their workspace from the working directory (`niwa
+apply`, `niwa create` with no name, `niwa dispatch`, `niwa status` and
+the rest) bind the workspace root's snapshot. Inside an instance they
+pass over every directory within it, so a checkout of the configuration
+repository there (a group clone, a `.niwa/worktrees` checkout, or any
+directory below one) is never taken as the workspace, even though its
+source carries a `.niwa/workspace.toml`. A `.niwa/instance.json` or
+`.niwa/worktrees` directory such a checkout carries is ignored the same
+way: the instance and its worktrees are the instance's own. The
+instance is the outermost directory directly under a workspace root
+that holds `.niwa/instance.json`, the same rule the gate uses. Outside
+every instance nothing changes, and a standalone clone of the
+configuration repository is still its own workspace.
+
+No command takes a flag to apply configuration from a checkout before
+it merges. A configuration change goes live through the source the
+workspace names and the next `niwa apply`.
+
+A source given as a local path (or a `file://` URL) is cloned at its
+checked-out `HEAD` on each refresh, so whatever is committed there is
+what applies. Pointing a workspace at a local path is the person's
+choice of source, and niwa reads it as it would any remote.
+
 ## .env.example failure policy {#env-example-failure-policy}
 
 When `niwa apply` materializes a repo, a pre-pass scans that repo's

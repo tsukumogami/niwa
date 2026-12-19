@@ -332,8 +332,11 @@ const worktreesDirName = "worktrees"
 // <name> is at or above abs, then confirms <instance> is a real instance
 // (carries .niwa/instance.json). The instance.json confirmation guards
 // against a stray "worktrees" directory that is not an actual niwa worktree
-// host.
+// host. Inside an instance directly under a workspace root, only that
+// instance's own .niwa/worktrees counts: one a repository checkout within it
+// carries is not a worktree host.
 func discoverWorktree(abs string) (worktreeDir, instanceDir string, ok bool) {
+	enclosing := config.EnclosingInstance(abs)
 	dir := abs
 	for {
 		parent := filepath.Dir(dir)
@@ -342,7 +345,7 @@ func discoverWorktree(abs string) (worktreeDir, instanceDir string, ok bool) {
 			niwaDir := filepath.Dir(parent)
 			if filepath.Base(niwaDir) == StateDir {
 				instance := filepath.Dir(niwaDir)
-				if _, err := os.Stat(statePath(instance)); err == nil {
+				if _, err := os.Stat(statePath(instance)); err == nil && (enclosing == "" || instance == enclosing) {
 					return dir, instance, true
 				}
 			}
