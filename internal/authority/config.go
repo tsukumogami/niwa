@@ -347,19 +347,20 @@ func (v *validator) roles(raw any, layer string) (map[string][]Authority, map[st
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if k != "authorities" && k != "commands" && k != "reason" {
-				v.invalid(roleKey+" key", k, "authorities, commands, reason")
+			if k != "authorities" && k != "commands" && k != "reason" && k != "writes" {
+				v.invalid(roleKey+" key", k, "authorities, commands, reason, writes")
 			}
 		}
 		commands := v.roleCommands(body["commands"], roleKey)
+		writes := v.roleWrites(body["writes"], roleKey)
 		list := v.list(body["authorities"], roleKey+" authorities")
 		if list == nil {
 			out[name] = []Authority{}
-			resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: []Authority{}, Commands: commands}
+			resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: []Authority{}, Commands: commands, Writes: writes}
 			continue
 		}
 		out[name] = *list
-		resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: append([]Authority{}, *list...), Commands: commands}
+		resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: append([]Authority{}, *list...), Commands: commands, Writes: writes}
 		if text := v.roleReason(body["reason"], roleKey); text != "" && len(*list) > 0 {
 			reasons[name] = make(map[Authority]string, len(*list))
 			for _, a := range *list {

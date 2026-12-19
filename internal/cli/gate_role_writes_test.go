@@ -73,8 +73,8 @@ func TestGateExplainRoleWrites(t *testing.T) {
 
 	denied := map[string]string{
 		"echo x > .niwa/worktrees/niwa-bbbb2222/.niwa/hooks/pre.sh": "[authority.roles.<name>] writes",
-		"echo x > .niwa/worktrees/handmade/.niwa/hooks/pre.sh":      "no role lifts it",
-		"echo x > .niwa/authority.json":                              "no role lifts it",
+		"echo x > .niwa/worktrees/handmade/.niwa/hooks/pre.sh":      "no role lifts",
+		"echo x > .niwa/authority.json":                             "no role lifts",
 	}
 	for cmd, want := range denied {
 		if got := explainResults(t, inst, showSessionA, cmd)[0]; got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite || !strings.Contains(got.Reason, want) {
@@ -92,5 +92,26 @@ func TestGateExplainRoleWrites(t *testing.T) {
 	}
 	if !strings.Contains(string(log), `"rule":"role:config-edit"`) || !strings.Contains(string(log), "public/dot-niwa/.niwa/hooks/**") {
 		t.Errorf("gate log does not name the role and entry:\n%s", log)
+	}
+}
+
+// The hook, which logs no other allowed call, logs a write a role lifted,
+// naming the role and the entry.
+func TestGateHookLogsRoleLiftedWrite(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+
+	payload := gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": "echo x > public/dot-niwa/.niwa/hooks/pre.sh"}, "default", inst)
+	r := runGate(t, payload, "hook", "-C", inst)
+	if strings.Contains(r.stdout, `"deny"`) || strings.Contains(r.stdout, `"ask"`) {
+		t.Fatalf("hook = %s%s, want the write allowed", r.stdout, r.stderr)
+	}
+	log, err := os.ReadFile(filepath.Join(home, ".niwa", gateLogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), `"call":"hook"`) || !strings.Contains(string(log), `"rule":"role:config-edit"`) || !strings.Contains(string(log), "public/dot-niwa/.niwa/hooks/**") {
+		t.Errorf("gate log does not name the hook's lifted write:\n%s", log)
 	}
 }

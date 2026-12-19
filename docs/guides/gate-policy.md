@@ -519,6 +519,83 @@ dispatch reads them, even when the hook's `HOME` names somewhere else. See
 [authority-grants.md](authority-grants.md) for which sessions get nothing and
 what a resumed session keeps.
 
+### Letting a role write under a repository's `.niwa`
+
+A repository can keep a `.niwa/` directory of its own, as dot-niwa keeps the
+hooks and config it ships. Every `.niwa/` is a protected path, so a session
+editing that repository's checkout gets `gate-write` on each change. A role's
+`writes` list lets a session holding the role write there:
+
+```toml
+[authority.roles.config-edit]
+authorities = []
+writes      = ["public/dot-niwa/.niwa/hooks/**"]
+```
+
+A session dispatched with `--role config-edit` (or bound at an instance root
+with it through `[[instance_roles]]`) then writes
+`public/dot-niwa/.niwa/hooks/pre.sh` through Bash or the edit tools, and
+`niwa gate explain` reports the write as `none` with rule `role:config-edit`
+and a reason naming the entry. The hook logs it too, though it logs no other
+allowed call (see [The verdict log](#the-verdict-log)).
+
+An entry is a path relative to the instance root, `/`-separated. `*` stands
+for one whole component and `**`, as the last component only, for any
+number of them. Components compare without case, as the protected paths do.
+Each entry must name a `.niwa` component with a path under it, and every
+component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
+an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
+wildcard there would reach a `.niwa` in any repository the instance clones
+later. An entry that's empty, absolute, names `.` or `..`, an empty
+component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
+any name on the list below is refused at load with a warning naming the
+entry and why, and the rest of the role is kept. Only the base
+`workspace.toml` gives a role `writes`: an overlay role's list is dropped
+with a warning saying so, and older niwa versions (0.62.0 and before) refuse
+a config holding the key, which refuses dispatch rather than widening
+anything.
+
+An entry naming a repository's checkout also covers that repository's niwa
+worktrees under `.niwa/worktrees/`, matched through niwa's own worktree
+record (`.niwa/sessions/`, an active record whose repository is that
+checkout), never by the directory's name. So the entry above lifts
+`.niwa/worktrees/dot-niwa-<id>/.niwa/hooks/pre.sh` too, but not the same path
+in a worktree of another repository, nor in a directory dropped into
+`.niwa/worktrees/` by hand.
+
+A writes entry lifts only a write that is protected by being under a
+repository's `.niwa/` and by nothing else. These are never lifted, whatever
+an entry says, and their reason says no role lifts them:
+
+- anything an anchored protected path covers: the instance's and the
+  workspace root's own `.niwa/`, the home directory's trees, the settings
+  files, the niwa binaries on `PATH`;
+- any `.claude`, `.mcp.json`, `.git` (its config and hooks), `.niwa-launch`,
+  `.niwa-lineage` or `.niwa-lineage-authority` component, and a `.niwa`'s
+  `wake`, `sessions` or `attach.state`, at any depth, in the path as written
+  or resolved;
+- a file that is a hard link to a protected file;
+- a directory holding any protected name, a symbolic link, or such a hard
+  link anywhere below it, or more than 10,000 entries;
+- a glob that expands past the gate's bound, or whose protected matches
+  aren't all lifted;
+- a write the gate can't place against the instance root.
+
+The path is checked both as written and with every symlink resolved, and
+both must be named by the session's entries, so a symlink in the checkout
+can't carry a lifted write somewhere else. A refused write names what would
+lift it: the declared role whose entry names it, or the base
+`[authority.roles.<name>] writes` key when no entry does, or that no role
+lifts it.
+
+A lifted write is a change to a working tree, not to a live config: since
+`niwa apply` binds the workspace root's config from its source, a hook a
+session edits in a checkout or worktree isn't installed until the change is
+merged and applied from the source. The role's entries are read from the
+current config on every call, as its commands are, and a session judged
+record-unusable gets no lift. A session `niwa authority change` has withheld
+an authority from keeps no writes, as it keeps no role commands.
+
 ### Help forms
 
 A command an `ask` rule or a `[gate.commands.authority]` rule would stop
@@ -853,8 +930,11 @@ whose command writes the file it's given, through a wrapper or a shell's
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
-No workspace setting lifts `gate-write`, so the reason says the path holds
-the gate's files and to name the repository directory instead.
+No role lifts a write to a directory holding the gate's files, so the reason
+says so and to name the repository directory instead. The one `gate-write` a
+role can lift is a write under a repository's own `.niwa/` (see [Letting a
+role write under a repository's
+`.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
 
 ## `niwa gate hook`
 
@@ -1334,8 +1414,10 @@ hook) and treat a missing or invalid answer like a failure document.
 ## The verdict log
 
 `niwa gate` appends one JSON line to `~/.niwa/gate.log` for every hook call
-whose verdict is ask or deny, failures included, and for every `explain`
-call. A `none` from the hook isn't logged.
+whose verdict is ask or deny, failures included, for every hook call a
+role's writes entry let through (its `rule` names the role and its `reason`
+the entry), and for every `explain` call. No other `none` from the hook is
+logged.
 
 ```json
 {"time":"2026-12-14T10:02:11Z","call":"hook","session":"4f1c...","instance":"tsuku-3","tool":"Bash","verdict":"deny","rule":"operation:pr-merge","reason":"holds none; needs merge-pr (pr-merge)","operations":["pr-merge"]}
