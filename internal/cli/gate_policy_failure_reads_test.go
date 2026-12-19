@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,11 +16,10 @@ import (
 func policyFailureWorkspace(t *testing.T, workspaceExtra, machine string) (string, string) {
 	t.Helper()
 	gateTestEnv(t)
-	xdg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", xdg)
 	w := newShowWorkspace(t, checkPolicy+workspaceExtra)
 	inst := w.instance(t, "ws-1")
-	cfg := filepath.Join(xdg, "niwa", "config.toml")
+	// newShowWorkspace sets XDG_CONFIG_HOME, so the path is read after it.
+	cfg := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml")
 	if machine != "" {
 		cfg = writeMachineConfig(t, machine)
 	}
@@ -258,6 +258,57 @@ func TestGatePolicyFailureMachineConfigUnparsed(t *testing.T) {
 			t.Errorf("%s with a syntax error: git log doc = %+v, want deny with failure policy", v, doc)
 		}
 	}
+	// A dangling symlink at the path is a config that exists and can't be
+	// read, not a missing one: it may point at a file that holds "closed".
+	t.Run("dangling symlink", func(t *testing.T) {
+		inst, cfg := policyFailureWorkspace(t, gateBadOperation, "")
+		if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(t.TempDir(), "gone.toml"), cfg); err != nil {
+			t.Fatal(err)
+		}
+		doc := bash(t, inst, showSessionA, "git log", "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+			t.Errorf("dangling symlink: git log doc = %+v, want deny with failure policy", doc)
+		}
+	})
+	// The same for a dangling symlink at the config directory itself.
+	t.Run("dangling symlink directory", func(t *testing.T) {
+		inst, cfg := policyFailureWorkspace(t, gateBadOperation, "")
+		dir := filepath.Dir(cfg)
+		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), dir); err != nil {
+			t.Fatal(err)
+		}
+		doc := bash(t, inst, showSessionA, "git log", "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+			t.Errorf("dangling symlink directory: git log doc = %+v, want deny with failure policy", doc)
+		}
+	})
+	// And for one at a directory above it (~/.config, say).
+	t.Run("dangling symlink ancestor", func(t *testing.T) {
+		inst, cfg := policyFailureWorkspace(t, gateBadOperation, "")
+		up := filepath.Dir(filepath.Dir(cfg))
+		if err := os.MkdirAll(filepath.Dir(up), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(up); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), up); err != nil {
+			t.Fatal(err)
+		}
+		doc := bash(t, inst, showSessionA, "git log", "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+			t.Errorf("dangling symlink ancestor %s: git log doc = %+v, want deny with failure policy", up, doc)
+		}
+	})
 }
 
 // TestGatePolicyFailureKeyOutsideReservedPrefixes pins the key's name: an

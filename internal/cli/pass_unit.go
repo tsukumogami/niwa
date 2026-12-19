@@ -296,8 +296,6 @@ var unitStoppedStates = map[string]bool{
 }
 
 // passCounts are the counts the dispatch line and reap's count line print.
-// The kept-set's due count belongs to later work: the kept set doesn't exist
-// yet, so it stays 0.
 type passCounts struct {
 	Reaped int
 	// Kept counts the distinct units kept, and Held and CouldNotCheck split
@@ -311,9 +309,13 @@ type passCounts struct {
 	// keeps is left out; the listing shows it.
 	Stopped      int
 	StoppedBytes int64
-	// KeptSetDue counts the kept-set entries due. Always 0 until the kept
-	// set exists.
+	// KeptSetDue counts the kept-set entries due: an entry counts while
+	// either of its parts is.
 	KeptSetDue int
+	// KeptSetWarning is the warning for a kept set at or past its size
+	// limit, printed on a line of its own after the count line; empty
+	// otherwise.
+	KeptSetWarning string
 	// NotReached counts the units the pass didn't reach or was cut short in.
 	NotReached int
 }
@@ -343,6 +345,8 @@ func countPass(workspaceRoot string, res passResult) passCounts {
 		}
 	}
 	c.Stopped, c.StoppedBytes = countStopped(workspaceRoot)
+	ks := keptSummary(workspaceRoot, time.Now())
+	c.KeptSetDue, c.KeptSetWarning = ks.Due, ks.LimitWarning()
 	return c
 }
 
@@ -381,7 +385,16 @@ func (c passCounts) tail() string {
 // dispatchLine is the line each dispatch prints after its opportunistic
 // pass.
 func (c passCounts) dispatchLine() string {
-	return "niwa: " + c.tail()
+	return "niwa: " + c.tail() + c.warningLine()
+}
+
+// warningLine is the kept set's size warning as a line of its own, with
+// the newline that ends the count line before it, or "".
+func (c passCounts) warningLine() string {
+	if c.KeptSetWarning == "" {
+		return ""
+	}
+	return "\nniwa: warning: " + c.KeptSetWarning
 }
 
 // reapLine is the line niwa reap prints: its reaped, trimmed and kept
@@ -391,7 +404,7 @@ func (c passCounts) reapLine() string {
 	return fmt.Sprintf("niwa: reaped %d %s, trimmed %d %s, kept %d (%d held, %d could not check); %s",
 		c.Reaped, plural(c.Reaped, "unit", "units"),
 		c.Trimmed, plural(c.Trimmed, "build tree", "build trees"),
-		c.Kept, c.Held, c.CouldNotCheck, c.tail())
+		c.Kept, c.Held, c.CouldNotCheck, c.tail()) + c.warningLine()
 }
 
 func plural(n int, one, many string) string {

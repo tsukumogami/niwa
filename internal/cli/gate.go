@@ -595,10 +595,14 @@ func newGateContext(dir, sessionID string) *gateContext {
 		// The machine config is read on its own here, since the setting
 		// for this case lives there. A missing file gives the default; one
 		// that exists and can't be read or parsed closes the reads, since
-		// it may hold "closed".
+		// it may hold "closed". A dangling symlink at the path exists too,
+		// though the load reads it as missing, so the path is checked with
+		// Lstat first.
 		g.failureMode = gate.PolicyFailureClosed
-		if global, gerr := config.LoadGlobalConfig(); gerr == nil && global != nil {
-			g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+		if path, perr := config.GlobalConfigPath(); perr == nil && !machineConfigDangling(path) {
+			if global, gerr := config.LoadGlobalConfigFrom(path); gerr == nil && global != nil {
+				g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+			}
 		}
 	} else {
 		if g.root == "" {
@@ -608,6 +612,11 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.failureMode = gate.PolicyFailureReads
 		if layers.global != nil {
 			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
+		}
+		// The layers read a dangling symlink at the machine config path as
+		// a missing file; it isn't one, and it may point at "closed".
+		if path, perr := config.GlobalConfigPath(); perr == nil && machineConfigDangling(path) {
+			g.failureMode = gate.PolicyFailureClosed
 		}
 		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
@@ -620,6 +629,29 @@ func newGateContext(dir, sessionID string) *gateContext {
 		}
 	}
 	return g
+}
+
+// machineConfigDangling reports whether something exists at path or at a
+// directory above it (a symlink, say) though it can't be followed: the load
+// would read the file as missing and give the default, but it may not be.
+// The directories are checked up to the account's home, or to the
+// filesystem root for a path outside it, so a dangling ~/.config or
+// $XDG_CONFIG_HOME counts as one at the file does.
+func machineConfigDangling(path string) bool {
+	home, _ := os.UserHomeDir()
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if home != "" && p == filepath.Clean(home) {
+			return false
+		}
+		if _, err := os.Lstat(p); err == nil {
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				return true
+			}
+		}
+		if parent := filepath.Dir(p); parent == p {
+			return false
+		}
+	}
 }
 
 // harnessEnvName is the variable niwa dispatch reads its harness from.

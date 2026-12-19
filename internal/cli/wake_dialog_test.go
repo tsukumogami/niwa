@@ -76,6 +76,27 @@ func TestWakeClearsASettledNeedsDialog(t *testing.T) {
 	}
 }
 
+// A niwa watch review's dialog is never cleared: with every clearing
+// condition met on an armed host, a waiting review is held as a review before
+// its dialog is read, and isn't let through to the stop.
+func TestWakeNeverClearsAReviewsDialog(t *testing.T) {
+	w, home := dialogTestRun(t)
+	w.target.Review = true
+	if got := hookReason(t, w.preStop(context.Background(), wakeTestSnapshot(liveWaiting))); got != wakeReasonReviewPathMissing {
+		t.Fatalf("a waiting review is refused %q, want %s", got, wakeReasonReviewPathMissing)
+	}
+	if w.clearing {
+		t.Error("a waiting review was let through to the stop")
+	}
+	rec, err := wake.ReadRecord(home, w.target.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != wake.StateHeld || rec.Reason != wakeReasonReviewPathMissing {
+		t.Errorf("record = %+v, want held %s", rec, wakeReasonReviewPathMissing)
+	}
+}
+
 // Every live waiting session whose dialog isn't one the wake may clear is
 // refused, running or cant-tell, holds nothing, and isn't let through.
 func TestWakeLeavesOtherDialogs(t *testing.T) {
