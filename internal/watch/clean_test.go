@@ -6,6 +6,32 @@ import (
 	"unicode/utf8"
 )
 
+func TestCleanDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, want string
+	}{
+		{name: "the plan's case", in: "a\x1b[1mb\r\nc\td", want: "ab\nc\td"},
+		{name: "lines and tabs kept", in: "one\n\ttwo\n\nthree\n", want: "one\n\ttwo\n\nthree\n"},
+		{name: "other controls dropped", in: "a\x07\x08\x0b\x0c\x7f\u0085b", want: "ab"},
+		{name: "escapes deleted whole", in: "x\x1b]0;evil\x07y\x1b]8;;https://x.example\x1b\\z\x1b]8;;\x1b\\", want: "xyz"},
+		{name: "bidi and zero-width", in: "a\u202eb\u200bc", want: "abc"},
+		{name: "invalid utf-8", in: "a\xffb", want: "ab"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CleanDraft(tc.in); got != tc.want {
+				t.Errorf("CleanDraft(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+	long := strings.Repeat("review line\n", 2*MaxTitleBytes)
+	if got := CleanDraft(long); got != long {
+		t.Errorf("CleanDraft cut a %d-byte draft to %d bytes; a draft has no length cut", len(long), len(got))
+	}
+	if got := CleanTitle("a\nb\tc"); got != "abc" {
+		t.Errorf("CleanTitle(%q) = %q; a title keeps no newline or tab", "a\nb\tc", got)
+	}
+}
+
 func TestCleanTitle(t *testing.T) {
 	for _, tc := range []struct {
 		name, in, want string

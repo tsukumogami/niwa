@@ -571,6 +571,62 @@ func TestContinueReview_SavedOptionsRecheck(t *testing.T) {
 	})
 }
 
+// TestContinueReview_DraftUnreadableDefers: a draft that is there but can't
+// be read defers the continuation with draft-unreadable before the pending
+// marker is written: no record write, no wake.
+func TestContinueReview_DraftUnreadableDefers(t *testing.T) {
+	t.Run("continueReview", func(t *testing.T) {
+		f := newWatchContinueFixture(t, false, nil)
+		writeReviewDraft(t, f.inst, "LGTM\n", timeNow())
+		failDraftReads(t)
+		before := f.recordBytes(t)
+
+		out, _, err := f.run(t)
+		f.assertGateRefused(t, out, err, watchDeferDraftUnreadable, before)
+	})
+
+	t.Run("preWake", func(t *testing.T) {
+		f := newWatchContinueFixture(t, false, nil)
+		writeReviewDraft(t, f.inst, "LGTM\n", timeNow())
+		failDraftReads(t)
+		before := f.recordBytes(t)
+		writes := 0
+		prev := saveStagedRecordFunc
+		saveStagedRecordFunc = func(root string, rec watch.StagedRecord) error {
+			writes++
+			return prev(root, rec)
+		}
+		t.Cleanup(func() { saveStagedRecordFunc = prev })
+
+		opts, err := readSavedOptionsFunc(defaultJobsDir(), watchCharSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wc := &watchContinuation{
+			root: f.root, pr: watchCharPR, rec: f.loadRecord(t), inst: f.inst,
+			head:    github.PullHead{SHA: watchCharHeadSHA, CloneURL: watchCharCloneURL},
+			sandbox: f.plan.sandbox, stderr: io.Discard,
+		}
+		err = wc.preWake(t.Context(), workerSnapshot{Options: opts})
+		var de *watchDeferError
+		if !errors.As(err, &de) || de.State != watchDeferDraftUnreadable {
+			t.Fatalf("preWake = %v, want a %s refusal", err, watchDeferDraftUnreadable)
+		}
+		if wc.marked || writes != 0 {
+			t.Errorf("preWake marked the record pending (marked %v, %d writes)", wc.marked, writes)
+		}
+		if wc.draftBeforeDigest != "" || !wc.draftBeforeAt.IsZero() {
+			t.Errorf("preWake kept a delivery read: digest %q at %v", wc.draftBeforeDigest, wc.draftBeforeAt)
+		}
+		if got := f.recordBytes(t); string(got) != string(before) {
+			t.Errorf("preWake changed the staged record:\n before %s\n after  %s", before, got)
+		}
+		if strings.Contains(de.Reason, "LGTM") {
+			t.Errorf("the defer reason quotes the draft: %q", de.Reason)
+		}
+	})
+}
+
 // TestContinueReview_NiwaUpgradeKeepsChain: a niwa upgrade between two
 // continuations moves the guard hooks' binary path, so the re-apply changes
 // .claude/settings.json. That change is niwa's own, so the wake goes out, and

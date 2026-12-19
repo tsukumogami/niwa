@@ -2,6 +2,7 @@ package shellops
 
 import (
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -1293,7 +1294,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0})
+	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 
 	if c.scripts[base] {
@@ -2277,16 +2278,48 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 		}
 	case "parallel":
-		i := 0
-		for i < len(rest) && rest[i].literal && strings.HasPrefix(rest[i].val, "-") {
-			i++
+		i, reps, quoted, ok := parallelOptions(rest)
+		// parallel reads options from $PARALLEL too, before its own, and
+		// from config files under $PARALLEL_HOME, the XDG directories and
+		// $HOME, and runs the command through $PARALLEL_CSH's shell; a
+		// value the line sets can't be read with the rest. A {= =} string
+		// is perl code parallel runs.
+		if !ok || parallelEnvSet(sc) || parallelPerl(rest) {
+			c.unresolved(ReasonParallelOption, c.catalog(), argvW, sc, via)
+			return
+		}
+		// Its configuration files can also make any word of the command a
+		// replace string, so every command it runs is marked Rewritable.
+		prev := c.rewritable
+		c.rewritable = true
+		defer func() { c.rewritable = prev }()
+		if !quoted {
+			// Without -q parallel joins the command's words with spaces
+			// and runs the result in a shell.
+			c.parallelShellText(rest[i:], reps, argvW, sc, depth, via)
+			return
 		}
 		var cmd []arg
+		replaced := false
 		for ; i < len(rest); i++ {
-			if rest[i].val == ":::" || rest[i].val == "::::" || rest[i].val == ":::+" {
+			if parallelSeparator(rest[i].val) {
 				break
 			}
-			cmd = append(cmd, rest[i])
+			// A word holding a replace string is filled in at run time.
+			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
+			// the --plus ones) are all in braces, so any word with a { and
+			// a later } counts too.
+			a := rest[i]
+			if open := strings.Index(a.val, "{"); open >= 0 && strings.Contains(a.val[open:], "}") {
+				a, replaced = runtimeArg, true
+			}
+			for _, r := range reps {
+				if a.literal && strings.Contains(a.val, r) {
+					a, replaced = runtimeArg, true
+					break
+				}
+			}
+			cmd = append(cmd, a)
 		}
 		if len(cmd) == 0 {
 			// parallel reads whole commands from stdin.
@@ -2297,8 +2330,404 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			c.shellTextArg(cmd[0], sc, depth, ViaShellText)
 			return
 		}
-		c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
+		// With a replace string in the command the input goes into the
+		// words that hold it, and nothing is added at the end.
+		if !replaced {
+			cmd = append(cmd, runtimeArg)
+		}
+		c.dispatch(cmd, nil, sc, depth, via, nil)
 	}
+}
+
+// parallelEnv are the variables parallel reads its options ($PARALLEL), its
+// config directories ($PARALLEL_HOME, $XDG_CONFIG_HOME, $XDG_CONFIG_DIRS,
+// $HOME) or its shell ($PARALLEL_CSH, $PARALLEL_SHELL, $SHELL) from.
+var parallelEnv = []string{"PARALLEL", "PARALLEL_HOME", "PARALLEL_CSH", "PARALLEL_SHELL", "SHELL", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "HOME"}
+
+// parallelEnvSet reports whether the line sets one of parallelEnv for
+// parallel.
+func parallelEnvSet(sc *scope) bool {
+	for _, v := range parallelEnv {
+		if sc.exported[v] {
+			return true
+		}
+	}
+	return false
+}
+
+// parallelPerl reports whether a word before parallel's first input
+// separator holds a {= =} string, which parallel runs as perl, or could:
+// a word niwa can't read may expand to one.
+func parallelPerl(rest []arg) bool {
+	for _, a := range rest {
+		if a.literal && parallelSeparator(a.val) {
+			return false
+		}
+		if !a.literal || strings.Contains(a.val, "{=") {
+			return true
+		}
+	}
+	return false
+}
+
+// parallelSeparator reports whether w starts parallel's inputs.
+func parallelSeparator(w string) bool {
+	return w == ":::" || w == "::::" || w == ":::+" || w == "::::+"
+}
+
+// parallelInput is the word parallel's input is read as where it fills a
+// replace string, or is added at the end: parallel quotes each input, so it
+// is one word whose value is known only at run time.
+const parallelInput = `"$__niwa_parallel_input"`
+
+// parallelShellText reads the command parallel runs without -q: its words
+// joined with spaces, every replace string and parallel's own {...}
+// strings filled with parallelInput (or parallelInput added at the end when
+// there are none), read as the shell text parallel gives the shell. A word
+// niwa can't read, or a {...} holding a space or shell syntax, makes the
+// line unresolved.
+func (c *classifier) parallelShellText(words []arg, reps []string, argvW []string, sc *scope, depth int, via string) {
+	var parts []string
+	replaced := false
+	for _, a := range words {
+		if a.literal && parallelSeparator(a.val) {
+			break
+		}
+		if !a.literal {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+			return
+		}
+		v := a.val
+		for _, r := range reps {
+			if strings.Contains(v, r) {
+				v, replaced = strings.ReplaceAll(v, r, parallelInput), true
+			}
+		}
+		var b strings.Builder
+		for {
+			open := strings.Index(v, "{")
+			if open < 0 {
+				break
+			}
+			end := strings.Index(v[open:], "}")
+			if end < 0 {
+				break
+			}
+			if strings.ContainsAny(v[open+1:open+end], " \t\n;|&$`<>()'\"\\{") {
+				c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+				return
+			}
+			b.WriteString(v[:open])
+			b.WriteString(parallelInput)
+			v, replaced = v[open+end+1:], true
+		}
+		b.WriteString(v)
+		parts = append(parts, b.String())
+	}
+	if len(parts) == 0 {
+		// parallel reads whole commands from stdin.
+		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+		return
+	}
+	if !replaced {
+		parts = append(parts, parallelInput)
+	}
+	c.shellTextArg(arg{val: strings.Join(parts, " "), literal: true}, sc, depth, ViaShellText)
+}
+
+// parallelArg is how a GNU parallel option takes its value.
+type parallelArg int
+
+const (
+	// parallelFlag takes no value.
+	parallelFlag parallelArg = iota
+	// parallelValue takes one, attached (-j4, --jobs=4) or as the next word.
+	parallelValue
+	// parallelOptional takes one only when attached; with none attached,
+	// parallel takes the next word as the value unless it starts with -.
+	parallelOptional
+)
+
+// parallelReplace are the options whose value is a replace string, and
+// what each one's default is when it takes an optional value and has none.
+var parallelReplace = map[string]string{
+	"-I": "", "-i": "{}", "--replace": "{}",
+	"-U": "", "--extensionreplace": "", "--er": "",
+	"--basenamereplace": "", "--bnr": "",
+	"--basenameextensionreplace": "", "--bner": "",
+	"--dirnamereplace": "", "--dnr": "",
+	"--seqreplace": "", "--slotreplace": "",
+	"--rpl": "",
+}
+
+// parallelElsewhere are the options that read more options from a profile
+// file, which the line doesn't show.
+var parallelElsewhere = map[string]bool{"-J": true, "--profile": true}
+
+// The tables below are GNU parallel's own option specification (the
+// options_completion_hash of its 20240222 release), every alias included:
+// a "=s", "=i" or "=f" spec takes a value, a ":s" or ":f" spec takes an
+// optional one, and a spec with neither is a flag. parallel reads them
+// with Getopt::Long's bundling, so a single letter is a short option and
+// every longer name needs --.
+
+// parallelSpecs is that specification, one Getopt::Long spec per entry, in
+// the source's order, with the completion text stripped.
+var parallelSpecs = []string{
+	"debug|D=s", "xargs", "m", "X", "v",
+	"sql=s", "sql-master|sqlmaster=s", "sql-worker|sqlworker=s", "sql-and-worker|sqlandworker=s",
+	"joblog|jl=s", "results|result|res=s", "resume", "resume-failed|resumefailed",
+	"retry-failed|retryfailed", "silent", "keep-order|keeporder|k",
+	"no-keep-order|nokeeporder|nok|no-k", "group", "g", "ungroup|u",
+	"latest-line|latestline|ll", "line-buffer|line-buffered|linebuffer|linebuffered|lb",
+	"tmux", "tmux-pane|tmuxpane", "null|0", "quote|q", "parens=s", "rpl=s", "plus",
+	"I=s", "extensionreplace|er=s", "U=s", "basenamereplace|bnr=s", "dirnamereplace|dnr=s",
+	"basenameextensionreplace|bner=s", "seqreplace=s", "slotreplace=s",
+	"delay=s", "ssh-delay|sshdelay=f", "load=s", "noswap",
+	"max-line-length-allowed|maxlinelengthallowed", "number-of-cpus|numberofcpus",
+	"number-of-sockets|numberofsockets", "number-of-cores|numberofcores",
+	"number-of-threads|numberofthreads",
+	"use-sockets-instead-of-threads|usesocketsinsteadofthreads",
+	"use-cores-instead-of-threads|usecoresinsteadofthreads",
+	"use-cpus-instead-of-cores|usecpusinsteadofcores",
+	"shell-quote|shellquote|shell_quote", "nice=i", "tag", "tag-string|tagstring=s",
+	"ctag", "ctag-string|ctagstring=s", "color|colour",
+	"color-failed|colour-failed|colorfailed|colourfailed|color-fail|colour-fail|colorfail|colourfail|cf",
+	"onall", "nonall", "filter-hosts|filterhosts|filter-host", "sshlogin|S=s",
+	"sshloginfile|slf=s", "controlmaster|M", "ssh=s",
+	"transfer-file|transferfile|transfer-files|transferfiles|tf=s", "return=s", "trc=s",
+	"transfer", "cleanup", "basefile|bf=s", "template|tmpl=s", "B=s", "ctrl-c|ctrlc",
+	"no-ctrl-c|no-ctrlc|noctrlc", "work-dir|workdir|wd=s", "W=s", "rsync-opts|rsyncopts=s",
+	"tmpdir|tempdir=s",
+	"use-compress-program|compress-program|usecompressprogram|compressprogram=s",
+	"use-decompress-program|decompress-program|usedecompressprogram|decompressprogram=s",
+	"compress", "open-tty|o", "tty", "T", "H=i", "dry-run|dryrun|dr", "progress", "eta",
+	"bar", "total-jobs|totaljobs|total=s", "shuf", "arg-sep|argsep=s",
+	"arg-file-sep|argfilesep=s", "trim=s", "env=s", "recordenv|record-env", "session",
+	"plain", "profile|J=s", "tollef", "gnu", "link|xapply",
+	"linkinputsource|xapplyinputsource=i", "will-cite|willcite|nn|nonotice|no-notice",
+	// Commented out in the source's table, but still read by its own
+	// getopt call.
+	"bibtex|citation",
+	"halt-on-error|haltonerror|halt=s", "limit=s", "memfree=s", "memsuspend=s",
+	"retries=s", "timeout=s", "term-seq|termseq=s", "max-procs|maxprocs|P|jobs|j=s",
+	"delimiter|d=s", "max-chars|maxchars|s=s", "arg-file|argfile|a=s",
+	"no-run-if-empty|norunifempty|r", "replace|i:s", "E=s", "eof|e:s",
+	"process-slot-var|processslotvar=s", "max-args|maxargs|n=s",
+	"max-replace-args|maxreplaceargs|N=s", "col-sep|colsep|C=s", "csv", "help|h", "L=s",
+	"max-lines|maxlines|l:f", "interactive|p", "verbose|t", "version|V",
+	"min-version|minversion=i", "show-limits|showlimits", "exit|x", "semaphore",
+	"semaphore-timeout|semaphoretimeout|st=s", "semaphore-name|semaphorename|id=s",
+	"fg", "bg", "wait", "shebang|hashbang", "_pipe-means-argfiles", "Y",
+	"skip-first-line|skipfirstline", "_bug", "_unsafe", "pipe|spreadstdin",
+	"round-robin|roundrobin|round", "recstart=s", "recend=s", "regexp|regex",
+	"remove-rec-sep|removerecsep|rrs", "output-as-files|outputasfiles|files",
+	"output-as-files0|outputasfiles0|files0", "block-size|blocksize|block=s",
+	"block-timeout|blocktimeout|bt=s", "header=s", "cat", "fifo", "pipe-part|pipepart",
+	"tee", "shard=s", "bin=s", "group-by|groupby=s", "hgrp|hostgrp|hostgroup|hostgroups",
+	"embed", "filter=s", "combineexec|combine-exec|combineexecutable|combine-executable=s",
+	"_parset=s", "shell-completion|shellcompletion=s", "_test=s",
+}
+
+// parallelShort are GNU parallel's single-letter options and parallelLong
+// its longer names, with their leading - or --. A letter or name not in
+// them, an abbreviation among them, makes the line unresolved: parallel
+// might read the next word as its value, so the program can't be found.
+var parallelShort, parallelLong = parallelTables(parallelSpecs)
+
+// parallelTables splits Getopt::Long specs into the short and long tables.
+func parallelTables(specs []string) (map[byte]parallelArg, map[string]parallelArg) {
+	short, long := map[byte]parallelArg{}, map[string]parallelArg{}
+	for _, spec := range specs {
+		names, kind := spec, parallelFlag
+		if i := strings.IndexAny(spec, "=:"); i >= 0 {
+			names = spec[:i]
+			kind = parallelValue
+			if spec[i] == ':' {
+				kind = parallelOptional
+			}
+		}
+		for _, n := range strings.Split(names, "|") {
+			if len(n) == 1 {
+				short[n[0]] = kind
+			} else {
+				long["--"+n] = kind
+			}
+		}
+	}
+	return short, long
+}
+
+// parallelFloatOptional are the options whose optional value is a number:
+// parallel takes the next word as the value only when it reads as one, so a
+// lone - after them isn't theirs.
+var parallelFloatOptional = map[string]bool{"-l": true, "--max-lines": true, "--maxlines": true}
+
+// parallelCode are the options whose value parallel runs, or that change
+// how it reads code: --filter, --limit, --ssh, --sshloginfile, --rpl,
+// --parens, the compress programs, and --shebang, which re-runs parallel
+// on a script.
+var parallelCode = map[string]bool{
+	"--filter": true, "--limit": true, "--ssh": true,
+	"--sshloginfile": true, "--slf": true, "--rpl": true, "--parens": true,
+	"--use-compress-program": true, "--compress-program": true,
+	"--usecompressprogram": true, "--compressprogram": true,
+	"--use-decompress-program": true, "--decompress-program": true,
+	"--usedecompressprogram": true, "--decompressprogram": true,
+	"--shebang": true, "--hashbang": true,
+}
+
+// parallelNumber are the short options whose value is a number, and
+// whether it may have a fraction.
+var parallelNumber = map[byte]bool{'H': false, 'l': true}
+
+var (
+	parallelInt   = regexp.MustCompile(`^[-+]?[0-9]+$`)
+	parallelFloat = regexp.MustCompile(`^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$`)
+)
+
+// parallelOptions reads GNU parallel's leading options in rest, as the
+// xargs reader does, and returns the index of the command's first word and
+// the replace strings the options set. A value is attached or the next
+// word, as the option takes it; a short group (-kj4, -kI x) ends at its
+// first letter that takes a value. A replace string is -I's or -i's value,
+// --replace's, the other replacement options' (--er, --bnr and the rest)
+// and the tag that starts --rpl's value. It reports false, so the line is
+// unresolved, for an option it doesn't know, an abbreviated long name, a
+// value it can't read as a literal, a profile (-J, --profile), and an
+// optional value left off when the next word doesn't start with -, since
+// parallel may take that word as the value and the program can't be told.
+// A required value is the next word whatever it starts with (-D -j), and a
+// lone - is a string option's optional value (-i -). It also reports false
+// for a word starting with +, which parallel reads as a long option; a
+// number option whose attached value isn't wholly a number, since parallel
+// reads the rest as more options; an option whose value parallel runs as
+// code (parallelCode) or that re-runs it (--shebang); and an -S or
+// --sshlogin value holding a space, which names an ssh command. quoted is
+// whether -q or --quote was given.
+func parallelOptions(rest []arg) (int, []string, bool, bool) {
+	quoted := false
+	var reps []string
+	addRep := func(opt, val string) {
+		if _, ok := parallelReplace[opt]; !ok {
+			return
+		}
+		if opt == "--rpl" {
+			val, _, _ = strings.Cut(strings.TrimSpace(val), " ")
+		}
+		if val != "" {
+			reps = append(reps, val)
+		}
+	}
+	// take reads the value of opt, which has nothing attached, from the
+	// word after rest[i]; it returns how many words the option used.
+	take := func(i int, opt string, kind parallelArg) (int, bool) {
+		switch kind {
+		case parallelValue:
+			if i+1 >= len(rest) || !rest[i+1].literal {
+				return 0, false
+			}
+			addRep(opt, rest[i+1].val)
+			return 2, true
+		case parallelOptional:
+			if i+1 < len(rest) && rest[i+1].literal && rest[i+1].val == "-" {
+				// A lone - is a string option's value (-i -); whether a
+				// number option takes it isn't read.
+				if parallelFloatOptional[opt] {
+					return 0, false
+				}
+				addRep(opt, "-")
+				return 2, true
+			}
+			if i+1 < len(rest) && !(rest[i+1].literal && strings.HasPrefix(rest[i+1].val, "-")) {
+				return 0, false
+			}
+			addRep(opt, parallelReplace[opt])
+		}
+		return 1, true
+	}
+	// sshCommand reports whether opt's value val names an ssh command.
+	sshCommand := func(opt, val string) bool {
+		return (opt == "-S" || opt == "--sshlogin") && strings.ContainsAny(val, " \t\n")
+	}
+	i := 0
+	for i < len(rest) {
+		v := rest[i].val
+		if rest[i].literal && strings.HasPrefix(v, "+") {
+			return 0, nil, false, false
+		}
+		if !rest[i].literal || !strings.HasPrefix(v, "-") || v == "-" {
+			break
+		}
+		if v == "--" {
+			return i + 1, reps, quoted, true
+		}
+		if strings.HasPrefix(v, "--") {
+			name, val, eq := strings.Cut(v, "=")
+			kind, ok := parallelLong[name]
+			if !ok || (eq && kind == parallelFlag) || parallelElsewhere[name] || parallelCode[name] {
+				return 0, nil, false, false
+			}
+			if name == "--quote" {
+				quoted = true
+			}
+			if eq {
+				if sshCommand(name, val) {
+					return 0, nil, false, false
+				}
+				addRep(name, val)
+				i++
+				continue
+			}
+			if kind == parallelValue && i+1 < len(rest) && sshCommand(name, rest[i+1].val) {
+				return 0, nil, false, false
+			}
+			n, ok := take(i, name, kind)
+			if !ok {
+				return 0, nil, false, false
+			}
+			i += n
+			continue
+		}
+		step := 1
+		for k := 1; k < len(v); k++ {
+			opt := "-" + string(v[k])
+			kind, ok := parallelShort[v[k]]
+			if !ok || parallelElsewhere[opt] {
+				return 0, nil, false, false
+			}
+			if v[k] == 'q' {
+				quoted = true
+			}
+			if kind == parallelFlag {
+				continue
+			}
+			attached := v[k+1:]
+			if frac, num := parallelNumber[v[k]]; num && attached != "" {
+				// parallel takes the number off the front and reads
+				// the rest of the word as more options.
+				if frac && !parallelFloat.MatchString(attached) || !frac && !parallelInt.MatchString(attached) {
+					return 0, nil, false, false
+				}
+			}
+			if attached != "" {
+				if sshCommand(opt, attached) {
+					return 0, nil, false, false
+				}
+				addRep(opt, attached)
+			} else {
+				if kind == parallelValue && i+1 < len(rest) && sshCommand(opt, rest[i+1].val) {
+					return 0, nil, false, false
+				}
+				if step, ok = take(i, opt, kind); !ok {
+					return 0, nil, false, false
+				}
+			}
+			break
+		}
+		i += step
+	}
+	return i, reps, quoted, true
 }
 
 // findPaths returns the paths find searches: the words after its leading

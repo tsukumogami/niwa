@@ -88,6 +88,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonRefspec:          "write the refspec literally",
 	shellops.ReasonDialect:          "use syntax bash and zsh both parse",
 	shellops.ReasonSedExec:          "drop sed's e command",
+	shellops.ReasonParallelOption:   "write parallel's options in full, with no PARALLEL variable or profile, or run the command without parallel",
 	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                 "use a tool the gate lists",
 	ReasonRunLookup:                 "retry once gh can read the workflow from GitHub",

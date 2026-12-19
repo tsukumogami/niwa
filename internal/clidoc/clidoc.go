@@ -91,6 +91,13 @@ const (
 	// KindAuthorityChange is the result of niwa authority change: what
 	// changed and whether the session was told.
 	KindAuthorityChange = "niwa.authority.change/v1"
+
+	// KindKeptClear is the result of niwa kept clear: the parts removed and
+	// the ones kept.
+	KindKeptClear = "niwa.kept.clear/v1"
+	// KindWatchDraft is one review's draft, as niwa watch draft --json
+	// prints it.
+	KindWatchDraft = "niwa.watch.draft/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -126,6 +133,8 @@ func Kinds() []string {
 		KindDestroy,
 		KindWorktreeDestroy,
 		KindAuthorityChange,
+		KindKeptClear,
+		KindWatchDraft,
 	}
 }
 
@@ -187,8 +196,8 @@ const (
 
 // Review is the review object of a niwa.session.list/v1 row whose
 // session_role is pr-reviewer. Every member is read from the review's staged
-// record, which only the watch pass writes, except HasDraft, which is read
-// from the draft file. URL is built from the record's owner, repository and
+// record, which only the watch pass writes, except HasDraft and
+// DraftUnreadable, which are read from the draft file. URL is built from the record's owner, repository and
 // number, never copied from the record. Title passed watch.CleanTitle when
 // the pass stored it, and Clean when the row was built.
 type Review struct {
@@ -200,8 +209,30 @@ type Review struct {
 	DraftedCommit string `json:"drafted_commit,omitempty"`
 	HeadCommit    string `json:"head_commit,omitempty"`
 	HasDraft      bool   `json:"has_draft"`
-	Need          string `json:"need"`
-	NeedReason    string `json:"need_reason,omitempty"`
+	// DraftUnreadable is true when the draft file is there but can't be
+	// read; HasDraft is false then.
+	DraftUnreadable bool   `json:"draft_unreadable,omitempty"`
+	Need            string `json:"need"`
+	NeedReason      string `json:"need_reason,omitempty"`
+}
+
+// WatchDraft is the niwa.watch.draft/v1 document: one review's draft and the
+// facts a reader needs to judge it, the same values the review's listing row
+// carries. Text is the draft as watch.CleanDraft leaves it, empty when
+// HasDraft is false.
+type WatchDraft struct {
+	Schema        string `json:"schema"`
+	Request       string `json:"request"`
+	URL           string `json:"url"`
+	Title         string `json:"title"`
+	DraftedCommit string `json:"drafted_commit"`
+	HeadCommit    string `json:"head_commit"`
+	State         string `json:"state"`
+	HasDraft      bool   `json:"has_draft"`
+	Text          string `json:"text"`
+	// Cut is true when the draft is larger than niwa reads and Text holds
+	// only its first part.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role
@@ -383,6 +414,29 @@ type SessionMessage struct {
 // human text that isn't part of the contract. The members after Detail are
 // ones a particular reason adds: Session is the part of a session's identity
 // that existed when dispatch refused with session-unknown.
+// KeptClear is the niwa.kept.clear/v1 document.
+type KeptClear struct {
+	Schema  string        `json:"schema"`
+	Removed []KeptRemoved `json:"removed"`
+	// Held names each part that was to go and was kept because a file is
+	// missing or doesn't match entry.json.
+	Held []string `json:"held"`
+	// Unknown names each named entry that was gone when the clear reached it.
+	Unknown []string `json:"unknown"`
+	// Problems names each entry that couldn't be read, removed or recorded.
+	Problems []string `json:"problems"`
+}
+
+// KeptRemoved is one part niwa kept clear removed, as the removal log
+// records it.
+type KeptRemoved struct {
+	Entry         string `json:"entry"`
+	Part          string `json:"part"`
+	Due           string `json:"due"`
+	FirstShownDue string `json:"first_shown_due,omitempty"`
+	Bytes         int64  `json:"bytes"`
+}
+
 type Refusal struct {
 	Schema  string            `json:"schema"`
 	Command string            `json:"command"`

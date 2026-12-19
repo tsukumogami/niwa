@@ -107,6 +107,11 @@ const (
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
 	ReasonGitConfig        = "git-config"
+	// ReasonParallelOption marks a GNU parallel line whose options can't
+	// be read: an option or alias parallel's specification doesn't have,
+	// a value that isn't literal, or options read from elsewhere (a
+	// PARALLEL variable the line sets, or a -J profile).
+	ReasonParallelOption = "parallel-option"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
@@ -191,6 +196,19 @@ type Command struct {
 	// through a wrapper or shell text. A caller that trusts a command by
 	// its exact words (a role entry) trusts only a First one.
 	First bool
+	// Rewritable is set on a command GNU parallel runs. parallel reads
+	// options from its configuration files too, and those can make any
+	// word a replace string, so no literal word is known to run as
+	// written.
+	Rewritable bool
+	// Emits, when set, is the source text of what the command writes where
+	// a later command could read it as shell text: the words of an echo,
+	// print or printf, or the here-document and here-string bodies a cat
+	// or tee copies, as written on the line (expansions unexpanded). It is
+	// set only when that output goes to a file, a pipe or a substitution
+	// (tee's file operands count as a file), so a writer printing to the
+	// terminal has none.
+	Emits string
 }
 
 // WriteTarget is a literal path a command writes, removes or renames: a

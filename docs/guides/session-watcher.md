@@ -1518,7 +1518,7 @@ switch: off; nobody has turned the wake pass on for this host
 With the switch on, its first line names who turned it on, the principal and
 when. A marker that doesn't record a person reads `switch: off; the marker
 can't be read as a person's` with the reason. There's one line for each
-dispatched session that has a record: its state, the reason when there is
+session that has a record: its state, the reason when there is
 one, the wait id and the time of its last change. A held line ends with what
 releases the hold, as below.
 
@@ -1556,8 +1556,8 @@ wait: the session is left alone and the wake log gets a `cant-tell` line. The
 `needs.sh` wrapper above works here unchanged, since koto prints the same
 document for both reads.
 
-**What a pass does.** For every dispatched session of every registered
-workspace, the pass reads its wait. A wait in effect with a met item, whose
+**What a pass does.** For every dispatched session and `niwa watch` review
+of every registered workspace, the pass reads its wait. A wait in effect with a met item, whose
 record doesn't show it woken already, is handed to retask's core as caller
 `wake`. Under the instance's lock, the wake reads the session's record, its
 state, its wait, the limits (see [when a session is
@@ -1689,6 +1689,30 @@ can look at the session and end what keeps it running, or let it go on;
 send the turn by hand with `niwa retask`, which stops the session and kills
 its background work; or end the session with `niwa stop`. The pass alerts a
 person once about it, as below.
+
+**A niwa watch review.** The pass finds a review through its `watch`
+session mapping, and acts on it only through the record `niwa watch`
+staged when it started the review: a mapping that no staged record names,
+or whose instance isn't the record's, is skipped with a line and never
+reaches retask's core. The wake can't deliver a turn to a review yet, so a
+review whose wait has a met item is held `review-path-missing`, with the
+wait id, the met items and `held_since`, and sends nothing. It's handed to
+retask's core like any session, and the core's review guard runs first,
+before the instance lock: a staged record with no session id is refused
+`no-session-id`, one with no launch options digest or settings digest
+`invalid-record`, saved options that don't match the record's launch options
+digest `options-drift`, and instance settings that don't match its settings
+digest `settings-drift`, each with nothing sent. The wake makes no review call
+of its own. The hold comes after the guard, right after the wait is read, before the running hold, the limits and the
+switch: a stopped review and a live idle one are both held
+`review-path-missing`, and a review busy mid-turn is still refused `busy`.
+A wait that isn't met, has changed or can't be told is refused as usual.
+`niwa watch` continues the review on its own trigger, as it always has, and
+`niwa wake status` says so:
+
+```text
+4b1c0000-2222-4222-8222-222222222222: held (review-path-missing) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger
+```
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold
@@ -1833,12 +1857,33 @@ included. The item is met once every name it lists is complete; a name still
 running leaves it not met, logs nothing, and the next pass looks again. A name
 nothing lists, or an item that lists no names, is unknown.
 
+A worker or a template that doesn't know the names can wait on every check
+with the reserved name `*`:
+
+```json
+{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["*"]}
+```
+
+That item is met once at least one check run or status is listed at the head
+and every one of them has finished, whatever the conclusions, so a failed
+check wakes the session too. Two runs of one name both count. While anything
+listed is unfinished the item is not met, and with nothing listed it's unknown
+`check-not-listed`. `*` has to be the only name in the list: beside another
+name the item is unknown `checks-invalid`, with no request made. There's no
+way to wait on a check whose own name is `*`.
+
+A `*` item can wake a session early. A check that only starts after the others
+finish isn't listed until then, so for a moment every listed check is
+finished. The woken session should read the checks itself, and wait again if
+more have started.
+
 A token that can't read check runs gets a 403 "Resource not accessible" for
 them. The pass then falls back to the Actions runs at the head
 (`actions/runs?head_sha=`), the jobs (`filter=latest`) of the first 10 of
 those runs, and the combined status. A job matches a check by its name, and a
 named check no job lists yet, while any run at the head is still in progress,
-counts as running rather than unknown. Every list is read at most 10 pages of
+counts as running rather than unknown. A `*` item isn't met while any run at
+the head is still in progress. Every list is read at most 10 pages of
 100.
 
 A woken session's turn names the pull request, built only from the
@@ -1939,7 +1984,8 @@ The words, and what to do about each:
 | `server-error` | Nothing; GitHub failed, and the next pass tries again |
 | `timeout` | Nothing, unless it keeps happening: the forge was slow, or the waits commands used up the pass's 60 seconds |
 | `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
-| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included |
+| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included, or use `["*"]` for every check. If the item already names `*`, the head has no check yet; if it stays that way, the repository runs none on this pull request, so wait on something else |
+| `checks-invalid` | Have the worker set its wait again with `*` as the only name, or with the real names and no `*` |
 | `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
 | `spacing-unavailable` | Read the error the pass printed on stderr. Make `~/.niwa/wake/` a 0700 directory of yours that you can write, and `~/.niwa/wake/forge.json` a 0600 regular file of yours, or remove the stamp and let the next pass that reads write a new one. On a host whose files can't be locked, `checks` items aren't read at all; wait on something else there |
 

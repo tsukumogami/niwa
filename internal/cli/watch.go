@@ -292,6 +292,10 @@ niwa watch staged lists the staged reviews, ready before draft and oldest
 first, with each one's state as the last pass found it. It reads only the
 staged records: no network call, no token and no lock.
 
+niwa watch draft <handle> prints the draft a staged review wrote, cleaned,
+without opening its instance; the review's session id or short id names it
+too. It reads the same way: no network call and no koto call.
+
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.
 See docs/guides/watch-reviews.md.`,
@@ -934,7 +938,9 @@ func recordPausedPass(out io.Writer, root string, review *reviewSource, reviewOK
 // single continuable record for the identity -- if two live sessions for the
 // same PR both classify continuable, neither is continued (fail-closed to Defer)
 // rather than guessing which to resume. sandbox is the pass's plan, which the
-// saved options are checked against.
+// saved options are checked against. It isn't read-only: a continuable record
+// with no launch options digest has one written to it
+// (backfillLaunchOptionsDigest).
 func liveStagedSessions(root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
@@ -966,6 +972,11 @@ func liveStagedSessions(root string, sandbox bool) (live map[string]bool, contin
 		if !recordContinuable(jobsDir, rec, now, sandbox) {
 			continue
 		}
+		// A continuable record's saved options passed CheckReviewSavedOptions
+		// just now, so a record staged before launch options digests were kept
+		// gets its digest here, and a follow-up through niwa retask no longer
+		// refuses it as invalid-record.
+		rec = backfillLaunchOptionsDigest(root, jobsDir, rec, sandbox)
 		if ambiguous[id] {
 			continue
 		}
@@ -1098,6 +1109,71 @@ func captureReviewSession(instancePath string) (sessionID, shortID string) {
 		return "", ""
 	}
 	return sid, short
+}
+
+// stagedLaunchOptionsDigest is the launch options digest a stage records for
+// the review session it captured: watch.LaunchOptionsDigest of the options
+// Claude Code saved with the job, read from the job state, never of the
+// launch's own argv, since the saved options are what a wake re-applies and
+// what a follow-up compares with. Options that can't be read, or that don't
+// pass watch.CheckReviewSavedOptions for the stage's posture, record none,
+// and so does a capture miss; a later pass records one once the saved options
+// pass (backfillLaunchOptionsDigest).
+func stagedLaunchOptionsDigest(sessionID string, sandbox bool) string {
+	if !workspace.ValidSessionID(sessionID) {
+		return ""
+	}
+	return launchOptionsDigestFor(defaultJobsDir(), sessionID, sandbox)
+}
+
+// launchOptionsDigestFor is the launch options digest of the options saved
+// for sessionID under jobsDir, or "" when they can't be read, don't pass
+// watch.CheckReviewSavedOptions for the posture, or can't be digested.
+func launchOptionsDigestFor(jobsDir, sessionID string, sandbox bool) string {
+	opts, err := readSavedOptionsFunc(jobsDir, sessionID)
+	if err != nil || watch.CheckReviewSavedOptions(opts, sandbox) != nil {
+		return ""
+	}
+	d, err := watch.LaunchOptionsDigest(opts)
+	if err != nil {
+		return ""
+	}
+	return d
+}
+
+// backfillLaunchOptionsDigest records the launch options digest of a review
+// staged before records kept one. The pass calls it for a record
+// liveStagedSessions found continuable, which already read the saved options
+// and found them passing watch.CheckReviewSavedOptions, so a follow-up stops
+// refusing the review with invalid-record from that pass on. The write takes
+// the instance lock, re-reads the record under it and writes only a record
+// that still has no digest and names the same session; a lock another
+// command holds, or any read or write that fails, leaves the record as it
+// was for a later pass. It returns the record as it then stands.
+func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, sandbox bool) watch.StagedRecord {
+	if rec.LaunchOptionsDigest != "" || !workspace.ValidSessionID(rec.SessionID) || rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
+		return rec
+	}
+	release, err := tryInstanceLockFunc(filepath.Clean(rec.InstancePath), instanceLockHolder("watch"))
+	if err != nil {
+		return rec
+	}
+	if release != nil {
+		defer release()
+	}
+	cur, err := watch.LoadStagedRecord(root, rec.Handle)
+	if err != nil || cur.LaunchOptionsDigest != "" || cur.SessionID != rec.SessionID || cur.InstancePath != rec.InstancePath {
+		return rec
+	}
+	d := launchOptionsDigestFor(jobsDir, cur.SessionID, sandbox)
+	if d == "" {
+		return rec
+	}
+	cur.LaunchOptionsDigest = d
+	if err := saveStagedRecordFunc(root, cur); err != nil {
+		return rec
+	}
+	return cur
 }
 
 // stopSessionFunc is the seam over `claude stop <shortID>` so continuation tests
@@ -1930,6 +2006,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// CLI argument in continueReview): the UUID against workspace.ValidSessionID,
 	// the short id against isSafeHandle.
 	sessionID, shortID := captureReviewSession(instancePath)
+	launchDigest := stagedLaunchOptionsDigest(sessionID, plan.sandbox)
 
 	// The staged record is saved only on success. A failed stage whose
 	// instance the removal rule passes records nothing, so a re-attempt isn't
@@ -1954,6 +2031,8 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		CreatedAt:      pr.CreatedAt,
 		Draft:          pr.Draft,
 		State:          watch.StateFresh,
+
+		LaunchOptionsDigest: launchDigest,
 	}
 	setStagedReviewFacts(&rec, prContext.Title, head.SHA)
 	if err := saveStagedRecordFunc(root, rec); err != nil {

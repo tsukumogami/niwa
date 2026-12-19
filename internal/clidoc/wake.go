@@ -18,6 +18,7 @@ const (
 	WakeUnknownTimeout              = "timeout"
 	WakeUnknownResponseUnreadable   = "response-unreadable"
 	WakeUnknownCheckNotListed       = "check-not-listed"
+	WakeUnknownChecksInvalid        = "checks-invalid"
 	WakeUnknownReadLimit            = "read-limit"
 	WakeUnknownSpacingUnavailable   = "spacing-unavailable"
 )
@@ -33,7 +34,8 @@ var wakeUnknownReasons = []Reason{
 	{WakeUnknownServerError, "The forge answered 5xx, or the request failed before an answer"},
 	{WakeUnknownTimeout, "A request passed its 10 seconds, or the pass's 60-second budget was spent"},
 	{WakeUnknownResponseUnreadable, "An answer was over 8 MiB, didn't parse, or lacked what the read needs"},
-	{WakeUnknownCheckNotListed, "A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none"},
+	{WakeUnknownCheckNotListed, "A check the item names isn't listed by the check runs, the jobs or the combined status, the item names none, or it names * and nothing is listed"},
+	{WakeUnknownChecksInvalid, "The item names * beside another check; * stands for every check and has to be the only name"},
 	{WakeUnknownReadLimit, "The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read"},
 	{WakeUnknownSpacingUnavailable, "The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked"},
 }
@@ -51,20 +53,21 @@ func WakeUnknownReasons() []Reason {
 // through. Adding a word here without adding it to the "Wake hold reasons"
 // table of docs/guides/program-results.md fails the page test.
 const (
-	WakeHoldSwitchOff        = "switch-off"
-	WakeHoldRunning          = "running"
-	WakeHoldRunningOverdue   = "running-overdue"
-	WakeHoldAlreadyWoken     = "already-woken"
-	WakeHoldOutcomeLost      = "outcome-lost"
-	WakeHoldWaitChanged      = "wait-changed"
-	WakeHoldNotMet           = "not-met"
-	WakeHoldCantTell         = "cant-tell"
-	WakeHoldRecordUnreadable = "record-unreadable"
-	WakeHoldStoppedOnPurpose = "stopped-on-purpose"
-	WakeHoldWakeLimit        = "wake-limit"
-	WakeHoldQuietPeriod      = "quiet-period"
-	WakeHoldUnitOver         = "unit-over"
-	WakeHoldPassFull         = "pass-full"
+	WakeHoldSwitchOff         = "switch-off"
+	WakeHoldRunning           = "running"
+	WakeHoldRunningOverdue    = "running-overdue"
+	WakeHoldAlreadyWoken      = "already-woken"
+	WakeHoldOutcomeLost       = "outcome-lost"
+	WakeHoldWaitChanged       = "wait-changed"
+	WakeHoldNotMet            = "not-met"
+	WakeHoldCantTell          = "cant-tell"
+	WakeHoldRecordUnreadable  = "record-unreadable"
+	WakeHoldStoppedOnPurpose  = "stopped-on-purpose"
+	WakeHoldWakeLimit         = "wake-limit"
+	WakeHoldQuietPeriod       = "quiet-period"
+	WakeHoldUnitOver          = "unit-over"
+	WakeHoldPassFull          = "pass-full"
+	WakeHoldReviewPathMissing = "review-path-missing"
 )
 
 var wakeHoldReasons = []Reason{
@@ -82,6 +85,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
+	{WakeHoldReviewPathMissing, "The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in

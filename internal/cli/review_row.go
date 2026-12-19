@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -45,35 +44,24 @@ func setStagedReviewFacts(rec *watch.StagedRecord, title, head string) {
 // reviewDraftInfo is what a no-follow look at a review's draft file found.
 type reviewDraftInfo struct {
 	// Present is true when the draft is a regular file larger than zero
-	// bytes; a link, a directory, an empty file or no file is no draft.
+	// bytes beneath the review's instance, with no link at any component; a
+	// link, a FIFO, a directory, an empty file, a path outside the instance
+	// or no file is no draft.
 	Present bool
 	ModTime time.Time
 }
 
-// reviewDraftPath is rec's draft file, or "" when the record names none niwa
-// would read.
-func reviewDraftPath(rec watch.StagedRecord) string {
-	path := rec.DraftPath
-	if path == "" && rec.InstancePath != "" {
-		path = filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)
+// readReviewDraft looks at rec's draft file through the same open niwa watch
+// draft reads it with (openReviewDraft), keeping none of its bytes, so the
+// listing's has_draft and the command never disagree about a draft. A draft
+// that is there but can't be read is an error wrapping errDraftUnreadable,
+// with Present false.
+func readReviewDraft(rec watch.StagedRecord) (reviewDraftInfo, error) {
+	d, err := openReviewDraft(rec, false)
+	if err != nil {
+		return reviewDraftInfo{}, err
 	}
-	if path == "" || !filepath.IsAbs(path) {
-		return ""
-	}
-	return path
-}
-
-// readReviewDraft looks at rec's draft file without following a link.
-func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
-	path := reviewDraftPath(rec)
-	if path == "" {
-		return reviewDraftInfo{}
-	}
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-		return reviewDraftInfo{}
-	}
-	return reviewDraftInfo{Present: true, ModTime: fi.ModTime()}
+	return reviewDraftInfo{Present: d.Present, ModTime: d.ModTime}, nil
 }
 
 // reviewDraftDigestLimit bounds how much of a draft is hashed. A draft is a
@@ -82,27 +70,22 @@ func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
 const reviewDraftDigestLimit = 8 << 20
 
 // reviewDraftDigest is the SHA-256 (hex) of rec's draft file's bytes, read
-// without following a link, or "" when there is no draft: no file, a link, a
-// file that isn't regular or is empty, or one that can't be read.
-func reviewDraftDigest(rec watch.StagedRecord) string {
-	path := reviewDraftPath(rec)
-	if path == "" {
-		return ""
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return ""
+// through the same no-follow open as has_draft (openReviewDraftFile), or ""
+// with a nil error when there is no draft: no file, a link at any part of its
+// path, a file that isn't regular or is empty. A draft that is there but
+// can't be read is "" with an error wrapping errDraftUnreadable, so a caller
+// never takes it for no draft.
+func reviewDraftDigest(rec watch.StagedRecord) (string, error) {
+	f, _, err := openReviewDraftFile(rec)
+	if err != nil || f == nil {
+		return "", err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-		return ""
-	}
 	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, reviewDraftDigestLimit)); err != nil {
-		return ""
+	if _, err := io.Copy(h, io.LimitReader(reviewDraftReader(f), reviewDraftDigestLimit)); err != nil {
+		return "", fmt.Errorf("%w: %w", errDraftUnreadable, err)
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // reviewFactsPass is one prune's reading of what it needs for every review's
@@ -186,7 +169,13 @@ func (p *reviewFactsPass) apply(rec watch.StagedRecord, head string) watch.Stage
 	if head != "" && head != watch.RecordHeadCommit(rec) {
 		rec.HeadCommit = head
 	}
-	draft := readReviewDraft(rec)
+	// A draft that is there but can't be read is not a finished draft: it
+	// reads as not present here, so the drafted commit doesn't move and the
+	// need stays none until a later pass can read it.
+	draft, err := readReviewDraft(rec)
+	if err != nil {
+		draft = reviewDraftInfo{}
+	}
 	var idle, idleRead bool
 	isIdle := func() bool {
 		if !idleRead {
@@ -237,20 +226,23 @@ func setReviewNeed(rec *watch.StagedRecord, need, reason string) {
 // hash, and hash differently, was written since. That holds on a filesystem
 // whose timestamps are coarser than the time between the delivery and the
 // rewrite, and it never takes an old draft the resumed turn left alone for a
-// new one. A draft that can't be hashed now (it can't be read) proves
-// nothing, so it falls to the clock like identical bytes do: a resumed turn
-// that rewrites the draft with the very same bytes changes no digest, so a
-// modification time strictly after the delivery counts too. If the clock
-// can't tell either (same bytes, same second), the review keeps reading
-// stale, the safe side: it never reads fresh on a draft nobody can show was
-// written for the new head.
+// new one. A draft that can't be hashed now (the digest's read fails, an
+// error wrapping errDraftUnreadable) proves nothing, so it falls to the clock
+// explicitly, like identical bytes do: a resumed turn that rewrites the draft
+// with the very same bytes changes no digest, so a modification time strictly
+// after the delivery counts too. If the clock can't tell either (same bytes,
+// same second), the review keeps reading stale, the safe side: it never reads
+// fresh on a draft nobody can show was written for the new head.
 func draftWrittenSinceDelivery(rec watch.StagedRecord, draft reviewDraftInfo) bool {
 	if rec.DeliveredAt == "" {
 		return true
 	}
-	if d := reviewDraftDigest(rec); d != "" && d != rec.DeliveredDraftDigest {
+	d, err := reviewDraftDigest(rec)
+	if err == nil && d != "" && d != rec.DeliveredDraftDigest {
 		return true
 	}
+	// Here the bytes are the delivered ones, there is no draft to hash, or
+	// the digest's read failed: the clock decides.
 	t, err := time.Parse(time.RFC3339Nano, rec.DeliveredAt)
 	if err != nil {
 		return false
@@ -348,12 +340,16 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 	}
 	row.Mode = mode
 
+	// A draft that is there but can't be read is no has_draft, and the
+	// review says so with draft_unreadable rather than reading as no draft.
+	draft, draftErr := readReviewDraft(rec)
 	review := &clidoc.Review{
-		Handle:        row.Session.SessionName,
-		State:         watch.ReviewRowState(rec),
-		DraftedCommit: watch.RecordDraftedCommit(rec),
-		HeadCommit:    watch.RecordHeadCommit(rec),
-		HasDraft:      readReviewDraft(rec).Present,
+		Handle:          row.Session.SessionName,
+		State:           watch.ReviewRowState(rec),
+		DraftedCommit:   watch.RecordDraftedCommit(rec),
+		HeadCommit:      watch.RecordHeadCommit(rec),
+		HasDraft:        draftErr == nil && draft.Present,
+		DraftUnreadable: draftErr != nil,
 	}
 	// The record's own words are checked again here: an edited record
 	// names nothing the listing would print as is.

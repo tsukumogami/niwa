@@ -59,15 +59,17 @@ type resumeWakeDeliverer struct {
 // already happened is finished, so no stop runs first. A live busy worker is
 // the CLI's alone: niwa authority change never interrupts a turn to tell a
 // session of a change, so a busy session refuses and its notice stays
-// pending for the next wake.
+// pending for the next wake, and a review follow-up never interrupts a
+// review's turn.
 func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool {
 	switch callerKind {
-	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve, retaskCallerAuthorityChange:
+	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve, retaskCallerAuthorityChange, retaskCallerReviewFollowup:
 	case retaskCallerWake:
 		// The wake pass delivers to a stopped worker. A live idle one is
 		// accepted only so the wake's PreStop sees it under the lock, holds
-		// it running and refuses it: the wake never stops an idle session. A live waiting
-		// one is a later step's (clearing a settled need's dialog).
+		// it running and refuses it: the wake never stops an idle session.
+		// A live waiting one isn't accepted: clearing a settled need's
+		// dialog would stop it, which needs the armed observer.
 		return state == stoppedWithEntry || state == liveIdle
 	default:
 		return false
