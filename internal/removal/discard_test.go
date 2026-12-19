@@ -425,7 +425,8 @@ func TestDiscardReleasesADeletedTrackedFile(t *testing.T) {
 }
 
 // A path whose job directory went with the session is gone, not unreadable;
-// one with ".." still keeps the unit.
+// one with ".." still keeps the unit. That holds for a directory that went
+// after the pass found it, and for one the pass looked for and didn't find.
 func TestDiscardInAJobDirectoryThatIsGone(t *testing.T) {
 	f := newDiscardFixture(t)
 	f.discard(t, nil, "job:notes.md")
@@ -433,8 +434,81 @@ func TestDiscardInAJobDirectoryThatIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantReleased(t, f.evaluate(t), []string{}...)
+	wantReleased(t, f.evaluateFound(t, "s1"), []string{}...)
 	f.discard(t, nil, "job:../notes.md")
 	wantKeptNaming(t, f.evaluate(t), "job:../notes.md")
+	wantKeptNaming(t, f.evaluateFound(t, "s1"), "job:../notes.md")
+}
+
+// evaluateFound evaluates the unit with its job directory looked up under
+// the jobs root by the session's id, as a pass does.
+func (f discardFixture) evaluateFound(t *testing.T, id string) Verdict {
+	t.Helper()
+	u := f.unit()
+	u.JobDir, u.JobDirGone = FindJobDir(filepath.Dir(f.jobDir), id)
+	return Evaluate(context.Background(), u, f.policy(t))
+}
+
+// A job directory niwa can't look for isn't gone: the jobs root is missing or
+// can't be listed, or the unit has no recorded session to look by. A discard
+// naming a path there keeps the unit.
+func TestDiscardInAJobDirectoryThatCannotBeLookedFor(t *testing.T) {
+	for name, c := range map[string]struct {
+		id    string
+		spoil func(t *testing.T, jobsRoot string)
+	}{
+		"no recorded session": {"", func(*testing.T, string) {}},
+		"the jobs root is missing": {"s1", func(t *testing.T, jobsRoot string) {
+			if err := os.Remove(jobsRoot); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"the jobs root can't be listed": {"s1", func(t *testing.T, jobsRoot string) {
+			if err := os.Remove(jobsRoot); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, jobsRoot, "not a directory\n")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiscardFixture(t)
+			f.discard(t, nil, "job:notes.md")
+			if err := os.RemoveAll(f.jobDir); err != nil {
+				t.Fatal(err)
+			}
+			c.spoil(t, filepath.Dir(f.jobDir))
+			wantKeptNaming(t, f.evaluateFound(t, c.id), "job:notes.md")
+		})
+	}
+}
+
+// FindJobDir says gone only when the jobs root was listed and holds no match.
+func TestFindJobDir(t *testing.T) {
+	const id = "abcdef12-3456-4789-8abc-def012345678"
+	root := t.TempDir()
+	want := func(step, jobsRoot, id, dir string, gone bool) {
+		t.Helper()
+		if d, g := FindJobDir(jobsRoot, id); d != dir || g != gone {
+			t.Errorf("%s: FindJobDir = %q, %v; want %q, %v", step, d, g, dir, gone)
+		}
+	}
+	want("no match", root, id, "", true)
+	for _, bad := range []string{"", ".", "..", "a/b"} {
+		want("id "+bad, root, bad, "", false)
+	}
+	want("no root", "", id, "", false)
+	want("missing root", filepath.Join(root, "missing"), id, "", false)
+
+	short := filepath.Join(root, id[:8])
+	if err := os.Mkdir(short, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want("one match", root, id, short, false)
+	full := filepath.Join(root, id)
+	if err := os.Mkdir(full, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want("two matches", root, id, full, false)
 }
 
 // The patch goes with the discarded files. A changed or missing one keeps

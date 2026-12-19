@@ -413,8 +413,8 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	unit := removal.Unit{
 		Name:         name,
 		InstancePath: t.InstancePath,
-		JobDir:       jobDirFor(a.jobsDir, t.SessionID),
 	}
+	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.jobsDir, t.SessionID)
 	// The instance's releases, read once under the lock from niwa's host
 	// store and bound to the creation time its state records. One that
 	// can't be read is no release, so the rule keeps what it finds.

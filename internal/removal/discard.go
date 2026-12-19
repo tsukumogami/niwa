@@ -268,11 +268,16 @@ func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
 
 // jobDirGone reports whether p names a file in a job directory that no
 // longer exists, as after the session was deleted: the file is gone with it,
-// like any other missing path. A path that isn't clean is never gone.
+// like any other missing path. An empty JobDir alone doesn't say so, since
+// niwa may not have been able to look. A path that isn't clean is never gone.
 func jobDirGone(base Base, p string) bool {
 	rel, ok := strings.CutPrefix(p, jobPrefix)
-	if !ok || base.JobDir == "" || !fs.ValidPath(strings.TrimSuffix(rel, "/")) || strings.ContainsAny(rel, "\x00\\") {
+	rel = strings.TrimSuffix(rel, "/")
+	if !ok || rel == "." || !fs.ValidPath(rel) || strings.ContainsAny(rel, "\x00\\") {
 		return false
+	}
+	if base.JobDir == "" {
+		return base.JobDirGone
 	}
 	_, err := os.Lstat(base.JobDir)
 	return errors.Is(err, fs.ErrNotExist)
@@ -460,7 +465,7 @@ type discardReleaser struct {
 // first use.
 func (s *evalState) discardRead(u Unit, p Policy) *DiscardRead {
 	if s.discard == nil {
-		base := Base{Instance: u.InstancePath, JobDir: u.JobDir}
+		base := Base{Instance: u.InstancePath, JobDir: u.JobDir, JobDirGone: u.JobDirGone}
 		var ledger *LedgerStore
 		if p.Discards != nil {
 			ledger = &p.Discards.Ledger

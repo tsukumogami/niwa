@@ -261,6 +261,10 @@ type Unit struct {
 	// JobDir is the unit's job directory, empty when it has none. The rule
 	// judges what is in it as it judges the instance.
 	JobDir string
+	// JobDirGone says JobDir is empty because the job directory no longer
+	// exists, as FindJobDir reads it: a file a discard names there is then
+	// missing. False keeps a unit whose discard names one.
+	JobDirGone bool
 	// Sessions is what the caller read about each session mapped to the
 	// unit, the way it reads Liveness: the rule reads no session record
 	// itself. Only the hold check decides from it. A unit with no mapped

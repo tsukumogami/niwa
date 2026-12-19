@@ -154,7 +154,7 @@ func resolveDiscardTarget(root, arg string) (discardTarget, error) {
 		if err != nil {
 			return discardTarget{}, fmt.Errorf("niwa: cannot discard for %s: the jobs root can't be resolved: %w", t.name, err)
 		}
-		t.base.JobDir = jobDirFor(jobsDir, m.SessionID)
+		t.base.JobDir, t.base.JobDirGone = removal.FindJobDir(jobsDir, m.SessionID)
 	}
 	return t, nil
 }
