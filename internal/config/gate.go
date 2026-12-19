@@ -28,13 +28,13 @@ func (o *WorkspaceOverlay) GateRawLayer() gate.RawLayer {
 	return gate.RawLayer{Table: o.Gate}
 }
 
-// GateMachineLayer returns the machine layer ([global]
-// gate_exempt_instances) for gate.ValidateConfig. A nil config is empty.
+// GateMachineLayer returns the machine layer ([global] gate_exempt_instances
+// and gate_policy_failure) for gate.ValidateConfig. A nil config is empty.
 func (g *GlobalConfig) GateMachineLayer() gate.MachineLayer {
 	if g == nil {
 		return gate.MachineLayer{}
 	}
-	return gate.MachineLayer{ExemptInstances: g.Global.GateExemptInstances, UnknownKeys: g.gateUnknownKeys}
+	return gate.MachineLayer{ExemptInstances: g.Global.GateExemptInstances, PolicyFailure: g.Global.GatePolicyFailure, UnknownKeys: g.gateUnknownKeys}
 }
 
 // GatePolicy builds the gate policy from the three layers: the base workspace
@@ -91,13 +91,14 @@ func dropTableKeys(keys []toml.Key, table string) []toml.Key {
 }
 
 // globalGateKeys returns the gate_-prefixed keys under [global] this niwa
-// doesn't know. gate_exempt_instances is skipped by name: it is decoded
-// untyped, and a decoder may report an untyped value as undecoded.
+// doesn't know. gate_exempt_instances and gate_policy_failure are skipped by
+// name: they are decoded untyped, and a decoder may report an untyped value
+// as undecoded.
 func globalGateKeys(keys []toml.Key) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, k := range keys {
-		if len(k) >= 2 && k[0] == "global" && strings.HasPrefix(k[1], "gate_") && k[1] != "gate_exempt_instances" && !seen[k[1]] {
+		if len(k) >= 2 && k[0] == "global" && strings.HasPrefix(k[1], "gate_") && k[1] != "gate_exempt_instances" && k[1] != "gate_policy_failure" && !seen[k[1]] {
 			seen[k[1]] = true
 			out = append(out, k[1])
 		}

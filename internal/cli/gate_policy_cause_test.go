@@ -27,8 +27,8 @@ func TestGateHookPolicyFailureNamesCause(t *testing.T) {
 	if !strings.Contains(doc.Cause, "[gate.operations] pr-merge") {
 		t.Errorf("cause %q doesn't name the key", doc.Cause)
 	}
-	if doc.Reason != "the gate failed (policy)" {
-		t.Errorf("reason %q changed; the cause has its own field", doc.Reason)
+	if doc.Reason != "the gate failed (policy)"+gate.PolicyFailureHint {
+		t.Errorf("reason %q changed; the cause has its own field, and the reason names only the fix", doc.Reason)
 	}
 	log, err := os.ReadFile(filepath.Join(home, ".niwa", gateLogFile))
 	if err != nil {
@@ -90,7 +90,7 @@ func TestGateHookPolicyFailureLetsDiagnosticsThrough(t *testing.T) {
 		"niwa $(echo version)",
 		"niwa version > .niwa/authority.json",
 		"env niwa version",
-		"git status",
+		"git push",
 	} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {

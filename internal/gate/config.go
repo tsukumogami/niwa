@@ -22,6 +22,8 @@ type RawLayer struct {
 type MachineLayer struct {
 	// ExemptInstances is [global] gate_exempt_instances, nil when absent.
 	ExemptInstances any
+	// PolicyFailure is [global] gate_policy_failure, nil when absent.
+	PolicyFailure any
 	// UnknownKeys are the gate_-prefixed keys under [global] this niwa
 	// doesn't know.
 	UnknownKeys []string
@@ -81,8 +83,11 @@ func ValidateConfig(base, overlay RawLayer, machine MachineLayer) (Policy, []str
 		}
 	}
 	p.ExemptInstances = v.exemptInstances(machine.ExemptInstances)
+	if _, ok := policyFailureMode(machine.PolicyFailure); !ok {
+		v.invalid(MachinePolicyFailureKey, render(machine.PolicyFailure), PolicyFailureReads+", "+PolicyFailureClosed)
+	}
 	for _, k := range machine.UnknownKeys {
-		v.invalid("[global] key", k, "gate_exempt_instances")
+		v.invalid("[global] key", k, "gate_exempt_instances, gate_policy_failure")
 	}
 	if len(v.problems) > 0 {
 		return Policy{}, v.warnings, &authority.ConfigError{Problems: v.problems}

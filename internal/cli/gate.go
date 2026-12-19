@@ -558,8 +558,11 @@ type gateContext struct {
 	inInst    bool
 	root      string
 
-	policy         gate.Policy
-	policyErr      error
+	policy    gate.Policy
+	policyErr error
+	// failureMode is [global] gate_policy_failure as it applies while
+	// the policy can't load: gate.PolicyFailureReads or Closed.
+	failureMode    string
 	auth           *loadedAuthorityPolicy
 	defaultHarness string
 	marker         bool
@@ -587,11 +590,22 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.policyErr = err
 		g.auth = &loadedAuthorityPolicy{err: err}
 		g.defaultHarness = env
+		// The machine config is read on its own here, since the setting
+		// for this case lives there; one that can't load either leaves
+		// the default.
+		g.failureMode = gate.PolicyFailureReads
+		if global, gerr := config.LoadGlobalConfig(); gerr == nil && global != nil {
+			g.failureMode = gate.PolicyFailureMode(global.Global.GatePolicyFailure)
+		}
 	} else {
 		if g.root == "" {
 			g.root = layers.workspaceRoot
 		}
 		g.policy, _, g.policyErr = config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+		g.failureMode = gate.PolicyFailureReads
+		if layers.global != nil {
+			g.failureMode = gate.PolicyFailureMode(layers.global.Global.GatePolicyFailure)
+		}
 		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
 		g.defaultHarness = gateDefaultHarness(env, layers)
@@ -781,6 +795,15 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			// blocked get through: they change nothing, and refusing them
 			// leaves the session no way to read the cause.
 			if len(writes) == 0 && gate.NiwaDiagnostic(res, env.NiwaBin) {
+				return gateRoute{in: in}
+			}
+			// With the machine setting at reads (its default), the exact
+			// read-only forms get through too: they change nothing, and
+			// refusing them leaves a session unable to read its own work.
+			// Every write, the gate's own files and the machine config
+			// among them, still fails below.
+			if g.failureMode == gate.PolicyFailureReads && len(writes) == 0 && gate.PolicyFailureRead(res, env.NiwaBin) {
+				in.Commands, in.Text = nil, ""
 				return gateRoute{in: in}
 			}
 			// A write to the gate's own files is gated whatever the
