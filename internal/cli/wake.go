@@ -59,18 +59,38 @@ For each session the pass asks the workspace's [session.answers.waits]
 command for its koto wait. A stopped session whose wait is in effect with a
 met item gets one turn through niwa retask's path, once per wait: the
 session's wake record, under ~/.niwa/wake/sessions/, says which wait was
-woken, and a later pass sends nothing more for it. A session still
-running, one whose instance lock another niwa command holds, and one whose
-wait can't be read are left as they are; a later pass tries again.
+woken, and a later pass sends nothing more for it. A session whose
+instance lock another niwa command holds, and one whose wait can't be read,
+are left as they are; a later pass tries again.
+
+The pass never stops a live session. One live and idle with a met item is
+held, with reason running, and sent nothing; once its process ends the next
+pass wakes it as any stopped session. Held running for the same wait for
+six minutes, three of the pass's two-minute intervals, it is marked
+running-overdue, and a person is alerted. A session busy mid-turn or
+waiting on a person is refused and nothing is held.
 
 The pass reads every session's wait first, then hands every due wake to
 retask's path, at most eight at the same time and never two at once for
 sessions of one instance, so each hold is recorded with its own reason. At
 most eight wakes are sent a pass: a wake takes a send just before it
 claims, so a held wake takes none. A session deferred by the last pass goes
-first, then the earliest met time item, and the sends go in that order; a
-wake that finds the eight sends taken is logged deferred and sent first by
-the next pass.
+first, then the earliest met time item, and the sends go in that order. A
+wake never waits for its send under the instance lock: while an earlier
+wake hasn't settled, it lets the lock go, waits, and runs again from the
+start, at most three times and 60 seconds in all; past that it takes any
+send left. A wake that finds all eight sends taken is logged deferred,
+reason pass-full, and sent first by the next pass.
+
+After every wake is delivered, outside every instance lock, the pass alerts
+a person over the route niwa observe alert set keeps, once per session,
+kind and key, for a session running-overdue, a wake lost (outcome-lost)
+and a session at the wake limit. The alert always withholds text: it names
+the short session id, the host, the wait id and the kind. A send that ends
+unreachable or timed-out is tried again on the next pass, up to three tries;
+any other fault isn't. With no route set nothing is sent or marked. The
+marks live under ~/.niwa/wake/alerts/, and a pass on a host whose files
+can't be locked sends no alert.
 
 A due wake is held, and nothing sent, when the session's unit is marked
 over (unit-over), a person stopped it with niwa stop and hasn't had a turn
@@ -220,10 +240,22 @@ its state (held, claimed, delivered, sent-unconfirmed, spent, or unknown
 when the record can't be read), the reason, the wait and since when.
 
 A held line says what releases the hold: switch-off is sent by the first
-pass after a person runs niwa wake on; quiet-period gives the time the
-quiet period ends; stopped-on-purpose and wake-limit are released by a
-person's next turn in the session; and for unit-over the removal takes
-the unit.
+pass after a person runs niwa wake on; running says the session is still
+running and is woken once its process ends; running-overdue says what the
+owner can do (look at the session and end what keeps it running or let it
+go on, send the turn by hand with niwa retask, which stops the session and
+kills its background work, or end it with niwa stop); quiet-period gives
+the time the quiet period ends; stopped-on-purpose and wake-limit are
+released by a person's next turn in the session; and for unit-over the
+removal takes the unit. A spent outcome-lost line says niwa retask delivers
+the lost turn.
+
+A running-overdue, wake-limit or outcome-lost line then says how its alert
+to a person stands: alert sent at a time; alert failed with the fault, and
+isn't tried again; alert to be tried again, with the tries made of 3 and
+the fault; no alert sent because no alert route is set; or alert not sent
+yet, the next pass sends it. When the session's alert marks can't be read
+it says niwa can't tell whether the alert was sent.
 
 Then one line for each dispatched session whose last wake log line is
 unknown: a checks item of its wait niwa couldn't read, the reason word,

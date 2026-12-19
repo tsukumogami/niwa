@@ -81,7 +81,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold"},
 	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
-	{WakeHoldPassFull, "The pass had sent its 8 wakes; the next pass sends this one first"},
+	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in
