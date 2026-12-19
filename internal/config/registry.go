@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -195,6 +196,15 @@ type GlobalSettings struct {
 	// merges on this host. Stored untyped and validated by GatePolicy, so a
 	// wrong type is an invalid value instead of failing the decode.
 	GateExemptInstances any `toml:"gate_exempt_instances,omitempty"`
+	// UnattendedPersonCommands names the commands a caller with no
+	// controlling terminal, and nothing else marking it as an agent, may run
+	// as a person: cron, a launchd job, a systemd unit. niwa destroy reads it
+	// only from the account home's .config/niwa/config.toml, never through a
+	// HOME or XDG_CONFIG_HOME that names elsewhere, and no workspace or
+	// overlay key supplies it. Stored untyped and validated
+	// by UnattendedPersonCommand, so a wrong type is an error naming the key
+	// instead of failing the decode.
+	UnattendedPersonCommands any `toml:"unattended_person_commands,omitempty"`
 	// OnGatePolicyFailure is what a workspace policy that can't load leaves a
 	// session: "reads" (the default) lets exact read-only forms through,
 	// "closed" fails every command that could be gated. A machine key only,
@@ -252,6 +262,40 @@ func (g *GlobalConfig) validateAdmission() error {
 			g.Global.Admission.DiskFloorGiB)
 	}
 	return nil
+}
+
+// UnattendedPersonKey is the key UnattendedPersonCommand reads, as its
+// errors and the commands' messages name it.
+const UnattendedPersonKey = "[global] unattended_person_commands"
+
+// unattendedPersonNames is the closed set of commands the key may name.
+var unattendedPersonNames = []string{"destroy"}
+
+// UnattendedPersonCommand reports whether [global]
+// unattended_person_commands names command. The key is a list of command
+// names from a closed set; any other value is an error naming the key, and
+// the caller treats it as naming nothing. A nil receiver or an absent key
+// names nothing.
+func (g *GlobalConfig) UnattendedPersonCommand(command string) (bool, error) {
+	if g == nil || g.Global.UnattendedPersonCommands == nil {
+		return false, nil
+	}
+	list, ok := g.Global.UnattendedPersonCommands.([]any)
+	if !ok {
+		return false, fmt.Errorf("invalid %s: it is a list of command names, such as [\"destroy\"]", UnattendedPersonKey)
+	}
+	found := false
+	for _, v := range list {
+		name, ok := v.(string)
+		if !ok || !slices.Contains(unattendedPersonNames, name) {
+			return false, fmt.Errorf("invalid %s: %v is not a command it can name; it names only %s",
+				UnattendedPersonKey, v, strings.Join(unattendedPersonNames, ", "))
+		}
+		if name == command {
+			found = true
+		}
+	}
+	return found, nil
 }
 
 // Principal returns the declared principal, "" when none is declared. A

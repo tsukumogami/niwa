@@ -87,6 +87,9 @@ func TestMain(m *testing.M) {
 	// places it as a person at a terminal, and a test about placement sets
 	// sessionCallerPlace itself.
 	sessionCallerPlace = func(string) attribution.Attribution { return suitePerson }
+	// niwa destroy places its caller too; the suite's destroys run as a
+	// person, and a test about who may destroy sets destroyPlace itself.
+	destroyPlace = func(string) attribution.Attribution { return suitePerson }
 	// The resumed hook takes its home from the account database, which here
 	// is the developer's real home. The suite's sandbox home stands in for
 	// it, read when the hook runs; a test about where it comes from sets

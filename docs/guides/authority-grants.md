@@ -1057,7 +1057,7 @@ walk and the key directly, as above.
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
-| identified agent, by session record | `niwa retire` and `niwa stop` only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
+| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -1089,12 +1089,30 @@ What each placement may do:
   runs the command. Only sessions still mapped are in it. Its
   changes are recorded under its own session. Naming a session outside the
   subtree refuses with `session-context`, and releasing what a person asked
-  for refuses with `person-set`.
+  for refuses with `person-set`. `niwa destroy` names an instance, not a
+  session: the instance's sessions are the mappings that hold it and the
+  lineage entries that name it, so a worker that ended and was reaped keeps
+  its instance in its manager's subtree by its dispatch id. The agent may
+  destroy the instance only when there is at least one such session and
+  every one is in its subtree. An instance no session records is a person's
+  to destroy (`not-dispatched`), and so is the whole workspace. A scheduled
+  job with no terminal is refused too, unless the account's
+  `~/.config/niwa/config.toml` lists the command in
+  `[global] unattended_person_commands = ["destroy"]`. That key lets through
+  only a caller whose one mark is that it has no terminal (no caller key, no
+  agent variable, every ancestor read and none an agent). It never lets
+  through an agent or a caller with an ancestor niwa couldn't read. The home
+  is the account's, from the user database, as for `[[instance_roles]]`: the
+  key isn't read from a workspace's or overlay's config, and isn't read at
+  all when `HOME` or `XDG_CONFIG_HOME` names a directory other than that home
+  or its `.config`, since the caller sets both for its own command. Each use
+  is recorded in the account home's `.niwa/unattended.log` with the command
+  and the target, the instance or the workspace root.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
-  and a Codex worker after a resume, and, outside `niwa retire` and
-  `niwa stop`, a session dispatched before caller keys existed. Dispatching
-  the session again gives it a key.
+  and a Codex worker after a resume, and, outside the commands that place
+  by session record (the table above names them), a session dispatched
+  before caller keys existed. Dispatching the session again gives it a key.
 - An unknown caller acts on nothing and is refused with `caller-unplaced`.
 
 `niwa wait set` is the exception: adding a hold is the safe direction, so it
