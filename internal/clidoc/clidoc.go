@@ -98,6 +98,9 @@ const (
 	// KindWatchDraft is one review's draft, as niwa watch draft --json
 	// prints it.
 	KindWatchDraft = "niwa.watch.draft/v1"
+	// KindWatchDiscard is what niwa watch discard --json did with each
+	// review it was given.
+	KindWatchDiscard = "niwa.watch.discard/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -135,6 +138,7 @@ func Kinds() []string {
 		KindAuthorityChange,
 		KindKeptClear,
 		KindWatchDraft,
+		KindWatchDiscard,
 	}
 }
 
@@ -647,6 +651,62 @@ type WatchStagedSession struct {
 	State   string `json:"state"`
 	Reason  string `json:"reason"`
 	Open    string `json:"open"`
+}
+
+// WatchDiscard is the niwa.watch.discard/v1 document: what became of each
+// review, or document session, niwa watch discard was given, in the order it
+// took them. Reviews is present, empty when nothing was staged.
+type WatchDiscard struct {
+	Schema  string               `json:"schema"`
+	Reviews []WatchDiscardReview `json:"reviews"`
+}
+
+// WatchDiscardReview is one review's result. Request, Title and Reason are
+// display text; a reader must not treat them as trusted.
+type WatchDiscardReview struct {
+	Handle  string `json:"handle"`
+	Request string `json:"request"`
+	Title   string `json:"title"`
+	// FoundSession is the Claude Code session id discard found in the
+	// review's instance, there only when the staged record holds none.
+	FoundSession string `json:"found_session,omitempty"`
+	// EditedFiles are the instance's settings files, as paths in it, edited
+	// since the review was staged. They go with the instance.
+	EditedFiles []string `json:"edited_files,omitempty"`
+	// Outcome is WatchDiscarded or WatchKept. The members after it are there
+	// only for a kept review.
+	Outcome string `json:"outcome"`
+	// Step is the step that kept it, a WatchDiscardSteps word.
+	Step string `json:"step,omitempty"`
+	// Answer is AnswerHeld or AnswerCouldNotCheck.
+	Answer string `json:"answer,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Left is what no step removed: that step's own target and each later
+	// one's, in order.
+	Left []string `json:"left,omitempty"`
+}
+
+// The two outcomes a WatchDiscardReview has.
+const (
+	WatchDiscarded = "discarded"
+	WatchKept      = "kept"
+)
+
+// The steps of a discard, in the order they run. The last four are also the
+// words Left holds.
+const (
+	DiscardStepChecks      = "checks"
+	DiscardStepMarkHandled = "mark-handled"
+	DiscardStepSession     = "session"
+	DiscardStepInstance    = "instance"
+	DiscardStepMapping     = "mapping"
+	DiscardStepRecord      = "record"
+)
+
+// WatchDiscardSteps returns a discard's steps in the order they run.
+func WatchDiscardSteps() []string {
+	return []string{DiscardStepChecks, DiscardStepMarkHandled, DiscardStepSession,
+		DiscardStepInstance, DiscardStepMapping, DiscardStepRecord}
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping

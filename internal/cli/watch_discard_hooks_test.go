@@ -27,8 +27,8 @@ func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *te
 	pid := hookIn(t, rec.InstancePath, "60", removal.SessionEnvVar+"="+rec.SessionID)
 
 	out, err := runDiscard(t, "github", true, "")
-	if err != nil {
-		t.Fatalf("discard: %v\n%s", err, out)
+	if err == nil {
+		t.Errorf("discard exited 0 with a kept review:\n%s", out)
 	}
 	want := fmt.Sprintf("discard waited 300ms for pid %d in the instance, a process of the review's own session, and it is still running", pid)
 	if !strings.Contains(out, want) {
@@ -41,8 +41,8 @@ func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *te
 		t.Fatal("the instance was destroyed with the hook still running")
 	}
 	// Nothing but the live process keeps it, which is read only once the
-	// session is gone, so the record still goes.
-	if got := d.stagedNumbers(t); len(got) != 0 || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
+	// session is gone. The record stays with the instance (issue 1335).
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{1}) || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
 		t.Errorf("staged %v, rms %v", got, d.claude.rms)
 	}
 }
@@ -62,8 +62,8 @@ func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *t
 
 			began := time.Now()
 			out, err := runDiscard(t, "github", true, "")
-			if err != nil {
-				t.Fatalf("discard: %v\n%s", err, out)
+			if err == nil || !slices.Equal(d.stagedNumbers(t), []int{1}) {
+				t.Errorf("discard: %v, staged %v; want exit 1 and the record kept\n%s", err, d.stagedNumbers(t), out)
 			}
 			if took := time.Since(began); took >= 15*time.Second {
 				t.Errorf("discard took %s; it shouldn't wait for a process it can't tie to the session", took)
@@ -96,8 +96,8 @@ func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing
 
 	began := time.Now()
 	out, err := runDiscard(t, "github", true, "")
-	if err != nil {
-		t.Fatalf("discard: %v\n%s", err, out)
+	if err == nil || !slices.Equal(d.stagedNumbers(t), []int{1}) {
+		t.Errorf("discard: %v, staged %v; want exit 1 and the record kept\n%s", err, d.stagedNumbers(t), out)
 	}
 	if took := time.Since(began); took >= 15*time.Second {
 		t.Errorf("discard took %s waiting on an unreadable process", took)

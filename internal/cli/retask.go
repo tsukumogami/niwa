@@ -139,9 +139,8 @@ copy.
 
 The target can also name a review niwa watch staged, by its handle, its
 session id or its short id: retask then sends the review session your prompt
-as its next turn, a follow-up, byte for byte after the authority block. A
-follow-up runs under the containment a review's continuation runs under: it
-checks the review's launch options and instance settings against the digests
+as its next turn, a follow-up, byte for byte. A follow-up runs under the
+containment a review's continuation runs under: it checks the review's launch options and instance settings against the digests
 its staged record holds, and re-applies the review's settings. The only change
 to the staged record is its settings digest, when that re-apply rewrote
 .claude/settings.json, so the review's draft, drafted commit and dispatched

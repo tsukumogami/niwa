@@ -1646,7 +1646,8 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 }
 
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
-// whose session is gone, once its record has been discarded.
+// whose session is gone, once its record has been discarded. A pass's discard
+// and niwa watch discard both run it last.
 //
 // A review's watch mapping is deleted with its staged record, before this
 // runs. A mapping another path wrote for the session (a SessionStart hook's,
@@ -1700,45 +1701,11 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	// A destroy that fails is left as it is here: the record still goes.
-	removed, _ := teardownStagedRecord(out, root, handle, rec, reason, stagedTeardown{})
-	return removed
-}
-
-// recordSessionIDs is the session ids the pre-removal command is told about
-// for rec: its session id when it holds a valid one, none otherwise.
-func recordSessionIDs(rec watch.StagedRecord) []string {
-	if workspace.ValidSessionID(rec.SessionID) {
-		return []string{rec.SessionID}
-	}
-	return nil
-}
-
-// stagedTeardown is what niwa watch discard asks of teardownStagedRecord
-// beyond what a pass does. The zero value is a pass's.
-type stagedTeardown struct {
-	// Discarded are the instance-relative paths of files a person asked to
-	// discard with the instance (removal.Unit.Discarded).
-	Discarded []string
-	// KeepOnDestroyError keeps the session mapping and the record when the
-	// instance can't be destroyed, and returns the error. Without it the
-	// error is dropped and both are deleted.
-	KeepOnDestroyError bool
-}
-
-// teardownStagedRecord is discardStagedRecord after the pre-removal command
-// allowed it: the removal rule, the instance's destroy and the record's
-// deletion. niwa watch discard asks the pre-removal command itself, before it
-// touches the Claude Code session, and then calls this, so the command runs
-// once per record. removed is discardStagedRecord's result. err is a failed
-// destroy that left the mapping and the record in place, which only
-// opts.KeepOnDestroyError asks for.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, opts stagedTeardown) (removed bool, err error) {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, Discarded: opts.Discarded}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -1755,19 +1722,24 @@ func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRe
 		fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n",
 			stagedLabel(rec), handle, reason)
 		if rec.InstancePath != "" {
-			err := destroyInstanceFunc(rec.InstancePath)
-			// An instance that is already gone is what the destroy was for,
-			// whatever the destroy says about it.
-			if _, statErr := os.Lstat(rec.InstancePath); err != nil && opts.KeepOnDestroyError && !errors.Is(statErr, fs.ErrNotExist) {
-				return false, err
-			}
+			// A destroy that fails is left as it is here: the record still goes.
+			_ = destroyInstanceFunc(rec.InstancePath)
 		}
 	}
 	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
-	return !kept, nil
+	return !kept
+}
+
+// recordSessionIDs is the session ids the pre-removal command is told about
+// for rec: its session id when it holds a valid one, none otherwise.
+func recordSessionIDs(rec watch.StagedRecord) []string {
+	if workspace.ValidSessionID(rec.SessionID) {
+		return []string{rec.SessionID}
+	}
+	return nil
 }
 
 // currentHeads fetches the current head SHA of every previously-handled, in-scope

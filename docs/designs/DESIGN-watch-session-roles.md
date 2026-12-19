@@ -431,7 +431,9 @@ settings drift checks. A failure in any of them refuses the turn with
 nothing sent. A caller kind with no review handling (`cli` before
 resolution, `observe`, `authority-change`) is refused against a review with
 `not-dispatched`. The kinds allowed to deliver to a review are `watch`,
-`review-followup` and the wake's own kind.
+`review-followup` and the wake's own kind. `watch` is the one kind the core
+doesn't run the guard for: a continuation makes the same checks and re-applies
+the settings in its own preWake.
 
 The wake that resumes a review after its need is settled isn't built here.
 It's specified with the waiting-on-the-person requirements. It must deliver

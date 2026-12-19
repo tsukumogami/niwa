@@ -74,8 +74,9 @@ func TestWatchDiscardDocument_RemovesAnUndecidedSession(t *testing.T) {
 	if f.hasRecord(t) {
 		t.Errorf("the record is still there:\n%s", out)
 	}
-	if !containsString(*destroyed, f.inst) {
-		t.Errorf("the instance wasn't destroyed: %v", *destroyed)
+	// Nothing is left at the instance's path to destroy.
+	if len(*destroyed) != 0 {
+		t.Errorf("a destroy ran on an instance that is gone: %v", *destroyed)
 	}
 	if !pathGone(f.store.Dir()) {
 		t.Errorf("the koto store is still there")

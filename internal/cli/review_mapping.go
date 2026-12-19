@@ -99,20 +99,37 @@ func writeReviewMapping(out io.Writer, root string, rec watch.StagedRecord) {
 	}
 }
 
-// deleteReviewMapping removes a review's watch mapping just before its
+// deleteSessionMappingFunc is the seam over workspace.DeleteSessionMapping
+// for a review's watch mapping, so a test can make the delete fail.
+var deleteSessionMappingFunc = workspace.DeleteSessionMapping
+
+// removeReviewMapping removes a review's watch mapping just before its
 // staged record goes, so no mapping outlives the record. Only a mapping with
 // origin watch is removed; a mapping another path wrote for the session is
-// that path's to settle. A delete that fails is said, and the next pass's
-// sync drops the mapping once the instance is gone.
-func deleteReviewMapping(out io.Writer, root string, rec watch.StagedRecord) {
+// that path's to settle. A mapping that is already gone is no error; one
+// that can't be read, so niwa can't tell whose it is, or can't be deleted is.
+func removeReviewMapping(root string, rec watch.StagedRecord) error {
 	if rec.IsDocument() || !workspace.ValidSessionID(rec.SessionID) {
-		return
+		return nil
 	}
 	m, err := workspace.ReadSessionMapping(root, rec.SessionID)
-	if err != nil || m.Origin != workspace.MappingOriginWatch {
-		return
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	if err := workspace.DeleteSessionMapping(root, rec.SessionID); err != nil {
+	if err != nil {
+		return err
+	}
+	if m.Origin != workspace.MappingOriginWatch {
+		return nil
+	}
+	return deleteSessionMappingFunc(root, rec.SessionID)
+}
+
+// deleteReviewMapping is removeReviewMapping for a pass, which goes on when
+// it fails: the failure is said, and the next pass's sync drops the mapping
+// once the instance is gone. niwa watch discard stops on it instead.
+func deleteReviewMapping(out io.Writer, root string, rec watch.StagedRecord) {
+	if err := removeReviewMapping(root, rec); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete the watch mapping of %s (handle %s): %s\n",
 			stagedReviewLabel(rec), rec.Handle, watch.SanitizeErrorLine(err.Error()))
 	}
