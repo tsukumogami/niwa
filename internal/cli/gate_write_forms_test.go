@@ -43,6 +43,16 @@ var gateWriteFormsDenied = []string{
 	`sh -c 'for f; do rm "$f"; done' sh .niwa/authority.json`,
 	`sh -c 'for f; do rm "$f"; done' _ a .niwa/x`,
 	`sh -c 'for f; do rm "$f"; done' _ a b .niwa/x`,
+	// Past $9: every word is bound, and the loop runs over all of them.
+	`sh -c 'for f; do rm "$f"; done' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	`sh -c 'rm "${10}"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	`sh -c 'shift 9; rm "$1"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	`sh -c 'shift; rm "$9"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	// Under {} + with the match as $0, a loop with no in still writes it.
+	`find .niwa -exec sh -c 'for f; do rm "$f"; done' {} +`,
+	// A copy of the match survives read and shift.
+	`find .niwa | while read f; do g=$f; rm "$g"; done`,
+	`find .niwa -exec sh -c 'f="$1"; shift; rm "$f"' _ {} \;`,
 	// Positional parameters the probe can't follow, and the variables read
 	// fills: each stands for the matched file.
 	`find .niwa -exec sh -c 'shift; rm "$1"' sh x {} +`,
@@ -65,6 +75,9 @@ var gateWriteFormsDenied = []string{
 // gateWriteFormsAllowed are the ordinary forms of the same commands, which
 // must keep getting no verdict.
 var gateWriteFormsAllowed = []string{
+	`sh -c 'for f; do rm "$f"; done' _ 1 2 3 4 5 6 7 8 9 notes.txt`,
+	`sh -c 'shift 9; rm "$1"' _ 1 2 3 4 5 6 7 8 9 notes.txt`,
+	`find build | while read f; do g=$f; rm "$g"; done`,
 	"rsync -av src/ dst/",
 	"rsync -e ssh -av src/ host:dst/",
 	"rsync -e 'ssh -p 2222' src/ host:dst/",
