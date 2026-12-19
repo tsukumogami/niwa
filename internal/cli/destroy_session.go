@@ -540,16 +540,35 @@ func destroyVetRefusal(err error) error {
 // listing or a session store that can't be read passes no session to claude
 // rm, so it gives none; removeOwningSessionsListed reports it.
 func destroySessions(ctx context.Context, workspaceRoot string, instanceDirs []string, list claudeSessionLister) []claudeSessionRow {
+	remove, _ := destroySessionsByInstance(ctx, workspaceRoot, instanceDirs, list)
+	return remove
+}
+
+// destroySessionsByInstance is destroySessions, and the same sessions again
+// under the cleaned path of the instance each is mapped to. Both come from one
+// read of the session store, so every session is under one of instanceDirs. A
+// second read for one instance could fail, and an instance whose sessions
+// can't be read looks like one that has none.
+func destroySessionsByInstance(ctx context.Context, workspaceRoot string, instanceDirs []string, list claudeSessionLister) ([]claudeSessionRow, map[string][]claudeSessionRow) {
 	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
 	if len(owners) == 0 {
-		return nil
+		return nil, nil
 	}
 	rows, err := list(ctx)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	remove, _ := listedRemovals(owners, rows)
-	return remove
+	dirs := make(map[string]string, len(owners))
+	for _, m := range owners {
+		dirs[m.SessionID] = filepath.Clean(m.InstancePath)
+	}
+	byInstance := make(map[string][]claudeSessionRow, len(instanceDirs))
+	for _, s := range remove {
+		dir := dirs[s.SessionID]
+		byInstance[dir] = append(byInstance[dir], s)
+	}
+	return remove, byInstance
 }
 
 // destroySessionsUnchanged refuses unless the sessions destroy would pass to

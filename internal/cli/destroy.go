@@ -1112,10 +1112,13 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// The sessions destroy will pass to claude rm, which deletes each one's
 	// job directory: each directory is vetted, then judged with its instance
 	// below. A vet that fails refuses after the judgment and the confirmation.
+	// The session store is read once for them all: a read for each instance
+	// could fail for one and leave its sessions' directories unjudged.
 	var sessions []claudeSessionRow
+	var byInstance map[string][]claudeSessionRow
 	var vetErr error
 	if !destroyKeepSession {
-		sessions = destroySessions(ctx, workspaceRoot, instances, listSessions)
+		sessions, byInstance = destroySessionsByInstance(ctx, workspaceRoot, instances, listSessions)
 		vetErr = vetBeforeRemoval(ctx, cc, sessions)
 	}
 
@@ -1124,8 +1127,8 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// done. Something that changed under the walk refuses the whole destroy.
 	for i, inst := range instances {
 		var jobs []doomedJobDir
-		if len(sessions) > 0 && vetErr == nil {
-			jobs, vetErr = vettedJobDirs(cc, destroySessions(ctx, workspaceRoot, []string{inst}, listSessions))
+		if vetErr == nil {
+			jobs, vetErr = vettedJobDirs(cc, byInstance[filepath.Clean(inst)])
 		}
 		findings, err := worktrees[i].scan(ctx)
 		if err != nil {
