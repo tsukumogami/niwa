@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -241,15 +242,16 @@ func bindRootSpliced(text string) bool {
 // writes (sh <(printf ...), printf ... > f; sh f), and text eval runs, so
 // they are denied here rather than falling to the unresolved rule, which
 // only asks a session no dispatch started. A command word a substitution or
-// a variable makes ($(printf ...), backticks, x=$(...); $x) counts too. The
-// cost: a line that runs such text naming authority is denied too, and so
-// is any line naming authority whose command word is a variable. A split of the word authority
-// itself isn't seen here; it falls to the unresolved rule, with the bind
-// command's own placement check behind it. A parallel line whose options
-// can't be read (a PARALLEL value the line sets, a profile, an option
-// parallel's specification lacks) counts too, since those options can make
-// any word a replace string, so a parallel line naming authority whose
-// options can't be read is denied.
+// a variable makes ($(printf ...), backticks, x=$(...); $x) counts too, when
+// authority is a whole word of it (see authorityAsWord). The cost: a line
+// that runs such text naming authority is denied too, and so is a line
+// whose command word is a variable and that has authority as such a word. A
+// split of the word authority itself isn't seen here; it falls to the
+// unresolved rule, with the bind command's own placement check behind it.
+// A parallel line whose options can't be read (a PARALLEL value the line
+// sets, a profile, an option parallel's specification lacks) counts too,
+// since those options can make any word a replace string, so a parallel
+// line naming authority whose options can't be read is denied.
 func bindRootUnreadText(in Input) bool {
 	authority := false
 	for _, w := range bindRootTokens(in.Text) {
@@ -265,16 +267,74 @@ func bindRootUnreadText(in Input) bool {
 		if op.Resolved() {
 			continue
 		}
-		// An operation that could only be a script run is a script entry
-		// point the policy already names; the script's own words aren't
-		// shell text the line makes.
-		if len(op.CouldBe) == 1 && op.CouldBe[0] == shellops.Script {
+		// An operation that could only be a script run could be a named
+		// script; it counts only when another command of the line names
+		// authority, which could be what wrote the script file.
+		if len(op.CouldBe) == 1 && op.CouldBe[0] == shellops.Script && !authorityElsewhere(in.Commands, op.Argv) {
 			continue
 		}
 		switch op.Reason {
-		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink,
-			shellops.ReasonNonLiteralWord, shellops.ReasonParallelOption:
+		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonParallelOption:
 			return true
+		case shellops.ReasonNonLiteralWord:
+			if authorityAsWord(in.Commands, op.Argv) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// authorityElsewhere reports whether a command other than the one whose
+// words are own has authority (case folded) among the tokens of its literal
+// words.
+func authorityElsewhere(cmds []shellops.Command, own []string) bool {
+	for _, c := range cmds {
+		if slices.Equal(c.Argv, own) {
+			continue
+		}
+		for _, w := range c.Argv {
+			if w == shellops.NonLiteral {
+				continue
+			}
+			for _, t := range bindRootTokens(w) {
+				if strings.EqualFold(t, "authority") {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// authorityAsWord is the reading for a command word a substitution or a
+// variable makes: authority counts only as a whole shell word, never as a
+// path component (go test ./internal/authority/...). It holds when that
+// command's own words have authority before a literal word fixes the path
+// (its first word, unless that word is a flag, or authority itself), or
+// when another command's literal word holds authority among its
+// space-separated parts, as printf 'niwa authority b%s' does for the
+// $(printf ...) that makes the command word.
+func authorityAsWord(cmds []shellops.Command, argv []string) bool {
+	for i := 1; i < len(argv); i++ {
+		w := argv[i]
+		if strings.EqualFold(w, "authority") {
+			return true
+		}
+		if i == 1 && w != shellops.NonLiteral && !strings.HasPrefix(w, "-") {
+			break
+		}
+	}
+	for _, c := range cmds {
+		for _, w := range c.Argv {
+			if w == shellops.NonLiteral {
+				continue
+			}
+			for _, part := range strings.Fields(w) {
+				if strings.EqualFold(part, "authority") {
+					return true
+				}
+			}
 		}
 	}
 	return false

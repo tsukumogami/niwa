@@ -430,15 +430,22 @@ escape other than `\n`, or echo's words hold a backslash, and a line that
 names `authority` and runs unresolved shell text is denied by
 `builtin:bind-root`. Shell text built at run time counts the same: a process
 substitution (`sh <(printf 'niwa authority b%s' ind-root)`), a script file
-the line writes and then runs (`printf ... > f; sh f`), and text `eval`
-runs, on a line that names `authority`, are denied by `builtin:bind-root`
-for every session, not asked as the unresolved rule would ask a session no
-dispatch started. So is a command word a substitution or a variable makes
-(`$(printf ...)`, the same in backticks, `x=$(printf ...); $x`): that cost is
-stated, since any line naming `authority` whose command word is a variable
-goes from ask to deny for a session no dispatch started. A run whose only
-reading is a script entry point the policy names (`sh "$SCRIPT"`) isn't
-counted. It also denies `grep bind-root docs`, and a line that
+the line writes and then runs (`printf ... > f; sh f`, or `> "$F"; sh "$F"`),
+and text `eval` runs, on a line that names `authority`, are denied by
+`builtin:bind-root` for every session, not asked as the unresolved rule
+would ask a session no dispatch started. So is a command word a
+substitution or a variable makes (`$(printf ...)`, the same in backticks,
+`x=$(printf ...); $x`, `"$NIWA" authority check`), when `authority` is a
+whole word of that command before a literal word fixes its path, or a
+space-separated part of another command's word (as in the `printf` format).
+`authority` as a path component doesn't count, so `"$GO" test
+./internal/authority/...`, `$EDITOR internal/authority/check.go` and
+`./bin/$X test authority` keep their verdicts. That cost is stated: a line
+whose command word is a variable and that has `authority` as such a word
+goes from ask to deny for a session no dispatch started. A run that could
+be a named script (`sh "$SCRIPT" internal/authority`) isn't counted unless
+another command of the line names `authority`, since that command could
+have written the file. It also denies `grep bind-root docs`, and a line that
 pipes formatted text naming `authority` into a shell; that's the cost of
 reading the line as written. A split of the word `authority` itself, with
 the subcommand word split too so no whole or leading part of it shows,
