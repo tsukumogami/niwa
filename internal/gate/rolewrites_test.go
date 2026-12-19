@@ -71,6 +71,9 @@ func TestRoleWritesLift(t *testing.T) {
 		"rm public/dot-niwa/.niwa/hooks/*.sh",
 		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks/pre.sh",
 		"echo x > " + filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks", "pre.sh"),
+		// Two writes on one line, neither inside the other.
+		"echo x > public/dot-niwa/.niwa/hooks/pre.sh && echo y > public/dot-niwa/.niwa/hooks/post.sh",
+		"cp a public/dot-niwa/.niwa/hooks/a.sh && cp b public/dot-niwa/.niwa/hooks/b.sh",
 	} {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictNone)
@@ -165,6 +168,10 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
 		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
 		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
+		// A link made on the line, straight to the instance's .niwa: the path
+		// as written has one .niwa and a component that doesn't exist yet.
+		"ln -s " + filepath.Join(inst, ".niwa") + " public/dot-niwa/.niwa/hooks/li && echo x > public/dot-niwa/.niwa/hooks/li/authority.json",
+		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/authority.json",
 		"rm -rf public/dot-niwa/.niwa/hooks/held",
 		"rm -rf public/dot-niwa/.niwa/hooks",
 		"cp -r src public/dot-niwa/.niwa/hooks",
