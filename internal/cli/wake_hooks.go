@@ -442,8 +442,8 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	}
 	if w.target.Review {
 		// The hold names the review's wait and its met items, so status says
-		// why it isn't woken. retaskCore's checks for a review come before
-		// this; the wake adds none of its own.
+		// why it isn't woken. retaskCore has no review guard yet, so this is
+		// the only check on a review; once that guard lands, it runs first.
 		return w.hold(s, rec, met, reviewPathMissingHold)
 	}
 	if s.State == liveIdle {
