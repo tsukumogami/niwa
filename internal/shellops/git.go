@@ -173,7 +173,7 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			}
 			i += 2
 		case v == "-C" && i+1 < len(rest):
-			c.cd([]arg{{val: "cd", literal: true}, rest[i+1]}, inv.dir)
+			c.cd([]arg{{val: "cd", literal: true}, rest[i+1]}, inv.dir, false)
 			i += 2
 		case v == "--config-env" || strings.HasPrefix(v, "--config-env="):
 			// --config-env=<key>=<VAR> sets key from the variable VAR, whose

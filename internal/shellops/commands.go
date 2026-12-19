@@ -27,6 +27,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// variable git or a shell runs as a command is read either way.
 	var assigns []string
 	env := c.copy(sc)
+	env.prefixEnv = true
 	prefixIFS := false
 	for _, a := range call.Assigns {
 		if a.Name != nil && a.Name.Value == "IFS" {
@@ -113,15 +114,21 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// cd, alias and unalias change the line's own state, so they act on sc
 	// itself, run plainly or through builtin or command.
 	if own := builtinTarget(argv); len(own) > 0 {
+		prefixHome := false
+		for _, a := range call.Assigns {
+			if a.Name != nil && a.Name.Value == "HOME" {
+				prefixHome = true
+			}
+		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
-			c.cd(own, sc)
+			c.cd(own, sc, prefixHome)
 		case "pushd":
 			// pushd with no directory, or +N/-N, rotates the stack.
 			if last := own[len(own)-1]; len(own) < 2 || strings.HasPrefix(last.val, "+") || strings.HasPrefix(last.val, "-") {
 				sc.dirKnown = false
 			} else {
-				c.cd(own, sc)
+				c.cd(own, sc, prefixHome)
 			}
 		case "popd":
 			sc.dirKnown = false
@@ -578,18 +585,35 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 	return false
 }
 
-func (c *classifier) cd(argv []arg, sc *scope) {
+// cd follows a cd, chdir or pushd into sc's directory. prefixHome says the
+// cd carries a prefix HOME assignment (HOME=/x cd), which moves a bare cd to
+// that value.
+func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 	if len(argv) < 2 {
-		// A bare cd moves to $HOME. With tilde expansion on, that is
-		// Home; otherwise the directory is no longer known.
-		if c.opts.HomeOf != nil && path.IsAbs(c.opts.Home) {
-			sc.dir = path.Clean(c.opts.Home)
-		} else {
-			sc.dirKnown = false
+		// A bare cd moves to $HOME: the line's home (homeDir) with tilde
+		// expansion on. Under a prefix HOME, or a HOME the walker can't
+		// know, the directory isn't known, and a later relative write
+		// could land anywhere, so it is unresolved.
+		if home, ok := c.homeDir(sc); ok && !prefixHome {
+			sc.dir = home
+			return
+		}
+		sc.dirKnown = false
+		if c.opts.HomeOf != nil {
+			c.tildeUnresolved(sc, "")
 		}
 		return
 	}
 	a := argv[len(argv)-1]
+	if a.tilde {
+		// ~- is the previous directory, which isn't followed; any other ~
+		// prefix that can't be expanded names a directory nobody knows.
+		sc.dirKnown = false
+		if !strings.HasPrefix(a.val, "~-") {
+			c.tildeUnresolved(sc, "")
+		}
+		return
+	}
 	if !a.literal || strings.HasPrefix(a.val, "-") {
 		sc.dirKnown = false
 		return
@@ -3255,14 +3279,26 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// the destination, so a later write through the link writes the
 	// source, and the sources count as written, as ln's do.
 	link := base == "cp" && cpLinks(rest)
+	// write records one written operand: a literal one as a write target
+	// (and content, for tee and dd), one with a ~ prefix that can't be
+	// expanded as unresolved.
+	write := func(o arg, content bool) {
+		switch {
+		case o.tilde:
+			c.tildeUnresolved(sc, via)
+		case !o.literal:
+		case content:
+			c.addContentWrite(o.val, sc, via)
+		default:
+			c.addWrite(o.val, sc, via)
+		}
+	}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
 			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
 				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
-				if targetLit {
-					c.addWrite(target, sc, via)
-				}
+				write(rest[i+1], false)
 			}
 			if v, ok := strings.CutPrefix(a.val, "--target-directory="); ok {
 				target, targetSet, targetLit = v, true, true
@@ -3278,42 +3314,32 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	switch base {
 	case "tee":
 		for _, o := range operands {
-			if o.literal {
-				c.addContentWrite(o.val, sc, via)
-			}
+			write(o, true)
 		}
 	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate":
 		for _, o := range operands {
-			if o.literal {
-				c.addWrite(o.val, sc, via)
-			}
+			write(o, false)
 		}
 	case "cp", "install":
 		if link {
 			for _, o := range operands {
-				if o.literal {
-					c.addWrite(o.val, sc, via)
-				}
+				write(o, false)
 			}
 			break
 		}
 		if !targetSet && len(operands) > 0 {
-			if o := operands[len(operands)-1]; o.literal {
-				c.addWrite(o.val, sc, via)
-			}
+			write(operands[len(operands)-1], false)
 		}
 	case "chmod", "chown", "chgrp":
 		if len(operands) > 1 {
 			for _, o := range operands[1:] {
-				if o.literal {
-					c.addWrite(o.val, sc, via)
-				}
+				write(o, false)
 			}
 		}
 	case "dd":
 		for _, o := range operands {
-			if strings.HasPrefix(o.val, "of=") && o.literal {
-				c.addContentWrite(strings.TrimPrefix(o.val, "of="), sc, via)
+			if v, ok := strings.CutPrefix(o.val, "of="); ok {
+				write(arg{val: v, literal: o.literal, tilde: o.tilde}, true)
 			}
 		}
 	}
