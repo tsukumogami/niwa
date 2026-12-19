@@ -33,7 +33,7 @@ var wakeUnknownReasons = []Reason{
 	{WakeUnknownTimeout, "A request passed its 10 seconds, or the pass's 60-second budget was spent"},
 	{WakeUnknownResponseUnreadable, "An answer was over 8 MiB, didn't parse, or lacked what the read needs"},
 	{WakeUnknownCheckNotListed, "A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none"},
-	{WakeUnknownReadLimit, "The pass had already read 10 pull requests"},
+	{WakeUnknownReadLimit, "The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read"},
 }
 
 // WakeUnknownReasons returns every unknown reason word with its meaning, in

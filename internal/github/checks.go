@@ -67,6 +67,10 @@ const (
 	// ChecksUnreadable is an answer over the size cap, one that doesn't
 	// parse, or one missing what the read needs.
 	ChecksUnreadable
+	// ChecksBudgetSpent is a read the client's BeforeChecksRequest stopped:
+	// a request it needed wasn't made. What was read before it is dropped, so
+	// a read cut off part way never answers.
+	ChecksBudgetSpent
 )
 
 // ChecksError is a checks read that couldn't answer. It carries the kind and
@@ -87,6 +91,7 @@ func (e *ChecksError) Error() string {
 		ChecksServerError: "the forge failed to answer",
 		ChecksTimeout:     "the forge took too long to answer",
 		ChecksUnreadable:  "the forge's answer can't be read",
+		ChecksBudgetSpent: "the request budget was spent",
 	}[e.Kind]
 	if what == "" {
 		what = "the checks read failed"
@@ -264,7 +269,9 @@ func (c *APIClient) PullChecks(ctx context.Context, owner, repo string, number i
 // runs at the head and the jobs (filter=latest) of the first maxFallbackRuns
 // of them. Each list reads at most 10 pages of 100. Each request has its own
 // timeout; ctx bounds them all. Every response with usable rate-limit
-// headers is reported to OnRateLimit. An error is a *ChecksError.
+// headers is reported to OnRateLimit. Each request is first offered to
+// BeforeChecksRequest, and one it refuses ends the read with
+// ChecksBudgetSpent and no state. An error is a *ChecksError.
 func (c *APIClient) ReadPullChecks(ctx context.Context, owner, repo string, number int) (*PullCheckState, error) {
 	if !ValidAccountName(owner) || !ValidAccountName(repo) || number <= 0 {
 		return nil, &ChecksError{Kind: ChecksUnreadable}
@@ -448,8 +455,12 @@ func (c *APIClient) checksTimeout() time.Duration {
 }
 
 // checksGet makes one GET under its own timeout and returns a 200 answer's
-// body, read through the page cap. Any other answer is a *ChecksError.
+// body, read through the page cap. Any other answer is a *ChecksError. A
+// request BeforeChecksRequest refuses isn't made.
 func (c *APIClient) checksGet(ctx context.Context, reqURL string) ([]byte, error) {
+	if c.BeforeChecksRequest != nil && !c.BeforeChecksRequest() {
+		return nil, &ChecksError{Kind: ChecksBudgetSpent}
+	}
 	rctx, cancel := context.WithTimeout(ctx, c.checksTimeout())
 	defer cancel()
 	req, err := http.NewRequestWithContext(rctx, http.MethodGet, reqURL, nil)

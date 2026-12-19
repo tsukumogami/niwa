@@ -487,3 +487,47 @@ func TestChecksErrorCarriesNoBody(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// BeforeChecksRequest is asked before every request, fallback included, and
+// the client makes no request it refuses: a read cut off part way fails with
+// ChecksBudgetSpent and returns no state, and one with budget enough answers.
+func TestPullChecksStopsAtTheBudget(t *testing.T) {
+	// The fallback with three runs: the pull request, the refused check runs,
+	// the runs list, three jobs reads and the status.
+	const whole = 7
+	for budget := 0; budget <= whole; budget++ {
+		t.Run(fmt.Sprintf("budget %d", budget), func(t *testing.T) {
+			f := newChecksFake(t)
+			f.runs, f.actions, f.jobs = forbiddenNotAccessible, actionsRuns("completed", "completed", "completed"), jobsOf("build", "completed")
+			c := f.client()
+			asked := 0
+			c.BeforeChecksRequest = func() bool {
+				asked++
+				return asked <= budget
+			}
+			st, err := c.ReadPullChecks(context.Background(), "acme", "app", 7)
+			f.mu.Lock()
+			made := len(f.paths)
+			f.mu.Unlock()
+			if budget == whole {
+				if err != nil || st == nil || st.Evaluate([]string{"build"}) != CheckFinished {
+					t.Fatalf("a read within the budget: state %+v, error %v", st, err)
+				}
+				if made != whole {
+					t.Fatalf("%d requests, want %d", made, whole)
+				}
+				return
+			}
+			var ce *ChecksError
+			if !errors.As(err, &ce) || ce.Kind != ChecksBudgetSpent || st != nil {
+				t.Fatalf("a read past the budget: state %+v, error %v; want no state and ChecksBudgetSpent", st, err)
+			}
+			if made != budget {
+				t.Fatalf("%d requests made with a budget of %d", made, budget)
+			}
+			if asked != budget+1 {
+				t.Fatalf("the budget was asked %d times, want %d (it stops at the first refusal)", asked, budget+1)
+			}
+		})
+	}
+}

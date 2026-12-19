@@ -1687,7 +1687,15 @@ whoever runs `niwa wake run`, by constants with no configuration key:
   prints `niwa wake: checks items aren't read this pass` with the reason.
 - A pass reads at most 10 pull requests. Items on further pull requests are
   unknown `read-limit`. Two sessions on one pull request cost one read: a
-  pull request's answer is kept for the rest of the pass.
+  pull request's answer is kept for the rest of the pass, and answers from
+  it for free.
+- A pass makes at most 30 GitHub requests, every one counted: the pull
+  request, its check runs, its combined status, the fallback's runs list and
+  each jobs read, and every page of each. The client asks before each
+  request and makes none past the 30th. Once they're spent, items on pull
+  requests the pass hasn't read are unknown `read-limit`, and so is an item
+  whose pull request's read ran out part way: a read that didn't finish
+  never answers.
 - The stamp also keeps the `X-RateLimit-Remaining`, `X-RateLimit-Limit` and
   `X-RateLimit-Reset` headers of the last forge answer that carried them.
   While that answer showed under 20% of the limit left and its reset hasn't
@@ -1700,17 +1708,9 @@ whoever runs `niwa wake run`, by constants with no configuration key:
 - A wait whose one wake is already settled costs no read: the record is
   checked before its `checks` items.
 
-An open pull request costs three requests: the pull request, its check runs
-and its combined status. The fallback adds one for the runs list and one for
-each run whose jobs are read. So one pass makes about 30 requests for 10 pull
-requests on the plain path, when each list fits on one page, and at one pass
-every 120 seconds, the most the spacing allows, that's about 900 an hour,
-under a fifth of the 5,000 an hour a token gets, and only while that many
-pull requests have waits on them. The fallback and lists longer than a page
-cost more: on the fallback with single-page lists, up to 14 requests a pull
-request (the pull request, the refused check-runs read, the runs list, the
-jobs of up to 10 runs, and the status). What stops a pass is still the 10 pull requests and the pass's
-60-second budget.
+A pass makes at most 30 GitHub requests, so at one pass every 120 seconds,
+the most the spacing allows, the token is used at most 900 times an hour,
+under a fifth of the 5,000 an hour it gets.
 
 ### When a checks item can't be read
 
@@ -1753,7 +1753,7 @@ The words, and what to do about each:
 | `timeout` | Nothing, unless it keeps happening: the forge was slow, or the waits commands used up the pass's 60 seconds |
 | `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
 | `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included |
-| `read-limit` | Nothing; more than 10 pull requests have waits on them, and the item is read on a pass with fewer |
+| `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
 
 [program-results.md](program-results.md#wake-unknown-reasons) lists the same
 words for programs.

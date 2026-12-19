@@ -2232,4 +2232,4 @@ same word for a session whose last log line is `unknown`.
 | `timeout` | A request passed its 10 seconds, or the pass's 60-second budget was spent |
 | `response-unreadable` | An answer was over 8 MiB, didn't parse, or lacked what the read needs |
 | `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none |
-| `read-limit` | The pass had already read 10 pull requests |
+| `read-limit` | The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read |

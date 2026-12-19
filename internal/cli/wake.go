@@ -75,9 +75,9 @@ the pull request is merged or closed. Only a ref of exactly
 https://github.com/<owner>/<repo>/pull/<n> in a repository the workspace
 declares is read, with the token GITHUB_TOKEN, GH_TOKEN or gh auth token
 gives. The forge is read only when the last pass that read it started 120
-seconds ago or more, for at most 10 pull requests a pass, with 10 seconds a
-request, and not at all while its last answer left under 20% of the rate
-limit before the reset. An item that can't be read is logged unknown, with
+seconds ago or more, for at most 10 pull requests and 30 GitHub requests a
+pass, with 10 seconds a request, and not at all while its last answer left
+under 20% of the rate limit before the reset. An item that can't be read is logged unknown, with
 a reason, and wakes nothing.
 
 Only one pass runs on a host at a time: a pass started while another holds

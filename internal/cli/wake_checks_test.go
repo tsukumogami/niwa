@@ -50,6 +50,11 @@ type checksForge struct {
 	headers map[string]string
 	rate    []string
 	srv     *httptest.Server
+	// fallbackRuns, when set, refuses every check-runs read with the 403
+	// that sends the read to the fallback, lists that many completed
+	// Actions runs at each head, and lists one job, build, in progress, in
+	// each run.
+	fallbackRuns int
 }
 
 func checksSHA(n int) string { return fmt.Sprintf("%040x", n) }
@@ -94,6 +99,24 @@ func (g *checksForge) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if g.fallbackRuns > 0 {
+		switch {
+		case len(parts) == 6 && parts[3] == "commits" && parts[5] == "check-runs":
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"Resource not accessible by integration"}`)
+			return
+		case len(parts) == 5 && parts[3] == "actions" && parts[4] == "runs":
+			runs := make([]string, g.fallbackRuns)
+			for i := range runs {
+				runs[i] = fmt.Sprintf(`{"id":%d,"status":"completed"}`, i+1)
+			}
+			fmt.Fprintf(w, `{"total_count":%d,"workflow_runs":[%s]}`, len(runs), strings.Join(runs, ","))
+			return
+		case len(parts) == 7 && parts[3] == "actions" && parts[4] == "runs" && parts[6] == "jobs":
+			fmt.Fprint(w, `{"total_count":1,"jobs":[{"name":"build","status":"in_progress"}]}`)
+			return
+		}
+	}
 	switch {
 	case len(parts) == 5 && parts[3] == "pulls":
 		n, _ := strconv.Atoi(parts[4])
@@ -130,6 +153,19 @@ func (g *checksForge) asked(prefix string) int {
 }
 
 func (g *checksForge) total() int { return g.asked("/") }
+
+// askedExactly counts the requests whose path is path.
+func (g *checksForge) askedExactly(path string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for _, p := range g.paths {
+		if p == path {
+			n++
+		}
+	}
+	return n
+}
 
 // checksPassFixture is a wake pass fixture whose workspace declares
 // acme/app, whose waits command answers each session from the items file a
@@ -723,5 +759,79 @@ func TestWakeChecksPrintsNoForgeText(t *testing.T) {
 				t.Fatalf("%q carries %q", s, bad)
 			}
 		}
+	}
+}
+
+// budgetSession is the nth of the sessions the request budget test maps.
+func budgetSession(n int) string { return fmt.Sprintf("4b1c0000-5555-4555-8555-%012d", n) }
+
+// A pass makes at most 30 GitHub requests, the fallback's included. On the
+// fallback with three runs a pull request costs seven (the pull request, the
+// refused check runs, the runs list, three jobs reads and the status), so 10
+// sessions on 10 pull requests read four whole, run out part way through the
+// fifth, and leave the rest unread. Every session whose pull request wasn't
+// read to the end is unknown read-limit, logged once across two passes; the
+// four read to the end are running and log nothing.
+func TestWakeChecksRequestBudget(t *testing.T) {
+	f := newChecksPassFixture(t)
+	f.forge.fallbackRuns = 3
+	const sessions = 10
+	for n := 1; n <= sessions; n++ {
+		sid := budgetSession(n)
+		writeFillInMapping(t, f.root, sid, f.inst, workspace.MappingOriginDispatch)
+		f.items(t, sid, checksItem(fmt.Sprintf("https://github.com/acme/app/pull/%d", n), "build"))
+	}
+	var outs []string
+	for pass := 1; pass <= 2; pass++ {
+		before := f.forge.total()
+		outs = append(outs, f.run(t))
+		if made := f.forge.total() - before; made > wakeForgeRequestBudget {
+			t.Fatalf("pass %d made %d requests, want at most %d", pass, made, wakeForgeRequestBudget)
+		}
+	}
+
+	// Which pull requests were read whole, part way, and not at all, by the
+	// first pass's requests.
+	whole, partial := 0, 0
+	for n := 1; n <= sessions; n++ {
+		pulled := f.forge.askedExactly(fmt.Sprintf("/repos/acme/app/pulls/%d", n)) > 0
+		status := f.forge.asked("/repos/acme/app/commits/"+checksSHA(n)+"/status") > 0
+		switch {
+		case pulled && status:
+			whole++
+		case pulled:
+			partial++
+		}
+	}
+	if whole != 4 || partial != 1 {
+		t.Fatalf("%d pull requests read whole and %d part way, want 4 and 1", whole, partial)
+	}
+
+	entries, err := wake.ReadLog(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := map[string]int{}
+	for _, e := range entries {
+		if e.Event != wake.EventUnknown || e.Reason != clidoc.WakeUnknownReadLimit {
+			t.Fatalf("log line %+v, want only unknown read-limit", e)
+		}
+		logged[e.SessionID]++
+	}
+	if len(logged) != sessions-whole {
+		t.Fatalf("%d sessions logged read-limit, want %d: %v", len(logged), sessions-whole, logged)
+	}
+	for sid, n := range logged {
+		if n != 1 {
+			t.Fatalf("session %s logged read-limit %d times across two passes, want once", sid, n)
+		}
+		for i, out := range outs {
+			if !strings.Contains(out, unknownLine(sid, clidoc.WakeUnknownReadLimit)) {
+				t.Fatalf("pass %d output doesn't name %s as read-limit: %q", i+1, sid, out)
+			}
+		}
+	}
+	if f.sent != 0 {
+		t.Fatalf("%d turns sent while every check is running", f.sent)
 	}
 }

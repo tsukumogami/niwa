@@ -26,16 +26,17 @@ import (
 // How often the token is used is bounded on the host, by constants with no
 // configuration key: a pass reads the forge only when the last pass that read
 // it started wakeForgeSpacing ago or more; it reads at most wakeForgePRLimit
-// pull requests; it reads nothing while the last response showed under
+// pull requests; it makes at most wakeForgeRequestBudget GitHub requests,
+// counted by the client before each one, every page and the 403 fallback's
+// included; it reads nothing while the last response showed under
 // wakeRateFloorPercent of the rate limit left before its reset; and each
 // request has wakeForgeRequestTimeout, all of them drawn from the pass's
-// budget. An open pull request costs three requests (the pull request, its
-// check runs and its combined status), so 10 cost about 30, and at one pass
-// every 120 seconds that is at most 900 an hour, under a fifth of the 5,000 a
-// token gets.
+// time budget. At one pass every 120 seconds the request budget is at most
+// 900 requests an hour, under a fifth of the 5,000 a token gets.
 const (
 	wakeForgeSpacing        = 120 * time.Second
 	wakeForgePRLimit        = 10
+	wakeForgeRequestBudget  = 30
 	wakeRateFloorPercent    = 20
 	wakeForgeRequestTimeout = 10 * time.Second
 	// wakeRateResetHorizon bounds how far ahead a remembered reset may lie
@@ -98,9 +99,13 @@ type wakeChecks struct {
 	token     string
 	client    *github.APIClient
 
-	cache  map[string]prAnswer
-	reads  int
-	scopes map[string]scopeLoad
+	cache map[string]prAnswer
+	reads int
+	// requests counts the GitHub requests the client made this pass; the
+	// client asks before each one and is refused past
+	// wakeForgeRequestBudget.
+	requests int
+	scopes   map[string]scopeLoad
 
 	// rate is the latest usable rate-limit answer this pass, nil when none.
 	rate       *github.RateLimit
@@ -242,12 +247,14 @@ func (c *wakeChecks) scope(root string) (*watch.WorkspaceScope, error) {
 
 // read reads one pull request into the cache. It returns an unknown word, and
 // caches nothing, when the read isn't made: the rate limit is low, the pass
-// has read its limit, there is no token, or the budget is spent.
+// has read its pull requests or made its requests, there is no token, or the
+// time budget is spent. A read the request budget cuts off part way is
+// cached read-limit, never as an answer.
 func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number int) string {
 	if c.rateLow() {
 		return clidoc.WakeUnknownRateLimited
 	}
-	if c.reads >= wakeForgePRLimit {
+	if c.reads >= wakeForgePRLimit || c.requests >= wakeForgeRequestBudget {
 		return clidoc.WakeUnknownReadLimit
 	}
 	if !c.tokenDone {
@@ -275,6 +282,13 @@ func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number i
 		c.client = github.NewAPIClient(c.token)
 		c.client.ChecksTimeout = wakeForgeRequestTimeout
 		c.client.OnRateLimit = func(rl github.RateLimit) { c.rate = &rl }
+		c.client.BeforeChecksRequest = func() bool {
+			if c.requests >= wakeForgeRequestBudget {
+				return false
+			}
+			c.requests++
+			return true
+		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, left)
 	began := answerNow()
@@ -347,6 +361,8 @@ func checksFailureWord(err error) string {
 		return clidoc.WakeUnknownServerError
 	case github.ChecksTimeout:
 		return clidoc.WakeUnknownTimeout
+	case github.ChecksBudgetSpent:
+		return clidoc.WakeUnknownReadLimit
 	}
 	return clidoc.WakeUnknownResponseUnreadable
 }
