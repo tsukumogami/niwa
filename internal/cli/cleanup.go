@@ -256,6 +256,9 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	if err != nil {
 		return err
 	}
+	if err := cleanupReviewRefusal(root, target); err != nil {
+		return err
+	}
 	c, err := resolveSessionTarget(root, verbCleanup, target)
 	if err != nil {
 		return err
