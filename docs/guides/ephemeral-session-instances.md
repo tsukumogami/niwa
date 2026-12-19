@@ -380,7 +380,9 @@ each of those files in the instance's managed files with the hash of its
 bytes, its size and its modification time. The rule passes such a file only
 while it still holds those bytes, so a copy a session changed, a file added
 later, or a link put in a file's place keeps the instance like any other
-file the session wrote. The same record lets a failed dispatch's rollback
+file the session wrote. One command differs: `niwa watch discard` deletes a
+review's edited settings files with its instance, after naming them (see
+[Edited settings files](watch-reviews.md#edited-settings-files)). The same record lets a failed dispatch's rollback
 remove an instance that holds nothing else. A later `niwa apply` in the
 instance keeps each record while its file still holds those bytes and never
 deletes the file; once a file has changed, its record goes and the rule
@@ -834,7 +836,9 @@ it kept:
 niwa: kept <instance>: it is the staged review for <owner>/<repo>#<n> (handle <handle>); niwa watch discard <handle> removes it
 ```
 
-and `niwa retire` refuses with `not-dispatched` and the same reason.
+and `niwa retire` refuses with `not-dispatched` and the same reason. `niwa
+cleanup` refuses a review the same way, by whichever name you give it, its
+handle included, before it checks or removes anything.
 
 The keep fails closed in two cases, and both print the reason as a
 could-not-check keep:

@@ -138,6 +138,16 @@ Feature: niwa watch discard removes one staged review by name
     And the noted review is whole
 
   @critical
+  Scenario: cleanup refuses a review, names the discard command and changes nothing
+    When I clean up the noted review by its handle
+    Then the exit code is 1
+    And the error output contains "run niwa watch discard"
+    And the noted review is whole
+    When I discard the noted review by its handle
+    Then the exit code is 0
+    And nothing is left of the noted review
+
+  @critical
   Scenario: a name with --source, and a name no review has, exit 2
     When I discard the staged review of "acme/widget#7" by its handle with "--yes --source github"
     Then the exit code is 2
