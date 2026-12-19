@@ -191,6 +191,14 @@ type Command struct {
 	// through a wrapper or shell text. A caller that trusts a command by
 	// its exact words (a role entry) trusts only a First one.
 	First bool
+	// Emits, when set, is the source text of what the command writes where
+	// a later command could read it as shell text: the words of an echo,
+	// print or printf, or the here-document and here-string bodies a cat
+	// or tee copies, as written on the line (expansions unexpanded). It is
+	// set only when that output goes to a file, a pipe or a substitution
+	// (tee's file operands count as a file), so a writer printing to the
+	// terminal has none.
+	Emits string
 }
 
 // WriteTarget is a literal path a command writes, removes or renames: a
