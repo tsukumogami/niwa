@@ -1024,10 +1024,11 @@ recorded `held` with reason `review-path-missing`.
    command and koto off `PATH`.
 8. **The process-lifetime probe.** This runs Decision 1's three background
    jobs in a local VM on the pinned Claude Code version and records the
-   results in the guide. It runs before step 7 ships, and again on each
-   version bump. It doesn't gate the release, since every outcome is
-   already held and alerted, but a result unlike the design's assumption is
-   reported before step 7 lands.
+   results in the guide. It runs once the running hold and its overdue
+   alert have shipped, and again on each version bump. It doesn't gate the
+   release, since every outcome is already held and alerted, but a result
+   unlike the design's assumption is reported before dialog clearing is
+   built.
 9. **Dialog clearing.** This adds the live-waiting path behind the arm,
    shipped only after the VM probe passes on the pinned Claude Code version.
 10. **Guides.** This adds a wake section in `session-watcher.md` (or a new
