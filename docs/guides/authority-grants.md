@@ -1096,13 +1096,18 @@ What each placement may do:
   destroy the instance only when there is at least one such session and
   every one is in its subtree. An instance no session records is a person's
   to destroy (`not-dispatched`), and so is the whole workspace. A scheduled
-  job with no terminal is refused too, unless the machine config lists the
-  command in `[global] unattended_person_commands = ["destroy"]`. That key
-  lets through only a caller whose one mark is that it has no terminal (no
-  caller key, no agent variable, every ancestor read and none an agent). It
-  never lets through an agent or a caller with an ancestor niwa couldn't read,
-  only the machine config is read for it, and each use is recorded in
-  `~/.niwa/unattended.log` with the command and the instance.
+  job with no terminal is refused too, unless the account's
+  `~/.config/niwa/config.toml` lists the command in
+  `[global] unattended_person_commands = ["destroy"]`. That key lets through
+  only a caller whose one mark is that it has no terminal (no caller key, no
+  agent variable, every ancestor read and none an agent). It never lets
+  through an agent or a caller with an ancestor niwa couldn't read. The home
+  is the account's, from the user database, as for `[[instance_roles]]`: the
+  key isn't read from a workspace's or overlay's config, and isn't read at
+  all when `HOME` or `XDG_CONFIG_HOME` names a directory other than that home
+  or its `.config`, since the caller sets both for its own command. Each use
+  is recorded in the account home's `.niwa/unattended.log` with the command
+  and the target, the instance or the workspace root.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
   and a Codex worker after a resume, and, outside the commands that place

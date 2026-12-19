@@ -102,8 +102,8 @@ doesn't reach this check. A ! command typed in an agent session runs as that
 session.
 
 A scheduled job (cron, a launchd job, a systemd unit) has no terminal, so it
-is refused too unless the machine config (~/.config/niwa/config.toml, or
-$XDG_CONFIG_HOME/niwa/config.toml) lists the command:
+is refused too unless the account's ~/.config/niwa/config.toml lists the
+command:
 
   [global]
   unattended_person_commands = ["destroy"]
@@ -111,9 +111,13 @@ $XDG_CONFIG_HOME/niwa/config.toml) lists the command:
 The key lets through, as a person, only a caller whose one mark is that it
 has no terminal: no caller key, no agent variable, every ancestor read and
 none an agent. It never lets through an agent or a caller with an ancestor
-niwa couldn't read, and a workspace's or overlay's config can't set it. Each
-use is recorded in ~/.niwa/unattended.log with the command and the instance
-or workspace root; a use that can't be recorded isn't let through.
+niwa couldn't read. The home is the account's, from the user database, and
+the key is read from no other file: not from a workspace's or overlay's
+config, and not at all when HOME or XDG_CONFIG_HOME names a directory other
+than that home or its .config, since the caller sets both for its own
+command. Each use is recorded in the account home's .niwa/unattended.log
+with the command and the target (the instance, or the workspace root); a use
+that can't be recorded isn't let through.
 
 By default, destroy refuses an instance that holds work it can't prove is
 safe to lose, and removes nothing. It refuses on everything its scan of the
