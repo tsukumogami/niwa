@@ -12,6 +12,7 @@ import (
 var (
 	fSessions = foldKey("sessions")
 	fAttach   = foldKey("attach.state")
+	fAttachLk = foldKey("attach.lock")
 )
 
 // LiftPaths returns the instance-relative paths a role's writes entry must
@@ -21,11 +22,13 @@ var (
 // names (env.WorktreeRepo). It returns nil when no role can lift the write:
 // p can't be placed against the instance root; an anchor covers it; it names
 // a component on the never-list (any .claude, .mcp.json, .git, .niwa-launch,
-// .niwa-lineage or .niwa-lineage-authority, or a .niwa's wake, sessions or
-// attach.state); it is a hard link to a protected file; it is a directory
-// holding a protected name, a symbolic link or such a hard link anywhere
-// below it, or more entries than MaxGlobEntries; or its .niwa component is
-// the instance's own, one no worktree record maps, or has nothing after it.
+// .niwa-lineage or .niwa-lineage-authority, or a .niwa's wake, sessions,
+// attach.state or attach.lock); it is a hard link to a protected file; it is
+// a directory holding a protected name, a symbolic link or such a hard link
+// anywhere below it, or more entries than MaxGlobEntries; or its .niwa
+// component is the instance's own, one no worktree record maps, or has
+// nothing after it; or, mapped, as written or resolved, it has a second .niwa
+// component.
 // What is left is a write protected only by a .niwa directory below the
 // instance root.
 func LiftPaths(p string, env PathEnv) []string {
@@ -50,7 +53,7 @@ func LiftPaths(p string, env PathEnv) []string {
 		if !ok {
 			return nil
 		}
-		if rel, ok = mapWorktree(rel, env); !ok || neverLift(foldAll(rel)) || !niwaBelow(foldAll(rel)) {
+		if rel, ok = mapWorktree(rel, env); !ok || neverLift(foldAll(rel)) || !niwaBelow(foldAll(rel)) || nestedNiwa(foldAll(rel)) {
 			return nil
 		}
 		out = append(out, strings.Join(rel, "/"))
@@ -69,7 +72,7 @@ func neverLift(cs []string) bool {
 		case fClaude, fMCP, fGit, fNiwaLaunch, fRecordCopies, fLineage:
 			return true
 		case fNiwa:
-			if i+1 < len(cs) && (cs[i+1] == fWake || cs[i+1] == fSessions || cs[i+1] == fAttach) {
+			if i+1 < len(cs) && (cs[i+1] == fWake || cs[i+1] == fSessions || cs[i+1] == fAttach || cs[i+1] == fAttachLk) {
 				return true
 			}
 		}
@@ -86,6 +89,21 @@ func niwaBelow(cs []string) bool {
 		}
 	}
 	return false
+}
+
+// nestedNiwa reports whether the folded instance-relative path cs has a .niwa
+// component after its first. A .niwa inside a lifted one may be a copy of the
+// instance's own, or reached through a link the same command line creates,
+// copies or moves in, which the gate can't inspect before the line runs, so
+// no role lifts a write there.
+func nestedNiwa(cs []string) bool {
+	n := 0
+	for _, c := range cs {
+		if c == fNiwa {
+			n++
+		}
+	}
+	return n > 1
 }
 
 // instanceRel returns q's components below the instance root, as written,
