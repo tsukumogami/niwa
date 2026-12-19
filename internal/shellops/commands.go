@@ -4409,11 +4409,10 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		base = name
 	}
 	var operands []arg
+	// The options of a cp, install, mv or ln aren't here: readCopyOption
+	// reads them.
 	valueOpts := map[string]bool{}
 	switch base {
-	case "cp", "install", "mv", "ln":
-		// -T (--no-target-directory) takes no value.
-		valueOpts = opts("-t", "-S", "--suffix", "-m", "--mode", "-o", "--owner", "-g", "--group", "--target-directory")
 	case "truncate":
 		valueOpts = opts("-s", "--size", "-r", "--reference")
 	case "chown", "chmod", "chgrp":
@@ -4482,6 +4481,9 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 					i++
 				}
 				continue
+			case o.value && o.whole && (len(operands) == 0 || strings.HasPrefix(a.val, "--")):
+				i++
+				continue
 			case o.value && len(operands) == 0 && i+1 < len(rest) && strings.HasPrefix(rest[i+1].val, "-"):
 				// The next word is this option's value, not an option. One
 				// that doesn't look like an option is left as an operand.
@@ -4545,17 +4547,35 @@ type copyOption struct {
 	target, attached bool
 	dir              string
 	// value: the word ends with another option whose value is the next word.
-	// The options writer's valueOpts holds whole aren't reported.
 	value bool
+	// whole: the word is that option alone, by its full name (-S, --suffix),
+	// not in a group, abbreviated, or an option only a BSD command has.
+	whole bool
+}
+
+// copyValueOptions are the options of each command that copies, moves or
+// links that take a value, beside -t and --target-directory, which all four
+// have. short are the single letters, bsd the ones only BSD's command gives a
+// value, long the long names that need one (--backup's is optional). The same
+// letter differs by command: -g is install's group, but a cp or mv that has it
+// (--progress) gives it no value. Only readCopyOption reads this.
+var copyValueOptions = map[string]struct {
+	short, bsd string
+	long       []string
+}{
+	"cp":      {short: "S", long: []string{"--no-preserve", "--sparse", "--suffix"}},
+	"mv":      {short: "S", long: []string{"--suffix"}},
+	"install": {short: "Smog", bsd: "BfM", long: []string{"--group", "--mode", "--owner", "--strip-program", "--suffix"}},
+	"ln":      {short: "S", long: []string{"--suffix"}},
 }
 
 // copyLongOptions are the long options of each GNU command that copies,
-// moves or links, without --help and --version. All of them are listed, the
-// ones that take no value too, since an abbreviation is read against every
-// name the command has.
+// moves or links, without --help and --version, and the --progress uutils'
+// cp and mv add. All of them are listed, the ones that take no value too,
+// since an abbreviation is read against every name the command has.
 var copyLongOptions = map[string][]string{
-	"cp":      {"--archive", "--attributes-only", "--backup", "--context", "--copy-contents", "--debug", "--dereference", "--force", "--interactive", "--keep-directory-symlink", "--link", "--no-clobber", "--no-dereference", "--no-preserve", "--no-target-directory", "--one-file-system", "--parents", "--path", "--preserve", "--recursive", "--reflink", "--remove-destination", "--sparse", "--strip-trailing-slashes", "--suffix", "--symbolic-link", "--target-directory", "--update", "--verbose"},
-	"mv":      {"--backup", "--context", "--debug", "--exchange", "--force", "--interactive", "--no-clobber", "--no-copy", "--no-target-directory", "--strip-trailing-slashes", "--suffix", "--target-directory", "--update", "--verbose"},
+	"cp":      {"--archive", "--attributes-only", "--backup", "--context", "--copy-contents", "--debug", "--dereference", "--force", "--interactive", "--keep-directory-symlink", "--link", "--no-clobber", "--no-dereference", "--no-preserve", "--no-target-directory", "--one-file-system", "--parents", "--path", "--preserve", "--progress", "--recursive", "--reflink", "--remove-destination", "--sparse", "--strip-trailing-slashes", "--suffix", "--symbolic-link", "--target-directory", "--update", "--verbose"},
+	"mv":      {"--backup", "--context", "--debug", "--exchange", "--force", "--interactive", "--no-clobber", "--no-copy", "--no-target-directory", "--progress", "--strip-trailing-slashes", "--suffix", "--target-directory", "--update", "--verbose"},
 	"install": {"--backup", "--compare", "--context", "--debug", "--directory", "--group", "--mode", "--no-target-directory", "--owner", "--preserve-context", "--preserve-timestamps", "--strip", "--strip-program", "--suffix", "--target-directory", "--verbose"},
 	"ln":      {"--backup", "--directory", "--force", "--interactive", "--logical", "--no-dereference", "--no-target-directory", "--physical", "--relative", "--suffix", "--symbolic", "--target-directory", "--verbose"},
 }
@@ -4590,31 +4610,23 @@ func copyLongOption(base, name string) string {
 // (-rt DIR, -ftDIR). An option before the t that takes a value takes the rest
 // of the group, so the t is part of that value (-St).
 func readCopyOption(base, word string) copyOption {
+	valued := copyValueOptions[base]
 	if strings.HasPrefix(word, "--") {
 		name, v, attached := strings.Cut(word, "=")
-		switch full := copyLongOption(base, name); full {
-		case "--target-directory":
+		full := copyLongOption(base, name)
+		if full == "--target-directory" {
 			return copyOption{target: true, attached: attached, dir: v}
-		case "--suffix", "--mode", "--owner", "--group":
-			return copyOption{value: !attached && name != full}
-		case "--strip-program":
-			return copyOption{value: !attached}
 		}
-		return copyOption{}
-	}
-	valued := "Smog"
-	if base == "install" {
-		// BSD install's -B, -f and -M take a value too.
-		valued += "BfM"
+		return copyOption{value: !attached && slices.Contains(valued.long, full), whole: name == full}
 	}
 	for k := 1; k < len(word); k++ {
 		if word[k] == 't' {
 			v := word[k+1:]
 			return copyOption{target: true, attached: v != "", dir: v}
 		}
-		if strings.IndexByte(valued, word[k]) >= 0 {
-			whole := len(word) == 2 && strings.IndexByte("Smog", word[k]) >= 0
-			return copyOption{value: k == len(word)-1 && !whole}
+		short := strings.IndexByte(valued.short, word[k]) >= 0
+		if short || strings.IndexByte(valued.bsd, word[k]) >= 0 {
+			return copyOption{value: k == len(word)-1, whole: short && len(word) == 2}
 		}
 	}
 	return copyOption{}
