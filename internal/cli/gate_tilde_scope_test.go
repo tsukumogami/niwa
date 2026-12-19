@@ -71,9 +71,13 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 	for _, c := range []string{
 		"source f; echo x > settings.json",
 		". f; echo x > settings.json",
-		"source .venv/bin/activate && cmd > out",
+		"source .venv/bin/activate.sh && cmd > out",
+		"source activate && cmd > out",
+		"source ~/.cargo/env2; echo x > settings.json",
 		"source f; cp x settings.json",
 		"source f; cd sub; echo x > settings.json",
+		// A pipeline's last command runs in this shell and keeps its reason.
+		"true | source x; echo x > settings.json",
 	} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		if doc.Verdict == gate.VerdictNone {
@@ -81,14 +85,24 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(doc.Reason, "a sourced file may change directory") ||
-			!strings.Contains(doc.Reason, "only the working directory carries over") || strings.Contains(doc.Reason, "as its own command") {
-			t.Errorf("%s: reason %q, want one naming the sourced file and the way out", c, doc.Reason)
+			!strings.Contains(doc.Reason, "a separate command starts in the same directory") ||
+			!strings.Contains(doc.Reason, "[gate] sourced_keeps_dir") || strings.Contains(doc.Reason, "as its own command") {
+			t.Errorf("%s: reason %q, want one naming the sourced file, the way out and the key that lifts it", c, doc.Reason)
 		}
 	}
 	for _, c := range []string{
 		"source f; echo x > /tmp/out",
 		"source f; cd /tmp; echo x > out",
 		"source f; cat notes.txt",
+		// A virtual environment's activate script and the common
+		// toolchain environment scripts only set variables.
+		". ./venv/bin/activate && pip freeze > requirements.txt",
+		"source .venv/bin/activate && pytest > out.txt",
+		"source /opt/py/env/bin/activate; echo x > out.txt",
+		"source ~/.cargo/env && cargo build > log.txt",
+		". ~/.nvm/nvm.sh; nvm use > out.txt",
+		"source ~/.sdkman/bin/sdkman-init.sh; echo x > out.txt",
+		"source ~/.ghcup/env; echo x > out.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
@@ -133,16 +147,26 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"true | cd $HOME/.claude; echo x > settings.json",
 		"true | { cd $HOME/.claude; }; echo x > settings.json",
 		"true | eval 'cd /tmp'; echo x > settings.json",
-		// The previous directory and the stack aren't followed, so going
-		// back to them loses the directory whether or not anything was
-		// sourced.
+		// A move past what the line itself went through: a previous
+		// directory or a stack entry the walker doesn't know.
 		"cd $HOME/.claude; cd /tmp; cd -; echo x > settings.json",
 		"cd $HOME/.claude; cd /tmp; cd ~-; echo x > settings.json",
 		"cd /tmp; OLDPWD=$HOME/.claude; cd -; echo x > settings.json",
+		"OLDPWD=/x; cd /tmp; cd -; echo x > notes.txt",
+		"cd /tmp; OLDPWD=/x cd -; echo x > notes.txt",
+		"cd -; echo x > notes.txt",
 		"pushd $HOME/.claude; pushd /tmp; popd; echo x > settings.json",
 		"pushd $HOME/.claude; pushd /tmp; pushd; echo x > settings.json",
 		"pushd $HOME/.claude; pushd /tmp; pushd +1; echo x > settings.json",
-		"cd /tmp; cd -; echo x > notes.txt",
+		"pushd /tmp; popd; popd; echo x > notes.txt",
+		"popd; echo x > notes.txt",
+		"pushd /tmp; cd /etc; popd; echo x > notes.txt",
+		"pushd /tmp; popd +1; echo x > notes.txt",
+		// zsh's cd +N and -N, and chdir, go to a stack entry.
+		"cd ~/.claude; pushd /tmp; cd +1; echo x > settings.json",
+		"cd ~/.claude; pushd /tmp; cd -1; echo x > settings.json",
+		"cd ~/.claude; pushd /tmp; chdir +1; echo x > settings.json",
+		"cd /tmp; cd +0; echo x > notes.txt",
 	} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		if doc.Verdict == gate.VerdictNone {
@@ -154,9 +178,31 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		}
 		// A separate command starts in the directory this one left, so the
 		// way out is the absolute path, not running the move on its own.
-		if strings.Contains(doc.Reason, "as its own command") || !strings.Contains(doc.Reason, "only the working directory carries over") {
+		if strings.Contains(doc.Reason, "as its own command") || !strings.Contains(doc.Reason, "a separate command starts in the same directory") {
 			t.Errorf("%s: reason %q, want the absolute path first and no advice to run the move on its own", c, doc.Reason)
 		}
+	}
+	for _, c := range []string{
+		"cd ~/.claude; cd /tmp; cd +1; echo x > notes.txt",
+	} {
+		doc := bash(t, inst, showSessionA, c, "default")
+		if !strings.Contains(doc.Reason, "cd +N") {
+			t.Errorf("%s: reason %q, want one naming cd +N", c, doc.Reason)
+		}
+	}
+	// The previous directory after a known cd, and a stack the line builds,
+	// are followed: going back to a protected directory is a plain
+	// gate-write.
+	for _, c := range []string{
+		"cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"cd ~/.claude; cd /tmp; cd ~-; echo x > settings.json",
+		"cd ~/.claude; cd /tmp; cd -; cd -; cd -; echo x > settings.json",
+		"cd ~/.claude && cd /tmp && cd ~-/ && echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
+		"cd ~/.claude; pushd /tmp; popd; echo x > settings.json",
+		"cd ~/.claude; pushd /tmp; pushd /etc; popd; popd; echo x > settings.json",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
 	}
 	for _, c := range []string{
 		"eval echo hi; echo x > notes.txt",
@@ -165,7 +211,41 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"f() { g; }; g() { echo hi; }; f; echo x > notes.txt",
 		"alias ll='ls -la'\nll\necho x > notes.txt",
 		"true | echo hi; echo x > notes.txt",
+		// Going back to where the line was, through what it built.
+		"pushd x && make && popd && echo done > status.txt",
+		"cd build && make && cd - && echo ok > status.txt",
+		"cd /tmp; cd -; echo x > notes.txt",
+		"pushd /tmp; popd; echo x > notes.txt",
+		"cd /tmp; cd ~-; echo x > notes.txt",
+		"pushd a; pushd b; popd; popd; echo x > notes.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}
+
+// TestGateHookSourcedKeepsDir pins the base config's [gate]
+// sourced_keeps_dir: a file it lists keeps the directory when sourced, one
+// it doesn't is unresolved as before, and an overlay can't add to it.
+func TestGateHookSourcedKeepsDir(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, checkPolicy+"\n[gate]\nsourced_keeps_dir = [\"/opt/tools/env.sh\", \"~/.config/dev-env.sh\"]\n")
+	inst := w.instance(t, "ws-1")
+	writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	for _, c := range []string{
+		"source /opt/tools/env.sh; echo x > notes.txt",
+		". /opt/tools/env.sh && make > log.txt",
+		"source ~/.config/dev-env.sh; echo x > notes.txt",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	for _, c := range []string{
+		"source /opt/tools/other.sh; echo x > notes.txt",
+		"source /opt/tools/env.sh.bak; echo x > notes.txt",
+	} {
+		doc := bash(t, inst, showSessionA, c, "default")
+		if doc.Verdict == gate.VerdictNone || !strings.Contains(doc.Reason, "[gate] sourced_keeps_dir") {
+			t.Errorf("%s: verdict %q reason %q, want unresolved naming the key", c, doc.Verdict, doc.Reason)
+		}
 	}
 }
