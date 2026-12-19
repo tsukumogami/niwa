@@ -55,6 +55,9 @@ type Links struct {
 	// linked is each session a followed link places under a dispatcher.
 	// HasDispatcher reads it.
 	linked map[string]bool
+	// linkedDispatch is each dispatch id a followed link places under a
+	// dispatcher, its session mapped or not. DispatchHasDispatcher reads it.
+	linkedDispatch map[string]bool
 }
 
 // followedSource reports whether a parent link with this source is followed.
@@ -146,6 +149,7 @@ func ReadLinks(root string) (Links, error) {
 		linkedDispatch[c.dispatch] = true
 		l.children[p] = append(l.children[p], c.dispatch)
 	}
+	l.linkedDispatch = linkedDispatch
 	for d := range linkedDispatch {
 		for _, s := range l.sessionsOf[d] {
 			l.linked[s] = true
@@ -172,6 +176,13 @@ func (l Links) childDispatches(d string) []string {
 // session's subtree but its own.
 func (l Links) HasDispatcher(session string) bool {
 	return l.linked[session]
+}
+
+// DispatchHasDispatcher is HasDispatcher for a dispatch id, whose session
+// need not be mapped any more: a worker that ended and was reaped keeps the
+// lineage entry that links it.
+func (l Links) DispatchHasDispatcher(dispatch string) bool {
+	return l.linkedDispatch[dispatch]
 }
 
 // Children is the mapped sessions session dispatched directly, through a
@@ -231,6 +242,27 @@ func (l Links) Subtree(session string) map[string]bool {
 	if !ok {
 		return out
 	}
+	for c := range l.SubtreeDispatches(session) {
+		if c == d {
+			continue
+		}
+		for _, s := range l.sessionsOf[c] {
+			out[s] = true
+		}
+	}
+	return out
+}
+
+// SubtreeDispatches is the dispatch ids in session's dispatch subtree: its
+// own and every dispatch a followed link places below it, whether or not
+// that dispatch's session is still mapped. A worker that ended and was
+// reaped keeps its lineage entry, so its dispatch is still here when its
+// session is gone from Subtree. A session with no mapped dispatch has none.
+func (l Links) SubtreeDispatches(session string) map[string]bool {
+	d, ok := l.dispatchOf[session]
+	if !ok {
+		return map[string]bool{}
+	}
 	// seen guards the walk against a loop the entries describe: each is
 	// written by any process of the same user.
 	seen := map[string]bool{d: true}
@@ -244,10 +276,7 @@ func (l Links) Subtree(session string) map[string]bool {
 			}
 			seen[c] = true
 			queue = append(queue, c)
-			for _, s := range l.sessionsOf[c] {
-				out[s] = true
-			}
 		}
 	}
-	return out
+	return seen
 }

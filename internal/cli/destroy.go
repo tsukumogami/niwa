@@ -88,6 +88,19 @@ Behavior depends on where you run it from and which arguments are provided:
   Anywhere else under the workspace root (a directory that is not an
   instance, a worktree, or the root itself), destroy refuses.
 
+Before anything else, destroy places its caller, as niwa cleanup does. A
+person at a terminal outside any agent session may destroy any instance and
+the workspace. A dispatched agent session may destroy an instance only when
+at least one session records it and every such session is in the caller's
+own dispatch subtree; a worker that has ended and been reaped still counts
+through its lineage entry. Every other caller is refused, with nothing
+removed and no lock taken: an agent session aimed at another session's
+instance, at an instance no session records (one made by hand, or before
+lineage) or at the whole workspace, an agent session niwa can't identify,
+and a caller with no terminal that isn't a dispatched session. --force
+doesn't reach this check. A ! command typed in an agent session runs as that
+session.
+
 By default, destroy refuses an instance that holds work it can't prove is
 safe to lose, and removes nothing. It refuses on everything its scan of the
 repositories finds (uncommitted, unpushed and stashed work, among others) and
@@ -378,6 +391,13 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 // wrapper drops the user out of any directory destroy just removed.
 func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingPath string, force bool) error {
 	if err := workspace.ValidateInstanceDir(instanceDir); err != nil {
+		return err
+	}
+
+	// Who runs this is settled first, before the lock, the pre-removal checks
+	// and the scan, and --force doesn't reach it: an agent session destroys
+	// only an instance whose every session is in its own dispatch subtree.
+	if err := destroyCallerRefusal(workspaceRoot, instanceDir, destroyPlace(workspaceRoot)); err != nil {
 		return err
 	}
 
@@ -805,6 +825,10 @@ func runDestroyPick(cmd *cobra.Command, workspaceRoot string, instances []string
 // Writes a landing path equal to the workspace's parent so the shell wrapper
 // drops the user out of the deleted directory.
 func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr error) {
+	// Removing the workspace root is a person's, settled before any lock.
+	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy", destroyPlace(workspaceRoot)); err != nil {
+		return err
+	}
 	parent := filepath.Dir(workspaceRoot)
 
 	// The workspace was empty when it was enumerated. An instance restored
@@ -903,6 +927,11 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 // writeLandingPath. On a mismatch or EOF the workspace stays intact AND no
 // landing path is written, so the shell stays where it was.
 func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (retErr error) {
+	// --workspace is a person's, settled before the confirmation, the scan
+	// and every instance's lock.
+	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy --workspace", destroyPlace(workspaceRoot)); err != nil {
+		return err
+	}
 	workspaceName, err := loadWorkspaceName(workspaceRoot)
 	if err != nil {
 		return fmt.Errorf("resolving workspace name for confirmation: %w", err)

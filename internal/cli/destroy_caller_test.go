@@ -117,7 +117,7 @@ func assertDestroyRefused(t *testing.T, root string, locks *[]string, err error,
 	if got, _ := refusalReasonAndDetail(err); got != clidoc.ReasonWord(reason) {
 		t.Errorf("refusal reason %q, want %q: %v", got, reason, err)
 	}
-	for _, want := range []string{"niwa destroy " + inst, personTerminal} {
+	for _, want := range []string{"niwa destroy " + inst, personOutsideSessions, "nothing was destroyed"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q doesn't say %q", err.Error(), want)
 		}
@@ -169,6 +169,27 @@ func TestDestroyAManagerDestroysItsOwnWorkersInstance(t *testing.T) {
 func TestDestroyAManagerDestroysItsReapedWorkersInstance(t *testing.T) {
 	root, _ := destroyCallerFixture(t)
 	assertDestroyed(t, root, runDestroyAs(t, destroyManagerA, false, destroyReapInst), destroyReapInst)
+}
+
+// A reaped worker another manager dispatched is still that manager's: its
+// lineage entry places it outside the caller's subtree, so it is refused.
+func TestDestroyRefusesASiblingsReapedWorkersInstance(t *testing.T) {
+	root, locks := destroyCallerFixture(t)
+	if err := workspace.CreateLineageEntry(root, lineage.Entry{
+		DispatchID:     "d4d4d4d4-0000-4000-8000-0000000000d4",
+		Instance:       destroyBareInst,
+		Agent:          "claude",
+		Origin:         lineage.OriginDispatch,
+		WrittenAt:      "2026-12-18T12:00:00Z",
+		SessionID:      "d4d4d4d4-0000-4000-8000-000000000004",
+		ParentSession:  lineage.Link{ID: lineageManagerB, Source: linksource.Keyed},
+		ParentDispatch: lineage.Link{ID: lineageManagerBDispatch, Source: linksource.Keyed},
+		Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := runDestroyAs(t, destroyManagerA, true, destroyBareInst)
+	assertDestroyRefused(t, root, locks, err, destroyBareInst, clidoc.ReasonSessionContext)
 }
 
 // An instance no mapping and no lineage entry records, one made by hand or

@@ -444,8 +444,20 @@ func runNiwaElements(s *testState, cwd string, args []string) error {
 	return runRecorded(s, cwd, append([]string{s.binPath}, args...))
 }
 
-// runRecorded runs argv from cwd and records its output and exit code.
+// runRecorded runs argv from cwd and records its output and exit code. A
+// niwa destroy runs with a controlling terminal, as a person runs it (see
+// runRecordedAtATerminal); a step about who may destroy runs it with none
+// through runRecordedNoTerminal.
 func runRecorded(s *testState, cwd string, args []string) error {
+	if len(args) > 1 && args[0] == s.binPath && args[1] == "destroy" {
+		return runRecordedAtATerminal(s, cwd, args)
+	}
+	return runRecordedNoTerminal(s, cwd, args)
+}
+
+// runRecordedNoTerminal is runRecorded with the suite's own process state:
+// no controlling terminal on a CI runner.
+func runRecordedNoTerminal(s *testState, cwd string, args []string) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
 	cmd.Env = s.buildEnv()
@@ -493,6 +505,21 @@ func iRunFromWorkspaceRoot(ctx context.Context, command string) (context.Context
 		command = strings.ReplaceAll(command, "{repo:"+repoName+"}", repoURL)
 	}
 	return ctx, runNiwa(s, s.workspaceRoot, command)
+}
+
+// iRunFromWorkspaceWithNoTerminal is iRunFromWorkspace for a niwa command
+// run with no controlling terminal, as a script on a CI runner runs it: a
+// niwa destroy is not given the terminal runRecorded gives it.
+func iRunFromWorkspaceWithNoTerminal(ctx context.Context, command, workspace string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	args := strings.Fields(command)
+	if len(args) > 0 && args[0] == "niwa" {
+		args[0] = s.binPath
+	}
+	return ctx, runRecordedNoTerminal(s, filepath.Join(s.workspaceRoot, workspace, ".niwa"), args)
 }
 
 func iRunFromWorkspace(ctx context.Context, command, workspace string) (context.Context, error) {
