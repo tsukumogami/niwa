@@ -61,14 +61,24 @@ func TestGateExplainRoleWrites(t *testing.T) {
 		}
 	}
 
-	in, _ := json.Marshal(map[string]string{"file_path": filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks", "pre.sh"), "content": "x"})
-	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--tool", "Write", "--input", string(in))
-	var doc gate.ExplainDoc
-	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
-		t.Fatalf("Write explain: %v\n%s%s", err, r.stdout, r.stderr)
+	for _, dir := range []string{"public/dot-niwa", ".niwa/worktrees/dot-niwa-aaaa1111"} {
+		for _, tool := range []string{"Write", "Edit", "MultiEdit"} {
+			in, _ := json.Marshal(map[string]string{"file_path": filepath.Join(inst, filepath.FromSlash(dir), ".niwa", "hooks", "pre.sh")})
+			r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--tool", tool, "--input", string(in))
+			var doc gate.ExplainDoc
+			if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+				t.Fatalf("%s explain: %v\n%s%s", tool, err, r.stdout, r.stderr)
+			}
+			if got := doc.Results[0]; got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" {
+				t.Errorf("%s tool under %s = %+v, want none by role:config-edit", tool, dir, got)
+			}
+		}
 	}
-	if got := doc.Results[0]; got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" {
-		t.Errorf("Write tool = %+v, want none by role:config-edit", got)
+
+	// Two writes in one call are refused, naming the fix.
+	two := "echo x > public/dot-niwa/.niwa/hooks/a.sh && echo x > public/dot-niwa/.niwa/hooks/b.sh"
+	if got := explainResults(t, inst, showSessionA, two)[0]; got.Verdict != gate.VerdictDeny || !strings.Contains(got.Reason, "one write per Bash call") {
+		t.Errorf("%s = %+v, want deny naming one write per Bash call", two, got)
 	}
 
 	denied := map[string]string{

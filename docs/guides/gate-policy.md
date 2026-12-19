@@ -589,29 +589,32 @@ The path is checked both as written and with every symlink resolved, and
 both must be named by the session's entries, so a symlink already in the
 checkout can't carry a lifted write somewhere else. A link the same command
 line creates, copies or moves in doesn't exist yet when the gate decides, so
-the gate can't resolve it. Two kinds of write that a role lifts as a call of
-their own are therefore refused on a longer line:
+the gate can't resolve it. So a Bash write is lifted only when the whole call
+is one simple command with its redirects:
 
-- **A write at, or inside, another write target on the same line.** After
-  `cp -R src public/dot-niwa/.niwa/hooks/d`, a write to
-  `public/dot-niwa/.niwa/hooks/d/x` on that line is refused, and so is a
-  second write to `.../hooks/d` itself, since `src` may hold a link or be
-  one. The paths are compared as written and resolved, so another spelling of
-  the same directory counts. A write in a loop, or in the command `xargs`,
-  `find -exec`, `fd -x` or `parallel` runs, counts as more than one.
-  `cp a.sh .../hooks/ && chmod +x .../hooks/a.sh` is refused this way too.
-- **A write on a line with a command niwa can't list every path of.** niwa
-  knows where the shell's own commands and the common file commands write,
-  and which git subcommands leave the working tree alone (`add`, `commit`,
-  `status`, `diff` and the like). Any other program on the line, such as
-  `tar`, `unzip`, `ditto`, `rsync`, `git clone`, `git checkout`, `make` or a
-  script, may put a link at a path the gate doesn't see, so no write on that
-  line is lifted, whether or not its path exists yet.
+- Only `cd <literal directory>` and `mkdir -p <literal paths>` may come
+  before it, joined by `&&`. `mkdir -p .../hooks/n && cp a.sh .../hooks/n/`
+  is lifted.
+- The command may be any program: `python3 gen.py > .../hooks/a.sh` is
+  lifted, and so is a redirect alone, `> .../hooks/a.sh`.
+- Anything else on the line means no lift: a second statement, a pipeline,
+  `&`, `!`, a compound command, a function, `[[ ]]`, a command that runs
+  another (`env`, `sh -c`, `xargs`, `find -exec`), a command, process or
+  arithmetic substitution, an assignment, or an operation the gate can't
+  resolve. Two writes side by side are refused this way too.
+- `cp`, `mv`, `install`, `ln` and `rsync` with one source are lifted as any
+  command is; the source is a literal or one quoted word, such as `"$SRC"`.
+  With several sources, the copy is lifted only if it isn't recursive and
+  doesn't keep links (no `-R`, `-r`, `-a`, `-P` or `-d`, and no long option
+  but a few harmless ones), every source is a literal or has a glob in its
+  last component only, and no two literals share a name. So `cp *.sh
+  .../hooks/` is lifted and `cp -R s1/ s2/ .../hooks/` isn't. A glob counts
+  as several sources. `ln` with several is never lifted.
 
-Each reason says to run the write as a separate Bash call, and the gate then
-resolves whatever the earlier call left. Two writes side by side, neither
-inside the other, are each lifted. Any other refused write names what would
-lift it: the declared role whose entry names it, or the base
+The reason says to make one write per Bash call, or to use the Write or Edit
+tool, which a role lifts in the same places. Split that way, each call is
+decided against what the earlier one left. Any other refused write names what
+would lift it: the declared role whose entry names it, or the base
 `[authority.roles.<name>] writes` key when no entry does, or that no role
 lifts it.
 
@@ -760,8 +763,12 @@ and the like are unresolved operations, covered by the unresolved rule.
 ### Protected paths
 
 A write to the gate's own surface is `gate-write`, denied to every session,
-bound or not, with no binding read. The surface is matched by pattern, so no repo, worktree or
-instance is missed:
+bound or not, with one exception: a write under a repository's own `.niwa/`
+that a `writes` entry of a role the session holds names (see [Letting a role
+write under a repository's
+`.niwa`](#letting-a-role-write-under-a-repositorys-niwa)). The session's
+binding is read only for a write such an entry could lift. The surface is
+matched by pattern, so no repo, worktree or instance is missed:
 
 - any `.claude/settings*.json` and anything under a `.claude/hooks/`,
   `.claude/skills/`, `.claude/commands/` or `.claude/agents/` directory, under
@@ -918,7 +925,7 @@ wants to know whether a step needs a person.
 | `results[].command` or `.tool` | What was decided |
 | `results[].operations[]` | `kind`, `resolved`, `could_be`, `via`, `argv` and, for an unresolved operation, its `reason` |
 | `results[].verdict` | `none`, `ask` or `deny` |
-| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `builtin:bind-root`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
+| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `builtin:bind-root`, `unresolved`, `marker` or `floor`; for a command a held role's `commands` entry let through, or a write its `writes` entry did, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
 | `results[].cause` | On a `policy` failure only, as in the hook document |
