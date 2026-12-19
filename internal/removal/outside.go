@@ -89,13 +89,16 @@ func niwaSkillsDelivery(instance string) (dir, owner string, ok bool) {
 	return path.Dir(filepath.ToSlash(r)), plan.Entries[0].Owner, true
 }
 
-// niwaDeliveryIsNiwas reports whether the entry at p, a direct child of the
-// skills directory, is a delivery by shape, as apply itself recognizes its
+// applyDelivered reports whether the entry at p, a direct child of the
+// skills directory, is one of apply's deliveries (niwa's own plugin or a
+// configured one) by shape, as apply itself recognizes its
 // own (deliverPlanTree): a link, which only apply plants there and which
 // removing leaves its target alone, or a real directory carrying the owner
 // sentinel. Only that is generated. A real directory without the sentinel is
 // a person's own and is walked, so what is inside it is named.
-func niwaDeliveryIsNiwas(p, owner string, d fs.DirEntry) bool {
+// A link a person made there also reads as generated: removing it drops the
+// link only, and a target inside the instance is judged in its own place.
+func applyDelivered(p, owner string, d fs.DirEntry) bool {
 	if d.IsDir() {
 		return workspace.DeliveredTreeCopyIsNiwas(p, owner)
 	}
@@ -453,7 +456,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
-	// delRel is empty when there is no delivery plan, and nothing under
+	// skillsDir is empty when there is no delivery plan, and nothing under
 	// .codex/skills is then treated as niwa's.
 	skillsDir, delOwner, _ := niwaSkillsDelivery(u.InstancePath)
 
@@ -579,7 +582,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			s.classes.add(slash, class, "")
 			return nil
 		}
-		if skillsDir != "" && pathDir(slash) == skillsDir && niwaDeliveryIsNiwas(path, delOwner, d) {
+		if skillsDir != "" && pathDir(slash) == skillsDir && applyDelivered(path, delOwner, d) {
 			// A delivery of apply's, vouched for by its shape, and nothing
 			// else under .codex/skills.
 			if isDir {

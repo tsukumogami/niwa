@@ -10,8 +10,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 )
 
-// Only what niwa delivers under .codex/skills is generated: the niwa entry,
-// as a link to its own tree or a copy carrying the sentinel. Anything else
+// Only what apply delivers under .codex/skills is generated: a direct child
+// that is a link, or a copy carrying the sentinel. Anything else
 // there is walked and judged like any outside path.
 func TestCodexSkillsOutsideCheck(t *testing.T) {
 	ctx := context.Background()
