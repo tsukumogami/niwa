@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/diskspace"
 	"golang.org/x/sys/unix"
 )
 
@@ -488,6 +489,54 @@ func TestKeptMoveSizeLimit(t *testing.T) {
 	}
 }
 
+// Whatever the size limit allows, a move that would leave the kept set's
+// volume under the free-disk floor moves nothing and keeps the source, named
+// with the floor; one that leaves it above goes ahead. A free-disk reading
+// that fails refuses the move, and no floor reads nothing.
+func TestKeptMoveDiskFloor(t *testing.T) {
+	prev := diskspace.Free
+	t.Cleanup(func() { diskspace.Free = prev })
+	const floor = 15 << 30
+	for _, tc := range []struct {
+		name   string
+		floor  int64
+		free   uint64
+		err    error
+		refuse string
+	}{
+		{name: "above the floor", floor: floor, free: floor + 1<<20},
+		{name: "the move would pass the floor", floor: floor, free: floor + 5, refuse: "free-disk floor (launch admission's, built-in default)"},
+		{name: "already under the floor", floor: floor, free: 1 << 30, refuse: "free-disk floor"},
+		{name: "reading failed", floor: floor, err: errors.New("statfs failed"), refuse: "free disk on the kept set's volume couldn't be read"},
+		{name: "no floor", err: errors.New("never read")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diskspace.Free = func(string) (uint64, error) { return tc.free, tc.err }
+			k := testKeptSet(t)
+			k.FloorBytes, k.FloorFrom = tc.floor, "built-in default"
+			inst := keptInstance(t, map[string]string{"a.txt": "0123456789"})
+			dir, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst}, Instance: "ws-1",
+				Files: []KeepFile{{Path: "a.txt", SHA256: sumOf("0123456789")}}, Now: time.Now(), Window: time.Hour})
+			if tc.refuse == "" {
+				if err != nil || dir == "" {
+					t.Fatalf("move %q %v; want it to go ahead", dir, err)
+				}
+				return
+			}
+			var r *KeptRefusal
+			if !errors.As(err, &r) || !strings.Contains(r.Evidence, tc.refuse) || !strings.Contains(r.Evidence, "nothing was moved") {
+				t.Fatalf("move %q %v; want it refused with %q", dir, err, tc.refuse)
+			}
+			if _, err := os.Lstat(filepath.Join(inst, "a.txt")); err != nil {
+				t.Fatalf("the source left: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(k.Dir, "ws-1")); !os.IsNotExist(err) {
+				t.Fatalf("an entry was made for the refused move: %v", err)
+			}
+		})
+	}
+}
+
 // A review day past the ceiling is capped at the move plus 365 days, and the
 // entry records both dates; one inside it is recorded as the due date alone.
 func TestKeptMoveReviewCeiling(t *testing.T) {
@@ -736,19 +785,21 @@ func TestKeptExpiryRecordsEachRemoval(t *testing.T) {
 }
 
 // A due part whose file no longer matches entry.json, or is gone, stays and
-// is reported, by a pass and by both clears.
+// is reported, by a pass and by both clears. So does a part holding a file
+// or a link entry.json doesn't list, and one entry.json lists no file for.
 func TestKeptRemovalHoldsAPartThatDoesNotMatch(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		spoil func(t *testing.T, f string)
+		want  string
+		spoil func(t *testing.T, dir, f string)
 	}{
-		{"changed", func(t *testing.T, f string) { writeFile(t, f, "other\n") }},
-		{"missing", func(t *testing.T, f string) {
+		{"changed", "kept.txt", func(t *testing.T, _, f string) { writeFile(t, f, "other\n") }},
+		{"missing", "kept.txt", func(t *testing.T, _, f string) {
 			if err := os.Remove(f); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"link", func(t *testing.T, f string) {
+		{"link", "kept.txt", func(t *testing.T, _, f string) {
 			if err := os.Remove(f); err != nil {
 				t.Fatal(err)
 			}
@@ -756,25 +807,47 @@ func TestKeptRemovalHoldsAPartThatDoesNotMatch(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"unlisted file", "holds sub/extra.txt, which entry.json doesn't list", func(t *testing.T, dir, _ string) {
+			if err := os.MkdirAll(filepath.Join(dir, "files", "sub"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, "files", "sub", "extra.txt"), "extra\n")
+		}},
+		{"unlisted link", "holds other, which entry.json doesn't list", func(t *testing.T, dir, _ string) {
+			if err := os.Symlink("/etc/hostname", filepath.Join(dir, "files", "other")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"no file listed", "entry.json lists no file for files/", func(t *testing.T, dir, _ string) {
+			rec := readEntry(t, dir)
+			rec.Files = []KeptEntryFile{}
+			b, err := json.Marshal(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, keptEntryName), string(b))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := testKeptSet(t)
 			moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 			dir, due := keptDueEntry(t, k, moved)
-			tc.spoil(t, filepath.Join(dir, "files", "kept.txt"))
+			tc.spoil(t, dir, filepath.Join(dir, "files", "kept.txt"))
 			name := "ws-1/" + filepath.Base(dir)
 			runs := []func() (KeptExpiry, error){
 				func() (KeptExpiry, error) { return k.Expire(context.Background(), due.Add(time.Minute)) },
 				func() (KeptExpiry, error) { return k.Expire(context.Background(), due.Add(48*time.Hour)) },
 				func() (KeptExpiry, error) { return k.ClearDue(context.Background(), due.Add(72*time.Hour)) },
-				func() (KeptExpiry, error) { return k.ClearNamed(context.Background(), moved, []string{name}) },
+				func() (KeptExpiry, error) {
+					return k.ClearNamed(context.Background(), moved, []string{name}, confirmedAt(t, k, moved))
+				},
 			}
 			for i, run := range runs {
 				res, err := run()
 				if err != nil || len(res.Removed) != 0 {
 					t.Fatalf("run %d removed %+v %v", i, res, err)
 				}
-				if i > 0 && (len(res.Held) != 1 || !strings.Contains(res.Held[0], "kept.txt")) {
+				if i > 0 && (len(res.Held) != 1 || !strings.Contains(res.Held[0], tc.want)) {
 					t.Fatalf("run %d held %+v", i, res.Held)
 				}
 			}
@@ -799,7 +872,9 @@ func TestKeptRemovalLeavesAnUnreadableEntry(t *testing.T) {
 	for i, run := range []func() (KeptExpiry, error){
 		func() (KeptExpiry, error) { return k.Expire(context.Background(), due.Add(100*24*time.Hour)) },
 		func() (KeptExpiry, error) { return k.ClearDue(context.Background(), due.Add(100*24*time.Hour)) },
-		func() (KeptExpiry, error) { return k.ClearNamed(context.Background(), due, []string{name}) },
+		func() (KeptExpiry, error) {
+			return k.ClearNamed(context.Background(), due, []string{name}, confirmedAt(t, k, due))
+		},
 	} {
 		res, err := run()
 		if err != nil || len(res.Removed) != 0 || len(res.Problems) != 1 || !strings.Contains(res.Problems[0], "entry.json can't be read") {
@@ -832,7 +907,7 @@ func TestKeptClear(t *testing.T) {
 	later := moved.Add(time.Hour)
 	dir2, _ := keptDueEntry(t, k, later)
 	name := "ws-1/" + filepath.Base(dir2)
-	res, err = k.ClearNamed(context.Background(), later, []string{name, "ws-1/20000101T000000Z"})
+	res, err = k.ClearNamed(context.Background(), later, []string{name, "ws-1/20000101T000000Z"}, confirmedAt(t, k, later))
 	if err != nil || len(res.Removed) != 1 || res.Entries != 1 || len(res.Unknown) != 1 || res.Unknown[0] != "ws-1/20000101T000000Z" {
 		t.Fatalf("named clear %+v %v", res, err)
 	}
@@ -876,8 +951,110 @@ func TestKeptClearChecksJobFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := k.ClearNamed(context.Background(), now, []string{"ws-1/" + filepath.Base(dir)})
+	res, err := k.ClearNamed(context.Background(), now, []string{"ws-1/" + filepath.Base(dir)}, confirmedAt(t, k, now))
 	if err != nil || len(res.Held) != 0 || len(res.Removed) != 1 || res.Removed[0].Bytes != 4 {
 		t.Fatalf("clear %+v %v", res, err)
+	}
+}
+
+// confirmedAt is what a person confirming every entry of k as of now would
+// have confirmed.
+func confirmedAt(t *testing.T, k KeptSet, now time.Time) map[string]string {
+	t.Helper()
+	entries, err := k.List(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		out[e.Instance+"/"+e.Name] = e.Confirmation()
+	}
+	return out
+}
+
+// A named clear re-checks under the lock that each entry not yet due is the
+// one a person confirmed: one never confirmed, or one whose entry.json
+// changed since, refuses the clear and removes nothing. A due entry needs no
+// confirmation.
+func TestKeptClearNamedNeedsTheConfirmedEntry(t *testing.T) {
+	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	t.Run("never confirmed", func(t *testing.T) {
+		k := testKeptSet(t)
+		dir, _ := keptDueEntry(t, k, moved)
+		name := "ws-1/" + filepath.Base(dir)
+		res, err := k.ClearNamed(context.Background(), moved, []string{name}, nil)
+		var u *KeptUnconfirmed
+		if !errors.As(err, &u) || len(u.Entries) != 1 || u.Entries[0] != name || len(res.Removed) != 0 {
+			t.Fatalf("clear %+v %v; want it refused as unconfirmed", res, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "files", "kept.txt")); err != nil {
+			t.Fatalf("the file went: %v", err)
+		}
+	})
+	t.Run("changed since confirmed", func(t *testing.T) {
+		k := testKeptSet(t)
+		dir, due := keptDueEntry(t, k, moved)
+		name := "ws-1/" + filepath.Base(dir)
+		confirmed := confirmedAt(t, k, moved)
+		rec := readEntry(t, dir)
+		rec.Due = due.Add(30 * 24 * time.Hour)
+		b, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, keptEntryName), string(b))
+		res, err := k.ClearNamed(context.Background(), moved, []string{name}, confirmed)
+		var u *KeptUnconfirmed
+		if !errors.As(err, &u) || len(res.Removed) != 0 {
+			t.Fatalf("clear %+v %v; want it refused as unconfirmed", res, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "files", "kept.txt")); err != nil {
+			t.Fatalf("the file went: %v", err)
+		}
+	})
+	t.Run("due needs none", func(t *testing.T) {
+		k := testKeptSet(t)
+		dir, due := keptDueEntry(t, k, moved)
+		res, err := k.ClearNamed(context.Background(), due, []string{"ws-1/" + filepath.Base(dir)}, nil)
+		if err != nil || len(res.Removed) != 1 {
+			t.Fatalf("clear %+v %v; want the due entry removed", res, err)
+		}
+	})
+}
+
+// Holds names a file an entry of this instance holds: the same instance
+// name and creation time, the path with the keep record's SHA-256, and a
+// copy that still has it. Another creation time, another hash or a changed
+// copy holds nothing, and so does an unknown creation time.
+func TestKeptHolds(t *testing.T) {
+	created := time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC)
+	files := []KeepFile{{Path: "a.txt", SHA256: sumOf("a\n")}}
+	k := testKeptSet(t)
+	inst := keptInstance(t, map[string]string{"a.txt": "a\n"})
+	dir, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst}, Instance: "ws-1", Created: created,
+		Files: files, Now: created.Add(time.Hour), Window: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := k.Holds("ws-1", created, files); err != nil || held["a.txt"] != dir {
+		t.Fatalf("holds %v %v; want a.txt held in %s", held, err, dir)
+	}
+	for name, tc := range map[string]struct {
+		instance string
+		created  time.Time
+		files    []KeepFile
+	}{
+		"another instance":      {"ws-2", created, files},
+		"another creation time": {"ws-1", created.Add(time.Second), files},
+		"unknown creation time": {"ws-1", time.Time{}, files},
+		"another hash":          {"ws-1", created, []KeepFile{{Path: "a.txt", SHA256: sumOf("b\n")}}},
+	} {
+		if held, err := k.Holds(tc.instance, tc.created, tc.files); err != nil || len(held) != 0 {
+			t.Errorf("%s: holds %v %v; want none", name, held, err)
+		}
+	}
+	writeFile(t, filepath.Join(dir, "files", "a.txt"), "changed\n")
+	if held, err := k.Holds("ws-1", created, files); err != nil || len(held) != 0 {
+		t.Fatalf("a changed copy: holds %v %v; want none", held, err)
 	}
 }

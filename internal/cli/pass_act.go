@@ -265,6 +265,7 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
 		a.policy.Now = a.now
+		a.policy.KeptHolds = keptHoldsFor(a.root, a.cfg)
 		if a.cfg != nil {
 			// The rule names a kept unit's idle build trees, which the
 			// acting pass trims and the verdict-only mode shows.

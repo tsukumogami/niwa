@@ -130,8 +130,8 @@ const (
 //
 // KeptSetMaxGiB is the kept set's total size limit in GiB, for the
 // workspace's whole store under ~/.niwa/w-<key>/kept-files/. 0 (absent)
-// means DefaultKeptSetMaxGiB, and a negative value is refused when the
-// config loads. There is no unlimited value: the kept set stays bounded in
+// means DefaultKeptSetMaxGiB, and a negative value or one above
+// MaxKeptSetGiB is refused when the config loads. There is no unlimited value: the kept set stays bounded in
 // size as well as in time.
 type SessionRemovalConfig struct {
 	IgnoredFiles  string              `toml:"ignored_files,omitempty"`
@@ -154,9 +154,12 @@ type SessionRemovalConfig struct {
 // below that floor.
 const DefaultKeptSetMaxGiB = 5
 
-// maxKeptSetGiB bounds kept_set_max_gib, so the limit in bytes can't
-// overflow.
-const maxKeptSetGiB = 1 << 20
+// MaxKeptSetGiB is the largest kept_set_max_gib the load accepts. The kept
+// set holds files a unit named on purpose, so a workspace that needs more
+// than this is keeping data sets, not results, and the files belong
+// somewhere other than ~/.niwa. A larger value is refused when the config
+// loads.
+const MaxKeptSetGiB = 100
 
 // KeptSetMaxBytes returns the kept set's size limit in bytes. The load
 // refused a negative value, so anything not positive reads as the default.
@@ -1263,8 +1266,8 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 	if r.KeptSetMaxGiB < 0 {
 		return fmt.Errorf("session.removal.kept_set_max_gib: %d is negative; give a size in GiB, or leave it out for the default of %d", r.KeptSetMaxGiB, DefaultKeptSetMaxGiB)
 	}
-	if r.KeptSetMaxGiB > maxKeptSetGiB {
-		return fmt.Errorf("session.removal.kept_set_max_gib: %d is larger than %d", r.KeptSetMaxGiB, maxKeptSetGiB)
+	if r.KeptSetMaxGiB > MaxKeptSetGiB {
+		return fmt.Errorf("session.removal.kept_set_max_gib: %d is larger than %d, the most the kept set may hold", r.KeptSetMaxGiB, MaxKeptSetGiB)
 	}
 	return nil
 }

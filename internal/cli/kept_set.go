@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -34,6 +35,29 @@ func workspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder 
 	}
 }
 
+// keptDiskFloor is the free-disk floor a move into the kept set must leave
+// its volume above: launch admission's own, resolved the same way (the
+// machine's [global.admission] disk_floor_gib, else the workspace's
+// [session.admission] one, else the built-in default), and the level it came
+// from. With admission turned off on this machine there is no floor. A
+// machine config that can't be read leaves the workspace's or the built-in
+// floor in place.
+func keptDiskFloor(cfg *config.WorkspaceConfig) (int64, string) {
+	var s admission.Settings
+	if gc, err := config.LoadGlobalConfig(); err == nil && gc != nil {
+		s.MachineDiskFloorGiB = gc.AdmissionDiskFloorGiB()
+		s.Disabled = !gc.AdmissionEnabled()
+	}
+	if s.Disabled {
+		return 0, ""
+	}
+	if cfg != nil {
+		s.WorkspaceDiskFloorGiB = cfg.Session.Admission.DiskFloorGiB
+	}
+	floor, from := s.DiskFloor()
+	return int64(floor) << 30, string(from)
+}
+
 // keptRestoreWindow is the restore window the kept set's due dates use:
 // cleanupPeriodDays from Claude Code's user settings, read in
 // removal.RestoreWindow.
@@ -50,6 +74,7 @@ func (a *passActor) moveKept(t passUnit, unit removal.Unit, v removal.Verdict, c
 		return "", nil
 	}
 	ks := workspaceKeptSet(a.root, a.cfg, a.lockHolder)
+	ks.FloorBytes, ks.FloorFrom = keptDiskFloor(a.cfg)
 	return ks.Move(a.ctx, removal.KeptMove{
 		Base:     removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir},
 		Instance: filepath.Base(t.InstancePath),
@@ -60,6 +85,29 @@ func (a *passActor) moveKept(t passUnit, unit removal.Unit, v removal.Verdict, c
 		Now:      time.Now(),
 		Window:   keptRestoreWindow(),
 	})
+}
+
+// keptHoldsFor is the rule's read of what the workspace's kept set already
+// holds for a unit's instance, so a unit whose move finished and whose
+// removal didn't is finished by a later pass. The instance is matched by its
+// name and the creation time its state records; a kept set or a state that
+// can't be read holds nothing, and the missing file keeps the unit.
+func keptHoldsFor(workspaceRoot string, cfg *config.WorkspaceConfig) func(removal.Unit, []removal.KeepFile) map[string]bool {
+	return func(u removal.Unit, files []removal.KeepFile) map[string]bool {
+		created, err := removal.InstanceCreated(u.InstancePath)
+		if err != nil {
+			return nil
+		}
+		held, err := workspaceKeptSet(workspaceRoot, cfg, "reap").Holds(filepath.Base(u.InstancePath), created, files)
+		if err != nil {
+			return nil
+		}
+		out := make(map[string]bool, len(held))
+		for p := range held {
+			out[p] = true
+		}
+		return out
+	}
 }
 
 // keptRefusalAnswer is the answer a refused move keeps the unit with: held

@@ -154,6 +154,41 @@ func TestKeptClear_NamedEntryBeforeItsDueDateNeedsAPerson(t *testing.T) {
 	}
 }
 
+// The clear re-checks under the lock that the entry is the one confirmed:
+// one whose entry.json changed after the code was typed is refused, with
+// nothing removed.
+func TestKeptClear_EntryChangedAfterTheConfirmationIsRefused(t *testing.T) {
+	f := newKeptClearFixture(t)
+	prev := keptClearConfirmed
+	t.Cleanup(func() { keptClearConfirmed = prev })
+	keptClearConfirmed = func() {
+		path := filepath.Join(f.dir, "entry.json")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec removal.KeptEntryRecord
+		if err := json.Unmarshal(b, &rec); err != nil {
+			t.Fatal(err)
+		}
+		rec.Due = rec.Due.Add(30 * 24 * time.Hour)
+		if b, err = json.Marshal(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withTerminal("abcd2345\n")
+	out, err := f.clear(t, f.entry)
+	if keptRefusalWord(err) != clidoc.ReasonNotConfirmed || !strings.Contains(err.Error(), "changed after the confirmation") {
+		t.Fatalf("clear of a changed entry: %q %v; want it refused as not confirmed", out, err)
+	}
+	if !f.entryThere(t) {
+		t.Fatal("a refused clear removed the entry")
+	}
+}
+
 // A named entry already due needs no confirmation.
 func TestKeptClear_NamedDueEntryNeedsNoConfirmation(t *testing.T) {
 	f := newKeptClearFixture(t)

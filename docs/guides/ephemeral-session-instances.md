@@ -681,6 +681,18 @@ the kept set. After the move every moved path must be gone from the unit; a
 file found at one again keeps the unit as `changed during the pass`, the moved
 files staying in their entry.
 
+A removal that fails after the move finished (a worktree that can't be
+removed, a session that can't be, the instance's own removal) keeps the unit
+with its named files already in the kept set, and the entry stays recorded as
+moved, so a restore still finds them. The next pass finishes it. A named file
+that is gone from the unit keeps nothing when an entry of this instance holds
+it: the entry's `entry.json` names the same instance and creation time, lists
+the path with the SHA-256 the keep record gives, and its copy under `files/`
+still has that SHA-256. Such a file isn't moved again, and the pass goes on to
+remove the unit. A file held for an instance of the same name made at another
+time, or whose copy no longer matches, doesn't count, and the missing file
+keeps the unit as before.
+
 Every entry is due. Its `files/` part is due on the keep record's `review`
 day, but never later than 365 days after the move, or, with no review day,
 when the restore window ends after the move: Claude Code's
@@ -701,7 +713,9 @@ and the first acting pass a day or more after that removes it. Before it
 removes a part, the pass opens each of its files without following a link
 and checks it is a regular file of the user's, with one link and the SHA-256
 `entry.json` records. A part with a file that is missing, swapped or changed
-stays, and the pass names it (`kept-set part left in place: ...`). An entry
+stays, and the pass names it (`kept-set part left in place: ...`). So does a
+part holding a file or a link `entry.json` doesn't list, and a part
+`entry.json` lists no file for: neither can be checked against the record. An entry
 whose `entry.json` can't be read is never removed; the pass names it too. The
 entry directory goes once both parts are gone. Nothing keeps an entry for
 ever, and no setting turns the ceiling or the removal off.
@@ -742,6 +756,12 @@ the keep record asked for, so it is a person's decision. niwa shows what
 would go and asks for a code typed at the controlling terminal. It refuses
 an agent session, a caller it can't place as a person, and a run with no
 terminal, and no flag skips the confirmation. `--due` asks nothing. The
+prompt comes before the clear takes the kept-set lock, so a person typing
+holds no pass back; under the lock, before anything is removed, the clear
+reads each named entry again, and one not yet due that isn't the entry
+confirmed (never confirmed, or its `entry.json` changed since: its moved
+time, a due date or a file) refuses the whole clear with `not-confirmed` and
+removes nothing. The
 command refuses inside an instance of the workspace, in a dispatched session
 and in a reap's on-reap command, so a session can't clear what its own unit
 kept, and it runs under the kept-set lock. `--json` prints a
@@ -757,8 +777,10 @@ GiB, counted from what is on disk:
 kept_set_max_gib = 5   # the default
 ```
 
-Leaving it out or setting `0` means the default of 5 GiB. A negative value
-fails the config load, and there is no unlimited value. A move that would take
+Leaving it out or setting `0` means the default of 5 GiB. A negative value,
+or one above 100 GiB (`config.MaxKeptSetGiB`), fails the config load, and
+there is no unlimited value. A workspace that needs more is keeping data
+sets rather than results, and those belong somewhere other than `~/.niwa`. A move that would take
 the kept set past the limit moves nothing and keeps the unit, with evidence
 naming the kept set's size and the limit and saying what a person can do:
 raise `kept_set_max_gib`, or clear the entries that are due (`niwa kept
@@ -771,6 +793,23 @@ asks for before a launch (15 GiB). Files a keep record names are hand-picked
 outputs, not build trees, so 5 GiB holds many entries, and a kept set at its
 limit still leaves a launch two thirds of the floor. A workspace that keeps
 larger outputs raises it.
+
+#### The free-disk floor
+
+Whatever `kept_set_max_gib` allows, a move that would leave the kept set's
+volume with less free disk than [launch admission](launch-admission.md)'s
+floor moves nothing and keeps the unit in place, with evidence naming the free
+space, the size of the named files, the floor and where it came from, and
+saying what a person can do: free disk on that volume, or clear the entries
+that are due. The floor is admission's own, resolved the same way: the
+machine's `[global.admission] disk_floor_gib`, else the workspace's
+`[session.admission] disk_floor_gib`, else 15 GiB. The free space is read on
+the kept set's directory, or the nearest directory above it that exists, and
+the move counts the named files' whole size against it, as a copy across
+volumes would take. Where admission fails open on a reading it can't take,
+the move doesn't: a failed reading keeps the unit. With admission turned off
+on the machine (`[global.admission] enabled = false`) there is no floor, and
+only the size limit bounds the move.
 
 ### What keeps a staged review
 

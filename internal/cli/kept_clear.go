@@ -102,6 +102,10 @@ var keptClearPlace = func(root string) attribution.Attribution { return callerpl
 // can move it.
 var keptClearNow = time.Now
 
+// keptClearConfirmed runs between the confirmation and the clear. A variable
+// so a test can change the kept set there.
+var keptClearConfirmed = func() {}
+
 func runKeptClear(cmd *cobra.Command, args []string) error {
 	jsonOut, _ := cmd.Flags().GetBool(keptClearJSONFlag)
 	due, _ := cmd.Flags().GetBool(keptClearDueFlag)
@@ -159,10 +163,16 @@ func keptClearCommand(ctx context.Context, out io.Writer, jsonOut, due bool, nam
 	if due {
 		res, err = ks.ClearDue(ctx, now)
 	} else {
-		if err := confirmKeptClear(root, ks, names, now); err != nil {
+		confirmed, err := confirmKeptClear(root, ks, names, now)
+		if err != nil {
 			return err
 		}
-		res, err = ks.ClearNamed(ctx, now, names)
+		keptClearConfirmed()
+		res, err = ks.ClearNamed(ctx, now, names, confirmed)
+		var u *removal.KeptUnconfirmed
+		if errors.As(err, &u) {
+			return keptClearRefuse(clidoc.ReasonNotConfirmed, "cannot clear %s before its due date: the kept set changed after the confirmation, so it isn't what was confirmed; run niwa kept clear again; nothing was removed", keptScrub(strings.Join(u.Entries, ", ")))
+		}
 	}
 	if err != nil {
 		if len(res.Removed) == 0 {
@@ -196,12 +206,14 @@ func validKeptName(n string) bool {
 
 // confirmKeptClear refuses names the kept set doesn't hold, and asks a person
 // at the terminal to confirm removing any named entry with a part not yet
-// due. It runs before the clear takes the kept set's lock, so a person
-// typing holds no pass back; the clear re-reads every entry under the lock.
-func confirmKeptClear(root string, ks removal.KeptSet, names []string, now time.Time) error {
+// due. It returns what was confirmed, each entry's Confirmation by name. It
+// runs before the clear takes the kept set's lock, so a person typing holds
+// no pass back; the clear re-reads every entry under the lock and refuses
+// one not yet due that isn't the entry confirmed here.
+func confirmKeptClear(root string, ks removal.KeptSet, names []string, now time.Time) (map[string]string, error) {
 	entries, err := ks.List(now)
 	if err != nil {
-		return keptClearRefuse(clidoc.ReasonFailed, "the kept set can't be read: %s; nothing was removed", keptScrub(err.Error()))
+		return nil, keptClearRefuse(clidoc.ReasonFailed, "the kept set can't be read: %s; nothing was removed", keptScrub(err.Error()))
 	}
 	byName := map[string]removal.KeptEntry{}
 	for _, e := range entries {
@@ -211,25 +223,25 @@ func confirmKeptClear(root string, ks removal.KeptSet, names []string, now time.
 	for _, n := range names {
 		e, ok := byName[n]
 		if !ok {
-			return keptClearRefuse(clidoc.ReasonKeptEntryUnknown, "the kept set holds no entry %s; niwa list --kept names its entries; nothing was removed", keptScrub(n))
+			return nil, keptClearRefuse(clidoc.ReasonKeptEntryUnknown, "the kept set holds no entry %s; niwa list --kept names its entries; nothing was removed", keptScrub(n))
 		}
 		if e.Err != "" {
 			continue
 		}
-		if (e.Files.Present && !e.Files.IsDue) || (e.Discarded.Present && !e.Discarded.IsDue) {
+		if e.Early() {
 			early = append(early, n)
 		}
 	}
 	if len(early) == 0 {
-		return nil
+		return nil, nil
 	}
 	shown := strings.Join(early, ", ")
 	place := keptClearPlace(root)
 	switch {
 	case place.Kind == attribution.Agent:
-		return keptClearRefuse(clidoc.ReasonSessionContext, "cannot clear %s before its due date: that is a person's decision, and this runs in an agent session (%s); ask a person; nothing was removed", keptScrub(shown), place.Evidence)
+		return nil, keptClearRefuse(clidoc.ReasonSessionContext, "cannot clear %s before its due date: that is a person's decision, and this runs in an agent session (%s); ask a person; nothing was removed", keptScrub(shown), place.Evidence)
 	case !place.IsPerson():
-		return keptClearRefuse(clidoc.ReasonCallerUnplaced, "cannot clear %s before its due date: that is a person's decision, and niwa can't place this caller as a person at a terminal (%s); nothing was removed", keptScrub(shown), place.Evidence)
+		return nil, keptClearRefuse(clidoc.ReasonCallerUnplaced, "cannot clear %s before its due date: that is a person's decision, and niwa can't place this caller as a person at a terminal (%s); nothing was removed", keptScrub(shown), place.Evidence)
 	}
 	var b strings.Builder
 	for _, n := range early {
@@ -241,13 +253,17 @@ func confirmKeptClear(root string, ks removal.KeptSet, names []string, now time.
 	}
 	switch err := confirmOnTerminal(b.String(), "remove "+fmt.Sprint(len(early))+" kept-set "+plural(len(early), "entry", "entries")+" before "+plural(len(early), "its", "their")+" due date"); {
 	case errors.Is(err, errNoTerminal):
-		return keptClearRefuse(clidoc.ReasonNoTerminal, "cannot clear %s before its due date: no controlling terminal; nothing was removed", keptScrub(shown))
+		return nil, keptClearRefuse(clidoc.ReasonNoTerminal, "cannot clear %s before its due date: no controlling terminal; nothing was removed", keptScrub(shown))
 	case errors.Is(err, errNotConfirmed):
-		return keptClearRefuse(clidoc.ReasonNotConfirmed, "cannot clear %s: the code typed didn't match; nothing was removed", keptScrub(shown))
+		return nil, keptClearRefuse(clidoc.ReasonNotConfirmed, "cannot clear %s: the code typed didn't match; nothing was removed", keptScrub(shown))
 	case err != nil:
-		return keptClearRefuse(clidoc.ReasonFailed, "%v", err)
+		return nil, keptClearRefuse(clidoc.ReasonFailed, "%v", err)
 	}
-	return nil
+	confirmed := make(map[string]string, len(early))
+	for _, n := range early {
+		confirmed[n] = byName[n].Confirmation()
+	}
+	return confirmed, nil
 }
 
 // keptClearDocument is the niwa.kept.clear/v1 document for res.

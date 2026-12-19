@@ -248,6 +248,41 @@ func TestSessionRemovalTrimSettings(t *testing.T) {
 	}
 }
 
+// kept_set_max_gib: absent or 0 is the 5 GiB default, a value up to
+// MaxKeptSetGiB is taken, and a negative one or one above it fails the load.
+func TestSessionRemovalKeptSetMax(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    int64
+		wantErr string
+	}{
+		{name: "absent", body: "", want: 5 << 30},
+		{name: "zero", body: "[session.removal]\nkept_set_max_gib = 0\n", want: 5 << 30},
+		{name: "set", body: "[session.removal]\nkept_set_max_gib = 12\n", want: 12 << 30},
+		{name: "at the bound", body: "[session.removal]\nkept_set_max_gib = 100\n", want: 100 << 30},
+		{name: "above the bound", body: "[session.removal]\nkept_set_max_gib = 101\n", wantErr: "101 is larger than 100"},
+		{name: "negative", body: "[session.removal]\nkept_set_max_gib = -1\n", wantErr: "is negative"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Parse([]byte(removalTestHeader + tc.body))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), "session.removal.kept_set_max_gib") || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Parse error = %v, want one naming kept_set_max_gib and %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := result.Config.Session.Removal.KeptSetMaxBytes(); got != tc.want {
+				t.Errorf("KeptSetMaxBytes() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSessionRemovalUniqueParse(t *testing.T) {
 	ok, err := Parse([]byte(removalTestHeader + "[[session.removal.unique]]\npattern = \"notes/**\"\nreview = \"keep notes\"\n"))
 	if err != nil {

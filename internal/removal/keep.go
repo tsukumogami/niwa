@@ -360,9 +360,12 @@ func (s *evalState) namedFile(u Unit) func(string) bool {
 // instance goes and keeps the unit when that move doesn't finish. A file
 // that is missing, whose hash doesn't match, whose record gives no hash, or
 // that is anything but a regular file the user owns on the base's device
-// with one link keeps the unit, named. A path that failed to resolve for
-// any other reason than a missing file is the records check's.
-func checkNamedFiles(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
+// with one link keeps the unit, named. A missing file the workspace's kept
+// set already holds for this instance with the recorded hash (p.KeptHolds)
+// was moved by an earlier pass whose removal didn't finish, and keeps
+// nothing either, so this pass can finish it. A path that failed to resolve
+// for any other reason than a missing file is the records check's.
+func checkNamedFiles(_ context.Context, u Unit, p Policy, s *evalState) []Check {
 	k := s.keepRead(u)
 	if k.Err != nil {
 		return nil
@@ -370,6 +373,7 @@ func checkNamedFiles(_ context.Context, u Unit, _ Policy, s *evalState) []Check 
 	base := Base{Instance: u.InstancePath, JobDir: u.JobDir}
 	var order []string
 	byEvidence := map[string][]string{}
+	var held map[string]bool
 	for _, f := range k.Files {
 		if f.Err != nil && !f.Missing() {
 			continue
@@ -378,6 +382,18 @@ func checkNamedFiles(_ context.Context, u Unit, _ Policy, s *evalState) []Check 
 		if err == nil {
 			n.close()
 			continue
+		}
+		if isNamedMissing(err) && p.KeptHolds != nil {
+			if held == nil {
+				named := make([]KeepFile, 0, len(k.Files))
+				for _, nf := range k.Files {
+					named = append(named, nf.KeepFile)
+				}
+				held = p.KeptHolds(u, named)
+			}
+			if held[f.Path] {
+				continue
+			}
 		}
 		ev := namedEvidence(err)
 		if _, ok := byEvidence[ev]; !ok {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"golang.org/x/sys/unix"
 )
@@ -134,6 +136,12 @@ type KeptSet struct {
 	// LogPath is the removal log, ~/.niwa/w-<key>/kept-files.log; empty
 	// writes none.
 	LogPath string
+	// FloorBytes is launch admission's free-disk floor, which a move must
+	// leave the kept set's volume above whatever MaxBytes allows; FloorFrom
+	// says where the floor came from. Zero sets no floor (admission is
+	// turned off on this machine).
+	FloorBytes int64
+	FloorFrom  string
 }
 
 // KeptRefusal is why a move into the kept set didn't happen. The unit is
@@ -257,6 +265,28 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 	}
 	defer unlock()
 
+	// A named file already gone from the unit that an entry of this
+	// instance holds, with the recorded hash, was moved by an earlier pass
+	// whose removal didn't finish: it isn't moved again. When that leaves
+	// nothing to move, the move returns the entry that holds the files.
+	if held, err := k.Holds(m.Instance, m.Created, m.Files); err == nil && len(held) > 0 {
+		var rest []KeepFile
+		heldIn := ""
+		for _, f := range m.Files {
+			if dir := held[f.Path]; dir != "" {
+				if _, err := ResolveRecorded(m.Base, f.Path); errors.Is(err, fs.ErrNotExist) {
+					heldIn = dir
+					continue
+				}
+			}
+			rest = append(rest, f)
+		}
+		if len(rest) == 0 && len(m.Discarded) == 0 {
+			return heldIn, nil
+		}
+		m.Files = rest
+	}
+
 	srcs, refusal := openKeptSources(m)
 	defer func() {
 		for _, s := range srcs {
@@ -281,6 +311,10 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 		return "", &KeptRefusal{Evidence: fmt.Sprintf(
 			"the kept set holds %s of its %s limit, and the %s the keep record names would pass it, so nothing was moved: raise [session.removal] kept_set_max_gib, or clear entries that are due (niwa kept clear --due)",
 			FormatBytes(size), FormatBytes(limit), FormatBytes(add))}
+	}
+
+	if r := k.checkFloor(add); r != nil {
+		return "", r
 	}
 
 	storeFd, err := k.openStore(true)
@@ -383,6 +417,37 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 	return entryDir, nil
 }
 
+// checkFloor refuses a move of add bytes that would leave the kept set's
+// volume under the free-disk floor. The free space is read on the store, or
+// on the nearest directory above it that exists. A reading that fails
+// refuses the move too: the unit is kept rather than risk the disk.
+func (k KeptSet) checkFloor(add int64) *KeptRefusal {
+	if k.FloorBytes <= 0 {
+		return nil
+	}
+	at := k.Dir
+	for {
+		if _, err := os.Lstat(at); err == nil || filepath.Dir(at) == at {
+			break
+		}
+		at = filepath.Dir(at)
+	}
+	free, err := diskspace.Free(at)
+	if err != nil {
+		return keptCouldNot("the free disk on the kept set's volume couldn't be read, so nothing was moved: " + err.Error())
+	}
+	if left := int64(free) - add; free > math.MaxInt64 || left >= k.FloorBytes {
+		return nil
+	}
+	from := ""
+	if k.FloorFrom != "" {
+		from = ", " + k.FloorFrom
+	}
+	return &KeptRefusal{Evidence: fmt.Sprintf(
+		"the kept set's volume has %s free, and the %s the keep record names would leave it under the %s free-disk floor (launch admission's%s), so nothing was moved: free disk on that volume, or clear entries that are due (niwa kept clear --due)",
+		FormatBytes(int64(free)), FormatBytes(add), FormatBytes(k.FloorBytes), from)}
+}
+
 // MovedPathsBack returns each path in files that is in the unit again after
 // its move: a path that resolves, or one refused for anything but a missing
 // component. A moved path is expected to be gone.
@@ -394,6 +459,53 @@ func MovedPathsBack(base Base, files []KeepFile) []string {
 		}
 	}
 	return back
+}
+
+// Holds returns, for each of files the kept set already holds for this
+// instance, the entry that holds it. An entry holds a file when its
+// entry.json names the instance and the same non-zero creation time, so a
+// re-made instance of the same name matches none; lists the file's path
+// under files/ with the SHA-256 the keep record gives; and its copy there
+// still has that SHA-256. It is how a pass whose move finished and whose
+// removal didn't is finished by a later one. An entry that can't be read
+// holds nothing, so the file keeps its unit.
+func (k KeptSet) Holds(instance string, created time.Time, files []KeepFile) (map[string]string, error) {
+	held := map[string]string{}
+	if created.IsZero() || len(files) == 0 {
+		return held, nil
+	}
+	want := make(map[string]string, len(files))
+	for _, f := range files {
+		if strings.TrimSpace(f.SHA256) != "" {
+			want[f.Path] = f.SHA256
+		}
+	}
+	err := k.enumerate(func(v keptVisit) error {
+		if v.instance != instance {
+			return nil
+		}
+		rec, err := readKeptEntry(v.entryFd)
+		if err != nil || rec.Instance != instance || rec.Created.IsZero() || !rec.Created.Equal(created) {
+			return nil
+		}
+		entryPath := filepath.Join(k.Dir, v.instance, v.name)
+		partPath := filepath.Join(entryPath, keptFilesPart)
+		base := Base{Instance: partPath, JobDir: filepath.Join(partPath, strings.TrimSuffix(jobPrefix, "/"))}
+		for _, f := range rec.Files {
+			sum, ok := want[f.Path]
+			if !ok || f.SHA256 != sum || held[f.Path] != "" {
+				continue
+			}
+			n, err := verifyNamed(base, f.Path, sum)
+			if err != nil {
+				continue
+			}
+			n.close()
+			held[f.Path] = entryPath
+		}
+		return nil
+	})
+	return held, err
 }
 
 // openKeptSources opens every file m names and checks it, holding each
@@ -1026,7 +1138,47 @@ type keptSweep struct {
 	// named, when set, limits the sweep to these entries (instance/name),
 	// each removed whole whatever its due dates.
 	named map[string]bool
-	by    string
+	// confirmed is what a person confirmed for a named clear, keyed by
+	// entry, as KeptEntry.Confirmation gives it. A named entry not yet due
+	// whose confirmation isn't here refuses the whole clear.
+	confirmed map[string]string
+	by        string
+}
+
+// KeptUnconfirmed refuses a named clear: an entry it names isn't due, and
+// isn't the entry a person confirmed removing early (none was confirmed, or
+// it changed since). Nothing was removed.
+type KeptUnconfirmed struct {
+	Entries []string
+}
+
+func (e *KeptUnconfirmed) Error() string {
+	return strings.Join(e.Entries, ", ") + " isn't due, and isn't the entry confirmed for removal before its due date"
+}
+
+// Early reports whether a part of the entry is on disk and not yet due, so
+// removing the entry now needs a person's confirmation.
+func (e KeptEntry) Early() bool {
+	return (e.Files.Present && !e.Files.IsDue) || (e.Discarded.Present && !e.Discarded.IsDue)
+}
+
+// Confirmation is what a person confirms when removing the entry early: its
+// moved time, its parts' due dates and every file with its SHA-256. A named
+// clear re-reads it under the lock, and an entry whose confirmation changed
+// since is not the one confirmed.
+func (e KeptEntry) Confirmation() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s/%s moved %s", e.Instance, e.Name, e.Moved.UTC().Format(time.RFC3339Nano))
+	for _, p := range []struct {
+		name string
+		part KeptPart
+	}{{keptFilesPart, e.Files}, {keptDiscardedPart, e.Discarded}} {
+		fmt.Fprintf(&b, "\n%s present=%t due=%s", p.name, p.part.Present, p.part.Due.UTC().Format(time.RFC3339Nano))
+		for _, f := range p.part.Files {
+			fmt.Fprintf(&b, "\n %q %s %d", f.Path, f.SHA256, f.Bytes)
+		}
+	}
+	return b.String()
 }
 
 // Expire runs the day's-notice rule over the kept set as of now, holding the
@@ -1055,9 +1207,12 @@ func (k KeptSet) ClearDue(ctx context.Context, now time.Time) (KeptExpiry, error
 
 // ClearNamed removes the named entries (instance/name) whole, whatever their
 // due dates, under the same checks as Expire. A name the kept set doesn't
-// hold is listed in Unknown.
-func (k KeptSet) ClearNamed(ctx context.Context, now time.Time, names []string) (KeptExpiry, error) {
-	sel := keptSweep{by: KeptByClear, named: map[string]bool{}}
+// hold is listed in Unknown. confirmed holds the Confirmation of each entry a
+// person confirmed removing before its due date: under the lock, before
+// anything is removed, every named entry not yet due must match its
+// confirmation, or the clear removes nothing and returns *KeptUnconfirmed.
+func (k KeptSet) ClearNamed(ctx context.Context, now time.Time, names []string, confirmed map[string]string) (KeptExpiry, error) {
+	sel := keptSweep{by: KeptByClear, named: map[string]bool{}, confirmed: confirmed}
 	for _, n := range names {
 		sel.named[n] = true
 	}
@@ -1081,6 +1236,25 @@ func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptE
 		return res, fmt.Errorf("the kept set's lock couldn't be taken: %w", err)
 	}
 	defer unlock()
+	if sel.named != nil {
+		var early []string
+		err := k.enumerate(func(v keptVisit) error {
+			id := v.instance + "/" + v.name
+			if !sel.named[id] {
+				return nil
+			}
+			if e := k.view(v, now); e.Err == "" && e.Early() && sel.confirmed[id] != e.Confirmation() {
+				early = append(early, id)
+			}
+			return nil
+		})
+		if err != nil {
+			return res, err
+		}
+		if len(early) > 0 {
+			return res, &KeptUnconfirmed{Entries: early}
+		}
+	}
 	instDirs := map[string]bool{}
 	err = k.enumerate(func(v keptVisit) error {
 		if err := ctx.Err(); err != nil {
@@ -1186,11 +1360,17 @@ func (r KeptEntryRecord) discardedDue() time.Time {
 // at entryPath: opened from the part without following a link, a regular
 // file of the caller's with one link, and the recorded SHA-256. It returns
 // the files' total size. Any file that can't be checked or doesn't match is
-// an error naming it, and the part must stay.
+// an error naming it, and the part must stay. So is a part entry.json lists
+// no file for, and a part holding anything but a directory that entry.json
+// doesn't list: neither can be checked against the record, so neither goes.
 func checkPart(entryPath, part string, recorded []KeptEntryFile) (int64, error) {
+	if len(recorded) == 0 {
+		return 0, errors.New("entry.json lists no file for " + part + "/, so it can't be checked")
+	}
 	partPath := filepath.Join(entryPath, part)
 	base := Base{Instance: partPath, JobDir: filepath.Join(partPath, strings.TrimSuffix(jobPrefix, "/"))}
 	var total int64
+	listed := make(map[string]bool, len(recorded))
 	for _, f := range recorded {
 		n, err := verifyNamed(base, f.Path, f.SHA256)
 		if err != nil {
@@ -1198,8 +1378,63 @@ func checkPart(entryPath, part string, recorded []KeptEntryFile) (int64, error) 
 		}
 		total += n.size()
 		n.close()
+		listed[keptRel(f.Path)] = true
+	}
+	held, err := partContents(partPath)
+	if err != nil {
+		return 0, fmt.Errorf("%s/ couldn't be read to its end, so it can't be checked: %v", part, err)
+	}
+	for _, rel := range held {
+		if !listed[rel] {
+			return 0, fmt.Errorf("%s/ holds %s, which entry.json doesn't list", part, rel)
+		}
 	}
 	return total, nil
+}
+
+// partContents lists everything under the directory at dir that isn't a
+// directory, as slash paths relative to it, opening each directory below it
+// relative to its parent without following a link. A link is listed as
+// itself, never followed. Anything that can't be read is an error.
+func partContents(dir string) ([]string, error) {
+	fd, err := retryEINTR(func() (int, error) { return unix.Open(dir, dirOpenFlags, 0) })
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(fd)
+	var out []string
+	var walk func(fd int, prefix string) error
+	walk = func(fd int, prefix string) error {
+		names, err := readDirNames(fd)
+		if err != nil {
+			return err
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			var st unix.Stat_t
+			if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				return err
+			}
+			if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+				out = append(out, prefix+name)
+				continue
+			}
+			cfd, err := retryEINTR(func() (int, error) { return unix.Openat(fd, name, dirOpenFlags, 0) })
+			if err != nil {
+				return err
+			}
+			err = walk(cfd, prefix+name+"/")
+			unix.Close(cfd)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(fd, ""); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // keptCheckText says what a failed check of a kept file found.
