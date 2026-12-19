@@ -142,8 +142,10 @@ func TestBindRootRefusesACallerItCantPlace(t *testing.T) {
 				if strings.Contains(out, "Type the session id") {
 					t.Errorf("%v: prompted a caller niwa can't place:\n%s", args, out)
 				}
+				// Checked after each form, so a --clear run can't hide a
+				// binding the --session run wrote.
+				wantNoBinding(t, inst)
 			}
-			wantNoBinding(t, inst)
 		})
 	}
 }
