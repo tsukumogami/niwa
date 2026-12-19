@@ -50,6 +50,8 @@ type checksForge struct {
 	headers map[string]string
 	rate    []string
 	srv     *httptest.Server
+	// noRuns lists no check runs at all, as GitHub does just after a push.
+	noRuns bool
 	// fallbackRuns, when set, refuses every check-runs read with the 403
 	// that sends the read to the fallback, lists that many completed
 	// Actions runs at each head, and lists one job, build, in progress, in
@@ -126,6 +128,10 @@ func (g *checksForge) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(w, `{"state":%q,"head":{"sha":%q}}`, state, checksSHA(n))
 	case len(parts) == 6 && parts[3] == "commits" && parts[5] == "check-runs":
+		if g.noRuns {
+			fmt.Fprint(w, `{"total_count":0,"check_runs":[]}`)
+			return
+		}
 		n, _ := strconv.ParseInt(parts[4], 16, 64)
 		if st := g.runs[int(n)]; st != "" {
 			fmt.Fprintf(w, `{"total_count":1,"check_runs":[{"name":"build","status":%q}]}`, st)
@@ -301,6 +307,34 @@ func TestWakeChecksAllChecks(t *testing.T) {
 	}
 	if want := "niwa wake: wait w-1 has a met item.\nMet: checks acme/app#7"; f.prompts[0] != want {
 		t.Fatalf("turn = %q, want %q", f.prompts[0], want)
+	}
+}
+
+// A wait recorded just after a push finds no check listed. It's unknown on
+// that pass and read again on the next ones, so it still ends once the checks
+// register and finish.
+func TestWakeChecksAllChecksListedLater(t *testing.T) {
+	f := newChecksPassFixture(t)
+	f.turnOn(t)
+	f.items(t, answerTestSession, checksItem(checksTestPullRef, "*"))
+	f.forge.noRuns = true
+	for i := 0; i < 2; i++ {
+		out := f.run(t)
+		if f.sent != 0 || !strings.Contains(out, unknownLine(answerTestSession, clidoc.WakeUnknownCheckNotListed)) {
+			t.Fatalf("pass %d with nothing listed: sent %d, output %q", i+1, f.sent, out)
+		}
+	}
+	f.forge.noRuns = false
+	f.forge.runs[7] = "queued"
+	if out := f.run(t); f.sent != 0 || strings.Contains(out, "can't read") {
+		t.Fatalf("once a check is queued: sent %d, output %q", f.sent, out)
+	}
+	f.forge.runs[7] = "completed"
+	if out := f.run(t); f.sent != 1 {
+		t.Fatalf("once the checks finished: %d turns sent, want 1; output %q", f.sent, out)
+	}
+	if n := f.forge.asked("/repos/acme/app/pulls/7"); n != 4 {
+		t.Fatalf("the pull request was read %d times over 4 passes, want 4", n)
 	}
 }
 
