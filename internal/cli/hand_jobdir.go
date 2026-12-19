@@ -90,10 +90,11 @@ func vettedJobDirs(cc *claudeCalls, sessions []claudeSessionRow) ([]doomedJobDir
 }
 
 // judgeJobDir judges one session's job directory without its instance: the
-// unit's releases and the policy apply, and an empty directory stands in for
-// the instance, which the rule needs to be there. u.InstancePath is still the
-// real instance, read only for whether it has a keep record: the rule counts
-// job scratch as unique next to one. Every check comes back labelled.
+// policy applies, and an empty directory stands in for the instance, which the
+// rule needs to be there. A release lets go of work in the instance only, so
+// none is passed. u.InstancePath is still the real instance, read only for
+// whether it has a keep record: the rule counts job scratch as unique next to
+// one. Every check comes back labelled.
 func judgeJobDir(ctx context.Context, u removal.Unit, p removal.Policy, j doomedJobDir) removal.Verdict {
 	empty, err := os.MkdirTemp("", "niwa-jobdir-")
 	if err != nil {
@@ -111,7 +112,6 @@ func judgeJobDir(ctx context.Context, u removal.Unit, p removal.Policy, j doomed
 		Name:         u.Name,
 		InstancePath: empty,
 		JobDir:       j.dir,
-		Releases:     u.Releases,
 	}, p), j, true)
 }
 
@@ -188,7 +188,6 @@ func judgeJobDirsAlone(ctx context.Context, env *removal.Env, workspaceRoot, ins
 // has them trimmed.
 func addJobVerdict(v, job removal.Verdict) removal.Verdict {
 	v.Checks = append(v.Checks, job.Checks...)
-	v.Released = append(v.Released, job.Released...)
 	if len(v.Checks) > 0 && v.Kind == removal.Reap {
 		v.Kind = removal.Keep
 	}

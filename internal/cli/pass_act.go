@@ -690,7 +690,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 			if why := a.lastMarkedSessionCheck(t, chosen); why.Reason != "" {
 				return why
 			}
-			return a.recheckJobDirs(unit, dirs, chosen, v.Released)
+			return a.recheckJobDirs(unit, dirs, chosen)
 		}
 	}
 	var postFlip keepWhy
