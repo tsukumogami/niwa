@@ -242,6 +242,31 @@ func (c *classifier) grow(cur, n int) bool {
 	return !c.tripped
 }
 
+// joinEmits adds the text b writes to the text a already holds, for a
+// command's Emits or a function body's kept text. Text a already holds
+// isn't added again, so a body calling the same function twice, level on
+// level, keeps it once instead of doubling it. Added text is charged to
+// the expansion budget (see grow): past it the walk stops and the line is
+// unresolved for the limit, rather than read with its text cut short.
+func (c *classifier) joinEmits(a, b string) string {
+	// Held as whole space-separated text, so b's words stay words: b is
+	// never taken as held because it sits inside a longer word of a.
+	holds := func(x, y string) bool { return strings.Contains(" "+x+" ", " "+y+" ") }
+	switch {
+	case b == "" || holds(a, b):
+		return a
+	case a == "" || holds(b, a):
+		if !c.grow(len(a), len(b)-len(a)) {
+			return a
+		}
+		return b
+	}
+	if !c.grow(len(a), len(b)+1) {
+		return a
+	}
+	return a + " " + b
+}
+
 // nameSet is the set of names one assigned text mentions. One set is shared
 // by every name a command assigns the same text (read a b c <<< text), so
 // the work stays linear in the text, not in names times text.
@@ -873,7 +898,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			// the call's output goes to a file or a pipe, what the body
 			// writes goes there too.
 			if body := c.funcEmits[cmd.Args[0].Lit()]; body != "" && (c.captured > 0 || stdoutRedirected(s.Redirs)) {
-				cm.Emits = strings.TrimSpace(cm.Emits + " " + body)
+				cm.Emits = c.joinEmits(cm.Emits, body)
 			}
 		}
 		if c.curFunc != "" {
@@ -882,11 +907,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			e := emitted(s, cmd, true)
 			if len(cmd.Args) > 0 {
 				// A function it calls writes for it too.
-				e = strings.TrimSpace(e + " " + c.funcEmits[cmd.Args[0].Lit()])
+				e = c.joinEmits(e, c.funcEmits[cmd.Args[0].Lit()])
 			}
-			if e != "" {
-				c.funcEmits[c.curFunc] = strings.TrimSpace(c.funcEmits[c.curFunc] + " " + e)
-			}
+			c.funcEmits[c.curFunc] = c.joinEmits(c.funcEmits[c.curFunc], e)
 		}
 	case *syntax.BinaryCmd:
 		c.walkBinary(cmd, sc, depth, via, in)
@@ -963,9 +986,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			for _, n := range names {
 				c.funcEmits[n] = body
 			}
-			if prev != "" && body != "" {
+			if prev != "" {
 				// A function defined inside another writes for it too.
-				c.funcEmits[prev] = strings.TrimSpace(c.funcEmits[prev] + " " + body)
+				c.funcEmits[prev] = c.joinEmits(c.funcEmits[prev], body)
 			}
 		}
 	case *syntax.TryClause:
