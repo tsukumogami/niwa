@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"fmt"
 	"math"
 	"path"
 	"regexp"
@@ -22,9 +23,16 @@ type parallelLine struct {
 	why string
 	// quoted: -q or --quote was given.
 	quoted bool
-	// plus: --plus was given. columns: --header or an option that splits
-	// inputs into columns was, so a {name} is a replace string.
-	plus, columns bool
+	plus   bool // --plus was given
+	// header: --header was given, so a column's {name} is a replace
+	// string. headerVal is its value, and foreign says an option takes the
+	// names from a file or splits them another way than at tabs. names are
+	// the names the line gives, when named says they were read (readNames).
+	header    bool
+	headerVal string
+	foreign   bool
+	names     []string
+	named     bool
 	// spread: an option changes how the inputs are dealt out (-N, -n, -X,
 	// -a and the rest), so {2} may be any of them.
 	spread bool
@@ -80,8 +88,10 @@ func (p *parallelLine) option(opt string) {
 		p.quoted = true
 	case "--plus":
 		p.plus = true
-	case "--header", "-C", "--col-sep", "--colsep", "--csv":
-		p.columns = true
+	case "--header":
+		p.header = true
+	case "-C", "--col-sep", "--colsep", "--csv", "-a", "--arg-file", "--argfile":
+		p.foreign = true
 	}
 	if parallelSpread[opt] {
 		p.spread = true
@@ -93,46 +103,57 @@ var (
 	// and {/.}, alone or with an input's number ({2}, {-1/}), and {#} and
 	// {%}.
 	parallelOwn = regexp.MustCompile(`^\{(?:([-+]?[0-9]+)?(\.|//|/\.|/)?|([#%]))\}`)
-	// parallelPlus are the ones --plus adds: those that start, after any
-	// input number, with punctuation ({..}, {+/}, {%.gz}, {:-x}, {##},
-	// {0#}), whose text may hold a {, and the names, {slot} and {seq} with
-	// what follows them ({slot-1}) among them.
-	parallelPlus = regexp.MustCompile(`^\{(?:[-+]?[0-9]*[#%/^,:.+][^}]*|choose_k|uniq|sshlogin|host|agrp|hgrp|(?:slot|seq)[^{}]*)\}`)
+	// parallelPlusName are the ones --plus adds that are written one way:
+	// {..}, {/..}, {+/}, {+.} and their kin, and the names, {slot} and
+	// {seq} with what follows them ({slot-1}) among them. Any may have an
+	// input's number and a format.
+	parallelPlusName = regexp.MustCompile(`^\{[-+]?[0-9]*(?:\.{2,3}|/\.{2,3}|\+/|\+\.{1,3}|choose_k|uniq|sshlogin|host|agrp|hgrp|(?:slot|seq)[^{}:]*)(:[^}]*)?\}`)
+	// parallelPlusText are the ones that carry text of the line's: {%.gz},
+	// {#re}, {/re/str}, {^str}, {,str}, {:-str}, {:pos:len}, and {##} and
+	// {0#}. The text may hold a {.
+	parallelPlusText = regexp.MustCompile(`^\{[-+]?[0-9]*[#%/^,:][^}]*\}`)
 	// parallelJQ is --plus's jq string, which ends at its own %} and may
 	// hold braces.
 	parallelJQ = regexp.MustCompile(`(?s)^\{%jq:.*?%\}`)
-	// parallelColumn is a column's name, spaces and all, alone or with one
-	// of the path forms.
+	// parallelColumn is a column's name, spaces and all, alone or with a
+	// path form or a format, for a line whose names niwa can't read.
 	parallelColumn = regexp.MustCompile(`^\{[^{}]+\}`)
+	// parallelColumnEnd is what follows a column's name that niwa read.
+	parallelColumnEnd = regexp.MustCompile(`^(?://|/\.|/|\.)?(:[^}]*)?\}`)
 	// parallelFormat is one of parallel's own strings with a printf format
 	// after a colon ({:%6s}, {2/:%12s}, {#:%04d}), which needs no option.
 	parallelFormat = regexp.MustCompile(`^\{([-+]?[0-9]+)?(\.|//|/\.|/|#|%)?:([^}]+)\}`)
-	// parallelWhole is a format that writes out the whole of its value
-	// and nothing else but padding.
-	parallelWhole = regexp.MustCompile(`^%[-+ 0#]*[0-9]*(?:s|(?:\.[0-9]+)?[diouxXeEfgG])$`)
-	// parallelPlusColon are the --plus strings that read as a format too:
+	// parallelDirective is a format that is one printf directive: its
+	// flags, width, precision and letter.
+	parallelDirective = regexp.MustCompile(`^%([-+ 0#]*)([0-9]{0,3})(\.[0-9]{0,3})?([a-zA-Z])$`)
+	// parallelColon are the --plus strings that read as a format too:
 	// {:-str}, {:num} and {:pos:len}, which the manual gives to --plus.
-	parallelPlusColon = regexp.MustCompile(`^\{:(?:-[^}%]*|[0-9]+(?::[0-9]+)?)\}`)
+	// The input's number is the first group.
+	parallelColon = regexp.MustCompile(`^\{([-+]?[0-9]+)?:(?:-[^}%]*|[0-9]+(?::[0-9]+)?)\}`)
 	// parallelNumbered are the --plus strings with an input's number.
 	// Whether parallel fills those without --plus its manual doesn't say.
-	parallelNumbered = regexp.MustCompile(`^\{[-+]?[0-9]+[#%/^:.+][^{}]*\}`)
-	// parallelSettled are the braces parallelNumbered matches that the
-	// manual does settle: the shell's ranges ({1..10}), --match's strings
-	// ({1.2}), and --plus's padded numbers ({0#}, {0%}).
-	parallelSettled = regexp.MustCompile(`^\{(?:[-+]?[0-9]+\.\.[-+]?[0-9]+(?:\.\.[-+]?[0-9]+)?|[0-9]+\.[0-9]+|0[#%])\}`)
+	// The shell's ranges ({1..10}) and --match's strings ({1.2}) aren't
+	// among them.
+	parallelNumbered = regexp.MustCompile(`^\{[-+]?[0-9]+(?:\.{2,3}|/\.{2,3}|\+/|\+\.{1,3}|[#%/^:][^{}]*)\}`)
+	// parallelPadded are --plus's padded numbers, which only look like an
+	// input's number with a --plus string.
+	parallelPadded = regexp.MustCompile(`^\{0[#%]\}`)
+	parallelDigits = regexp.MustCompile(`^[-+]?[0-9]+`)
 
 	parallelExt = regexp.MustCompile(`\.[^/.]+$`)
 )
 
 // parallelPart is a piece of parallel's command: text it leaves alone, or
-// a replace string (rep set), with the input's number (0 for none) and the
-// form of what fills it. For one --plus or columns add, text is the string
+// a replace string (rep set), with the input's number (0 for none), the
+// form of what fills it and the printf directive that formats it. For one
+// --plus adds, or a column whose names niwa can't read, text is the string
 // itself.
 type parallelPart struct {
-	text string
-	rep  bool
-	num  int
-	form string
+	text   string
+	rep    bool
+	num    int
+	form   string
+	format string
 	// any: the string says nothing about its value, so its line is
 	// unresolved (see opaque).
 	any bool
@@ -142,14 +163,53 @@ type parallelPart struct {
 // or its slot's) rather than with anything from the input.
 func (t parallelPart) number() bool { return t.form == "#" || t.form == "%" }
 
+// jobNumber is what fills a part that is a number, for the first job: 1,
+// as the part's directive writes it, without any blanks it pads with.
+func (t parallelPart) jobNumber() string {
+	m := parallelDirective.FindStringSubmatch(t.format)
+	if m == nil {
+		return "1"
+	}
+	flags, size, verb := m[1], m[2]+m[3], m[4]
+	out := "1"
+	switch verb {
+	case "d", "i", "u":
+		out = fmt.Sprintf("%"+flags+size+"d", 1)
+	case "o", "x", "X", "b", "c":
+		out = fmt.Sprintf("%"+flags+size+verb, 1)
+	case "e", "E", "f", "F", "g", "G":
+		out = fmt.Sprintf("%"+flags+size+verb, 1.0)
+	case "s":
+		if m[3] != "" {
+			return t.cut(out)
+		}
+		// A string is padded with zeros too.
+		out = fmt.Sprintf("%"+strings.Trim(flags, "+ #")+size+"d", 1)
+	}
+	return strings.TrimSpace(out)
+}
+
+// cut is the part of v the part's directive writes out: all of it, unless
+// it is a %s with a precision. Padding isn't added.
+func (t parallelPart) cut(v string) string {
+	m := parallelDirective.FindStringSubmatch(t.format)
+	if m == nil || m[4] != "s" || m[3] == "" {
+		return v
+	}
+	// A precision with no digits is 0.
+	n, _ := strconv.Atoi(m[3][1:])
+	return v[:min(n, len(v))]
+}
+
 // split cuts text at the replace strings parallel fills on this line: the
-// options' own, parallel's own, and those --plus and columns add. Braces
-// that aren't one of them ({print}, ${OUT}, a{2,3}) are the command's.
+// options' own, parallel's own, and those --plus and --header add. Braces
+// that aren't one of them ({print}, ${OUT}, a{2,3}, {1..3}) are the
+// command's.
 func (p *parallelLine) split(text string) []parallelPart {
 	var parts []parallelPart
 	lit := 0
 	for i := 0; i < len(text); {
-		part, n := p.repAt(text[i:])
+		part, n := p.repAt(text[i:], i > 0 && text[i-1] == '$')
 		if n == 0 {
 			i++
 			continue
@@ -168,8 +228,10 @@ func (p *parallelLine) split(text string) []parallelPart {
 }
 
 // repAt returns the replace string s starts with, the longest when several
-// match, and its length; 0 when s starts with none.
-func (p *parallelLine) repAt(s string) (parallelPart, int) {
+// match, and its length; 0 when s starts with none. dollar says a $ comes
+// before s: ${name} and ${1:-x} are the shell's own, so a brace there is
+// only a string parallel is known to fill.
+func (p *parallelLine) repAt(s string, dollar bool) (parallelPart, int) {
 	part, n := parallelPart{rep: true}, 0
 	for _, r := range p.reps {
 		if len(r.text) > n && strings.HasPrefix(s, r.text) {
@@ -185,32 +247,114 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 			return parallelPart{rep: true, num: inputNumber(m[1]), form: form}, len(m[0])
 		}
 	}
-	if f, k := p.formatAt(s); k > n {
+	if f, k := p.formatAt(s, dollar); k > n {
 		return f, k
 	}
-	var more []*regexp.Regexp
+	longer := func(f parallelPart, k int) {
+		if k > n {
+			part, n = f, k
+		}
+	}
+	longer(p.optionAt(s))
 	if p.plus {
-		more = append(more, parallelPlus)
+		if m := parallelPlusName.FindStringSubmatch(s); m != nil {
+			longer(uncomputedPart(m[0], m[1]), len(m[0]))
+		}
+		if m := parallelPlusText.FindString(s); m != "" {
+			// Only text with a % in it can be a format.
+			format := m[strings.LastIndex(m, ":")+1 : len(m)-1]
+			if !strings.Contains(m, ":") || !strings.Contains(format, "%") {
+				format = ""
+			} else {
+				format = ":" + format
+			}
+			longer(uncomputedPart(m, format), len(m))
+		}
 	}
-	if p.columns {
-		more = append(more, parallelColumn)
+	if p.header {
+		longer(p.columnAt(s, dollar))
 	}
-	// A jq string is --plus's, but beside a column option a name in its
-	// text is filled all the same, so it is read whole there too.
-	if p.plus || p.columns {
-		more = append(more, parallelJQ)
+	// A jq string is --plus's, but under --header a name in its text is
+	// filled all the same, so it is read whole there too.
+	if p.plus || p.header {
+		m := parallelJQ.FindString(s)
+		longer(parallelPart{rep: true, form: "?", text: m}, len(m))
 	}
-	for _, re := range more {
-		if m := re.FindString(s); len(m) > n {
-			part.form, part.text, n = "?", m, len(m)
-			// A --plus string or a column's name may have a format too.
-			if c := strings.LastIndex(m, ":"); c >= 0 {
-				format := m[c+1 : len(m)-1]
-				part.any = strings.Contains(format, "%") && !parallelWhole.MatchString(format)
+	return part, n
+}
+
+// uncomputedPart is the replace string text, whose value niwa doesn't work
+// out, with the format that follows its colon, if any. A format that isn't
+// one directive holds text of its own, so it says nothing about the value.
+func uncomputedPart(text, format string) parallelPart {
+	t := parallelPart{rep: true, form: "?", text: text}
+	if format != "" {
+		t.format = format[1:]
+		t.any = !parallelDirective.MatchString(t.format)
+	}
+	return t
+}
+
+// columnAt returns the column s starts with under --header, and its length;
+// 0 when s starts with none. With the names read it is one of those; else
+// any name may be one, but not after a $.
+func (p *parallelLine) columnAt(s string, dollar bool) (parallelPart, int) {
+	if !p.named {
+		m := parallelColumn.FindString(s)
+		if m == "" || dollar {
+			return parallelPart{}, 0
+		}
+		format := ""
+		if c := strings.LastIndex(m, ":"); c >= 0 {
+			format = m[c : len(m)-1]
+		}
+		return uncomputedPart(m, format), len(m)
+	}
+	best, n := parallelPart{}, 0
+	for _, name := range p.names {
+		rest, ok := strings.CutPrefix(s[1:], name)
+		if !ok {
+			continue
+		}
+		if m := parallelColumnEnd.FindStringSubmatch(rest); m != nil && 1+len(name)+len(m[0]) > n {
+			best, n = uncomputedPart("", m[1]), 1+len(name)+len(m[0])
+		}
+	}
+	return best, n
+}
+
+// readNames reads the columns' names under --header from the line's
+// literal ::: sources, whose first words name them, split at tabs. named
+// stays false when they can't be read: an input from a file or a pipe, a
+// word niwa can't read, another separator than a tab, or a header that
+// isn't the first line.
+func (p *parallelLine) readNames(words []arg) {
+	p.names, p.named = nil, false
+	if !p.header || p.headerVal != ":" || p.foreign {
+		return
+	}
+	var names []string
+	in, first := false, false
+	for _, a := range words {
+		switch {
+		case a.literal && parallelSeparator(a.val):
+			if strings.HasPrefix(a.val, "::::") {
+				return
+			}
+			in, first = true, true
+		case !in:
+		case !a.literal:
+			return
+		case first:
+			first = false
+			for _, name := range append(strings.Split(a.val, "\t"), a.val) {
+				if name != "" {
+					names = append(names, name)
+				}
 			}
 		}
 	}
-	return part, n
+	p.names, p.named = names, in
 }
 
 // inputNumber is the input's number a replace string names: 0 for none,
@@ -227,48 +371,71 @@ func inputNumber(s string) int {
 }
 
 // formatAt returns the string s starts with that a printf format, or an
-// input's number, makes of another replace string, and its length; 0 when
-// s starts with none. One whose format writes out the whole value is read
-// as the string it formats: the padding isn't. For any other, and for a
-// numbered --plus string without --plus, which the manual doesn't settle,
-// the part says nothing about its value.
-func (p *parallelLine) formatAt(s string) (parallelPart, int) {
-	unread := func(text string) (parallelPart, int) {
-		return parallelPart{rep: true, form: "?", text: text, any: true}, len(text)
-	}
+// input's number, makes of one of parallel's own, and its length; 0 when s
+// starts with none. One whose format is a single directive is read as the
+// string it formats. For any other, and for a numbered --plus string
+// without --plus, which the manual doesn't settle, the part says nothing
+// about its value.
+func (p *parallelLine) formatAt(s string, dollar bool) (parallelPart, int) {
 	if m := parallelFormat.FindStringSubmatch(s); m != nil {
-		number := m[2] == "#" || m[2] == "%"
+		colon := parallelColon.FindStringSubmatch(s)
 		switch {
-		case p.plus && (number || !strings.Contains(m[3], "%")):
-			// --plus reads these as its own ({%regexp}, {:num}).
+		case p.plus && (colon != nil || m[2] == "#" || m[2] == "%" ||
+			strings.HasPrefix(m[2], "/") && strings.Contains(m[3], "/")):
+			// --plus reads these as its own ({:num}, {%regexp}, {/re/str}).
 			return parallelPart{}, 0
-		case parallelPlusColon.MatchString(s):
+		case parallelDirective.MatchString(m[3]):
+			t := parallelPart{rep: true, num: inputNumber(m[1]), form: m[2], format: m[3]}
+			if m[1] == "" && !p.stands(m[2]) {
+				// An option moved the string it formats.
+				t.form = "?"
+			}
+			return t, len(m[0])
+		case dollar, !p.plus && colon != nil && colon[1] == "":
 			return parallelPart{}, 0
-		case !parallelWhole.MatchString(m[3]), m[1] == "" && !p.stands(m[2]):
-			return unread(m[0])
 		}
-		return parallelPart{rep: true, num: inputNumber(m[1]), form: m[2]}, len(m[0])
+		return parallelPart{rep: true, form: "?", text: m[0], any: true}, len(m[0])
 	}
-	if !p.plus && !parallelSettled.MatchString(s) {
+	if !p.plus && !dollar && !parallelPadded.MatchString(s) {
 		if m := parallelNumbered.FindString(s); m != "" {
-			return unread(m)
-		}
-	}
-	// A string an option names in braces may have a number and a format.
-	for _, r := range p.reps {
-		if len(r.text) < 3 || r.text[0] != '{' || r.text[len(r.text)-1] != '}' {
-			continue
-		}
-		rest := strings.TrimLeft(s[1:], "+-0123456789")
-		rest, ok := strings.CutPrefix(rest, r.text[1:len(r.text)-1])
-		if !ok || rest == "" || rest[0] != ':' && rest[0] != '}' {
-			continue
-		}
-		if end := strings.IndexByte(rest, '}'); end >= 0 {
-			return unread(s[:len(s)-len(rest)+end+1])
+			return parallelPart{rep: true, form: "?", text: m, any: true}, len(m)
 		}
 	}
 	return parallelPart{}, 0
+}
+
+// optionAt returns the string s starts with that an input's number or a
+// format makes of one an option set, which may have them when it starts
+// with a {, and its length; 0 when s starts with none. niwa doesn't work
+// out its value.
+func (p *parallelLine) optionAt(s string) (parallelPart, int) {
+	best, n := parallelPart{}, 0
+	num := len(parallelDigits.FindString(s[1:]))
+	for _, r := range p.reps {
+		inner, ok := strings.CutPrefix(r.text, "{")
+		inner, closed := strings.CutSuffix(inner, "}")
+		if !ok || inner == "" {
+			continue
+		}
+		for _, skip := range []int{0, num} {
+			rest, ok := strings.CutPrefix(s[1+skip:], inner)
+			if !ok {
+				continue
+			}
+			k, format := 1+skip+len(inner), ""
+			if closed {
+				m := parallelColumnEnd.FindStringSubmatch(rest)
+				if m == nil || rest[0] != ':' && rest[0] != '}' {
+					continue
+				}
+				k, format = k+len(m[0]), m[1]
+			}
+			if k > n {
+				best, n = uncomputedPart("", format), k
+			}
+		}
+	}
+	return best, n
 }
 
 // stands reports whether parallel's own string for form is still {form}:
@@ -470,13 +637,13 @@ func (p *parallelLine) plainJobs(words []arg) (jobs []parallelJob, over bool) {
 // one for a numbered string, and one from each source for the rest. For a
 // value niwa doesn't compute it returns j's raw input, or nil. For a number
 // no source has it returns an empty list: parallel puts nothing there. A
-// job's number and its slot are 1, as the first job's are.
+// job's number and its slot are the first job's (see jobNumber).
 func (t parallelPart) fill(j parallelJob) []arg {
 	if t.number() {
-		return []arg{{val: "1", literal: true}}
+		return []arg{{val: t.jobNumber(), literal: true}}
 	}
 	if t.form == "?" && j.raw != nil {
-		return []arg{*j.raw}
+		return []arg{{val: t.cut(j.raw.val), literal: true}}
 	}
 	vals := j.vals
 	if t.num != 0 && !j.any {
@@ -496,7 +663,7 @@ func (t parallelPart) fill(j parallelJob) []arg {
 			if !ok {
 				return nil
 			}
-			a.val = v
+			a.val = t.cut(v)
 		}
 		out = append(out, a)
 	}
@@ -675,6 +842,7 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 		return
 	}
+	p.readNames(words)
 	parts := p.split(strings.Join(raw, " "))
 	if !hasRep(parts) {
 		parts = append(parts, parallelPart{text: " "}, parallelPart{rep: true})
@@ -683,7 +851,7 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 	markers := 0
 	marked := joinParts(parts, func(t parallelPart) string {
 		if t.number() {
-			return "1"
+			return t.jobNumber()
 		}
 		markers++
 		return parallelMarker
@@ -716,7 +884,7 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 		read(func(t parallelPart) string {
 			if t.number() {
 				// Unquoted: it may stand inside the text's own quotes.
-				return "1"
+				return t.jobNumber()
 			}
 			var out []string
 			vals := t.fill(j)
@@ -739,6 +907,7 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 // stays one argument: once with every word holding a replace string known
 // only at run time, and once with each job's literal inputs in place.
 func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
+	p.readNames(words)
 	var cmd []arg
 	var parts [][]parallelPart
 	replaced, unc, hidden := false, false, false

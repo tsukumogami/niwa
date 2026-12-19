@@ -2959,6 +2959,10 @@ func parallelOptions(rest []arg) parallelLine {
 			}
 			return
 		}
+		if opt == "--header" {
+			p.headerVal = val
+			return
+		}
 		if _, ok := parallelReplace[opt]; !ok {
 			return
 		}
