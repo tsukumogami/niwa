@@ -330,6 +330,7 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			// listed as unpushed work under the worktree's own name.
 			workspace.WithRepositoryWalk(walkOf(cleanupScanWalk(destroyScanWalk(scanEnv), res.judging.found))),
 			workspace.WithGitCommand(gitCmd),
+			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(fetch))
 		res.scan = scan
 		if err != nil {

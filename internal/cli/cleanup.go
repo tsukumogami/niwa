@@ -105,8 +105,9 @@ read, an instance another session uses or might, an instance a live process
 is using, and an instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it. An instance holding work
 that isn't pushed is refused with the work listed, and the refusal names
-niwa cleanup --discard-unpushed <target> as what the session that
-dispatched it, or a person, runs to let the work go;
+niwa cleanup --discard-unpushed <target> as what a session above it in
+its dispatch lineage, or a person from a terminal outside any agent
+session, runs to let the work go;
 --discard-unpushed removes it anyway, for whatever the scan finds at the time
 of the call. After the
 scan the linked worktrees are read again (their configuration and a fresh
@@ -730,6 +731,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
 			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(env), worktrees.found)),
 			workspace.WithGitCommand(env.ScanCommand),
+			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
 			return refuse(retaskStateUnknown, "the scan of instance %s couldn't finish", c.InstanceName)

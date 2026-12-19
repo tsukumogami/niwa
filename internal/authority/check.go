@@ -778,6 +778,13 @@ type DispatcherCap struct {
 	// child (see RecordRoles and HeldRoles). A cap built without them holds
 	// none, so the zero value fails closed like MCPServers.
 	Roles []string
+	// MachineRoles are the roles the machine config gives the session bound
+	// at the instance root the dispatch runs in (MachineRoles). Such a
+	// session is an agent session no dispatch identifies, so it holds no
+	// authority (Stripped), but it may hand a child these roles and no
+	// others. They count only on a Stripped cap: a dispatched session's
+	// roles come from its record alone.
+	MachineRoles []string
 }
 
 // RecordRoles fills the cap's roles from the dispatcher's record: the
@@ -800,10 +807,14 @@ func (c *DispatcherCap) RecordRoles(rec Record) {
 }
 
 // HeldRoles is the roles the cap lets a child take, sorted. A missing
-// record and a caller niwa can't identify hold none.
+// record holds none, and a caller niwa can't identify holds only the
+// machine roles it holds as the session bound at its instance root.
 func (c DispatcherCap) HeldRoles() []string {
-	if c.Missing || c.Stripped != "" {
+	if c.Missing {
 		return []string{}
+	}
+	if c.Stripped != "" {
+		return append([]string{}, dedupSorted(c.MachineRoles)...)
 	}
 	return append([]string{}, dedupSorted(c.Roles)...)
 }
@@ -931,6 +942,8 @@ func (e *WiderThanDispatcherError) Error() string {
 // heldRolesText says which roles the dispatcher holds, for a role refusal.
 func (e *WiderThanDispatcherError) heldRolesText() string {
 	switch {
+	case e.Cap.Stripped != "" && len(e.Cap.MachineRoles) > 0:
+		return fmt.Sprintf("the dispatcher holds roles %s, from the machine config as the session bound at this instance root", strings.Join(e.Cap.HeldRoles(), ", "))
 	case e.Cap.Stripped != "":
 		return "the dispatcher holds no role: " + e.Cap.Stripped
 	case e.Cap.Missing:

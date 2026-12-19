@@ -135,7 +135,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			linked:     r.Linked, prunable: r.Prunable,
 			wtInfo: r.wtInfo, gitInfo: r.gitInfo,
 			read:   res.configRead && res.workTreeRead,
-			status: res.status, index: res.index,
+			status: res.status, index: res.index, prints: res.prints,
 		}
 		if res.configRead && r.Prunable {
 			staged, keeps := p.Env.checkPrunedIndex(ctx, r)
@@ -412,6 +412,8 @@ type repoResult struct {
 	status       []statusEntry
 	index        []indexEntry
 	workTreeRead bool
+	// prints are the fingerprints of the loose paths counted as unique.
+	prints map[string]string
 	// released are the releases that let a ref go no check held.
 	released []release.Release
 }
@@ -611,7 +613,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		errs = append(errs, c.errs...)
 		modKeeps, flagKeeps, untrackedKeeps = c.modified, c.flags, c.untracked
 		res.classes = append(res.classes, c.classes...)
-		res.status, res.index, res.workTreeRead = c.status, c.index, c.read
+		res.status, res.index, res.workTreeRead, res.prints = c.status, c.index, c.read, c.prints
 	}
 
 	// Everything in errs is a read or a command that failed, never an item
@@ -695,6 +697,9 @@ type workTreeResult struct {
 	status []statusEntry
 	index  []indexEntry
 	read   bool
+	// prints are the fingerprints of the untracked and git-ignored paths
+	// counted as unique, keyed by the path status printed.
+	prints map[string]string
 }
 
 // workTreeChecks runs the status and index reads of a repository with a
@@ -734,6 +739,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if indexErr != nil {
 		keepAt(&w.errs, indexErr.Error(), nil)
 	}
+	entries = dropCaseTwinEntries(t.Dirs.WorkTree, entries, index, indexErr)
 	w.status, w.index = entries, index
 	w.read = statusErr == nil && warn == "" && indexErr == nil
 
@@ -802,6 +808,17 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	}
 	if len(ignoredShown) > 0 {
 		keepAt(&w.untracked, "git-ignored files counted as unique: "+nameSome(ignoredShown), ignoredPaths)
+	}
+	if w.read {
+		w.prints = fingerprintLoose(t.Dirs.WorkTree, append(append([]string(nil), untrackedShown...), ignoredShown...))
+		for _, fp := range w.prints {
+			if fingerprintIsUnread(fp) {
+				// The re-read can't be compared with a read that
+				// didn't finish.
+				w.read = false
+				break
+			}
+		}
 	}
 	return w
 }

@@ -23,12 +23,15 @@ const (
 
 // classifier holds the state of one Classify call.
 type classifier struct {
-	opts   Options
-	zsh    bool // the walk is in zsh's grammar
-	ops    []Operation
-	opSeen map[string]bool
-	cmds   []Command
-	writes []WriteTarget
+	opts Options
+	zsh  bool // the walk is in zsh's grammar
+	// probing: the walk is matchWritten's probe, where a shell's -c text
+	// sees its positional parameters bound to the words after it.
+	probing bool
+	ops     []Operation
+	opSeen  map[string]bool
+	cmds    []Command
+	writes  []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -757,6 +760,9 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 type stdin struct {
 	text    string
 	literal bool
+	// findPaths are the paths a find on the left of the pipe searches: the
+	// names it prints are under them (pipeOutput).
+	findPaths []arg
 }
 
 // walkStmt walks one statement. in is the standard input a pipeline feeds
@@ -1042,6 +1048,13 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 // pipeOutput is what the left side of a pipeline writes, when it is literal
 // text: echo or printf with literal words, or cat of a literal
 // here-document. Anything else is unknown output.
+//
+// The text is only approximated (words joined with a space, only \n
+// converted), so output whose run-time form could differ from it is unknown
+// too: printf whose format holds a % directive or a backslash escape other
+// than \n, and echo or print output holding any backslash, which bash's
+// xpg_echo, sh's echo, zsh's echo and print can read as an escape. Without
+// that, printf 'gh pr m%s 1' erge | sh would be read as the two halves.
 func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
@@ -1057,7 +1070,7 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 		var parts []string
 		lit := true
 		for _, a := range argv[1:] {
-			if !a.literal {
+			if !a.literal || strings.Contains(a.val, `\`) {
 				lit = false
 			}
 			if strings.HasPrefix(a.val, "-") && len(parts) == 0 && len(a.val) <= 3 {
@@ -1069,13 +1082,24 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 	case "printf":
 		var parts []string
 		lit := true
-		for _, a := range argv[1:] {
+		args := argv[1:]
+		if len(args) > 0 && args[0].literal && args[0].val == "--" {
+			args = args[1:]
+		}
+		if len(args) == 0 || !args[0].literal || !plainPrintfFormat(args[0].val) {
+			lit = false
+		}
+		for _, a := range args {
 			if !a.literal {
 				lit = false
 			}
 			parts = append(parts, a.val)
 		}
 		return &stdin{text: strings.ReplaceAll(strings.Join(parts, " "), `\n`, "\n"), literal: lit}
+	case "find":
+		// The names find prints are only known at run time, but they are
+		// under the paths it searches.
+		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
 		if len(argv) == 1 {
 			for _, r := range s.Redirs {
@@ -1091,6 +1115,16 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 		}
 	}
 	return &stdin{literal: false}
+}
+
+// plainPrintfFormat reports whether printf prints format as it stands, apart
+// from \n: no % directive and no other backslash escape. An option (-v, or a
+// format starting with -) isn't plain either.
+func plainPrintfFormat(format string) bool {
+	if strings.HasPrefix(format, "-") || strings.Contains(format, "%") {
+		return false
+	}
+	return !strings.Contains(strings.ReplaceAll(format, `\n`, ""), `\`)
 }
 
 // sweep walks every command and process substitution in the statement's own

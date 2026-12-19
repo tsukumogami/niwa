@@ -529,7 +529,9 @@ For each review, in that order, discard:
 3. stops the review's Claude Code session if it's running, then removes it
    from the agent view with `claude rm`, never with the option that throws
    away unpushed work;
-4. destroys the instance and deletes the staged record, as a pass does for
+4. waits, for at most 10 seconds, for the stopped session's own processes
+   to leave the instance (see below);
+5. destroys the instance and deletes the staged record, as a pass does for
    a review whose session is gone.
 
 Nothing is forced. A review is kept, with its record, and reported with the
@@ -600,6 +602,29 @@ from the draft before you discard. Only a regular file at that exact path
 counts this way, and only in discard: a link or a directory there keeps the
 instance, and a pass that retires a review, or a reap, still keeps an
 instance on its draft.
+
+A hook the review's session started can still be running for a moment
+after the session stops, with its working directory in the instance, and
+the removal rule keeps an instance any live process sits in. So before it
+asks the rule, discard waits up to 10 seconds for the session's own
+processes to finish. A process counts as the session's own only when niwa
+can prove it: it runs as your user, and the `CLAUDE_CODE_SESSION_ID` in the
+environment it started with is the review's session id. niwa reads that
+environment from `/proc/<pid>/environ` on Linux and through the
+`KERN_PROCARGS2` sysctl on macOS. A process's name, working directory or
+parent never counts. Discard doesn't wait for any other process in the
+instance (another session's, one with no session id, another user's, or one
+whose environment can't be read); the rule keeps the instance for it as
+before, and discard prints a line naming the process and why it didn't
+wait. A process of the session's that is still running after the wait
+keeps the instance too, with a line saying so. Discard never stops one of
+these processes: a hook may be writing state when it's interrupted, and the
+instance waits for the normal lifecycle instead. The rule itself is
+unchanged, and asked the same way after the wait:
+
+```
+niwa watch: staged review for acme/api#12 (handle watch_acme_api_12): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
+```
 
 When niwa's removal rule keeps an instance, the session is already gone, so
 the record is still deleted and the review counts as discarded; the line
