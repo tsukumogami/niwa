@@ -265,6 +265,29 @@ gives `not-in-workspace`; any other error without a state word gives
 `failed`. Standard error and the exit code are the same with or
 without `--json`.
 
+A target that names a review `niwa watch` staged, by its handle, session id or
+short id, is a follow-up: the prompt goes to the review session as its next
+turn, and the same `niwa.retask/v1` document reports it, with `session` the
+review's identity (a review has no dispatch id). A follow-up writes nothing to
+the review's staged record, so its `drafted_commit` and `dispatched_sha` stay
+as they were, and it records its wake in the session's state ledger as any
+retask does. Before anything is locked it checks the staged record: no session
+id gives `no-session-id`; no launch options digest, no settings digest or an
+instance path niwa didn't derive gives `invalid-record` (a review staged before
+records kept a launch options digest gets one at the next `niwa watch` pass
+that finds the review idle); saved options that can't be read or don't match
+the digest give `options-drift`; instance settings that differ from the
+settings digest give `settings-drift`. Under the instance lock it reads the
+record again, refuses a lock another command holds with `review-locked` and a
+review in the middle of a turn with `review-working` (it never interrupts one,
+and `--interrupt` gives `usage`), and re-applies the review's settings, where
+the review's gate refuses with `options-drift` or `settings-drift`. Each
+refusal before the wake says the review's draft, staged record and need are as
+they were; the review stays listed and `niwa watch decide <handle> discard` still
+discards it.
+A name that matches more than one review gives `ambiguous-target`, and retask
+exits 1 for every refusal.
+
 A worker whose launch record holds a launch environment (one launched with
 `niwa dispatch --environment`, or under `[claude] leave_user_config`, which
 records the declared plugins) is checked again before anything is stopped or
@@ -2097,10 +2120,10 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 |---|---|---|
 | `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
 | `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | More than one session matches the target |
-| `not-dispatched` | sessions, mode set, retire, authority change, destroy, reset | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For `niwa destroy` and `niwa reset`, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it |
+| `not-dispatched` | retask, sessions, mode set, retire, authority change, destroy, reset | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For `niwa destroy` and `niwa reset`, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it. The retask core gives it when the observer or `niwa authority change` names a `niwa watch` review, which only a follow-up or the wake pass may wake |
 | `no-transcript` | sessions | `niwa sessions <target> --last-message` found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read |
 | `no-message` | sessions | `niwa sessions <target> --last-message` read the transcript's last part and found no message from the session in it |
-| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks |
+| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a `niwa watch` review gets it for a staged record with no launch options digest (until a `niwa watch` pass records one), no settings digest or no usable instance path, or one that changed while retask read it |
 | `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |
@@ -2110,7 +2133,11 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `hold-unreadable` | retask | The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken |
 | `busy` | retask, watch decide | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
-| `options-drift` | retask | The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake |
+| `options-drift` | retask | The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake. For a `niwa watch` review, the options saved for its session can't be read, don't pass the review's saved-options check, or don't match the launch options digest its staged record holds |
+| `review-locked` | retask | A follow-up named a `niwa watch` review whose instance lock another niwa command holds, or the platform has no file locking; nothing was sent and the review is as it was |
+| `review-working` | retask | A follow-up named a `niwa watch` review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn |
+| `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
+| `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |

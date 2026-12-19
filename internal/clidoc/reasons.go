@@ -173,12 +173,12 @@ var reasons = []Reason{
 	// Shared by the commands that take a session target.
 	{"unknown-target", "No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
 	{"ambiguous-target", "More than one session matches the target."},
-	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For niwa destroy and niwa reset, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it."},
+	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left. For niwa destroy and niwa reset, no session mapping or lineage entry records the instance an agent session named, so only a person destroys or resets it. The retask core gives it when the observer or niwa authority change names a niwa watch review, which only a follow-up or the wake pass may wake."},
 	{ReasonNoTranscript, "niwa sessions <target> --last-message found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read."},
 	{ReasonNoMessage, "niwa sessions <target> --last-message read the transcript's last part and found no message from the session in it."},
 
 	// Retask's other published state words.
-	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks."},
+	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a niwa watch review gets it for a staged record with no launch options digest (until a niwa watch pass records one), no settings digest or no usable instance path, or one that changed while retask read it."},
 	{"instance-gone", "The instance directory is gone."},
 	{"instance-occupied", "Something other than the instance occupies its path."},
 	{"transcript-gone", "The session's transcript is gone."},
@@ -188,7 +188,11 @@ var reasons = []Reason{
 	{"hold-unreadable", "The session has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken."},
 	{"busy", "The worker is in the middle of a turn."},
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
-	{"options-drift", "The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake."},
+	{"options-drift", "The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake. For a niwa watch review, the options saved for its session can't be read, don't pass the review's saved-options check, or don't match the launch options digest its staged record holds."},
+	{"review-locked", "A follow-up named a niwa watch review whose instance lock another niwa command holds, or the platform has no file locking; nothing was sent and the review is as it was."},
+	{"review-working", "A follow-up named a niwa watch review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn."},
+	{"no-session-id", "A follow-up named a niwa watch review whose staged record holds no session id, so there is no session to resume."},
+	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},

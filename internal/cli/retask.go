@@ -45,7 +45,7 @@ func init() {
 
 var retaskCmd = &cobra.Command{
 	Use:   "retask [--interrupt] [--json] <target> <prompt>",
-	Short: "Hand a dispatched worker its next task in the same session",
+	Short: "Hand a dispatched worker its next task, or a review a follow-up, in the same session",
 	Long: `Hand a worker niwa dispatch launched its next task, in the same session:
 same session id, same job entry, same short id, and the context of its
 earlier work.
@@ -136,6 +136,21 @@ stop it, run claude -p --resume <session id> --model <its model> "/compact"
 from its instance, then wake it with niwa retask. A refusal after the wake quotes, as data, what
 Claude Code printed on standard error, which is where it says why it started a
 copy.
+
+The target can also name a review niwa watch staged, by its handle, its
+session id or its short id: retask then sends the review session your prompt
+as its next turn, a follow-up, byte for byte after the authority block. A
+follow-up runs under the containment a review's continuation runs under: it
+checks the review's launch options and instance settings against the digests
+its staged record holds, re-applies the review's settings, and writes nothing
+to the staged record, so the review's draft, drafted commit and dispatched
+head stay as they were. It refuses, sending nothing and leaving the review as
+it was, a review instance another niwa command holds (review-locked), a review
+in the middle of a turn (review-working), a record with no session id
+(no-session-id) or no launch options digest (invalid-record, until a niwa
+watch pass records one), saved options that changed (options-drift) and
+instance settings that changed (settings-drift). --interrupt is refused for a
+review.
 
 --json prints one niwa.retask/v1 document on a delivered retask and one
 niwa.refusal/v1 document on a refusal, whose reason is the state word.
@@ -343,7 +358,50 @@ const (
 	// instance lock. It never stops a live idle session, and is never given
 	// --interrupt.
 	retaskCallerWake = "wake"
+	// retaskCallerReviewFollowup is niwa retask handing a niwa watch review a
+	// person's follow-up (review_followup.go). Its target is a staged review,
+	// not a launch record's worker: it runs no launch record checks, and its
+	// hooks re-read the staged record, check the session is idle and re-apply
+	// the review's settings under the instance lock, as a continuation's do.
+	// Its task is the person's text, and its ledger entry an ordinary retask
+	// entry. It is never given --interrupt.
+	retaskCallerReviewFollowup = "review-followup"
 )
+
+// The words a refusal against a niwa watch review carries, beside retask's
+// state words. They aren't in retaskStateWords: no dispatched worker is ever
+// refused with them, and a watch continuation never meets them (see
+// reviewGuard). retaskReviewWords lists them.
+const (
+	// retaskReviewLocked is a follow-up whose review instance's lock another
+	// niwa command holds.
+	retaskReviewLocked = "review-locked"
+	// retaskReviewWorking is a follow-up to a review session in the middle of
+	// a turn.
+	retaskReviewWorking = "review-working"
+	// retaskNoSessionID is a review whose staged record holds no session id
+	// to resume.
+	retaskNoSessionID = "no-session-id"
+	// retaskSettingsDrift is a review whose instance settings differ from the
+	// digest its staged record holds, or which the review's settings gate
+	// refused.
+	retaskSettingsDrift = "settings-drift"
+	// retaskNotDispatched is a review named to a caller kind that has no
+	// review handling: the CLI's dispatched-worker path, the observer or
+	// authority change.
+	retaskNotDispatched = clidoc.ReasonNotDispatched
+)
+
+// retaskReviewWords are the words only a review target's refusal carries,
+// in the order the guide lists them. A review is also refused with retask's
+// own invalid-record and options-drift, and with any other core state word.
+var retaskReviewWords = []string{
+	retaskReviewLocked,
+	retaskReviewWorking,
+	retaskNoSessionID,
+	retaskSettingsDrift,
+	retaskNotDispatched,
+}
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
@@ -354,7 +412,8 @@ const observeUnstickPrompt = "niwa's observer stopped this session because a dia
 // holder. A destroy, reap, resume or watch prune that finds the lock held
 // reports the holder, and a user who never ran `niwa retask` should be told
 // it is `niwa watch` continuing a review, or the observer getting a stuck
-// session moving.
+// session moving. A review follow-up is niwa retask's own, so it holds the
+// lock as retask.
 func retaskLockCommand(kind string) string {
 	switch kind {
 	case retaskCallerWatch:
@@ -505,11 +564,15 @@ type workerSnapshot struct {
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
-// hook; watch sets PreStop, PreWake and PostCommit, and the observer PreStop
-// and PreDeliver. Each hook runs under the instance's lock. A hook that
-// refuses with a *retaskHookRefusal ends the run with its reason word.
+// hook; watch sets PreStop, PreWake and PostCommit, the observer PreStop
+// and PreDeliver, a review follow-up PreStop and PreWake, and the wake pass
+// PreStop, PreDeliver and PostCommit. Each hook runs under the instance's
+// lock. A hook that refuses with a *retaskHookRefusal ends the run with its
+// reason word.
 type retaskCaller struct {
-	Kind   string // "cli", "watch", "observe" or "authority-change"
+	// Kind is "cli", "watch", "observe", "authority-change", "wake" or
+	// "review-followup" (the retaskCaller* constants).
+	Kind   string
 	Prompt string
 	// Target is what the caller named the worker by, for messages. Empty
 	// names it by its session id.
@@ -632,6 +695,15 @@ func runRetask(cmd *cobra.Command, args []string) error {
 		_ = emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, &commandLineError{err: err})
 		return err
 	}
+	// A command without the flag (a test's bare cobra.Command) reads false.
+	interrupt, _ := cmd.Flags().GetBool(retaskInterruptFlag)
+	// A niwa watch review named by its handle, session id or short id gets a
+	// follow-up (review_followup.go); any other name is a dispatched worker.
+	if m, found, err := lookupRetaskReview(target); err != nil {
+		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
+	} else if found {
+		return runReviewFollowup(cmd, m, target, prompt, jsonOut, interrupt)
+	}
 	t, err := resolveWorkerTarget(cmd, verbRetask, target)
 	if err != nil {
 		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
@@ -644,8 +716,6 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// A command without the flag (a test's bare cobra.Command) reads false.
-	interrupt, _ := cmd.Flags().GetBool(retaskInterruptFlag)
 	res, err := retaskCore(ctx, v, retaskCaller{Kind: retaskCallerCLI, Prompt: prompt, Target: target, Interrupt: interrupt})
 	if err != nil {
 		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
@@ -827,7 +897,8 @@ type retaskRun struct {
 }
 
 // retaskCore hands the worker v names its next task in the same session, for
-// the caller c. It runs these steps in order, all under the instance's lock:
+// the caller c. It runs the review guard first (reviewGuard), before the
+// lock, then these steps in order, all under the instance's lock:
 //
 //  1. take the lock, re-read the launch record and mapping, check the
 //     instance and the transcript;
@@ -869,6 +940,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	}
 	r.res.Outcome = retaskRefused
 
+	// (0) The review guard, before anything else: a niwa watch review is
+	// refused to a caller kind with no review handling, and checked before a
+	// follow-up or a wake touches it. Nothing is locked, written or run.
+	if res, err := r.reviewGuard(); err != nil {
+		return res, err
+	}
+
 	if !workspace.ValidSessionID(v.SessionID) || !workspace.ValidSessionID(v.running()) || !safeRetaskHandle(v.ShortID) {
 		return r.refuse(retaskInvalidRecord, "the worker's session id or short id isn't one niwa passes to a command")
 	}
@@ -878,9 +956,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 
 	// (1) The lock is taken before anything else is read or run, and held
 	// until the core returns. A platform without flock refuses: retask's stop
-	// and wake must not race a destroy, a reap or a resume.
+	// and wake must not race a destroy, a reap or a resume. A review
+	// follow-up names the lock its own word.
 	release, err := tryInstanceLockFunc(v.InstancePath, c.lockHolder())
 	if err != nil {
+		if c.Kind == retaskCallerReviewFollowup {
+			return r.refuse(retaskReviewLocked, "%s, so the follow-up wasn't sent", instanceLockReason(err))
+		}
 		return r.refuse(retaskConcurrency, "%s", instanceLockReason(err))
 	}
 	if release != nil {
@@ -1140,7 +1222,8 @@ func retaskLedgerKind(callerKind string) string {
 	case retaskCallerObserve:
 		return workspace.LedgerKindObserve
 	}
-	// The CLI and the wake pass both write an ordinary retask entry. For a
+	// The CLI, a review follow-up (a person's niwa retask, as the CLI's is)
+	// and the wake pass write an ordinary retask entry. For a
 	// wake that is deliberate: an older niwa may refuse a kind it doesn't
 	// know, and where the wake came from is in the wake record and the wake
 	// log, not the ledger.
@@ -1369,6 +1452,9 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		// a job state that reads busy with no process behind it. Its stop note
 		// says retask stopped it, so it is a stopped worker, woken in place.
 		snap.State = stoppedWithEntry
+	case busy && r.c.Kind == retaskCallerReviewFollowup:
+		// A review's turn is never interrupted: the follow-up waits for it.
+		return fail(retaskReviewWorking, "the review session %s is in the middle of a turn; a follow-up is sent once the review is idle, and isn't queued", v.SessionID)
 	case busy && !r.c.Interrupt:
 		return fail(retaskBusy, "session %s is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one. If the turn is stuck, niwa retask --interrupt %s <prompt> stops it and wakes the session in place", v.SessionID, shellToken(r.target))
 	case busy && !obs.LiveProcess:

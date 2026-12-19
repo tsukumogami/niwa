@@ -112,6 +112,17 @@ func rewriteReviewJob(ctx context.Context, request string, activity map[string]a
 	}
 	dir := filepath.Join(s.homeDir, ".claude", "jobs", rec.SessionID[:8])
 	doc := map[string]any{"sessionId": rec.SessionID, "template": "bg", "cwd": rec.InstancePath}
+	// The options Claude Code saved with the job stay as they were: a
+	// session's activity changes, its saved options don't, and the review
+	// guard compares them with the digest the stage recorded.
+	if prev, err := os.ReadFile(filepath.Join(dir, "state.json")); err == nil {
+		var old map[string]any
+		if json.Unmarshal(prev, &old) == nil {
+			if flags, ok := old["respawnFlags"]; ok {
+				doc["respawnFlags"] = flags
+			}
+		}
+	}
 	for k, v := range activity {
 		doc[k] = v
 	}
