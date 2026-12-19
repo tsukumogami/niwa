@@ -863,13 +863,13 @@ var homeKeepsDir = []string{".cargo/env", ".nvm/nvm.sh", ".sdkman/bin/sdkman-ini
 
 // leadCall reports whether call may stay in the line's leading segment
 // (classifier.lead): a cd, pushd, popd, source or . whose words are all
-// plain literals, with no assignment.
+// plain literals or start with $HOME (homeWord), with no assignment.
 func leadCall(call *syntax.CallExpr) bool {
 	if len(call.Assigns) > 0 || len(call.Args) == 0 {
 		return false
 	}
 	for _, w := range call.Args {
-		if w.Lit() == "" {
+		if w.Lit() == "" && !homeWord(w) {
 			return false
 		}
 	}
@@ -878,6 +878,32 @@ func leadCall(call *syntax.CallExpr) bool {
 		return true
 	}
 	return false
+}
+
+// homeWord reports whether w is a plain $HOME followed by literal text, the
+// $HOME alone or the start of the word in double quotes: $HOME/x, "$HOME"/x
+// or "$HOME/x", which read as ~/x does.
+func homeWord(w *syntax.Word) bool {
+	if len(w.Parts) == 0 {
+		return false
+	}
+	lits := func(parts []syntax.WordPart) bool {
+		for _, p := range parts {
+			if _, ok := p.(*syntax.Lit); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	first := w.Parts[0]
+	if q, ok := first.(*syntax.DblQuoted); ok {
+		if len(q.Parts) == 0 || !lits(q.Parts[1:]) {
+			return false
+		}
+		first = q.Parts[0]
+	}
+	p, ok := first.(*syntax.ParamExp)
+	return ok && plainParam(p) && p.Param.Value == "HOME" && lits(w.Parts[1:])
 }
 
 // keepsDir reports whether the file a source or . call (argv) names only

@@ -143,8 +143,9 @@ type classifier struct {
 	chain *syntax.BinaryCmd
 	cond  int
 	// lead holds while the walk is in the line's leading segment: every
-	// command so far was a cd, pushd or popd of literal words or a trusted
-	// source (keepsDir), with no assignment or redirection, outside any
+	// command so far was a cd, pushd or popd of literal words (or ones
+	// starting with $HOME, homeWord) or a trusted source (keepsDir), with
+	// no assignment or redirection, outside any
 	// compound command but an && or || list. Only a source there keeps
 	// the directory: nothing before it can have written the file.
 	lead bool
@@ -2447,9 +2448,10 @@ type wordInfo struct {
 	// which names a pipe carrying text the line makes.
 	procSubst bool
 	// tilde: the word starts with a ~ prefix tilde expansion couldn't
-	// expand, or is an argument with a ~ after NAME= (assignTilde). Where
-	// the word is a write target, write operand or cd target, that is
-	// unresolved (tildeUnresolved); anywhere else it is read as written.
+	// expand, holds a $HOME the walker can't know (isHome), or is an
+	// argument with a ~ after NAME= (assignTilde). Where the word is a
+	// write target, write operand or cd target, that is unresolved
+	// (tildeUnresolved); anywhere else it is read as written.
 	tilde bool
 }
 
@@ -2560,8 +2562,8 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	return a
 }
 
-// wordValue evaluates a word without expanding anything from the
-// environment. A $NAME resolves to an earlier literal assignment in the same
+// wordValue evaluates a word, expanding nothing from the environment but
+// HOME, for ~ and $HOME (homeDir). A $NAME resolves to an earlier literal assignment in the same
 // line; any other expansion makes the word non-literal. Braces are not
 // expanded here: a word read as one value (a redirect target, an assignment)
 // that holds a brace expansion is a non-literal glob.
@@ -2635,7 +2637,7 @@ func (c *classifier) tildePrefix(s string, mask []bool, only bool, sc *scope) (s
 	return home, n, true
 }
 
-// homeDir is the directory a bare ~ or cd names in sc: Options.Home until
+// homeDir is the directory a bare ~, $HOME or cd names in sc: Options.Home until
 // the line writes HOME, then HOME's value in sc when it is a known absolute
 // path. ok is false when tilde expansion is off or the home isn't known.
 func (c *classifier) homeDir(sc *scope) (string, bool) {
@@ -2657,7 +2659,7 @@ func (c *classifier) homeDir(sc *scope) (string, bool) {
 }
 
 // tildeUnresolved records a write target, write operand or cd target whose
-// ~ prefix can't be expanded (arg.tilde).
+// ~ prefix or $HOME can't be expanded (arg.tilde).
 func (c *classifier) tildeUnresolved(sc *scope, via string) {
 	c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonTilde, Dir: sc.dirOrEmpty(), Via: via})
 }
@@ -2768,6 +2770,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			}
 		case *syntax.DblQuoted:
 			v, sub := c.dblValue(x.Parts, sc)
+			info.tilde = info.tilde || sub.tilde
 			if !sub.literal {
 				info.literal = false
 			} else if sub.via != "" {
@@ -2777,13 +2780,16 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		case *syntax.ParamExp:
 			// Under a possibly changed IFS the fields an unquoted
 			// expansion splits into aren't known.
-			if v, ok := c.paramValue(x, sc); ok && !c.ifsTaint && c.grow(b.Len(), len(v)) {
-				info.via = ViaAssignment
+			if v, via, ok := c.paramValue(x, sc); ok && !c.ifsTaint && c.grow(b.Len(), len(v)) {
+				if via != "" {
+					info.via = via
+				}
 				// An unquoted expansion's value is split and globbed,
 				// so its glob characters stay active.
 				write(v, true)
 				continue
 			}
+			info.tilde = info.tilde || c.isHome(x)
 			info.literal = false
 			write(NonLiteral, false)
 		case *syntax.ExtGlob:
@@ -2925,11 +2931,14 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 			c.grow(0, len(x.Value)) // a copy of input text: see wordParts
 			b.WriteString(unescapeDouble(x.Value))
 		case *syntax.ParamExp:
-			if v, ok := c.paramValue(x, sc); ok && c.grow(b.Len(), len(v)) {
-				info.via = ViaAssignment
+			if v, via, ok := c.paramValue(x, sc); ok && c.grow(b.Len(), len(v)) {
+				if via != "" {
+					info.via = via
+				}
 				b.WriteString(v)
 				continue
 			}
+			info.tilde = info.tilde || c.isHome(x)
 			info.literal = false
 			b.WriteString(NonLiteral)
 		case *syntax.CmdSubst, *syntax.ArithmExp:
@@ -2945,16 +2954,38 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 }
 
 // paramValue resolves a plain $NAME or ${NAME} to an earlier literal
-// assignment. zsh's ${=NAME}, ${~NAME} and ${^NAME} split, glob or
-// distribute the value, so it doesn't stand for one word: they are
-// non-literal (zshPrefixed), like any other expansion with an operator.
-func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
-	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
-		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
-		zshPrefixed(p) {
-		return "", false
+// assignment, with ViaAssignment as its via. With tilde expansion on, a
+// plain $HOME the line hasn't written is the hook's home, as a bare ~ is
+// (homeDir), and has no via.
+func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (v, via string, ok bool) {
+	if !plainParam(p) {
+		return "", "", false
 	}
-	return sc.lookup(p.Param.Value)
+	if v, ok := sc.lookup(p.Param.Value); ok {
+		return v, ViaAssignment, true
+	}
+	if p.Param.Value == "HOME" {
+		v, ok := c.homeDir(sc)
+		return v, "", ok
+	}
+	return "", "", false
+}
+
+// isHome reports whether p is a plain $HOME with tilde expansion on. One
+// paramValue can't resolve makes a write target, write operand or cd target
+// unresolved, as a ~ does there (wordInfo.tilde).
+func (c *classifier) isHome(p *syntax.ParamExp) bool {
+	return c.opts.HomeOf != nil && plainParam(p) && p.Param.Value == "HOME"
+}
+
+// plainParam reports whether p is $NAME or ${NAME} with no operator. zsh's
+// ${=NAME}, ${~NAME} and ${^NAME} split, glob or distribute the value, so it
+// doesn't stand for one word: they are non-literal (zshPrefixed), like any
+// other expansion with an operator.
+func plainParam(p *syntax.ParamExp) bool {
+	return p.Param != nil && !p.Excl && !p.Length && !p.Width && !p.IsSet && p.Flags == nil &&
+		p.Index == nil && p.Slice == nil && p.Repl == nil && p.Names == 0 && p.Exp == nil && len(p.Modifiers) == 0 &&
+		!zshPrefixed(p)
 }
 
 // zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes, a nested

@@ -114,8 +114,9 @@ const (
 	ReasonParallelOption = "parallel-option"
 	// ReasonTilde marks a write target, write operand or cd target whose ~
 	// prefix can't be expanded: a name the user database doesn't know, ~-,
-	// a HOME the line set to a value the walker can't know, or a ~ after
-	// NAME= in an argument, which bash expands and zsh doesn't.
+	// a HOME the line set to a value the walker can't know (a $HOME there
+	// too), or a ~ after NAME= in an argument, which bash expands and zsh
+	// doesn't.
 	ReasonTilde = "tilde"
 	// ReasonSourced marks a relative write target after the line sourced a
 	// file (source f, . f), which may have changed directory, with no cd to
@@ -303,7 +304,8 @@ type Options struct {
 	Shell string
 	// HomeOf turns on tilde expansion: a word starting with an unquoted ~
 	// or ~name (up to the first /) expands as the shell would, ~ to Home
-	// and ~name to HomeOf(name), and a bare cd moves to Home. A tilde it
+	// and ~name to HomeOf(name), a plain $HOME or ${HOME} expands to Home
+	// too, and a bare cd moves to Home. A tilde it
 	// can't expand (an empty Home, a name HomeOf doesn't know, ~+, ~- or a
 	// zsh directory-stack entry) leaves the word non-literal and records an
 	// unresolved operation that could be a gate-write. Nil keeps the tilde

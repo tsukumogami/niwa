@@ -742,6 +742,14 @@ variable written where niwa doesn't follow the value leaves `HOME` and
 `HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
 first character, isn't expanded, as in the shell.
 
+`$HOME` and `${HOME}`, unquoted or in double quotes, are read with the same
+`HOME` as `~`, anywhere in a word: `echo x > "$HOME/.claude/settings.json"`
+and `cd $HOME/.claude && echo x > settings.json` are checked as their `~`
+forms are. When `HOME` isn't known, a write target, a write operand or a
+`cd` target that holds one is unresolved, with the reason `tilde`. In single
+quotes, or with the `$` escaped, it's plain text, and a form with an
+operator (`${HOME:-/x}`) isn't expanded.
+
 A tilde niwa can't expand (`~name` for an account the user database doesn't
 know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
 after the line wrote `PWD` or lost track of its directory) makes a
@@ -762,8 +770,9 @@ parts are `bin/activate` (a Python virtual environment's activate script),
 and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
 `~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
 only in the line's leading segment: every command before it on the line is
-a `cd`, `pushd` or `popd` whose words are all literal, or another such
-source, each a plain command with no assignment or redirection, joined by
+a `cd`, `pushd` or `popd` whose words are all literal (a word may start with
+`$HOME`, as in `. "$HOME/.cargo/env"`), or another such source, each a plain
+command with no assignment or redirection, joined by
 `;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
 requirements.txt`, `cd x && . venv/bin/activate && make > log` and
 `. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
@@ -776,8 +785,8 @@ unresolved, and the hint says to run what comes before the source as a
 separate Bash call. The same holds for a source in the text a command runs
 (`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
 since the part before it may be a link, and names compare case-folded, as
-on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
-later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
+on a case-folding file system. A sourced file may set `HOME`, so a `~` or
+`$HOME` in a later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
 no directory. The base config can list more:
 
 ```toml
