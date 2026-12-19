@@ -41,6 +41,23 @@ type boundFixture struct {
 	delay map[string]time.Duration
 	// refuse makes retaskCore refuse a session before its hooks run.
 	refuse map[string]bool
+	// calls counts each session's runs of retaskCore, its re-runs after a
+	// slot wait included.
+	calls map[string]int
+	// finished counts each session's runs that have returned, their lock
+	// released.
+	finished map[string]int
+	// lockInstances makes each run hold its instance's real lock file
+	// while it runs, as retaskCore does.
+	lockInstances bool
+	// during, when set, runs at the start of each run, before its delay.
+	during func(sid string, call int)
+}
+
+// boundLockPath is the instance lock file the fixture's runs hold under
+// lockInstances.
+func (b *boundFixture) boundLockPath(inst string) string {
+	return workspace.InstanceLockPath(b.home, inst)
 }
 
 const boundWaitsScript = `sid=$(sed -n 's/.*"session_id": *"\([^"]*\)".*/\1/p')
@@ -51,7 +68,7 @@ printf '{"v":1,"wait":{"id":"w-1","harness_session":"%s","activity_hook":"seen",
 
 func newBoundFixture(t *testing.T) *boundFixture {
 	t.Helper()
-	b := &boundFixture{wakePassFixture: newWakePassFixture(t), insts: map[string]string{}, perInst: map[string]int{}}
+	b := &boundFixture{wakePassFixture: newWakePassFixture(t), insts: map[string]string{}, perInst: map[string]int{}, calls: map[string]int{}, finished: map[string]int{}}
 	b.writeConfig(t, answersTable("waits", b.script(t, "waits.sh", boundWaitsScript)))
 	b.turnOn(t)
 	wakeResolve = func(root, sid string) (workerView, error) {
@@ -73,15 +90,30 @@ func newBoundFixture(t *testing.T) *boundFixture {
 		if b.perInst[v.InstancePath] > 1 {
 			b.clash = v.InstancePath
 		}
+		b.calls[v.SessionID]++
+		call := b.calls[v.SessionID]
+		lock, during := b.lockInstances, b.during
 		b.mu.Unlock()
 		defer func() {
 			b.mu.Lock()
 			b.active--
 			b.perInst[v.InstancePath]--
+			b.finished[v.SessionID]++
 			b.mu.Unlock()
 		}()
+		if lock {
+			release, err := workspace.TryFileLock(b.boundLockPath(v.InstancePath), "wake test")
+			if err != nil {
+				return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, err
+			}
+			defer release()
+		}
+		if during != nil {
+			during(v.SessionID, call)
+		}
+		// Only a first run gathers: a re-run after a slot wait comes alone.
 		deadline := time.Now().Add(time.Second)
-		for time.Now().Before(deadline) {
+		for call == 1 && time.Now().Before(deadline) {
 			b.mu.Lock()
 			enough := b.active >= b.gather
 			b.mu.Unlock()
@@ -234,6 +266,102 @@ func TestWakePassASlowEarliestWakeKeepsItsSlot(t *testing.T) {
 	if got := deferredLines(t, b.home); !reflect.DeepEqual(got, []string{boundSession(9)}) {
 		t.Fatalf("deferred lines = %v, want session 9's", got)
 	}
+	// The later wakes reached their slot before the slow one settled, so
+	// they waited and ran again: the re-runs kept the pass's order.
+	b.mu.Lock()
+	reran := b.calls[boundSession(2)]
+	b.mu.Unlock()
+	if reran < 2 {
+		t.Fatalf("session 2 ran %d times, want a re-run after its slot wait", reran)
+	}
+	for n := 2; n <= 8; n++ {
+		if got := b.state(t, boundSession(n)); got != wake.StateDelivered {
+			t.Fatalf("session %d is %s, want delivered", n, got)
+		}
+	}
+}
+
+// A wake waiting for its slot holds no instance lock: while the first wake
+// in order is held up, the second, in another instance, finds it unsettled
+// and ends its run, and another taker gets the second's instance lock before
+// the second runs again and is sent.
+func TestWakePassSlotWaitHoldsNoInstanceLock(t *testing.T) {
+	b := newBoundFixture(t)
+	b.lockInstances = true
+	b.add(t, 1, 2, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	second := boundSession(2)
+	lockPath := b.boundLockPath(b.insts[second])
+	var probeErr error
+	probed := false
+	b.during = func(sid string, call int) {
+		if sid != boundSession(1) || call != 1 {
+			return
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			b.mu.Lock()
+			done, calls := b.finished[second], b.calls[second]
+			b.mu.Unlock()
+			if done == 1 && calls == 1 {
+				release, err := workspace.TryFileLock(lockPath, "another niwa command")
+				probeErr, probed = err, true
+				if err == nil {
+					// The lock is held while it is held: the probe is real.
+					if _, again := workspace.TryFileLock(lockPath, "a third"); again == nil {
+						probeErr = errors.New("the instance lock was taken twice at once")
+					}
+					release()
+				}
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	b.run(t)
+	if !probed {
+		t.Fatal("the second wake's first run never ended while the first was held up")
+	}
+	if probeErr != nil {
+		t.Fatalf("another taker couldn't take the waiting wake's instance lock: %v", probeErr)
+	}
+	if b.calls[second] != 2 {
+		t.Fatalf("the second wake ran %d times, want 2", b.calls[second])
+	}
+	for n := 1; n <= 2; n++ {
+		if got := b.state(t, boundSession(n)); got != wake.StateDelivered {
+			t.Fatalf("session %d is %s, want delivered", n, got)
+		}
+	}
+	if got := logEvents(t, b.home); !reflect.DeepEqual(got, []string{"delivered:", "delivered:"}) {
+		t.Fatalf("log = %v, want the two deliveries only", got)
+	}
+}
+
+// A stuck earlier wake doesn't defer a later one while slots are free: once
+// the wait runs out, the later wake takes a slot out of order and is sent,
+// with no pass-full line, and the stuck one is sent when it gets there.
+func TestWakePassAStuckEarlierWakeLeavesFreeSlots(t *testing.T) {
+	b := newBoundFixture(t)
+	old := wakeSlotWait
+	t.Cleanup(func() { wakeSlotWait = old })
+	wakeSlotWait = 100 * time.Millisecond
+	b.delay = map[string]time.Duration{boundSession(1): 600 * time.Millisecond}
+	b.add(t, 1, 2, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	out := b.run(t)
+	for n := 1; n <= 2; n++ {
+		if got := b.state(t, boundSession(n)); got != wake.StateDelivered {
+			t.Fatalf("session %d is %s, want delivered", n, got)
+		}
+	}
+	if got := deferredLines(t, b.home); len(got) != 0 {
+		t.Fatalf("deferred lines = %v", got)
+	}
+	if strings.Contains(out, wakeReasonPassFull) {
+		t.Fatalf("pass output = %q, want no pass-full", out)
+	}
+	if b.calls[boundSession(2)] != 2 {
+		t.Fatalf("session 2 ran %d times, want one run and one re-run", b.calls[boundSession(2)])
+	}
 }
 
 // Held wakes take no send: of nine due wakes, three of sessions stopped
@@ -326,51 +454,79 @@ func TestWakePassARefusalBeforeTheHooksResolvesItsPlace(t *testing.T) {
 	}
 }
 
-// The slots are handed out in index order: a take waits for every earlier
-// index to resolve, by taking a slot or by ending without one; a slot given
-// back goes to the next take; and a wait past wakeSlotWait finds no slot.
+// The slots are handed out in index order, and a try never waits: before
+// every earlier index has resolved, by taking a slot or by ending without
+// one, it reports not yet and leaves its index unresolved; a slot given back
+// goes to the next take; a forced try takes out of order while a slot is
+// left; and the wait, which runs outside every lock, ends once the earlier
+// indexes resolve, at its deadline or with its context.
 func TestWakeSlotsGoInIndexOrder(t *testing.T) {
 	s := &wakeSlots{left: 1}
-	got := make(chan bool)
-	go func() { got <- s.take(1) }()
-	select {
-	case <-got:
-		t.Fatal("index 1 took a slot before index 0 resolved")
-	case <-time.After(50 * time.Millisecond):
+	if got := s.tryTake(1, false); got != slotNotYet {
+		t.Fatalf("index 1 before index 0 resolved: %v, want not yet", got)
 	}
-	if !s.take(0) {
-		t.Fatal("index 0 found no slot")
+	if got := s.tryTake(0, false); got != slotGot {
+		t.Fatalf("index 0: %v, want a slot", got)
 	}
-	if <-got {
-		t.Fatal("index 1 took a slot index 0 had")
+	if got := s.tryTake(1, false); got != slotNone {
+		t.Fatalf("index 1 after index 0 took the one slot: %v, want none", got)
 	}
 
 	s = &wakeSlots{left: 1}
-	go func() { got <- s.take(1) }()
 	s.resolve(0)
-	if !<-got {
-		t.Fatal("index 1 found no slot after index 0 ended without one")
+	if got := s.tryTake(1, false); got != slotGot {
+		t.Fatalf("index 1 after index 0 ended without a slot: %v, want a slot", got)
 	}
 
 	s = &wakeSlots{left: 1}
-	if !s.take(0) {
-		t.Fatal("index 0 found no slot")
+	if got := s.tryTake(0, false); got != slotGot {
+		t.Fatalf("index 0: %v", got)
 	}
 	s.give()
-	if !s.take(1) {
-		t.Fatal("the slot given back didn't go to index 1")
+	if got := s.tryTake(1, false); got != slotGot {
+		t.Fatalf("the slot given back didn't go to index 1: %v", got)
 	}
 
-	old := wakeSlotWait
-	t.Cleanup(func() { wakeSlotWait = old })
-	wakeSlotWait = 50 * time.Millisecond
-	s = &wakeSlots{left: 8}
-	if s.take(1) {
-		t.Fatal("index 1 took a slot while index 0 never resolved")
+	s = &wakeSlots{left: 1}
+	if got := s.tryTake(1, true); got != slotGot {
+		t.Fatalf("a forced index 1 with a slot left: %v, want a slot", got)
+	}
+	if got := s.tryTake(2, true); got != slotNone {
+		t.Fatalf("a forced index 2 with no slot left: %v, want none", got)
+	}
+	if got := s.tryTake(0, false); got != slotNone {
+		t.Fatalf("index 0 after the forced takes: %v, want none", got)
+	}
+
+	ctx := context.Background()
+	s = &wakeSlots{left: 1}
+	done := make(chan bool)
+	go func() { done <- s.wait(ctx, 1, time.Now().Add(5*time.Second)) }()
+	select {
+	case <-done:
+		t.Fatal("the wait for index 1 ended before index 0 resolved")
+	case <-time.After(50 * time.Millisecond):
 	}
 	s.resolve(0)
-	if !s.take(2) {
-		t.Fatal("index 2 found no slot once index 0 resolved and index 1's wait ran out")
+	if !<-done {
+		t.Fatal("the wait for index 1 reported its deadline once index 0 resolved")
+	}
+	if s.left != 1 {
+		t.Fatal("the wait took a slot")
+	}
+
+	s = &wakeSlots{left: 8}
+	start := time.Now()
+	if s.wait(ctx, 1, start.Add(50*time.Millisecond)) {
+		t.Fatal("the wait reported index 0 resolved when it never was")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("the wait ran %v past a 50ms deadline", d)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if s.wait(cctx, 1, time.Now().Add(time.Hour)) {
+		t.Fatal("the wait reported index 0 resolved under an ended context")
 	}
 }
 

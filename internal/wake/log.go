@@ -23,7 +23,7 @@ const LogSchema = "niwa.wake.log/v1"
 // The events a wake log line names. unknown is a session the pass didn't
 // wake while a checks item of its wait couldn't be read; its reason is one
 // of the words in internal/clidoc's WakeUnknownReasons. Later steps add
-// alerted, skipped and pass-gap.
+// skipped and pass-gap.
 const (
 	EventUnknown         = "unknown"
 	EventHeld            = "held"
@@ -35,6 +35,11 @@ const (
 	// EventDeferred is a due wake the pass didn't send because it had sent
 	// as many as one pass sends; the next pass sends it first.
 	EventDeferred = "deferred"
+	// EventAlerted is one try of an alert to a person: its reason is the
+	// alert's kind (outcome-lost, wake-limit or running-overdue), and its
+	// outcome is sent, or the fault the try ended with. It never names the
+	// route's URL or token.
+	EventAlerted = "alerted"
 )
 
 // logLockWait bounds the wait for the log's lock. A line whose lock isn't

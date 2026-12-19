@@ -389,3 +389,28 @@ func TestObserverSendRefusesTextOnceTheRouteWithholds(t *testing.T) {
 		t.Errorf("the server got %d posts, want 1", *posts)
 	}
 }
+
+// A wake alert is built withheld, so the shared send delivers it under a
+// route that includes text and under one that withholds it alike.
+func TestObserverSendDeliversAWakeAlertUnderEitherRoute(t *testing.T) {
+	for _, withhold := range []bool{false, true} {
+		home := t.TempDir()
+		r, posts := ntfyStandIn(t, http.StatusOK)
+		r.WithholdText = withhold
+		if err := observe.WriteAlertRoute(home, r); err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{observe.WakeAlertOutcomeLost, observe.WakeAlertWakeLimit, observe.WakeAlertRunningOverdue} {
+			a, ok := observe.WakeAlert(kind, "a1b2c3d4-5555-4555-8555-555555555555", "w-3f9a1c2b7d4e", "build-1")
+			if !ok {
+				t.Fatalf("kind %s isn't built", kind)
+			}
+			if f := observerSend(home)(context.Background(), a); f != observe.FaultNone {
+				t.Errorf("withhold %v, %s: send = %q, want delivered", withhold, kind, f)
+			}
+		}
+		if *posts != 3 {
+			t.Errorf("withhold %v: the server got %d posts, want 3", withhold, *posts)
+		}
+	}
+}

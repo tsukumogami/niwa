@@ -105,22 +105,46 @@ func TestWakePreStopRefusals(t *testing.T) {
 		assertNoRecord(t, home)
 	})
 
-	t.Run("switch off with the session running holds nothing", func(t *testing.T) {
+	t.Run("switch off with the session live and idle holds it running", func(t *testing.T) {
 		w, home := wakeTestRun(t)
 		w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
 		if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(liveIdle))); got != wakeReasonRunning {
 			t.Fatalf("reason = %q", got)
 		}
-		assertNoRecord(t, home)
+		if rec := readTestRecord(t, home); rec.State != wake.StateHeld || rec.Reason != wakeReasonRunning {
+			t.Fatalf("record = %+v, want held running", rec)
+		}
 	})
 
-	t.Run("live idle", func(t *testing.T) {
+	t.Run("live idle is held running", func(t *testing.T) {
 		w, home := wakeTestRun(t)
 		if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(liveIdle))); got != wakeReasonRunning {
 			t.Fatalf("reason = %q", got)
 		}
-		assertNoRecord(t, home)
+		rec := readTestRecord(t, home)
+		if rec.State != wake.StateHeld || rec.Reason != wakeReasonRunning || rec.WaitID != wakeTestWait ||
+			!reflect.DeepEqual(rec.Met, []string{"time"}) || rec.HeldSince == nil || !rec.HeldSince.Equal(wakeTestNow) {
+			t.Fatalf("record = %+v", rec)
+		}
+		if w.claimed {
+			t.Fatal("the running hold claimed the wait")
+		}
 	})
+
+	for _, state := range []workerState{liveBusy, liveWaiting} {
+		t.Run(state.String()+" is refused running and holds nothing", func(t *testing.T) {
+			w, home := wakeTestRun(t)
+			asked := false
+			w.asks = func(observe.Marker) wake.Answer { asked = true; return metTimeAnswer(wakeTestWait) }
+			if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(state))); got != wakeReasonRunning {
+				t.Fatalf("reason = %q", got)
+			}
+			assertNoRecord(t, home)
+			if asked {
+				t.Error("the wait was read for a session that isn't stopped or idle")
+			}
+		})
+	}
 
 	t.Run("already woken", func(t *testing.T) {
 		w, home := wakeTestRun(t)
