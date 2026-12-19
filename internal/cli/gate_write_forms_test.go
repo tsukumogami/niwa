@@ -138,6 +138,37 @@ var gateWriteFormsDenied = []string{
 	`ls | xargs sh -c 'rm "$@"' _ .niwa/x`,
 	`bash -c 'n=1; rm "${!n:-x}"' _ .niwa/x`,
 	`find .niwa | parallel gofmt -w {}`,
+	// A glob joined to a parameter the gate can't place, or run in a
+	// directory named by one, writes what it matches under any of the words.
+	`sh -c 'rm -rf "$2"/*' _ $X a .niwa`,
+	`sh -c 'cd "$2" && rm -rf *' _ $X a .niwa`,
+	`sh -c 'for d in "$@"; do rm -rf "$d"/*; done' _ $X .niwa`,
+	`sh -c 'for d; do rm -rf "$d"/*; done' _ $X .niwa`,
+	`sh -c 'for d in "$@"; do for e in "$d"; do rm -rf "$e"/*; done; done' _ $X .niwa`,
+	`sh -c 'rm ".niwa/$2"' _ $X a /authority.json`,
+	`sh -c 'if [ "$1" = -v ]; then shift; fi; rm -rf "$1"/*' _ -v .niwa`,
+	`sh -c '[ "$1" = -v ] && shift; rm -rf "$1"/*' _ -v .niwa`,
+	`sh -c 'rm .niwa/"$2"*' _ $X a auth`,
+	`sh -c 'mv "$2"/* build/' _ $X a .niwa`,
+	`sh -c 'chmod 600 "$2"/*' _ $X a .niwa`,
+	`sh -c 'truncate -s 0 "$2"/*' _ $X a .niwa`,
+	`sh -c 'touch "$2"/*' _ $X a .niwa`,
+	`sh -c 'cp x "$2"/*' _ $X a .niwa`,
+	`sh -c 'g=$2; rm "$g"/*' _ $X a .niwa`,
+	`sh -c 'sh -c "rm \"\$1\"/*" _ "$2"' _ $X a .niwa`,
+	// Two commands that differ only in their globs are both read.
+	`cd .; rm build/*; rm .niwa/*`,
+	// cp's -t with its directory attached.
+	`cp -t.niwa a`,
+	`mv -t.niwa a`,
+	`install -t.niwa a`,
+	`find .niwa -type d -exec cp -t{} a \;`,
+	// An option attached to parallel's replace string keeps its name.
+	`find .niwa -type d | parallel cp -t{} a`,
+	`find .niwa | parallel rsync --log-file={} a b`,
+	`find .niwa | parallel cp --target-directory={} a`,
+	`find .niwa -type d | parallel -I,, cp -t,, a`,
+	`find .niwa -type d | parallel cp -t{//} a`,
 	// A copy of the match survives an assignment that may not run, runs
 	// elsewhere, or has no known value.
 	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
@@ -189,6 +220,19 @@ var gateWriteFormsAllowed = []string{
 	`find . -name '*.go' | parallel gofmt -l {}`,
 	`find .niwa | parallel cat {}`,
 	`find .niwa | parallel cp {} build`,
+	`find build -type d | parallel cp -t{} a`,
+	`cp -tbuild .niwa/workspace.toml`,
+	`rm build/*; rm dist/*`,
+	`find .niwa | parallel grep --file={} a`,
+	// A glob joined to a parameter the gate can't place: reading what it
+	// matches, or writing under words that aren't protected.
+	`sh -c 'rm -rf "$1"/*' _ $X build`,
+	`sh -c 'cat "$2"/*' _ $X a .niwa`,
+	`sh -c 'ls "$1"/*.go' _ $X .niwa`,
+	`sh -c 'for d; do ls "$d"/*; done' _ $X .niwa`,
+	`sh -c 'for d in "$@"; do rm -rf "$d"/*; done' _ $X build`,
+	`sh -c 'cd "$2" && ls *' _ $X a .niwa`,
+	`sh -c 'cp "$2"/* build/' _ $X a .niwa`,
 	// A later assignment that drops the match is no copy of it.
 	`find .niwa -exec sh -c 'f="$1"; f=notes.txt; shift; rm "$f"' _ {} \;`,
 	"rsync -av src/ dst/",
