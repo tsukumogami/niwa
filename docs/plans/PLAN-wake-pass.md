@@ -843,7 +843,9 @@ until the owner has run the probe and its results are in the guide.
     what makes the dialog stale;
   - the workspace's `needs` read is a veto only: koto lists open needs, so a
     settled need is normally missing from it, and that clears. A read that
-    lists a tagged need as non-blocking, or can't be read, clears nothing;
+    lists a tagged need as non-blocking, or can't be read, clears nothing.
+    A workspace with no needs command configured gets no veto, and the met
+    need item alone decides;
   - no PermissionRequest hook in the session's `plugin_dirs` owns its
     dialogs, read the way the observer reads it;
   - the wait holds no unmet `task` item.
