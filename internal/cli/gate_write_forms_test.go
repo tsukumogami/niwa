@@ -207,6 +207,33 @@ var gateWriteFormsDenied = []string{
 	`install -B -tbuild a .niwa`,
 	`cp a -tbuild .niwa`,
 	`cp a --target=build .niwa`,
+	// An option's exact name wins over an abbreviation of a longer one:
+	// install's --strip isn't --strip-program.
+	`install --strip -t .niwa a`,
+	`install --strip -t.niwa a`,
+	`install --strip -Dt .niwa a`,
+	`install -D --strip -t .niwa a`,
+	`install --strip --target=.niwa a`,
+	`install --strip --target-directory=.niwa a`,
+	`find .niwa -type d | parallel install --strip -t{} a`,
+	// An abbreviation of several options isn't taken to have a value.
+	`install --s -t .niwa a`,
+	`install --stri -t .niwa a`,
+	`cp --s -t .niwa a`,
+	`mv --s -t .niwa a`,
+	`ln --s -t .niwa a`,
+	// Nor is another option whose name shares a start with one that has one.
+	`cp --strip -t .niwa a`,
+	`mv --strip-trailing-slashes -t .niwa a`,
+	`install --preserve -t .niwa a`,
+	`install --preserve-context -t .niwa a`,
+	`install --no-target-directory a .niwa/x`,
+	`cp --no-target a .niwa/x`,
+	// --strip-program and its abbreviations do take one.
+	`install --strip-program -tbuild a .niwa`,
+	`install --strip-p -tbuild a .niwa`,
+	`install --strip- -tbuild a .niwa`,
+	`install --mod -tbuild a .niwa`,
 	// A copy of the match survives an assignment that may not run, runs
 	// elsewhere, or has no known value.
 	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
@@ -269,6 +296,10 @@ var gateWriteFormsAllowed = []string{
 	`cp .niwa/workspace.toml -rt build`,
 	`cp .niwa/workspace.toml --target-directory=build`,
 	`mv -ft build a`,
+	`install --strip -t build .niwa/x`,
+	`install --stri -t build .niwa/x`,
+	`cp --s -t build .niwa/x`,
+	`install --preserve-context -t build .niwa/x`,
 	// The t belongs to -S's value.
 	`cp -St.niwa a b`,
 	`touch -t 202601010000 notes.txt`,
