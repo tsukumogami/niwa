@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -476,6 +477,30 @@ func TestQuestionAgreesWithDestroyOnAMappedNonEphemeralInstance(t *testing.T) {
 		if len(checksNamed(u.Verdict, removal.CheckLiveness)) != 0 {
 			t.Errorf("question checks %s; the selection class alone must not keep", describeItems(u.Verdict.Checks))
 		}
+		var doc bytes.Buffer
+		if err := printVerdictsJSON(&doc, []unitVerdict{u}); err != nil {
+			t.Fatal(err)
+		}
+		var parsed struct {
+			Units []struct {
+				Checks []struct {
+					Check    string   `json:"check"`
+					Sessions []string `json:"sessions"`
+				} `json:"checks"`
+			} `json:"units"`
+		}
+		if err := json.Unmarshal(doc.Bytes(), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		held := ""
+		for _, c := range parsed.Units[0].Checks {
+			if c.Check == "session" {
+				held = strings.Join(c.Sessions, ",")
+			}
+		}
+		if held != ownerSID {
+			t.Errorf("the session check's sessions = %q, want the holding session %q", held, ownerSID)
+		}
 		chdirTo(t, root)
 		quietDestroyCmd()
 		setDestroyFlags(t, false, false, "")
@@ -814,5 +839,70 @@ func TestReapVerdictOnlyNoDocumentFailuresExitThree(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("stdout %q; want no document", out.String())
+	}
+}
+
+// TestVerdictsDocumentCarriesItemsFromTheScan pins that the document of a
+// real verdict-only pass names what the scan found as structured items (the
+// repository, the scan's kind word and the branch), built from its findings
+// and not from the evidence text.
+func TestVerdictsDocumentCarriesItemsFromTheScan(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	inst := f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
+	clone := filepath.Join(inst, "tools", "app")
+	writeTestFile(t, filepath.Join(clone, "new-file.txt"), "untracked\n")
+	tracked := "tracked.txt"
+	writeTestFile(t, filepath.Join(clone, tracked), "committed\n")
+	passGit(t, clone, "add", tracked)
+	passGit(t, clone, "commit", "-q", "-m", "tracked file")
+	writeTestFile(t, filepath.Join(clone, tracked), "stashed\n")
+	passGit(t, clone, "stash", "push", "-q")
+	writeTestFile(t, filepath.Join(clone, tracked), "modified\n")
+
+	res := runVerdictPass(t, f, "test-ws-kept")
+	var out bytes.Buffer
+	if err := printVerdictsJSON(&out, res.Verdicts); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Units []struct {
+			Checks []struct {
+				Check string `json:"check"`
+				Items []struct {
+					Repo   string `json:"repo"`
+					Kind   string `json:"kind"`
+					Branch string `json:"branch"`
+				} `json:"items"`
+			} `json:"checks"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, c := range doc.Units[0].Checks {
+		for _, it := range c.Items {
+			if c.Check != "scan" && c.Check != "forge" {
+				t.Errorf("check %s carries items", c.Check)
+			}
+			got[it.Repo+"|"+it.Kind+"|"+it.Branch] = true
+		}
+	}
+	for _, want := range []string{
+		"tools/app|dirty|",
+		"tools/app|untracked|",
+		"tools/app|stash|",
+		"tools/app|local-only|unpushed-work",
+	} {
+		if !got[want] {
+			t.Errorf("no item %q in %v\n%s", want, got, out.String())
+		}
+	}
+	for key := range got {
+		kind := strings.Split(key, "|")[1]
+		if !slices.Contains(clidoc.VerdictItemKinds(), kind) {
+			t.Errorf("item kind %q is not in the documented set", kind)
+		}
 	}
 }

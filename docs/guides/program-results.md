@@ -1115,6 +1115,8 @@ Each check:
 | `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, or ran out of the pass's time), `session` (a running Claude Code session of the instance, or a session listing that couldn't be read), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
 | `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
+| `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
+| `sessions` | For a `session` check that found a running session, the ids of the holding sessions, each a valid session id, so a caller can run `niwa stop <id>`. Left out when the check names none, as one that couldn't list the sessions does |
 | `evidence` | What it saw, as human text. Show it to a person; never parse it |
 | `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts can have one; left out when the keep has no date |
 | `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
@@ -2186,6 +2188,23 @@ The `state` of a `niwa.verdicts/v1` unit's `over` object is one of these.
 | `working` | The unit's session is working, so it wasn't asked |
 | `marked` | The unit carries a valid mark its ledger vouches for, so it wasn't asked; `mark` is that mark |
 | `not-asked` | The unit is stopped with no valid mark and wasn't asked, for the reason in `note`: the dispatch-retain marker holds it, the preview's time ran out, or a reap wouldn't ask it either |
+
+## Verdict item kinds
+
+The `kind` of an item on a `niwa.verdicts/v1` `scan` or `forge` check is one of these, the scan's own words (see the `kind` of a `niwa.cleanup/v1` loss).
+
+| Word | Meaning |
+|---|---|
+| `dirty` | Modified or staged files in a working tree, a linked worktree's included |
+| `untracked` | Files git isn't tracking |
+| `unpushed` | A branch whose commits the remote no longer holds in full, and that no default branch holds |
+| `local-only` | A branch no remote branch holds and no default branch contains |
+| `unlanded` | A branch whose pull request merged or closed without its commits landing (a `forge` check) |
+| `unverified` | A branch whose durability couldn't be checked (a `forge` check) |
+| `scan-error` | Something the scan couldn't read, or a linked worktree niwa won't remove on its own |
+| `stash` | Stash entries |
+| `detached` | A detached HEAD with commits no local branch holds |
+| `external-wt` | A linked worktree outside the instance |
 
 ## Steps
 

@@ -132,20 +132,20 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 				return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, err), clidoc.AnswerCouldNotCheck)
 			}
 			d.leave[w.Rel] = true
-			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
 			continue
 		}
 		entries, err := d.status(ctx, w)
 		if err != nil {
 			d.leave[w.Rel] = true
-			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: worktreeStatusUnread + " (" + err.Error() + "); it goes with the instance directory"}
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: worktreeStatusUnread + " (" + err.Error() + "); it goes with the instance directory"}
 			continue
 		}
 		// listed holds an entry only for a worktree whose status was read;
 		// cleanup's losses tell a dirty worktree from an unreadable one by it.
 		d.listed[w.Rel] = entries
 		if len(entries) > 0 {
-			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "the worktree has changes: " + strings.Join(entries, ", ")}
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossWorkingTreeDirty, Skipped: "the worktree has changes: " + strings.Join(entries, ", ")}
 		}
 	}
 	var findings []workspace.RepoScan

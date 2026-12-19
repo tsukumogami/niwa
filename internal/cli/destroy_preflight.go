@@ -33,6 +33,9 @@ type preflightItem struct {
 	Check  removal.CheckName
 	Reason string
 	Answer string
+	// Sessions are the ids of the sessions a session item holds, each one
+	// workspace.ValidSessionID accepts, so a caller can run niwa stop <id>.
+	Sessions []string
 }
 
 // destroyPreflight finds the instances among instanceDirs that something
@@ -124,7 +127,7 @@ func preflightKept(r preflightRun) []destroyKept {
 						continue
 					}
 					dir := filepath.Clean(m.InstancePath)
-					items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(row, m), Answer: clidoc.AnswerHeld})
+					items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(row, m), Answer: clidoc.AnswerHeld, Sessions: validSessions(m.SessionID)})
 				}
 			}
 		}
@@ -147,6 +150,18 @@ func preflightKept(r preflightRun) []destroyKept {
 		kept = append(kept, k)
 	}
 	return kept
+}
+
+// validSessions is the ids that are valid session ids, the filter cleanup
+// applies before it names a session to stop.
+func validSessions(ids ...string) []string {
+	var out []string
+	for _, id := range ids {
+		if workspace.ValidSessionID(id) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // runningSessionReason names a running session by the short id Claude Code's

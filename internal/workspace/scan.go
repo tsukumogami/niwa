@@ -116,6 +116,12 @@ type RepoScan struct {
 	Losses  []Loss
 	Skipped string // non-empty if the scan failed; treat as dirty
 
+	// Kind is the kind of finding a Skipped entry is, for a linked
+	// worktree's finding (dirty for changes its status lists, scan-error
+	// for one it can't read or won't remove on its own). Empty for a
+	// repository's Skipped, which is always scan-error.
+	Kind LossKind
+
 	// Released are the items the scan would have listed as losses but that
 	// a release made for their current commit lets go (WithReleases). A
 	// released item is never also a loss.

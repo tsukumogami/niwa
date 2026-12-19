@@ -57,6 +57,7 @@ func (r *handRefusal) questionItems() []removal.Check {
 			items = append(items, removal.Check{
 				Name:     removal.CheckScan,
 				Paths:    []string{repo.Name},
+				Items:    []removal.CheckItem{{Repo: repo.Name, Kind: string(workspace.LossScanError)}},
 				Evidence: scrub(repo.Name + ": " + repo.Skipped),
 				Class:    removal.KeepCouldNotCheck,
 			})
@@ -79,6 +80,7 @@ func (r *handRefusal) questionItems() []removal.Check {
 			items = append(items, removal.Check{
 				Name:     name,
 				Paths:    []string{repo.Name},
+				Items:    []removal.CheckItem{{Repo: repo.Name, Kind: string(l.Kind), Branch: l.Branch}},
 				Evidence: scrub(evidence),
 				Class:    class,
 			})
@@ -96,11 +98,21 @@ func (r *handRefusal) questionItems() []removal.Check {
 		items = append(items, removal.Check{
 			Name:     removal.CheckScan,
 			Paths:    []string{f.Name},
+			Items:    []removal.CheckItem{{Repo: f.Name, Kind: string(worktreeKind(f))}},
 			Evidence: scrub(evidence),
 			Class:    class,
 		})
 	}
 	return items
+}
+
+// worktreeKind is the scan kind of a linked worktree's finding. A finding
+// built without one (a status that couldn't be read) is a scan error.
+func worktreeKind(f workspace.RepoScan) workspace.LossKind {
+	if f.Kind == "" {
+		return workspace.LossScanError
+	}
+	return f.Kind
 }
 
 // preflightChecks is the preflight's reasons as items: the gate's and the
@@ -116,6 +128,7 @@ func preflightChecks(kept []destroyKept) []removal.Check {
 			items = append(items, removal.Check{
 				Name:     it.Check,
 				Evidence: removal.ScrubEvidence(it.Reason, verdictEvidenceMax),
+				Sessions: it.Sessions,
 				Class:    class,
 			})
 		}

@@ -39,6 +39,7 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no output contains "([^"]*)"$`, noOutputContains)
 	ctx.Step(`^the output gives the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputGivesTheVerdict)
 	ctx.Step(`^the output gives no verdict for the first dispatch instance$`, theOutputGivesNoVerdictForTheFirst)
+	ctx.Step(`^the verdicts document gives the (first dispatch instance|dispatch instance) a check item for repo "([^"]*)" of kind "([^"]*)" on branch "([^"]*)"$`, theVerdictsDocumentGivesAnItem)
 	ctx.Step(`^the output is a niwa\.verdicts/v1 document giving the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputIsAVerdictsDocumentGiving)
 	registerReapPathClassSteps(ctx)
 	registerReapMarkedSteps(ctx)
@@ -574,6 +575,12 @@ type verdictsDocument struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Items    []struct {
+				Repo   string `json:"repo"`
+				Kind   string `json:"kind"`
+				Branch string `json:"branch"`
+			} `json:"items"`
+			Sessions []string `json:"sessions"`
 			Review   string   `json:"review"`
 			Answer   string   `json:"answer"`
 			Due      bool     `json:"due"`
@@ -634,4 +641,37 @@ func theOutputIsAVerdictsDocumentGiving(ctx context.Context, which, verdict stri
 		return fmt.Errorf("the document has no unit %s:\n%s", name, s.stdout)
 	}
 	return nil
+}
+
+// theVerdictsDocumentGivesAnItem finds a scan or forge check's item in the
+// unit's checks.
+func theVerdictsDocumentGivesAnItem(ctx context.Context, which, repo, kind, branch string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	name, err := verdictUnitName(s, which)
+	if err != nil {
+		return err
+	}
+	var doc verdictsDocument
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil {
+		return fmt.Errorf("the output is not a niwa.verdicts/v1 document: %v", err)
+	}
+	for _, u := range doc.Units {
+		if u.Instance != name {
+			continue
+		}
+		for _, c := range u.Checks {
+			for _, it := range c.Items {
+				if c.Check != "scan" && c.Check != "forge" {
+					return fmt.Errorf("check %s carries items", c.Check)
+				}
+				if it.Repo == repo && it.Kind == kind && it.Branch == branch {
+					return nil
+				}
+			}
+		}
+	}
+	return fmt.Errorf("unit %s has no item %s %s %s:\n%s", name, repo, kind, branch, s.stdout)
 }

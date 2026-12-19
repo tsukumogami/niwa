@@ -104,8 +104,14 @@ func (k Kind) String() string {
 // and Due once that time has passed or the keep has no date it can trust.
 // Being due changes how a keep is shown, never whether it keeps.
 type Check struct {
-	Name     CheckName
-	Paths    []string
+	Name  CheckName
+	Paths []string
+	// Items are the findings a scan or forge check holds, one for each,
+	// from the scan's own structs. Sessions are the ids of the sessions a
+	// session check holds. Both are additive: a check that has neither
+	// leaves them empty.
+	Items    []CheckItem
+	Sessions []string
 	Evidence string
 	Review   time.Time
 	Due      bool
@@ -113,6 +119,15 @@ type Check struct {
 	// couldn't run. The site that makes the keep sets it; A caller reads an
 	// unset class as held (Held), so a keep nobody classified still keeps.
 	Class KeepClass
+}
+
+// CheckItem is one finding of a scan or forge check: the repository (or
+// linked worktree) directory in the instance, the scan's kind word (the
+// workspace.LossKind values) and the branch when the finding has one.
+type CheckItem struct {
+	Repo   string
+	Kind   string
+	Branch string
 }
 
 // KeepClass is what kind of keep a Check is.

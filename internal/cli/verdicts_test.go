@@ -367,6 +367,9 @@ func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
 		}
 	}
 	for field := range documented {
+		if field == "items" || field == "sessions" {
+			continue // only a scan, forge or session check carries them
+		}
 		if _, ok := loose.Units[0].Checks[0][field]; !ok {
 			t.Errorf("program-results.md lists %q for a check, which a dated check doesn't carry", field)
 		}

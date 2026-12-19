@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Limits for the unit-sourced strings the verdict printers carry. A name
@@ -135,11 +136,25 @@ type verdictCheckJSON struct {
 	Check    string   `json:"check"`
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
+	// Items are the findings of a scan or forge check, one each, built from
+	// the scan's own results, never from the evidence text. Sessions are the
+	// ids of the sessions a session check holds. Both are left out when the
+	// check has none.
+	Items    []verdictItemJSON `json:"items,omitempty"`
+	Sessions []string          `json:"sessions,omitempty"`
 	// Answer is held for a check that found an item and could-not-check for
 	// one that couldn't run.
 	Answer string `json:"answer"`
 	Review string `json:"review,omitempty"`
 	Due    bool   `json:"due"`
+}
+
+// verdictItemJSON is one finding of a scan or forge check. Kind is one of
+// clidoc.VerdictItemKinds; Branch is left out when the finding has none.
+type verdictItemJSON struct {
+	Repo   string `json:"repo"`
+	Kind   string `json:"kind"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type verdictPathJSON struct {
@@ -188,6 +203,18 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 				}
 				for _, p := range c.Paths {
 					jc.Paths = append(jc.Paths, removal.ScrubEvidence(p, verdictPathMax))
+				}
+				for _, it := range c.Items {
+					jc.Items = append(jc.Items, verdictItemJSON{
+						Repo:   removal.ScrubEvidence(it.Repo, verdictPathMax),
+						Kind:   it.Kind,
+						Branch: removal.ScrubEvidence(it.Branch, verdictPathMax),
+					})
+				}
+				for _, id := range c.Sessions {
+					if workspace.ValidSessionID(id) {
+						jc.Sessions = append(jc.Sessions, id)
+					}
 				}
 				out.Checks = append(out.Checks, jc)
 			}
