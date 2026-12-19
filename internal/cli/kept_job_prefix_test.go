@@ -49,7 +49,7 @@ func TestPass_AnInstanceFileNamedLikeAJobPathIsNotTheKeepRecords(t *testing.T) {
 	job := passJobDir(t, f)
 	named := filepath.Join(job, "x")
 	writeTestFile(t, named, jobContent)
-	own :=filepath.Join(f.inst, "job:x")
+	own := filepath.Join(f.inst, "job:x")
 	writeTestFile(t, own, instContent)
 
 	at := time.Now().Add(-time.Hour).UTC()
