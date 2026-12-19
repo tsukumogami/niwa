@@ -585,9 +585,11 @@ an entry says, and their reason says no role lifts them:
   aren't all lifted;
 - a path with a `..` after a name, since what it names depends on whether
   that name is a link;
-- an edit tool's path that starts with `~` or has space around it, wherever
-  the session stands, since the tool may write somewhere other than the path
-  as given;
+- an edit tool's path that starts with `~` or has space around it (a
+  no-break space or a byte order mark included), wherever the session stands,
+  since the tool may write somewhere other than the path as given. Where the
+  path without the space is one a role could lift, the reason says to remove
+  the space, and `niwa gate explain` shows it as `path-space`;
 - a write the gate can't place against the instance root.
 
 The path is checked both as written and with every symlink resolved, and
@@ -607,20 +609,36 @@ is one simple command with its redirects:
   another (`env`, `sh -c`, `xargs`, `find -exec`), a command, process or
   arithmetic substitution, an assignment, or an operation the gate can't
   resolve. Two writes side by side are refused this way too.
-- `cp`, `mv`, `install`, `ln` and `rsync` with one source are lifted as any
-  command is; the source is a literal or one quoted word, such as `"$SRC"`.
-  With several sources, the copy is lifted only if it isn't recursive and
-  doesn't keep links (no `-R`, `-r`, `-a`, `-P` or `-d`, and no long option
-  but a few harmless ones), every source is a literal or has a glob in its
-  last component only, and the literals are plain ASCII names, no two the
-  same. So `cp *.sh .../hooks/` is lifted and `cp -R s1/ s2/ .../hooks/`
-  isn't. A glob counts as several sources. Beside another source, a glob
-  that starts with `*`, `?`, `[` or `-` can match a file named `-R`, so it
-  needs a `--` before it: `cp -- *.sh a.txt .../hooks/`. `ln` with several
-  is never lifted.
+- A redirect's target is one fixed word: literal or quoted text with nothing
+  for the shell to expand, or that after a leading `~/`. The operands of
+  `tee`, `touch`, `mkdir`, `chmod`, `chown`, `chgrp`, `truncate`, `dd`, `rm`,
+  `rmdir`, `unlink`, `link`, `sed` and `find` are fixed words too. For `tee`,
+  `chmod`, `chown`, `chgrp`, `truncate`, `rm`, `rmdir`, `unlink` and `link`
+  an operand may also be an unquoted glob (no `**`, no brace), and the role
+  has to lift every protected path it matches.
+- `cp`, `mv`, `install`, `ln` and `rsync`, and their `g` names, are lifted
+  only in these forms. Anything the list doesn't name isn't lifted:
+  - The destination is the last operand, or the value of `-t` or
+    `--target-directory` (not for `rsync`), and is one fixed word. So
+    `cp a.sh .../hooks/{a,b}.sh` and `cp a.sh .../hooks/h*` aren't lifted.
+  - Every option is a literal word before the operands, and one the gate has
+    on its list for that command: `cp -f a.sh .../hooks/` is lifted,
+    `cp a.sh .../hooks/ --recursive` and `cp --parents a.sh .../hooks/`
+    aren't.
+  - No word holds a brace expansion.
+  - One source is a literal or one quoted word, such as `"$SRC"`.
+  - Several sources are each a literal or have a glob in the last component
+    only, and then no option may copy directories or keep links (no `-R`,
+    `-r`, `-a`, `-P` or `-d`). The literals are plain ASCII names, no two the
+    same. One glob counts as several sources: `cp *.sh .../hooks/` is lifted,
+    `cp -R s*/ .../hooks/` and `cp -R s1/ s2/ .../hooks/` aren't. Beside
+    another source, a glob that starts with `*`, `?`, `[` or `-` can match a
+    file named `-R`, so it needs a `--` before it:
+    `cp -- *.sh a.txt .../hooks/`. `ln` with several is never lifted.
+  - `install -d` takes fixed words only.
 
-The reason says to make one write per Bash call, or to use the Write or Edit
-tool, which a role lifts in the same places. Split that way, each call is
+The reason sums up these rules, and says to make one write per Bash call or
+to use the Write or Edit tool, which a role lifts in the same places. Split that way, each call is
 decided against what the earlier one left. Any other refused write names what
 would lift it: the declared role whose entry names it, or the base
 `[authority.roles.<name>] writes` key when no entry does, or that no role
