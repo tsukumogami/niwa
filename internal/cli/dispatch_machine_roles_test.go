@@ -93,6 +93,43 @@ func TestDispatchBoundRootPlacedByItsSessionRecord(t *testing.T) {
 	}
 }
 
+// TestDispatchBoundRootRecordWithNoProcStart: the bound session whose
+// session record has no procStart (missing, null, empty or only
+// whitespace) holds no machine role, and the refusal says the record has
+// no procStart field, as a placement refusal does.
+func TestDispatchBoundRootRecordWithNoProcStart(t *testing.T) {
+	for _, tc := range []struct{ name, field string }{
+		{"missing", ""},
+		{"null", `,"procStart":null`},
+		{"empty", `,"procStart":""`},
+		{"whitespace only", `,"procStart":"  "`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, f := boundRootDispatch(t, "upkeep")
+			dir := filepath.Join(t.TempDir(), "sessions")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"interactive"%s}`, lineageClaudePID, callerSessionID, tc.field)
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", lineageClaudePID)), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(callerplace.StubSessionRecord(lineageClaudePID, dir))
+			dispatchRoles = []string{"upkeep"}
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil || !strings.Contains(err.Error(), "the dispatcher holds no role") {
+				t.Fatalf("err = %v, want the refusal holding no role\n%s", err, stderr)
+			}
+			if !strings.Contains(err.Error(), callerplace.EvidenceNoProcStart) {
+				t.Errorf("the refusal doesn't name the missing procStart: %v", err)
+			}
+			if f.provisionCalled != 0 {
+				t.Errorf("provisioned %d times before refusing", f.provisionCalled)
+			}
+		})
+	}
+}
+
 // accountMachineConfig makes a temporary directory the account's home, as
 // the user database gives it, with HOME and XDG_CONFIG_HOME naming it and
 // its .config, and writes body as its .config/niwa/config.toml. It returns

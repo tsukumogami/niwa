@@ -437,11 +437,12 @@ dispatch started. A run that could only be a script file (`sh f`,
 `sh "$F"`, `. "$F"`) is denied the same way only when another command of the
 line writes text naming `authority` where the line could run it: the words
 of an `echo`, `print` or `printf` (after any `command`, `builtin`, `exec`,
-`nocorrect` or `noglob` in front of it), or a here-document or here-string any command reads when
-that command has an output redirect or an operand (`cat > "$F" <<EOF`,
-`tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with that output going to
-a file, another descriptor, a pipe or a substitution (`printf ... > f; sh
-f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`).
+`nocorrect` or `noglob` in front of it), or a here-document or here-string
+any command reads when that command has an output redirect or an operand
+(`cat > "$F" <<EOF`, `tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with
+that output going to a file, another descriptor, a pipe or a substitution
+(`printf ... > f; sh f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`,
+`echo ... >&3 3>"$F"`).
 Standard error is another descriptor, so `>&2` counts: `echo "authority
 check failed" >&2; sh "$SCRIPT"` is denied, and so is a message naming
 `authority` sent with `>&2` on a line whose command word is a variable. The
