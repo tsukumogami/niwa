@@ -59,8 +59,8 @@ adds one behaviour on that path:
 - the limits (once per wait record, the wake limit, the quiet period, a stop
   on purpose, the eight-way bound);
 - the running hold and the lost-wake alert;
-- review sessions;
 - the process-lifetime probe;
+- review sessions;
 - dialog clearing behind the arm.
 
 Step 2 doesn't depend on step 1 and may land first. It's the step koto's
@@ -73,7 +73,7 @@ leaves its behaviour undocumented in `session-watcher.md`,
 The review step is blocked until the review guard's allow list and the
 `review-followup` caller kind from `DESIGN-watch-session-roles.md` are on
 main. Until then reviews are found and held with reason
-`review-path-missing`. Dialog clearing is blocked on the probe in step 9.
+`review-path-missing`. Dialog clearing comes after the probe in step 8.
 
 ## Steps
 
@@ -727,14 +727,92 @@ alert marks), `internal/clidoc/`, `docs/guides/session-watcher.md`,
 `docs/guides/program-results.md`, `docs/designs/DESIGN-wake-pass.md` (the
 alert-mark sentence), `test/functional/features/wake-pass.feature`
 
-### Step 8: a niwa watch review whose wait is met gets its follow-up turn
+### Step 8: the process-lifetime probe records how long an idle background session stays up
+
+**Goal**: How long Claude Code keeps an idle background session's process up
+after its turn ends is behaviour Claude Code doesn't document, and step 7's
+`running` hold and its six-minute overdue alert rest on a guess about it. A
+probe run in a local VM settles it for three background jobs that end their
+turns cleanly: one with nothing running, one with a background shell still
+running, and one with a `Monitor` still running. For each it records whether
+the process ends, how long after the turn, and what niwa reads in between.
+The results go in the guide with the Claude Code version they ran on, and a
+person can run the probe again after a version bump. The step changes no
+code path.
+
+**Acceptance Criteria**:
+
+- [ ] The probe is a hand-run test, `test/live/lifetime_live_test.go`, under
+  the `live` build tag, as the lineage live check is. Hosted CI never builds
+  it, and `go test ./...` leaves it out.
+- [ ] It runs only in a throwaway machine. It refuses with a message, and
+  starts nothing, unless `NIWA_LIVE_DISPOSABLE=1` is set. The guide says to
+  set that only inside a local VM. It also refuses while `claude agents
+  --json --all` lists any session it didn't start, so it can never stop or
+  outlast a person's session.
+- [ ] It refuses a Claude Code build older than `retaskMinClaudeVersion`,
+  since the wake can't act on one. It records the version `claude --version`
+  prints as the version the results are for.
+- [ ] Three jobs, each started with `claude --bg` in its own scratch
+  directory that Claude Code trusts, with a fixed prompt that ends the turn
+  as soon as its one action is done:
+  - `idle`: say ok and run nothing;
+  - `shell`: start `sleep 1800` as a background shell, then end the turn;
+  - `monitor`: start a `Monitor` on a command that runs for 30 minutes, then
+    end the turn.
+- [ ] From the end of each job's turn, which is the first time the listing
+  shows it with no turn running, the probe reads the job every 10 seconds for
+  20 minutes, or until its process has ended and stayed ended for two
+  reads. Each read records:
+  - the listing row's pid and status;
+  - the job state's kind, through `readJobState`;
+  - the class niwa's wake would give it (live and idle, busy, waiting or
+    stopped), through the same functions `retaskCore` classifies with, so
+    the result says what the pass would do at that moment.
+
+  It records no transcript text, prompt or path outside the scratch
+  directories.
+- [ ] It prints one line per job: whether the process ended, the seconds from
+  the turn's end until it did, or `still up at 20m`, and the classes read in
+  between, in order, with their first times. It passes when all three jobs
+  were read to the end, whatever they showed. It fails only when it couldn't
+  observe a job: it didn't start, the listing couldn't be read, or the job
+  state couldn't be decoded.
+- [ ] It cleans up every job it started (`claude stop` then `claude rm`) and
+  its scratch directories, on success, on failure and on interrupt.
+- [ ] A new subsection under "Waking a session whose wait came true" in
+  `docs/guides/session-watcher.md` gives how to run the probe, why it must run
+  in a local VM, and the results table for each job with the Claude Code
+  version it ran on. It says what the results mean for the pass: how often a
+  session reads `running`, and whether the six-minute overdue alert comes
+  before a session that's only idle would end on its own. A job with nothing
+  running that stays up longer than six minutes is said there as a known
+  source of overdue alerts. The section names the version bump as the time
+  to run it again.
+- [ ] A result unlike the design's assumption, that a job with nothing
+  running ends soon after its turn while the shell and the `Monitor` keep
+  theirs up, is reported to the plan's owner with the probe's output before
+  this step's pull request is marked ready. Any change to the six-minute
+  constant is left to a later step.
+
+**Check**: In a local VM on the Claude Code version the guide names, at or
+above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1 go test -tags
+live -count=1 -run TestBackgroundProcessLifetime -v ./test/live/` from a
+trusted scratch parent. It prints a line for each of `idle`, `shell` and
+`monitor` with the process outcome and the classes read, and passes, and
+`claude agents --json --all` lists none of the three afterwards. The same
+command on the host without `NIWA_LIVE_DISPOSABLE` refuses and starts
+nothing. The guide's results table matches the printed lines.
+
+**Dependencies**: Step 7
+
+**Files**: `test/live/lifetime_live_test.go` (new),
+`docs/guides/session-watcher.md`
+
+### Step 9: a niwa watch review whose wait is met gets its follow-up turn
 
 Blocked until the review guard's allow list and the `review-followup` caller kind are on main: the wake runs watch's checks for the review, refuses `head-moved`, and delivers through the review path, replacing the `review-path-missing` hold.
 
-### Step 9: the process-lifetime probe records how long an idle background session stays up
-
-A local VM run of three background jobs (nothing running, a background shell, a Monitor) on the pinned Claude Code version records whether and when each process ends, written into the guide.
-
 ### Step 10: a live session waiting on a settled need's question dialog is cleared and woken on an armed host
 
-Blocked on step 9 passing: on a host where `niwa observe arm` is on, the wake stops a live waiting session through retask's stop and delivers its turn, and leaves every other live session alone.
+Blocked on its own VM probe of the dialog clear passing, after step 8: on a host where `niwa observe arm` is on, the wake stops a live waiting session through retask's stop and delivers its turn, and leaves every other live session alone.

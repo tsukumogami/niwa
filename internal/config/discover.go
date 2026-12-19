@@ -81,8 +81,11 @@ const instanceStateFile = "instance.json"
 //
 // It walks dir as spelled, with stat calls only, so a symlink in dir is not
 // resolved. The gate's workspace.FindInstance applies the same rule to the
-// resolved path; LinkedInstanceError refuses a directory where the two
-// would disagree.
+// resolved path, with one exception: it accepts a root holding
+// .niwa/workspace.toml only, not the .niwa.prev an interrupted refresh
+// leaves, so it finds no instance under such a root until the refresh
+// finishes. LinkedInstanceError refuses a directory where the two walks
+// would disagree on symlinks.
 func EnclosingInstance(dir string) string {
 	found := ""
 	for d := filepath.Clean(dir); ; {
@@ -105,13 +108,11 @@ func EnclosingInstance(dir string) string {
 // workspace's configuration for another workspace's instance, so discovery
 // refuses it. A root or an instance spelled through a link to the real one
 // passes, and so does a link inside an instance that points out of every
-// instance. It returns nil when dir can't be resolved.
+// instance. A dir symlinks can't resolve all the way (a tail that doesn't
+// exist yet, or a dangling link) is judged by its deepest ancestor that
+// resolves, with the rest appended as spelled.
 func LinkedInstanceError(dir string) error {
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return nil
-	}
-	real := EnclosingInstance(resolved)
+	real := EnclosingInstance(resolveExisting(filepath.Clean(dir)))
 	if real == "" {
 		return nil
 	}
@@ -124,6 +125,27 @@ func LinkedInstanceError(dir string) error {
 		}
 	}
 	return fmt.Errorf("%s reaches instance %s through a link; run from its real path", dir, real)
+}
+
+// resolveExisting resolves the symlinks of p's deepest ancestor (p itself
+// included) that resolves, and appends the rest of p as spelled. When no
+// ancestor resolves it returns p.
+func resolveExisting(p string) string {
+	var tail []string
+	for d := p; ; {
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return p
+		}
+		tail = append(tail, filepath.Base(d))
+		d = parent
+	}
 }
 
 func isInstanceUnder(root, dir string) bool {

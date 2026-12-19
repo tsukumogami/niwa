@@ -103,10 +103,10 @@ session.
 
 A scheduled job (cron, a launchd job, a systemd unit) has no terminal, so it
 is refused too unless the account's ~/.config/niwa/config.toml lists the
-command:
+command. reset is accepted in the list too, for a job that resets:
 
   [global]
-  unattended_person_commands = ["destroy"]
+  unattended_person_commands = ["destroy", "reset"]
 
 The key lets through, as a person, only a caller whose one mark is that it
 has no terminal: no caller key, no agent variable, every ancestor read and
