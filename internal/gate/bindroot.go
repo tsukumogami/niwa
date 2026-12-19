@@ -81,6 +81,11 @@ func BindRootCommand(cmd shellops.Command) bool {
 	isNiwa := cmd.Argv[0] != shellops.NonLiteral && strings.EqualFold(path.Base(cmd.Argv[0]), "niwa")
 	could := func(i int, word string) bool {
 		w := cmd.Argv[i]
+		if cmd.Rewritable {
+			// Any word of a command parallel runs may be a replace
+			// string its configuration set.
+			return true
+		}
 		if w != shellops.NonLiteral {
 			return strings.EqualFold(w, word)
 		}
@@ -106,7 +111,7 @@ func BindRootCommand(cmd shellops.Command) bool {
 		// word holding shell syntax, or another niwa, could start a second
 		// command once the words reach a shell (echo niwa gate ';' niwa
 		// authority $Y | sh), so the run-time rule judges the whole line.
-		if !isNiwa && !authority && w != shellops.NonLiteral && strings.EqualFold(path.Base(w), "niwa") && niwaArgsOnly(cmd.Argv[i+1:]) {
+		if !isNiwa && !authority && !cmd.Rewritable && w == "niwa" && execWrappers[path.Base(cmd.Argv[0])] && niwaArgsOnly(cmd.Argv[i+1:]) {
 			sub := shellops.Command{Argv: cmd.Argv[i:]}
 			if i < len(cmd.Patterns) {
 				sub.Patterns = cmd.Patterns[i:]
@@ -116,13 +121,16 @@ func BindRootCommand(cmd shellops.Command) bool {
 		if isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, bindRootWord) {
 			return true
 		}
+		if cmd.Rewritable && authority && could(i, bindRootWord) {
+			return true
+		}
 		// A literal word cobra resolves as a subcommand fixes the path when
 		// nothing before it could be a flag taking it as a value: niwa's
 		// first word, or authority's first word after a literal authority.
 		// A path fixed at another top-level command, or at an authority
 		// subcommand other than bind-root, can't become bind-root, since
 		// cobra resolves the subcommand at the first non-flag word.
-		if isNiwa && w != shellops.NonLiteral {
+		if isNiwa && w != shellops.NonLiteral && !cmd.Rewritable {
 			lw := strings.ToLower(w)
 			switch {
 			case i == 1 && words.top[lw]:
@@ -146,6 +154,16 @@ func BindRootCommand(cmd shellops.Command) bool {
 		}
 	}
 	return false
+}
+
+// execWrappers are the wrappers that run their words as one program's
+// arguments, with no shell between: the only ones whose literal niwa word
+// is read as niwa's own line. A wrapper that joins its words into shell
+// text (ssh, su -c, sh -c) or writes them somewhere (echo > f) is left to
+// the run-time rule.
+var execWrappers = map[string]bool{
+	"timeout": true, "env": true, "nice": true, "nohup": true, "stdbuf": true,
+	"ionice": true, "time": true, "command": true, "exec": true, "xargs": true,
 }
 
 // niwaArgsOnly reports whether words, the words after a literal niwa behind
@@ -186,8 +204,12 @@ func bindRootSpliced(text string) bool {
 // (case folded) and a shell runs text the classifier couldn't read, such as
 // printf output with a format directive (printf 'niwa authority b%s'
 // ind-root | sh). That text could finish bind-root however the line splits
-// it, and no prefix check can see every split. The cost: a line that pipes
-// formatted text naming authority into a shell is denied too.
+// it, and no prefix check can see every split. A parallel line whose
+// options can't be read (a PARALLEL value the line sets, a profile, an
+// option parallel's specification lacks) counts the same, since those
+// options can make any word a replace string. The cost: a line that pipes
+// formatted text naming authority into a shell is denied too, and so is a
+// parallel line naming authority whose options can't be read.
 func bindRootUnreadText(in Input) bool {
 	authority := false
 	for _, w := range bindRootTokens(in.Text) {
@@ -200,7 +222,7 @@ func bindRootUnreadText(in Input) bool {
 		return false
 	}
 	for _, op := range in.Operations {
-		if !op.Resolved() && op.Reason == shellops.ReasonNonLiteralText {
+		if !op.Resolved() && (op.Reason == shellops.ReasonNonLiteralText || op.Reason == shellops.ReasonParallelOption) {
 			return true
 		}
 	}
