@@ -429,29 +429,45 @@ shell runs is unresolved when printf's format holds a `%` directive or an
 escape other than `\n`, or echo's words hold a backslash, and a line that
 names `authority` and runs unresolved shell text is denied by
 `builtin:bind-root`. Shell text built at run time counts the same: a process
-substitution (`sh <(printf 'niwa authority b%s' ind-root)`), a script file
-the line writes and then runs (`printf ... > f; sh f`, or `> "$F"; sh "$F"`),
-and text `eval` runs, on a line that names `authority`, are denied by
-`builtin:bind-root` for every session, not asked as the unresolved rule
-would ask a session no dispatch started. So is a command word a
-substitution or a variable makes (`$(printf ...)`, the same in backticks,
-`x=$(printf ...); $x`, `"$NIWA" authority check`), when `authority` is a
-whole word of that command before a literal word fixes its path, or a
-space-separated part of another command's word (as in the `printf` format).
-`authority` as a path component doesn't count, so `"$GO" test
-./internal/authority/...`, `$EDITOR internal/authority/check.go` and
-`./bin/$X test authority` keep their verdicts. That cost is stated: a line
-whose command word is a variable and that has `authority` as such a word
-goes from ask to deny for a session no dispatch started. A run that could
-be a named script (`sh "$SCRIPT" internal/authority`) isn't counted unless
-another command of the line names `authority`, since that command could
-have written the file. It also denies `grep bind-root docs`, and a line that
-pipes formatted text naming `authority` into a shell; that's the cost of
-reading the line as written. A split of the word `authority` itself, with
-the subcommand word split too so no whole or leading part of it shows,
-isn't seen by any of these checks: it falls to the unresolved rule,
-which denies a dispatched session and asks one no dispatch started, and the
-command's own placement check below is the backstop.
+substitution (`sh <(printf 'niwa authority b%s' ind-root)`) and text `eval`
+runs, on a line that names `authority`, are denied by `builtin:bind-root`
+for every session, not asked as the unresolved rule would ask a session no
+dispatch started. A run that could only be a script file (`sh f`,
+`sh "$F"`, `. "$F"`) is denied the same way only when another command of the
+line writes text naming `authority` where the line could run it: the words
+of an `echo`, `print` or `printf`, or a here-document or here-string a `cat`
+or `tee` copies, with that output going to a file, a pipe or a substitution
+(`printf ... > f; sh f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, or a
+`cat > "$F" <<EOF` whose body names `authority`). That text is read as
+written, so a word in it that expands at run time still counts. `authority`
+in any other command is prose and doesn't count: `git commit -m "fix
+authority check"; "$GO" test ./...`, `echo authority; sh "$SCRIPT"` and
+`gh pr view 1 --json title | grep authority; sh "$SCRIPT"` keep their
+verdicts. A command word a substitution or a variable makes (`$(printf
+...)`, the same in backticks, `x=$(printf ...); $x`, `$X authority b$Z`) is
+denied when `authority` is a whole word of that command before a literal
+word fixes its path and a later word of it is a run-time word or holds
+`bind`, or when another command writes text holding `authority` as a
+space-separated part, as the `printf` format does. So `$GREP authority
+docs`, `$EDITOR authority` and `"$NIWA" authority check` keep their
+verdicts. `authority` as a path component doesn't count either, so `"$GO"
+test ./internal/authority/...` and `$EDITOR internal/authority/check.go`
+keep theirs, and so does `./bin/$X test authority`, whose command word has
+a literal file name. That cost is stated: a line whose command word is a
+variable and that has `authority` followed by a run-time word, and a line
+that writes text naming `authority` to a file or a pipe and runs a script,
+go from ask to deny for a session no dispatch started. It also denies
+`grep bind-root docs`, and a line that pipes formatted text naming
+`authority` into a shell; that's the cost of reading the line as written.
+
+These checks don't see every split. A split of the word `authority` itself,
+with the subcommand word split too so no whole or leading part of it shows,
+isn't seen. Nor is `authority` built from a run-time word's source text
+(`$X "$Y"authority b$Z`), or a command word the shell splits on an `IFS` the
+line sets (`IFS=/; Y=niwa/authority/b$Z; $Y`, or `IFS=:` before a
+`$(printf ...)`). These fall to the unresolved rule, which denies a
+dispatched session and asks one no dispatch started, so a person still
+answers; the command's own placement check below is the backstop.
 
 The gate reads command lines. What inline interpreter code or a script file
 does is outside what it reads, as it is for every command it guards. So the
@@ -1144,7 +1160,8 @@ policy itself, naming the key, and the reads stay closed. It's a machine key
 because the workspace config is the thing that failed to load. When the
 machine config is missing, the default applies; one that exists but can't be
 read or parsed closes the reads, since it may hold `"closed"`, and so does a
-dangling symlink at its path or at its directory. A misspelt key is ignored
+dangling symlink at its path or at any directory above it up to the home
+directory. A misspelt key is ignored
 like any other unknown `[global]` key, so the default stays without a word.
 Check the spelling against this page when you set it; the setting only shows
 in a verdict once a workspace policy fails to load. The key's name
