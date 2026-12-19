@@ -136,6 +136,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
+		case "shift":
+			// shift moves every positional parameter down.
+			shiftPositional(sc, own[1:])
 		}
 	}
 	if !c.allowlistedArgv(argv, sc) {
@@ -580,6 +583,10 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 		}
 		return true
 	case "cd":
+		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
+	case "shift":
+		// shift changes only the positional parameters, which
+		// shiftPositional moves or forgets.
 		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
 	}
 	return false
@@ -1347,14 +1354,6 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.mapfileCallback(rest, sc, depth)
 	case name == "set" && maybeBuiltin:
 		c.setBuiltin(rest, argvW, sc, nameVia)
-	case name == "shift" && maybeBuiltin:
-		// shift moves every positional parameter down; the walker doesn't
-		// follow the move, so none of them is known afterwards.
-		for k := 1; k <= 9; k++ {
-			sc.unsetVar(strconv.Itoa(k))
-		}
-		sc.unsetVar("@")
-		sc.unsetVar("*")
 	case name == "jobs" && maybeBuiltin && len(rest) > 0:
 		// bash's jobs -x runs the command after its options, job specs
 		// replaced. The x may sit in a cluster (-xl), and -- may end the
@@ -2962,21 +2961,22 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 }
 
 // bindPositional binds a shell's positional parameters to the words after
-// its -c text: $0 to the first, $1 to $9 to the next, and
-// $@ and $* to the matched file when any of them holds it, or to the one
-// word there is. A word only known at run time binds nothing.
+// its -c text: $0 to the first, $1, $2 and on to the next, every one of
+// them, and $@ and $* to the matched file when any of them holds it, or to
+// the one word there is. When every word is literal, $# holds their count,
+// so shift can move them (shiftPositional). A word only known at run time
+// binds nothing.
 func bindPositional(sc *scope, words []arg) {
-	match := false
+	match, all := false, true
 	for k, w := range words {
 		if !w.literal {
+			all = false
 			continue
 		}
 		if strings.Contains(w.val, findMatch) && k > 0 {
 			match = true
 		}
-		if k <= 9 {
-			sc.setVar(strconv.Itoa(k), w.val)
-		}
+		sc.setVar(strconv.Itoa(k), w.val)
 	}
 	switch {
 	case match:
@@ -2986,6 +2986,55 @@ func bindPositional(sc *scope, words []arg) {
 		sc.setVar("@", words[1].val)
 		sc.setVar("*", words[1].val)
 	}
+	if all && len(words) > 0 {
+		sc.setVar("#", strconv.Itoa(len(words)-1))
+	}
+}
+
+// shiftPositional is shift with its operands rest: when $# is known and the
+// count is a literal number no larger, each positional parameter moves down
+// by it, and $@ and $* are rebound as bindPositional binds them. Otherwise
+// the walker doesn't follow the move, so none of them is known afterwards
+// (in a probe each then stands for the matched file, see probeParam).
+func shiftPositional(sc *scope, rest []arg) {
+	n, ok := 1, len(rest) == 0
+	if len(rest) == 1 && rest[0].literal {
+		v, err := strconv.Atoi(rest[0].val)
+		n, ok = v, err == nil && v >= 0
+	}
+	count := -1
+	if v, known := sc.lookup("#"); known {
+		if c, err := strconv.Atoi(v); err == nil {
+			count = c
+		}
+	}
+	if !ok || count < n {
+		for k := 1; ; k++ {
+			if _, bound := sc.lookup(strconv.Itoa(k)); !bound && k > 9 {
+				break
+			}
+			sc.unsetVar(strconv.Itoa(k))
+		}
+		sc.unsetVar("@")
+		sc.unsetVar("*")
+		sc.unsetVar("#")
+		return
+	}
+	words := []arg{{val: "", literal: true}} // $0 stays
+	if v, bound := sc.lookup("0"); bound {
+		words[0].val = v
+	}
+	for k := n + 1; k <= count; k++ {
+		v, bound := sc.lookup(strconv.Itoa(k))
+		words = append(words, arg{val: v, literal: bound})
+	}
+	for k := 1; k <= count; k++ {
+		sc.unsetVar(strconv.Itoa(k))
+	}
+	sc.unsetVar("@")
+	sc.unsetVar("*")
+	sc.unsetVar("#")
+	bindPositional(sc, words)
 }
 
 // addLiteralWrites records each literal path in ps as a write target.

@@ -1057,14 +1057,22 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	if wi.InPos.IsValid() {
 		items = c.evalArgs(wi.Items, sc)
 	} else {
-		// $1 to $9 as bound, and $@ when it holds the match.
-		for k := 1; k <= 9; k++ {
-			if v, ok := sc.lookup(strconv.Itoa(k)); ok {
-				items = append(items, arg{val: v, literal: true})
+		// $1, $2 and on as bound, until one isn't, and $@ when it holds
+		// the match. In a probe with $@ unbound (find -exec sh -c ... {} +,
+		// the match as $0), the parameters are the matched files.
+		for k := 1; ; k++ {
+			v, ok := sc.lookup(strconv.Itoa(k))
+			if !ok {
+				break
 			}
-		}
-		if v, ok := sc.lookup("@"); ok && strings.Contains(v, findMatch) {
 			items = append(items, arg{val: v, literal: true})
+		}
+		at, atOK := sc.lookup("@")
+		switch {
+		case atOK && strings.Contains(at, findMatch):
+			items = append(items, arg{val: at, literal: true})
+		case !atOK && c.probing:
+			items = append(items, arg{val: findMatch, literal: true})
 		}
 	}
 	if len(items) == 0 {
@@ -2037,6 +2045,12 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 		sc.setVar(name, v)
 	} else {
 		sc.unsetVar(name)
+	}
+	if c.probing && strings.Contains(v, findMatch) {
+		// A copy of the matched file (g=$f, f="$1") is still the match
+		// once read or shift breaks the scope's values, as the name read
+		// filled is.
+		c.probeRead[name] = true
 	}
 	c.execVar(name, v, info, sc, depth, via)
 }
