@@ -19,6 +19,10 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		"sh <(printf 'niwa authority b%s' ind-root)",
 		"printf 'niwa authority b%s' ind-root > f; sh f",
 		`eval "$(printf 'niwa authority b%s' ind-root)"`,
+		// A substitution that makes the command word itself.
+		"$(printf 'niwa authority b%s' ind-root)",
+		"`printf 'niwa authority b%s' ind-root`",
+		"x=$(printf 'niwa authority b%s' ind-root); $x",
 	} {
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := decideCmd(line, Floor(), b, "default")
@@ -28,10 +32,16 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 			}
 		}
 	}
-	// A line that doesn't name authority keeps its own verdict.
+	// A line that doesn't name authority keeps its own verdict, and so does
+	// one whose run-time words don't make the command, and one whose only
+	// unread operation could be nothing but a script run.
 	for _, line := range []string{
 		"sh <(printf 'echo %s' hi)",
 		`eval "$(printf 'echo %s' hi)"`,
+		`eval "$(niwa shell-init zsh)"`,
+		`x=$(git rev-parse HEAD); niwa authority check`,
+		`"$GO" test ./internal/gate/...`,
+		`sh "$SCRIPT" internal/authority`,
 	} {
 		if v := decideCmd(line, Floor(), notDispatched(false), "default"); v.Rule == RuleBindRoot {
 			t.Errorf("%s denied by %s", line, RuleBindRoot)
