@@ -1,7 +1,6 @@
 package shellops
 
 import (
-	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -116,6 +115,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				sc.loseDir(why)
 			} else if !env.dirKnown {
 				sc.dirKnown = false
+				sc.forgetMoves()
 			}
 			if !c.allowlistedArgv(argv, sc) {
 				sc.breakVars()
@@ -128,6 +128,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// leave unfollowed (ranText, trap) is the line's own.
 	if !env.dirKnown {
 		sc.dirKnown = false
+		sc.forgetMoves()
 	}
 	if env.movedWhy != "" {
 		sc.loseDir(env.movedWhy)
@@ -135,31 +136,59 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// cd, alias and unalias change the line's own state, so they act on sc
 	// itself, run plainly or through builtin or command.
 	if own := builtinTarget(argv); len(own) > 0 {
-		prefixHome := false
+		prefixHome, prefixOld := false, false
 		for _, a := range call.Assigns {
 			if a.Name != nil && a.Name.Value == "HOME" {
 				prefixHome = true
 			}
+			if a.Name != nil && a.Name.Value == "OLDPWD" {
+				prefixOld = true
+			}
 		}
+		// Every move sets the previous directory to the one it left.
+		prev := sc.here()
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
 			sc.moved = true
-			c.cd(own, sc, prefixHome)
-		case "pushd":
-			// pushd with no directory, or +N/-N, rotates the stack.
-			if last := own[len(own)-1]; len(own) < 2 || strings.HasPrefix(last.val, "+") || strings.HasPrefix(last.val, "-") {
+			if last := own[len(own)-1]; len(own) >= 2 && stackIndex(last) {
+				// zsh's cd +N and -N go to an entry of the stack.
 				sc.backToUnfollowed()
 			} else {
-				sc.moved = true
-				c.cd(own, sc, prefixHome)
+				c.cd(own, sc, prefixHome, prefixOld)
 			}
+			// A plain cd replaces the stack's top entry: popd's next
+			// target is no longer only what the line built.
+			sc.old, sc.oldSet, sc.stackBroken = prev, true, true
+		case "pushd":
+			sc.moved = true
+			// pushd with no directory or +N/-N rotates the stack, and
+			// pushd -n adds an entry without moving.
+			if last := own[len(own)-1]; len(own) != 2 || strings.HasPrefix(last.val, "-") || strings.HasPrefix(last.val, "+") {
+				sc.backToUnfollowed()
+			} else {
+				c.cd(own, sc, prefixHome, prefixOld)
+				sc.stack = append(slices.Clip(sc.stack), prev)
+			}
+			sc.old, sc.oldSet = prev, true
 		case "popd":
-			sc.backToUnfollowed()
+			sc.moved = true
+			if len(own) == 1 && !sc.stackBroken && len(sc.stack) > 0 {
+				// Back to the entry the line's own pushd left.
+				top := sc.stack[len(sc.stack)-1]
+				sc.stack = sc.stack[:len(sc.stack)-1]
+				sc.goBack(top)
+			} else {
+				sc.backToUnfollowed()
+			}
+			sc.old, sc.oldSet = prev, true
 		case "source", ".":
 			// A sourced file runs in this shell and may change directory.
 			// Standard input counts too: its text is walked on a copy
-			// (stdinText), whose directory doesn't come back here.
-			sc.loseDir(ReasonSourced)
+			// (stdinText), whose directory doesn't come back here. A file
+			// that only sets the environment keeps it (keepsDir).
+			if !c.keepsDir(own, sc) {
+				sc.loseDir(ReasonSourced)
+			}
 		case "alias":
 			c.defineAliases(own, sc, depth, via)
 		case "unalias":
@@ -178,14 +207,12 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		// A call in a body being walked is one that body makes, read at
 		// its own calls once the line has defined what it reaches.
 		for _, f := range c.defining {
-			if c.funcCalls[f] == nil {
-				c.funcCalls[f] = map[string]bool{}
-			}
-			c.funcCalls[f][argv[0].val] = true
+			c.addFuncCall(f, argv[0].val)
 		}
 		if c.funcNames[argv[0].val] {
 			sc.dirKnown = false
-			if why := c.funcMove(argv[0].val); why != "" {
+			sc.forgetMoves()
+			if why := c.funcReach[argv[0].val]; why != "" {
 				sc.loseDir(why)
 			}
 		}
@@ -195,29 +222,81 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	}
 }
 
-// funcMove is the reason a call to the line's function name leaves the
-// caller's directory unfollowed: that of the first function, among name and
-// every function the line defines that its body reaches through calls,
-// whose body changes directory or sources a file; "" when none does. The
-// calls are read now, at the call, so a function defined after the one
-// that calls it counts, at any depth.
-func (c *classifier) funcMove(name string) string {
-	seen := map[string]bool{name: true}
-	queue := []string{name}
-	for len(queue) > 0 {
-		f := queue[0]
-		queue = queue[1:]
-		if why := c.funcMoves[f]; why != "" {
-			return why
+// moveRank orders the reasons a function call can leave the caller's
+// directory unfollowed: a sourced file is the stronger, since its hint
+// names the key that lifts it only for that file.
+func moveRank(why string) int {
+	switch why {
+	case ReasonSourced:
+		return 2
+	case ReasonMovedDir:
+		return 1
+	}
+	return 0
+}
+
+// raiseReach records that a call to f leaves the caller's directory
+// unfollowed for why, and carries the reason to every function that
+// reaches f through calls, while it is stronger than what each holds. A
+// name's reason only rises, and there are two reasons, so each call edge is
+// crossed at most twice over the whole line.
+func (c *classifier) raiseReach(f, why string) {
+	work := []string{f}
+	for len(work) > 0 {
+		g := work[len(work)-1]
+		work = work[:len(work)-1]
+		if moveRank(why) <= moveRank(c.funcReach[g]) {
+			continue
 		}
-		for _, g := range slices.Sorted(maps.Keys(c.funcCalls[f])) {
-			if c.funcNames[g] && !seen[g] {
-				seen[g] = true
-				queue = append(queue, g)
-			}
+		c.funcReach[g] = why
+		// A caller reaches g's body only once the line defines g.
+		if !c.funcNames[g] {
+			continue
+		}
+		for p := range c.funcCallers[g] {
+			work = append(work, p)
 		}
 	}
-	return ""
+}
+
+// funcMoved records that the body of the line's function f changes
+// directory or sources a file.
+func (c *classifier) funcMoved(f, why string) {
+	c.raiseReach(f, why)
+}
+
+// addFuncCall records that the body of the function f, being walked, calls
+// the command name g.
+func (c *classifier) addFuncCall(f, g string) {
+	if c.funcCalls[f][g] {
+		return
+	}
+	if c.funcCalls[f] == nil {
+		c.funcCalls[f] = map[string]bool{}
+	}
+	c.funcCalls[f][g] = true
+	if c.funcCallers[g] == nil {
+		c.funcCallers[g] = map[string]bool{}
+	}
+	c.funcCallers[g][f] = true
+	if c.funcNames[g] && c.funcReach[g] != "" {
+		c.raiseReach(f, c.funcReach[g])
+	}
+}
+
+// defineFunc records that the line defines the function f: from here on a
+// call to f runs its body, so the functions whose bodies call f reach what
+// f reaches.
+func (c *classifier) defineFunc(f string) {
+	if c.funcNames[f] {
+		return
+	}
+	c.funcNames[f] = true
+	if why := c.funcReach[f]; why != "" {
+		for p := range c.funcCallers[f] {
+			c.raiseReach(p, why)
+		}
+	}
 }
 
 // shellOptions follows the two shell options the walker reads: allexport
@@ -660,8 +739,9 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 
 // cd follows a cd, chdir or pushd into sc's directory. prefixHome says the
 // cd carries a prefix HOME assignment (HOME=/x cd), which moves a bare cd to
-// that value.
-func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
+// that value, and prefixOld a prefix OLDPWD assignment, which cd - reads.
+// The caller sets the previous directory afterwards.
+func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	if len(argv) < 2 {
 		// A bare cd moves to $HOME: the line's home (homeDir) with tilde
 		// expansion on. Under a prefix HOME, or a HOME the walker can't
@@ -680,11 +760,28 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 		return
 	}
 	a := argv[len(argv)-1]
-	if a.tilde {
-		// ~- is the previous directory, which isn't followed; any other ~
-		// prefix that can't be expanded names a directory nobody knows.
-		if strings.HasPrefix(a.val, "~-") {
+	// cd - and cd ~- go to OLDPWD: the directory the last move left, when
+	// the walker saw that move and the line hasn't written OLDPWD. Any
+	// other is a directory the walker doesn't know.
+	back := func(rest string) {
+		if !sc.oldSet || sc.oldWritten || prefixOld {
 			sc.backToUnfollowed()
+			return
+		}
+		sc.goBack(sc.old)
+		if rest != "" {
+			if !a.literal || !sc.dirKnown || !c.grow(0, len(sc.dir)+len(rest)) {
+				sc.dirKnown = false
+				return
+			}
+			sc.dir = path.Join(sc.dir, rest)
+		}
+	}
+	if a.tilde {
+		// Any ~ prefix other than ~- that can't be expanded names a
+		// directory nobody knows.
+		if a.val == "~-" || strings.HasPrefix(a.val, "~-/") {
+			back(strings.TrimPrefix(strings.TrimPrefix(a.val, "~-"), "/"))
 		} else {
 			sc.dirKnown = false
 			c.tildeUnresolved(sc, "")
@@ -692,9 +789,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 		return
 	}
 	if a.literal && a.val == "-" {
-		// cd - goes to OLDPWD, which isn't followed and which the line
-		// may have set (OLDPWD=...).
-		sc.backToUnfollowed()
+		back("")
 		return
 	}
 	if !a.literal || strings.HasPrefix(a.val, "-") {
@@ -723,6 +818,73 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 	if path.IsAbs(a.val) {
 		sc.sourced = ""
 	}
+}
+
+// stackIndex reports whether a is a literal +N or -N: a stack entry to cd,
+// chdir, pushd and popd.
+func stackIndex(a arg) bool {
+	if !a.literal || len(a.val) < 2 || (a.val[0] != '+' && a.val[0] != '-') {
+		return false
+	}
+	for _, r := range a.val[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// homeKeepsDir lists the files under the home directory that only set the
+// environment when sourced: a toolchain's environment script.
+var homeKeepsDir = []string{".cargo/env", ".nvm/nvm.sh", ".sdkman/bin/sdkman-init.sh", ".ghcup/env"}
+
+// keepsDir reports whether the file a source or . call (argv) names only
+// sets the environment, so the directory stays known: a virtual
+// environment's activate script (a path whose last two parts are
+// bin/activate), a toolchain environment script under the home directory
+// (homeKeepsDir), or a file the base config's [gate] sourced_keeps_dir
+// lists. The name must be literal; a relative one is read from the line's
+// directory, and ~ is the gate's own home, so a line that writes HOME
+// doesn't move it.
+func (c *classifier) keepsDir(argv []arg, sc *scope) bool {
+	if len(argv) < 2 || !argv[1].literal || argv[1].tilde || argv[1].val == "" {
+		return false
+	}
+	name := path.Clean(argv[1].val)
+	if path.Base(name) == "activate" && path.Base(path.Dir(name)) == "bin" {
+		return true
+	}
+	switch {
+	case path.IsAbs(name):
+	case sc.dirKnown && path.IsAbs(sc.dir):
+		name = path.Join(sc.dir, name)
+	default:
+		return false
+	}
+	home := ""
+	if c.opts.HomeOf != nil && path.IsAbs(c.opts.Home) {
+		home = path.Clean(c.opts.Home)
+	}
+	if home != "" {
+		for _, f := range homeKeepsDir {
+			if name == path.Join(home, f) {
+				return true
+			}
+		}
+	}
+	for _, f := range c.opts.SourcedKeepsDir {
+		switch {
+		case strings.HasPrefix(f, "~/"):
+			if home != "" && name == path.Join(home, f[2:]) {
+				return true
+			}
+		case path.IsAbs(f):
+			if name == path.Clean(f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string) {
