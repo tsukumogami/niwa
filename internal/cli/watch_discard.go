@@ -79,17 +79,20 @@ asked again after the stop, and once more when the session is gone. If that
 last time keeps the instance, for a process still running in it, say, the
 review stays staged and discard exits 1.
 
-A review staged without its session id is discarded too, in both forms. When
-Claude Code lists exactly one session in the review's instance, and that
-session was launched with the key niwa made for this review, discard names it
-before asking and removes it with the review. When none is listed there, only
-the rest is removed. Two sessions, another session, or a listing that can't be
-read in full keep the review.
+A review staged without its session id is discarded once Claude Code lists no
+session in its instance. Until then discard keeps it, since niwa can't prove
+which session is the review's, and names each session with its job directory
+and whether unpushed work was found there. Removing a session in claude agents
+deletes its job directory, so save any work first, then remove the session and
+run discard again. A listing that can't be read in full keeps the review too.
+A job directory left by a session that ran there and is no longer listed stays
+where it is, and discard names it.
 
 A review whose settings files (.claude/settings.json, say) were edited since
 it was staged is discarded too, and the edits are deleted with its instance.
-Discard names each one before asking and in its result. A settings file added
-since then, or one replaced by a link, keeps the review.
+Discard names each one before it stops or deletes anything, with --yes and
+--json too, and again in its result. A settings file added since then, or one
+replaced by a link, keeps the review.
 
 At a terminal discard asks once, naming a review that holds a draft or whose
 session is waiting on a person. --yes skips the question. With neither --yes
@@ -158,9 +161,6 @@ type discardRow struct {
 	// refused is why the checks before the question refused the record; its
 	// Reason is empty when they passed.
 	refused keepWhy
-	// unrecorded is set when the record on disk holds no session id. rec's
-	// ids are then the session found in the instance, or empty for none.
-	unrecorded bool
 	// edited is the review's edited settings files as discard named them
 	// before the question (editedSettingsFiles).
 	edited []string
@@ -195,9 +195,6 @@ type discardRun struct {
 	results []clidoc.WatchDiscardReview
 	// discarded, held and failed count the results.
 	discarded, held, failed int
-	// found is the session id found for each review whose record holds none,
-	// by handle.
-	found map[string]string
 	// edited is the edited settings files each review's result names, by
 	// handle.
 	edited map[string][]string
@@ -326,7 +323,6 @@ func (r *discardRun) discardRows(root string, src watch.Source, rows []discardRo
 		src:    src,
 		gate:   newRemovalGate(root, removeStepWatchDiscard, r.out),
 		onReap: newOnReapStep(root, r.out),
-		asked:  !r.yes && !r.jsonOut,
 	}
 	for _, row := range rows {
 		if row.refused.Reason != "" {
@@ -340,19 +336,22 @@ func (r *discardRun) discardRows(root string, src watch.Source, rows []discardRo
 			continue
 		}
 		r.discarded++
-		r.results = append(r.results, r.result(row.rec, clidoc.WatchDiscarded))
-		if id := r.found[row.handle]; id != "" {
-			fmt.Fprintf(r.out, "niwa watch: removed session %s, found in the instance of %s (handle %s)\n", safeText(id), stagedLabel(row.rec), row.handle)
-		}
+		res := r.result(row.rec, clidoc.WatchDiscarded)
+		r.reportLeftJobDirs(row.rec, d.leftJobDirs, &res)
+		r.results = append(r.results, res)
 	}
 	return d.report
+}
+
+// say prints one line about rec for a person to read.
+func (r *discardRun) say(rec watch.StagedRecord, note string) {
+	fmt.Fprintf(r.out, "niwa watch: %s (handle %s): %s\n", stagedLabel(rec), safeText(rec.Handle), note)
 }
 
 // result is rec's entry in the document with its outcome.
 func (r *discardRun) result(rec watch.StagedRecord, outcome string) clidoc.WatchDiscardReview {
 	res := clidoc.WatchDiscardReview{
-		Handle: safeText(rec.Handle), Request: safeText(watch.RequestIdentity(rec)),
-		FoundSession: safeText(r.found[rec.Handle]), Outcome: outcome,
+		Handle: safeText(rec.Handle), Request: safeText(watch.RequestIdentity(rec)), Outcome: outcome,
 	}
 	if title, ok := clidoc.Clean(watch.CleanTitle(rec.Title)); ok {
 		res.Title = title
@@ -372,9 +371,6 @@ func (r *discardRun) keep(rec watch.StagedRecord, step string, why keepWhy) {
 	line := fmt.Sprintf("niwa watch: kept %s for %s (handle %s): %s: %s", discardNoun(watch.SourceOf(rec), false), res.Request, res.Handle, keptWord(why.Answer), why.Reason)
 	if step == clidoc.DiscardStepInstance || step == clidoc.DiscardStepMapping || step == clidoc.DiscardStepRecord {
 		line += "; left: " + strings.Join(res.Left, ", ")
-	}
-	if res.FoundSession != "" {
-		line += "; the session found in its instance: " + res.FoundSession
 	}
 	fmt.Fprintln(r.out, line)
 	r.count(why.Answer)
@@ -526,8 +522,8 @@ func printDiscardList(out io.Writer, source string, rows []discardRow) {
 		if row.refused.Reason != "" {
 			notes = append(notes, "refused: "+row.refused.Reason)
 		} else {
-			if row.unrecorded {
-				notes = append(notes, unrecordedNote(row.rec))
+			if withoutSessionID(row.rec) {
+				notes = append(notes, unrecordedNote)
 			}
 			if !row.rec.IsDocument() && hasReviewDraft(row.rec) {
 				notes = append(notes, "has an unsubmitted review draft")
@@ -576,12 +572,13 @@ type discarder struct {
 	// step is the step discardWhy is on, or stopped at.
 	step string
 
-	// asked is set when a person answered discard's question.
-	asked bool
 	// edited is the edited settings files of the review discardWhy is on, as
 	// takeEditedSettings found them. Each time the rule is asked it is given
 	// this list, so a file edited later keeps the review.
 	edited []string
+	// leftJobDirs is the job directories discardWhy left alone for the review
+	// it is on (noteLeftJobDirs).
+	leftJobDirs []string
 
 	// leftStopped is each session discard stopped, or found stopped, and
 	// didn't remove from the agent view, by short id and review.
@@ -625,7 +622,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // couldn't finish.
 func (d *discarder) discardWhy(row discardRow) keepWhy {
 	rec := row.rec
-	d.step, d.edited = clidoc.DiscardStepChecks, row.edited
+	d.step, d.edited, d.leftJobDirs = clidoc.DiscardStepChecks, row.edited, nil
 	// An earlier discard, or another command, may have removed the instance.
 	// Nothing in it is left to lock or judge then.
 	present := true
@@ -660,14 +657,15 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			return heldWhy("its record names koto store " + safeText(rec.KotoRoot) + ", not the one niwa names for the handle")
 		}
 	}
-	if row.unrecorded {
-		// The person may have taken a while to answer, so what was found
-		// before the question is checked while the review is still whole.
-		if why := d.sameUnrecordedSession(rec); why.Reason != "" {
+	unrecorded := withoutSessionID(rec)
+	if unrecorded {
+		// The person may have taken a while to answer, so the listing is read
+		// again while the review is still whole.
+		if why := keptForListedSessions(d.ctx, d.root, rec); why.Reason != "" {
 			return why
 		}
 	} else if d.src.DiscardsSession && (!workspace.ValidSessionID(rec.SessionID) || !watch.IsSafeHandle(rec.ShortID)) {
-		return failedWhy(noSessionID + ", so niwa can't stop or remove its Claude Code session; dismiss it in claude agents, and the next pass removes the record")
+		return failedWhy(d.unusableSessionWhy(rec))
 	}
 	if present {
 		// What an earlier removal staged and didn't finish deleting would read
@@ -702,8 +700,10 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	d.step = clidoc.DiscardStepSession
 	if d.src.DiscardsSession {
 		remove := d.removeSession
-		if row.unrecorded {
-			remove = d.removeUnrecordedSession
+		if unrecorded {
+			// There is no session to remove, unless one started in the
+			// instance while the rule was asked.
+			remove = func(rec watch.StagedRecord) keepWhy { return keptForListedSessions(d.ctx, d.root, rec) }
 		}
 		if why := remove(rec); why.Reason != "" {
 			return why
@@ -738,6 +738,9 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		}
 	}
 	fmt.Fprintf(d.out, "niwa watch: discarding %s (handle %s): discarded by niwa watch discard\n", stagedLabel(rec), row.handle)
+	if unrecorded {
+		d.noteLeftJobDirs(rec)
+	}
 	if present {
 		draft := discardedDraft(rec)
 		testhook.RemovalBeforeDelete(rec.InstancePath)
@@ -818,28 +821,37 @@ func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
 		return failedWhy("the removal rule couldn't be asked: the jobs root can't be listed: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) && jobDirFor(jobsRoot, rec.SessionID) != "" {
-		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory, which claude rm would delete; " +
-			"keep what you want from that directory, then dismiss the session in claude agents, and the next pass removes the record")
+		named, wayOut := sessionsAtStake(d.root, rec.InstancePath, []claudeSessionRow{{ID: rec.ShortID, SessionID: rec.SessionID}})
+		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory with it, and claude rm would delete that directory: " +
+			named + "; " + wayOut + ", and the next pass removes the record")
 	}
-	if rec.SessionID != "" {
-		return d.ruleKeeps(rec, removal.LivenessGone, false)
+	// A review with no session id has no session to stop, so anything live in
+	// the instance isn't discard's to end, and the liveness check counts.
+	return d.ruleKeeps(rec, removal.LivenessGone, withoutSessionID(rec))
+}
+
+// unusableSessionWhy is why a record whose session id or short id niwa can't
+// use keeps its session, and what to do about the sessions Claude Code lists
+// in its instance.
+func (d *discarder) unusableSessionWhy(rec watch.StagedRecord) string {
+	reason := noSessionID + ", so niwa can't stop or remove its Claude Code session"
+	sessions, why := sessionsInReview(d.ctx, rec)
+	if why.Reason != "" {
+		return reason + "; " + strings.TrimPrefix(why.Reason, noSessionID+", and ")
 	}
-	// The review has no session to stop. A job directory left for its
-	// instance is one no check would judge, and anything live in the instance
-	// isn't discard's to end, so either keeps the review here.
-	if dir := jobDirInInstance(jobsRoot, rec.InstancePath); dir != "" {
-		return failedWhy("Claude Code lists no session in its instance, but the job directory " + safeText(dir) + " is of one that ran there; " +
-			"keep what you want from it and delete it, then run discard again")
+	if len(sessions) == 0 {
+		return reason + "; Claude Code lists none in its instance, and the next pass removes the record"
 	}
-	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) {
-		return keepWhy{}
-	}
-	return d.ruleKeeps(rec, instanceLiveness(rec), true)
+	named, wayOut := sessionsAtStake(d.root, rec.InstancePath, sessions)
+	return reason + "; Claude Code lists in its instance: " + named + "; " + wayOut + ", and the next pass removes the record"
 }
 
 // instanceLiveness is whether a Claude Code job runs in the review's instance.
+// A review whose record holds no session id gets here only with no session
+// listed in its instance; the job directory of one that ran there is left
+// alone and doesn't count, and the rule still lists the processes there.
 func instanceLiveness(rec watch.StagedRecord) removal.Liveness {
-	if stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
+	if !withoutSessionID(rec) && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
 		return removal.LivenessLive
 	}
 	return removal.LivenessGone
@@ -888,32 +900,14 @@ func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, cou
 	return keepWhy{Reason: strings.Join(lines, "; "), Answer: verdictAnswer(verdict)}
 }
 
-// removeUnrecordedSession is removeSession for a review whose record names no
-// session. The listing is read again right before the stop and right before
-// claude rm, and must still show exactly what was found before the question,
-// so a session that came or went in between keeps the review. With none found
-// there is nothing to stop or remove.
-func (d *discarder) removeUnrecordedSession(rec watch.StagedRecord) keepWhy {
-	if why := d.sameUnrecordedSession(rec); why.Reason != "" || rec.SessionID == "" {
-		return why
-	}
-	return d.stopAndRemoveSession(rec, func() keepWhy { return d.sameUnrecordedSession(rec) })
-}
-
-// removeSession is stopAndRemoveSession for the session the record names.
-func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
-	return d.stopAndRemoveSession(rec, nil)
-}
-
-// stopAndRemoveSession stops the review's Claude Code session when it is running and
+// removeSession stops the review's Claude Code session when it is running and
 // removes it from the agent view, never with the option that discards unpushed
 // work. A session that was running could have written work since the rule was
 // asked, so the rule is asked again between the two, when Claude Code still
 // lists the session: one that left the listing on its own has nothing left to
-// stop or remove, and no claude rm runs for it. beforeRm, when given, is asked
-// once the session is stopped, and what it returns keeps the review, a session
-// that left the listing included. It returns why the session was kept, or "".
-func (d *discarder) stopAndRemoveSession(rec watch.StagedRecord, beforeRm func() keepWhy) keepWhy {
+// stop or remove, and no claude rm runs for it. It returns why the session was
+// kept, or "".
+func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 	rows, err := listClaudeSessionsFunc(d.ctx)
 	if err != nil {
 		return failedWhy("Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
@@ -934,18 +928,9 @@ func (d *discarder) stopAndRemoveSession(rec watch.StagedRecord, beforeRm func()
 		case waitTimedOut:
 			return heldWhy("its session didn't stop after claude stop " + rec.ShortID)
 		case waitGone:
-			if beforeRm != nil {
-				return beforeRm()
-			}
 			return keepWhy{}
 		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
-			d.noteLeftStopped(rec)
-			return why
-		}
-	}
-	if beforeRm != nil {
-		if why := beforeRm(); why.Reason != "" {
 			d.noteLeftStopped(rec)
 			return why
 		}

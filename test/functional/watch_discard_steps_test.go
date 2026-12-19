@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -26,6 +27,7 @@ func registerWatchDiscardSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^nothing is left of the noted review$`, nothingIsLeftOfTheNotedReview)
 	ctx.Step(`^the noted review's instance, mapping and staged record are left, and its session is gone$`, theNotedReviewLostOnlyItsSession)
 	ctx.Step(`^the noted review's instance can be deleted again$`, theNotedReviewsInstanceCanBeDeletedAgain)
+	ctx.Step(`^the noted review's session was removed in claude agents$`, theNotedReviewsSessionWasRemoved)
 	ctx.Step(`^the staged record of "([^"]*)" names an instance outside the workspace$`, theStagedRecordNamesAnInstanceElsewhere)
 	ctx.Step(`^the discard document lists:$`, theDiscardDocumentLists)
 }
@@ -147,6 +149,29 @@ func theNotedReviewsInstanceCanBeDeletedAgain(ctx context.Context) error {
 	}
 	s.envOverrides["NIWA_TEST_REMOVAL_PLANT_CMD"] = ""
 	makeWritable(n.instance)
+	return nil
+}
+
+// theNotedReviewsSessionWasRemoved removes the session from the stub, its
+// listing row and its job directory, as a person does in claude agents.
+func theNotedReviewsSessionWasRemoved(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	short := n.session[:8]
+	if err := rs.stub.SetAlive(short, false, "idle"); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(rs.stub.BinDir, "claude"), "rm", short)
+	cmd.Env = append(append(os.Environ(), rs.stub.Env()...), "HOME="+s.homeDir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("the stub's claude rm: %w\n%s", err, out)
+	}
 	return nil
 }
 

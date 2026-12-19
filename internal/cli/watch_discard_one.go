@@ -61,17 +61,22 @@ func (r *discardRun) named(roots []string, name string) error {
 	if why := rows[0].refused; why.Reason != "" {
 		return r.keepNamed(rec, why)
 	}
-	question := namedDiscardQuestion(root, rows[0].rec)
-	if rows[0].unrecorded {
-		note := unrecordedNote(rows[0].rec)
-		question += " I" + note[1:] + "."
+	r.findEditedSettings(rows)
+	question := namedDiscardQuestion(root, rec)
+	// What else goes is said before anything is touched, asked or not.
+	say := func(note string) {
 		if r.yes || r.jsonOut {
-			fmt.Fprintf(r.out, "niwa watch: %s (handle %s): %s\n", stagedLabel(rec), rec.Handle, note)
+			r.say(rec, note)
 		}
 	}
-	r.findEditedSettings(rows)
+	if withoutSessionID(rec) {
+		question += " I" + unrecordedNote[1:] + "."
+		say(unrecordedNote)
+	}
 	if len(rows[0].edited) > 0 {
-		question += " The " + editedNote(rows[0].edited) + "."
+		note := editedNote(rows[0].edited)
+		question += " The " + note + "."
+		say(note)
 	}
 	goOn, err := r.confirm(question)
 	if err != nil || !goOn {

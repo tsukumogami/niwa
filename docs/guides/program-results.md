@@ -1517,8 +1517,8 @@ Each entry of `reviews`:
 | `handle` | The review's handle |
 | `request` | The pull request, `owner/repo#number`, or the document, `owner/repo:path` |
 | `title` | The pull request's title; empty when the record holds none |
-| `found_session` | Only when the staged record holds no session id and discard found the review's session in its instance: that session's id |
 | `edited_files` | Only when there are any: the paths in the instance of the review's settings files that were edited since it was staged, which go with the instance |
+| `left_job_dirs` | Only for a discarded review whose staged record holds no session id, and only when there are any: the job directories of sessions that ran in its instance and that Claude Code no longer lists. Discard neither checked nor deleted them |
 | `outcome` | `discarded` or `kept` |
 | `step` | Only for a kept review: the step that kept it (below) |
 | `answer` | Only for a kept review: `held` when something was found that keeps it, `could-not-check` when a check or a step couldn't finish |
@@ -1546,8 +1546,8 @@ there. The exit code is 0 when every review was discarded, or nothing was
 staged, and 1 when any was kept; the document is printed either way. A name
 that matches no review (`unknown-target`) or more than one
 (`ambiguous-target`) prints a `niwa.refusal/v1` document instead and exits 2,
-as does a usage error. `request`, `title`, `edited_files` and `reason` are
-display text; don't treat them as trusted.
+as does a usage error. `request`, `title`, `edited_files`, `left_job_dirs`
+and `reason` are display text; don't treat them as trusted.
 
 ### niwa.release.add/v1
 

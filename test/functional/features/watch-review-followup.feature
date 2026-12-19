@@ -135,9 +135,25 @@ Feature: niwa retask sends a follow-up turn to a staged review
     Examples:
       | reason         | what changed                                                                                |
       | review-working | the staged review of "acme/widget#7" is still working on its turn                           |
-      | no-session-id  | the staged record of "acme/widget#7" holds no session id                                    |
       | options-drift  | the options Claude Code saved for the staged review of "acme/widget#7" gain "--verbose" |
       | settings-drift | the settings of the staged review of "acme/widget#7" are edited                             |
+
+  @critical
+  Scenario: a review refused for no session id is discarded once no session is listed in its instance
+    Given I note the staged review of "acme/widget#7"
+    And the staged record of "acme/widget#7" holds no session id
+    When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."
+    Then the exit code is 1
+    And the JSON field "reason" is "no-session-id"
+    When I run "niwa sessions" from the workspace root
+    Then the output contains "acme/widget#7"
+    When I discard the noted review by its handle
+    Then the exit code is 1
+    And the noted review is whole
+    Given the noted review's session was removed in claude agents
+    When I discard the noted review by its handle
+    Then the exit code is 0
+    And nothing is left of the noted review
 
   @critical
   Scenario: a review another command held is discarded once that command is done

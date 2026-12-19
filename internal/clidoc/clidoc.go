@@ -667,12 +667,13 @@ type WatchDiscardReview struct {
 	Handle  string `json:"handle"`
 	Request string `json:"request"`
 	Title   string `json:"title"`
-	// FoundSession is the Claude Code session id discard found in the
-	// review's instance, there only when the staged record holds none.
-	FoundSession string `json:"found_session,omitempty"`
 	// EditedFiles are the instance's settings files, as paths in it, edited
 	// since the review was staged. They go with the instance.
 	EditedFiles []string `json:"edited_files,omitempty"`
+	// LeftJobDirs are the Claude Code job directories of sessions that ran in
+	// the instance and are no longer listed, there only for a discarded review
+	// whose staged record holds no session id. Discard left them on disk.
+	LeftJobDirs []string `json:"left_job_dirs,omitempty"`
 	// Outcome is WatchDiscarded or WatchKept. The members after it are there
 	// only for a kept review.
 	Outcome string `json:"outcome"`

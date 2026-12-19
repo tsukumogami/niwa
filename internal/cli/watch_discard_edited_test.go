@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,11 +36,19 @@ func settingsReview(t *testing.T) (*discardEnv, watch.StagedRecord, string) {
 		t.Fatal(err)
 	}
 	// What was there at the stage is niwa's; only an edit makes it unique.
+	recordManaged(t, rec, editedSettings, otherSettings)
+	return d, rec, jobDir
+}
+
+// recordManaged records the files in the instance's state as niwa's own, with
+// the content they hold now.
+func recordManaged(t *testing.T, rec watch.StagedRecord, files ...string) {
+	t.Helper()
 	st, err := workspace.LoadState(rec.InstancePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{editedSettings, otherSettings} {
+	for _, f := range files {
 		p := filepath.Join(rec.InstancePath, filepath.FromSlash(f))
 		hash, err := workspace.HashFile(p)
 		if err != nil {
@@ -49,7 +59,57 @@ func settingsReview(t *testing.T) (*discardEnv, watch.StagedRecord, string) {
 	if err := workspace.SaveState(rec.InstancePath, st); err != nil {
 		t.Fatal(err)
 	}
-	return d, rec, jobDir
+}
+
+// TestWatchDiscard_EditedSettingsAreNamedBeforeTheStop: with nobody asked,
+// every edited file is named in full before the session is stopped. Under
+// --json that is on standard error.
+func TestWatchDiscard_EditedSettingsAreNamedBeforeTheStop(t *testing.T) {
+	var files []string
+	for i := range 12 {
+		files = append(files, fmt.Sprintf(".claude/rules/rule-%02d.md", i))
+	}
+	for form, run := range discardForms {
+		for _, jsonOut := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, json %v", form, jsonOut), func(t *testing.T) {
+				d, rec, _ := settingsReview(t)
+				for _, f := range files {
+					writeReviewSettings(t, rec, f, "as staged\n")
+				}
+				recordManaged(t, rec, files...)
+				digest, err := watch.ReviewSettingsDigest(rec.InstancePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.SettingsDigest = digest
+				if err := watch.SaveStagedRecord(d.root, rec); err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range files {
+					writeReviewSettings(t, rec, f, "edited\n")
+				}
+
+				cmd, out, errOut := newWatchCharCmd()
+				r := &discardRun{cmd: cmd, out: out, yes: !jsonOut, jsonOut: jsonOut}
+				if jsonOut {
+					r.out = errOut
+				}
+				var atStop string
+				afterStop(func() { atStop = r.out.(*bytes.Buffer).String() })
+				if err := run(r, d, rec); err != nil || len(d.claude.stops) != 1 || len(d.stagedNumbers(t)) != 0 {
+					t.Fatalf("%v: stops %v, staged %v\n%s%s", err, d.claude.stops, d.stagedNumbers(t), out, errOut)
+				}
+				if want := "go with it: " + strings.Join(files, ", "); !strings.Contains(atStop, want) {
+					t.Errorf("before the stop, the lines lack %q:\n%s", want, atStop)
+				}
+				if jsonOut {
+					if got := decodeDiscard(t, out.String()).Reviews[0].EditedFiles; !slices.Equal(got, files) {
+						t.Errorf("edited files %v, want %v", got, files)
+					}
+				}
+			})
+		}
+	}
 }
 
 func writeReviewSettings(t *testing.T, rec watch.StagedRecord, rel, body string) {
@@ -74,6 +134,27 @@ func TestWatchDiscard_EditedSettings(t *testing.T) {
 				writeReviewSettings(t, rec, ".claude/notes.md", "mine")
 			},
 			kept: ".claude/notes.md", edited: []string{editedSettings},
+		},
+		"a file nobody recorded, outside .claude": {
+			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
+				writeReviewSettings(t, rec, "notes.md", "mine")
+			},
+			kept: "notes.md", edited: []string{editedSettings},
+		},
+		"a file in the directory the digest skips while it is empty": {
+			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
+				writeReviewSettings(t, rec, ".claude/.cc-writes/settings.json", edit)
+			},
+			kept: ".claude/.cc-writes", edited: []string{editedSettings},
+		},
+		"an edited file niwa recorded that the digest doesn't hold": {
+			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
+				const rel = "tools.md"
+				writeReviewSettings(t, rec, rel, "niwa wrote this")
+				recordManaged(t, rec, rel)
+				writeReviewSettings(t, rec, rel, "someone changed it")
+			},
+			kept: "tools.md", edited: []string{editedSettings},
 		},
 		"an edited file replaced by a link": {
 			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
@@ -205,7 +286,7 @@ func TestWatchDiscard_EditedSettingsAreNamedInTheQuestion(t *testing.T) {
 		if want := "go with it: " + editedSettings; !strings.Contains(out, want) {
 			t.Errorf("by source %v: lacks %q:\n%s", bySource, want, out)
 		}
-		if want := "edited after discard asked about it: " + otherSettings; err == nil || !strings.Contains(out, want) {
+		if want := "edited after discard listed what goes: " + otherSettings; err == nil || !strings.Contains(out, want) {
 			t.Errorf("by source %v: %v, lacks %q:\n%s", bySource, err, want, out)
 		}
 		if len(d.claude.stops) != 0 {

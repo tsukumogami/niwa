@@ -158,10 +158,15 @@ Feature: niwa watch discard removes one staged review by name
     And the noted review is whole
 
   @critical
-  Scenario: a review with no recorded session id goes with the session found in its instance
+  Scenario: a review with no recorded session id is kept until the session listed in its instance is removed
     Given the staged record of "acme/widget#7" holds no session id
-    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    When I discard the noted review by its handle
+    Then the exit code is 1
+    And the output contains "its record holds no session id"
+    And the output contains "no unpushed work found there"
+    And the output contains "remove that session in claude agents, then run discard again"
+    And the noted review is whole
+    Given the noted review's session was removed in claude agents
+    When I discard the noted review by its handle
     Then the exit code is 0
-    And the output contains "its record holds no session id; Claude Code lists session"
-    And the output contains "found in the instance of staged review for acme/widget#7"
     And nothing is left of the noted review

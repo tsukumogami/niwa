@@ -108,8 +108,24 @@ var deleteSessionMappingFunc = workspace.DeleteSessionMapping
 // origin watch is removed; a mapping another path wrote for the session is
 // that path's to settle. A mapping that is already gone is no error; one
 // that can't be read, so niwa can't tell whose it is, or can't be deleted is.
+// With no session id on the record, the review's mappings are the watch ones
+// that name its instance.
 func removeReviewMapping(root string, rec watch.StagedRecord) error {
-	if rec.IsDocument() || !workspace.ValidSessionID(rec.SessionID) {
+	if rec.IsDocument() {
+		return nil
+	}
+	if !workspace.ValidSessionID(rec.SessionID) {
+		mappings, err := workspace.ListSessionMappings(root)
+		if err != nil {
+			return err
+		}
+		for _, m := range mappings {
+			if m.Origin == workspace.MappingOriginWatch && m.InstancePath != "" && m.InstancePath == rec.InstancePath {
+				if err := deleteSessionMappingFunc(root, m.SessionID); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	}
 	m, err := workspace.ReadSessionMapping(root, rec.SessionID)

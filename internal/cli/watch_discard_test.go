@@ -429,7 +429,7 @@ func TestWatchDiscard_KeepsEachRecordThatARemovalStepRefuses(t *testing.T) {
 	for _, want := range []string{
 		"acme/widget#1 (handle " + r1.Handle + "): could not check: claude stop " + r1.ShortID + " failed",
 		"acme/widget#2 (handle " + r2.Handle + "): held: claude rm refused it: ",
-		"acme/widget#3 (handle " + r3.Handle + "): could not check: its record holds no session id",
+		"acme/widget#3 (handle " + r3.Handle + "): held: its record holds no session id",
 		"acme/widget#4 (handle " + r4.Handle + "): held: reason from before_remove: \"review in use\"",
 		"discarded 1 of 5 staged reviews from github",
 	} {
