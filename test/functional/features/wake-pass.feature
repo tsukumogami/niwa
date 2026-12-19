@@ -341,3 +341,57 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     Then the last wake run woke the worker 0 times
     And the ntfy stand-in has received exactly 1 alert
     And the wake log holds 1 "alerted" line with outcome "sent"
+
+  @critical
+  Scenario: niwa wake run holds a niwa watch review whose wait is met as review-path-missing
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And the copy-rule claude stub is on PATH
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft |
+      | 7      | 2026-12-01T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged review of "acme/widget#7" has finished its turn
+    And the workspace config gains:
+      """
+      [session.answers.waits]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+      """
+    And an executable ".niwa/answers/waits.sh" in the workspace root holds:
+      """
+      #!/bin/sh
+      req=$(cat)
+      sid=$(printf '%s' "$req" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')
+      printf '{"v":1,"session":"review-x","armed":true,"reason":"task","wait":{"id":"w-5d2e8f1a9c3b","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2026-01-01T00:00:00Z","met":true}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$sid"
+      """
+
+    # The review is found through its watch mapping and held: the wake
+    # can't deliver to a review yet, so nothing is sent.
+    When I run "niwa wake run" from the workspace root
+    Then the exit code is 0
+    And the output contains "not woken for wait w-5d2e8f1a9c3b: review-path-missing"
+    When I run "niwa wake status" from the workspace root
+    Then the exit code is 0
+    And the output contains "held (review-path-missing) for wait w-5d2e8f1a9c3b"
+    And the output contains "niwa watch continues it on its own trigger"
+    When I run "niwa wake log" from the workspace root
+    Then the exit code is 0
+    And the output contains "review-path-missing"

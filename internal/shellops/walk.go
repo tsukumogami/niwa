@@ -102,6 +102,9 @@ type classifier struct {
 	// one of them and no Command has been recorded for it yet.
 	firstCalls map[*syntax.CallExpr]bool
 	inFirst    bool
+	// rewritable is set while the walk dispatches a command GNU parallel
+	// runs; every Command recorded then is marked Rewritable.
+	rewritable bool
 	// xtrace: the line turns set -x on; heldPS4 the PS4 values assigned
 	// before it did (see setXtrace).
 	xtrace  bool

@@ -118,7 +118,7 @@ running session.
 
 The two declared marketplaces resolve very differently:
 
-- `tsukumogami` is **directory**-sourced (local `private/tools`). It's already on
+- `tsukumogami` is **directory**-sourced (a local checkout). It's already on
   disk, so its skills load immediately. These are the skills that did appear.
 - `shirabe` is **github**-sourced (`tsukumogami/shirabe`). It requires a network
   clone/update at Claude Code startup. These are the skills that didn't appear.

@@ -136,23 +136,25 @@ func (f *wakePassFixture) record(t *testing.T) wake.Record {
 	return rec
 }
 
-// wakeCandidates keeps only the sessions dispatch started: a watch review's
-// mapping is left out.
-func TestWakeCandidatesSkipsAWatchReview(t *testing.T) {
+// wakeCandidates keeps the sessions dispatch started and the niwa watch
+// reviews, each review marked with the instance its watch mapping names.
+func TestWakeCandidatesFindAWatchReview(t *testing.T) {
 	f := newWakePassFixture(t)
 	cands, err := wakeCandidates(f.home, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]bool{}
+	got := map[string]wakeCandidate{}
 	for _, c := range cands {
-		got[c.SessionID] = true
+		got[c.SessionID] = c
 	}
-	if got[passWatchSession] {
-		t.Error("the watch review is a wake candidate")
+	if r, ok := got[passWatchSession]; !ok || !r.Review || r.Instance != f.inst {
+		t.Errorf("the watch review's candidate = %+v (found %v), want a review naming %s", r, ok, f.inst)
 	}
-	if !got[answerTestSession] || !got[passNoRecordSession] {
-		t.Errorf("candidates = %+v, want both dispatched sessions", cands)
+	for _, sid := range []string{answerTestSession, passNoRecordSession} {
+		if c, ok := got[sid]; !ok || c.Review {
+			t.Errorf("dispatched session %s: candidate %+v (found %v), want one that isn't a review", sid, c, ok)
+		}
 	}
 }
 

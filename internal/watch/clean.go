@@ -24,8 +24,28 @@ const MaxTitleBytes = 1024
 //
 // The rest of the text is kept as it was.
 func CleanTitle(s string) string {
+	return cleanText(s, MaxTitleBytes, false)
+}
+
+// CleanDraft is the cleaner a review's draft goes through before niwa prints
+// it. A draft is written by a session that read pull-request author content,
+// so it is as untrusted as a title. CleanDraft does what CleanTitle does with
+// two differences: it keeps newline and tab, since a draft is many lines, and
+// it cuts nothing (the reader bounds how much it reads). A carriage return is
+// removed like any other control character.
+func CleanDraft(s string) string {
+	return cleanText(s, -1, true)
+}
+
+// cleanText is the one loop behind CleanTitle and CleanDraft. limit is the
+// most bytes kept, or negative for no limit; keepLines keeps newline and tab.
+func cleanText(s string, limit int, keepLines bool) string {
 	var b strings.Builder
-	b.Grow(min(len(s), MaxTitleBytes))
+	if limit >= 0 {
+		b.Grow(min(len(s), limit))
+	} else {
+		b.Grow(len(s))
+	}
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
@@ -44,11 +64,12 @@ func CleanTitle(s string) string {
 			// terminator.
 			i += size + stringBodyLen(s[i+size:])
 			continue
+		case keepLines && (r == '\n' || r == '\t'):
 		case dropRune(r):
 			i += size
 			continue
 		}
-		if b.Len()+size > MaxTitleBytes {
+		if limit >= 0 && b.Len()+size > limit {
 			break
 		}
 		b.WriteString(s[i : i+size])

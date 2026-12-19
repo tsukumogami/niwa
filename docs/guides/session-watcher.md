@@ -1518,7 +1518,7 @@ switch: off; nobody has turned the wake pass on for this host
 With the switch on, its first line names who turned it on, the principal and
 when. A marker that doesn't record a person reads `switch: off; the marker
 can't be read as a person's` with the reason. There's one line for each
-dispatched session that has a record: its state, the reason when there is
+session that has a record: its state, the reason when there is
 one, the wait id and the time of its last change. A held line ends with what
 releases the hold, as below.
 
@@ -1556,8 +1556,8 @@ wait: the session is left alone and the wake log gets a `cant-tell` line. The
 `needs.sh` wrapper above works here unchanged, since koto prints the same
 document for both reads.
 
-**What a pass does.** For every dispatched session of every registered
-workspace, the pass reads its wait. A wait in effect with a met item, whose
+**What a pass does.** For every dispatched session and `niwa watch` review
+of every registered workspace, the pass reads its wait. A wait in effect with a met item, whose
 record doesn't show it woken already, is handed to retask's core as caller
 `wake`. Under the instance's lock, the wake reads the session's record, its
 state, its wait, the limits (see [when a session is
@@ -1689,6 +1689,27 @@ can look at the session and end what keeps it running, or let it go on;
 send the turn by hand with `niwa retask`, which stops the session and kills
 its background work; or end the session with `niwa stop`. The pass alerts a
 person once about it, as below.
+
+**A niwa watch review.** The pass finds a review through its `watch`
+session mapping, and acts on it only through the record `niwa watch`
+staged when it started the review: a mapping that no staged record names,
+or whose instance isn't the record's, is skipped with a line and never
+reaches retask's core. The wake can't deliver a turn to a review yet, so a
+review whose wait has a met item is held `review-path-missing`, with the
+wait id, the met items and `held_since`, and sends nothing. It's handed to
+retask's core like any session. Retask's core has no review guard yet,
+so this hold is the only check on a review; once that guard lands, it
+comes first and the wake makes no call of its own. The hold comes right
+after the wait is read, before the running hold, the limits and the
+switch: a stopped review and a live idle one are both held
+`review-path-missing`, and a review busy mid-turn is still refused `busy`.
+A wait that isn't met, has changed or can't be told is refused as usual.
+`niwa watch` continues the review on its own trigger, as it always has, and
+`niwa wake status` says so:
+
+```text
+4b1c0000-2222-4222-8222-222222222222: held (review-path-missing) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger
+```
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold

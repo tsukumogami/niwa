@@ -95,6 +95,9 @@ const (
 	// KindKeptClear is the result of niwa kept clear: the parts removed and
 	// the ones kept.
 	KindKeptClear = "niwa.kept.clear/v1"
+	// KindWatchDraft is one review's draft, as niwa watch draft --json
+	// prints it.
+	KindWatchDraft = "niwa.watch.draft/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -131,6 +134,7 @@ func Kinds() []string {
 		KindWorktreeDestroy,
 		KindAuthorityChange,
 		KindKeptClear,
+		KindWatchDraft,
 	}
 }
 
@@ -207,6 +211,25 @@ type Review struct {
 	HasDraft      bool   `json:"has_draft"`
 	Need          string `json:"need"`
 	NeedReason    string `json:"need_reason,omitempty"`
+}
+
+// WatchDraft is the niwa.watch.draft/v1 document: one review's draft and the
+// facts a reader needs to judge it, the same values the review's listing row
+// carries. Text is the draft as watch.CleanDraft leaves it, empty when
+// HasDraft is false.
+type WatchDraft struct {
+	Schema        string `json:"schema"`
+	Request       string `json:"request"`
+	URL           string `json:"url"`
+	Title         string `json:"title"`
+	DraftedCommit string `json:"drafted_commit"`
+	HeadCommit    string `json:"head_commit"`
+	State         string `json:"state"`
+	HasDraft      bool   `json:"has_draft"`
+	Text          string `json:"text"`
+	// Cut is true when the draft is larger than niwa reads and Text holds
+	// only its first part.
+	Cut bool `json:"cut,omitempty"`
 }
 
 // ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role

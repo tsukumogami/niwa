@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const (
@@ -553,7 +554,7 @@ func TestWakeDelivererAccepts(t *testing.T) {
 }
 
 func TestWakeRetaskKind(t *testing.T) {
-	if !runsOptionChecks(retaskCallerWake) {
+	if !runsOptionChecks(retaskCallerWake, workerView{Record: &workspace.LaunchRecord{}}) {
 		t.Error("the wake kind skips the launch option checks")
 	}
 	if got := retaskLockCommand(retaskCallerWake); got != "wake" {
