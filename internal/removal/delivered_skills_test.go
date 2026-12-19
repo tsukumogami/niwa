@@ -23,7 +23,6 @@ func TestCodexSkillsOutsideCheck(t *testing.T) {
 	if !ok {
 		t.Fatal("no delivery plan for Codex")
 	}
-	marker := filepath.Join("x", agentplan.TreeMarkerFileName())
 
 	t.Run("a hand-made skill is unique and named", func(t *testing.T) {
 		f := checkedOut(t)
@@ -36,7 +35,7 @@ func TestCodexSkillsOutsideCheck(t *testing.T) {
 	t.Run("a hand-made skill beside niwa's copy is still named, the copy is not", func(t *testing.T) {
 		f := checkedOut(t)
 		niwaDir := filepath.Join(f.instance, ".codex", "skills", "niwa")
-		writeFile(t, filepath.Join(niwaDir, filepath.Base(marker)), owner+"\n")
+		writeFile(t, filepath.Join(niwaDir, agentplan.TreeMarkerFileName()), owner+"\n")
 		writeFile(t, filepath.Join(niwaDir, "SKILL.md"), "niwa\n")
 		writeFile(t, filepath.Join(f.instance, ".codex", "skills", "mine", "SKILL.md"), "mine\n")
 		ev := evidence(t, f)
@@ -84,12 +83,15 @@ func TestProvisionedClaudeDirIsWalked(t *testing.T) {
 	ctx := context.Background()
 	f := checkedOut(t)
 	writeFile(t, filepath.Join(f.instance, ".claude", "settings.json"), "{}\n")
+	writeFile(t, filepath.Join(f.instance, ".claude", "settings.local.json"), "{}\n")
 	writeFile(t, filepath.Join(f.instance, ".claude", "rules", "workspace-imports.md"), "@x\n")
 	writeFile(t, filepath.Join(f.instance, ".claude", "skills", "mine", "SKILL.md"), "mine\n")
+	// The fixture has no managed-files record, so the provisioned .claude
+	// directory is judged by provisionedClaudeFiles.
 	p := f.policy(t)
 	p.ProvisionedNames = []string{".claude/"}
 	ev := outsideEvidence(EvaluateHand(ctx, f.unit(), p))
-	if !strings.Contains(ev, ".claude/skills/mine/SKILL.md") || strings.Contains(ev, "settings.json") || strings.Contains(ev, "workspace-imports.md") {
+	if !strings.Contains(ev, ".claude/skills/mine/SKILL.md") || strings.Contains(ev, "settings.json") || strings.Contains(ev, "settings.local.json") || strings.Contains(ev, "workspace-imports.md") {
 		t.Fatalf("outside evidence %q; want only the hand-made skill", ev)
 	}
 }

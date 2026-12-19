@@ -108,6 +108,8 @@ func niwaDeliveryIsNiwas(instance, p, owner, tree string, d fs.DirEntry) bool {
 	if err != nil {
 		return false
 	}
+	// The tree is compared by its place in the resolved instance, not resolved
+	// itself: it may not exist, and a link out of the instance must not match.
 	rel, err := filepath.Rel(filepath.Clean(instance), tree)
 	if err != nil {
 		return false
@@ -119,6 +121,8 @@ func niwaDeliveryIsNiwas(instance, p, owner, tree string, d fs.DirEntry) bool {
 // .claude directory, read where the instance has no managed-files record.
 // The directory is walked, not skipped: a person's own skills, commands,
 // agents or hooks there are not niwa's.
+// Without a record there is no hash to check, so these three are generated
+// on name and type alone.
 var provisionedClaudeFiles = map[string]bool{
 	".claude/settings.json":              true,
 	".claude/settings.local.json":        true,
@@ -464,6 +468,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
+	// delRel is empty when there is no delivery plan, and nothing under
+	// .codex/skills is then treated as niwa's.
 	delRel, delOwner, delTree, _ := niwaDelivery(u.InstancePath)
 
 	// A non-nil list, even an empty one, marks a hand caller that judged the
