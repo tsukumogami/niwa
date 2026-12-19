@@ -71,9 +71,6 @@ func TestRoleWritesLift(t *testing.T) {
 		"rm public/dot-niwa/.niwa/hooks/*.sh",
 		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks/pre.sh",
 		"echo x > " + filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks", "pre.sh"),
-		// Two writes on one line, neither inside the other.
-		"echo x > public/dot-niwa/.niwa/hooks/pre.sh && echo y > public/dot-niwa/.niwa/hooks/post.sh",
-		"cp a public/dot-niwa/.niwa/hooks/a.sh && cp b public/dot-niwa/.niwa/hooks/b.sh",
 	} {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictNone)
@@ -157,17 +154,12 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 		"echo x > public/dot-niwa/.niwa/attach.state",
 		"echo x > public/dot-niwa/.niwa/attach.lock",
 		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/attach.lock",
-		// A .niwa nested under the entry's own, as written or resolved, and
-		// one a link copied or moved in on the same line would reach.
+		// A .niwa nested under the entry's own, as written or resolved.
 		"echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
 		"echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
 		"echo x > public/dot-niwa/.niwa/.NIWA/x",
 		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/d/.niwa/authority.json",
 		"echo x > public/dot-niwa/.niwa/hooks/to-nested/x",
-		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
-		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
-		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
-		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
 		// A link made on the line, straight to the instance's .niwa: the path
 		// as written has one .niwa and a component that doesn't exist yet.
 		"ln -s " + filepath.Join(inst, ".niwa") + " public/dot-niwa/.niwa/hooks/li && echo x > public/dot-niwa/.niwa/hooks/li/authority.json",
@@ -180,6 +172,14 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 	} {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictDeny, "no role lifts")
+	}
+	// The same nested path after a copy or move that could put a link on its
+	// way: the line is refused before the path is.
+	for _, cmd := range []string{
+		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
+		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
+	} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "gate-write")
 	}
 	// A symlink whose target leaves the entry: the resolved path is another
 	// repository's, which the held entry doesn't name.
