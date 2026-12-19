@@ -574,7 +574,26 @@ instance is missed:
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
   shell snapshots, Claude Code's per-process session records
   (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files.
+  `.claude/`, which niwa places a caller by) and the shell startup files;
+- GNU parallel's configuration, since parallel puts the words there that
+  aren't options before the command it runs, and an `-I` or `--rpl` there
+  rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the
+  profiles `-J` names), `~/.parallelrc` and `~/.config/parallel/`, each
+  under the hook's `HOME` and the account home, `$XDG_CONFIG_HOME/parallel/`,
+  `/parallel/` (where parallel looks when `XDG_CONFIG_HOME` is unset), and,
+  when the hook's environment sets them, `$PARALLEL_HOME/` and each
+  `$XDG_CONFIG_DIRS` entry's `parallel/`. A `.parallel` directory, a
+  `.parallelrc` file and a `.config/parallel` directory are matched by name
+  too, wherever they are.
+
+GNU parallel's configuration is a person's to change, from a terminal outside
+any agent session; no workspace setting or role lifts it today. A scoped way
+to lift `gate-write` for paths outside the gate's own surface is tracked in
+#1254, and these paths are covered by it only if it comes to include paths
+under the home directory. The `PARALLEL_HOME` and `XDG_CONFIG_DIRS`
+directories come from the environment the hook itself runs with, which is
+the session's. A value that a later command sets for itself and the hook
+never sees names a directory this list doesn't hold.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads

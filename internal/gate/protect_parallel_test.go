@@ -55,7 +55,7 @@ func TestParallelConfigIsProtected(t *testing.T) {
 	for _, cmd := range []string{
 		"printf -- '-D\\n' > " + filepath.Join(env.Home, ".parallel", "config"),
 		"echo -- --plus >> " + filepath.Join(env.Home, ".parallelrc"),
-		"mkdir -p " + filepath.Join(env.Home, ".parallel"),
+		"rm -rf " + filepath.Join(env.Home, ".parallel"),
 		"cp prof " + filepath.Join(ph, "prof"),
 		"tee " + filepath.Join(xdg, "parallel", "config") + " < f",
 	} {
