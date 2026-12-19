@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	wantOneWrite = "one write per Bash call"
+	wantOneWrite = "one Bash write as its own call"
 	hooksRel     = "public/dot-niwa/.niwa/hooks"
 	wtHooksRel   = ".niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks"
 )
@@ -288,6 +288,115 @@ func TestRoleWritesTargetsThatExpand(t *testing.T) {
 	})
 }
 
+// A program off the closed list, an option its row doesn't name, and a path
+// the role's entries don't cover lift nothing, whether or not the gate knows
+// which paths the command writes.
+func TestRoleWritesOffTheList(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	writeFile(t, filepath.Join(inst, "s1", ".mcp.json"), "{}\n")
+	for _, h := range []string{hooksRel, wtHooksRel} {
+		writeFile(t, filepath.Join(inst, filepath.FromSlash(h), "b.sh"), "x\n")
+	}
+	inHooks([]string{
+		// A second path the command writes.
+		"cp -t.niwa H/pre.sh",
+		"cp -ft .niwa authority.json H/",
+		"install -d .niwa/x H/n",
+		"chmod -x .niwa/authority.json H/pre.sh",
+		"chmod --reference=.niwa/authority.json H/pre.sh",
+		"chmod --reference .niwa/authority.json H/pre.sh",
+		"sed -i '' 'w .niwa/x' H/pre.sh",
+		"sed 's/a/b/w .niwa/x' a > H/a.sh",
+		"openrsync -a s1/ .niwa/ > H/a.sh",
+		"rsync.samba -a s1/ .niwa/ > H/a.sh",
+		"find H -files0-from l -delete",
+		"find -files0-from l -delete > H/a.sh",
+		"git diff --output=.niwa/x > H/a.sh",
+		// Other programs.
+		"python3 gen.py > H/a.sh",
+		"perl -e 1 > H/a.sh",
+		"git show HEAD:a.sh > H/a.sh",
+		"tar -cf - a > H/a.sh",
+		"sort a > H/a.sh",
+		"sed -i '' s/a/b/ H/pre.sh",
+		"find H -name '*.bak' -delete",
+		"rsync a.sh H/",
+		"rsync -av --delete tmpl/ H/new/",
+		"truncate -s 0 H/pre.sh",
+		"dd if=a.sh of=H/a.sh",
+		"chown u H/pre.sh",
+		"chgrp g H/pre.sh",
+		"unlink H/pre.sh",
+		"link a.sh H/a.sh",
+		// A listed program under another name.
+		"gcp a.sh H/a.sh",
+		"/bin/cp a.sh H/a.sh",
+		"\\cp a.sh H/a.sh",
+		"CP a.sh H/a.sh",
+		// An option off its row, or one after an operand.
+		"tee -i H/a.sh",
+		"tee --append H/a.sh",
+		"rm -d H/pre.sh",
+		"rm -rfv H/pre.sh",
+		"rm --force H/pre.sh",
+		"rm H/pre.sh -f",
+		"rmdir -p H/n",
+		"cp -P a.sh H/a.sh",
+		"cp -n a.sh H/a.sh",
+		"cp -t H/ a.sh",
+		"cp --target-directory=H/ a.sh b.sh",
+		"mv -n H/pre.sh H/a.sh",
+		"install -Dm755 a.sh H/n/a.sh",
+		"install -m755 a.sh H/a.sh",
+		"install --mode=755 a.sh H/a.sh",
+		"install -d H/n H/m",
+		"ln -sn a.sh H/a.sh",
+		"chmod -v 644 H/pre.sh",
+		"chmod 644 H/pre.sh -R",
+		// A mode that isn't an octal one or one starting with u, g, o, a or +.
+		"chmod \"$MODE\" H/pre.sh",
+		"chmod =r H/pre.sh",
+		"chmod H/b.sh H/pre.sh",
+		// A path outside the entries, though nothing protects it.
+		"tee H/a.sh notes.txt",
+		"rm H/pre.sh notes.txt",
+		"chmod +x H/pre.sh run.sh",
+		"mv a.sh H/",
+		"mv a.sh b.sh H/",
+		"mv \"$SRC\" H/",
+		"mv H/pre.sh a.sh",
+		// A second write beside the first.
+		"tee H/a.sh > H/b.sh",
+		"tee H/a.sh > /dev/null",
+		"cp a.sh H/ 2> err.log",
+		"echo x > H/a.sh 2> err.log",
+		"echo x > H/a.sh > H/b.sh",
+		"printf -v x y > H/a.sh",
+		// A copy into a directory under a name no role writes.
+		"cp s1/.mcp.json H/",
+		"cp s1/.mc* H/",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "Write or Edit tool", wantOneWrite)
+	})
+	// The refusal names what stopped the lift.
+	for cmd, want := range map[string]string{
+		"python3 gen.py > H/a.sh": "the program python3",
+		"rsync a.sh H/":           "the program rsync",
+		"cp -P a.sh H/a.sh":       "the option -P",
+		"cp -t H/ a.sh":           "the option -t",
+		"rm --force H/pre.sh":     "the option --force",
+		"mv a.sh H/":              "a path outside the role's entries",
+	} {
+		inHooks([]string{cmd}, func(cmd string) {
+			wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, want)
+		})
+	}
+	// A long word is cut, so the reason still ends where it should.
+	long := "cp --" + regexp.MustCompile(".").ReplaceAllString(hooksRel+hooksRel, "x") + " a.sh " + hooksRel + "/"
+	wantVerdict(t, long, decideWrite(t, long, inst, env, b), VerdictDeny, "the role's entries")
+}
+
 // A path with a .. after a name is not lifted: what it names depends on
 // whether that name is a link.
 func TestRoleWritesDotDot(t *testing.T) {
@@ -323,50 +432,52 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 	inHooks([]string{
 		"echo x > H/a.sh",
 		"> H/a.sh",
-		"python3 gen.py > H/a.sh",
-		"python3 gen.py 2>&1 >> H/a.sh",
+		// A redirect from each listed program.
+		"echo \"$X\" >> H/a.sh",
+		"echo x >| H/a.sh",
+		"echo x 2>&1 > H/a.sh",
+		"echo x 1> H/a.sh",
+		"printf '%s\\n' \"$X\" $Y {a,b} * > H/a.sh",
 		"cat > H/a.sh <<'EOF'\n#!/bin/sh\necho $(date)\nEOF",
-		"echo \"$X\" > H/a.sh",
-		"chmod +x H/pre.sh",
+		"cat a.sh b.sh > H/a.sh",
+		"jq -r '.a | .b' a.json > H/a.sh",
+		"head -n 3 a.sh > H/a.sh",
+		"tail -n +3 a.sh > H/a.sh",
+		"cut -d: -f1 a > H/a.sh",
+		"tr a b < \"$IN\" > H/a.sh",
+		"grep -v x a.sh > H/a.sh",
+		// Each operand a path under the entries.
+		"tee H/a.sh H/b.sh < a.sh",
+		"tee -a H/a.sh < \"$IN\"",
+		"tee H/*.sh <<< x",
 		"rm H/*.sh",
-		"sed -i '' s/a/b/ H/pre.sh",
-		"find H -name '*.bak' -delete",
+		"rm -f H/a\\ b.sh 'H/c d.sh'",
+		"rm -rf H/n",
+		"rm -f -R -- H/n",
+		"rmdir H/n",
+		"chmod +x H/pre.sh",
+		"chmod 0755 H/pre.sh",
+		"chmod u=rwx,go-w H/pre.sh",
+		"chmod -R u+w H/*.sh",
 		// One source.
 		"cp a.sh H/",
 		"cp a.sh H/a.sh",
 		"cp \"$SRC\" H/a.sh",
 		"cp \"$DIR/a.sh\" H/a.sh",
 		"cp ~/a.sh H/a.sh",
-		"cp -P scratch/lf H/a",
 		"cp -R tmpl H/new",
-		"mv a.sh H/",
-		"install -m 755 a.sh H/a.sh",
-		"install -Dm755 a.sh H/n/a.sh",
-		"install -m \"$MODE\" a.sh H/a.sh",
-		"install --mode=755 -v a.sh H/a.sh",
-		"install -d H/n H/m",
 		"cp -fv -- a.sh H/a.sh",
+		"cp -p -f a.sh H/a.sh",
 		"cp -a tmpl H/new",
 		"cp -R \"$SRC\" H/new",
-		"cp -t H/ a.sh",
-		"cp --target-directory=H/ a.sh b.sh",
-		"mv -n a.sh H/a.sh",
+		"mv H/pre.sh H/a.sh",
+		"mv -fv H/pre.sh H/a.sh",
+		"install a.sh H/a.sh",
+		"install -m 755 a.sh H/a.sh",
+		"install -v -m \"$MODE\" a.sh H/a.sh",
+		"install -vm 755 a.sh H/a.sh",
 		"ln -sf ../a.sh H/a.sh",
-		"rsync a.sh H/",
-		"rsync -av --delete tmpl/ H/new/",
-		"rsync -a --exclude '*.bak' --exclude=.x tmpl/ H/new/",
-		"rsync -t a.sh b.sh H/",
-		"gcp a.sh H/a.sh",
-		// Other writers, each target literal or a glob the gate reads.
-		"tee H/a.sh H/b.sh < a.sh",
-		"tee -a H/a.sh < \"$IN\"",
-		"chmod \"$MODE\" H/pre.sh",
-		"chmod -R u+w H/*.sh",
-		"rm -f H/a\\ b.sh 'H/c d.sh'",
-		"truncate -s 0 H/pre.sh",
-		"dd if=\"$IN\" of=H/a.sh bs=1",
-		"find H -name \\*.bak -delete",
-		"python3 gen.py \"$X\" $Y {a,b} * > H/a.sh 2> err.log",
+		"ln -s -f -v ../a.sh H/a.sh",
 		// Several that can't meet.
 		"cp *.sh H/",
 		"cp * H/",
@@ -375,12 +486,21 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"cp a*.sh b.sh H/",
 		"cp a.sh b.sh H/",
 		"cp -p a.sh 'b c.sh' H/",
-		"mv a.sh b.sh H/",
+		"mv H/pre.sh H/b.sh H/n/",
 		// After cd and mkdir -p.
 		"mkdir -p H/n && cp a.sh H/n/a.sh",
 		"mkdir -p H/n 'scratch/o p' && cp \"$SRC\" H/n/a.sh",
 		"cd . && mkdir -p \"H/n\" && echo x > H/n/a.sh",
 	}, lifted)
+	// The gate records no write for these, so they pass with no role; where
+	// it does, the role lifts them.
+	inHooks([]string{
+		"touch H/a.sh H/b.sh",
+		"mkdir H/n",
+		"mkdir -p H/n/m",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictNone)
+	})
 	for _, cmd := range []string{
 		"cd public/dot-niwa && echo x > .niwa/hooks/a.sh",
 		"cd public/dot-niwa && cp ../../a.sh .niwa/hooks/a.sh",

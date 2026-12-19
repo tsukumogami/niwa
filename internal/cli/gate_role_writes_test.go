@@ -77,8 +77,8 @@ func TestGateExplainRoleWrites(t *testing.T) {
 
 	// Two writes in one call are refused, naming the fix.
 	two := "echo x > public/dot-niwa/.niwa/hooks/a.sh && echo x > public/dot-niwa/.niwa/hooks/b.sh"
-	if got := explainResults(t, inst, showSessionA, two)[0]; got.Verdict != gate.VerdictDeny || !strings.Contains(got.Reason, "one write per Bash call") {
-		t.Errorf("%s = %+v, want deny naming one write per Bash call", two, got)
+	if got := explainResults(t, inst, showSessionA, two)[0]; got.Verdict != gate.VerdictDeny || !strings.Contains(got.Reason, "one Bash write as its own call") {
+		t.Errorf("%s = %+v, want deny naming one Bash write as its own call", two, got)
 	}
 
 	denied := map[string]string{
