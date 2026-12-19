@@ -3398,7 +3398,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 		}
 		return strings.ReplaceAll(s, findMatch, word)
 	}
-	seen := map[WriteTarget]bool{}
+	seen, lost := map[WriteTarget]bool{}, false
 	for _, w := range sub.writes {
 		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
 			continue
@@ -3413,6 +3413,14 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 				return
 			}
 			c.writes = append(c.writes, t)
+			lost = lost || t.Dir == "" && !path.IsAbs(t.Path)
+		}
+	}
+	// A relative target where the shell may be anywhere is unresolved
+	// (addWrite), which the probe recorded.
+	for _, o := range sub.ops {
+		if lost && o.Kind == Unresolved && (o.Reason == ReasonSourced || o.Reason == ReasonMovedDir) {
+			c.addOp(o)
 		}
 	}
 }
