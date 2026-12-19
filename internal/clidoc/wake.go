@@ -51,20 +51,21 @@ func WakeUnknownReasons() []Reason {
 // through. Adding a word here without adding it to the "Wake hold reasons"
 // table of docs/guides/program-results.md fails the page test.
 const (
-	WakeHoldSwitchOff        = "switch-off"
-	WakeHoldRunning          = "running"
-	WakeHoldRunningOverdue   = "running-overdue"
-	WakeHoldAlreadyWoken     = "already-woken"
-	WakeHoldOutcomeLost      = "outcome-lost"
-	WakeHoldWaitChanged      = "wait-changed"
-	WakeHoldNotMet           = "not-met"
-	WakeHoldCantTell         = "cant-tell"
-	WakeHoldRecordUnreadable = "record-unreadable"
-	WakeHoldStoppedOnPurpose = "stopped-on-purpose"
-	WakeHoldWakeLimit        = "wake-limit"
-	WakeHoldQuietPeriod      = "quiet-period"
-	WakeHoldUnitOver         = "unit-over"
-	WakeHoldPassFull         = "pass-full"
+	WakeHoldSwitchOff         = "switch-off"
+	WakeHoldRunning           = "running"
+	WakeHoldRunningOverdue    = "running-overdue"
+	WakeHoldAlreadyWoken      = "already-woken"
+	WakeHoldOutcomeLost       = "outcome-lost"
+	WakeHoldWaitChanged       = "wait-changed"
+	WakeHoldNotMet            = "not-met"
+	WakeHoldCantTell          = "cant-tell"
+	WakeHoldRecordUnreadable  = "record-unreadable"
+	WakeHoldStoppedOnPurpose  = "stopped-on-purpose"
+	WakeHoldWakeLimit         = "wake-limit"
+	WakeHoldQuietPeriod       = "quiet-period"
+	WakeHoldUnitOver          = "unit-over"
+	WakeHoldPassFull          = "pass-full"
+	WakeHoldReviewPathMissing = "review-path-missing"
 )
 
 var wakeHoldReasons = []Reason{
@@ -82,6 +83,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
+	{WakeHoldReviewPathMissing, "The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in
