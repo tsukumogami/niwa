@@ -837,18 +837,21 @@ until the owner has run the probe and its results are in the guide.
   - the wake switch is on and `niwa observe arm`'s marker reads armed under
     its strict read;
   - every open question-tool call is an `AskUserQuestion` whose input carries
-    a `[need <identity>]` tag, and the workspace's `needs` read marks each
-    tagged need blocking;
+    a `[need <identity>]` tag;
   - a fresh `waits` read shows a `need` item naming each of those needs as
-    met;
+    met. That met item is koto's word that the need is settled, and it's
+    what makes the dialog stale;
+  - the workspace's `needs` read is a veto only: koto lists open needs, so a
+    settled need is normally missing from it, and that clears. A read that
+    lists a tagged need as non-blocking, or can't be read, clears nothing;
   - no PermissionRequest hook in the session's `plugin_dirs` owns its
     dialogs, read the way the observer reads it;
   - the wait holds no unmet `task` item.
 
   Then the wake stops the session through retask's stop and delivers the
   same turn a stopped session gets. A permission prompt, `ExitPlanMode`, an
-  untagged dialog, a non-blocking need's dialog and an unsettled need are
-  never cleared. Any read that fails or disagrees reads as can't tell and
+  untagged dialog, a dialog whose need the needs read lists non-blocking and
+  an unsettled need are never cleared. Any read that fails or disagrees reads as can't tell and
   stops nothing.
 - [ ] Two new hold reasons join the closed set in `internal/clidoc/wake.go`
   and `program-results.md`. `not-armed` is a live waiting session whose
@@ -884,15 +887,17 @@ until the owner has run the probe and its results are in the guide.
   `[session.answers.waits]` and `[session.answers.needs]` commands are
   stand-in scripts the probe writes. They print the documents
   `readWaits` and the needs read accept, from per-session files the probe
-  controls, so the VM needs no koto. It dispatches six workers with
-  `niwa dispatch`, each with a fixed prompt that ends its turn on one
-  `AskUserQuestion`:
-  - `cleared`: the question carries the tag of a blocking need. Its prompt
-    also says that once told the need is settled, it reads the answer from a
-    file in its instance, writes it to a result file, and ends its turn;
+  controls, so the VM needs no koto. Like koto, the stand-in drops a need
+  from the needs list once it's settled, so the probe never takes a path
+  real hosts don't. A `[session.answers.leave_standing]` command that always
+  answers `leave` keeps the armed observer from moving a worker itself. It
+  dispatches five workers with `niwa dispatch`, each with a fixed prompt
+  that ends its turn on one `AskUserQuestion`:
+  - `cleared`: the question carries the tag of a blocking need, which the
+    settle makes met and drops from the needs list. Its prompt also says
+    that once told the need is settled, it reads the answer from a file in
+    its instance, writes it to a result file, and ends its turn;
   - `untagged`: a question with no tag, its wait met;
-  - `non-blocking`: a tagged need the needs read marks non-blocking, its
-    wait met;
   - `unsettled`: a tagged blocking need whose wait stays unmet;
   - `hook-owned`: dispatched with `--environment` naming a plugin directory
     the probe writes, whose one hook is a PermissionRequest hook that
@@ -913,9 +918,10 @@ until the owner has run the probe and its results are in the guide.
   - `cleared`'s session-state ledger gains exactly one entry, of kind
     `retask`, the kind shirabe's question guard reads;
   - `cleared`'s wake record reads `delivered` for the wait;
-  - `untagged`, `non-blocking`, `unsettled` and `hook-owned` are still live
-    and still on the same dialog, with no wake turn and no new ledger entry,
-    and `niwa wake run` reports each as not woken, with its reason;
+  - `untagged`, `unsettled` and `hook-owned` are still live and still on
+    the same dialog, with no wake turn and no new ledger entry, and
+    `niwa wake run` reports each one whose wait is met as not woken, with
+    its reason;
   - `own-task` is still on its dialog, held `own-task`, and its heartbeat
     file is still advancing at the end.
 
@@ -923,7 +929,24 @@ until the owner has run the probe and its results are in the guide.
   and reason, and the class read at the end. It records no transcript text,
   prompt or answer beyond the outcome. A run where any worker didn't reach
   its dialog, or where the listing, a transcript or a wake record couldn't
-  be read, fails as not observed, which is not a failed probe.
+  be read, fails as not observed, which is not a failed probe. The
+  needs read's veto isn't in the probe: with a stand-in that drops a settled
+  need as koto does, no worker can be settled and still listed
+  non-blocking. A needs read that does so stands for an adapter that
+  disagrees with koto, and unit tests cover the veto, as the guide says.
+- [ ] A third test in the same file, `TestDialogClearSeedObserverRecord`,
+  lets a fresh VM be armed. `niwa observe arm` refuses on a record with
+  fewer than 200 stops, and a new VM has none, so it writes 200 finished
+  stops, each marked seeded in its reason, into the guest's observer
+  record. It refuses without `NIWA_LIVE_DISPOSABLE=1`, when
+  `systemd-detect-virt --vm` is missing or reads `none`, and when the
+  record already holds anything. Nothing in niwa changes for it. The guide
+  says plainly that the seeded record makes the arm meaningless in that VM,
+  and that this is acceptable only because the VM is thrown away.
+- [ ] Every live probe runs the real claude and niwa as the person: their
+  environment and home come from the environment the test binary started
+  with, before the suite's stubs replaced HOME, and a probe refuses as not
+  observed when that home holds no Claude Code login.
 - [ ] A second test in the same file, `TestPermissionRequestForAskUserQuestion`,
   only records. It dispatches one worker whose plugin directory installs a
   PermissionRequest hook that writes a marker, has it ask one
@@ -939,8 +962,9 @@ until the owner has run the probe and its results are in the guide.
   script takes an optional test name after its port arguments, defaulting to
   the lifetime probe, and prints the probe command for that test. The owner
   runs it once with this step's branch and `TestDialogClearOnArmedHost`. The
-  steps after it are the same as step 8's: ssh in, log Claude Code in, then
-  `niwa wake on` and `niwa observe arm` in the VM, then the probe. The
+  steps after it are the same as step 8's: ssh in and log Claude Code in.
+  Then come the seed test, `niwa wake on` and `niwa observe arm` in the VM,
+  and then the probe. The
   script copies nothing from the host into the guest, and stays outside the
   repository until niwa#1306 settles how a live test's VM is built.
 - [ ] A new subsection under "Waking a session whose wait came true" in
@@ -958,7 +982,7 @@ until the owner has run the probe and its results are in the guide.
 with the switch on and the host armed, run `NIWA_LIVE_DISPOSABLE=1 go test
 -tags live -count=1 -timeout 40m -run TestDialogClearOnArmedHost -v
 ./internal/cli/` from the trusted scratch parent. It prints a line for each
-of the six workers, `cleared` delivered and the other five left with their
+of the five workers, `cleared` delivered and the other four left with their
 reasons, and passes, and `claude agents --json --all` lists none of them
 afterwards. With the host disarmed, the same command refuses and starts
 nothing. On the host without `NIWA_LIVE_DISPOSABLE` it refuses and starts
