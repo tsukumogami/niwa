@@ -55,6 +55,23 @@ type DiscardPath struct {
 	Path      string    `json:"path"`
 	Owner     string    `json:"owner"`
 	WrittenAt time.Time `json:"written_at"`
+	// SessionID is the session whose job directory a "job:" path was
+	// confirmed for, empty on any other path. A resume can give the unit
+	// another session, whose job directory nobody confirmed anything in.
+	SessionID string `json:"session_id,omitempty"`
+}
+
+// inSession reports whether the path means what it did when it was confirmed
+// for a unit whose session is sessionID. Only a "job:" path depends on it.
+func (d DiscardPath) inSession(sessionID string) bool {
+	return !strings.HasPrefix(d.Path, jobPrefix) || (sessionID != "" && d.SessionID == sessionID)
+}
+
+// ofAnotherSession reports whether the path is a "job:" path confirmed for a
+// session other than sessionID. It is false when either isn't known, so a
+// path niwa can't place still keeps the unit.
+func (d DiscardPath) ofAnotherSession(sessionID string) bool {
+	return cleanJobPath(d.Path) && d.SessionID != "" && sessionID != "" && d.SessionID != sessionID
 }
 
 // DiscardPatch is the patch file given with a discard: a regular file in the
@@ -65,10 +82,11 @@ type DiscardPatch struct {
 }
 
 // Covers reports whether p, a path as a record writes it, is one of the
-// record's paths, sits under one, or is the patch given with them. A path a
-// walk found isn't one: a file in the instance can be called "job:x", so ask
-// about it through discardsIn.
-func (r *DiscardRecord) Covers(p string) bool {
+// record's paths, sits under one, or is the patch given with them, for a unit
+// whose session is sessionID: a "job:" path confirmed for another session
+// covers nothing. A path a walk found isn't one: a file in the instance can
+// be called "job:x", so ask about it through discardsIn.
+func (r *DiscardRecord) Covers(p, sessionID string) bool {
 	if r == nil {
 		return false
 	}
@@ -77,6 +95,9 @@ func (r *DiscardRecord) Covers(p string) bool {
 		return true
 	}
 	for _, d := range r.Paths {
+		if !d.inSession(sessionID) {
+			continue
+		}
 		at := strings.TrimSuffix(d.Path, "/")
 		if p == at || strings.HasPrefix(p, at+"/") {
 			return true
@@ -209,8 +230,13 @@ func ReadDiscard(ledger LedgerStore, base Base) DiscardRead {
 
 // readDiscardAt is ReadDiscard relative to the .niwa the caller opened. With
 // no ledger nothing vouches for the record, so it never counts; its paths
-// are checked all the same.
+// are checked all the same, except that a job: path with no job directory to
+// look in keeps nothing: the caller, destroy or cleanup, judges the session's
+// directory itself and may have none to give.
 func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
+	if ledger == nil && base.JobDir == "" {
+		base.JobDirGone = true
+	}
 	if d.absent || d.usable() != nil {
 		// A .niwa the rule can't use keeps through the records check.
 		return DiscardRead{}
@@ -236,7 +262,10 @@ func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
 	}
 	paths := make([]string, 0, len(r.Paths)+1)
 	for _, p := range r.Paths {
-		paths = append(paths, p.Path)
+		// Another session's path isn't looked for in this one's directory.
+		if !p.ofAnotherSession(base.SessionID) {
+			paths = append(paths, p.Path)
+		}
 	}
 	if r.Patch != nil {
 		paths = append(paths, r.Patch.Path)
@@ -271,9 +300,7 @@ func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
 // like any other missing path. An empty JobDir alone doesn't say so, since
 // niwa may not have been able to look. A path that isn't clean is never gone.
 func jobDirGone(base Base, p string) bool {
-	rel, ok := strings.CutPrefix(p, jobPrefix)
-	rel = strings.TrimSuffix(rel, "/")
-	if !ok || rel == "." || !fs.ValidPath(rel) || strings.ContainsAny(rel, "\x00\\") {
+	if !cleanJobPath(p) {
 		return false
 	}
 	if base.JobDir == "" {
@@ -281,6 +308,14 @@ func jobDirGone(base Base, p string) bool {
 	}
 	_, err := os.Lstat(base.JobDir)
 	return errors.Is(err, fs.ErrNotExist)
+}
+
+// cleanJobPath reports whether p is a "job:" path ResolveRecorded would look
+// for, rather than refuse for how it is written.
+func cleanJobPath(p string) bool {
+	rel, ok := strings.CutPrefix(p, jobPrefix)
+	rel = strings.TrimSuffix(rel, "/")
+	return ok && rel != "." && fs.ValidPath(rel) && !strings.ContainsAny(rel, "\x00\\")
 }
 
 // check refuses a decoded record niwa wouldn't have written for the instance
@@ -295,6 +330,9 @@ func (r *DiscardRecord) check(name string) error {
 	for _, p := range r.Paths {
 		if p.WrittenAt.IsZero() {
 			return errors.New("a path carries no written_at")
+		}
+		if p.SessionID == "" && strings.HasPrefix(p.Path, jobPrefix) {
+			return errors.New("a job: path carries no session_id")
 		}
 		if err := CheckDiscardPath(p.Path); err != nil {
 			return err
@@ -339,15 +377,20 @@ func CheckDiscardPath(p string) error {
 	return nil
 }
 
-// NewDiscardPaths adds paths, confirmed by owner at at, to the ones have
-// holds. A path already there takes the newer name and time.
-func NewDiscardPaths(have []DiscardPath, paths []string, owner string, at time.Time) []DiscardPath {
+// NewDiscardPaths adds paths, confirmed by owner at at for a unit whose
+// session is sessionID, to the ones have holds. A path already there takes
+// the newer name and time; a "job:" path is already there only for the same
+// session.
+func NewDiscardPaths(have []DiscardPath, paths []string, sessionID, owner string, at time.Time) []DiscardPath {
 	out := append([]DiscardPath(nil), have...)
 	for _, p := range paths {
 		entry := DiscardPath{Path: p, Owner: owner, WrittenAt: at.UTC()}
+		if strings.HasPrefix(p, jobPrefix) {
+			entry.SessionID = sessionID
+		}
 		found := false
 		for i := range out {
-			if out[i].Path == p {
+			if out[i].Path == p && out[i].SessionID == entry.SessionID {
 				out[i], found = entry, true
 				break
 			}
@@ -465,7 +508,7 @@ type discardReleaser struct {
 // first use.
 func (s *evalState) discardRead(u Unit, p Policy) *DiscardRead {
 	if s.discard == nil {
-		base := Base{Instance: u.InstancePath, JobDir: u.JobDir, JobDirGone: u.JobDirGone}
+		base := Base{Instance: u.InstancePath, JobDir: u.JobDir, JobDirGone: u.JobDirGone, SessionID: u.SessionID}
 		var ledger *LedgerStore
 		if p.Discards != nil {
 			ledger = &p.Discards.Ledger
@@ -525,7 +568,7 @@ func (r *discardReleaser) inJobDir() discardsIn { return discardsIn{r: r, jobDir
 
 // covers reports whether the record covers the path found here as p.
 func (in discardsIn) covers(p string) bool {
-	return in.r != nil && strings.HasPrefix(p, jobPrefix) == in.jobDir && in.r.rec.Covers(p)
+	return in.r != nil && strings.HasPrefix(p, jobPrefix) == in.jobDir && in.r.rec.Covers(p, in.r.base.SessionID)
 }
 
 // loose releases the unique file or directory at p.
@@ -675,7 +718,7 @@ func checkDiscardedFiles(u Unit, p Policy, s *evalState) []Check {
 	}
 	for _, d := range r.rec.Paths {
 		at := strings.TrimSuffix(d.Path, "/")
-		if kept[at] || (r.rec.Patch != nil && at == r.rec.Patch.Path) {
+		if !d.inSession(r.base.SessionID) || kept[at] || (r.rec.Patch != nil && at == r.rec.Patch.Path) {
 			continue
 		}
 		resolved, err := ResolveRecorded(r.base, at)

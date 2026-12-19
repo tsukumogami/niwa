@@ -91,7 +91,9 @@ func (a *passActor) moveKept(t passUnit, unit removal.Unit, v removal.Verdict, c
 		}
 		// Only the entry's name is wanted here: there is nothing to move, so
 		// a kept set that can't be read stops nothing.
-		entry, _ := ks.HeldDiscard(m.Instance, created, func(f removal.KeptEntryFile) bool { return v.Discard.Record.Covers(f.Path) })
+		entry, _ := ks.HeldDiscard(m.Instance, created, func(f removal.KeptEntryFile) bool {
+			return v.Discard.Record.Covers(f.Path, unit.SessionID)
+		})
 		return entry, nil
 	}
 	ks.FloorBytes, ks.FloorFrom = keptDiskFloor(a.cfg)

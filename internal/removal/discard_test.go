@@ -40,11 +40,13 @@ func newDiscardFixture(t *testing.T) discardFixture {
 	return f
 }
 
-func (f discardFixture) base() Base { return Base{Instance: f.instance, JobDir: f.jobDir} }
+func (f discardFixture) base() Base {
+	return Base{Instance: f.instance, JobDir: f.jobDir, SessionID: "s1"}
+}
 
 func (f discardFixture) unit() Unit {
 	u := f.fixture.unit()
-	u.JobDir = f.jobDir
+	u.JobDir, u.SessionID = f.jobDir, "s1"
 	return u
 }
 
@@ -61,7 +63,7 @@ func (f discardFixture) policy(t *testing.T) Policy {
 func (f discardFixture) discard(t *testing.T, patch *DiscardPatch, paths ...string) {
 	t.Helper()
 	now := time.Now()
-	r := DiscardRecord{Paths: NewDiscardPaths(nil, paths, "dana", now), Patch: patch}
+	r := DiscardRecord{Paths: NewDiscardPaths(nil, paths, "s1", "dana", now), Patch: patch}
 	if err := WriteDiscard(f.ledger, f.instance, r, now); err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +130,9 @@ func TestWriteDiscard(t *testing.T) {
 	f := newDiscardFixture(t)
 	at := time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC)
 	later := at.Add(time.Hour)
-	paths := NewDiscardPaths(nil, []string{"bench", "a.txt"}, "dana", at)
-	paths = NewDiscardPaths(paths, []string{"a.txt", "b.txt"}, "lee", later)
+	paths := NewDiscardPaths(nil, []string{"bench", "a.txt", "job:n.md"}, "s1", "dana", at)
+	paths = NewDiscardPaths(paths, []string{"a.txt", "b.txt", "job:n.md"}, "s2", "lee", later)
+	paths = NewDiscardPaths(paths, []string{"job:n.md"}, "s2", "dana", later)
 	if err := WriteDiscard(f.ledger, f.instance, DiscardRecord{Paths: paths}, later); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +145,10 @@ func TestWriteDiscard(t *testing.T) {
 	if d.Record == nil {
 		t.Fatalf("the record doesn't count: %s", d.Reason)
 	}
-	want := []DiscardPath{{"bench", "dana", at}, {"a.txt", "lee", later}, {"b.txt", "lee", later}}
+	// A path named again takes the newer name and time; a job: path named for
+	// another session is an entry of its own.
+	want := []DiscardPath{{"bench", "dana", at, ""}, {"a.txt", "lee", later, ""}, {"job:n.md", "dana", at, "s1"},
+		{"b.txt", "lee", later, ""}, {"job:n.md", "dana", later, "s2"}}
 	if d.Record.Schema != DiscardSchema || d.Record.Instance != "ws-1" || !reflect.DeepEqual(d.Record.Paths, want) {
 		t.Fatalf("record %+v, want paths %+v", d.Record, want)
 	}
@@ -166,11 +172,12 @@ func TestWriteDiscardRefusesWhatItCouldNotReadBack(t *testing.T) {
 	}
 	for name, r := range map[string]DiscardRecord{
 		"no path":          {},
-		"too large":        {Paths: NewDiscardPaths(nil, many, "dana", now)},
-		"niwa's own":       {Paths: NewDiscardPaths(nil, []string{".niwa/instance.json"}, "dana", now)},
-		"a git directory":  {Paths: NewDiscardPaths(nil, []string{"tools/app/.git/config"}, "dana", now)},
-		"a patch in a job": {Paths: NewDiscardPaths(nil, []string{"a"}, "dana", now), Patch: &DiscardPatch{Path: "job:p", SHA256: sumOf("")}},
-		"a patch unhashed": {Paths: NewDiscardPaths(nil, []string{"a"}, "dana", now), Patch: &DiscardPatch{Path: "p"}},
+		"too large":        {Paths: NewDiscardPaths(nil, many, "s1", "dana", now)},
+		"job, no session":  {Paths: NewDiscardPaths(nil, []string{"job:a"}, "", "dana", now)},
+		"niwa's own":       {Paths: NewDiscardPaths(nil, []string{".niwa/instance.json"}, "s1", "dana", now)},
+		"a git directory":  {Paths: NewDiscardPaths(nil, []string{"tools/app/.git/config"}, "s1", "dana", now)},
+		"a patch in a job": {Paths: NewDiscardPaths(nil, []string{"a"}, "s1", "dana", now), Patch: &DiscardPatch{Path: "job:p", SHA256: sumOf("")}},
+		"a patch unhashed": {Paths: NewDiscardPaths(nil, []string{"a"}, "s1", "dana", now), Patch: &DiscardPatch{Path: "p"}},
 	} {
 		if err := WriteDiscard(f.ledger, f.instance, r, now); err == nil {
 			t.Errorf("%s: written", name)
@@ -445,6 +452,7 @@ func TestDiscardInAJobDirectoryThatIsGone(t *testing.T) {
 func (f discardFixture) evaluateFound(t *testing.T, id string) Verdict {
 	t.Helper()
 	u := f.unit()
+	u.SessionID = id
 	u.JobDir, u.JobDirGone = FindJobDir(filepath.Dir(f.jobDir), id)
 	return Evaluate(context.Background(), u, f.policy(t))
 }
@@ -480,6 +488,61 @@ func TestDiscardInAJobDirectoryThatCannotBeLookedFor(t *testing.T) {
 			wantKeptNaming(t, f.evaluateFound(t, c.id), "job:notes.md")
 		})
 	}
+}
+
+// A job: path counts only for the session it was confirmed for. For another
+// one it releases nothing and keeps nothing, even where the new job directory
+// has a link at that name; the record's other paths count. One with ".." keeps
+// the unit whatever the session.
+func TestDiscardJobPathBelongsToItsSession(t *testing.T) {
+	f := newDiscardFixture(t)
+	writeFile(t, filepath.Join(f.instance, "bench", "results.csv"), "a,b\n")
+	writeFile(t, filepath.Join(f.jobDir, "notes.md"), "n\n")
+	f.discard(t, nil, "bench", "job:notes.md")
+	wantReleased(t, f.evaluate(t), "bench/results.csv", "job:notes.md")
+
+	later := func() Verdict {
+		u := f.unit()
+		u.SessionID = "s2"
+		return Evaluate(context.Background(), u, f.policy(t))
+	}
+	v := later()
+	wantKeptNaming(t, v, "job:notes.md")
+	if got := keptPaths(v); len(got) != 1 || !reflect.DeepEqual(v.Discard.Files, []string{"bench/results.csv"}) {
+		t.Fatalf("kept %q, released %q; want only job:notes.md kept and bench released", got, v.Discard.Files)
+	}
+	if err := os.Remove(filepath.Join(f.jobDir, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	wantReleased(t, later(), "bench/results.csv")
+
+	if err := os.Symlink("elsewhere", filepath.Join(f.jobDir, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range later().Checks {
+		if strings.Contains(c.Evidence, "discard record") {
+			t.Errorf("the record keeps the unit by itself: %+v", c)
+		}
+	}
+	if err := os.Remove(filepath.Join(f.jobDir, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	f.discard(t, nil, "bench", "job:../notes.md")
+	wantKeptNaming(t, later(), "job:../notes.md")
+}
+
+// Destroy and cleanup never act on a discard, so a job: path in one doesn't
+// keep a unit they judge with no job directory. One with ".." still does.
+func TestDiscardDoesNotKeepAUnitFromAHandRemoval(t *testing.T) {
+	f := newDiscardFixture(t)
+	u, p := f.unit(), f.policy(t)
+	u.JobDir, p.Discards = "", nil
+	f.discard(t, nil, "job:notes.md")
+	if v := EvaluateHand(context.Background(), u, p); v.Kind != Reap {
+		t.Fatalf("verdict %s, checks %+v; want reap", v.Kind, v.Checks)
+	}
+	f.discard(t, nil, "job:../notes.md")
+	wantKeptNaming(t, EvaluateHand(context.Background(), u, p), "job:../notes.md")
 }
 
 // FindJobDir says gone only when the jobs root was listed and holds no match.

@@ -265,6 +265,10 @@ type Unit struct {
 	// exists, as FindJobDir reads it: a file a discard names there is then
 	// missing. False keeps a unit whose discard names one.
 	JobDirGone bool
+	// SessionID is the session whose job directory JobDir is or was. A
+	// discard's job: path counts only when it was confirmed for this session;
+	// empty releases none.
+	SessionID string
 	// Sessions is what the caller read about each session mapped to the
 	// unit, the way it reads Liveness: the rule reads no session record
 	// itself. Only the hold check decides from it. A unit with no mapped

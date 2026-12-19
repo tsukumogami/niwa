@@ -17,6 +17,9 @@ type Base struct {
 	// JobDirGone is FindJobDir's: JobDir is empty because the session's job
 	// directory no longer exists. Only a discard record's read uses it.
 	JobDirGone bool
+	// SessionID is the session whose job directory JobDir is. Only a discard
+	// record's read uses it, to tell the job: paths confirmed for it.
+	SessionID string
 }
 
 // ResolveRecorded resolves a path a record names against base and returns

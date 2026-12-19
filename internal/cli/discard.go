@@ -154,6 +154,7 @@ func resolveDiscardTarget(root, arg string) (discardTarget, error) {
 		if err != nil {
 			return discardTarget{}, fmt.Errorf("niwa: cannot discard for %s: the jobs root can't be resolved: %w", t.name, err)
 		}
+		t.base.SessionID = m.SessionID
 		t.base.JobDir, t.base.JobDirGone = removal.FindJobDir(jobsDir, m.SessionID)
 	}
 	return t, nil
@@ -249,7 +250,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 	if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
 		next = *have.Record
 	}
-	next.Paths = removal.NewDiscardPaths(next.Paths, paths, discardOwner(), now)
+	next.Paths = removal.NewDiscardPaths(next.Paths, paths, t.base.SessionID, discardOwner(), now)
 	if rec != nil {
 		next.Patch = rec
 	}

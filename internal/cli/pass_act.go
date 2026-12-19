@@ -413,6 +413,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	unit := removal.Unit{
 		Name:         name,
 		InstancePath: t.InstancePath,
+		SessionID:    t.SessionID,
 	}
 	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.jobsDir, t.SessionID)
 	// The instance's releases, read once under the lock from niwa's host

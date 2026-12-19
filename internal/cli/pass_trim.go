@@ -197,6 +197,7 @@ func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
 		InstancePath:   u.InstancePath,
 		Liveness:       l,
 		LivenessReason: reason,
+		SessionID:      u.SessionID,
 		Sessions:       sessions,
 	}
 	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.jobsDir, u.SessionID)

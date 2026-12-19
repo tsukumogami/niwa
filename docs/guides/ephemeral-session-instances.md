@@ -885,6 +885,12 @@ the unit is kept for the same files as if the record weren't there. A record
 naming a path through a symlink or with `..` keeps the unit as
 `discard record could not be read`, with the path named.
 
+A `job:` path counts only for the session it was confirmed for. If `niwa
+resume` gives the worker a new session id, the path releases nothing in the new
+session's job directory and doesn't keep the unit by itself. To discard a file
+there, run `niwa discard` again. A `job:` path recorded with no session makes
+the whole record read as one niwa didn't write.
+
 A `job:` path whose job directory is gone, as after its session was deleted,
 is a missing file and doesn't keep the unit. When niwa can't tell that it's
 gone, because the jobs directory can't be listed or the instance has no
