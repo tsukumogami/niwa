@@ -18,20 +18,30 @@ import (
 // agent, no caller key, no agent variable, and no controlling terminal.
 var destroyCron = attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal}
 
-// unattendedMachine points the machine config at a file holding body, and
-// HOME at an empty directory, whose path it returns, for the use log.
+// writeNiwaConfig writes body to <configHome>/niwa/config.toml.
+func writeNiwaConfig(t *testing.T, configHome, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(configHome, "niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configHome, "niwa", "config.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unattendedMachine makes an account home whose machine config,
+// <home>/.config/niwa/config.toml, holds body, points the account home seam
+// and HOME at it, leaves XDG_CONFIG_HOME unset, and returns the home, under
+// which the use log is written.
 func unattendedMachine(t *testing.T, body string) string {
 	t.Helper()
-	xdg := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(xdg, "niwa"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(xdg, "niwa", "config.toml"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_CONFIG_HOME", xdg)
 	home := t.TempDir()
+	writeNiwaConfig(t, filepath.Join(home, ".config"), body)
+	prev := unattendedAccountHome
+	t.Cleanup(func() { unattendedAccountHome = prev })
+	unattendedAccountHome = func() (string, error) { return home, nil }
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
 	return home
 }
 
@@ -108,9 +118,58 @@ func TestDestroyUnattendedPassesWithTheKey(t *testing.T) {
 		t.Fatalf("use log has %d lines, want 1: %v", len(uses), uses)
 	}
 	u := uses[0]
-	if u["command"] != "destroy" || u["instance"] != filepath.Join(root, destroyBareInst) || u["evidence"] != callerplace.EvidenceNoTerminal || u["time"] == "" {
-		t.Errorf("use log line %v, want command destroy, instance %s, the placement's evidence and a time", u, filepath.Join(root, destroyBareInst))
+	if u["command"] != "destroy" || u["target"] != filepath.Join(root, destroyBareInst) || u["evidence"] != callerplace.EvidenceNoTerminal || u["time"] == "" {
+		t.Errorf("use log line %v, want command destroy, target %s, the placement's evidence and a time", u, filepath.Join(root, destroyBareInst))
 	}
+}
+
+// XDG_CONFIG_HOME set to the account's own .config is the account's machine
+// config, so the key in it applies.
+func TestDestroyUnattendedReadsTheAccountsConfigNamedByXDG(t *testing.T) {
+	home := unattendedMachine(t, unattendedKey)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	root, _ := destroyCallerFixture(t)
+	err, _ := runDestroyCaptured(t, destroyCron, destroyBareInst)
+	assertDestroyed(t, root, err, destroyBareInst)
+}
+
+// The caller sets XDG_CONFIG_HOME and HOME for its own command, so a config
+// either names outside the account's home is one the caller could have
+// written: the key there is ignored, stderr says so, and nothing is logged,
+// neither under the account's home nor under the one the caller named.
+func TestDestroyUnattendedIgnoresARedirectedConfig(t *testing.T) {
+	t.Run("XDG_CONFIG_HOME", func(t *testing.T) {
+		home := unattendedMachine(t, "")
+		xdg := t.TempDir()
+		writeNiwaConfig(t, xdg, unattendedKey)
+		t.Setenv("XDG_CONFIG_HOME", xdg)
+		root, locks := destroyCallerFixture(t)
+		err, stderr := runDestroyCaptured(t, destroyCron, destroyBareInst)
+		assertDestroyRefused(t, root, locks, err, destroyBareInst, clidoc.ReasonCallerUnplaced)
+		if !strings.Contains(stderr, "XDG_CONFIG_HOME") {
+			t.Errorf("stderr %q doesn't say XDG_CONFIG_HOME was why the key was ignored", stderr)
+		}
+		if uses := unattendedUses(t, home); len(uses) != 0 {
+			t.Errorf("the use log has %v", uses)
+		}
+	})
+	t.Run("HOME", func(t *testing.T) {
+		home := unattendedMachine(t, "")
+		other := t.TempDir()
+		writeNiwaConfig(t, filepath.Join(other, ".config"), unattendedKey)
+		t.Setenv("HOME", other)
+		root, locks := destroyCallerFixture(t)
+		err, stderr := runDestroyCaptured(t, destroyCron, destroyBareInst)
+		assertDestroyRefused(t, root, locks, err, destroyBareInst, clidoc.ReasonCallerUnplaced)
+		if !strings.Contains(stderr, "HOME") {
+			t.Errorf("stderr %q doesn't say HOME was why the key was ignored", stderr)
+		}
+		for _, h := range []string{home, other} {
+			if uses := unattendedUses(t, h); len(uses) != 0 {
+				t.Errorf("the use log under %s has %v", h, uses)
+			}
+		}
+	})
 }
 
 // The key never lets an agent through: an agent ancestor, an agent
@@ -220,7 +279,7 @@ func TestDestroyUnattendedRemovesAnEmptyWorkspace(t *testing.T) {
 		t.Errorf("the empty workspace root is still there: %v", err)
 	}
 	uses := unattendedUses(t, home)
-	if len(uses) != 1 || uses[0]["instance"] != empty {
+	if len(uses) != 1 || uses[0]["target"] != empty {
 		t.Errorf("use log %v, want one line naming %s", uses, empty)
 	}
 }

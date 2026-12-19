@@ -14,6 +14,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
+// unattendedAccountHome is the account's home from the user database, which
+// no environment variable moves. A variable so a test can set it.
+var unattendedAccountHome = callerplace.AccountHome
+
 // unattendedLogName is the file under ~/.niwa that records each run the
 // machine key let through as a person.
 const unattendedLogName = "unattended.log"
