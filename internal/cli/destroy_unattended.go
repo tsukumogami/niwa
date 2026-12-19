@@ -73,7 +73,7 @@ func unattendedPerson(stderr io.Writer, command, target string, place attributio
 		return place
 	}
 	if err := logUnattendedUse(home, command, target, place.Evidence); err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: %s lists %s, but the use couldn't be recorded in ~/.niwa/%s (%v), so it doesn't apply\n",
+		fmt.Fprintf(stderr, "niwa: warning: %s lists %s, but the use couldn't be recorded in %s under the account home's .niwa (%v), so it doesn't apply\n",
 			config.UnattendedPersonKey, command, unattendedLogName, err)
 		return place
 	}
