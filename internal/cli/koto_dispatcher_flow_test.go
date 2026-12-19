@@ -180,6 +180,20 @@ func TestInstanceContextHookCorrectsKotoDispatcher(t *testing.T) {
 		t.Errorf("the hook lost its context: %s", out.String())
 	}
 
+	// The session takes over a run, and koto moves it to another dispatcher:
+	// the next start keeps that one and says nothing about koto.
+	koto.dispatcher, koto.prefix, koto.changedBy = callerDispatcher, callerPrefix, "continues"
+	out.Reset()
+	if err := writeInstanceContext(&out, inst, payload); err != nil {
+		t.Fatal(err)
+	}
+	if koto.corrections != 1 || koto.dispatcher != callerDispatcher || koto.prefix != callerPrefix {
+		t.Errorf("after a takeover koto holds %q at %q after %d corrections, want the dispatcher koto moved it to", koto.dispatcher, koto.prefix, koto.corrections)
+	}
+	if strings.Contains(out.String(), "koto dispatcher") {
+		t.Errorf("a kept dispatcher put a notice in the context: %s", out.String())
+	}
+
 	stubKoto(t, false, nil)
 	out.Reset()
 	if err := writeInstanceContext(&out, inst, payload); err != nil {

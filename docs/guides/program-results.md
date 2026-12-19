@@ -756,9 +756,9 @@ Each `losses` entry:
 | `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there, a branch checked out in one included; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once, with one exception: a linked worktree niwa can't confirm the scan reads through its repository (for example, its repository is kept or not found, its admin directory doesn't name it back, or one of the git files that link them can't be read safely) is also read as a repository of its own, so the repository's stashes and other repository-wide entries can be listed under the worktree's path as well |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
 | `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all, or for a linked worktree niwa won't remove on its own, carries a fixed sentence instead, unless the scan already raised a `scan-error` under that worktree's path, including one about the repository as a whole when the worktree was read as a repository of its own, which is then the one listed. An `external-wt` detail names the worktree's path outside the instance |
-| `check` | Only on a `held` loss: the name of the removal rule's check that keeps the instance (`hold`, `records`, `repository` or `outside`) |
-| `evidence` | Only on a `held` loss: what that check saw, the text `niwa reap` prints for the same keep after `<check> check: ` |
-| `paths` | Only on a `held` loss: the paths the check names, relative to the instance. Left out when it names none |
+| `check` | Only on a `held` loss: the name of the removal rule's check that keeps the instance (`hold`, `records`, `repository`, `outside`, or `named files` for a file in a session's job directory that the instance's keep record names) |
+| `evidence` | Only on a `held` loss: what that check saw, the text `niwa reap` prints for the same keep after `<check> check: `. For work in a job directory it starts with `session <short id>'s job directory <path>: ` |
+| `paths` | Only on a `held` loss: the paths the check names, relative to the instance; `job:` starts a path in the job directory the evidence names. Left out when it names none |
 
 `kind` is one of these words:
 
@@ -774,7 +774,7 @@ Each `losses` entry:
 | `stash` | Stash entries |
 | `detached` | A detached HEAD with commits no local branch holds, which fail the same check a branch gets |
 | `external-wt` | A linked worktree outside the instance. Its files survive, but the repository's record of it goes with the instance |
-| `held` | Only in a refusal from `niwa destroy` or `niwa cleanup`: a check of the removal rule that `niwa reap` makes too keeps the instance, for work the scan doesn't read (a local tag, an ignored file the workspace marks unique, a file outside every repository, an edit an index flag hides, a commit of a reviewer's in a pull request's clone) or for a record or hold marker. `check`, `evidence` and `paths` say which and what |
+| `held` | From `niwa destroy` or `niwa cleanup`: a check of the removal rule that `niwa reap` makes too keeps the instance, for work the scan doesn't read (a local tag, an ignored file the workspace marks unique, a file outside every repository, an edit an index flag hides, a commit of a reviewer's in a pull request's clone, anything in a session's job directory) or for a record or hold marker. `check`, `evidence` and `paths` say which and what. A `niwa.cleanup/v1` document carries it only for work in the session's job directory |
 
 `--discard-unpushed` is a yes for whatever the scan finds at the time of the
 call, not only for the losses an earlier refusal listed: work committed
@@ -1540,7 +1540,7 @@ Each removal:
 | `removed_at` | When the removal ran (RFC 3339, UTC) |
 | `instance` | The instance it removed from |
 | `released` | Every item a release let go there, in the released shape with one more field, `released_by`: `person`, `agent` or `unknown`, the kind of caller who recorded the release |
-| `waived` | Left out when there is none. Every item a forced removal let go (`niwa destroy --force` or `niwa cleanup --discard-unpushed`): `check`, the removal rule's check name (`hold`, `records`, `repository` or `outside`; the scan's findings are listed under `repository`), or `scan` for a `niwa destroy --force` whose scan couldn't finish or ran past its 30-second deadline (the removal then goes ahead, and the rule's own keeps are still listed), `evidence`, what the check saw (for `scan`, the error), the text `niwa reap` prints for the same keep after `<check> check: `, and `paths`, the paths it names relative to the instance, left out when it names none. Each one was also printed as a `waived <check> check: <evidence>` line on standard error. The record is written after the last read and before the first deletion, so it is on disk even when the removal then fails |
+| `waived` | Left out when there is none. Every item a forced removal let go (`niwa destroy --force` or `niwa cleanup --discard-unpushed`): `check`, the removal rule's check name (`hold`, `records`, `repository`, `outside` or `named files`; the scan's findings are listed under `repository`), or `scan` for a `niwa destroy --force` whose scan couldn't finish or ran past its 30-second deadline (the removal then goes ahead, and the rule's own keeps are still listed), `evidence`, what the check saw (for `scan`, the error), the text `niwa reap` prints for the same keep after `<check> check: `, and `paths`, the paths it names relative to the instance (`job:` starts one in the session's job directory the evidence names), left out when it names none. Each one was also printed as a `waived <check> check: <evidence>` line on standard error. The record is written after the last read and before the first deletion, so it is on disk even when the removal then fails |
 
 Removal records are kept for 30 days. With an instance argument the log
 holds that instance's records only.
@@ -1553,6 +1553,7 @@ holds that instance's records only.
 | `instance_name` | The instance destroyed, its directory name |
 | `instance_path` | Its absolute path |
 | `released` | Every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
+| `losses` | Present when `--force` let work go: one `held` loss per item, the same items the removal record lists as `waived` (see [niwa.cleanup/v1](#niwacleanupv1)), work in a session's job directory included |
 | `removal_answer` | `removed`. A refusal carries `held` or `could-not-check` in its `niwa.refusal/v1` document |
 
 `--json` replaces the `Destroyed instance:` line; the other lines destroy
@@ -2420,7 +2421,8 @@ same word for a session whose last log line is `unknown`.
 | `server-error` | The forge answered 5xx, or the request failed before an answer |
 | `timeout` | A request passed its 10 seconds, or the pass's 60-second budget was spent |
 | `response-unreadable` | An answer was over 8 MiB, didn't parse, or lacked what the read needs |
-| `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none |
+| `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, the item names none, or it names `*` and nothing is listed |
+| `checks-invalid` | The item names `*` beside another check; `*` stands for every check and has to be the only name |
 | `read-limit` | The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read |
 | `spacing-unavailable` | The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked |
 
