@@ -53,6 +53,10 @@ const (
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.
 	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no role lifts that; name the repository directory instead of . or a directory above it"
+	// reasonGateWriteSameLine and reasonGateWriteUnlisted are for a write a
+	// role could lift as a call of its own, but not on this line.
+	reasonGateWriteSameLine = "gate-write: a write inside, or at, another write target on the same line isn't lifted by a role; run it as a separate Bash call"
+	reasonGateWriteUnlisted = "gate-write: a write isn't lifted by a role on a line with a command niwa can't list every path of; run it as a separate Bash call"
 	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
 	// entry could lift: one protected only by a .niwa directory in a
 	// repository's checkout or its niwa worktree.
