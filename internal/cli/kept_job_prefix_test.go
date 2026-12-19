@@ -47,8 +47,9 @@ func TestPass_AnInstanceFileNamedLikeAJobPathIsNotTheKeepRecords(t *testing.T) {
 	const jobContent, instContent = "the job directory's file\n", "the instance's own file\n"
 	f, _ := swapPassUnit(t)
 	job := passJobDir(t, f)
-	writeTestFile(t, filepath.Join(job, "x"), jobContent)
-	own := filepath.Join(f.inst, "job:x")
+	named := filepath.Join(job, "x")
+	writeTestFile(t, named, jobContent)
+	own :=filepath.Join(f.inst, "job:x")
 	writeTestFile(t, own, instContent)
 
 	at := time.Now().Add(-time.Hour).UTC()
@@ -83,5 +84,8 @@ func TestPass_AnInstanceFileNamedLikeAJobPathIsNotTheKeepRecords(t *testing.T) {
 	}
 	if res.Reaped != 0 || !exists(own) {
 		t.Errorf("reaped %d, %s there: %v; want the unit kept on a file nothing names", res.Reaped, own, exists(own))
+	}
+	if !exists(named) {
+		t.Errorf("%s is gone; want the file the keep record names left in place with the unit", named)
 	}
 }
