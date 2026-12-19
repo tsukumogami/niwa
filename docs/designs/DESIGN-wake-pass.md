@@ -572,10 +572,13 @@ can never send a second one.
 A lost wake is acted on, not only shown. The pass raises it to a person
 through the session watcher's alert route (`internal/observe/alert.go`), the
 route `niwa observe alert set` keeps. The send moves behind a function both
-daemons call, so the wake uses the route's withhold-text rule, its fault
-kinds and its store. The alert says which session lost a wake for which wait
-and that `niwa retask` will deliver one by hand. It goes out once per lost
-wait id, kept in the wake record, and gets no repeats, since nothing ends it
+daemons call, so the wake uses the route and its fault kinds. Its alerts
+always withhold session text, and the wake keeps its own marks of what it
+sent rather than observe's alert store, whose repeats and cleared messages
+belong to a wait on a person. The alert says which session lost a wake for
+which wait and that `niwa retask` will deliver one by hand. It goes out once
+per lost wait id, kept in the wake's alert marks under `~/.niwa/wake/`, and
+gets no repeats, since nothing ends it
 but a person. A session held at the wake limit raises the same kind of
 alert, and so does one held as `running` for three intervals with a met
 item (Decision 1).
