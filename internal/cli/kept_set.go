@@ -1,0 +1,268 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/removal"
+)
+
+// workspaceKeptSet is the kept set of the workspace at root, with the size
+// limit cfg sets (the default when cfg is nil).
+func workspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder string) removal.KeptSet {
+	var rc config.SessionRemovalConfig
+	if cfg != nil {
+		rc = cfg.Session.Removal
+	}
+	home := userHomeDir()
+	return removal.KeptSet{
+		Dir:      hostdir.KeptFilesDir(home, workspaceRoot),
+		LockPath: hostdir.KeptFilesLockPath(home, workspaceRoot),
+		MaxBytes: rc.KeptSetMaxBytes(),
+		Holder:   holder,
+		LogPath:  hostdir.KeptFilesLogPath(home, workspaceRoot),
+	}
+}
+
+// keptRestoreWindow is the restore window the kept set's due dates use:
+// cleanupPeriodDays from Claude Code's user settings, read in
+// removal.RestoreWindow.
+func keptRestoreWindow() time.Duration {
+	return removal.RestoreWindow(claudeconfig.Dir(userHomeDir(), os.Getenv), 0)
+}
+
+// moveKept moves the files the unit's keep record names into the
+// workspace's kept set and returns the entry it made, "" when the record
+// names none. A refusal is a *removal.KeptRefusal, every source in place.
+func (a *passActor) moveKept(t passUnit, unit removal.Unit, v removal.Verdict, created time.Time) (string, error) {
+	k := v.Keep
+	if k.Err != nil || k.Record == nil || len(k.Record.Files) == 0 {
+		return "", nil
+	}
+	ks := workspaceKeptSet(a.root, a.cfg, a.lockHolder)
+	return ks.Move(a.ctx, removal.KeptMove{
+		Base:     removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir},
+		Instance: filepath.Base(t.InstancePath),
+		Created:  created,
+		Keep:     k.Record,
+		Files:    k.Record.Files,
+		Review:   k.Review,
+		Now:      time.Now(),
+		Window:   keptRestoreWindow(),
+	})
+}
+
+// keptRefusalAnswer is the answer a refused move keeps the unit with: held
+// for what was at a path or the size limit, could-not-check for a step
+// that couldn't run.
+func keptRefusalAnswer(err error) string {
+	var r *removal.KeptRefusal
+	if errors.As(err, &r) && !r.CouldNotCheck {
+		return clidoc.AnswerHeld
+	}
+	return clidoc.AnswerCouldNotCheck
+}
+
+// expireKeptSet runs the kept set's day's-notice rule for an acting pass,
+// under the kept-set lock: a part past its due date, first shown due at
+// least a day before, goes once its files match entry.json. What it held,
+// couldn't read or couldn't remove is named on w.
+func expireKeptSet(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, now time.Time, w io.Writer) {
+	res, err := workspaceKeptSet(workspaceRoot, cfg, "reap").Expire(ctx, now)
+	if err != nil {
+		fmt.Fprintf(w, "niwa: the kept set was not checked for due entries: %s\n", removal.ScrubEvidence(err.Error(), 300))
+	}
+	for _, h := range res.Held {
+		fmt.Fprintf(w, "niwa: kept-set part left in place: %s\n", removal.ScrubEvidence(h, 300))
+	}
+	for _, p := range res.Problems {
+		fmt.Fprintf(w, "niwa: kept-set entry left in place: %s\n", removal.ScrubEvidence(p, 300))
+	}
+}
+
+// keptSummary reads the kept set of the workspace at root for the listing
+// and the dispatch line. A store that can't be read counts as empty.
+func keptSummary(workspaceRoot string, now time.Time) removal.KeptSummary {
+	cfg, _ := loadWorkspaceConfig(workspaceRoot)
+	s, _ := workspaceKeptSet(workspaceRoot, cfg, "list").Summary(now)
+	return s
+}
+
+// keptListFile is one file of a kept-set entry in niwa list --kept --json:
+// its path in the unit and its size, never its contents.
+type keptListFile struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
+}
+
+// keptListPart is one part of an entry in niwa list --kept --json.
+type keptListPart struct {
+	Due           string `json:"due"`
+	State         string `json:"state"`
+	FirstShownDue string `json:"first_shown_due,omitempty"`
+	// Review is the keep record's review day when the review ceiling
+	// capped Due; left out otherwise.
+	Review string `json:"review,omitempty"`
+	// Held is why a removal would keep this due part: a file that is
+	// missing or doesn't match entry.json. Left out otherwise.
+	Held  string         `json:"held,omitempty"`
+	Files []keptListFile `json:"files"`
+}
+
+// keptListEntry is one kept-set entry in niwa list --kept --json.
+type keptListEntry struct {
+	Instance  string        `json:"instance"`
+	Entry     string        `json:"entry"`
+	Path      string        `json:"path"`
+	Moved     string        `json:"moved,omitempty"`
+	State     string        `json:"state"`
+	Files     *keptListPart `json:"files,omitempty"`
+	Discarded *keptListPart `json:"discarded,omitempty"`
+	Error     string        `json:"error,omitempty"`
+}
+
+// The due states the kept-set listing shows. A part is due once its due
+// date has come, removable once a pass showed it due at least a day ago (the
+// next acting pass removes it), and held when it is due but its files don't
+// match entry.json, so no removal takes it. An entry takes the most pressing
+// of its parts' states.
+const (
+	keptStateNotDue     = "not-due"
+	keptStateDue        = "due"
+	keptStateRemovable  = "removable"
+	keptStateHeld       = "held"
+	keptStateUnreadable = "unreadable"
+)
+
+// keptStateRank orders the states for an entry's own state.
+var keptStateRank = map[string]int{keptStateNotDue: 0, keptStateDue: 1, keptStateRemovable: 2, keptStateHeld: 3}
+
+// keptScrub is the listing's scrub of a string from the kept set.
+func keptScrub(s string) string { return removal.ScrubEvidence(s, 400) }
+
+func keptPartView(ks removal.KeptSet, e removal.KeptEntry, part string, p removal.KeptPart, now time.Time) *keptListPart {
+	if !p.Present {
+		return nil
+	}
+	v := &keptListPart{Due: p.Due.UTC().Format(time.RFC3339), State: keptStateNotDue, Files: []keptListFile{}}
+	if p.IsDue {
+		v.State = keptStateDue
+		// Only a due part is checked: the removal checks it the same way
+		// before it removes anything.
+		if err := ks.CheckPart(e, part); err != nil {
+			v.State, v.Held = keptStateHeld, keptScrub(err.Error())
+		} else if p.Removable(now) {
+			v.State = keptStateRemovable
+		}
+	}
+	if !p.FirstShownDue.IsZero() {
+		v.FirstShownDue = p.FirstShownDue.UTC().Format(time.RFC3339)
+	}
+	if !p.ReviewCapped.IsZero() {
+		v.Review = p.ReviewCapped.UTC().Format(time.DateOnly)
+	}
+	for _, f := range p.Files {
+		v.Files = append(v.Files, keptListFile{Path: keptScrub(f.Path), Bytes: f.Bytes})
+	}
+	return v
+}
+
+func keptEntryView(ks removal.KeptSet, e removal.KeptEntry, now time.Time) keptListEntry {
+	v := keptListEntry{Instance: keptScrub(e.Instance), Entry: keptScrub(e.Name), Path: keptScrub(e.Dir), State: keptStateNotDue}
+	if e.Err != "" {
+		v.State, v.Error = keptStateUnreadable, keptScrub(e.Err)
+		return v
+	}
+	v.Moved = e.Moved.UTC().Format(time.RFC3339)
+	v.Files = keptPartView(ks, e, "files", e.Files, now)
+	v.Discarded = keptPartView(ks, e, "discarded", e.Discarded, now)
+	for _, p := range []*keptListPart{v.Files, v.Discarded} {
+		if p != nil && keptStateRank[p.State] > keptStateRank[v.State] {
+			v.State = p.State
+		}
+	}
+	return v
+}
+
+// runListKept is niwa list --kept: every kept-set entry of the workspace by
+// instance, moved time and due state, with each file's path and size.
+func runListKept(w io.Writer, workspaceRoot string, asJSON bool, now time.Time) error {
+	cfg, _ := loadWorkspaceConfig(workspaceRoot)
+	ks := workspaceKeptSet(workspaceRoot, cfg, "list")
+	entries, err := ks.List(now)
+	if err != nil {
+		return fmt.Errorf("reading the kept set: %s", keptScrub(err.Error()))
+	}
+	views := make([]keptListEntry, 0, len(entries))
+	for _, e := range entries {
+		views = append(views, keptEntryView(ks, e, now))
+	}
+	if asJSON {
+		enc := json.NewEncoder(w)
+		if err := enc.Encode(views); err != nil {
+			return fmt.Errorf("encoding the kept set as JSON: %w", err)
+		}
+		return nil
+	}
+	size, _ := ks.Size()
+	fmt.Fprintf(w, "kept set: %s (%s of its %s limit)\n", keptScrub(ks.Dir), formatSize(size), formatSize(ks.MaxBytes))
+	if len(views) == 0 {
+		fmt.Fprintln(w, "No kept-set entries.")
+	}
+	for _, v := range views {
+		if v.Error != "" {
+			fmt.Fprintf(w, "%s/%s: unreadable, so nothing in it is removed: %s\n", v.Instance, v.Entry, v.Error)
+			continue
+		}
+		fmt.Fprintf(w, "%s/%s moved %s, %s\n", v.Instance, v.Entry, v.Moved, v.State)
+		for _, part := range []struct {
+			name string
+			p    *keptListPart
+		}{{"files", v.Files}, {"discarded", v.Discarded}} {
+			if part.p == nil {
+				continue
+			}
+			line := fmt.Sprintf("  %s/ due %s, %s", part.name, part.p.Due, part.p.State)
+			if part.p.Review != "" {
+				line += ", review date capped at " + part.p.Due + " (the keep record gave " + part.p.Review + ")"
+			}
+			if part.p.FirstShownDue != "" {
+				line += ", first shown due " + part.p.FirstShownDue
+			}
+			switch part.p.State {
+			case keptStateRemovable:
+				line += "; the next pass removes it"
+			case keptStateHeld:
+				line += "; no removal takes it: " + part.p.Held
+			}
+			fmt.Fprintln(w, line)
+			for _, f := range part.p.Files {
+				fmt.Fprintf(w, "    %s %s\n", f.Path, formatSize(f.Bytes))
+			}
+		}
+	}
+	if warn := (removal.KeptSummary{Size: size, Max: ks.MaxBytes}).LimitWarning(); warn != "" {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
+	return nil
+}
+
+// keptListFooter is the line niwa list ends with, and the size warning on a
+// line of its own when the kept set is at or past its limit.
+func keptListFooter(w io.Writer, workspaceRoot string, now time.Time) {
+	s := keptSummary(workspaceRoot, now)
+	fmt.Fprintf(w, "kept set: %d %s, %d due (niwa list --kept)\n", s.Entries, plural(s.Entries, "entry", "entries"), s.Due)
+	if warn := s.LimitWarning(); warn != "" {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
+}

@@ -55,6 +55,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
 		unique:        p.Unique,
 		generated:     gen,
+		named:         s.namedFile(u),
 		proof:         proof,
 	}
 
@@ -337,6 +338,9 @@ type repoPolicy struct {
 	// generated reports whether a path, relative to the instance, is a
 	// file niwa wrote and still holds what niwa wrote.
 	generated func(rel string) bool
+	// named reports whether a path, relative to the instance, is a file the
+	// unit's keep record names.
+	named func(rel string) bool
 	// proof decides which of the repository's remotes are proof remotes.
 	proof proofPolicy
 	// worktree narrows the read to one linked worktree of the repository;
@@ -846,6 +850,15 @@ func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) 
 	at := p
 	if isDir {
 		at = dirPath(p)
+	}
+	if !isDir && rp.named != nil {
+		instRel := p
+		if r := filepath.ToSlash(t.Rel); r != "." && r != "" {
+			instRel = r + "/" + p
+		}
+		if rp.named(instRel) {
+			return ClassKept, "", at
+		}
 	}
 	if ignored && isDir && t.Dirs.WorkTree != "" && hasCacheDirTag(filepath.Join(t.Dirs.WorkTree, filepath.FromSlash(p))) {
 		return ClassBuildTree, "", at

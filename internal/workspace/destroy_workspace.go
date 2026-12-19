@@ -226,6 +226,13 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 		if err := removeWorkspacePluginStore(keyDir, storeDir, opts.StoreOut); err != nil {
 			return err
 		}
+		// The kept set outlives the workspace: it holds files reaped units'
+		// keep records named, which a person may still want back. It is
+		// left in place and its path printed, so the person can find it.
+		keptDir := filepath.Join(keyDir, hostdir.KeptFilesDirName)
+		if fi, err := os.Lstat(keptDir); err == nil && fi.IsDir() && opts.StoreOut != nil {
+			fmt.Fprintf(opts.StoreOut, "kept the kept set at %s: it holds files reaped units named; remove it by hand once nothing in it is wanted\n", keptDir)
+		}
 	}
 
 	if opts.ProgressOut != nil {

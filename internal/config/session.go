@@ -127,15 +127,45 @@ const (
 // gives is shown due, for a wait with no time item (a wait with one is due at
 // its earliest time), "336h" when empty. Past it the keep still keeps. A value
 // that doesn't parse or isn't positive is a configuration error.
+//
+// KeptSetMaxGiB is the kept set's total size limit in GiB, for the
+// workspace's whole store under ~/.niwa/w-<key>/kept-files/. 0 (absent)
+// means DefaultKeptSetMaxGiB, and a negative value is refused when the
+// config loads. There is no unlimited value: the kept set stays bounded in
+// size as well as in time.
 type SessionRemovalConfig struct {
-	IgnoredFiles string              `toml:"ignored_files,omitempty"`
-	JobScratch   string              `toml:"job_scratch,omitempty"`
-	Disposable   []DisposablePattern `toml:"disposable,omitempty"`
-	Unique       []UniquePattern     `toml:"unique,omitempty"`
-	ProofRemotes []string            `toml:"proof_remotes,omitempty"`
-	Trim         *bool               `toml:"trim,omitempty"`
-	TrimAfter    string              `toml:"trim_after,omitempty"`
-	WaitKeep     string              `toml:"wait_keep,omitempty"`
+	IgnoredFiles  string              `toml:"ignored_files,omitempty"`
+	JobScratch    string              `toml:"job_scratch,omitempty"`
+	Disposable    []DisposablePattern `toml:"disposable,omitempty"`
+	Unique        []UniquePattern     `toml:"unique,omitempty"`
+	ProofRemotes  []string            `toml:"proof_remotes,omitempty"`
+	Trim          *bool               `toml:"trim,omitempty"`
+	TrimAfter     string              `toml:"trim_after,omitempty"`
+	WaitKeep      string              `toml:"wait_keep,omitempty"`
+	KeptSetMaxGiB int                 `toml:"kept_set_max_gib,omitempty"`
+}
+
+// DefaultKeptSetMaxGiB is the kept set's size limit when [session.removal]
+// sets no kept_set_max_gib. A kept file is one a unit named on purpose, a
+// note, a log or a report, mostly kilobytes to megabytes, so a month of
+// reaps stays far below it, while a stray build output or data set reaches
+// it soon. At a third of admission's 15 GiB free-disk floor
+// (admission.DefaultDiskFloorGiB), a full kept set alone can't take a host
+// below that floor.
+const DefaultKeptSetMaxGiB = 5
+
+// maxKeptSetGiB bounds kept_set_max_gib, so the limit in bytes can't
+// overflow.
+const maxKeptSetGiB = 1 << 20
+
+// KeptSetMaxBytes returns the kept set's size limit in bytes. The load
+// refused a negative value, so anything not positive reads as the default.
+func (s SessionRemovalConfig) KeptSetMaxBytes() int64 {
+	gib := s.KeptSetMaxGiB
+	if gib <= 0 {
+		gib = DefaultKeptSetMaxGiB
+	}
+	return int64(gib) << 30
 }
 
 // DefaultTrimAfter is how long a build tree must go without a write before
@@ -1229,6 +1259,12 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 	}
 	if err := checkTimeout("session.removal.wait_keep", r.WaitKeep); err != nil {
 		return err
+	}
+	if r.KeptSetMaxGiB < 0 {
+		return fmt.Errorf("session.removal.kept_set_max_gib: %d is negative; give a size in GiB, or leave it out for the default of %d", r.KeptSetMaxGiB, DefaultKeptSetMaxGiB)
+	}
+	if r.KeptSetMaxGiB > maxKeptSetGiB {
+		return fmt.Errorf("session.removal.kept_set_max_gib: %d is larger than %d", r.KeptSetMaxGiB, maxKeptSetGiB)
 	}
 	return nil
 }

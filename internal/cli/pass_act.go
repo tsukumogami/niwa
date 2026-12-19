@@ -744,6 +744,26 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return reason
 	}
 
+	// The kept-set move: the files the keep record names go into the
+	// workspace's kept set before any worktree or the instance is removed.
+	// Each is opened and hashed again under the kept-set lock, so a file
+	// changed, swapped or deleted since the rule's read refuses the move.
+	// A refused or failed move moves nothing and keeps the unit with its
+	// marker restored. Once it is done, every moved path must be gone from
+	// the instance: anything found at one again changed during the pass
+	// and keeps the unit, the moved files staying in their entry.
+	keptEntry, err := a.moveKept(t, unit, v, created)
+	if err != nil {
+		restoreMarker()
+		return keepAs(keptRefusalAnswer(err), takeBack(err.Error()))
+	}
+	if keptEntry != "" {
+		if back := removal.MovedPathsBack(removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir}, v.Keep.Record.Files); len(back) > 0 {
+			restoreMarker()
+			return fail(takeBack("changed during the pass: " + strings.Join(back, ", ") + " is back after its move into " + keptEntry))
+		}
+	}
+
 	// The worktrees, removed in place by the no-follow walk alone, deepest
 	// first. No read that can keep the unit runs from here to the
 	// directory's removal; a stop here is the walk's own. The marker reads
@@ -821,7 +841,8 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	default:
 		out.outcome.Kind = outcomeReapedOnDeletedSession
 	}
-	stampReaped(out.outcome.Kind, rec)
+	out.outcome.KeptEntry = keptEntry
+	stampReaped(out.outcome.Kind, rec, keptEntry)
 
 	// The session is gone and so is its instance. The on-reap command runs
 	// now, for a mapped unit, given the instance's original path as the
