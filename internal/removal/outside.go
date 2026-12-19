@@ -454,7 +454,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
 	named := s.namedFiles(u)
-	discarded := map[string]bool{}
+	discarded := namedFiles{}
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
 	}
@@ -481,7 +481,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 
 	var unique []string
-	discards := s.discards(u, p)
+	discards := s.discards(u, p).inInstance()
 	// uniqueAt counts the unique path at slash, a directory whole, unless
 	// the unit's discard record releases it.
 	uniqueAt := func(slash string, isDir bool) error {
@@ -655,7 +655,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			// A file the keep record names: the named-files check judges
 			// it, and the reap moves it into the kept set.
 			s.classes.add(slash, ClassKept, "")
-		case discarded[slash] && d.Type().IsRegular():
+		case discarded.inInstance(slash) && d.Type().IsRegular():
 			// A file the person asked to discard by name. A link at the
 			// path is not d.Type().IsRegular() and falls through.
 			s.classes.add(slash, ClassDisposable, "")
@@ -741,7 +741,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
 	}
 	named := s.namedFiles(u)
-	discards := s.discards(u, p)
+	discards := s.discards(u, p).inJobDir()
 	var unique, matched, unreadable []string
 	walkErr := filepath.WalkDir(u.JobDir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {

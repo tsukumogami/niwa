@@ -64,8 +64,10 @@ type DiscardPatch struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Covers reports whether p, a path as the rule names it, is one of the
-// record's paths, sits under one, or is the patch given with them.
+// Covers reports whether p, a path as a record writes it, is one of the
+// record's paths, sits under one, or is the patch given with them. A path a
+// walk found isn't one: a file in the instance can be called "job:x", so ask
+// about it through discardsIn.
 func (r *DiscardRecord) Covers(p string) bool {
 	if r == nil {
 		return false
@@ -136,9 +138,14 @@ type DiscardRelease struct {
 // covers reports whether the rule released what a git status entry names in
 // the instance at instancePath, as it is there now: a file the move takes, a
 // deletion that is still one, or an untracked directory git lists as one
-// entry that holds nothing but files the move takes.
+// entry that holds nothing but files the move takes. A path in the instance
+// that starts with "job:" was never released: the release's "job:x" is the
+// job directory's x.
 func (d DiscardRelease) covers(instancePath, p string) bool {
 	p = strings.TrimSuffix(p, "/")
+	if strings.HasPrefix(p, jobPrefix) {
+		return false
+	}
 	if slices.Contains(d.Files, p) {
 		return true
 	}
@@ -435,10 +442,10 @@ func HashDiscardPatch(instance, p string) (string, int64, error) {
 	return sum, size, nil
 }
 
-// discardReleaser releases the paths a unit's discard record covers as the
-// checks meet them, and keeps what it released. The repository reads run a
-// few at a time, so it is safe for concurrent use. A nil one releases
-// nothing.
+// discardReleaser keeps what the checks released on a unit's discard record.
+// The checks ask it through inInstance and inJobDir, by where they found a
+// path. The repository reads run a few at a time, so it is safe for
+// concurrent use. A nil one releases nothing.
 type discardReleaser struct {
 	base Base
 	rec  *DiscardRecord
@@ -493,33 +500,57 @@ func (r *discardReleaser) add(set map[string]bool, paths ...string) {
 	}
 }
 
+// discardsIn releases the paths the record covers among those found in one
+// place: the instance, or the unit's job directory. Its paths are the rule's
+// names: relative to the instance, or "job:"-prefixed in the job directory.
+// A file in the instance can be called "job:x", and the record's "job:x" is
+// the job directory's x, not that file, so a path is never asked about by its
+// text alone. The zero value releases nothing.
+type discardsIn struct {
+	r      *discardReleaser
+	jobDir bool
+}
+
+// inInstance releases paths found in the instance. One that starts with
+// "job:" is never covered: the record has no way to name it.
+func (r *discardReleaser) inInstance() discardsIn { return discardsIn{r: r} }
+
+// inJobDir releases paths found in the unit's job directory.
+func (r *discardReleaser) inJobDir() discardsIn { return discardsIn{r: r, jobDir: true} }
+
+// covers reports whether the record covers the path found here as p.
+func (in discardsIn) covers(p string) bool {
+	return in.r != nil && strings.HasPrefix(p, jobPrefix) == in.jobDir && in.r.rec.Covers(p)
+}
+
 // loose releases the unique file or directory at p.
-func (r *discardReleaser) loose(p string, isDir bool) bool {
+func (in discardsIn) loose(p string, isDir bool) bool {
 	if isDir {
-		return r.dir(p)
+		return in.dir(p)
 	}
-	return r.file(p)
+	return in.file(p)
 }
 
 // file releases the unique file at p when the record covers it and the move
 // can take it. Anything else there (a link, a file with a second link, a
 // device) stays unique.
-func (r *discardReleaser) file(p string) bool {
-	if r == nil || !r.rec.Covers(p) || !r.movable(p) {
+func (in discardsIn) file(p string) bool {
+	if !in.covers(p) || !in.r.movable(p) {
 		return false
 	}
-	r.add(r.files, p)
+	in.r.add(in.r.files, p)
 	return true
 }
 
 // dir releases the unique directory at p, whole or not at all: the record
 // covers the directory itself, and everything in it is a directory or a file
 // the move can take. One holding a git directory stays unique.
-func (r *discardReleaser) dir(p string) bool {
+func (in discardsIn) dir(p string) bool {
 	p = strings.TrimSuffix(p, "/")
-	if r == nil || !r.rec.Covers(p) {
+	if !in.covers(p) {
 		return false
 	}
+	r := in.r
 	root, err := ResolveRecorded(r.base, p)
 	if err != nil {
 		return false
@@ -559,18 +590,18 @@ func (r *discardReleaser) dir(p string) bool {
 // version in the index. A deletion has nothing to move and loses nothing the
 // repository doesn't hold; it is also how a file an earlier pass moved reads
 // when that pass's removal didn't finish.
-func (r *discardReleaser) tracked(p string, en statusEntry) bool {
-	if r == nil || en.Kind != "changed" || !r.rec.Covers(p) {
+func (in discardsIn) tracked(p string, en statusEntry) bool {
+	if en.Kind != "changed" || !in.covers(p) {
 		return false
 	}
 	switch en.XY {
 	case ".M":
-		return r.file(p)
+		return in.file(p)
 	case ".D":
-		if _, err := ResolveRecorded(r.base, p); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := ResolveRecorded(in.r.base, p); !errors.Is(err, fs.ErrNotExist) {
 			return false
 		}
-		r.add(r.deleted, p)
+		in.r.add(in.r.deleted, p)
 		return true
 	}
 	return false

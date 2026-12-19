@@ -55,7 +55,6 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
 		unique:        p.Unique,
 		generated:     gen,
-		discards:      s.discards(u, p),
 		proof:         proof,
 	}
 
@@ -77,7 +76,8 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	inInstance := func(r foundRepo) bool { return r.Base == f.roots[0].given || r.Base == f.roots[0].real }
 	// Both an instance directory called "job:repo" and the job directory's
 	// repo give "job:repo" as Rel, so where the repository was found decides
-	// which of the record's names its files are asked about.
+	// which of the records' names its files are asked about.
+	discards := s.discards(u, p)
 	named := s.namedFiles(u)
 	rp.named = func(r foundRepo, rel string) bool {
 		if inInstance(r) {
@@ -116,6 +116,10 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			gitInfo:    r.gitInfo,
 			walk:       &f,
 			repo:       r,
+			discards:   discards.inJobDir(),
+		}
+		if inInstance(r) {
+			t.discards = discards.inInstance()
 		}
 		if inInstance(r) && u.Releases.Len() > 0 {
 			t.releaseRepo, t.releases = cloneRel[filepath.Clean(r.Common)], u.Releases
@@ -272,6 +276,10 @@ type repoTarget struct {
 	// a review instance's clone: a commit one of them contains holds. Empty
 	// for every other repository.
 	reviewHeads []string
+	// discards releases the unique paths the unit's discard record covers in
+	// this repository, by where it was found. The zero value, for a
+	// repository judged apart from a walk, releases nothing.
+	discards discardsIn
 }
 
 // reviewHeadsFor is the recorded heads whose repository is rel, the
@@ -353,9 +361,6 @@ type repoPolicy struct {
 	// repository r. rel is r.Rel joined with the file's path in r: relative
 	// to the instance, or "job:"-prefixed when r is in the job directory.
 	named func(r foundRepo, rel string) bool
-	// discards releases the unique paths the unit's discard record covers,
-	// by their path relative to the instance. Nil releases nothing.
-	discards *discardReleaser
 	// proof decides which of the repository's remotes are proof remotes.
 	proof proofPolicy
 	// worktree narrows the read to one linked worktree of the repository;
@@ -775,7 +780,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		switch en.Kind {
 		case "changed", "renamed", "unmerged":
 			modified[p] = true
-			if rp.discards.tracked(inst(p), en) {
+			if t.discards.tracked(inst(p), en) {
 				w.classes = append(w.classes, PathClass{Path: inst(p), Class: ClassDiscarded})
 				continue
 			}
@@ -790,7 +795,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 			}
 			ignored := en.Kind == "ignored"
 			class, notice, at := t.classifyLoose(p, isDir, ignored, rp)
-			if class == ClassUnique && rp.discards.loose(inst(p), isDir) {
+			if class == ClassUnique && t.discards.loose(inst(p), isDir) {
 				class = ClassDiscarded
 				discarded = append(discarded, en.Path)
 			}
