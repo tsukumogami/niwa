@@ -3,97 +3,148 @@ package gate
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
 	"testing"
 )
 
 const (
-	wantSameLine = "isn't lifted by a role; run it as a separate Bash call"
-	wantUnlisted = "a command niwa can't list every path of"
+	wantOneWrite = "one write per Bash call"
 	hooksRel     = "public/dot-niwa/.niwa/hooks"
+	wtHooksRel   = ".niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks"
 )
 
-// A write at or inside a path another write on the same line names is not
-// lifted, however the two paths are spelled, and the reason says to run it
-// as a separate call.
-func TestRoleWritesSameLine(t *testing.T) {
-	env, inst := roleWritesFixture(t)
-	hooks := filepath.Join(inst, filepath.FromSlash(hooksRel))
-	if err := os.Symlink(filepath.Join("..", "hooks"), filepath.Join(hooks, "alias")); err != nil {
-		t.Fatal(err)
-	}
-	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
-	for _, cmd := range []string{
-		// The same path written twice.
-		"cp -R scratch/lf H/a && echo x > H/a",
-		"cp -P scratch/lf H/a && echo x > H/a",
-		"mv scratch/lf H/a && echo x > H/a",
-		"cp -P scratch/lf H/a; cp x H/a",
-		"cp -P scratch/lf H/a && echo x > H/A",
-		"for f in scratch/lf x; do cp -P $f H/a; done",
-		"printf '%s\\n' scratch/lf x | xargs -I{} cp -P {} H/a",
-		"ls() { cp -P $1 " + hooks + "/a; }; ls scratch/lf; ls x",
-		// The same directory under another name: an existing link, and the
-		// instance root with its own links resolved.
-		"cp -P scratch/lf H/alias/e && echo x > H/e",
-		"cp -P scratch/lf H/e && echo x > H/alias/e",
-		"cp -P scratch/lf H/new/e && echo x > H/alias/new/e",
-		"cp -P scratch/lf " + resolvePath(hooks) + "/e && echo x > " + hooks + "/e",
-		// A path inside another write's.
-		"cp -R scratch H/d && echo x > H/d/li/authority.json",
-		"cp -R tmpl H/new && chmod +x H/new/run.sh",
-		// Names whose spelling the file system may fold together.
-		"cp -P scratch/lf H/\u00e9 && echo x > H/e\u0301",
-	} {
-		cmd = strings.ReplaceAll(cmd, "H/", hooksRel+"/")
-		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantSameLine)
+// hooksWord is the word the lines below stand for the hooks directory with.
+var hooksWord = regexp.MustCompile(`\bH\b`)
+
+// inHooks runs check on each line twice: with H as the checkout's hooks
+// directory, and as the same directory in its recorded worktree.
+func inHooks(lines []string, check func(cmd string)) {
+	for _, h := range []string{hooksRel, wtHooksRel} {
+		for _, l := range lines {
+			check(hooksWord.ReplaceAllString(l, h))
+		}
 	}
 }
 
-// A write into the directory another write on the line names is refused the
-// same way, where that directory is one a role lifts.
-func TestRoleWritesSameLineDirectory(t *testing.T) {
+// A line that is more than one simple command, with only literal cd and
+// mkdir -p before it, lifts no write, and the reason names the fix.
+func TestRoleWritesOneCommandOnly(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
-	for _, cmd := range []string{
-		"mv a.sh H/ && chmod +x H/a.sh",
-		"cp a.sh H/ && chmod +x H/a.sh",
-		"cp a.sh H/ && cp b.sh H/",
-	} {
-		cmd = strings.ReplaceAll(cmd, "H/", hooksRel+"/")
-		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantSameLine)
-	}
-}
-
-// On a line running a command whose writes the gate can't list, no write is
-// lifted, whether or not its path exists.
-func TestRoleWritesUnlistedWriters(t *testing.T) {
-	env, inst := roleWritesFixture(t)
-	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
-	for _, cmd := range []string{
+	inHooks([]string{
+		// A redirect with no command word beside another statement.
+		"tar -xf a.tar -C H; > H/a",
+		"git -C public/dot-niwa checkout o; < b.sh > H/a",
+		"python3 x.py; > H/a",
+		"X=$(tar -xf a.tar -C H); > H/a",
+		"tar -xf a.tar -C H; [[ -n x ]] > H/a",
+		"> H/a; echo done",
+		// A second statement, whatever it is.
 		"tar -xf a.tar -C H && echo x > H/a",
-		"cd H && tar -xf " + inst + "/a.tar && echo x > a",
-		"tar -xf a.tar -C H && echo x > H/pre.sh",
-		"unzip a.zip -d H && echo x > H/a",
-		"ditto scratch H && echo x > H/a",
-		"git clone u H/c && echo x > H/c/a",
-		"git -C H checkout other -- . && echo x > H/a",
-		"cpio -idm < a.cpio && echo x > H/a",
-		"rsync -a scratch/ H/ && echo x > H/a",
-		"env tar -xf a.tar -C H && echo x > H/a",
-		"if true; then unzip a.zip; fi; echo x > H/a",
-		// A listed writer whose target the gate doesn't read from its words.
-		"cp -RPt H scratch/lf && echo x > H/lf",
-		"cp -RP --target-dir=H scratch/lf && echo x > H/lf",
-		"cd H && ln -s ../../scratch/lf && echo x > lf",
-		`cp -P scratch/lf "$D" && echo x > H/a`,
-		`(cd "$D" && cp -P lf a); echo x > H/a`,
-		"cp -RP s1/lf s2/lf H/",
-	} {
-		cmd = strings.ReplaceAll(cmd, "H", hooksRel)
-		v := decideWrite(t, cmd, inst, env, b)
-		wantVerdict(t, cmd, v, VerdictDeny, wantUnlisted, "run it as a separate Bash call")
+		"cp -P scratch/lf H/a && echo x > H/a",
+		"cp a.sh H/a.sh && cp b.sh H/b.sh",
+		"echo x > H/a.sh && echo y > H/b.sh",
+		"echo x > H/a.sh && bash -n H/a.sh",
+		"mv a.sh H/ && chmod +x H/a.sh",
+		"git -C public/dot-niwa status && echo x > H/a.sh",
+		"echo x > H/a.sh || true",
+		"echo x > H/a.sh\necho done",
+		"mkdir -p H/n; cp a.sh H/n/a.sh",
+		// cd and mkdir in any other form.
+		"cd . > log && echo x > H/a.sh",
+		"mkdir H/n && cp a.sh H/n/a.sh",
+		"mkdir -p \"$D\" && cp a.sh H/a.sh",
+		"mkdir -p -m 700 H/n && cp a.sh H/n/a.sh",
+		"mkdir -p H/{n,m} && cp a.sh H/n/a.sh",
+		"mkdir -p scratch/*/n && cp a.sh H/a.sh",
+		// A pipeline, a background job, a negation, a compound command, a
+		// function.
+		"cat a.sh | tee H/a.sh",
+		"echo x > H/a.sh &",
+		"! echo x > H/a.sh",
+		"time echo x > H/a.sh",
+		"(echo x > H/a.sh)",
+		"{ echo x > H/a.sh; }",
+		"if true; then echo x > H/a.sh; fi",
+		"for f in a b; do cp $f H/a.sh; done",
+		"f() { echo x; }; f > H/a.sh",
+		"[[ -n x ]] > H/a.sh",
+		// A command that runs another.
+		"printf '%s\\n' a b | xargs -I{} cp -P {} H/a",
+		"sh -c 'tar -xf a.tar; > H/a.sh'",
+		"find scratch -exec cp -P {} H/a.sh ';'",
+		// A substitution or an assignment, on the command or before it.
+		"echo \"$(cat a.sh)\" > H/a.sh",
+		"cat <(tar -xf a.tar) > H/a.sh",
+		"echo $((i++)) > H/a.sh",
+		"echo \"${X:=y}\" > H/a.sh",
+		"cat > H/a.sh <<EOF\n$(tar -xf a.tar)\nEOF",
+		"X=1 > H/a.sh",
+		"A=b cp a.sh H/a.sh",
+		"export A=b > H/a.sh",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "gate-write", wantOneWrite, "Write or Edit tool")
+	})
+	// A function's body runs in a directory the gate doesn't know.
+	inHooks([]string{"f() { echo x > H/a.sh; }; f"}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "gate-write")
+	})
+}
+
+// A line with a command the gate can't name is refused by the write rule,
+// never asked about, for a session no dispatch started too.
+func TestRoleWritesUnresolvedLine(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	u := notDispatched(false)
+	u.RoleWrites, u.DeclaredWrites = b.RoleWrites, b.DeclaredWrites
+	inHooks([]string{
+		"$TOOL x H/d; echo x > H/d",
+		"$TOOL x > H/d",
+		"PATH=.:$PATH cp a b; echo x > H/a",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, u), VerdictDeny, wantOneWrite)
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
+	})
+}
+
+// One copy of several files is lifted only when none of them can be written
+// through a link it made for another.
+func TestRoleWritesSeveralSources(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	for _, d := range []string{"s1", "s2"} {
+		writeFile(t, filepath.Join(inst, d, "lf"), "x\n")
 	}
+	inHooks([]string{
+		"cp -R s1/ s2/ H/",
+		"cp -R s1/ a.sh H",
+		"cp -R s*/ H/",
+		"cp -RP s*/lf H/",
+		"cp -RP \"$@\" H/",
+		"cp -R \"${a[@]}\" H/",
+		"cp -P a.sh b.sh H/",
+		"cp -a a.sh b.sh H/",
+		"cp -d a.sh b.sh H/",
+		"cp --archive a.sh b.sh H/",
+		"cp --recursive a.sh b.sh H/",
+		"gcp -r a.sh b.sh H/",
+		"/bin/cp -R a.sh b.sh H/",
+		"cp s1/lf s2/lf H/",
+		"cp s1/lf s2/LF H/",
+		"cp s*/lf H/",
+		"cp a.sh \"$SRC\" H/",
+		"cp $SRC H/",
+		"cp \"$@\" H/",
+		"mv s1/lf s2/lf H/",
+		"mv s1/\u00e9 s2/e\u0301 H/",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
+	})
+
+	// The words a command substitution gives aren't known either.
+	cmd := "cp -RP $(cat l) " + hooksRel + "/"
+	wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
 }
 
 // A path with a .. after a name is not lifted: what it names depends on
@@ -116,37 +167,56 @@ func TestRoleWritesDotDot(t *testing.T) {
 	}
 }
 
-// Each half of a refused line is lifted as a call of its own, and so are the
-// ordinary lines that write one path once.
-func TestRoleWritesLineLifts(t *testing.T) {
+// One simple command is lifted, alone or after literal cd and mkdir -p, in
+// the checkout and in its recorded worktree.
+func TestRoleWritesOneCommandLifts(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
-	for _, cmd := range []string{
-		"cp -R tmpl H/new",
-		"chmod +x H/new/run.sh",
-		"mv a.sh H/",
-		"cp a.sh H/",
-		"chmod +x H/a.sh",
-		"cp a.sh H/a.sh && cp b.sh H/b.sh",
-		"cp a.sh b.sh H/",
-		"mkdir -p H/n && cp a.sh H/n/a.sh",
-		"cd public/dot-niwa && cp ../../a.sh .niwa/hooks/a.sh && git add -A && git commit -m x",
-		"git -C public/dot-niwa status && echo x > H/a.sh",
-		`cp "$SRC" H/a.sh`,
-		`mkdir -p H/n && cp "$SRC" H/n/a.sh && echo done`,
-		"rm H/*.sh H/*.txt",
-		"cp *.sh H/",
-		"find H -name '*.bak' -delete",
-		"echo x > H/a.sh && bash -n H/a.sh",
-		"sed -i '' s/a/b/ H/pre.sh",
-		"env A=b cp a.sh H/a.sh",
-		"cd public/dot-niwa/src && echo x > ../.niwa/hooks/a.sh",
-	} {
-		cmd = strings.ReplaceAll(cmd, "H", hooksRel)
+	lifted := func(cmd string) {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictNone)
 		if v.Rule != "role:upkeep" {
 			t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
 		}
+	}
+	inHooks([]string{
+		"echo x > H/a.sh",
+		"> H/a.sh",
+		"python3 gen.py > H/a.sh",
+		"python3 gen.py 2>&1 >> H/a.sh",
+		"cat > H/a.sh <<'EOF'\n#!/bin/sh\necho $(date)\nEOF",
+		"echo \"$X\" > H/a.sh",
+		"chmod +x H/pre.sh",
+		"rm H/*.sh",
+		"sed -i '' s/a/b/ H/pre.sh",
+		"find H -name '*.bak' -delete",
+		// One source.
+		"cp a.sh H/",
+		"cp a.sh H/a.sh",
+		"cp \"$SRC\" H/a.sh",
+		"cp \"$DIR/a.sh\" H/a.sh",
+		"cp ~/a.sh H/a.sh",
+		"cp -P scratch/lf H/a",
+		"cp -R tmpl H/new",
+		"mv a.sh H/",
+		"install -m 755 a.sh H/a.sh",
+		// Several that can't meet.
+		"cp *.sh H/",
+		"cp a.sh b.sh H/",
+		"cp -p a.sh 'b c.sh' H/",
+		"mv a.sh b.sh H/",
+		// After cd and mkdir -p.
+		"mkdir -p H/n && cp a.sh H/n/a.sh",
+		"mkdir -p H/n 'scratch/o p' && cp \"$SRC\" H/n/a.sh",
+		"cd . && mkdir -p \"H/n\" && echo x > H/n/a.sh",
+	}, lifted)
+	for _, cmd := range []string{
+		"cd public/dot-niwa && echo x > .niwa/hooks/a.sh",
+		"cd public/dot-niwa && cp ../../a.sh .niwa/hooks/a.sh",
+		"cd public/dot-niwa/src && echo x > ../.niwa/hooks/a.sh",
+		"cd .niwa/worktrees/dot-niwa-aaaa1111 && echo x > .niwa/hooks/a.sh",
+		"cd '" + inst + "' && cd public/dot-niwa && mkdir -p .niwa/hooks/n && cp a.sh .niwa/hooks/n/a.sh",
+	} {
+		lifted(cmd)
 	}
 }
