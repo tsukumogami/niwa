@@ -137,9 +137,10 @@ type KeptSet struct {
 	// writes none.
 	LogPath string
 	// FloorBytes is launch admission's free-disk floor, which a move must
-	// leave the kept set's volume above whatever MaxBytes allows; FloorFrom
-	// says where the floor came from. Zero sets no floor (admission is
-	// turned off on this machine).
+	// leave the kept set's volume above whatever MaxBytes allows, and
+	// whether or not admission's launch check is turned on; FloorFrom says
+	// where the floor came from. Zero sets no floor, which only a caller
+	// that builds the kept set without the pass (a test) does.
 	FloorBytes int64
 	FloorFrom  string
 }

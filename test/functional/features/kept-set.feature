@@ -118,11 +118,6 @@ Feature: niwa reap moves a unit's named files into the kept set
 
   Scenario: a reap moves a named file into a kept set on another volume
     Given the kept set of the workspace is on another volume
-    And the niwa machine config global table contains:
-      """
-      [admission]
-      enabled = false
-      """
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance no longer exists
@@ -130,22 +125,24 @@ Feature: niwa reap moves a unit's named files into the kept set
 
   Scenario: a kept set on a volume attached read-only keeps the unit with nothing moved
     Given the kept set of the workspace is on another volume attached read-only
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "niwa: kept"
+    And the error output contains "read-only file system"
+    And the error output does not contain "free-disk floor"
+    And the file "tools/myapp/results.txt" in the dispatch instance holds "benchmark results"
+    And the kept set holds no entry
+
+  # The volume holds a few MiB, under the sandbox's 1 GiB launch floor. The
+  # floor applies to the move with admission's launch check turned off too.
+  Scenario: a move that would leave the kept set's volume under the free-disk floor keeps the unit with nothing moved
+    Given the kept set of the workspace is on another volume smaller than the free-disk floor
     And the niwa machine config global table contains:
       """
       [admission]
       enabled = false
       """
-    When I run niwa reap from the workspace root
-    Then the exit code is 0
-    And the dispatch instance still exists
-    And the error output contains "niwa: kept"
-    And the error output does not contain "free-disk floor"
-    And the file "tools/myapp/results.txt" in the dispatch instance holds "benchmark results"
-
-  # The disk image holds a few MiB, under the sandbox's 1 GiB launch floor, so
-  # with admission on the move would leave the volume under the floor.
-  Scenario: a move that would leave the kept set's volume under the free-disk floor keeps the unit with nothing moved
-    Given the kept set of the workspace is on another volume
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the dispatch instance still exists

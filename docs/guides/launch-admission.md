@@ -51,6 +51,10 @@ only way off: a floor of 0 means unset, not off. A workspace can't turn the
 check off for the machines that use it, and an `enabled` key in
 `.niwa/workspace.toml` is ignored.
 
+The switch covers launches only. A reap's move into the kept set uses the same
+floor, resolved the same way, and keeps applying it with the switch off
+([the kept set's free-disk floor](ephemeral-session-instances.md#the-free-disk-floor)).
+
 ## The refusal
 
 A refused launch exits non-zero and prints to stderr:

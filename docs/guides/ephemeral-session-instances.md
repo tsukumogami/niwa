@@ -807,9 +807,11 @@ machine's `[global.admission] disk_floor_gib`, else the workspace's
 the kept set's directory, or the nearest directory above it that exists, and
 the move counts the named files' whole size against it, as a copy across
 volumes would take. Where admission fails open on a reading it can't take,
-the move doesn't: a failed reading keeps the unit. With admission turned off
-on the machine (`[global.admission] enabled = false`) there is no floor, and
-only the size limit bounds the move.
+the move doesn't: a failed reading keeps the unit. Turning admission off on
+the machine (`[global.admission] enabled = false`) turns off the launch check
+only: the kept set's floor still applies, at the level it resolves to, since
+a reap filling the disk harms the machine whether or not launches are
+checked.
 
 ### What keeps a staged review
 

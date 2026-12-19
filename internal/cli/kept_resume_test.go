@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
@@ -138,7 +139,8 @@ func TestPass_AMissingNamedFileHeldForAnotherInstanceKeeps(t *testing.T) {
 
 // The kept set's floor is launch admission's: the machine's floor wins, the
 // workspace's applies when the machine sets none, the built-in default
-// otherwise, and admission turned off on the machine sets none.
+// otherwise, and turning admission off on the machine leaves the floor in
+// place.
 func TestKeptDiskFloor(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ws := &config.WorkspaceConfig{}
@@ -153,8 +155,41 @@ func TestKeptDiskFloor(t *testing.T) {
 	if b, from := keptDiskFloor(ws); b != 30<<30 || from != string(admission.LevelMachine) {
 		t.Fatalf("machine floor %d %q", b, from)
 	}
+	writeMachineConfig(t, "[global.admission]\nenabled = false\ndisk_floor_gib = 30\n")
+	if b, from := keptDiskFloor(ws); b != 30<<30 || from != string(admission.LevelMachine) {
+		t.Fatalf("floor with admission off %d %q; want the machine's", b, from)
+	}
 	writeMachineConfig(t, "[global.admission]\nenabled = false\n")
-	if b, _ := keptDiskFloor(ws); b != 0 {
-		t.Fatalf("floor with admission off %d; want none", b)
+	if b, from := keptDiskFloor(ws); b != 20<<30 || from != string(admission.LevelWorkspace) {
+		t.Fatalf("floor with admission off and no machine floor %d %q; want the workspace's", b, from)
+	}
+}
+
+// With admission turned off on the machine, a pass whose move would leave
+// the kept set's volume under the floor still moves nothing and keeps the
+// unit, its named file in place.
+func TestPass_AMoveUnderTheFloorKeepsWithAdmissionOff(t *testing.T) {
+	f, _ := swapPassUnit(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	writeMachineConfig(t, "[global.admission]\nenabled = false\n")
+	prev := diskspace.Free
+	t.Cleanup(func() { diskspace.Free = prev })
+	diskspace.Free = func(string) (uint64, error) { return 1 << 30, nil }
+	const rel = "tools/app/results.txt"
+	path := filepath.Join(f.inst, filepath.FromSlash(rel))
+	writeTestFile(t, path, "benchmark results\n")
+	writeNamingKeep(t, f.inst, rel)
+	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reaped != 0 || len(res.Kept) != 1 || !strings.Contains(res.Kept[0].Reason, "15.0 GiB free-disk floor (launch admission's, built-in default), so nothing was moved") {
+		t.Fatalf("reaped %d, kept %+v; want the unit kept on the floor\nstderr:\n%s", res.Reaped, res.Kept, f.stderr.String())
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("the named file left the unit: %v", err)
+	}
+	if entries := keptEntriesOf(t, f.root, filepath.Base(f.inst)); len(entries) != 0 {
+		t.Fatalf("kept entries %v; want none", entries)
 	}
 }

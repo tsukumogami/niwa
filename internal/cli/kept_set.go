@@ -39,17 +39,15 @@ func workspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder 
 // its volume above: launch admission's own, resolved the same way (the
 // machine's [global.admission] disk_floor_gib, else the workspace's
 // [session.admission] one, else the built-in default), and the level it came
-// from. With admission turned off on this machine there is no floor. A
-// machine config that can't be read leaves the workspace's or the built-in
-// floor in place.
+// from. Turning admission off on the machine turns off the launch check
+// only: the kept set's floor applies whatever that setting says, since a
+// reap filling the disk harms the machine whether or not launches are
+// checked. A machine config that can't be read leaves the workspace's or the
+// built-in floor in place.
 func keptDiskFloor(cfg *config.WorkspaceConfig) (int64, string) {
 	var s admission.Settings
 	if gc, err := config.LoadGlobalConfig(); err == nil && gc != nil {
 		s.MachineDiskFloorGiB = gc.AdmissionDiskFloorGiB()
-		s.Disabled = !gc.AdmissionEnabled()
-	}
-	if s.Disabled {
-		return 0, ""
 	}
 	if cfg != nil {
 		s.WorkspaceDiskFloorGiB = cfg.Session.Admission.DiskFloorGiB

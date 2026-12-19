@@ -35,10 +35,13 @@ func registerKeptSetSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the kept set holds "([^"]*)" from the dispatch instance with its recorded sha256$`, theKeptSetHolds)
 	ctx.Step(`^the kept set holds no entry$`, theKeptSetHoldsNoEntry)
 	ctx.Step(`^the kept set of the workspace is on another volume$`, func(ctx context.Context) (context.Context, error) {
-		return theKeptSetIsOnAnotherVolume(ctx, false)
+		return theKeptSetIsOnAnotherVolume(ctx, false, false)
 	})
 	ctx.Step(`^the kept set of the workspace is on another volume attached read-only$`, func(ctx context.Context) (context.Context, error) {
-		return theKeptSetIsOnAnotherVolume(ctx, true)
+		return theKeptSetIsOnAnotherVolume(ctx, true, false)
+	})
+	ctx.Step(`^the kept set of the workspace is on another volume smaller than the free-disk floor$`, func(ctx context.Context) (context.Context, error) {
+		return theKeptSetIsOnAnotherVolume(ctx, false, true)
 	})
 }
 
@@ -231,7 +234,17 @@ func theKeptSetHoldsNoEntry(ctx context.Context) error {
 // skip record prints; the kept set's unit tests cover the copy across
 // volumes through a seam either way. hdiutil's own output goes to stderr as
 // a diagnostic, never into the reason.
-func theKeptSetIsOnAnotherVolume(ctx context.Context, readOnly bool) (context.Context, error) {
+// keptVolumeSize is the size of the volume a cross-volume scenario attaches:
+// above the sandbox's 1 GiB launch floor, so the kept set's free-disk floor
+// lets a move onto it go ahead. The image is sparse, so it takes only the
+// blocks written to it on the runner's disk. keptSmallVolumeSize is under the
+// floor, for the scenario that checks the floor refuses the move.
+const (
+	keptVolumeSize      = "3g"
+	keptSmallVolumeSize = "4m"
+)
+
+func theKeptSetIsOnAnotherVolume(ctx context.Context, readOnly, small bool) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, errors.New("no test state")
@@ -240,8 +253,12 @@ func theKeptSetIsOnAnotherVolume(ctx context.Context, readOnly bool) (context.Co
 	if err != nil {
 		return ctx, skipBecause("no hdiutil on this host, so no other filesystem can be attached without root")
 	}
-	img := filepath.Join(s.sandbox, "keptset.dmg")
-	if out, err := exec.Command(hdiutil, "create", "-quiet", "-size", "4m", "-fs", "HFS+", "-volname", "niwakept", img).CombinedOutput(); err != nil {
+	img := filepath.Join(s.sandbox, "keptset.sparseimage")
+	size := keptVolumeSize
+	if small {
+		size = keptSmallVolumeSize
+	}
+	if out, err := exec.Command(hdiutil, "create", "-quiet", "-type", "SPARSE", "-size", size, "-fs", "HFS+", "-volname", "niwakept", img).CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "kept set: hdiutil create failed: %v %s\n", err, out)
 		return ctx, skipBecause("hdiutil could not create a disk image")
 	}
