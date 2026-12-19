@@ -1,4 +1,5 @@
 ---
+schema: design/v1
 status: Current
 problem: |
   niwa discovers repos from GitHub org sources, but workspaces sometimes need
@@ -23,7 +24,7 @@ rationale: |
 
 ## Status
 
-Proposed
+Current
 
 ## Context and Problem Statement
 
@@ -32,8 +33,8 @@ GitHub API and returns all repos in that org. This works for single-org
 workspaces but falls short when a workspace needs repos from multiple sources:
 
 - A config repo from a personal account (the dot-niwa pattern)
-- A shared tools repo from another org (e.g., using tsukumogami's tools repo
-  in a codespar workspace for its marketplace manifest)
+- A shared tools repo from another org (e.g., using another org's tools repo
+  in a workspace for its marketplace manifest)
 - A fork of an upstream repo
 
 Today, `[repos.X]` overrides only apply to repos that were already discovered.
@@ -65,7 +66,7 @@ in the classified list, and injects them.
 
 ```toml
 [repos.tools]
-url = "git@github.com:tsukumogami/tools.git"
+url = "git@github.com:example-org/tools.git"
 group = "private"
 scope = "tactical"
 ```
