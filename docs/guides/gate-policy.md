@@ -546,8 +546,8 @@ Each entry must name a `.niwa` component with a path under it, and every
 component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
 an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
 wildcard there would reach a `.niwa` in any repository the instance clones
-later. An entry that's empty, absolute, names `.` or `..`, an empty
-component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
+later. An entry that's empty, absolute, starts with `~`, names `.` or `..`,
+an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
 any name on the list below is refused at load with a warning naming the
 entry and why, and the rest of the role is kept. Only the base
 `workspace.toml` gives a role `writes`: an overlay role's list is dropped
@@ -585,6 +585,9 @@ an entry says, and their reason says no role lifts them:
   aren't all lifted;
 - a path with a `..` after a name, since what it names depends on whether
   that name is a link;
+- an edit tool's path that starts with `~` or has space around it, wherever
+  the session stands, since the tool may write somewhere other than the path
+  as given;
 - a write the gate can't place against the instance root.
 
 The path is checked both as written and with every symlink resolved, and
@@ -609,9 +612,12 @@ is one simple command with its redirects:
   With several sources, the copy is lifted only if it isn't recursive and
   doesn't keep links (no `-R`, `-r`, `-a`, `-P` or `-d`, and no long option
   but a few harmless ones), every source is a literal or has a glob in its
-  last component only, and no two literals share a name. So `cp *.sh
-  .../hooks/` is lifted and `cp -R s1/ s2/ .../hooks/` isn't. A glob counts
-  as several sources. `ln` with several is never lifted.
+  last component only, and the literals are plain ASCII names, no two the
+  same. So `cp *.sh .../hooks/` is lifted and `cp -R s1/ s2/ .../hooks/`
+  isn't. A glob counts as several sources. Beside another source, a glob
+  that starts with `*`, `?`, `[` or `-` can match a file named `-R`, so it
+  needs a `--` before it: `cp -- *.sh a.txt .../hooks/`. `ln` with several
+  is never lifted.
 
 The reason says to make one write per Bash call, or to use the Write or Edit
 tool, which a role lifts in the same places. Split that way, each call is

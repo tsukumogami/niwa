@@ -932,7 +932,10 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
 			if known && gate.WakeWrite(expanded, env) {
 				op.Reason = gate.ReasonWakeFiles
-			} else {
+			} else if !strings.HasPrefix(p, "~") && strings.TrimSpace(p) == p {
+				// No role lifts a path starting with ~: the tool writes
+				// under a home directory, and the lift is judged on the path
+				// as given. A path with space around it may be trimmed first.
 				op.LiftPaths = gate.LiftPaths(p, env)
 			}
 			in.Operations = []shellops.Operation{op}
