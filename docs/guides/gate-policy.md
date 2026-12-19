@@ -80,6 +80,7 @@ the `~/.niwa/` protection below.
 | `[gate.release] workflows` | The workflows, by file name or display name, that count as release workflows |
 | `[gate.branches] protected` | Branches a push to which is `protected-push` |
 | `[gate.tools]` | Tool-server entries by operation, plus `forge_servers` and `read` |
+| `[gate] sourced_keeps_dir` | Files that only set the environment, so sourcing one keeps the directory a relative write is checked in (base config only) |
 
 How the entries match:
 
@@ -436,11 +437,12 @@ dispatch started. A run that could only be a script file (`sh f`,
 `sh "$F"`, `. "$F"`) is denied the same way only when another command of the
 line writes text naming `authority` where the line could run it: the words
 of an `echo`, `print` or `printf` (after any `command`, `builtin`, `exec`,
-`nocorrect` or `noglob` in front of it), or a here-document or here-string any command reads when
-that command has an output redirect or an operand (`cat > "$F" <<EOF`,
-`tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with that output going to
-a file, another descriptor, a pipe or a substitution (`printf ... > f; sh
-f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`).
+`nocorrect` or `noglob` in front of it), or a here-document or here-string
+any command reads when that command has an output redirect or an operand
+(`cat > "$F" <<EOF`, `tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with
+that output going to a file, another descriptor, a pipe or a substitution
+(`printf ... > f; sh f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`,
+`echo ... >&3 3>"$F"`).
 Standard error is another descriptor, so `>&2` counts: `echo "authority
 check failed" >&2; sh "$SCRIPT"` is denied, and so is a message naming
 `authority` sent with `>&2` on a line whose command word is a variable. The
@@ -585,7 +587,9 @@ overlay value that would widen is dropped with a warning and the lower
 layer's value stands. The overlay's `[gate.tools] read` list is dropped with
 a warning too, since a read entry lets a call through, and so is any
 `[gate.commands.authority]` entry the base doesn't already map the same way,
-since it would let a grant decide a command an `ask` rule holds.
+since it would let a grant decide a command an `ask` rule holds. An
+overlay's `sourced_keeps_dir` is dropped with a warning for the same reason:
+the base config alone may set it (see [Protected paths](#protected-paths)).
 
 The machine config, `~/.config/niwa/config.toml`, carries one gate key, the
 exemption described below.
@@ -720,6 +724,122 @@ home trees past the bound. Past that budget niwa can't tell which copy a
 file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
+
+A target that starts with an unquoted `~` or `~name` is expanded the way the
+shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
+that account's home from the user database, up to the first `/`. The same
+goes for a `cd` target, and a bare `cd` moves to `HOME`, so
+`cd ~/.claude && echo x > settings.json` is checked as a write to
+`~/.claude/settings.json`. `HOME` is the hook's until the command line
+assigns, exports, reads, loops over or unsets `HOME`; from then on `~` and
+a bare `cd` use the value the line gave it. `PWD` is the directory niwa
+follows through the line's `cd`s until the line writes `PWD`. A `HOME=`
+prefix on one command changes only that command, as in the shell, except
+that `HOME=/x cd` with no directory leaves the directory unknown. A
+variable written where niwa doesn't follow the value leaves `HOME` and
+`PWD` unknown from then on: `eval` text, a trap handler, a sourced file
+(`source f`, `. f`), and a function body, which runs with the caller's
+`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+first character, isn't expanded, as in the shell.
+
+A tilde niwa can't expand (`~name` for an account the user database doesn't
+know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
+after the line wrote `PWD` or lost track of its directory) makes a
+write target, a write operand or a `cd` target unresolved, with the reason
+`tilde`, except that a `cd ~-` goes back as `cd -` does (below); the same
+word anywhere else (`ls ~-`, `cat ~name/x`) is read as
+written. So is a write operand with a `~` after `NAME=` or after a `:` in
+the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
+look accounts up in `/etc/passwd` only, so an account known only to a
+directory service counts as unknown. Write the path out to get past either.
+
+A sourced file (`source f`, `. f`, standard input included) runs in the
+same shell and may change directory, so after one a relative write target
+or write operand is unresolved, with the reason `sourced`:
+`source ./setup.sh && cmd > out` is unresolved. A few files only set the
+environment, and sourcing one keeps the directory: a path whose last two
+parts are `bin/activate` (a Python virtual environment's activate script),
+and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
+`~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
+only in the line's leading segment: every command before it on the line is
+a `cd`, `pushd` or `popd` whose words are all literal, or another such
+source, each a plain command with no assignment or redirection, joined by
+`;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
+requirements.txt`, `cd x && . venv/bin/activate && make > log` and
+`. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
+else before it (a command that writes, a redirection, an assignment, a
+function definition or call, another program, or a compound command such
+as `if`, `{ }`, a loop or a pipeline) leaves the source unresolved, since
+the gate doesn't follow what that command may have written to the file: `rm
+-rf venv && python3 -m venv venv && . venv/bin/activate && make > log` is
+unresolved, and the hint says to run what comes before the source as a
+separate Bash call. The same holds for a source in the text a command runs
+(`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
+since the part before it may be a link, and names compare case-folded, as
+on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
+later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
+no directory. The base config can list more:
+
+```toml
+[gate]
+sourced_keeps_dir = ["/opt/tools/env.sh", "~/.config/dev-env.sh"]
+```
+
+Each entry is an absolute path, a `~/` path under the hook's home, or a
+path relative to the root of the git repository holding the command's
+starting directory, such as `.env` or `scripts/env.sh`, written out with no
+glob, no variable and no `.` or `..` part. A sourced file matches an entry
+when its name, read from the line's directory when it's relative, is the
+same path, so with `.env` listed, `source .env; echo x > notes.txt` is
+checked as usual anywhere in the repository, and `sub/.env` doesn't match.
+A listed file keeps the directory only in the leading segment too, so `set
+-a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
+repository a relative entry matches nothing. An overlay can't set the key:
+its list is ignored with a warning, since it only ever lifts.
+
+Eval text, a trap handler, alias text, a pipeline's last command (zsh runs
+it in the current shell) and a call to a function the line defines also
+run in the same shell. When that text changes directory, the later
+relative write target is unresolved with the reason `moved-dir`, and when
+it sources a file, with `sourced`. A function counts through every
+function the line defines that its body calls, at any depth, wherever on
+the line they are defined. A `cd` to an absolute directory or a known home
+clears either state.
+
+The gate follows the previous directory and the directory stack the line
+itself builds, through moves known to have succeeded. A `cd` that fails
+leaves `OLDPWD` and the stack as they were, so `cd -`, `cd ~-` and `popd`
+are followed only within one list of plain commands joined by `&&` alone:
+the move they go back to and every move after it sit on their left in that
+list, which has no `||`, no pipe, no group or subshell, no negated command
+and isn't itself in a condition (an `if` or `while` condition, the left of
+`&&` or `||`, a `!`). Each command there runs only once the one before it
+succeeded. `cd -` and `cd ~-` then go back to the directory the list's last
+`cd`, `pushd` or `popd` left, and `popd` to the one the list's own `pushd`
+left, so `cd build && make && cd - && echo ok > status.txt` and
+`pushd x && make && popd && echo done > status.txt` are checked in the
+starting directory, and
+`cd ~/.claude && cd /tmp && cd - && echo x > settings.json` is a
+`gate-write`. `set -e` doesn't count: `set -e; cd build; make; cd -; echo
+ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
+the list runs (eval text, alias text, a trap) isn't part of the list.
+
+Anything else is unresolved, with `sourced` when a file was sourced earlier
+in the line and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+outside its list (`cd /tmp; cd -; echo x > notes.txt`,
+`cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
+wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
+plain `cd`, a sourced file or other text that may move came since the
+`pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
+whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
+`pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
+go to a stack entry. Give the target as an absolute path, or join the moves
+and the `cd -` or `popd` with `&&`: a separate command doesn't help, since
+it starts in the same directory.
+
+An edit tool's path starting with `~` is expanded the same way, and checked
+both expanded and as given against the working directory. One whose tilde
+can't be expanded is a gate write.
 
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
