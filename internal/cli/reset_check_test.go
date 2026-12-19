@@ -235,3 +235,51 @@ func TestResetCheck_ANotClonedOrMissingRepoIsSkipped(t *testing.T) {
 	err, stderr := runResetCheck(t)
 	assertResetChecked(t, err, stderr)
 }
+
+func TestResetCheck_ATrackedFileRenamedInCaseOnDiskIsNotAChange(t *testing.T) {
+	_, _, clone := resetCheckInstance(t, func(src string) {
+		writeTestFile(t, filepath.Join(src, "Readme.md"), "readme\n")
+		passGit(t, src, "add", "Readme.md")
+	})
+	probe := filepath.Join(clone, "CaseProbe")
+	writeTestFile(t, probe, "x\n")
+	_, statErr := os.Lstat(filepath.Join(clone, "caseprobe"))
+	os.Remove(probe)
+	if statErr != nil {
+		t.Skip("the file system is case-sensitive")
+	}
+	if err := os.Rename(filepath.Join(clone, "Readme.md"), filepath.Join(clone, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	err, stderr := runResetCheck(t)
+	assertResetChecked(t, err, stderr)
+}
+
+func TestResetCheck_AFileBesideACaseTwinIsStillAChange(t *testing.T) {
+	root, _, clone := resetCheckInstance(t, func(src string) {
+		writeTestFile(t, filepath.Join(src, "Readme.md"), "readme\n")
+		passGit(t, src, "add", "Readme.md")
+	})
+	if err := os.Rename(filepath.Join(clone, "Readme.md"), filepath.Join(clone, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(clone, "new.txt"), "never committed\n")
+
+	err, stderr := runResetCheck(t)
+	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app\n")
+}
+
+func TestResetCheck_ContentChangedUnderACaseTwinNameIsAChange(t *testing.T) {
+	root, _, clone := resetCheckInstance(t, func(src string) {
+		writeTestFile(t, filepath.Join(src, "Readme.md"), "readme\n")
+		passGit(t, src, "add", "Readme.md")
+	})
+	if err := os.Rename(filepath.Join(clone, "Readme.md"), filepath.Join(clone, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(clone, "README.md"), "changed\n")
+
+	err, stderr := runResetCheck(t)
+	assertResetRefused(t, root, err, stderr, "uncommitted changes", "\n  app\n")
+}

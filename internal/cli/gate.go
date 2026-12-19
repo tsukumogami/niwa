@@ -805,7 +805,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			if g.policyErr != nil {
 				return g.policyFailure()
 			}
-			in.Operations = []shellops.Operation{{Kind: shellops.GateWrite, Argv: []string{tool}}}
+			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
+			if gate.WakeWrite(p, env) {
+				op.Reason = gate.ReasonWakeFiles
+			}
+			in.Operations = []shellops.Operation{op}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {

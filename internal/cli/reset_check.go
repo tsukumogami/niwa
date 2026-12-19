@@ -146,7 +146,7 @@ func resetRepoChanged(ctx context.Context, env *removal.Env, r removal.ScanRepos
 	if err != nil {
 		return false, "status: " + err.Error()
 	}
-	if len(out) > 0 {
+	if len(out) > 0 && !onlyCaseTwins(ctx, env, r.WorkTree, out) {
 		return true, ""
 	}
 
@@ -187,6 +187,26 @@ func resetRepoChanged(ctx context.Context, env *removal.Env, r removal.ScanRepos
 		}
 	}
 	return false, ""
+}
+
+// onlyCaseTwins reports whether every entry of a porcelain v2 status is an
+// untracked path that is a tracked file under a name whose case differs only
+// on disk. Anything else, an entry that doesn't parse or an index that can't
+// be read included, is a change.
+func onlyCaseTwins(ctx context.Context, env *removal.Env, workTree string, status []byte) bool {
+	var untracked []string
+	for _, rec := range strings.Split(strings.TrimSuffix(string(status), "\x00"), "\x00") {
+		p, ok := strings.CutPrefix(rec, "? ")
+		if !ok || p == "" {
+			return false
+		}
+		untracked = append(untracked, p)
+	}
+	idx, err := scanOutput(ctx, env, workTree, "ls-files", "-z")
+	if err != nil {
+		return false
+	}
+	return len(removal.DropCaseTwins(workTree, removal.ParseTrackedPaths(string(idx)), untracked)) == 0
 }
 
 // gitlinkChanged compares one gitlink the index records with the submodule

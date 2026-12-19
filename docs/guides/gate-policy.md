@@ -565,6 +565,14 @@ rest), stays protected, as does a brief that's a symlink to one of those
 files or a hard link to `workspace.toml` or `authority.json`, and a `.claude`
 or `.git` directory under it.
 
+A write under `~/.niwa/wake/` (the wake pass's switch `on`, its records under
+`sessions/` and the `needed` stamp) is `gate-write` like the rest of
+`~/.niwa/`, but its reason names the wake pass's files rather than the gate's
+own, and `niwa gate explain` shows the operation's reason as `wake-files`.
+Only niwa writes them: a session that could write the switch would turn the
+wake pass on without the person's confirmation, and one that could write a
+record could mark a wait woken or held.
+
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
@@ -588,6 +596,21 @@ home trees past the bound. Past that budget niwa can't tell which copy a
 file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
+
+`rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
+operand under `--read-batch`, its sources under `--remove-source-files`, the
+files `--log-file`, `--write-batch` and `--only-write-batch` name, and the
+`--backup-dir`, `--partial-dir` and `--temp-dir` directories, both as given
+and under the destination. `find` writes the paths it searches when its
+expression holds `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir`
+whose command writes the file it's given, through a wrapper or a shell's
+`-c` text too, and when it feeds `xargs` running such a command; `-fprint`,
+`-fprint0`, `-fprintf` and `-fls` write the file they name.
+
+So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
+or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
+No workspace setting lifts `gate-write`, so the reason says the path holds
+the gate's files and to name the repository directory instead.
 
 ## `niwa gate hook`
 

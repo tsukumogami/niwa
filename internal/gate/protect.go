@@ -92,6 +92,38 @@ func ProtectedWrite(p string, env PathEnv) bool {
 	return a.sameFile(resolved)
 }
 
+// WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
+// wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
+// marker (on), its needed stamp, its records under sessions/ or its log. It
+// is matched as written and with every symlink resolved. A relative p
+// resolves against env.Cwd, as ProtectedWrite does.
+func WakeWrite(p string, env PathEnv) bool {
+	if p == "" {
+		return false
+	}
+	if !filepath.IsAbs(p) {
+		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
+			return inWakeTree(splitFold(filepath.Clean(p)))
+		}
+		p = filepath.Join(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	return inWakeTree(splitFold(p)) || inWakeTree(splitFold(resolvePath(p)))
+}
+
+var fWake = foldKey("wake")
+
+// inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
+// under it.
+func inWakeTree(cs []string) bool {
+	for i := 0; i+1 < len(cs); i++ {
+		if cs[i] == fNiwa && cs[i+1] == fWake {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveWrites returns a gate-write operation for each write target that is
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. A target's relative path resolves against
@@ -114,7 +146,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		default:
 			e.Cwd = ""
 		}
-		hit := false
+		hit, wakeHit, encloses := false, false, false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -123,15 +155,79 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 					break
 				}
 				hit = ProtectedWrite(m, e)
+				wakeHit = hit && WakeWrite(m, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
+			wakeHit = hit && WakeWrite(w.Path, e)
+			encloses = hit && !wakeHit && enclosesProtected(w.Path, e)
 		}
 		if hit {
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via})
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses}
+			if wakeHit {
+				op.Reason = ReasonWakeFiles
+			}
+			out = append(out, op)
 		}
 	}
 	return out
+}
+
+// enclosesProtected reports whether p, a path ProtectedWrite protects, is
+// protected only because it holds a protected path: an existing directory
+// that no pattern protects, inside no protected tree, holding a protected
+// directory or file below it (. at an instance or workspace root). It
+// decides only the reason's wording, never whether the write is denied.
+func enclosesProtected(p string, env PathEnv) bool {
+	if !filepath.IsAbs(p) {
+		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
+			return false
+		}
+		p = filepath.Join(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	resolved := resolvePath(p)
+	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+		return false
+	}
+	a := newAnchors(env)
+	for _, q := range []string{p, resolved} {
+		if patternProtected(splitFold(q)) || a.inside(q) {
+			return false
+		}
+	}
+	return holdsProtected(resolved) || a.holdsBelow(p) || a.holdsBelow(resolved)
+}
+
+// inside reports whether q lies in a protected tree or is a protected file
+// or niwa directory itself.
+func (a *anchors) inside(q string) bool {
+	t := splitFold(q)
+	for _, tr := range a.trees {
+		if within(t, splitFold(tr)) {
+			return true
+		}
+	}
+	for _, f := range append(append([]string{}, a.files...), a.niwaDirs...) {
+		if ft := splitFold(f); len(ft) == len(t) && within(t, ft) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsBelow reports whether a protected tree, file or niwa directory lies
+// strictly below q.
+func (a *anchors) holdsBelow(q string) bool {
+	t := splitFold(q)
+	for _, group := range [][]string{a.trees, a.files, a.niwaDirs} {
+		for _, f := range group {
+			if ft := splitFold(f); len(ft) > len(t) && within(ft, t) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // globWriters are the write-capable commands whose operands GlobWrites

@@ -48,6 +48,7 @@ func TestGitCommandEnvironmentAndArguments(t *testing.T) {
 		"-c", "log.showSignature=false", "-c", "status.showUntrackedFiles=all", "-c", "core.untrackedCache=false",
 		"-c", "http.proxy=", "-c", "http.sslVerify=true",
 		"-c", "core.trustctime=true", "-c", "core.checkStat=default",
+		"-c", "core.ignorecase=false",
 		"-c", "core.excludesFile=",
 		"status", "--porcelain=v2", "-z", "--ignore-submodules=all", "--untracked-files=all",
 	}

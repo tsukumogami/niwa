@@ -519,7 +519,19 @@ func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked []string, err 
 	if err != nil {
 		return nil, nil, err
 	}
-	return parsePorcelainV1Z(out)
+	dirty, untracked, err = parsePorcelainV1Z(out)
+	if err != nil || len(untracked) == 0 {
+		return dirty, untracked, err
+	}
+	// A tracked file whose case differs only on disk is no untracked file.
+	// An index that can't be read drops nothing.
+	if cfg.caseTwins == nil {
+		return dirty, untracked, nil
+	}
+	if idx, ierr := gitOutput(cfg, treeDir, "ls-files", "-z"); ierr == nil {
+		untracked = cfg.caseTwins(treeDir, parseTrackedPaths(idx), untracked)
+	}
+	return dirty, untracked, nil
 }
 
 // parsePorcelainV1Z splits `git status --porcelain=v1 -z` output: each entry
@@ -845,4 +857,15 @@ func FormatScans(scans []InstanceScan, w io.Writer, workspaceName string) {
 	if workspaceName != "" {
 		fmt.Fprintf(w, `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", workspaceName)
 	}
+}
+
+// parseTrackedPaths splits git ls-files -z output into its paths.
+func parseTrackedPaths(out string) []string {
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
