@@ -169,7 +169,7 @@ func openNamed(base Base, p string) (*namedSource, error) {
 		n.close()
 		return nil, namedOpenError(p, err)
 	}
-	if what := namedTypeRefusal(pre.Mode); what != "" {
+	if what := namedTypeRefusal(uint32(pre.Mode)); what != "" {
 		n.close()
 		return nil, &namedRefusal{what: what}
 	}
@@ -187,7 +187,7 @@ func openNamed(base Base, p string) (*namedSource, error) {
 		n.close()
 		return nil, &namedRefusal{what: "it changed while it was opened"}
 	}
-	if what := namedTypeRefusal(n.st.Mode); what != "" {
+	if what := namedTypeRefusal(uint32(n.st.Mode)); what != "" {
 		n.close()
 		return nil, &namedRefusal{what: what}
 	}
