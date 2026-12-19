@@ -647,16 +647,18 @@ A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
 `source .venv/bin/activate && cmd > out` is unresolved. Eval text, a trap
-handler, and a call to a function the line defines also run in the same
-shell. After any of them the directory isn't followed, and when its text
-changes directory or sources a file, a later relative write target is
-unresolved, with the reason `moved-dir`. A `cd` to an absolute directory
-or a known home clears either state, but only until a `cd -`, `cd ~-`,
-`popd`, or a `pushd` with no directory or with `+N` or `-N`. Each of those
-goes back to a directory the gate doesn't follow, so either state, once
-set anywhere earlier in the line, holds again after one. Give the target
-as an absolute path, or run the `source` or the text as a command of its
-own, since the next command then starts from the real directory.
+handler, alias text, a pipeline's last command (zsh runs it in the current
+shell) and a call to a function the line defines also run in the same
+shell. When that text changes directory or sources a file, a later
+relative write target is unresolved, with the reason `moved-dir`. A
+function counts through every function the line defines that its body
+calls, at any depth, wherever on the line they are defined. A `cd` to an
+absolute directory or a known home clears either state. The gate doesn't
+follow the previous directory or the directory stack, so a `cd -`,
+`cd ~-`, `popd`, or a `pushd` with no directory or with `+N` or `-N` sets
+it again, with `sourced` when a file was sourced earlier in the line and
+`moved-dir` otherwise. Give the target as an absolute path: a separate
+command doesn't help, since only the working directory carries over to it.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
