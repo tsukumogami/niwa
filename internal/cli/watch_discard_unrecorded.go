@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -198,24 +197,6 @@ func judgeListedJobDir(root, instance, jobDir string) ([]removal.Check, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
 	defer cancel()
 	return removal.EvaluateHand(ctx, removal.Unit{Name: filepath.Base(instance), InstancePath: empty, JobDir: jobDir}, policy).Checks, nil
-}
-
-// jobDirsOfInstance is every job directory whose session ran in the instance
-// or below it. An entry whose state can't be read names no directory and is
-// passed over.
-func jobDirsOfInstance(jobsRoot, instance string) []string {
-	entries, err := os.ReadDir(jobsRoot)
-	if err != nil {
-		return nil
-	}
-	var dirs []string
-	for _, e := range entries {
-		dir := filepath.Join(jobsRoot, e.Name())
-		if js, ok := jobstate.Decode(filepath.Join(dir, "state.json")); ok && rootedAt(js.Cwd, instance) {
-			dirs = append(dirs, dir)
-		}
-	}
-	return dirs
 }
 
 // noteLeftJobDirs records, for the result of a review whose record holds no
