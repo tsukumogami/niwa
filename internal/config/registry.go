@@ -195,6 +195,14 @@ type GlobalSettings struct {
 	// merges on this host. Stored untyped and validated by GatePolicy, so a
 	// wrong type is an invalid value instead of failing the decode.
 	GateExemptInstances any `toml:"gate_exempt_instances,omitempty"`
+	// OnGatePolicyFailure is what a workspace policy that can't load leaves a
+	// session: "reads" (the default) lets exact read-only forms through,
+	// "closed" fails every command that could be gated. A machine key only,
+	// since the workspace config is the thing that failed to load. Stored
+	// untyped and validated by GatePolicy. Its name starts with neither
+	// gate_ nor authority_: an older niwa refuses an unknown key with
+	// either prefix, failing every policy on the host, and ignores this one.
+	OnGatePolicyFailure any `toml:"on_gate_policy_failure,omitempty"`
 	// Principal names the person dispatches on this machine act for, as the
 	// lineage entry records it when no parent passes one down. It is opt-in
 	// and read from here only: no workspace or overlay key, OS account or
