@@ -692,20 +692,22 @@ instance is missed:
   `/parallel/` (where parallel looks when `XDG_CONFIG_HOME` is unset), and,
   when the hook's environment sets them, `$PARALLEL_HOME/` and each
   `$XDG_CONFIG_DIRS` entry's `parallel/`. The `will-cite` marker directly
-  inside one of these directories isn't protected. A repo's own `.parallel/`,
-  `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
+  inside one of these directories isn't protected, and neither are
+  `~/.parallel/tmp/` and `~/.parallel/semaphores/` with all they hold, where
+  parallel keeps its own working files; a link or a `..` that leads out of
+  them is judged by where it leads. A repo's own `.parallel/`, `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
   read it; those names are protected only in a relative path whose directory
   the gate can't tell, which could be the home directory.
 
 GNU parallel's configuration is a person's to change, from a terminal outside
 any agent session; no workspace setting or role lifts it today. The refusal
-says so instead of naming the gate's own files, and `niwa gate explain` shows
-the operation's reason as `parallel-config`. A scoped way
-to lift `gate-write` for paths outside the gate's own surface is tracked in
-#1254, and these paths are covered by it only if it comes to include paths
-under the home directory. The `PARALLEL_HOME` and `XDG_CONFIG_DIRS`
-directories come from the environment the hook itself runs with, which is
-the session's. A value that a later command sets for itself and the hook
+says so instead of naming the gate's own files, and says to write the full
+path of a target that isn't parallel's configuration, since a relative path
+the gate can't place is matched by name. `niwa gate explain` shows the
+operation's reason as `parallel-config`. A way for a role to lift these
+writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+`XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
+with, which is the session's. A value that a later command sets for itself and the hook
 never sees names a directory this list doesn't hold.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job

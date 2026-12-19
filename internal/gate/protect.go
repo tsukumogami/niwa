@@ -351,6 +351,20 @@ var (
 	fWillCite    = foldKey("will-cite")
 )
 
+// parallelWorkDirs are the directories under ~/.parallel where parallel
+// keeps its own working files. They hold no configuration, and people clean
+// them up.
+var parallelWorkDirs = []string{"tmp", "semaphores"}
+
+func isParallelWorkDir(c string) bool {
+	for _, d := range parallelWorkDirs {
+		if c == foldKey(d) {
+			return true
+		}
+	}
+	return false
+}
+
 func isClaudeDir(c string) bool {
 	for _, d := range claudeDirs {
 		if c == foldKey(d) {
@@ -373,6 +387,8 @@ func parallelNamed(cs []string) bool {
 	last := len(cs) - 1
 	for i, c := range cs {
 		switch {
+		case c == fParallel && i < last && isParallelWorkDir(cs[i+1]):
+			return false
 		case c == fParallel, c == fDotConfig && i < last && cs[i+1] == fParallelDir:
 			dir := i
 			if c == fDotConfig {
@@ -447,10 +463,14 @@ type anchors struct {
 	// trees are directories whose whole contents are protected.
 	trees []string
 	// parallelTrees are GNU parallel's config directories: protected like
-	// trees, except for the will-cite marker directly inside one. The
-	// hard-link check reads them on their own budget, so a large one
-	// doesn't crowd the trees out.
+	// trees, except for the will-cite marker directly inside one and what
+	// parallelWork opens. The hard-link check reads them on their own
+	// budget, so a large one doesn't crowd the trees out.
 	parallelTrees []string
+	// parallelWork are parallel's working directories under ~/.parallel
+	// (parallelWorkDirs), open with all they hold, unless a config
+	// directory lies inside one.
+	parallelWork []string
 	// niwaDirs are the workspace root's and the instance's .niwa
 	// directories: protected like trees, except the checkouts under their
 	// worktrees/ directory, whose contents are repo files, and the briefs
@@ -536,6 +556,19 @@ func newAnchors(env PathEnv) *anchors {
 		for _, d := range env.ParallelConfigDirs {
 			addParallel(d)
 		}
+		// Only ~/.parallel is followed through a link here: a working
+		// directory that is itself a link opens its own name and not the
+		// place it leads to.
+		for _, home := range []string{h, env.AccountHome} {
+			if home == "" || !filepath.IsAbs(home) {
+				continue
+			}
+			for _, pd := range withResolved([]string{filepath.Join(home, ".parallel")}) {
+				for _, d := range parallelWorkDirs {
+					a.parallelWork = append(a.parallelWork, filepath.Join(pd, d))
+				}
+			}
+		}
 	}
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
@@ -610,7 +643,7 @@ func (a *anchors) covers(q string) bool {
 	}
 	for _, tr := range a.parallelTrees {
 		at := splitFold(tr)
-		if within(at, t) || within(t, at) && !parallelMarker(t, len(at)) {
+		if within(at, t) || within(t, at) && !parallelMarker(t, len(at)) && !a.inParallelWork(t, at) {
 			return true
 		}
 	}
@@ -649,6 +682,19 @@ func (a *anchors) covers(q string) bool {
 			if within(dt, t) && exists(filepath.Join(d, "niwa")) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// inParallelWork reports whether the folded path t is one of parallel's
+// working directories or lies in one, seen from the config directory at. A
+// config directory inside a working directory (PARALLEL_HOME set there) stays
+// protected.
+func (a *anchors) inParallelWork(t, at []string) bool {
+	for _, d := range a.parallelWork {
+		if w := splitFold(d); within(t, w) && !within(at, w) {
+			return true
 		}
 	}
 	return false
@@ -758,8 +804,9 @@ func (a *anchors) concreteFiles() []string {
 	for _, d := range a.pathDirs {
 		out = append(out, filepath.Join(d, "niwa"))
 	}
-	out = append(out, treeFiles(a.trees)...)
-	for _, f := range treeFiles(a.parallelTrees) {
+	out = append(out, treeFiles(a.trees, nil)...)
+	work := func(tree, dir string) bool { return a.inParallelWork(splitFold(dir), splitFold(tree)) }
+	for _, f := range treeFiles(a.parallelTrees, work) {
 		if splitFold(filepath.Base(f))[0] != fWillCite {
 			out = append(out, f)
 		}
@@ -768,14 +815,18 @@ func (a *anchors) concreteFiles() []string {
 }
 
 // treeFiles lists the regular files under trees, in order, stopping after
-// maxAnchorFiles entries in all.
-func treeFiles(trees []string) []string {
+// maxAnchorFiles entries in all. A directory skip reports true for, given
+// the tree and the directory, isn't read; nil skips none.
+func treeFiles(trees []string, skip func(tree, dir string) bool) []string {
 	var out []string
 	budget := maxAnchorFiles
 	for _, tr := range trees {
 		_ = filepath.WalkDir(tr, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
+			}
+			if skip != nil && d.IsDir() && skip(tr, p) {
+				return filepath.SkipDir
 			}
 			budget--
 			if budget <= 0 {
