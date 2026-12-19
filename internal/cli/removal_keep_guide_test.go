@@ -19,6 +19,7 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 	guide := guideKeepsSection(t)
 	const id = "0a000000-0000-4000-8000-00000000000a"
 	set := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	asked := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name  string
 		now   time.Time
@@ -29,6 +30,12 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 		{"activity", set, removal.SessionFacts{ID: id, Activity: set.Add(-time.Hour)}},
 		{"unreadable wait", set, removal.SessionFacts{ID: id, Wait: removal.SessionWait{Unreadable: true}}},
 		{"due wait", set.Add(15 * 24 * time.Hour), removal.SessionFacts{ID: id, Wait: removal.SessionWait{Present: true, Reason: "needs the release token", SetAt: set}}},
+		{"koto wait", set, removal.SessionFacts{ID: id, KotoWait: removal.KotoWait{
+			State: removal.KotoWaitInEffect, WaitID: "w-0123456789ab", HasTime: true, TimeAt: set.Add(14 * 24 * time.Hour), RecordedAt: set,
+		}}},
+		{"koto wait can't tell", asked, removal.SessionFacts{ID: id, KotoWait: removal.KotoWait{
+			State: removal.KotoWaitCantTell, Reason: "the waits command timed out after 5s", AskedAt: asked,
+		}}},
 	}
 	printed := map[string]bool{}
 	for _, c := range cases {
@@ -65,6 +72,10 @@ func TestGuideKeepsSectionStatesWhatDoesNotKeep(t *testing.T) {
 		// The three facts and the unreadable-record keep.
 		"**Mode.** The session's mode is `interactive`. That's true whether dispatch, a person or an agent set it.",
 		"**Wait record.** The session holds a wait record (`niwa wait`).",
+		"**Koto wait.** When the workspace configures a waits command (`[session.answers.waits]`",
+		"With no waits table nothing is asked and nothing is kept for koto.",
+		"A unit kept for a koto wait goes once the waits command no longer reports a wait in effect",
+		"A record is never removed while the directory is still there",
 		"**A person's turn.** The session's transcript shows a person typed a prompt or answered a permission prompt within the last 72 hours.",
 		"A mode record or wait record that's there but can't be read keeps the unit.",
 		// The reason, look-again date and due wording.

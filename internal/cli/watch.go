@@ -1995,13 +1995,10 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	if err != nil {
 		return "", fmt.Errorf("provisioning contained instance: %w", err)
 	}
-	// Provisioning (its plugin pre-warm and the workspace's setup scripts)
-	// is all that has written into the instance yet, so the files it left
-	// outside the repositories are niwa's: recorded with their hashes, the
-	// removal rule doesn't keep a discarded or rolled-back session's
-	// instance on them while they still hold those bytes. A failure only
-	// warns: a file left unrecorded keeps the instance, which loses nothing.
-	recordProvisionedFiles(stderr, "watch", provRes.Path)
+	// Create recorded the files provisioning left outside the repositories as
+	// niwa's (workspace.RecordProvisionedFiles), so the removal rule doesn't
+	// keep a discarded or rolled-back session's instance on them while they
+	// still hold those bytes.
 	return provRes.Path, nil
 }
 

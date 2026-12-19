@@ -348,13 +348,10 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		renderNotices(cmd.ErrOrStderr(), res.Notices)
 		return fmt.Errorf("niwa: error: provisioning instance for session %s: %w", payload.SessionID, err)
 	}
-	// The session hasn't been handed the instance yet, so the files
-	// provisioning (its plugin pre-warm and the workspace's setup scripts)
-	// left outside the repositories are niwa's: recorded with their hashes,
-	// the reap that later judges this instance doesn't keep it on them while
-	// they still hold those bytes. The warning goes to stderr; stdout stays
-	// the one JSON document.
-	recordProvisionedFiles(cmd.ErrOrStderr(), "instance from-hook", res.Path)
+	// Create recorded the files provisioning left outside the repositories as
+	// niwa's (workspace.RecordProvisionedFiles) before the session was handed
+	// the instance, so the reap that later judges it doesn't keep it on them
+	// while they still hold those bytes.
 
 	mapping := workspace.SessionMapping{
 		SessionID:      payload.SessionID,

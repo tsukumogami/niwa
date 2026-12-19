@@ -3,7 +3,9 @@ package authority
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -300,6 +302,18 @@ type CheckDoc struct {
 	// settle. PermissionMode is left out when no launch record was read.
 	PermissionMode       string `json:"permission_mode,omitempty"`
 	PermissionModeSource string `json:"permission_mode_source,omitempty"`
+	// RoleEntries are the roles the session holds, each with where it holds
+	// it from and the command entries it gets (SetRoleCommands,
+	// SetMachineRoles). Left out when the session holds no role.
+	RoleEntries []CheckRole `json:"roles,omitempty"`
+	// Machine is this host's identity and the instance's created time, as
+	// a machine config's [[instance_roles]] entry names them, for a session
+	// niwa didn't dispatch only (SetMachine).
+	Machine *CheckMachine `json:"machine,omitempty"`
+	// RootSession is, for a session niwa didn't dispatch at an instance
+	// root, its own id and whether the root binding names it
+	// (SetRootSession).
+	RootSession *CheckRootSession `json:"root_session,omitempty"`
 	// GateTable is GateTableUnreadable when the CLI couldn't read the
 	// workspace's [gate] table, so no point lists its operations.
 	GateTable string       `json:"gate_table,omitempty"`
@@ -336,6 +350,183 @@ type CheckDoc struct {
 	// withheld says the record's change withholds at least one authority,
 	// which takes the roles' commands away (RoleCommandRoles).
 	withheld bool
+}
+
+// CheckRole is one role a check answer's session holds: its name, where the
+// session holds it from (SourceLaunchRecord or SourceMachineSetting), and the
+// command entries the gate lets it run past an ask rule, each as its words
+// joined by one space. Withheld says niwa authority change withheld an
+// authority from the session, which keeps the role and takes its commands
+// away, so Commands is empty.
+type CheckRole struct {
+	Name     string   `json:"name"`
+	Source   string   `json:"source"`
+	Commands []string `json:"commands"`
+	Withheld bool     `json:"withheld,omitempty"`
+}
+
+// CheckMachine is what a machine config's [[instance_roles]] entry has to
+// name for the instance: this host's identity (MachineID) and the created
+// time in the instance's .niwa/instance.json, RFC 3339 in UTC. Either is
+// left out when niwa can't read it.
+type CheckMachine struct {
+	Identity        string `json:"identity,omitempty"`
+	InstanceCreated string `json:"instance_created,omitempty"`
+}
+
+// CheckRootSession is a session at an instance root that niwa didn't
+// dispatch: its own id, as its Claude Code session record names it, and
+// whether the root binding passes the reader's checks, was written on this
+// host and names that id.
+type CheckRootSession struct {
+	SessionID string `json:"session_id"`
+	Bound     bool   `json:"bound"`
+}
+
+// SetRoleCommands records a bound answer's roles: each role its record holds,
+// with source SourceLaunchRecord and its command entries as p declares them
+// now. When niwa authority change withheld an authority from the session,
+// each role is listed with no commands and marked withheld. Any other answer
+// is left as it is.
+func (d *CheckDoc) SetRoleCommands(p Policy) {
+	if d.State != StateBound {
+		return
+	}
+	d.RoleEntries = checkRoles(p, d.roles, SourceLaunchRecord, d.withheld)
+}
+
+// SetMachineRoles records the roles a session niwa didn't dispatch holds
+// from the machine config as the session bound at its instance root, with
+// source SourceMachineSetting and their command entries as p declares them.
+// Any other answer, and an empty list, is left as it is.
+func (d *CheckDoc) SetMachineRoles(p Policy, roles []string) {
+	if d.State != StateNotDispatched || len(roles) == 0 {
+		return
+	}
+	d.RoleEntries = checkRoles(p, roles, SourceMachineSetting, false)
+}
+
+// checkRoles is one CheckRole per role name, in name order, each with its
+// command entries as p declares them now, or none and the withheld mark.
+func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckRole {
+	names := dedupSorted(roles)
+	if len(names) == 0 {
+		return nil
+	}
+	out := make([]CheckRole, 0, len(names))
+	for _, name := range names {
+		r := CheckRole{Name: name, Source: source, Commands: []string{}, Withheld: withheld}
+		if !withheld {
+			for _, c := range RoleCommandsFor(p, []string{name}, source) {
+				r.Commands = append(r.Commands, c.Text())
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// SetMachine records this host's identity and the instance's created time,
+// either of which may be unknown ("" and the zero time). With neither the
+// answer carries no machine object. Only a not-dispatched answer takes it:
+// a bound or record-unusable answer is a dispatched worker's, which writes
+// no [[instance_roles]] entry, so the host identity never reaches one.
+func (d *CheckDoc) SetMachine(identity string, created time.Time) {
+	if d.State != StateNotDispatched {
+		d.Machine = nil
+		return
+	}
+	m := CheckMachine{Identity: identity}
+	if !created.IsZero() {
+		m.InstanceCreated = created.UTC().Format(time.RFC3339Nano)
+	}
+	if m == (CheckMachine{}) {
+		d.Machine = nil
+		return
+	}
+	d.Machine = &m
+}
+
+// SetRootSession records, for a not-dispatched answer, the calling session's
+// own id and whether the root binding names it. A bound or record-unusable
+// answer is a dispatched session's, which no root binding concerns, so it
+// is left as it is.
+func (d *CheckDoc) SetRootSession(sessionID string, bound bool) {
+	if d.State != StateNotDispatched {
+		return
+	}
+	d.RootSession = &CheckRootSession{SessionID: sessionID, Bound: bound}
+}
+
+// identityPattern is the shape of the identities MachineID gives: a host
+// UUID or a machine-id. An identity outside it prints quoted.
+var identityPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
+
+// plainName is a role name or identity as the plain answer prints it: as it
+// is when it matches pattern, else quoted with Go escaping, so a value a
+// hand-edited record or host gives can't paint the terminal or start a line.
+func plainName(s string, pattern *regexp.Regexp) string {
+	if pattern.MatchString(s) {
+		return s
+	}
+	return strconv.Quote(s)
+}
+
+// rolesLine is the plain answer's Roles line, "" when the session holds no
+// role.
+func (d CheckDoc) rolesLine() string {
+	if len(d.RoleEntries) == 0 {
+		return ""
+	}
+	parts := make([]string, len(d.RoleEntries))
+	for i, r := range d.RoleEntries {
+		what := "no commands"
+		switch {
+		case r.Withheld:
+			what = "commands withheld"
+		case len(r.Commands) > 0:
+			quoted := make([]string, len(r.Commands))
+			for j, c := range r.Commands {
+				quoted[j] = strconv.Quote(c)
+			}
+			what = strings.Join(quoted, ", ")
+		}
+		source := r.Source
+		if source != SourceLaunchRecord && source != SourceMachineSetting {
+			source = "unknown"
+		}
+		parts[i] = plainName(r.Name, namePattern) + " from " + source + ": " + what
+	}
+	return "Roles: " + strings.Join(parts, "; ") + "\n"
+}
+
+// machineLine is the plain answer's Machine line, "" with no machine object.
+func (d CheckDoc) machineLine() string {
+	if d.Machine == nil {
+		return ""
+	}
+	identity := "no identity"
+	if d.Machine.Identity != "" {
+		identity = "identity " + plainName(d.Machine.Identity, identityPattern)
+	}
+	created := "no instance created time"
+	if d.Machine.InstanceCreated != "" {
+		created = "instance created " + d.Machine.InstanceCreated
+	}
+	return "Machine: " + identity + ", " + created + "\n"
+}
+
+// rootSessionLine is the plain answer's Root session line, "" with no
+// root_session object.
+func (d CheckDoc) rootSessionLine() string {
+	if d.RootSession == nil {
+		return ""
+	}
+	bound := "not bound"
+	if d.RootSession.Bound {
+		bound = "bound"
+	}
+	return "Root session: " + plainName(d.RootSession.SessionID, sessionIDPattern) + ", " + bound + "\n"
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
@@ -630,6 +821,11 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 // the terminal.
 // A bound answer prints one reason line per grant entry after its grant
 // line (ReasonLine), the reason quoted with Go escaping.
+//
+// After the state's own lines come the Roles, Machine and Root session
+// lines, each only when the answer carries the fact. A command entry is
+// always quoted, and a role name, identity or session id outside its
+// pattern is quoted, each with Go escaping.
 func (d CheckDoc) Text() string {
 	var b strings.Builder
 	switch d.State {
@@ -655,6 +851,9 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: not dispatched (%s)\n", d.Reason)
 		b.WriteString("grant: none\n")
 	}
+	b.WriteString(d.rolesLine())
+	b.WriteString(d.machineLine())
+	b.WriteString(d.rootSessionLine())
 	if d.GateTable == GateTableUnreadable {
 		b.WriteString("gate table: unreadable, so no operation is listed\n")
 	}

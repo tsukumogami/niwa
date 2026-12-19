@@ -46,8 +46,14 @@ const MaxQuotedRunes = 200
 // of a bound block.
 var Labels = []string{"Principal: ", "Parent: ", "Escalation target: ", "Level: ", "Permission mode: "}
 
+// RolesLabel starts the one line a bound block carries for a session holding
+// a role, right after the labelled lines. A session holding none has no such
+// line.
+const RolesLabel = "Roles: "
+
 // Check returns every way a bound block breaks the layout rules, or nil:
-// header first, one line per label in order, then Authority lines, then the
+// header first, one line per label in order, at most one Roles line, then
+// Authority lines, then the
 // statements unchanged and last; no rune in Unicode Cc or Cf other than the
 // line feeds between lines; no quoted value longer than MaxQuotedRunes; and
 // every line is one the layout allows. header is the block's first line and
@@ -87,6 +93,9 @@ func Check(block, header string, statements []string) []string {
 		}
 	}
 	middle := lines[1+len(Labels) : len(lines)-len(statements)]
+	if len(middle) > 0 && strings.HasPrefix(middle[0], RolesLabel) {
+		middle = middle[1:]
+	}
 	if len(middle) == 0 {
 		add("no Authority line")
 	}
@@ -96,7 +105,7 @@ func Check(block, header string, statements []string) []string {
 		}
 	}
 	for _, l := range lines {
-		for _, label := range append(slices.Clone(Labels), "Authority: ") {
+		for _, label := range append(slices.Clone(Labels), RolesLabel, "Authority: ") {
 			for _, at := range unquotedIndexes(l, label) {
 				if at != 0 {
 					add("label %q appears outside a quoted value in %q", label, l)

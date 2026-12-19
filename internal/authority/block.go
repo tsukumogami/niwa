@@ -149,7 +149,8 @@ func AnswerPermissionMode(ans CheckDoc) string {
 // the brief or the prompt. Every value from outside a closed vocabulary goes
 // through Sanitize.
 //
-// A bound answer gives one labelled line per fact, then one Authority line
+// A bound answer gives one labelled line per fact, a Roles line when the
+// session holds a role (rolesLine), then one Authority line
 // per held authority this niwa knows, or "Authority: none", then the nine
 // statements. A record-unusable answer, and any state this build doesn't
 // know, says the grant couldn't be read and names niwa authority check. A
@@ -166,6 +167,7 @@ func RenderBlock(ans CheckDoc, permissionMode string) string {
 		b.WriteString("Escalation target: " + escalationText(ans.Parent) + "\n")
 		b.WriteString("Level: " + blockLevelText(ans.Level) + "\n")
 		b.WriteString("Permission mode: " + permissionModeText(permissionMode) + "\n")
+		b.WriteString(rolesLine(ans))
 		b.WriteString(authorityLines(ans))
 	case StateNotDispatched:
 		b.WriteString("This session wasn't dispatched by niwa, so niwa holds no grant for it.\n")
@@ -252,6 +254,34 @@ func permissionModeText(mode string) string {
 		return mode
 	}
 	return Sanitize(mode)
+}
+
+// rolesLine is the Roles line naming the roles the answer's launch record
+// holds, in name order, or "" when it holds none, so the block of a session
+// with no role is the one it was before roles were shown. A name outside the
+// role-name pattern goes through Sanitize, so a line break or control
+// character in it can't start a line of its own. Once niwa authority change
+// has withheld an authority, the line says the roles' commands are withheld,
+// as the gate gives such a session none. It never names the machine
+// identity, which the block doesn't carry.
+func rolesLine(ans CheckDoc) string {
+	names := dedupSorted(ans.HeldRoles())
+	if len(names) == 0 {
+		return ""
+	}
+	shown := make([]string, len(names))
+	for i, n := range names {
+		if namePattern.MatchString(n) {
+			shown[i] = n
+		} else {
+			shown[i] = Sanitize(n)
+		}
+	}
+	line := "Roles: " + strings.Join(shown, ", ")
+	if ans.withheld {
+		line += " (commands withheld)"
+	}
+	return line + "\n"
 }
 
 // authorityLines is one Authority line per authority the answer holds and

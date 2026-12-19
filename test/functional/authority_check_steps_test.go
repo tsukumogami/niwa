@@ -89,10 +89,15 @@ var checkSessionInstance = regexp.MustCompile(`("session": \{\s*"session_id": "[
 // level's level_since), which is the dispatch's own launch time.
 var checkSinceTime = regexp.MustCompile(`("(?:level_)?since": )"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"`)
 
+// checkMachine matches the machine object, which holds the host's own
+// identity (or none, on a host that has none) and the instance's created
+// time.
+var checkMachine = regexp.MustCompile(`("machine": )\{[^}]*\}`)
+
 // theCheckDocumentIs compares the last check's stdout with want, every
 // dispatch id written as <dispatch-id>, the session's instance as
-// <instance> and every since-when time as <time>, after checking it
-// exited 0.
+// <instance>, every since-when time as <time> and the machine object as
+// <machine>, after checking it exited 0.
 func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	s := getState(ctx)
 	if s == nil {
@@ -104,6 +109,7 @@ func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	got := recordDispatchIDs.ReplaceAllString(s.stdout, `"${1}dispatch_id": "<dispatch-id>"`)
 	got = checkSessionInstance.ReplaceAllString(got, `${1}"<instance>"`)
 	got = checkSinceTime.ReplaceAllString(got, `${1}"<time>"`)
+	got = checkMachine.ReplaceAllString(got, `${1}"<machine>"`)
 	if strings.TrimSpace(got) != strings.TrimSpace(want.Content) {
 		return fmt.Errorf("check printed\n%s\nwant\n%s", got, want.Content)
 	}
