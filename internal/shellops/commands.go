@@ -3249,6 +3249,24 @@ var parallelWrites = map[string]bool{
 	"--tmpdir": true, "--tempdir": true,
 }
 
+// parallelDirEntry stands for the files parallel makes inside a --results
+// or --tmpdir directory.
+const parallelDirEntry = "parallel-entry"
+
+// parallelIntoDir reports whether opt's value names a directory parallel
+// writes files into: --tmpdir's always, and --results' unless it ends in
+// .csv, .tsv or .json, which parallel writes as one file.
+func parallelIntoDir(opt, val string) bool {
+	switch opt {
+	case "--tmpdir", "--tempdir":
+		return true
+	case "--results", "--result", "--res":
+		ext := strings.ToLower(path.Ext(val))
+		return ext != ".csv" && ext != ".tsv" && ext != ".json"
+	}
+	return false
+}
+
 // parallelNumber are the short options whose value is a number, and
 // whether it may have a fraction.
 var parallelNumber = map[byte]bool{'H': false, 'l': true}
@@ -3293,6 +3311,12 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 				// A replace string in the path is filled per job.
 				bad = ReasonParallelOption
 			case val != "" && val != "-":
+				if parallelIntoDir(opt, val) {
+					// parallel writes into the directory, not over it, so
+					// the write is a file below it: a directory that only
+					// holds a protected one isn't written.
+					val = path.Join(val, parallelDirEntry)
+				}
 				writes = append(writes, arg{val: val, literal: true})
 			}
 			return
