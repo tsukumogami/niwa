@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -261,9 +262,30 @@ const UnattendedPersonKey = "[global] unattended_person_commands"
 var unattendedPersonNames = []string{"destroy"}
 
 // UnattendedPersonCommand reports whether [global]
-// unattended_person_commands names command.
+// unattended_person_commands names command. The key is a list of command
+// names from a closed set; any other value is an error naming the key, and
+// the caller treats it as naming nothing. A nil receiver or an absent key
+// names nothing.
 func (g *GlobalConfig) UnattendedPersonCommand(command string) (bool, error) {
-	return false, nil
+	if g == nil || g.Global.UnattendedPersonCommands == nil {
+		return false, nil
+	}
+	list, ok := g.Global.UnattendedPersonCommands.([]any)
+	if !ok {
+		return false, fmt.Errorf("invalid %s: it is a list of command names, such as [\"destroy\"]", UnattendedPersonKey)
+	}
+	found := false
+	for _, v := range list {
+		name, ok := v.(string)
+		if !ok || !slices.Contains(unattendedPersonNames, name) {
+			return false, fmt.Errorf("invalid %s: %v is not a command it can name; it names only %s",
+				UnattendedPersonKey, v, strings.Join(unattendedPersonNames, ", "))
+		}
+		if name == command {
+			found = true
+		}
+	}
+	return found, nil
 }
 
 // Principal returns the declared principal, "" when none is declared. A

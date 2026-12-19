@@ -87,6 +87,9 @@ func TestProtectedPathWrites(t *testing.T) {
 		{"cp payload.json link.json", repo, true},
 		{"cp payload.json cfg/authority.json", repo, true},
 		{"tee link.json < payload.json", repo, true},
+		// The machine config holds [global] unattended_person_commands,
+		// which lets a caller with no terminal destroy as a person.
+		{"printf 'unattended_person_commands = [\"destroy\"]\\n' >> " + filepath.Join(env.Home, ".config", "niwa", "config.toml"), inst, true},
 		{"echo x > notes.txt", repo, false},
 		{"echo x > notes.txt", inst, false},
 		{"cp a.txt b.txt", repo, false},

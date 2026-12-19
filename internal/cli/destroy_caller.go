@@ -93,7 +93,7 @@ func destroyCallerRefusal(root, instanceDir string, place attribution.Attributio
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return destroyRefuse(clidoc.ReasonCallerUnplaced, "cannot destroy %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it destroys nothing; %s; %s", name, place.Evidence, personRuns(run), destroyUndone)
+		return destroyRefuse(clidoc.ReasonCallerUnplaced, "cannot destroy %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it destroys nothing; %s%s; %s", name, place.Evidence, personRuns(run), unattendedAdds(place), destroyUndone)
 	case !place.Identified():
 		return destroyRefuse(clidoc.ReasonUnboundSession, "cannot destroy %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; %s", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns(run), destroyUndone)
 	}
@@ -154,5 +154,15 @@ func destroyWorkspaceRefusal(root, run string, place attribution.Attribution) er
 	case !place.Identified():
 		reason = clidoc.ReasonUnboundSession
 	}
-	return destroyRefuse(reason, "cannot destroy the workspace at %s: only a person destroys a whole workspace, and niwa doesn't place this caller as one (%s); %s; %s", root, place.Evidence, personRuns(run), destroyUndone)
+	return destroyRefuse(reason, "cannot destroy the workspace at %s: only a person destroys a whole workspace, and niwa doesn't place this caller as one (%s); %s%s; %s", root, place.Evidence, personRuns(run), unattendedAdds(place), destroyUndone)
+}
+
+// unattendedAdds is the route a refusal adds for a caller whose only mark is
+// that it has no controlling terminal, the one placement the machine key
+// lets through, and "" for any other caller.
+func unattendedAdds(place attribution.Attribution) string {
+	if place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal {
+		return "; " + unattendedRoute
+	}
+	return ""
 }

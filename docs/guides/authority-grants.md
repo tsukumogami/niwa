@@ -1095,7 +1095,14 @@ What each placement may do:
   its instance in its manager's subtree by its dispatch id. The agent may
   destroy the instance only when there is at least one such session and
   every one is in its subtree. An instance no session records is a person's
-  to destroy (`not-dispatched`), and so is the whole workspace.
+  to destroy (`not-dispatched`), and so is the whole workspace. A scheduled
+  job with no terminal is refused too, unless the machine config lists the
+  command in `[global] unattended_person_commands = ["destroy"]`. That key
+  lets through only a caller whose one mark is that it has no terminal (no
+  caller key, no agent variable, every ancestor read and none an agent). It
+  never lets through an agent or a caller with an ancestor niwa couldn't read,
+  only the machine config is read for it, and each use is recorded in
+  `~/.niwa/unattended.log` with the command and the instance.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
   and a Codex worker after a resume, and, outside the commands that place

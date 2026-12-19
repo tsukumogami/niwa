@@ -101,6 +101,20 @@ and a caller with no terminal that isn't a dispatched session. --force
 doesn't reach this check. A ! command typed in an agent session runs as that
 session.
 
+A scheduled job (cron, a launchd job, a systemd unit) has no terminal, so it
+is refused too unless the machine config (~/.config/niwa/config.toml, or
+$XDG_CONFIG_HOME/niwa/config.toml) lists the command:
+
+  [global]
+  unattended_person_commands = ["destroy"]
+
+The key lets through, as a person, only a caller whose one mark is that it
+has no terminal: no caller key, no agent variable, every ancestor read and
+none an agent. It never lets through an agent or a caller with an ancestor
+niwa couldn't read, and a workspace's or overlay's config can't set it. Each
+use is recorded in ~/.niwa/unattended.log with the command and the instance
+or workspace root; a use that can't be recorded isn't let through.
+
 By default, destroy refuses an instance that holds work it can't prove is
 safe to lose, and removes nothing. It refuses on everything its scan of the
 repositories finds (uncommitted, unpushed and stashed work, among others) and
