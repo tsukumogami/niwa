@@ -1663,13 +1663,17 @@ second session there never meets the instance's lock. The pass sends at
 most eight wakes: a wake takes one of the eight just before it claims the
 wait, after every limit and the switch, so a held wake never takes one, and
 a wake that ends up sending nothing hands its back. The order decides who
-gets them first: a session whose last log line is `deferred` for the same
-wait goes before every other, oldest line first; then the earliest met
-`time` item; then waits with no met `time` item, by session id. Since the
-wakes run at the same time, the order among the later ones is best effort.
+sends: a session whose last log line is `deferred` for the same wait goes
+before every other, oldest line first; then the earliest met `time` item;
+then waits with no met `time` item, by session id. Wakes start in that
+order, and though they run at the same time, a wake waits to take its slot
+until every wake before it has taken one or ended without reaching that
+step, so the eight go to the first eight in order that get that far, however
+long each takes. A slot handed back goes to the next wake still waiting.
 A wake that finds the eight taken claims nothing, is logged `deferred` with
 the reason `pass-full`, gets a line on the pass's output, and goes first on
-the next pass.
+the next pass. So does a wake still waiting on an earlier one after the
+pass's 60-second budget, so one stuck wake can't hold up the pass.
 
 `niwa wake status` says what releases each hold, and shows a session whose
 last log line is a refusal or a deferral the record doesn't already show

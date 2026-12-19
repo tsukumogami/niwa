@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -36,6 +37,10 @@ type boundFixture struct {
 	// gather, when above zero, holds each delivery until that many run at
 	// once, or a second passes.
 	gather int
+	// delay holds a session's delivery that long before its hooks run.
+	delay map[string]time.Duration
+	// refuse makes retaskCore refuse a session before its hooks run.
+	refuse map[string]bool
 }
 
 const boundWaitsScript = `sid=$(sed -n 's/.*"session_id": *"\([^"]*\)".*/\1/p')
@@ -88,6 +93,10 @@ func newBoundFixture(t *testing.T) *boundFixture {
 		// Long enough that a second wake in the same instance, run at the
 		// same time, would overlap this one.
 		time.Sleep(20 * time.Millisecond)
+		time.Sleep(b.delay[v.SessionID])
+		if b.refuse[v.SessionID] {
+			return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, errors.New("another niwa command holds the instance lock")
+		}
 		return inner(ctx, v, c)
 	}
 	return b
@@ -173,14 +182,57 @@ func TestWakePassSendsEightAtOnceAndDefersTheRest(t *testing.T) {
 	if got := b.state(t, boundSession(9)); got != wake.StateDelivered {
 		t.Fatalf("the deferred session is %s after the next pass, want it sent first", got)
 	}
-	// The eight newer sessions run at once for the seven sends left, so
-	// which of them loses is best effort; exactly one does.
-	got := deferredLines(t, b.home)
-	if len(got) != 2 || got[0] != boundSession(9) || got[1] < boundSession(10) || got[1] > boundSession(17) {
-		t.Fatalf("deferred lines = %v, want session 9's and one of the newer sessions'", got)
+	// The seven sends left go in the pass's order, so the last of the eight
+	// newer sessions by it, session 17, is the one deferred.
+	if got := b.state(t, boundSession(17)); got != "none" {
+		t.Fatalf("session 17 is %s, want it deferred", got)
 	}
-	if st := b.state(t, got[1]); st != "none" {
-		t.Fatalf("the deferred session %s is %s, want no record", got[1], st)
+	if got := deferredLines(t, b.home); !reflect.DeepEqual(got, []string{boundSession(9), boundSession(17)}) {
+		t.Fatalf("deferred lines = %v", got)
+	}
+	// The pass after that sends session 17 first.
+	b.run(t)
+	if got := b.state(t, boundSession(17)); got != wake.StateDelivered {
+		t.Fatalf("session 17 is %s after the next pass, want it sent", got)
+	}
+}
+
+// A held wake before a sendable one in the pass's order takes no slot: of
+// nine due wakes whose first is held, the eight after it are all sent.
+func TestWakePassAnEarlierHoldLeavesItsSlot(t *testing.T) {
+	b := newBoundFixture(t)
+	wakeStoppedOnPurpose = func(s workerSnapshot) (bool, error) { return s.View.SessionID == boundSession(1), nil }
+	b.add(t, 1, 9, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	b.run(t)
+	if b.sent != 8 {
+		t.Fatalf("sent %d, want the eight after the held one", b.sent)
+	}
+	if got := b.state(t, boundSession(1)); got != wake.StateHeld {
+		t.Fatalf("session 1 is %s, want held", got)
+	}
+	for n := 2; n <= 9; n++ {
+		if got := b.state(t, boundSession(n)); got != wake.StateDelivered {
+			t.Fatalf("session %d is %s, want delivered", n, got)
+		}
+	}
+	if got := deferredLines(t, b.home); len(got) != 0 {
+		t.Fatalf("deferred lines = %v", got)
+	}
+}
+
+// The earliest wake in order gets its slot even when it reaches PreDeliver
+// last: with nine sendable and the first slow, the first is sent and the
+// ninth, last in order, is deferred.
+func TestWakePassASlowEarliestWakeKeepsItsSlot(t *testing.T) {
+	b := newBoundFixture(t)
+	b.delay = map[string]time.Duration{boundSession(1): 300 * time.Millisecond}
+	b.add(t, 1, 9, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	b.run(t)
+	if got := b.state(t, boundSession(1)); got != wake.StateDelivered {
+		t.Fatalf("the slow earliest session is %s, want it sent", got)
+	}
+	if got := deferredLines(t, b.home); !reflect.DeepEqual(got, []string{boundSession(9)}) {
+		t.Fatalf("deferred lines = %v, want session 9's", got)
 	}
 }
 
@@ -254,6 +306,71 @@ func TestWakePassNeverWakesTwoAtOnceInOneInstance(t *testing.T) {
 	}
 	if got := deferredLines(t, b.home); len(got) != 0 {
 		t.Fatalf("deferred lines = %v", got)
+	}
+}
+
+// A wake retaskCore refuses before its hooks run still resolves its place
+// in the order: the wakes after it go on, and the first refused leaves its
+// slot to the ninth.
+func TestWakePassARefusalBeforeTheHooksResolvesItsPlace(t *testing.T) {
+	b := newBoundFixture(t)
+	b.refuse = map[string]bool{boundSession(1): true}
+	b.add(t, 1, 9, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	start := time.Now()
+	b.run(t)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("the pass took %v; the wakes after the refused one waited on it", d)
+	}
+	if b.sent != 8 || b.state(t, boundSession(9)) != wake.StateDelivered {
+		t.Fatalf("sent %d, session 9 %s; want the eight after the refused one sent", b.sent, b.state(t, boundSession(9)))
+	}
+}
+
+// The slots are handed out in index order: a take waits for every earlier
+// index to resolve, by taking a slot or by ending without one; a slot given
+// back goes to the next take; and a wait past wakeSlotWait finds no slot.
+func TestWakeSlotsGoInIndexOrder(t *testing.T) {
+	s := &wakeSlots{left: 1}
+	got := make(chan bool)
+	go func() { got <- s.take(1) }()
+	select {
+	case <-got:
+		t.Fatal("index 1 took a slot before index 0 resolved")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if !s.take(0) {
+		t.Fatal("index 0 found no slot")
+	}
+	if <-got {
+		t.Fatal("index 1 took a slot index 0 had")
+	}
+
+	s = &wakeSlots{left: 1}
+	go func() { got <- s.take(1) }()
+	s.resolve(0)
+	if !<-got {
+		t.Fatal("index 1 found no slot after index 0 ended without one")
+	}
+
+	s = &wakeSlots{left: 1}
+	if !s.take(0) {
+		t.Fatal("index 0 found no slot")
+	}
+	s.give()
+	if !s.take(1) {
+		t.Fatal("the slot given back didn't go to index 1")
+	}
+
+	old := wakeSlotWait
+	t.Cleanup(func() { wakeSlotWait = old })
+	wakeSlotWait = 50 * time.Millisecond
+	s = &wakeSlots{left: 8}
+	if s.take(1) {
+		t.Fatal("index 1 took a slot while index 0 never resolved")
+	}
+	s.resolve(0)
+	if !s.take(2) {
+		t.Fatal("index 2 found no slot once index 0 resolved and index 1's wait ran out")
 	}
 }
 

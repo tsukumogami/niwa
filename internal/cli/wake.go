@@ -68,8 +68,9 @@ retask's path, at most eight at the same time and never two at once for
 sessions of one instance, so each hold is recorded with its own reason. At
 most eight wakes are sent a pass: a wake takes a send just before it
 claims, so a held wake takes none. A session deferred by the last pass goes
-first, then the earliest met time item; a wake that finds the eight sends
-taken is logged deferred and sent first by the next pass.
+first, then the earliest met time item, and the sends go in that order; a
+wake that finds the eight sends taken is logged deferred and sent first by
+the next pass.
 
 A due wake is held, and nothing sent, when the session's unit is marked
 over (unit-over), a person stopped it with niwa stop and hasn't had a turn
@@ -454,9 +455,10 @@ const wakeDeliveriesPerPass = 8
 // effect with a met item that the session's record doesn't show woken. Then
 // it puts the due wakes in order and hands each to retaskCore, at most
 // wakeDeliveriesPerPass at the same time and never two at once for sessions
-// of one instance: first the sessions the last pass deferred, then the rest.
+// of one instance, starting them in the pass's order.
 // The hooks hold a wake under its own reason, and a wake about to send takes
-// one of the pass's wakeDeliveriesPerPass slots just before it claims; one
+// one of the pass's wakeDeliveriesPerPass slots just before it claims, in the
+// pass's order whatever the timing (see wakeSlots); one
 // that finds none left is logged deferred and the next pass sends it first.
 // The pass writes no record; the wake's hooks do, under the
 // instance lock. It prints one line per session it acted on or couldn't
@@ -499,46 +501,113 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 		}
 	}
 	orderDue(home, due)
-	// The sessions the last pass deferred run first, apart, so they take
-	// slots before any later session can.
-	var first, rest []dueWake
-	for _, d := range due {
-		if d.deferredAt != nil {
-			first = append(first, d)
-		} else {
-			rest = append(rest, d)
-		}
+	for i := range due {
+		due[i].index = i
 	}
-	slots := &wakeSlots{left: wakeDeliveriesPerPass}
-	deliverWakes(ctx, home, checks, slots, first, out)
-	deliverWakes(ctx, home, checks, slots, rest, out)
+	deliverWakes(ctx, home, checks, &wakeSlots{left: wakeDeliveriesPerPass}, due, out)
 	checks.finish()
 	return nil
 }
 
-// wakeSlots are the sends a pass has left. A wake takes one at the last
+// wakeSlotWait bounds how long a wake waits for the wakes before it in the
+// pass's order to settle their slots; past it, the wake is deferred. A
+// variable so a test can shorten it.
+var wakeSlotWait = wakePassBudget
+
+// wakeSlots are the sends a pass has left, handed out in the pass's order.
+// Each due wake has its index in that order. A wake takes a slot at the last
 // step of PreDeliver, just before its claim, so only a wake about to send
-// takes one; a held or refused wake takes none.
+// takes one, and its take waits until every wake before it has resolved its
+// slot question: it took a slot, found none, or ended without reaching the
+// slot step (held, refused, can't tell, an error, or retaskCore refusing
+// before the hooks ran). So the eight sends go to the first eight in order
+// that reach the step, however the wakes in flight are timed.
+//
+// A slot given back after a claim that sent nothing goes to whichever wake
+// still unresolved takes next, the earliest such by index since takes go in
+// index order; a wake that already found none left stays deferred.
 type wakeSlots struct {
-	mu   sync.Mutex
-	left int
+	mu       sync.Mutex
+	left     int
+	resolved map[int]bool
+	next     int           // the lowest index not resolved yet
+	changed  chan struct{} // closed and replaced whenever next or left moves
 }
 
-// take takes a slot, reporting false when none is left.
-func (s *wakeSlots) take() bool {
+// changedLocked is the channel the next change closes.
+func (s *wakeSlots) changedLocked() chan struct{} {
+	if s.changed == nil {
+		s.changed = make(chan struct{})
+	}
+	return s.changed
+}
+
+// signalLocked wakes every take waiting for a change.
+func (s *wakeSlots) signalLocked() {
+	if s.changed != nil {
+		close(s.changed)
+		s.changed = nil
+	}
+}
+
+// resolveLocked marks index i resolved and moves next past every resolved
+// index.
+func (s *wakeSlots) resolveLocked(i int) {
+	if s.resolved == nil {
+		s.resolved = map[int]bool{}
+	}
+	if s.resolved[i] {
+		return
+	}
+	s.resolved[i] = true
+	for s.resolved[s.next] {
+		s.next++
+	}
+	s.signalLocked()
+}
+
+// resolve marks index i resolved without a slot, if it isn't already: the
+// wake ended without reaching the slot step. Every wake's delivery calls it
+// as it ends, on every path.
+func (s *wakeSlots) resolve(i int) {
+	s.mu.Lock()
+	s.resolveLocked(i)
+	s.mu.Unlock()
+}
+
+// take waits until every index before i is resolved, then takes a slot,
+// reporting false when none is left, and marks i resolved either way. A wait
+// past wakeSlotWait reports false: a stuck earlier wake can't hold the pass.
+func (s *wakeSlots) take(i int) bool {
+	timeout := time.NewTimer(wakeSlotWait)
+	defer timeout.Stop()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.left <= 0 {
-		return false
+	for s.next < i {
+		ch := s.changedLocked()
+		s.mu.Unlock()
+		select {
+		case <-ch:
+			s.mu.Lock()
+		case <-timeout.C:
+			s.mu.Lock()
+			s.resolveLocked(i)
+			return false
+		}
 	}
-	s.left--
-	return true
+	ok := s.left > 0
+	if ok {
+		s.left--
+	}
+	s.resolveLocked(i)
+	return ok
 }
 
 // give hands back a slot a wake took and then sent nothing with.
 func (s *wakeSlots) give() {
 	s.mu.Lock()
 	s.left++
+	s.signalLocked()
 	s.mu.Unlock()
 }
 
@@ -554,6 +623,9 @@ type dueWake struct {
 	// deferredAt is the time of the session's last log line when that line
 	// is deferred for this wait, nil otherwise.
 	deferredAt *time.Time
+	// index is the wake's place in the pass's order, which its slot take
+	// keeps.
+	index int
 }
 
 // readWake reads one session's wait and reports whether it is due.
@@ -714,9 +786,12 @@ func deliverWakes(ctx context.Context, home string, checks *wakeChecks, slots *w
 
 // deliverWake wakes one due session through retaskCore.
 func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wakeSlots, d dueWake, out io.Writer) {
+	// However the wake ends, its slot question is resolved, so no later
+	// wake waits on it.
+	defer slots.resolve(d.index)
 	c, v, a := d.c, d.v, d.a
 	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
-	w.slots = slots
+	w.slots, w.slotIndex = slots, d.index
 	res, err := wakeRetaskCore(ctx, v, w.caller(a))
 	switch {
 	case err == nil && res.Outcome == retaskDelivered:

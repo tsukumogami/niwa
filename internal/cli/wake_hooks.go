@@ -115,6 +115,7 @@ type wakeRun struct {
 	// slots are the pass's sends left, nil for no bound; slotTaken says
 	// this run took one.
 	slots     *wakeSlots
+	slotIndex int // the wake's place in the pass's order
 	slotTaken bool
 }
 
@@ -444,11 +445,11 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 		return w.hold(s, rec, met, switchOffHold)
 	}
 	if w.slots != nil {
-		if !w.slots.take() {
+		if !w.slots.take(w.slotIndex) {
 			// Change-only, so a wake deferred pass after pass keeps its
 			// oldest line, the one the next pass's order reads.
 			w.logChanged(wake.Entry{At: now, Event: wake.EventDeferred, Reason: wakeReasonPassFull, Met: met})
-			return wakeRefusal(wakeReasonPassFull, "the pass has sent its %d wakes; the next pass sends this one first", wakeDeliveriesPerPass)
+			return wakeRefusal(wakeReasonPassFull, "the %d sends of this pass went to wakes before this one in its order, or those didn't settle within the pass's budget; the next pass sends this one first", wakeDeliveriesPerPass)
 		}
 		w.slotTaken = true
 	}
