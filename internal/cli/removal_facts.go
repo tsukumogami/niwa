@@ -66,7 +66,9 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		if c.Mapping == nil || review[c.Mapping.SessionID] || (c.Mapping.Handle != "" && review[c.Mapping.Handle]) {
 			continue
 		}
-		act := sessionActivity(c, now)
+		// The person's last turn is the read the wake pass's quiet period
+		// and wake limit use, so the two can't disagree on who typed.
+		act := activityDoc(lastPersonTurn(c, now))
 		own := sessionModeFact(c.WorkspaceRoot, c)
 		mode := removalMode(own)
 		deleted := sessionDeleted(jobsDir, c)
