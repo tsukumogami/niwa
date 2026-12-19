@@ -236,12 +236,18 @@ func bindRootSpliced(text string) bool {
 // (case folded) and a shell runs text the classifier couldn't read, such as
 // printf output with a format directive (printf 'niwa authority b%s'
 // ind-root | sh). That text could finish bind-root however the line splits
-// it, and no prefix check can see every split. A parallel line whose
-// options can't be read (a PARALLEL value the line sets, a profile, an
-// option parallel's specification lacks) counts the same, since those
-// options can make any word a replace string. The cost: a line that pipes
-// formatted text naming authority into a shell is denied too, and so is a
-// parallel line naming authority whose options can't be read.
+// it, and no prefix check can see every split. A shell's text built at run
+// time counts the same: a process substitution or a script file the line
+// writes (sh <(printf ...), printf ... > f; sh f), and text eval runs, so
+// they are denied here rather than falling to the unresolved rule, which
+// only asks a session no dispatch started. The cost: a line that runs
+// such text naming authority is denied too. A split of the word authority
+// itself isn't seen here; it falls to the unresolved rule, with the bind
+// command's own placement check behind it. A parallel line whose options
+// can't be read (a PARALLEL value the line sets, a profile, an option
+// parallel's specification lacks) counts too, since those options can make
+// any word a replace string, so a parallel line naming authority whose
+// options can't be read is denied.
 func bindRootUnreadText(in Input) bool {
 	authority := false
 	for _, w := range bindRootTokens(in.Text) {
@@ -254,7 +260,11 @@ func bindRootUnreadText(in Input) bool {
 		return false
 	}
 	for _, op := range in.Operations {
-		if !op.Resolved() && (op.Reason == shellops.ReasonNonLiteralText || op.Reason == shellops.ReasonParallelOption) {
+		if op.Resolved() {
+			continue
+		}
+		switch op.Reason {
+		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonParallelOption:
 			return true
 		}
 	}
