@@ -1511,7 +1511,8 @@ With the switch on, its first line names who turned it on, the principal and
 when. A marker that doesn't record a person reads `switch: off; the marker
 can't be read as a person's` with the reason. There's one line for each
 dispatched session that has a record: its state, the reason when there is
-one, the wait id and the time of its last change.
+one, the wait id and the time of its last change. A held line ends with what
+releases the hold, as below.
 
 **The waits command.**
 
@@ -1550,8 +1551,10 @@ document for both reads.
 **What a pass does.** For every dispatched session of every registered
 workspace, the pass reads its wait. A wait in effect with a met item, whose
 record doesn't show it woken already, is handed to retask's core as caller
-`wake`. Under the instance's lock, the wake reads the switch, the session's
-state, its record and its wait again before it stops or sends anything, and
+`wake`. Under the instance's lock, the wake reads the session's record, its
+state, its wait, the limits (see [when a session is
+held](#when-a-session-is-held) below) and the switch before it stops or sends
+anything, and reads the record, the wait, two of the limits and the switch
 once more just before the send, and only then claims the wait in the
 session's record. It wakes only a stopped session: one still running is left
 alone and never stopped (a live idle one is refused with `running`). A
@@ -1609,14 +1612,85 @@ with the session and the record's own wait id, and send nothing that pass.
 No later pass sends that wait; the session's current wait, if it's another,
 goes ahead on the next pass.
 
+**Once per wait.** A wait gets one turn. A second item of the same wait
+coming true sends nothing, and neither does a later pass. Two runs that
+reach one session at once both need its instance lock: the one that gets it
+first claims, and the other finds the claim or the settled record and is
+refused `already-woken`. A newer wait id is a new wait, and it's woken once
+in its turn.
+
+**When a session is held.** After the record, the session's state and the
+wait, and before the switch, the wake reads four limits, in this order. The
+first that applies holds the wake: the record reads `held` with that reason,
+the wake log gets one `held` line, and nothing is sent. Since the limits come
+before the switch, turning the switch on releases none of them. A hold whose
+reason changes is written again with a new `held_since`; the same reason
+keeps it. The limits are fixed, with no configuration key.
+
+| Reason | Holds a session when | Released by |
+|---|---|---|
+| `unit-over` | its instance carries a valid over mark ([over-command.md](over-command.md)) | nothing: the removal takes the unit |
+| `stopped-on-purpose` | a person stopped it with `niwa stop`, and no turn in it is newer than that stop | the person's next turn in the session, typed or sent with `niwa retask` |
+| `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
+| `quiet-period` | a person typed in it within the last 15 minutes | the end of the 15 minutes |
+
+The wake count is kept in the session's record and carried across wait ids.
+A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
+turn newer than the count's start begins it again at zero. The person's last
+turn is read the way the removal keep's 72-hour activity window reads it
+([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
+two never disagree on what counts as a person typing: a turn niwa sent
+doesn't. When niwa can't tell when a person last typed, the wake is refused
+`cant-tell`, nothing is held and the count is left as it stands. Just before
+the claim, the wake reads the wake limit and the quiet period once more.
+
+**niwa stop and claude stop.** `niwa stop` writes the session's stop note
+with `by: "niwa stop"`, and that's what marks a stop as a person's. The
+`claude stop` command, or a session that ends on its own, leaves no note,
+and niwa can't tell either from a clean end, so the session is woken as
+usual. A stop note retask writes for its own stop names its caller instead
+(`cli`, `watch`, `observe`, `authority-change` or `wake`), and one with no
+`by`, as an older niwa wrote, isn't a person's stop either. A note that
+fails its strict read refuses the wake as `cant-tell`. A transcript that
+can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
+a turn that would release it.
+
+**Eight at once.** A pass reads every session's wait first, one at a time,
+and only then sends. It sends at most eight wakes a pass, all at the same
+time, but never two at once for sessions of one instance, so a second
+session there never meets the instance's lock. The order: a session whose
+last log line is `deferred` for the same wait goes first, oldest line
+first; then the earliest met `time` item; then waits with no met `time`
+item, by session id. Each wake past the eighth is logged `deferred` with the
+reason `pass-full`, gets a line on the pass's output, and is sent first by
+the next pass.
+
+`niwa wake status` says what releases each hold, and shows a session whose
+last log line is a refusal or a deferral the record doesn't already show
+past:
+
+```text
+4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
+4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; a person stopped it with niwa stop, and their next turn in the session releases it
+4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it
+4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit
+4b1c0000-5555-4555-8555-555555555555: deferred (pass-full) for wait w-1a2b3c4d5e6f at 2026-12-18T10:06:13Z
+```
+
+Every reason word a record or a `held`, `refused` or `deferred` line can
+carry is in the "Wake hold reasons" table of
+[program-results.md](program-results.md#wake-hold-reasons). No alert is sent
+for a hold yet.
+
 **The wake log.** `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
 `niwa.wake.log/v1` object per line: `held`, `delivered`, `sent-unconfirmed`,
-`refused` (with the reason word), `outcome-lost`, `cant-tell` and `unknown`
-(with the reason word of a `checks` item that couldn't be read), each with
-the wait id, session id and workspace. A `refused`, `held` or `unknown` line
-isn't written again while its wait id and reason match the last line logged
-for that session, so a session refused on every pass leaves one line, not one
-a pass.
+`refused` (with the reason word), `outcome-lost`, `cant-tell`, `unknown`
+(with the reason word of a `checks` item that couldn't be read) and
+`deferred` (reason `pass-full`), each with the wait id, session id and
+workspace. A `refused`, `held`, `unknown` or `deferred` line isn't written
+again while its wait id and reason match the last line logged for that
+session, so a session refused on every pass leaves one line, not one a
+pass.
 
 Watch reviews, sessions with a live dialog and running the pass on a timer
 come in later steps; today the pass runs when `niwa wake run` is run.

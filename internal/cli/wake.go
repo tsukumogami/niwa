@@ -68,6 +68,13 @@ at the same time, never two at once for sessions of one instance. A session
 deferred by the last pass goes first, then the earliest met time item; each
 wake past the eighth is logged deferred and sent by a later pass.
 
+A due wake is held, and nothing sent, when the session's unit is marked
+over (unit-over), a person stopped it with niwa stop and hasn't had a turn
+in it since (stopped-on-purpose), it has been woken 10 times since a person
+last typed in it (wake-limit), or a person typed in it within the last 15
+minutes (quiet-period). These are read before the switch, so turning the
+switch on releases none of them; niwa wake status says what does.
+
 With the switch off (niwa wake on was never run, or niwa wake off was), a
 due wake is recorded held, with reason switch-off, and nothing is sent; the
 first pass after niwa wake on sends it. A wake a run claimed and never
