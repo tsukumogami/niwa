@@ -968,7 +968,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		case liveWaiting:
 			prior = r.waitingPrior
 		}
-		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, r.pending); err != nil {
+		if err := noteStopSeen(v.Root, r.transcript, v.SessionID, prior, c.Kind, r.pending); err != nil {
 			return r.refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell a call that waited on approval from one cut mid-run, so retask didn't stop it", v.SessionID, err)
 		}
 		// Read before the stop: the stopped row no longer shows the pid.
@@ -1586,7 +1586,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	}
 	r.res.Outcome = retaskUnconfirmed
 	stopped := "retask stopped it again"
-	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.pending); err != nil {
+	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.c.Kind, r.pending); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellToken(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellToken(r.target))

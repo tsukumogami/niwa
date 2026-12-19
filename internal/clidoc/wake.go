@@ -43,3 +43,49 @@ var wakeUnknownReasons = []Reason{
 func WakeUnknownReasons() []Reason {
 	return append([]Reason(nil), wakeUnknownReasons...)
 }
+
+// The reason words a wake record, or a held, refused or deferred line of the
+// wake log, carries when the word isn't one of retask's refusal words: why
+// the wake pass held, refused or put off a session's wake. A refused line
+// may also carry a retask refusal word, from the retask path the wake runs
+// through. Adding a word here without adding it to the "Wake hold reasons"
+// table of docs/guides/program-results.md fails the page test.
+const (
+	WakeHoldSwitchOff        = "switch-off"
+	WakeHoldRunning          = "running"
+	WakeHoldRunningOverdue   = "running-overdue"
+	WakeHoldAlreadyWoken     = "already-woken"
+	WakeHoldOutcomeLost      = "outcome-lost"
+	WakeHoldWaitChanged      = "wait-changed"
+	WakeHoldNotMet           = "not-met"
+	WakeHoldCantTell         = "cant-tell"
+	WakeHoldRecordUnreadable = "record-unreadable"
+	WakeHoldStoppedOnPurpose = "stopped-on-purpose"
+	WakeHoldWakeLimit        = "wake-limit"
+	WakeHoldQuietPeriod      = "quiet-period"
+	WakeHoldUnitOver         = "unit-over"
+	WakeHoldPassFull         = "pass-full"
+)
+
+var wakeHoldReasons = []Reason{
+	{WakeHoldSwitchOff, "The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake"},
+	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live session in any other state the wake reaches is refused with this word and holds nothing"},
+	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route"},
+	{WakeHoldAlreadyWoken, "The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent"},
+	{WakeHoldOutcomeLost, "A run claimed the wait and ended before it settled; the wait is spent and gets no wake"},
+	{WakeHoldWaitChanged, "Read again under the lock, the session's wait is no longer the one the pass read"},
+	{WakeHoldNotMet, "Read again under the lock, no item of the wait is met"},
+	{WakeHoldCantTell, "niwa can't tell something the wake needs: the wait, the stop note, or when a person last typed in the session"},
+	{WakeHoldRecordUnreadable, "The session's wake record can't be read or written"},
+	{WakeHoldStoppedOnPurpose, "A person stopped the session with niwa stop; their next turn in it releases the hold"},
+	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold"},
+	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
+	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
+	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
+}
+
+// WakeHoldReasons returns every wake hold reason word with its meaning, in
+// the order the reference page lists them.
+func WakeHoldReasons() []Reason {
+	return append([]Reason(nil), wakeHoldReasons...)
+}

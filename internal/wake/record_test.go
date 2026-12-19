@@ -50,6 +50,43 @@ func TestRecordRoundTrip(t *testing.T) {
 	}
 }
 
+// The wake count and the time it began round-trip, an older record with
+// neither reads as no wakes, and AddWake sets the start only on the first.
+func TestRecordWakeCount(t *testing.T) {
+	home := t.TempDir()
+	r := testRecord("/w/inst")
+	first := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	r.AddWake(first)
+	r.AddWake(first.Add(time.Hour))
+	if r.Wakes != 2 || r.WakesSince == nil || !r.WakesSince.Equal(first) {
+		t.Fatalf("after two wakes: %d since %v", r.Wakes, r.WakesSince)
+	}
+	quiet := first.Add(15 * time.Minute)
+	r.QuietUntil = &quiet
+	if err := WriteRecord(home, HeldInstanceLock("/w/inst"), r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadRecord(home, "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Wakes != 2 || !got.WakesSince.Equal(first) || !got.QuietUntil.Equal(quiet) {
+		t.Fatalf("read back %+v", got)
+	}
+	path, _ := RecordPath(home, "sess-1")
+	old := `{"schema":"niwa.wake.record/v1","session_id":"sess-1","wait_id":"w-1","running_session_id":"run-1","instance":"/w/inst","state":"delivered"}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ReadRecord(home, "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Wakes != 0 || got.WakesSince != nil || got.QuietUntil != nil {
+		t.Fatalf("an older record reads %+v", got)
+	}
+}
+
 func TestWriteRecordNeedsItsInstanceLock(t *testing.T) {
 	home := t.TempDir()
 	for name, lock := range map[string]InstanceLock{

@@ -31,6 +31,7 @@ const (
 	// wakeUnknownSection is read apart from the reason words, since
 	// config-unreadable is both a refusal word and an unknown reason.
 	wakeUnknownSection = "## Wake unknown reasons"
+	wakeHoldSection    = "## Wake hold reasons"
 )
 
 // pageExitRow matches an exit code table row, whose first cell is the code.
@@ -243,6 +244,35 @@ func TestPageListsEveryWakeUnknownReason(t *testing.T) {
 	for _, r := range WakeUnknownReasons() {
 		if row, ok := onPage[r.Word]; ok && normalizeMeaning(row) != normalizeMeaning(r.Meaning) {
 			t.Errorf("wake unknown reason %q means %q in internal/clidoc but %q on %s", r.Word, normalizeMeaning(r.Meaning), normalizeMeaning(row), pagePath)
+		}
+	}
+}
+
+// The wake hold reasons are the page's "Wake hold reasons" table, word for
+// word and meaning for meaning, and none is also a retask refusal word.
+func TestPageListsEveryWakeHoldReason(t *testing.T) {
+	lines := pageSection(t, readPage(t), wakeHoldSection)
+	var pkg []string
+	for _, r := range WakeHoldReasons() {
+		pkg = append(pkg, r.Word)
+	}
+	compareSets(t, "wake hold reason", pkg, tableWords(lines))
+	if len(pkg) != 14 {
+		t.Errorf("%d wake hold reasons, want the 14 a wake record or log line can carry", len(pkg))
+	}
+	onPage := pageRowMeanings(lines)
+	for _, r := range WakeHoldReasons() {
+		if row, ok := onPage[r.Word]; ok && normalizeMeaning(row) != normalizeMeaning(r.Meaning) {
+			t.Errorf("wake hold reason %q means %q in internal/clidoc but %q on %s", r.Word, normalizeMeaning(r.Meaning), normalizeMeaning(row), pagePath)
+		}
+	}
+	refusal := map[string]bool{}
+	for _, r := range Reasons() {
+		refusal[r.Word] = true
+	}
+	for _, w := range pkg {
+		if refusal[w] {
+			t.Errorf("wake hold reason %q is also a retask refusal word", w)
 		}
 	}
 }

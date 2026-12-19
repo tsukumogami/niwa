@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -101,6 +102,11 @@ type scopeLoad struct {
 
 // wakeChecks decides one pass's checks items.
 type wakeChecks struct {
+	// mu keeps one call at a time: the pass's deliveries run at once and
+	// each one's hooks decide checks items from the cache, filling the
+	// scopes map and the gate's configuration cache as they go.
+	mu sync.Mutex
+
 	home   string
 	gate   *answerGate
 	out    io.Writer
@@ -144,6 +150,11 @@ func newWakeChecks(home string, gate *answerGate, out, errOut io.Writer) *wakeCh
 // still running), when the wait has no checks item, or when the pass is
 // inside the spacing window.
 func (c *wakeChecks) evaluate(ctx context.Context, root string, a *wake.Answer) string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c == nil || !hasChecksItem(a) {
 		return ""
 	}
@@ -169,6 +180,11 @@ func (c *wakeChecks) evaluate(ctx context.Context, root string, a *wake.Answer) 
 // making no request and logging nothing: a pull request the pass didn't read,
 // or couldn't, leaves its item not met.
 func (c *wakeChecks) applyCached(root string, a *wake.Answer) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c == nil || c.mode != forgeReading {
 		return
 	}
@@ -368,6 +384,11 @@ func (c *wakeChecks) rateLow() bool {
 // its first read, and the latest rate-limit answer. A pass that made no read
 // and heard no rate leaves the stamp as it was.
 func (c *wakeChecks) finish() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c == nil || (!c.wroteStart && c.rate == nil) {
 		return
 	}

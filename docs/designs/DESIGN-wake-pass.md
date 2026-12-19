@@ -572,10 +572,13 @@ can never send a second one.
 A lost wake is acted on, not only shown. The pass raises it to a person
 through the session watcher's alert route (`internal/observe/alert.go`), the
 route `niwa observe alert set` keeps. The send moves behind a function both
-daemons call, so the wake uses the route's withhold-text rule, its fault
-kinds and its store. The alert says which session lost a wake for which wait
-and that `niwa retask` will deliver one by hand. It goes out once per lost
-wait id, kept in the wake record, and gets no repeats, since nothing ends it
+daemons call, so the wake uses the route and its fault kinds. Its alerts
+always withhold session text, and the wake keeps its own marks of what it
+sent rather than observe's alert store, whose repeats and cleared messages
+belong to a wait on a person. The alert says which session lost a wake for
+which wait and that `niwa retask` will deliver one by hand. It goes out once
+per lost wait id, kept in the wake's alert marks under `~/.niwa/wake/`, and
+gets no repeats, since nothing ends it
 but a person. A session held at the wake limit raises the same kind of
 alert, and so does one held as `running` for three intervals with a met
 item (Decision 1).
@@ -1021,10 +1024,11 @@ recorded `held` with reason `review-path-missing`.
    command and koto off `PATH`.
 8. **The process-lifetime probe.** This runs Decision 1's three background
    jobs in a local VM on the pinned Claude Code version and records the
-   results in the guide. It runs before step 7 ships, and again on each
-   version bump. It doesn't gate the release, since every outcome is
-   already held and alerted, but a result unlike the design's assumption is
-   reported before step 7 lands.
+   results in the guide. It runs once the running hold and its overdue
+   alert have shipped, and again on each version bump. It doesn't gate the
+   release, since every outcome is already held and alerted, but a result
+   unlike the design's assumption is reported before dialog clearing is
+   built.
 9. **Dialog clearing.** This adds the live-waiting path behind the arm,
    shipped only after the VM probe passes on the pinned Claude Code version.
 10. **Guides.** This adds a wake section in `session-watcher.md` (or a new

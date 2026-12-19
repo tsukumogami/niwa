@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +23,7 @@ const LogSchema = "niwa.wake.log/v1"
 // The events a wake log line names. unknown is a session the pass didn't
 // wake while a checks item of its wait couldn't be read; its reason is one
 // of the words in internal/clidoc's WakeUnknownReasons. Later steps add
-// alerted, skipped, deferred and pass-gap.
+// skipped and pass-gap.
 const (
 	EventUnknown         = "unknown"
 	EventHeld            = "held"
@@ -31,6 +32,14 @@ const (
 	EventRefused         = "refused"
 	EventOutcomeLost     = "outcome-lost"
 	EventCantTell        = "cant-tell"
+	// EventDeferred is a due wake the pass didn't send because it had sent
+	// as many as one pass sends; the next pass sends it first.
+	EventDeferred = "deferred"
+	// EventAlerted is one try of an alert to a person: its reason is the
+	// alert's kind (outcome-lost, wake-limit or running-overdue), and its
+	// outcome is sent, or the fault the try ended with. It never names the
+	// route's URL or token.
+	EventAlerted = "alerted"
 )
 
 // logLockWait bounds the wait for the log's lock. A line whose lock isn't
@@ -75,7 +84,14 @@ func AppendLogChanged(home string, e Entry) (bool, error) {
 	return appendLog(home, e, true)
 }
 
+// logMu keeps this process's appends one at a time where the file lock
+// can't: a host whose files can't be locked, where the pass's concurrent
+// deliveries would otherwise read the last line and append around each other.
+var logMu sync.Mutex
+
 func appendLog(home string, e Entry, onlyChanged bool) (bool, error) {
+	logMu.Lock()
+	defer logMu.Unlock()
 	e.Schema = LogSchema
 	if e.At.IsZero() {
 		e.At = time.Now()

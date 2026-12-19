@@ -1098,7 +1098,8 @@ What each placement may do:
   to destroy (`not-dispatched`), and so is the whole workspace. A scheduled
   job with no terminal is refused too, unless the account's
   `~/.config/niwa/config.toml` lists the command in
-  `[global] unattended_person_commands = ["destroy"]`. That key lets through
+  `[global] unattended_person_commands = ["destroy", "reset"]` (`reset` is
+  accepted there too, for `niwa reset`). That key lets through
   only a caller whose one mark is that it has no terminal (no caller key, no
   agent variable, every ancestor read and none an agent). It never lets
   through an agent or a caller with an ancestor niwa couldn't read. The home
@@ -1173,8 +1174,11 @@ act on its own workers, matched against what its dispatch already recorded:
    be that process's start: on macOS the time `ps -o lstart` prints, in UTC,
    to within a second; on Linux that time or the start field of
    `/proc/<pid>/stat`. A record with no `procStart`, or one an earlier
-   process left under a pid the system has since reused, places nobody. Its
-   `sessionId` is the candidate.
+   process left under a pid the system has since reused, places nobody. When
+   the field is missing or empty, the caller's evidence ends with "its Claude
+   Code session record has no procStart field", so the refusal from stop,
+   cleanup or retire, and the attribution dispatch records, say why the
+   session wasn't placed. Its `sessionId` is the candidate.
 3. Exactly one session mapping must hold that session id. It must have
    origin `dispatch`, a dispatch id and no caller key hash. The launch record
    of that dispatch must name the same session.

@@ -60,6 +60,26 @@ type Record struct {
 	HeldSince        *time.Time `json:"held_since,omitempty"`
 	ClaimedAt        *time.Time `json:"claimed_at,omitempty"`
 	SettledAt        *time.Time `json:"settled_at,omitempty"`
+	// Wakes is how many wakes the session has had since a person last typed
+	// in it, and WakesSince when that count began: the first wake it counts,
+	// or the person's turn it started again at. Every record written for the
+	// session carries both forward, across wait ids; a delivered, a
+	// sent-unconfirmed and a spent wake each add one.
+	Wakes      int        `json:"wakes,omitempty"`
+	WakesSince *time.Time `json:"wakes_since,omitempty"`
+	// QuietUntil is when a wake held for a person's recent turn
+	// (quiet-period) may next be sent. Only such a hold sets it.
+	QuietUntil *time.Time `json:"quiet_until,omitempty"`
+}
+
+// AddWake is the count after one more wake at now: Wakes plus one, and
+// WakesSince set to now when no count had begun.
+func (r *Record) AddWake(now time.Time) {
+	r.Wakes++
+	if r.WakesSince == nil {
+		at := now.UTC()
+		r.WakesSince = &at
+	}
 }
 
 // Since is when the record's state began: when it settled, else when it was
@@ -176,7 +196,8 @@ func ReadRecord(home, sessionID string) (Record, error) {
 	return r, nil
 }
 
-// ensureTree makes ~/.niwa and the wake tree private directories.
+// ensureTree makes ~/.niwa and the wake tree private directories: the wake
+// directory, its records and its alert marks.
 func ensureTree(home string) error {
 	if home == "" {
 		return errors.New("no home directory to keep the wake pass's files in")
@@ -187,7 +208,10 @@ func ensureTree(home string) error {
 	if err := hostdir.EnsurePrivateDir(hostdir.WakeDir(home)); err != nil {
 		return err
 	}
-	return hostdir.EnsurePrivateDir(SessionsDir(home))
+	if err := hostdir.EnsurePrivateDir(SessionsDir(home)); err != nil {
+		return err
+	}
+	return hostdir.EnsurePrivateDir(AlertsDir(home))
 }
 
 // writePrivateFile writes data to path, a file in dir: 0600, written beside

@@ -37,9 +37,10 @@ var writeStopNoteFunc = workspace.WriteStopNote
 // and prior, what the session was doing. A transcript that can't be read
 // leaves the note naming no call, so a later retask labels a call it finds
 // there cut. A call the worker makes after this read and before the stop
-// lands isn't named either.
+// lands isn't named either. The note says niwa stop wrote it, which is what
+// keeps the wake pass from waking the session (stopped-on-purpose).
 func noteStop(root, transcript, sessionID, prior string) error {
-	return writeNote(root, transcript, sessionID, prior, nil)
+	return writeNote(root, transcript, sessionID, prior, workspace.StopNoteByNiwaStop, nil)
 }
 
 // noteStopSeen is noteStop for retask, which names only the calls that are
@@ -47,17 +48,18 @@ func noteStop(root, transcript, sessionID, prior string) error {
 // made between that read and this one was never part of what retask judged
 // the session to be waiting on, so the note leaves it out and a later retask
 // labels it cut. A busy worker's turn moves on between the two reads, which
-// is why the note isn't that read's list as it stood.
-func noteStopSeen(root, transcript, sessionID, prior string, seen []sources.PendingCall) error {
+// is why the note isn't that read's list as it stood. by is the retask
+// caller kind, so the note never reads as a person's niwa stop.
+func noteStopSeen(root, transcript, sessionID, prior, by string, seen []sources.PendingCall) error {
 	ids := pendingIDs(seen)
-	return writeNote(root, transcript, sessionID, prior, func(c sources.PendingCall) bool {
+	return writeNote(root, transcript, sessionID, prior, by, func(c sources.PendingCall) bool {
 		return slices.Contains(ids, c.ID)
 	})
 }
 
 // writeNote reads the transcript's unanswered calls and writes the stop note
-// naming those keep allows, or all of them when keep is nil.
-func writeNote(root, transcript, sessionID, prior string, keep func(sources.PendingCall) bool) error {
+// naming those keep allows, or all of them when keep is nil, written by by.
+func writeNote(root, transcript, sessionID, prior, by string, keep func(sources.PendingCall) bool) error {
 	// A transcript that can't be read leaves the note naming no call.
 	// Returning the error instead would refuse the stop itself, which a stuck
 	// worker may need.
@@ -69,6 +71,7 @@ func writeNote(root, transcript, sessionID, prior string, keep func(sources.Pend
 		SessionID:      sessionID,
 		PendingCallIDs: pendingIDs(calls),
 		PriorClass:     prior,
+		By:             by,
 	})
 }
 

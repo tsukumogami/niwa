@@ -59,8 +59,8 @@ adds one behaviour on that path:
 - the limits (once per wait record, the wake limit, the quiet period, a stop
   on purpose, the eight-way bound);
 - the running hold and the lost-wake alert;
-- review sessions;
 - the process-lifetime probe;
+- review sessions;
 - dialog clearing behind the arm.
 
 Step 2 doesn't depend on step 1 and may land first. It's the step koto's
@@ -73,7 +73,7 @@ leaves its behaviour undocumented in `session-watcher.md`,
 The review step is blocked until the review guard's allow list and the
 `review-followup` caller kind from `DESIGN-watch-session-roles.md` are on
 main. Until then reviews are found and held with reason
-`review-path-missing`. Dialog clearing is blocked on the probe in step 9.
+`review-path-missing`. Dialog clearing comes after the probe in step 8.
 
 ## Steps
 
@@ -577,16 +577,242 @@ claude's turn log holds one wake turn in all, and the wake log holds one
 
 ### Step 7: a session still running with a met item is held and raises the lost-wake alert after three passes
 
-The pass never stops a running session; it holds it as `running`, then marks it `running-overdue` and raises one alert per wait id through observe's alert route, with status naming what the owner can do. The same route raises one alert for each `outcome-lost` line, the dead claim step 3 marks `spent`.
+**Goal**: A dispatched worker that is still live and idle when its wait comes
+true is never stopped by the pass. It's held as `running`, and `niwa wake
+status` says so. Once it has been held that way for three intervals with an
+item of the same wait still met, it's marked `running-overdue`, and a person
+is alerted through the alert route `niwa observe alert set` keeps. The same
+alert goes out once for a dead claim the pass marks `spent` (`outcome-lost`),
+and once each time a session reaches the wake limit. Status names what the
+owner can do about each. A wake waiting for its send slot no longer holds its
+instance's lock, and `pass-full` means the pass's eight slots really were
+taken.
 
-### Step 8: a niwa watch review whose wait is met gets its follow-up turn
+**Acceptance Criteria**:
+
+- [ ] The running hold. A session the job listing shows live and idle, with
+  an item of its wait met, is held with reason `running` under the instance
+  lock, and the pass sends it nothing. PreStop reads the wait before it
+  writes this hold, so the record names the wait id and its met items. A
+  wait that isn't met, has changed or can't be read is refused as today, with
+  no hold. A busy session is still refused `busy` by `retaskCore`, as today,
+  and the pass never stops a live session: retaskCore's second guard for
+  kind `wake` stays. Once the process ends and the session is stopped, the
+  next pass wakes it as any stopped session, subject to step 6's limits. The
+  `running` hold comes in step 6's order where the state check is today:
+  after the record and the wait, before `unit-over`.
+- [ ] Running too long. Three intervals is six minutes: three times the
+  pass's two-minute interval, a constant with no configuration key. When a
+  pass finds a session held `running` for the same wait for at least six
+  minutes since `held_since`, with an item of that wait still met and the
+  session still live and idle, PreStop marks the record `running-overdue`.
+  The overdue mark keeps the `running` hold's `held_since`, so the time
+  shown is when the session was first held. A later pass that still finds it
+  live keeps `running-overdue` and doesn't rewrite it as `running`. A newer
+  wait id starts a new `running` hold. Time, not a count of passes, decides
+  it, so two passes run back to back can't mark a session overdue, and a
+  slower timer marks it on its first pass after the six minutes. A read
+  that can't tell leaves the record as it stands.
+- [ ] One alert send for the wake. A new function in `internal/observe`
+  builds a wake alert as `observe.Alert` with `Withheld: true`, whatever the
+  route's text setting. It names only the session's short id, the host, the
+  wait id and the kind, never an item's text or the session's label. The
+  pass sends it through `observerSend`, the send `niwa observe alert` and
+  the session watcher already use, so it keeps the route's fault kinds. Three
+  kinds:
+  - `outcome-lost`: the session lost a wake for the wait, and `niwa retask`
+    delivers one by hand;
+  - `wake-limit`: the session was woken ten times since a person last typed,
+    and is held until a person types in it;
+  - `running-overdue`: the session is still running past three passes with
+    a met wait.
+- [ ] Once each, with no repeats. An alert goes out once per session, kind
+  and key, and is never repeated or cleared. The key is the wait id for
+  `outcome-lost` and `running-overdue`. For `wake-limit` it's the record's
+  `wakes_since`, so one alert covers a run of ten wakes until a person's turn
+  starts the count again. The wake keeps its own alert marks, one small file
+  per session under `~/.niwa/wake/alerts/`, written only by the pass while it
+  holds the pass lock. The gate already protects the whole `~/.niwa/wake/`
+  tree from an agent's writes. They're never kept in observe's per-session alert
+  store, whose planner would read a wake alert as an ended wait and send a
+  "cleared" message. The design's sentence that kept the mark "in the wake
+  record" is amended to say so.
+- [ ] When the send happens. The hooks decide an alert is due and say so to
+  the pass. They write nothing for it. The pass sends due alerts after every
+  wake has been delivered, outside every instance lock, one at a time, within
+  observe's ten-second send budget. The rest wait for the next pass. A send
+  that ends `unreachable` or `timed-out` is tried again on the next pass, at
+  most three tries in all. Any other fault isn't tried again. Each try logs
+  one `alerted` line naming the kind, the wait id and its outcome: `sent` or
+  the fault kind, never the route's URL or token. With no route set, nothing
+  is sent or marked, so the alert goes out on the first pass after a route
+  is set, if the hold still stands.
+- [ ] Status names what the owner can do. `niwa wake status` prints a
+  release line for each:
+  - `running`: "still running; woken once its process ends".
+  - `running-overdue`: the design's wording. Look at the session and end
+    what keeps it running, or let it go on. Send the turn by hand with `niwa
+    retask`, which stops the session and kills its background work. Or end
+    the session with `niwa stop`.
+  - `outcome-lost`: `niwa retask` delivers the lost turn.
+
+  Beside each of these and `wake-limit`, it says whether the alert was sent,
+  failed and with which fault, or wasn't sent because no route is set.
+  `niwa sessions --json` shows the held record's `wake` object for `running`
+  and `running-overdue`, as for the other holds.
+- [ ] No slot wait under the instance lock. PreDeliver asks for a send slot
+  without waiting. When a wake earlier in the pass's order hasn't yet taken a
+  slot or ended without one, PreDeliver refuses inside the pass. That
+  refusal writes no record and no log line, and frees the instance lock.
+  The delivery then waits outside the lock for the earlier wakes and runs
+  the wake again from the start. It runs again at most three times, and it
+  waits at most the pass's sixty-second budget in all. While a wake waits
+  for its slot, another niwa command can take that instance's lock.
+- [ ] `pass-full` means full. When the wait for the earlier wakes runs out
+  and a slot is still free, the wake takes it out of order and sends. It's
+  logged `deferred` with reason `pass-full` only when all eight slots are
+  taken. The order rule of step 6 still decides who sends whenever every
+  earlier wake settles within the budget.
+- [ ] Reasons stay closed. `running-overdue` joins the closed set in
+  `internal/clidoc` and the "Wake hold reasons" table in
+  `docs/guides/program-results.md`, and the page test still checks the two.
+  `running`'s meaning in both changes to the held state. The `alerted` log
+  event and its outcome words are listed in the same guide.
+- [ ] Unit tests cover:
+  - a live idle session with a met item held `running`, with the wait id and
+    its met items, and no turn sent;
+  - a busy session still refused `busy`;
+  - a stopped session woken on the next pass;
+  - the overdue mark at five and at seven minutes since `held_since`, two
+    passes back to back with no mark, `held_since` kept across the mark, a
+    newer wait id starting again, and a read that can't tell;
+  - the alert text for each kind under both route settings, with no item
+    text or label in it;
+  - once per key for each kind;
+  - a `wake-limit` alert after a person's turn and ten more wakes;
+  - the send after delivery, outside the locks, within the budget;
+  - the retry after `unreachable` and `timed-out`, at most three tries, and
+    no retry for any other fault;
+  - no route set: nothing sent or marked, then a send once a route is set;
+  - every `alerted` line, and no URL or token in it or in status;
+  - each new status line;
+  - a wake waiting for its slot while another lock holder takes its
+    instance's lock, and the re-run sending in order;
+  - a stuck earlier wake with free slots: the later wake sends after the
+    budget and isn't logged `pass-full`;
+  - nine sendable wakes still sending eight and deferring one `pass-full`.
+
+**Check**: Run the new `@critical` scenario in
+`test/functional/features/wake-pass.feature` with `make
+test-functional-critical`. An ntfy stand-in is listening, and the alert route
+is set to it with `--withhold-text`. A dispatched worker is live and idle,
+with a stand-in `waits` command reporting a wait with one `time` item already
+passed. The first `niwa wake run` sends no turn, the worker's record reads
+`held` with reason `running`, `niwa wake status` shows "still running", and
+the stand-in has received no alert. The scenario then sets the record's
+`held_since` back seven minutes. The next `niwa wake run` sends no turn, the
+record reads `held` with reason `running-overdue`, and the stand-in has
+received exactly one alert. That alert names the worker's short session id
+and the wait id, and holds neither the item's text nor the session's label.
+`niwa wake status` shows `niwa retask` and `niwa stop`, and says the alert
+was sent. A third `niwa wake run` sends no turn and no second alert. The
+wake log holds one `alerted` line with outcome `sent`.
+
+**Dependencies**: Step 6
+
+**Files**: `internal/cli/wake.go`, `internal/cli/wake_hooks.go`,
+`internal/cli/observe_alert.go`, `internal/observe/` (the wake alert text),
+`internal/wake/record.go`, `internal/wake/log.go`, `internal/wake/` (the
+alert marks), `internal/clidoc/`, `docs/guides/session-watcher.md`,
+`docs/guides/program-results.md`, `docs/designs/DESIGN-wake-pass.md` (the
+alert-mark sentence), `test/functional/features/wake-pass.feature`
+
+### Step 8: the process-lifetime probe records how long an idle background session stays up
+
+**Goal**: How long Claude Code keeps an idle background session's process up
+after its turn ends is behaviour Claude Code doesn't document, and step 7's
+`running` hold and its six-minute overdue alert rest on a guess about it. A
+probe run in a local VM settles it for three background jobs that end their
+turns cleanly: one with nothing running, one with a background shell still
+running, and one with a `Monitor` still running. For each it records whether
+the process ends, how long after the turn, and what niwa reads in between.
+The results go in the guide with the Claude Code version they ran on, and a
+person can run the probe again after a version bump. The step changes no
+code path.
+
+**Acceptance Criteria**:
+
+- [ ] The probe is a hand-run test, `test/live/lifetime_live_test.go`, under
+  the `live` build tag, as the lineage live check is. Hosted CI never builds
+  it, and `go test ./...` leaves it out.
+- [ ] It runs only in a throwaway machine. It refuses with a message, and
+  starts nothing, unless `NIWA_LIVE_DISPOSABLE=1` is set. The guide says to
+  set that only inside a local VM. It also refuses while `claude agents
+  --json --all` lists any session it didn't start, so it can never stop or
+  outlast a person's session.
+- [ ] It refuses a Claude Code build older than `retaskMinClaudeVersion`,
+  since the wake can't act on one. It records the version `claude --version`
+  prints as the version the results are for.
+- [ ] Three jobs, each started with `claude --bg` in its own scratch
+  directory that Claude Code trusts, with a fixed prompt that ends the turn
+  as soon as its one action is done:
+  - `idle`: say ok and run nothing;
+  - `shell`: start `sleep 1800` as a background shell, then end the turn;
+  - `monitor`: start a `Monitor` on a command that runs for 30 minutes, then
+    end the turn.
+- [ ] From the end of each job's turn, which is the first time the listing
+  shows it with no turn running, the probe reads the job every 10 seconds for
+  20 minutes, or until its process has ended and stayed ended for two
+  reads. Each read records:
+  - the listing row's pid and status;
+  - the job state's kind, through `readJobState`;
+  - the class niwa's wake would give it (live and idle, busy, waiting or
+    stopped), through the same functions `retaskCore` classifies with, so
+    the result says what the pass would do at that moment.
+
+  It records no transcript text, prompt or path outside the scratch
+  directories.
+- [ ] It prints one line per job: whether the process ended, the seconds from
+  the turn's end until it did, or `still up at 20m`, and the classes read in
+  between, in order, with their first times. It passes when all three jobs
+  were read to the end, whatever they showed. It fails only when it couldn't
+  observe a job: it didn't start, the listing couldn't be read, or the job
+  state couldn't be decoded.
+- [ ] It cleans up every job it started (`claude stop` then `claude rm`) and
+  its scratch directories, on success, on failure and on interrupt.
+- [ ] A new subsection under "Waking a session whose wait came true" in
+  `docs/guides/session-watcher.md` gives how to run the probe, why it must run
+  in a local VM, and the results table for each job with the Claude Code
+  version it ran on. It says what the results mean for the pass: how often a
+  session reads `running`, and whether the six-minute overdue alert comes
+  before a session that's only idle would end on its own. A job with nothing
+  running that stays up longer than six minutes is said there as a known
+  source of overdue alerts. The section names the version bump as the time
+  to run it again.
+- [ ] A result unlike the design's assumption, that a job with nothing
+  running ends soon after its turn while the shell and the `Monitor` keep
+  theirs up, is reported to the plan's owner with the probe's output before
+  this step's pull request is marked ready. Any change to the six-minute
+  constant is left to a later step.
+
+**Check**: In a local VM on the Claude Code version the guide names, at or
+above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1 go test -tags
+live -count=1 -run TestBackgroundProcessLifetime -v ./test/live/` from a
+trusted scratch parent. It prints a line for each of `idle`, `shell` and
+`monitor` with the process outcome and the classes read, and passes, and
+`claude agents --json --all` lists none of the three afterwards. The same
+command on the host without `NIWA_LIVE_DISPOSABLE` refuses and starts
+nothing. The guide's results table matches the printed lines.
+
+**Dependencies**: Step 7
+
+**Files**: `test/live/lifetime_live_test.go` (new),
+`docs/guides/session-watcher.md`
+
+### Step 9: a niwa watch review whose wait is met gets its follow-up turn
 
 Blocked until the review guard's allow list and the `review-followup` caller kind are on main: the wake runs watch's checks for the review, refuses `head-moved`, and delivers through the review path, replacing the `review-path-missing` hold.
 
-### Step 9: the process-lifetime probe records how long an idle background session stays up
-
-A local VM run of three background jobs (nothing running, a background shell, a Monitor) on the pinned Claude Code version records whether and when each process ends, written into the guide.
-
 ### Step 10: a live session waiting on a settled need's question dialog is cleared and woken on an armed host
 
-Blocked on step 9 passing: on a host where `niwa observe arm` is on, the wake stops a live waiting session through retask's stop and delivers its turn, and leaves every other live session alone.
+Blocked on its own VM probe of the dialog clear passing, after step 8: on a host where `niwa observe arm` is on, the wake stops a live waiting session through retask's stop and delivers its turn, and leaves every other live session alone.

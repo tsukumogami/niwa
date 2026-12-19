@@ -2327,3 +2327,54 @@ same word for a session whose last log line is `unknown`.
 | `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none |
 | `read-limit` | The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read |
 | `spacing-unavailable` | The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked |
+
+## Wake hold reasons
+
+A wake record's `reason`, the `reason` of a `niwa sessions --json` row's
+`wake` object, and the `reason` of a `niwa wake log` line whose `event` is
+`held`, `refused` or `deferred` is one of these words, or, on a `refused`
+line only, one of retask's [reason words](#reason-words), carried from the
+retask path the wake runs through. They never appear in a
+`niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
+`switch-off`, `running`, `running-overdue`, `quiet-period`,
+`stopped-on-purpose`, `wake-limit` and `unit-over` what releases the hold
+or what the owner can do; for a spent `outcome-lost` record, that `niwa
+retask` delivers the lost turn. For `running-overdue`, `wake-limit` and
+`outcome-lost` it also says how the alert to a person stands. [The session
+watcher guide](session-watcher.md) says more about each.
+
+| Word | Meaning |
+|---|---|
+| `switch-off` | The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake |
+| `running` | The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live session in any other state the wake reaches is refused with this word and holds nothing |
+| `running-overdue` | The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route |
+| `already-woken` | The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent |
+| `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
+| `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
+| `not-met` | Read again under the lock, no item of the wait is met |
+| `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, or when a person last typed in the session |
+| `record-unreadable` | The session's wake record can't be read or written |
+| `stopped-on-purpose` | A person stopped the session with niwa stop; their next turn in it releases the hold |
+| `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold |
+| `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
+| `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
+| `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
+
+## Wake alerted lines
+
+A line of `niwa wake log` whose `event` is `alerted` is one try of an alert
+the wake pass sent a person over the alert route. Its `reason` is the
+alert's kind, spelt as the hold reason it follows: `running-overdue`,
+`wake-limit` or `outcome-lost`. Its `wait_id` is the session's wait, and its
+`outcome` is one of these words. A line never names the route's URL or
+token. [The session watcher guide](session-watcher.md) says when each kind
+is sent and what to do about each fault.
+
+| Outcome | Meaning |
+|---|---|
+| `sent` | The route took the alert; it isn't sent again for the same key |
+| `unreachable` | No answer could be had from the route; the next pass tries again, up to 3 tries in all |
+| `timed-out` | The route took longer than 5 seconds; the next pass tries again, up to 3 tries in all |
+| `refused` | The route answered with an error status or a redirect; the alert isn't tried again |
+| `credential-missing` | The route file couldn't be used; the alert isn't tried again |
+| `route-changed` | The send refused the alert as built under an older route; the alert isn't tried again. A wake alert always withholds text, so this shouldn't occur |
