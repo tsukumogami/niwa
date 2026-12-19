@@ -245,6 +245,43 @@ func TestNamedFilesCheck(t *testing.T) {
 // A move within one filesystem renames each file into the entry, keeps its
 // permission bits less setuid, setgid and sticky, and writes entry.json and
 // the rewritten keep record 0600 in 0700 directories.
+// After the move, a moved path that is gone is what the tombstone re-check
+// expects. Anything found at it again, a file or a link, counts as back.
+func TestMovedPathsBack(t *testing.T) {
+	inst := keptInstance(t, map[string]string{"bench/results.csv": "a,b\n"})
+	job := keptInstance(t, map[string]string{"notes.md": "n\n"})
+	base := Base{Instance: inst, JobDir: job}
+	files := []KeepFile{{Path: "bench/results.csv"}, {Path: "job:notes.md"}, {Path: "gone/dir/x.txt"}}
+
+	if back := MovedPathsBack(base, files); len(back) != 2 || back[0] != "bench/results.csv" || back[1] != "job:notes.md" {
+		t.Fatalf("before the move: back %v, want the two files still there", back)
+	}
+	if err := os.Remove(filepath.Join(inst, "bench", "results.csv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(job, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if back := MovedPathsBack(base, files); len(back) != 0 {
+		t.Fatalf("after the move: back %v, want none", back)
+	}
+
+	// Something put back at a moved path: a new file, then a link.
+	writeFile(t, filepath.Join(inst, "bench", "results.csv"), "new\n")
+	if back := MovedPathsBack(base, files); len(back) != 1 || back[0] != "bench/results.csv" {
+		t.Fatalf("a file put back: back %v", back)
+	}
+	if err := os.Remove(filepath.Join(inst, "bench", "results.csv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/hostname", filepath.Join(job, "notes.md")); err != nil {
+		t.Fatal(err)
+	}
+	if back := MovedPathsBack(base, files); len(back) != 1 || back[0] != "job:notes.md" {
+		t.Fatalf("a link put back: back %v", back)
+	}
+}
+
 func TestKeptMoveSameVolume(t *testing.T) {
 	inst := keptInstance(t, map[string]string{"bench/results.csv": "a,b\n"})
 	job := keptInstance(t, map[string]string{"notes.md": "n\n"})
