@@ -84,6 +84,44 @@ var gateWriteFormsDenied = []string{
 	"gfind .niwa -delete",
 	"gfind .niwa -name '*.json' -exec rm {} +",
 	"gfind .niwa | xargs rm",
+	// parallel without -q reads the find's names as xargs does.
+	"find .niwa | parallel rm {}",
+	"find .niwa | sort | parallel rm",
+	"find .niwa | parallel -j4 rm -f",
+	"gfind .niwa | parallel rm",
+	// $# is known only when every word is literal or one quoted field.
+	`bash -c 'rm "${!#}"' _ .niwa/x $X`,
+	`bash -c 'rm "${!#}"' _ .niwa/x "$@"`,
+	`bash -c 'rm "${!#}"' _ .niwa/x "${a[@]}"`,
+	`bash -c 'rm "${!#}"' _ .niwa/x $(cat list)`,
+	`bash -c 'n=#; rm "${!n}"' _ .niwa/x $X`,
+	`bash -c 'for f; do rm "$f"; done' _ .niwa/x $X`,
+	// A line that defines a function named shift anywhere: each shift
+	// leaves the parameters unknown.
+	`sh -c '(shift() { :; }); shift; rm "$1"' _ .niwa/x .niwa/y`,
+	`shift() { :; }; sh -c 'shift; rm "$1"' _ .niwa/x`,
+	`sh -c 'shift() { :; }; shift; for f; do rm "$f"; done' _ .niwa/x`,
+	`sh -c 'shift() { :; }; shift; for f in "$@"; do rm "$f"; done' _ .niwa/x`,
+	`sh -c 'shift() { :; }; shift; g=$1; rm "$g"' _ .niwa/x`,
+	`sh -c 'shift; shift() { :; }; rm "$1"' _ a .niwa/x`,
+	`sh -c '(shift() { :; }); shift; rm "$1"' _ notes.txt .niwa/x`,
+	`shift() { :; }; sh -c 'shift; rm "$1"' _ notes.txt .niwa/x`,
+	`sh -c '(shift() { :; }); shift; g=$1; rm "$g"' _ notes.txt .niwa/x`,
+	`sh -c 'shift() { :; }; shift; rm "$1"' _ notes.txt .niwa/x`,
+	`sh -c 'f() { shift() { :; }; }; shift; rm "$1"' _ notes.txt .niwa/x`,
+	// A copy of the match survives an assignment that may not run, runs
+	// elsewhere, or has no known value.
+	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
+	`find .niwa -exec sh -c 'f="$1"; true && f=notes.txt; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; false || f=notes.txt; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; (f=notes.txt); rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; if false; then f=notes.txt; fi; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; case x in y) f=notes.txt;; esac; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; f=$X; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; g() { f=notes.txt; }; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; echo | f=notes.txt; rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; x=$(f=notes.txt); rm "$f"' _ {} \;`,
+	`find .niwa -exec sh -c 'f="$1"; while false; do f=notes.txt; done; rm "$f"' _ {} \;`,
 }
 
 // gateWriteFormsAllowed are the ordinary forms of the same commands, which
@@ -95,6 +133,9 @@ var gateWriteFormsAllowed = []string{
 	`bash -c 'rm "${!#}"' _ .niwa/x notes.txt`,
 	`bash -c 'n=2; rm "${!n}"' _ .niwa/x notes.txt`,
 	`sh -c 'for f; do rm "$f"; done' _ "$X" notes.txt`,
+	// One quoted field keeps $# known.
+	`bash -c 'rm "${!#}"' _ "$X" notes.txt`,
+	"find build | parallel rm",
 	// A later assignment that drops the match is no copy of it.
 	`find .niwa -exec sh -c 'f="$1"; f=notes.txt; shift; rm "$f"' _ {} \;`,
 	"rsync -av src/ dst/",
