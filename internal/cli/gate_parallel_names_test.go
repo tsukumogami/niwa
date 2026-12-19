@@ -176,7 +176,6 @@ func TestGateParallelFormatStrings(t *testing.T) {
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	for _, c := range []string{
 		`parallel bash -c '{:%s}' ::: 'gh repo delete o/r'`,
-		`parallel -q bash -c '{1:%s}' ::: 'gh repo delete o/r'`,
 		`parallel bash -c '{:%s}' :::: list`,
 		`parallel -q bash -c '{-1:%-6s}' :::: list`,
 		`parallel 'echo "{:%s}"' ::: a`,
@@ -199,6 +198,10 @@ func TestGateParallelFormatStrings(t *testing.T) {
 		)
 	}
 	wantGateWrite(t, inst, `parallel 'echo a > {:%s}' ::: .niwa/workspace.toml`)
+	// Under -q the input is the whole of bash's text, so its own operation
+	// is named.
+	c := `parallel -q bash -c '{1:%s}' ::: 'gh repo delete o/r'`
+	wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "repo-delete")
 	for _, c := range []string{
 		`parallel echo '{:%6s}' ::: a`,
 		`parallel -q echo '{:%6s}' ::: a`,
