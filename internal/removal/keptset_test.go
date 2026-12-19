@@ -811,21 +811,6 @@ func TestKeptRemovalLeavesAnUnreadableEntry(t *testing.T) {
 	}
 }
 
-// MarkDue shows a due part due and removes nothing, however long after.
-func TestKeptMarkDueRemovesNothing(t *testing.T) {
-	k := testKeptSet(t)
-	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	dir, due := keptDueEntry(t, k, moved)
-	for _, at := range []time.Time{due, due.Add(48 * time.Hour)} {
-		if res, err := k.MarkDue(context.Background(), at); err != nil || len(res.Removed) != 0 {
-			t.Fatalf("mark at %s: %+v %v", at, res, err)
-		}
-	}
-	if rec := readEntry(t, dir); rec.FirstShownDue != due.Format(time.RFC3339) {
-		t.Fatalf("first shown due %q", rec.FirstShownDue)
-	}
-}
-
 // clear --due takes a due part with no day's notice and leaves one not due;
 // a named clear takes an entry whole before its due date; a name the set
 // doesn't hold is listed unknown.

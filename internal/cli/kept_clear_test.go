@@ -199,8 +199,9 @@ func TestKeptClear_RefusesInsideAnInstance(t *testing.T) {
 func TestKeptList_ShowsRemovableAndHeld(t *testing.T) {
 	f := newKeptClearFixture(t)
 	due := f.moved.Add(24 * time.Hour)
-	if _, err := f.ks.MarkDue(context.Background(), due); err != nil {
-		t.Fatal(err)
+	// The first pass to show the part due only marks it.
+	if res, err := f.ks.Expire(context.Background(), due); err != nil || res.Shown != 1 || len(res.Removed) != 0 {
+		t.Fatalf("first pass: %+v %v", res, err)
 	}
 	var out bytes.Buffer
 	if err := runListKept(&out, f.root, false, due.Add(25*time.Hour)); err != nil {

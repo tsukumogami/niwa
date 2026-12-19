@@ -1021,20 +1021,12 @@ const KeptLogRotateSize = 1 << 20
 
 // keptSweep is what one sweep removes.
 type keptSweep struct {
-	// remove off only marks parts first shown due.
-	remove bool
 	// notice requires the day's notice after a part is first shown due.
 	notice bool
 	// named, when set, limits the sweep to these entries (instance/name),
 	// each removed whole whatever its due dates.
 	named map[string]bool
 	by    string
-}
-
-// MarkDue records, holding the kept-set lock, when each entry part on disk
-// whose due date has come was first shown due. It removes nothing.
-func (k KeptSet) MarkDue(ctx context.Context, now time.Time) (KeptExpiry, error) {
-	return k.sweep(ctx, now, keptSweep{})
 }
 
 // Expire runs the day's-notice rule over the kept set as of now, holding the
@@ -1052,20 +1044,20 @@ func (k KeptSet) MarkDue(ctx context.Context, now time.Time) (KeptExpiry, error)
 // An entry with no entry.json and no part is one whose write never finished,
 // and goes too.
 func (k KeptSet) Expire(ctx context.Context, now time.Time) (KeptExpiry, error) {
-	return k.sweep(ctx, now, keptSweep{remove: true, notice: true, by: KeptByPass})
+	return k.sweep(ctx, now, keptSweep{notice: true, by: KeptByPass})
 }
 
 // ClearDue removes every part whose due date has come, without the day's
 // notice, under the same checks as Expire.
 func (k KeptSet) ClearDue(ctx context.Context, now time.Time) (KeptExpiry, error) {
-	return k.sweep(ctx, now, keptSweep{remove: true, by: KeptByClear})
+	return k.sweep(ctx, now, keptSweep{by: KeptByClear})
 }
 
 // ClearNamed removes the named entries (instance/name) whole, whatever their
 // due dates, under the same checks as Expire. A name the kept set doesn't
 // hold is listed in Unknown.
 func (k KeptSet) ClearNamed(ctx context.Context, now time.Time, names []string) (KeptExpiry, error) {
-	sel := keptSweep{remove: true, by: KeptByClear, named: map[string]bool{}}
+	sel := keptSweep{by: KeptByClear, named: map[string]bool{}}
 	for _, n := range names {
 		sel.named[n] = true
 	}
@@ -1078,7 +1070,7 @@ func (k KeptSet) ClearNamed(ctx context.Context, now time.Time, names []string) 
 	return res, err
 }
 
-// sweep is MarkDue, Expire and the clears.
+// sweep is Expire and the clears.
 func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptExpiry, error) {
 	var res KeptExpiry
 	if _, err := os.Lstat(k.Dir); errors.Is(err, os.ErrNotExist) {
@@ -1110,7 +1102,7 @@ func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptE
 		discarded := hasPart(v.entryFd, keptDiscardedPart)
 		rec, err := readKeptEntry(v.entryFd)
 		if err != nil {
-			if sel.remove && errors.Is(err, os.ErrNotExist) && !files && !discarded {
+			if errors.Is(err, os.ErrNotExist) && !files && !discarded {
 				if err := RemoveTreeAt(v.instFd, instPath, v.name); err == nil {
 					res.Entries++
 				} else {
@@ -1134,7 +1126,7 @@ func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptE
 					return true
 				}
 			}
-			if !sel.remove || (sel.notice && now.Sub(parseShown(*shown)) < keptNotice) {
+			if sel.notice && now.Sub(parseShown(*shown)) < keptNotice {
 				return true
 			}
 			bytes, err := checkPart(entryPath, part, recorded)
@@ -1155,7 +1147,7 @@ func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptE
 		}
 		files = step(files, rec.Due, &rec.FirstShownDue, keptFilesPart, rec.Files)
 		discarded = step(discarded, rec.discardedDue(), &rec.DiscardedFirstShownDue, keptDiscardedPart, rec.Discarded)
-		if sel.remove && !files && !discarded {
+		if !files && !discarded {
 			if err := RemoveTreeAt(v.instFd, instPath, v.name); err != nil {
 				res.Problems = append(res.Problems, id+": "+err.Error())
 				return nil
@@ -1172,9 +1164,6 @@ func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptE
 	})
 	// An instance's directory that holds nothing goes; rmdir refuses one
 	// that still holds anything.
-	if !sel.remove {
-		return res, err
-	}
 	if storeFd, oerr := k.openStore(false); oerr == nil {
 		for inst := range instDirs {
 			_ = unix.Unlinkat(storeFd, inst, unix.AT_REMOVEDIR)
