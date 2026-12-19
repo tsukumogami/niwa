@@ -56,7 +56,9 @@ func (f markedPass) jobDirClone(t *testing.T, jobDir string) string {
 	clone := filepath.Join(jobDir, "app")
 	passGit(t, jobDir, "clone", "-q", "file://"+remote, clone)
 	passGit(t, clone, "checkout", "-q", "-b", "never-pushed")
-	passGit(t, clone, "commit", "-q", "--allow-empty", "-m", "work")
+	writeTestFile(t, filepath.Join(clone, "work.txt"), "work\n")
+	passGit(t, clone, "add", "work.txt")
+	passGit(t, clone, "commit", "-q", "-m", "work")
 	return clone
 }
 
