@@ -259,6 +259,9 @@ func (c *wakeChecks) item(ctx context.Context, root string, it *wake.Item, netwo
 	if len(it.Checks) == 0 {
 		return clidoc.WakeUnknownCheckNotListed
 	}
+	if !github.ValidCheckNames(it.Checks) {
+		return clidoc.WakeUnknownChecksInvalid
+	}
 	key := pullKey(owner, repo, number)
 	ans, hit := c.cache[key]
 	if !hit {

@@ -18,6 +18,7 @@ const (
 	WakeUnknownTimeout              = "timeout"
 	WakeUnknownResponseUnreadable   = "response-unreadable"
 	WakeUnknownCheckNotListed       = "check-not-listed"
+	WakeUnknownChecksInvalid        = "checks-invalid"
 	WakeUnknownReadLimit            = "read-limit"
 	WakeUnknownSpacingUnavailable   = "spacing-unavailable"
 )
@@ -33,7 +34,8 @@ var wakeUnknownReasons = []Reason{
 	{WakeUnknownServerError, "The forge answered 5xx, or the request failed before an answer"},
 	{WakeUnknownTimeout, "A request passed its 10 seconds, or the pass's 60-second budget was spent"},
 	{WakeUnknownResponseUnreadable, "An answer was over 8 MiB, didn't parse, or lacked what the read needs"},
-	{WakeUnknownCheckNotListed, "A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none"},
+	{WakeUnknownCheckNotListed, "A check the item names isn't listed by the check runs, the jobs or the combined status, the item names none, or it names * and nothing is listed"},
+	{WakeUnknownChecksInvalid, "The item names * beside another check; * stands for every check and has to be the only name"},
 	{WakeUnknownReadLimit, "The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read"},
 	{WakeUnknownSpacingUnavailable, "The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked"},
 }

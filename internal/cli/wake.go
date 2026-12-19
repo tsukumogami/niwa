@@ -119,7 +119,8 @@ met again with the same wait and reason isn't logged again.
 
 A checks item, which koto reads as unknown, is decided here from GitHub:
 it is met once every check it names has finished on its pull request, or
-the pull request is merged or closed. Only a ref of exactly
+the pull request is merged or closed. The name *, alone, stands for every
+check on the pull request. Only a ref of exactly
 https://github.com/<owner>/<repo>/pull/<n> in a repository the workspace
 declares is read, with the token GITHUB_TOKEN, GH_TOKEN or gh auth token
 gives. The forge is read only when the last pass that read it started 120
