@@ -72,6 +72,12 @@ type passUnit struct {
 	// (no ephemeral session mapping: a developer's instance the reap leaves
 	// alone), and false when it names a read that failed (the jobs root).
 	neverHeld bool
+	// asDestroy is true for an instance no session mapping names, and for
+	// one a non-ephemeral mapping names. A verdict-only pass judges it as an
+	// unforced destroy does: the session listing, the process tree and the
+	// other checks decide, not the selection class. The reap's own pass
+	// still leaves it alone.
+	asDestroy bool
 	backstop  bool
 }
 
@@ -219,6 +225,11 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		for i := range units {
 			if keep, ok := keeps.keeps(units[i].InstancePath); ok {
 				units[i].never, units[i].neverHeld = keep.Reason, keep.Answer != clidoc.AnswerCouldNotCheck
+				// A staged review's keep is a liveness keep the question
+				// adds, not a selection class it judges as destroy does:
+				// the unit's missing or non-ephemeral mapping doesn't
+				// override it.
+				units[i].asDestroy = false
 			}
 		}
 		if scope.JobsErr != nil {
@@ -338,7 +349,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
-	// verdict-only pass sets up neither: no unit goes on to them.
+	// verdict-only pass sets up neither for acting: no unit goes on to them.
+	// Its question asks the pre-removal command itself (askQuestion), within
+	// the same deadline.
 	deadline, _ := ctx.Deadline()
 	var onReap *onReapStep
 	var steps unitSteps
@@ -390,8 +403,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// target is left exactly as it was, mapping and on-reap failure count
 		// included.
 		//
-		// A verdict-only pass takes the same lock and makes the same re-read
-		// and evaluation, records the verdict, and stops there.
+		// A verdict-only pass makes the same re-read and evaluation, reading
+		// the lock without taking it (except for a workspace with an over
+		// command), records the verdict, and stops there.
 		take := a.takeUnit(t, steps)
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
 		res.Trimmed += take.trimmed
@@ -706,9 +720,11 @@ func selectVerdictUnits(workspaceRoot, instance string) ([]passUnit, error) {
 		switch {
 		case !mapped:
 			u.never, u.neverHeld = "no session mapping names it, so it isn't a unit the reap judges", true
+			u.asDestroy = true
 		case !rec.Ephemeral || !mapping.Ephemeral:
 			u.Mapping = mapping
 			u.never, u.neverHeld = "it isn't an ephemeral instance, and the mapped reap removes only those", true
+			u.asDestroy = true
 		default:
 			u.reapTarget = reapTarget{
 				SessionID:    mapping.SessionID,
@@ -743,6 +759,9 @@ func removalPolicy(cfg *config.WorkspaceConfig, env *removal.Env) removal.Policy
 	p.ProofRemotes = append([]string(nil), r.ProofRemotes...)
 	for _, d := range r.Disposable {
 		p.Disposable = append(p.Disposable, d.Pattern)
+	}
+	for _, u := range r.Unique {
+		p.Unique = append(p.Unique, u.Pattern)
 	}
 	trees := map[string][]string{}
 	for name, o := range cfg.Repos {

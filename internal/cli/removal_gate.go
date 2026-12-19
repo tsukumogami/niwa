@@ -247,6 +247,21 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 		// leaves a background helper behind keep every path forever.
 		return true, ""
 	case errors.As(err, &exitErr):
+		if exitErr.ExitCode() < 0 {
+			// A signal ended the command (a crash, or a kill from outside):
+			// it never answered, so nothing was found.
+			g.lastCouldNotCheck = true
+			if line := lastLine(output.redactedString(redact)); line != "" {
+				return false, "before_remove was ended by a signal: " + strconv.Quote(scrubGateText(line, maxRemovalGateReasonBytes))
+			}
+			return false, "before_remove was ended by a signal before it answered"
+		}
+		if code := exitErr.ExitCode(); code == 126 || code == 127 {
+			// The shell couldn't run the command (not executable, or not
+			// found): it never answered, so nothing was found.
+			g.lastCouldNotCheck = true
+			return false, fmt.Sprintf("before_remove could not run: the shell exited with status %d", code)
+		}
 		if line := lastLine(output.redactedString(redact)); line != "" {
 			return false, "reason from before_remove: " + strconv.Quote(scrubGateText(line, maxRemovalGateReasonBytes))
 		}

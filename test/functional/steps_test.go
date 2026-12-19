@@ -445,11 +445,11 @@ func runNiwaElements(s *testState, cwd string, args []string) error {
 }
 
 // runRecorded runs argv from cwd and records its output and exit code. A
-// niwa destroy runs with a controlling terminal, as a person runs it (see
-// runRecordedAtATerminal); a step about who may destroy runs it with none
-// through runRecordedNoTerminal.
+// niwa destroy or reset runs with a controlling terminal, as a person runs
+// it (see runRecordedAtATerminal); a step about who may run them runs them
+// with none through runRecordedNoTerminal.
 func runRecorded(s *testState, cwd string, args []string) error {
-	if len(args) > 1 && args[0] == s.binPath && args[1] == "destroy" {
+	if len(args) > 1 && args[0] == s.binPath && (args[1] == "destroy" || args[1] == "reset") {
 		return runRecordedAtATerminal(s, cwd, args)
 	}
 	return runRecordedNoTerminal(s, cwd, args)

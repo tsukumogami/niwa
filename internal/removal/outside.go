@@ -465,6 +465,17 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			}
 			return nil
 		}
+		if matchAny(p.Unique, slash, isDir) {
+			// A workspace unique pattern wins over every other reading of
+			// the path, niwa's own and generated names included.
+			unique = append(unique, slash)
+			if isDir {
+				s.classes.add(dirPath(slash), ClassUnique, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(slash, ClassUnique, "")
+			return nil
+		}
 		top, inNiwa := strings.CutPrefix(slash, ".niwa/")
 		if inNiwa && isDir && handJudged {
 			// A hand caller that judges the linked worktrees itself: the
@@ -657,7 +668,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
 	}
 	named := s.namedFile(u)
-	var unique, unreadable []string
+	var unique, matched, unreadable []string
 	walkErr := filepath.WalkDir(u.JobDir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -689,6 +700,15 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			if isDir {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if matchAny(p.Unique, slash, isDir) {
+			matched = append(matched, name)
+			if isDir {
+				s.classes.add(dirPath(name), ClassUnique, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(name, ClassUnique, "")
 			return nil
 		}
 		if isDir {
@@ -724,6 +744,9 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	for _, msg := range unreadable {
 		name, _, _ := strings.Cut(msg, ": ")
 		keeps = append(keeps, Check{Paths: []string{name}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + msg})
+	}
+	if len(matched) > 0 {
+		keeps = append(keeps, Check{Paths: matched, Class: KeepHeld, Evidence: "files the workspace counts as unique in the job directory: " + nameSome(matched)})
 	}
 	if len(unique) > 0 {
 		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})

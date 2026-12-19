@@ -93,6 +93,50 @@ func TryFileLockShared(path string) (func(), error) {
 	}, nil
 }
 
+// ProbeFileLock reports whether another holder has the lock at path, and who,
+// without taking it. It never creates the lock file or its directory (a lock
+// nobody ever took is free), opens the file read-only, writes nothing to it,
+// and releases at once the one shared flock it makes to find out, so a probe
+// leaves the file and its holder line exactly as it found them. The checks on
+// the directory and the file are TryFileLock's. held is true with the
+// holder's line when another process has the lock; an error means the probe
+// couldn't tell.
+func ProbeFileLock(path string) (held bool, holder string, err error) {
+	dir := filepath.Dir(path)
+	if _, statErr := os.Lstat(dir); os.IsNotExist(statErr) {
+		return false, "", nil
+	}
+	if err := ensureLockDir(dir); err != nil {
+		return false, "", err
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if os.IsNotExist(err) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", fmt.Errorf("opening the lock %s: %w", path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false, "", fmt.Errorf("inspecting the lock %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, "", fmt.Errorf("the lock %s is not a regular file (mode %s)", path, info.Mode().Type())
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != lockOwnerUID() {
+		return false, "", fmt.Errorf("the lock %s is not owned by the current user", path)
+	}
+	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); lockErr != nil {
+		if errors.Is(lockErr, syscall.EWOULDBLOCK) {
+			return true, readLockHolder(f), nil
+		}
+		return false, "", fmt.Errorf("locking %s: %w", path, lockErr)
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false, "", nil
+}
+
 // WaitFileLock takes the same lock as TryFileLock, with the same checks on the
 // directory and the file, but waits for it: it polls until the lock is free,
 // ctx is done or timeout passes. On timeout it returns an error wrapping

@@ -567,7 +567,25 @@ What doesn't keep:
 The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
 `niwa watch` stage that fails or is discarded. A cleanup whose facts read
 runs out of time keeps the unit with `its sessions' facts could not be
-read`. `niwa reap --verdict-only` shows each keep without removing anything.
+read`. `niwa reap --verdict-only` shows each keep without removing anything. It
+exits 0 whenever it prints a document, 3 when none could be produced, and 1
+for a usage error (see [program-results.md](program-results.md)).
+It asks the question `niwa destroy` and `niwa cleanup` ask: the
+`before_remove` command once, the running sessions, the worktree and
+repository scans with the forge's findings, and the rule, naming each reason
+as an item (`gate`, `session`, `scan`, `forge`, `lock`) that is held or could
+not be checked. It reads the instance's lock and never takes it, except in a
+workspace with `[session.over]` configured. Nothing inside the workspace root
+is written: the scan's merge-tree runs on a scratch copy of each repository's
+objects, so no file, ref or object under the root changes, whatever its
+modification time. A repository that borrows objects from a host mirror
+outside the root keeps that mirror as an alternate of the copy, and git may
+refresh the mirror's object modification times. A mirror whose own
+alternates lead back inside the root is copied instead, with that chain, so
+no store of the workspace is read in place. A repository whose objects
+can't be copied (over the size cap, or an alternate that can't be resolved)
+is a could-not-check item, never a removable instance. See
+`program-results.md` for the document.
 
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
 a person's direct request, and removes or resets the instance whatever its
@@ -852,6 +870,30 @@ trimmed, and that includes a unit kept because an agent's session records
 can't be found, such as when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a
 relative path.
 
+### Counting paths as unique work
+
+`[[session.removal.disposable]]` and `[[session.removal.unique]]` take the same
+entries and the same glob grammar: `pattern`, and a `review` naming the review
+that added it (niwa checks only that it is non-empty). A disposable match lets
+the removal rule discard a path; a unique match makes the path work, so the
+unit is kept and the path is named.
+
+```toml
+[[session.removal.unique]]
+pattern = "notes/**"
+review = "plans live outside git"
+```
+
+A unique pattern wins over everything else that would let a path go: the
+git-ignored default, shipped and workspace disposable patterns, generated
+files and build trees. It applies in the clones, outside them and in a job
+directory, and in every route that removes an instance or a linked worktree:
+reap, destroy, cleanup, `niwa reap --verdict-only` and the worktree verdict.
+A unique pattern that matches a directory keeps the directory as it would
+keep any other unique one. It still applies when the workspace configuration
+can't be read, since it can only keep. The load refuses an entry with no
+`pattern` or no `review`, or a pattern that isn't a valid relative glob.
+
 Two `[session.removal]` keys control it:
 
 ```toml
@@ -1098,7 +1140,7 @@ Bash gets past it.
   URLs and the `[session.removal]` `proof_remotes` prefixes, which decide
   which hosts count as proof that a commit is pushed and which hosts get the
   person's credential helper. An agent that can write it chooses both. The
-  rest of `[session.removal]` (`disposable`, `ignored_files`, `job_scratch`)
+  rest of `[session.removal]` (`disposable`, `unique`, `ignored_files`, `job_scratch`)
   and each repository's `build_trees` decide which files the removal rule
   treats as disposable rather than as work, and its `wait_keep` dates a koto
   wait's keep. The `[session.answers.waits]` command decides which units a

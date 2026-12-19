@@ -53,6 +53,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	rp := repoPolicy{
 		ignoredUnique: p.IgnoredUnique,
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
+		unique:        p.Unique,
 		generated:     gen,
 		named:         s.namedFile(u),
 		proof:         proof,
@@ -331,6 +332,9 @@ func (t repoTarget) checkWorkTreeConfig(rc repoConfig) string {
 type repoPolicy struct {
 	ignoredUnique bool
 	disposable    []string
+	// unique are the workspace's unique patterns; a match is unique before
+	// anything else is asked.
+	unique []string
 	// generated reports whether a path, relative to the instance, is a
 	// file niwa wrote and still holds what niwa wrote.
 	generated func(rel string) bool
@@ -831,6 +835,15 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 // relative to the repository root, and returns the path its class is given
 // at: a declared build tree's own path when the path sits inside one.
 func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) (Class, Notice, string) {
+	if matchAny(rp.unique, p, isDir) {
+		// A workspace unique pattern wins over every disposable reading,
+		// build trees included.
+		at := p
+		if isDir {
+			at = dirPath(p)
+		}
+		return ClassUnique, "", at
+	}
 	if tree, ok := underDeclared(p, isDir, t.BuildTrees); ok {
 		return ClassBuildTree, "", dirPath(tree)
 	}

@@ -106,6 +106,12 @@ const (
 // That field is an audit trail, not a control: niwa checks only that it is
 // there.
 //
+// Unique adds workspace patterns whose matches count as unique work, in the
+// same grammar and with the same review requirement. A match keeps the unit
+// and wins over every disposable reading of the same path: the git-ignored
+// default, shipped and workspace disposable patterns, generated files and
+// build trees.
+//
 // ProofRemotes are URL prefixes, each an https:// or ssh:// URL ending in "/"
 // with a host and at least one path segment, under which a repository's
 // remote counts as proof that a commit exists elsewhere, beside the clone URL
@@ -131,6 +137,7 @@ type SessionRemovalConfig struct {
 	IgnoredFiles  string              `toml:"ignored_files,omitempty"`
 	JobScratch    string              `toml:"job_scratch,omitempty"`
 	Disposable    []DisposablePattern `toml:"disposable,omitempty"`
+	Unique        []UniquePattern     `toml:"unique,omitempty"`
 	ProofRemotes  []string            `toml:"proof_remotes,omitempty"`
 	Trim          *bool               `toml:"trim,omitempty"`
 	TrimAfter     string              `toml:"trim_after,omitempty"`
@@ -200,6 +207,13 @@ func (s SessionRemovalConfig) WaitKeepDuration() time.Duration {
 // slash-separated glob whose segments are each "**" or a path.Match pattern,
 // and the review that added it. One trailing "/" is allowed.
 type DisposablePattern struct {
+	Pattern string `toml:"pattern"`
+	Review  string `toml:"review"`
+}
+
+// UniquePattern is one [[session.removal.unique]] entry: the same shape and
+// glob grammar as DisposablePattern, for paths that count as unique work.
+type UniquePattern struct {
 	Pattern string `toml:"pattern"`
 	Review  string `toml:"review"`
 }
@@ -1218,15 +1232,13 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 		return err
 	}
 	for i, d := range r.Disposable {
-		field := fmt.Sprintf("session.removal.disposable[%d]", i)
-		if strings.TrimSpace(d.Pattern) == "" {
-			return fmt.Errorf("%s: pattern is required", field)
+		if err := checkRemovalPatternEntry(fmt.Sprintf("session.removal.disposable[%d]", i), d.Pattern, d.Review); err != nil {
+			return err
 		}
-		if strings.TrimSpace(d.Review) == "" {
-			return fmt.Errorf("%s: review is required", field)
-		}
-		if err := checkDisposablePattern(d.Pattern); err != nil {
-			return fmt.Errorf("%s: pattern %q: %w", field, d.Pattern, err)
+	}
+	for i, u := range r.Unique {
+		if err := checkRemovalPatternEntry(fmt.Sprintf("session.removal.unique[%d]", i), u.Pattern, u.Review); err != nil {
+			return err
 		}
 	}
 	for i, p := range r.ProofRemotes {
@@ -1253,6 +1265,22 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 	}
 	if r.KeptSetMaxGiB > maxKeptSetGiB {
 		return fmt.Errorf("session.removal.kept_set_max_gib: %d is larger than %d", r.KeptSetMaxGiB, maxKeptSetGiB)
+	}
+	return nil
+}
+
+// checkRemovalPatternEntry applies the refusals shared by the disposable and
+// unique tables: a pattern and a review are required, and the pattern must be
+// a usable glob.
+func checkRemovalPatternEntry(field, pattern, review string) error {
+	if strings.TrimSpace(pattern) == "" {
+		return fmt.Errorf("%s: pattern is required", field)
+	}
+	if strings.TrimSpace(review) == "" {
+		return fmt.Errorf("%s: review is required", field)
+	}
+	if err := checkDisposablePattern(pattern); err != nil {
+		return fmt.Errorf("%s: pattern %q: %w", field, pattern, err)
 	}
 	return nil
 }

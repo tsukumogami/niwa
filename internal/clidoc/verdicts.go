@@ -33,6 +33,16 @@ func OverStates() []string {
 	}
 }
 
+// VerdictItemKinds is every kind word a scan or forge check's item can
+// carry on a niwa.verdicts/v1 check, the scan's own loss kinds. The
+// reference page's "Each item" table lists the same words.
+func VerdictItemKinds() []string {
+	return []string{
+		"dirty", "untracked", "unpushed", "local-only", "unlanded",
+		"unverified", "scan-error", "stash", "detached", "external-wt",
+	}
+}
+
 // VerdictOver is a niwa.verdicts/v1 unit's over object. Answer takes the
 // values of the unit object's answer in niwa list --json (over, not_over,
 // unknown, no_command). Exit is left out when the command has no exit

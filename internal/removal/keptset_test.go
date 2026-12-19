@@ -221,6 +221,19 @@ func TestNamedFilesCheck(t *testing.T) {
 		})
 	}
 
+	// A workspace unique pattern still keeps a named file whose hash
+	// matches: either reading that keeps the unit wins, in the clone,
+	// outside the repositories and in the job directory alike.
+	pu := p
+	pu.Unique = []string{"untracked.txt", "bench/results.csv", "notes.md"}
+	v = Evaluate(context.Background(), u, pu)
+	if v.Kind != Keep {
+		t.Fatalf("named and unique: verdict %s %+v; want keep", v.Kind, v.Checks)
+	}
+	wantClass(t, v, "tools/app/untracked.txt", ClassUnique, "")
+	wantClass(t, v, "bench/results.csv", ClassUnique, "")
+	wantClass(t, v, "job:notes.md", ClassUnique, "")
+
 	files[0] = map[string]any{"path": "tools/app/untracked.txt", "bytes": 2}
 	writeKeep(t, f.instance, keepAt(time.Now(), map[string]any{"files": files}))
 	v = Evaluate(context.Background(), u, p)

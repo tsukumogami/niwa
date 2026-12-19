@@ -22,3 +22,8 @@ func TryFileLockShared(string) (func(), error) {
 func WaitFileLock(context.Context, string, string, time.Duration) (func(), error) {
 	return nil, ErrLockUnsupported
 }
+
+// ProbeFileLock has no lock to read here; see TryFileLock.
+func ProbeFileLock(string) (bool, string, error) {
+	return false, "", ErrLockUnsupported
+}

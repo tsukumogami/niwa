@@ -449,6 +449,7 @@ Feature: niwa reap keeps a deleted session's instance that holds unpushed work
     Then the exit code is 0
     And the output is a niwa.verdicts/v1 document giving the first dispatch instance the verdict "keep"
     And the output is a niwa.verdicts/v1 document giving the dispatch instance the verdict "reap"
+    And the verdicts document gives the first dispatch instance a check item for repo "tools/myapp" of kind "local-only" on branch "unpushed-work"
     And the first dispatch instance still exists
     And the dispatch instance still exists
     And the fake claude removed no session
