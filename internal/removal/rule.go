@@ -90,7 +90,8 @@ type Check struct {
 	// Class says whether the keep is something found or a check that
 	// couldn't run. The site that makes the keep sets it; A caller reads an
 	// unset class as held (Held), so a keep nobody classified still keeps.
-	Class KeepClass // Hold is the keep record's hold, set only on the hold check's keep for
+	Class KeepClass
+	// Hold is the keep record's hold, set only on the hold check's keep for
 	// it, so the pass can record the unit as held.
 	Hold *KeepHold
 }

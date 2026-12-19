@@ -68,7 +68,8 @@ type unitOver struct {
 	Reach reach
 	// NoRecord is set when the instance's lock was held or the instance is
 	// gone: nothing was read, and nothing is recorded for the unit.
-	NoRecord bool // Held is the keep record's hold that kept the unit from being asked,
+	NoRecord bool
+	// Held is the keep record's hold that kept the unit from being asked,
 	// nil when none did.
 	Held *removal.KeepHold
 }

@@ -320,10 +320,10 @@ func keepRecordChecks(k *KeepRead) []Check {
 // that holds keeps the unit, named with its owner and reason and dated by
 // its review day, until a session works after the record was written.
 func keepHoldChecks(u Unit, p Policy, k *KeepRead) []Check {
-	if _, ok := k.Hold(u.Sessions); !ok {
+	h, ok := k.Hold(u.Sessions)
+	if !ok {
 		return nil
 	}
-	h, _ := k.Hold(u.Sessions)
 	c := Check{Paths: []string{KeepRecordPath}, Class: KeepHeld, Evidence: keepHoldEvidence(k.Record), Review: k.Review, Hold: &h}
 	if !k.Review.IsZero() && !p.Now.IsZero() && p.Now.After(k.Review) {
 		c.Due = true
