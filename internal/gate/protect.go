@@ -895,6 +895,9 @@ func resolvePath(p string) string { return resolveLinks(p, true) }
 // as the system's own lookup does.
 func resolveExact(p string) string { return resolveLinks(p, false) }
 
+// lstatLink is how resolveLinks looks at a path; a test counts its calls.
+var lstatLink = os.Lstat
+
 func resolveLinks(p string, cleanTargets bool) string {
 	vol := filepath.VolumeName(p)
 	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
@@ -910,7 +913,7 @@ func resolveLinks(p string, cleanTargets bool) string {
 			continue
 		}
 		next := filepath.Join(cur, c)
-		info, err := os.Lstat(next)
+		info, err := lstatLink(next)
 		if err != nil {
 			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
 		}
