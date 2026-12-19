@@ -76,6 +76,35 @@ func TestInstanceReachedThroughALinkRefuses(t *testing.T) {
 	}
 }
 
+// TestMissingPathThroughALinkRefuses pins that a path symlinks can't resolve
+// all the way, because its tail doesn't exist yet or runs through a dangling
+// link, is judged from its deepest part that resolves: one reaching an
+// instance through a link is refused, and one under the real instance, or
+// outside every instance, passes.
+func TestMissingPathThroughALinkRefuses(t *testing.T) {
+	root, other := linkedInstanceFixture(t)
+	symlink(t, filepath.Join(t.TempDir(), "gone"), filepath.Join(root, "alpha", "public", "dangling"))
+	for _, dir := range []string{
+		filepath.Join(other, "alpha", "missing"),
+		filepath.Join(other, "alpha", "public", "missing", "deeper"),
+		filepath.Join(other, "alpha", "public", "dangling", "x"),
+	} {
+		err := config.LinkedInstanceError(dir)
+		if err == nil || !strings.Contains(err.Error(), "through a link") || !strings.Contains(err.Error(), "alpha") {
+			t.Errorf("LinkedInstanceError(%s) = %v, want a refusal naming the instance reached through a link", dir, err)
+		}
+	}
+	for _, dir := range []string{
+		filepath.Join(root, "alpha", "missing"),
+		filepath.Join(root, "alpha", "public", "dangling", "x"),
+		filepath.Join(t.TempDir(), "missing", "deeper"),
+	} {
+		if err := config.LinkedInstanceError(dir); err != nil {
+			t.Errorf("LinkedInstanceError(%s) = %v, want nil", dir, err)
+		}
+	}
+}
+
 // TestLinkInsideInstanceToOutsideKeepsTheInstance pins that a symlink inside
 // an instance pointing out of every instance leaves the instance's binding
 // as it was.
