@@ -120,6 +120,52 @@ func TestWatchDraftNoDraft(t *testing.T) {
 	}
 }
 
+// TestWatchDraftUnreadable: a draft that is there but can't be read is
+// refused with draft-unreadable and exit 8, in text and under --json, never
+// printed as no draft or an empty one; the message names the review and
+// carries none of the draft.
+func TestWatchDraftUnreadable(t *testing.T) {
+	root, rec := stageDraftReview(t, "SECRET-DRAFT-BYTES\n")
+	failDraftReads(t)
+
+	out, errOut, err := runWatchDraftFor(t, false, []string{root}, rec.Handle)
+	var xe *exitCodeError
+	if !errors.As(err, &xe) || xe.code != clidoc.ExitDraftUnreadable || clidoc.ExitDraftUnreadable != 8 {
+		t.Fatalf("err = %v, want exit 8", err)
+	}
+	if _, noDraft := err.(*watchExitError); noDraft {
+		t.Fatalf("err = %v reads as no draft", err)
+	}
+	var rr refusalReasoner
+	if !errors.As(err, &rr) || rr.RefusalReason() != clidoc.ReasonDraftUnreadable {
+		t.Fatalf("err = %v, want reason %s", err, clidoc.ReasonDraftUnreadable)
+	}
+	if !strings.Contains(err.Error(), rec.Handle) || !strings.Contains(err.Error(), "can't be read") {
+		t.Errorf("the refusal %q doesn't name the review or say the draft can't be read", err)
+	}
+	if out != "" || errOut != "" {
+		t.Errorf("the text form printed %q / %q", out, errOut)
+	}
+	if strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("the refusal quotes the draft: %q", err)
+	}
+
+	out, _, err = runWatchDraftFor(t, true, []string{root}, rec.Handle)
+	if !errors.As(err, &xe) || xe.code != clidoc.ExitDraftUnreadable {
+		t.Fatalf("--json err = %v, want exit 8", err)
+	}
+	var doc clidoc.Refusal
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if doc.Schema != clidoc.KindRefusal || doc.Reason != clidoc.ReasonDraftUnreadable || doc.Command != verbWatchDraft {
+		t.Fatalf("refusal = %+v, want reason %s", doc, clidoc.ReasonDraftUnreadable)
+	}
+	if strings.Contains(out, "SECRET") || strings.Contains(out, clidoc.KindWatchDraft) {
+		t.Fatalf("--json printed the draft or a draft document: %s", out)
+	}
+}
+
 // TestWatchDraftOutOfDate: when the head moved past the drafted commit the
 // out-of-date line naming both commits comes first, on standard output, and
 // the state is stale; a halted review whose head moved gets the line too.

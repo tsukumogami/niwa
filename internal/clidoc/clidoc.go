@@ -192,8 +192,8 @@ const (
 
 // Review is the review object of a niwa.session.list/v1 row whose
 // session_role is pr-reviewer. Every member is read from the review's staged
-// record, which only the watch pass writes, except HasDraft, which is read
-// from the draft file. URL is built from the record's owner, repository and
+// record, which only the watch pass writes, except HasDraft and
+// DraftUnreadable, which are read from the draft file. URL is built from the record's owner, repository and
 // number, never copied from the record. Title passed watch.CleanTitle when
 // the pass stored it, and Clean when the row was built.
 type Review struct {
@@ -205,8 +205,11 @@ type Review struct {
 	DraftedCommit string `json:"drafted_commit,omitempty"`
 	HeadCommit    string `json:"head_commit,omitempty"`
 	HasDraft      bool   `json:"has_draft"`
-	Need          string `json:"need"`
-	NeedReason    string `json:"need_reason,omitempty"`
+	// DraftUnreadable is true when the draft file is there but can't be
+	// read; HasDraft is false then.
+	DraftUnreadable bool   `json:"draft_unreadable,omitempty"`
+	Need            string `json:"need"`
+	NeedReason      string `json:"need_reason,omitempty"`
 }
 
 // WatchDraft is the niwa.watch.draft/v1 document: one review's draft and the

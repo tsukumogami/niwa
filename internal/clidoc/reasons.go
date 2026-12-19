@@ -34,6 +34,10 @@ const (
 	ReasonSessionContext = "session-context"
 )
 
+// ReasonDraftUnreadable is the reason niwa watch draft gives for a review
+// whose draft file is there but can't be read.
+const ReasonDraftUnreadable = "draft-unreadable"
+
 // ReasonNotDispatched is the reason niwa sessions <target> and niwa mode set
 // give for a session niwa dispatch didn't start.
 const ReasonNotDispatched = "not-dispatched"
@@ -304,6 +308,9 @@ var reasons = []Reason{
 	{"copy-limit", "The koto store or the exported docs/ tree is over 4096 entries or 64 MiB."},
 	{"koto-failed", "koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read."},
 	{"already-decided", "The staged document was decided already; decide finished any step left undone and recorded no new decision."},
+
+	// niwa watch draft's word for a draft it found but can't read.
+	{ReasonDraftUnreadable, "The review's draft file is there but can't be read; nothing of it is printed, and the command exits 8."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page

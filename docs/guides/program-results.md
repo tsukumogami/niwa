@@ -83,8 +83,11 @@ error and nothing to standard output.
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
 | 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
+| 8 | `niwa watch draft` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
 
-Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
+Exits 7 and 8 each mean one thing because no other niwa command uses them:
+7 was the lowest free value when `niwa workspace make` and `niwa workspace
+retry` took it, and 8 the next, which `niwa watch draft` took. 3 to 6 mean other
 things on other commands (3 is nothing matched on `niwa worktree destroy`, a
 source that isn't on GitHub on `niwa init --bootstrap`, a held attach lock and
 a decline on `niwa onboard`, which uses 4 to 6 too), and a program that wraps
@@ -836,7 +839,8 @@ The review object:
 | `state` | `halted` when its continuation is halted, `stale` when the pull request's head has moved past the commit the draft covers, `fresh` otherwise |
 | `drafted_commit` | The commit the review's draft covers |
 | `head_commit` | The pull request's head as the watch pass last read it |
-| `has_draft` | Whether the draft file is a regular file over zero bytes; a link is no draft |
+| `has_draft` | Whether the draft file is a regular file over zero bytes; a link is no draft. `false` when the draft can't be read |
+| `draft_unreadable` | Only when it is `true`: the draft file is there but can't be read, so `has_draft` is `false`. `niwa watch draft` refuses such a review with `draft-unreadable` |
 | `need` | What the review needs from a person: `none` or `unavailable` |
 | `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with, `unknown` when the record names a reason this niwa doesn't know |
 
@@ -1452,7 +1456,12 @@ differ, a line beginning `draft is out of date:` that names both commits
 comes first. With no draft it prints a line saying so on standard error.
 
 With no draft, both forms exit 1, and `--json` prints this document with an
-empty `text` and `has_draft` `false`, not a refusal. A name that matches no
+empty `text` and `has_draft` `false`, not a refusal. A draft that is there
+but can't be read (the open found it, then reading it failed) is refused
+with `draft-unreadable` and exits 8 in both forms; `--json` prints a
+`niwa.refusal/v1` document in place of this one. It is never printed as no
+draft or as an empty draft, and the refusal names the review, never the
+draft's contents. A name that matches no
 review gives `unknown-target`, and one that matches reviews in more than one
 workspace gives `ambiguous-target`, naming each with its workspace; both
 exit 2. The command reads niwa's staged records and the draft file only: no
@@ -2181,6 +2190,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `copy-limit` | watch decide | The koto store or the exported docs/ tree is over 4096 entries or 64 MiB |
 | `koto-failed` | watch decide | koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read |
 | `already-decided` | watch decide | The staged document was decided already; decide finished any step left undone and recorded no new decision |
+| `draft-unreadable` | watch draft | The review's draft file is there but can't be read; nothing of it is printed, and the command exits 8 |
 | `release-not-merged` | release add | The pull request the proof names isn't merged; nothing was recorded |
 | `release-commit-not-in-pr` | release add | The item's commit isn't in the history of the pull request's last head, the forge doesn't know it, or it was already in the pull request's base; nothing was recorded |
 | `release-wrong-base` | release add | The pull request was merged into a branch other than its repository's default branch; nothing was recorded |

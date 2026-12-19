@@ -510,7 +510,7 @@ func TestDeliveryReadBeforeTheWake(t *testing.T) {
 	writeReviewDraft(t, inst, "LGTM", at.Add(-time.Hour))
 
 	// The continuation's last read before the wake.
-	before := reviewDraftDigest(rec)
+	before := mustReviewDraftDigest(t, rec)
 	// The resumed turn drafts before the delivery is recorded, with a
 	// timestamp in the same instant.
 	writeReviewDraft(t, inst, "LGTM, and the new commit too", at)
@@ -757,7 +757,7 @@ func TestSessionsReviewRowIgnoresInstanceFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stampDelivery(&rec, reviewRowHeadB, "Fix the widget, again", time.Now(), reviewDraftDigest(rec))
+	stampDelivery(&rec, reviewRowHeadB, "Fix the widget, again", time.Now(), mustReviewDraftDigest(t, rec))
 	jobsDir := t.TempDir()
 	writeIdleJob(t, jobsDir, inst)
 	rec = newReviewFactsPass(context.Background(), root, jobsDir).apply(rec, reviewRowHeadB)
@@ -853,11 +853,11 @@ func TestSessionsReviewRowChecksRecordWords(t *testing.T) {
 func TestReviewDraftLookIsNoFollow(t *testing.T) {
 	inst := t.TempDir()
 	rec := reviewRowRecord(inst)
-	if readReviewDraft(rec).Present {
+	if mustReadReviewDraft(t, rec).Present {
 		t.Fatal("no file read as a draft")
 	}
 	path := writeReviewDraft(t, inst, "", time.Now())
-	if readReviewDraft(rec).Present {
+	if mustReadReviewDraft(t, rec).Present {
 		t.Fatal("an empty file read as a draft")
 	}
 	if err := os.Remove(path); err != nil {
@@ -870,14 +870,14 @@ func TestReviewDraftLookIsNoFollow(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	if readReviewDraft(rec).Present {
+	if mustReadReviewDraft(t, rec).Present {
 		t.Fatal("a link read as a draft")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	writeReviewDraft(t, inst, "LGTM", time.Now())
-	if !readReviewDraft(rec).Present {
+	if !mustReadReviewDraft(t, rec).Present {
 		t.Fatal("a regular non-empty file didn't read as a draft")
 	}
 }
