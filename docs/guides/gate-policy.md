@@ -643,6 +643,14 @@ the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
 look accounts up in `/etc/passwd` only, so an account known only to a
 directory service counts as unknown. Write the path out to get past either.
 
+A sourced file (`source f`, `. f`) runs in the same shell and may change
+directory, so after one a relative write target or write operand is
+unresolved, with the reason `sourced`, until a `cd` to an absolute
+directory or a known home: `source .venv/bin/activate && cmd > out` is
+unresolved. Give the target as an absolute path, or run the `source` as a
+command of its own, since the next command then starts from the real
+directory.
+
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
 can't be expanded is a gate write.

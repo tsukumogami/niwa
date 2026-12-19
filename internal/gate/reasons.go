@@ -83,6 +83,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonDialect:          "use syntax bash and zsh both parse",
 	shellops.ReasonSedExec:          "drop sed's e command",
 	shellops.ReasonTilde:            "niwa can't expand this ~ prefix; write the path out",
+	shellops.ReasonSourced:          "a sourced file may change directory; give the write target as an absolute path, or run the source as its own command",
 	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                 "use a tool the gate lists",
 	ReasonRunLookup:                 "retry once gh can read the workflow from GitHub",

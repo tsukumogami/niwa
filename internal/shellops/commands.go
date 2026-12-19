@@ -136,6 +136,12 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		case "popd":
 			sc.dirKnown = false
+		case "source", ".":
+			// A sourced file runs in this shell and may change directory.
+			// Text read from standard input is walked itself.
+			if len(own) < 2 || !isStdinPath(own[1]) {
+				sc.dirKnown, sc.sourced = false, true
+			}
 		case "alias":
 			c.defineAliases(own, sc, depth, via)
 		case "unalias":
@@ -603,7 +609,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 		if home, ok := c.homeDir(sc); ok && !prefixHome {
 			// A known home is a directory the gate can see, even after the
 			// walker lost track of the one before.
-			sc.dir, sc.dirKnown = home, true
+			sc.dir, sc.dirKnown, sc.sourced = home, true, false
 			return
 		}
 		sc.dirKnown = false
@@ -645,6 +651,9 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 	}
 	// An absolute directory is known again after one that wasn't.
 	sc.dir, sc.dirKnown = dir, true
+	if path.IsAbs(a.val) {
+		sc.sourced = false
+	}
 }
 
 func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string) {
@@ -1371,7 +1380,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
 		// The file runs in this shell and may write any variable, HOME and
-		// PWD among them.
+		// PWD among them; walkCall follows the directory it may change.
 		sc.noteWrite("")
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
@@ -3420,6 +3429,11 @@ func (c *classifier) contentSource(s arg, sc *scope) bool {
 func (c *classifier) addWrite(p string, sc *scope, via string) {
 	if p == "" {
 		return
+	}
+	if sc != nil && sc.sourced && !path.IsAbs(p) {
+		// The sourced file may have moved the shell anywhere (cd
+		// ~/.claude), so a relative target names a file nobody knows.
+		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonSourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
 }

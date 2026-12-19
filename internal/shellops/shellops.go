@@ -112,6 +112,10 @@ const (
 	// a HOME the line set to a value the walker can't know, or a ~ after
 	// NAME= in an argument, which bash expands and zsh doesn't.
 	ReasonTilde = "tilde"
+	// ReasonSourced marks a relative write target after the line sourced a
+	// file (source f, . f), which may have changed directory, with no cd to
+	// a known directory since.
+	ReasonSourced = "sourced"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
