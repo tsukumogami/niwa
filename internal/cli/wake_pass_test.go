@@ -33,6 +33,7 @@ type wakePassFixture struct {
 	cores   []string // the session ids handed to retaskCore
 	sent    int      // turns passCore would have sent
 	refusal error    // when set, passCore refuses with it and runs no hook
+	prompts []string // the turn each sent wake carried
 }
 
 const passWait = "w-1"
@@ -72,6 +73,7 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 			return res, err
 		}
 		f.sent++
+		f.prompts = append(f.prompts, c.Prompt)
 		res := retaskResult{Outcome: retaskDelivered}
 		return res, c.PostCommit(ctx, snap, res)
 	}
@@ -240,7 +242,7 @@ func TestWakeStatus(t *testing.T) {
 // nothing is stopped, sent or recorded.
 func TestWakeRetaskCoreRefusesALiveIdleWorker(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
-	w := newWakeRun(rf.home, wakeTarget{Root: rf.root, SessionID: resumeTestSessionID, DispatchID: "d-1", WaitID: wakeTestWait})
+	w := newWakeRun(rf.home, wakeTarget{Root: rf.root, SessionID: resumeTestSessionID, DispatchID: "d-1", WaitID: wakeTestWait}, nil)
 	w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, nil }
 	w.asks = func(observe.Marker) wake.Answer { return metTimeAnswer(wakeTestWait) }
 	res, err := retaskCore(context.Background(), observeView(t, rf), w.caller(metTimeAnswer(wakeTestWait)))

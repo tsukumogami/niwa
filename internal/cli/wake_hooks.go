@@ -65,15 +65,21 @@ type wakeRun struct {
 	logged  string
 }
 
-// newWakeRun is the hooks for one wake of t.
-func newWakeRun(home string, t wakeTarget) *wakeRun {
+// newWakeRun is the hooks for one wake of t. checks is the pass's checks
+// evaluator: the hooks' re-reads of the wait decide its checks items from
+// the pass's cache only, never with a new forge request, so a wait woken for
+// a finished checks item still has it met under the lock. A nil checks
+// leaves every checks item not met.
+func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 	return &wakeRun{
 		home:   home,
 		target: t,
 		now:    time.Now,
 		readSw: wake.ReadSwitch,
 		asks: func(m observe.Marker) wake.Answer {
-			return newAnswerGate(home, answerActBudget).waits(m)
+			a := newAnswerGate(home, answerActBudget).waits(m)
+			checks.applyCached(m.WorkspaceRoot, &a)
+			return a
 		},
 	}
 }

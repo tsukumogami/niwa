@@ -147,6 +147,22 @@ func newAnswerGate(home string, budget time.Duration) *answerGate {
 // test can make a run cost what it likes.
 var answerNow = time.Now
 
+// remaining is how much of the gate's budget is left, never below zero. The
+// wake pass's forge reads draw on the same budget as its waits reads.
+func (g *answerGate) remaining() time.Duration {
+	if left := g.budget - g.used; left > 0 {
+		return left
+	}
+	return 0
+}
+
+// spend draws d from the gate's budget.
+func (g *answerGate) spend(d time.Duration) {
+	if d > 0 {
+		g.used += d
+	}
+}
+
 // registered reports whether root is the root of a workspace in the
 // registry `niwa list` reads. A marker's workspace_root can name any path,
 // so only a registered root's configuration is read and its commands run.
