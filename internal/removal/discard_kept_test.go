@@ -26,8 +26,8 @@ func TestKeptRemovalHoldsADiscardedPartThatDoesNotMatch(t *testing.T) {
 		{"unlisted file", "holds extra.txt, which entry.json doesn't list", func(t *testing.T, dir string) {
 			writeFile(t, filepath.Join(dir, "discarded", "extra.txt"), "extra\n")
 		}},
-		{"hash mismatch", "gone.log", func(t *testing.T, dir string) {
-			writeFile(t, filepath.Join(dir, "discarded", "gone.log"), "other\n")
+		{"hash mismatch", "gone.log doesn't match entry.json (its SHA-256 differs)", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, "discarded", "gone.log"), "x\n")
 		}},
 		{"no file listed", "entry.json lists no file for discarded/", func(t *testing.T, dir string) {
 			rec := readEntry(t, dir)

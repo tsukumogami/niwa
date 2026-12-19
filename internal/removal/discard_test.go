@@ -242,6 +242,10 @@ func TestDiscardLeavesWhatWouldNotKeepTheUnit(t *testing.T) {
 	if want := []string{"tools/app/README", "tools/app/run.log", "tools/app/untracked.txt"}; !reflect.DeepEqual(names, want) {
 		t.Fatalf("the prompt counts %q, want %q", names, want)
 	}
+
+	// Named one by one, the ignored file moves too.
+	f.discard(t, nil, "tools/app", "tools/app/run.log")
+	wantReleased(t, f.evaluate(t), "tools/app/run.log", "tools/app/untracked.txt")
 }
 
 // Only a caller that makes the move releases anything: with no

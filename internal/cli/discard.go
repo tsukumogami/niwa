@@ -274,8 +274,8 @@ func checkDiscardArg(base removal.Base, p string) error {
 // instance, every path with its size, that the paths are confirmed and not
 // their content, what moves and what is deleted, and when the moved files
 // leave the kept set. The sizes count everything at a path, so the text says
-// which of it only goes. The window is read again when the instance is removed, so the date is the
-// one for a removal now.
+// which of it is deleted rather than moved. The window is read again when the
+// instance is removed, so the date is the one for a removal now.
 func discardNotice(t discardTarget, paths []string, patch *removal.DiscardPatch, patchSize int64, leaves time.Time) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "niwa: discard from %s (%s):\n", t.name, t.base.Instance)

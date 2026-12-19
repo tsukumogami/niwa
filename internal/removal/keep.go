@@ -340,9 +340,10 @@ func (s *evalState) keepNamesFiles(u Unit) bool {
 }
 
 // namedFiles is the paths a unit's keep record names, as the record writes
-// them, or the ones a caller discards by name (Unit.Discarded). A walked path is asked about by where the walk found it, never by
-// its text alone: a file in the instance can be called "job:x", and the
-// record's "job:x" is the job directory's x, not that file.
+// them, or the ones a caller discards by name (Unit.Discarded). A walked path
+// is asked about by where the walk found it, never by its text alone: a file
+// in the instance can be called "job:x", and the record's "job:x" is the job
+// directory's x, not that file.
 type namedFiles map[string]bool
 
 // inInstance reports whether the record names the file at p, relative to the
