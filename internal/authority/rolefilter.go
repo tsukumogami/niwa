@@ -29,6 +29,12 @@ const (
 	ReasonBaseRoleRedefined     = "base-role-redefined"
 	ReasonRoleLiftableInOverlay = "role-liftable-in-overlay"
 	ReasonWrongType             = "wrong-type"
+	// ReasonWritePattern is a writes entry refused at load; Problem says
+	// why.
+	ReasonWritePattern = "write-pattern"
+	// ReasonWritesInOverlay is an overlay role's writes, which are dropped:
+	// only the base config gives a role writes.
+	ReasonWritesInOverlay = "writes-in-overlay"
 )
 
 // RoleDiagnostic is one load-time report line about a role entry: an
@@ -44,8 +50,10 @@ type RoleDiagnostic struct {
 	Reason   string
 	Rule     string
 	// Problem says what was wrong with an overlay role dropped as
-	// wrong-type.
+	// wrong-type, or why a writes entry was refused.
 	Problem string
+	// Write is the writes entry a write-pattern diagnostic drops.
+	Write string
 }
 
 // String is the diagnostic as niwa prints it.
