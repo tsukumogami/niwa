@@ -578,7 +578,10 @@ an entry says, and their reason says no role lifts them:
   (a worktree's path mapped to its checkout first): a `.niwa` nested inside
   the lifted one, such as `public/dot-niwa/.niwa/hooks/d/.niwa/x`, is never
   lifted, and an entry that names one is refused at load;
-- a file that is a hard link to a protected file;
+- a file that is a hard link to a protected file. Under the instance's and
+  the workspace root's own `.niwa/`, only `authority.json` and
+  `workspace.toml` are compared, so a hard link to another file there isn't
+  noticed;
 - a directory holding any protected name, a symbolic link, or such a hard
   link anywhere below it, or more than 10,000 entries;
 - a glob that expands past the gate's bound, or whose protected matches
@@ -594,55 +597,59 @@ an entry says, and their reason says no role lifts them:
 
 The path is checked both as written and with every symlink resolved, and
 both must be named by the session's entries, so a symlink already in the
-checkout can't carry a lifted write somewhere else. A link the same command
-line creates, copies or moves in doesn't exist yet when the gate decides, so
-the gate can't resolve it. So a Bash write is lifted only when the whole call
-is one simple command with its redirects:
+checkout can't carry a lifted write somewhere else.
 
-- Only `cd <literal directory>` and `mkdir -p <literal paths>` may come
-  before it, joined by `&&`. `mkdir -p .../hooks/n && cp a.sh .../hooks/n/`
-  is lifted.
-- The command may be any program: `python3 gen.py > .../hooks/a.sh` is
-  lifted, and so is a redirect alone, `> .../hooks/a.sh`.
-- Anything else on the line means no lift: a second statement, a pipeline,
-  `&`, `!`, a compound command, a function, `[[ ]]`, a command that runs
-  another (`env`, `sh -c`, `xargs`, `find -exec`), a command, process or
-  arithmetic substitution, an assignment, or an operation the gate can't
-  resolve. Two writes side by side are refused this way too.
-- A redirect's target is one fixed word: literal or quoted text with nothing
-  for the shell to expand, or that after a leading `~/`. The operands of
-  `tee`, `touch`, `mkdir`, `chmod`, `chown`, `chgrp`, `truncate`, `dd`, `rm`,
-  `rmdir`, `unlink`, `link`, `sed` and `find` are fixed words too. For `tee`,
-  `chmod`, `chown`, `chgrp`, `truncate`, `rm`, `rmdir`, `unlink` and `link`
-  an operand may also be an unquoted glob (no `**`, no brace), and the role
-  has to lift every protected path it matches.
-- `cp`, `mv`, `install`, `ln` and `rsync`, and their `g` names, are lifted
-  only in these forms. Anything the list doesn't name isn't lifted:
-  - The destination is the last operand, or the value of `-t` or
-    `--target-directory` (not for `rsync`), and is one fixed word. So
-    `cp a.sh .../hooks/{a,b}.sh` and `cp a.sh .../hooks/h*` aren't lifted.
-  - Every option is a literal word before the operands, and one the gate has
-    on its list for that command: `cp -f a.sh .../hooks/` is lifted,
-    `cp a.sh .../hooks/ --recursive` and `cp --parents a.sh .../hooks/`
-    aren't.
-  - No word holds a brace expansion.
-  - One source is a literal or one quoted word, such as `"$SRC"`.
-  - Several sources are each a literal or have a glob in the last component
-    only, and then no option may copy directories or keep links (no `-R`,
-    `-r`, `-a`, `-P` or `-d`). The literals are plain ASCII names, no two the
-    same. One glob counts as several sources: `cp *.sh .../hooks/` is lifted,
-    `cp -R s*/ .../hooks/` and `cp -R s1/ s2/ .../hooks/` aren't. Beside
-    another source, a glob that starts with `*`, `?`, `[` or `-` can match a
-    file named `-R`, so it needs a `--` before it:
-    `cp -- *.sh a.txt .../hooks/`. `ln` with several is never lifted.
-  - `install -d` takes fixed words only.
+**Use the Write and Edit tools.** They name the one path they write, so a
+role lifts them wherever its entries allow. From Bash, only a short, closed
+list of forms is lifted, because the gate doesn't know every path that an
+arbitrary program, or an option it hasn't listed, can write. Every path
+the command writes has to be under the role's entries, even one nothing else
+protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
 
-The reason sums up these rules, and says to make one write per Bash call or
-to use the Write or Edit tool, which a role lifts in the same places. Split that way, each call is
-decided against what the earlier one left. Any other refused write names what
-would lift it: the declared role whose entry names it, or the base
-`[authority.roles.<name>] writes` key when no entry does, or that no role
-lifts it.
+| Command | Options | Operands |
+|---------|---------|----------|
+| `tee` | `-a` | paths, or globs |
+| `touch` | none | paths |
+| `mkdir` | `-p` | paths |
+| `rm` | `-f`, `-r`, `-R` | paths, or globs |
+| `rmdir` | none | paths, or globs |
+| `chmod` | `-R` | an octal mode, or a symbolic one starting with `u`, `g`, `o`, `a` or `+`; then paths, or globs |
+| `cp` | `-p`, `-f`, `-v`, `-r`, `-R`, `-a` | sources, then the destination |
+| `mv` | `-f`, `-v` | sources, under the entries too since they're removed; then the destination |
+| `install` | `-m MODE`, `-v` | sources, then the destination |
+| `ln` | `-s`, `-f`, `-v` | one source, then the destination |
+| a redirect (`>`, `>>` or `>\|`) | | one path, with no command, or from `echo`, `printf`, `cat`, `jq`, `head`, `tail`, `cut`, `tr` or `grep` |
+
+- The call is that one command. Only `cd <literal directory>` and
+  `mkdir -p <literal paths>` may come before it, joined by `&&`:
+  `mkdir -p .../hooks/n && cp a.sh .../hooks/n/` is lifted. A second
+  statement, a pipeline, `&`, a compound command, a wrapper such as `env`, a
+  substitution or an assignment means no lift.
+- Options are single letters, separate or grouped, before the operands.
+  `install`'s mode is a word of its own.
+- A path is one fixed word: literal or quoted text with nothing for the shell
+  to expand, or that after a leading `~/`. A glob is unquoted, with no `**`
+  and no brace, and the role has to lift everything it matches.
+- The redirect is the command's only write, so `2> err.log` beside it isn't
+  lifted, nor is any output redirect on the commands above it in the table.
+  `2>&1`, `<` and here documents are fine.
+- A copy with one source may name it as one quoted word, such as `"$SRC"`
+  (not for `mv`). Several sources are each a fixed word, with plain ASCII
+  names, no two the same, or (not for `mv`) have a glob in the last component
+  only; a lone glob counts as several. With several, `-r`, `-R` and `-a`
+  aren't lifted, and a glob that starts with `*`, `?` or `[` needs a `--`
+  before the sources: `cp -- *.sh a.txt .../hooks/`.
+- A copy into a directory needs the role to lift each name it puts there,
+  where the line says what that is. The gate doesn't look at the names inside
+  a directory being copied, or at what `"$SRC"` holds.
+
+The refusal of any other Bash write names the option, program or form that
+stopped it and gives this list, the edit tools first. A write refused for
+its path names what would lift it: the declared role whose entry names it, or
+the base `[authority.roles.<name>] writes` key when no entry does, or that no
+role lifts it. A link one command makes doesn't exist yet when the gate
+decides, which is why each write is a call of its own: the gate then decides
+each one against what the earlier one left.
 
 A lifted write is a change to a working tree, not to a live config: since
 `niwa apply` binds the workspace root's config from its source, a hook a
