@@ -31,7 +31,10 @@ type classifier struct {
 	ops     []Operation
 	opSeen  map[string]bool
 	cmds    []Command
-	writes  []WriteTarget
+	// captured counts the pipes' left sides and substitutions the walk is
+	// inside: a command's output there is read by the line (Emits).
+	captured int
+	writes   []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -836,7 +839,11 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	switch cmd := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
+		n := len(c.cmds)
 		c.walkCall(cmd, sc, depth, via, in)
+		if len(c.cmds) > n {
+			c.cmds[n].Emits = emitted(s, cmd, c.captured > 0)
+		}
 	case *syntax.BinaryCmd:
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
@@ -1033,7 +1040,9 @@ func (c *classifier) funcScope(sc *scope) *scope {
 func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via string, in *stdin) {
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
+		c.captured++
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
+		c.captured--
 		out := c.pipeOutput(b.X, sc)
 		c.walkStmt(b.Y, c.copy(sc), depth, via, out)
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
@@ -1043,6 +1052,66 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.walkStmt(b.Y, sc, depth, via, nil)
 	}
+}
+
+// emitted is Command.Emits for the simple command call of statement s:
+// the source text an echo, print or printf writes, or the here-document and
+// here-string bodies a cat or tee copies, when that output goes to a file,
+// a pipe or a substitution (captured), or "" otherwise.
+func emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
+	if len(call.Args) == 0 {
+		return ""
+	}
+	name := call.Args[0].Lit()
+	if name == "" {
+		return ""
+	}
+	out := captured
+	for _, r := range s.Redirs {
+		if r.N != nil && r.N.Value != "1" {
+			continue
+		}
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
+			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
+			out = true
+		}
+	}
+	var words []syntax.Node
+	switch foldName(path.Base(name)) {
+	case "echo", "print", "printf":
+		for _, a := range call.Args[1:] {
+			words = append(words, a)
+		}
+	case "tee":
+		// tee writes its file operands whatever its output does.
+		if len(call.Args) > 1 {
+			out = true
+		}
+		fallthrough
+	case "cat":
+		for _, r := range s.Redirs {
+			switch {
+			case (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil:
+				words = append(words, r.Hdoc)
+			case r.Op == syntax.WordHdoc && r.Word != nil:
+				words = append(words, r.Word)
+			}
+		}
+	}
+	if !out || len(words) == 0 {
+		return ""
+	}
+	p := syntax.NewPrinter()
+	var b strings.Builder
+	for i, w := range words {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		// Writing to a strings.Builder can't fail.
+		_ = p.Print(&b, w)
+	}
+	return b.String()
 }
 
 // pipeOutput is what the left side of a pipeline writes, when it is literal
@@ -1140,10 +1209,14 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 		case *syntax.Stmt:
 			return x == s
 		case *syntax.CmdSubst:
+			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.captured--
 			return false
 		case *syntax.ProcSubst:
+			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.captured--
 			return false
 		case *syntax.ParamExp:
 			// zsh flags that evaluate text: (e) expands the value again,
