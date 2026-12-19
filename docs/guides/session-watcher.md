@@ -1854,6 +1854,42 @@ The words, and what to do about each:
 [program-results.md](program-results.md#wake-unknown-reasons) lists the same
 words for programs.
 
+### How long an idle background session stays up
+
+The `running` hold and its six-minute overdue alert depend on how long
+Claude Code keeps a background session's process up once its turn has
+ended, and Claude Code doesn't document that. A probe measures it for three
+jobs that each end their turn cleanly: `idle` runs nothing, `shell` leaves
+a background shell running `sleep 1800`, and `monitor` leaves a `Monitor`
+watching a command that runs for 30 minutes. From the end of each job's
+turn, the probe reads the job every 10 seconds for 20 minutes, or until its
+process has ended and stays ended for two reads. Each read records the
+listing row's pid and status, the job state's lifecycle fields, and the
+class retask's own classify gives the session, which is what the wake would
+do with it at that moment. The probe records no transcript text.
+
+The probe starts real background sessions, then stops and removes them, so
+run it only inside a local VM, never on a machine whose sessions matter:
+
+```sh
+NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=<trusted dir> \
+  go test -tags live -count=1 -timeout 40m \
+  -run TestBackgroundProcessLifetime -v ./internal/cli/
+```
+
+Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing. It also
+refuses while `claude agents --json --all` lists any session, so it can't
+stop or outlast one it didn't start, and on a Claude Code build older than
+the oldest one retask acts on. A background session starts only in a
+directory Claude Code trusts, so `NIWA_LIVE_PROBE_PARENT` names a trusted
+parent for its scratch directories. The probe prints the Claude Code
+version and one line per job: whether its process ended and how many
+seconds after the turn, or `still up at 20m`, and the classes it read in
+order with the time each was first read. It passes once all three jobs were
+read to the end, whatever they showed, and fails only when it couldn't
+observe a job. Run it again after each Claude Code version bump, since the
+behaviour can change with any release.
+
 ## Idle workers whose parent is gone
 
 A dispatched worker can record a question for the session that dispatched

@@ -742,8 +742,9 @@ code path.
 
 **Acceptance Criteria**:
 
-- [ ] The probe is a hand-run test, `test/live/lifetime_live_test.go`, under
-  the `live` build tag, as the lineage live check is. Hosted CI never builds
+- [ ] The probe is a hand-run test, `internal/cli/lifetime_live_test.go`,
+  under the `live` build tag. It lives in package cli so it can call the
+  classify functions below, which aren't exported. Hosted CI never builds
   it, and `go test ./...` leaves it out.
 - [ ] It runs only in a throwaway machine. It refuses with a message, and
   starts nothing, unless `NIWA_LIVE_DISPOSABLE=1` is set. The guide says to
@@ -796,9 +797,9 @@ code path.
   constant is left to a later step.
 
 **Check**: In a local VM on the Claude Code version the guide names, at or
-above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1 go test -tags
-live -count=1 -run TestBackgroundProcessLifetime -v ./test/live/` from a
-trusted scratch parent. It prints a line for each of `idle`, `shell` and
+above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1
+NIWA_LIVE_PROBE_PARENT=<trusted dir> go test -tags live -count=1 -timeout
+40m -run TestBackgroundProcessLifetime -v ./internal/cli/`. It prints a line for each of `idle`, `shell` and
 `monitor` with the process outcome and the classes read, and passes, and
 `claude agents --json --all` lists none of the three afterwards. The same
 command on the host without `NIWA_LIVE_DISPOSABLE` refuses and starts
@@ -806,7 +807,7 @@ nothing. The guide's results table matches the printed lines.
 
 **Dependencies**: Step 7
 
-**Files**: `test/live/lifetime_live_test.go` (new),
+**Files**: `internal/cli/lifetime_live_test.go` (new),
 `docs/guides/session-watcher.md`
 
 ### Step 9: a niwa watch review whose wait is met gets its follow-up turn
