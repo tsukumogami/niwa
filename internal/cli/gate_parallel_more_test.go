@@ -117,11 +117,17 @@ func TestGateParallelWritesFiles(t *testing.T) {
 		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
 		wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved")
 	}
-	// A path outside the protected ones writes nothing gated.
+	// A path outside the protected ones writes nothing gated. parallel
+	// writes into the --results and --tmpdir directories, not over them,
+	// so a directory that only holds a protected one (the instance root
+	// holds .niwa) is no gated write.
 	for _, c := range []string{
 		"parallel --joblog jobs.log echo ::: a",
 		"parallel --results out echo ::: a",
 		"parallel --tmpdir tmp echo ::: a",
+		"parallel --tmpdir . echo ::: a",
+		"parallel --tempdir=. echo ::: a",
+		"parallel --results . echo ::: a",
 		"parallel -q cp x {} ::: out.txt",
 	} {
 		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
