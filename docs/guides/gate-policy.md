@@ -670,19 +670,23 @@ writes the names it reads, through filter stages between them (`sort`,
 `uniq`, `grep`, `head`, `tail`, `tee`, `cat`, `sed`, `cut`, `tr` and the
 like); `-fprint`, `-fprint0`, `-fprintf` and `-fls` write the file they
 name. A command given a match counts as writing it when it writes a name
-known only at run time, such as a positional parameter the gate can't
-follow after `shift` or `${1%.x}`. A word of the expression known only at
-run time, other than the value of a primary such as `-name`, may be
-`-delete`, so the literal paths count as written then (`find .niwa $X`); so
-does a run-time word among the paths after a literal one. When `find`
-writes and a path it searches is known only at run time (`find "$D"
--delete`), or it reads its paths from a file (`-files0-from`), the command
-is unresolved.
+that holds the match: the word `{}` became, a variable `read` filled, a
+positional parameter the gate can't follow (after `shift`, or `$2` when
+`find` passes several names), and an expansion of any of them such as
+`${1%.x}`. A write to any other name known only at run time (`> "$OUT"`)
+isn't a write of the match. A word of the expression known only at run
+time, other than the value of a primary such as `-name`, may be `-delete`,
+so the literal paths count as written then (`find .niwa $X`); so does a
+run-time word among the paths after a literal one. A path `find` searches
+that is known only at run time (`find "$D" -delete`) isn't a write target,
+as `rm "$f"`'s operand isn't. When `find` writes and reads its paths from a
+file (`-files0-from`), the command is unresolved, with the reason
+`find-paths-from-file`; write the search path on the line instead.
 
 A `for` loop whose body writes the loop variable writes its items: a
 literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
-rm "$f"; done`). A loop with no `in` list writes the positional parameters
-of a shell's `-c` text (`sh -c 'for f; do rm "$f"; done' sh x`).
+rm "$f"; done`). A loop with no `in` list writes each positional parameter
+a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
