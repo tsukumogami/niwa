@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -165,14 +164,9 @@ func TestGateParallelReadsEveryLiteralInput(t *testing.T) {
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
-	var in []string
-	for i := range 32 {
-		in = append(in, fmt.Sprintf("f%d", i))
-	}
-	line := "parallel cp x {} ::: " + strings.Join(in, " ")
-	wantVerdict(t, "32 inputs", bash(t, inst, showSessionA, line, "bypassPermissions"), gate.VerdictNone)
+	in := strings.Join(parallelNames(512), " ")
 	for _, opt := range []string{"", "-q "} {
-		over := "parallel " + opt + "cp x {} ::: " + strings.Join(in, " ") + " .niwa/workspace.toml"
-		wantVerdict(t, "33 inputs", bash(t, inst, showSessionA, over, "bypassPermissions"), gate.VerdictDeny, "unresolved", "32")
+		over := "parallel " + opt + "cp x {} ::: " + in + " .niwa/workspace.toml"
+		wantVerdict(t, "513 inputs", bash(t, inst, showSessionA, over, "bypassPermissions"), gate.VerdictDeny, "unresolved", "512")
 	}
 }
