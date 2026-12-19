@@ -132,6 +132,12 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 	if err := os.Symlink(filepath.Join(inst, "public", "niwa", ".niwa", "hooks"), filepath.Join(hooks, "to-other")); err != nil {
 		t.Fatal(err)
 	}
+	// A link whose target is a .niwa directory nested under the entry's own:
+	// as written the path has one .niwa, resolved it has two.
+	writeFile(t, filepath.Join(inst, "public", "dot-niwa", ".niwa", "inner", ".niwa", "sub", "f"), "")
+	if err := os.Symlink(filepath.Join(inst, "public", "dot-niwa", ".niwa", "inner", ".niwa", "sub"), filepath.Join(hooks, "to-nested")); err != nil {
+		t.Fatal(err)
+	}
 	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
 	for _, cmd := range []string{
 		"echo x > .niwa/authority.json",
@@ -146,6 +152,19 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 		"echo x > public/dot-niwa/.niwa/wake/on",
 		"echo x > public/dot-niwa/.niwa/sessions/x.json",
 		"echo x > public/dot-niwa/.niwa/attach.state",
+		"echo x > public/dot-niwa/.niwa/attach.lock",
+		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/attach.lock",
+		// A .niwa nested under the entry's own, as written or resolved, and
+		// one a link copied or moved in on the same line would reach.
+		"echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
+		"echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
+		"echo x > public/dot-niwa/.niwa/.NIWA/x",
+		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/d/.niwa/authority.json",
+		"echo x > public/dot-niwa/.niwa/hooks/to-nested/x",
+		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
+		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
+		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/authority.json",
+		"mv scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/.niwa/workspace.toml",
 		"rm -rf public/dot-niwa/.niwa/hooks/held",
 		"rm -rf public/dot-niwa/.niwa/hooks",
 		"cp -r src public/dot-niwa/.niwa/hooks",
