@@ -591,7 +591,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 				return uniqueAt(slash, isDir)
 			}
 			if name == DiscardName && !d.Type().IsRegular() {
-				// Only a regular file can be a discard record.
+				// Only a regular file can be a discard record, so
+				// niwa didn't make this one and it may be work.
 				return uniqueAt(slash, isDir)
 			}
 			if isDir {

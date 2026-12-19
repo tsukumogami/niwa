@@ -85,11 +85,13 @@ func (r *DiscardRecord) Covers(p string) bool {
 
 // DiscardRead is what reading a unit's discard record found.
 type DiscardRead struct {
-	// Present says something is at .niwa/discard.json, readable or not.
-	Present bool
 	// Record is the record when it counts: it passed every reader check and
-	// matches its ledger entry. Nil otherwise, and Reason says why.
+	// matches its ledger entry. Nil otherwise: one that doesn't count reads
+	// as absent.
 	Record *DiscardRecord
+	// Reason says why a record that is there doesn't count. No verdict
+	// carries it, since an absent record releases and keeps nothing; it is
+	// here for tests and debugging.
 	Reason string
 	// BadPaths are the paths of a record that decodes but names one
 	// ResolveRecorded refuses for anything but a missing file. The unit
@@ -210,7 +212,7 @@ func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
 	if !present {
 		return DiscardRead{}
 	}
-	out := DiscardRead{Present: true}
+	var out DiscardRead
 	if err != nil {
 		out.Reason = errText(err)
 		return out

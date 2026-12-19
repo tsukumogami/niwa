@@ -269,6 +269,8 @@ type keptSource struct {
 // that was copied but not deleted, so the unit is kept and nothing in the
 // instance is lost. A move with nothing to move makes no entry and returns "".
 func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
+	// Done here rather than by the caller: a file taken twice would fail the
+	// move, its source gone after the first.
 	m.Discarded = withoutNamed(m.Discarded, m.Files)
 	if len(m.Files) == 0 && len(m.Discarded) == 0 {
 		return "", nil
