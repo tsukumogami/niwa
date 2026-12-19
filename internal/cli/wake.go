@@ -182,12 +182,15 @@ object per line, oldest first, with at, event, wait_id, session_id,
 workspace, reason, met and outcome.
 
 The events are held, delivered, sent-unconfirmed, refused, outcome-lost,
-cant-tell, unknown and deferred. A deferred line is a due wake the pass
-didn't send because it had sent its eight, with reason pass-full; the next
-pass sends it first. An unknown line is a session the pass didn't wake
-while a checks item of its wait couldn't be read; its reason is one word,
-such as repo-outside-workspace, no-token or rate-limited, and the same
-wait and reason aren't logged again.`,
+cant-tell, unknown, deferred and alerted. A deferred line is a due wake the
+pass didn't send because it had sent its eight, with reason pass-full; the
+next pass sends it first. An alerted line is one try of an alert to a
+person: its reason is the alert's kind (outcome-lost, wake-limit or
+running-overdue) and its outcome is sent or the fault the try ended with,
+and it never names the route's URL or token. An unknown line is a
+session the pass didn't wake while a checks item of its wait couldn't be
+read; its reason is one word, such as repo-outside-workspace, no-token or
+rate-limited, and the same wait and reason aren't logged again.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
