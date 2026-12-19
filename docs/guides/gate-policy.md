@@ -583,16 +583,18 @@ an entry says, and their reason says no role lifts them:
   link anywhere below it, or more than 10,000 entries;
 - a glob that expands past the gate's bound, or whose protected matches
   aren't all lifted;
+- a write inside a path another write target on the same line names;
 - a write the gate can't place against the instance root.
 
 The path is checked both as written and with every symlink resolved, and
 both must be named by the session's entries, so a symlink already in the
 checkout can't carry a lifted write somewhere else. A link the same command
-line creates, copies or moves in doesn't exist when the gate decides, so the
-gate can't resolve it: a later write through it on that line is checked only
-as written. That is why a nested `.niwa` is never lifted, since a path
-through such a link reaches the instance's own files only by naming a
-second `.niwa`. A refused write names what would
+line creates, copies or moves in doesn't exist yet when the gate decides, so
+the gate can't resolve it. So a write inside a path another write on the
+same line names is never lifted: after `cp -R src public/dot-niwa/.niwa/hooks/d`,
+a write to `public/dot-niwa/.niwa/hooks/d/x` on that line is refused, since
+`src` may hold a link. Two writes side by side, neither inside the other,
+are each lifted. A refused write names what would
 lift it: the declared role whose entry names it, or the base
 `[authority.roles.<name>] writes` key when no entry does, or that no role
 lifts it.
@@ -600,7 +602,10 @@ lifts it.
 A lifted write is a change to a working tree, not to a live config: since
 `niwa apply` binds the workspace root's config from its source, a hook a
 session edits in a checkout or worktree isn't installed until the change is
-merged and applied from the source. The role's entries are read from the
+merged and applied from the source. The exception is a config source that
+is a local path or a `file://` URL: `niwa apply` binds that checkout's
+`HEAD`, so a commit there reaches the live config with no review. Don't
+point a workspace's config source at a checkout a role can write. The role's entries are read from the
 current config on every call, as its commands are, and a session judged
 record-unusable gets no lift. A session `niwa authority change` has withheld
 an authority from keeps no writes, as it keeps no role commands.
