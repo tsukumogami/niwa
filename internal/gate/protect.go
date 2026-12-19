@@ -134,12 +134,19 @@ func inWakeTree(cs []string) bool {
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
-// Dir is unknown is matched by pattern only. oneWrite says whether a role can
-// lift a write on the line ws came from (shellops.OneWrite); it is asked at
-// most once, and only when a role could lift one of ws.
-func ResolveWrites(ws []shellops.WriteTarget, oneWrite func() bool, env PathEnv) []shellops.Operation {
+// Dir is unknown is matched by pattern only. line reads the line ws came from
+// for a role's lift (shellops.LiftLine); it is asked at most once, and only
+// when a role could lift one of ws. An operation a role can lift then carries
+// the lift paths of every path the line's command writes, not only its own.
+func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
-	oneWrite = sync.OnceValue(oneWrite)
+	all := sync.OnceValues(func() ([]string, string) {
+		ts, stop := line()
+		if stop != "" {
+			return nil, stop
+		}
+		return lineLiftPaths(ts, env)
+	})
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
@@ -192,12 +199,17 @@ func ResolveWrites(ws []shellops.WriteTarget, oneWrite func() bool, env PathEnv)
 				lifts = LiftPaths(w.Path, e)
 			}
 		}
-		shares := lifts != nil && !oneWrite()
-		if shares {
-			lifts = nil
+		stop := ""
+		if lifts != nil {
+			var rest []string
+			if rest, stop = all(); stop != "" {
+				lifts = nil
+			} else {
+				lifts = append(lifts, rest...)
+			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, SharesLine: shares, LiftPaths: lifts}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts}
 			if wakeHit {
 				op.Reason = ReasonWakeFiles
 			}

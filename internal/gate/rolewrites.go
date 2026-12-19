@@ -67,6 +67,112 @@ func LiftPaths(p string, env PathEnv) []string {
 	return out
 }
 
+const (
+	stopOutside  = "a path outside the role's entries"
+	stopDashName = "a file named like an option"
+)
+
+// lineLiftPaths returns the lift paths of every path in ts, the paths a
+// line's command writes, or what stops the lift: one no role can lift, a
+// glob that matches too much or a name the program would read as an option,
+// or a directory niwa doesn't know. A copy into a directory gives the path
+// of each file there too, where the line names it.
+func lineLiftPaths(ts []shellops.LiftTarget, env PathEnv) ([]string, string) {
+	var out []string
+	add := func(p string, e PathEnv) bool {
+		lp := LiftPaths(p, e)
+		out = append(out, lp...)
+		return lp != nil
+	}
+	for _, t := range ts {
+		p, e, ok := liftEnv(t, env)
+		if !ok {
+			return nil, stopOutside
+		}
+		if t.Glob {
+			matches, stop := liftMatches(p, t.Option, e)
+			if stop != "" {
+				return nil, stop
+			}
+			for _, m := range matches {
+				if !add(m, e) {
+					return nil, stopOutside
+				}
+			}
+			continue
+		}
+		if !add(p, e) {
+			return nil, stopOutside
+		}
+		if !t.Into && !isDir(p, e) {
+			continue
+		}
+		for _, s := range t.Sources {
+			names := []string{s.Path}
+			if s.Glob {
+				matches, stop := liftMatches(s.Path, s.Option, e)
+				if stop != "" {
+					return nil, stop
+				}
+				names = names[:0]
+				for _, m := range matches {
+					// A shell's * doesn't match a leading dot.
+					if b := filepath.Base(m); !strings.HasPrefix(b, ".") || strings.HasPrefix(filepath.Base(s.Path), ".") {
+						names = append(names, m)
+					}
+				}
+			}
+			for _, n := range names {
+				if !add(strings.TrimSuffix(p, "/")+"/"+filepath.Base(n), e) {
+					return nil, stopOutside
+				}
+			}
+		}
+	}
+	return out, ""
+}
+
+// liftEnv returns t's path with ~ expanded, and env with the directory t is
+// under. It is false when that directory, or the home, isn't known.
+func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
+	p := t.Path
+	if t.Home {
+		if !filepath.IsAbs(env.Home) {
+			return "", env, false
+		}
+		p = env.Home + "/" + p
+	}
+	if filepath.IsAbs(t.Dir) {
+		env.Cwd = t.Dir
+	} else if filepath.IsAbs(env.Cwd) {
+		env.Cwd = filepath.Join(env.Cwd, t.Dir)
+	}
+	return p, env, filepath.IsAbs(env.Cwd)
+}
+
+// liftMatches expands a glob. With option set, a match starting with - stops
+// the lift, since the program would read it as an option.
+func liftMatches(p string, option bool, env PathEnv) ([]string, string) {
+	matches, over := expandGlob(p, env.Cwd)
+	if over {
+		return nil, "a glob that matches too much"
+	}
+	for _, m := range matches {
+		if option && !strings.Contains(p, "/") && strings.HasPrefix(filepath.Base(m), "-") {
+			return nil, stopDashName
+		}
+	}
+	return matches, ""
+}
+
+func isDir(p string, env PathEnv) bool {
+	if !filepath.IsAbs(p) {
+		p = env.Cwd + "/" + p
+	}
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
 // climbs reports whether p has a .. after a name. What that names depends on
 // whether the name is a link, which cleaning the path can't tell.
 func climbs(p string) bool {

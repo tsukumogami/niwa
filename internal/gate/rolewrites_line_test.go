@@ -166,8 +166,8 @@ func TestRoleWritesSeveralSources(t *testing.T) {
 }
 
 // A copy is lifted only in the forms the rule names: one literal
-// destination, last or as the target directory's value, after literal
-// options the gate knows, with no brace expansion on the line.
+// destination, last, after literal options on its list, with no brace
+// expansion on the line.
 func TestRoleWritesCopyFormsNotNamed(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
@@ -304,8 +304,8 @@ func TestRoleWritesOffTheList(t *testing.T) {
 		"cp -ft .niwa authority.json H/",
 		"install -d .niwa/x H/n",
 		"chmod -x .niwa/authority.json H/pre.sh",
-		"chmod --reference=.niwa/authority.json H/pre.sh",
-		"chmod --reference .niwa/authority.json H/pre.sh",
+		"chmod --reference=.niwa/authority.json H/b.sh H/pre.sh",
+		"chmod --reference .niwa/authority.json H/b.sh H/pre.sh",
 		"sed -i '' 'w .niwa/x' H/pre.sh",
 		"sed 's/a/b/w .niwa/x' a > H/a.sh",
 		"openrsync -a s1/ .niwa/ > H/a.sh",
