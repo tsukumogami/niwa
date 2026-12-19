@@ -119,6 +119,22 @@ var gateWriteFormsDenied = []string{
 	`sh -c '(shift() { :; }); shift; g=$1; rm "$g"' _ notes.txt .niwa/x`,
 	`sh -c 'shift() { :; }; shift; rm "$1"' _ notes.txt .niwa/x`,
 	`sh -c 'f() { shift() { :; }; }; shift; rm "$1"' _ notes.txt .niwa/x`,
+	// A write of a parameter the gate can't place may write any word the
+	// shell was given, a literal or a glob, wherever the parameter sits in
+	// the target.
+	`sh -c 'rm "$@"' _ $X .niwa/x`,
+	`sh -c 'rm "$@"' _ .niwa/*.json`,
+	`sh -c 'echo "$1"; echo x > "$2"' _ $X notes.txt .niwa/x`,
+	`sh -c 'rm ".niwa/$2"' _ $X notes.txt authority.json`,
+	`sh -c 'cd "$1" && echo x > authority.json' _ $X .niwa`,
+	`sh -c 'cd .niwa && rm "$2"' _ $X notes.txt authority.json`,
+	`sh -c 'if [ "$1" = -v ]; then shift; fi; rm "$1"' _ -v .niwa/x`,
+	`sh -c 'f() { rm "$1"; }; f "$@"' _ $X .niwa/x`,
+	`sh -c 'sh -c "rm \"\$1\"" _ "$1"' _ $X .niwa/x`,
+	`sh -c 'for f in "$@"; do rm "$f"; done' _ $X .niwa/x`,
+	`ls | xargs sh -c 'rm "$@"' _ .niwa/x`,
+	`bash -c 'n=1; rm "${!n:-x}"' _ .niwa/x`,
+	`find .niwa | parallel gofmt -w {}`,
 	// A copy of the match survives an assignment that may not run, runs
 	// elsewhere, or has no known value.
 	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
@@ -148,6 +164,26 @@ var gateWriteFormsAllowed = []string{
 	`bash -c 'rm "$1"' _ notes.txt $X`,
 	`bash -c 'builtin shift; rm "$1"' _ .niwa/x notes.txt`,
 	"find build | parallel rm",
+	// Reading a parameter the gate can't place writes nothing, and a write
+	// of one is checked against the words the shell was given.
+	`git ls-files '*.go' | xargs sh -c 'gofmt -l "$@"' _`,
+	`find . -name '*.go' -print0 | xargs -0 sh -c 'wc -l "$@"' _`,
+	`ls | xargs -n1 sh -c 'echo "$1"' _`,
+	`ls | xargs -I{} sh -c 'echo "$1"' _ {}`,
+	`bash -c 'grep -n TODO "$@"' _ src/*.go`,
+	`sh -c 'cat "$@"' _ $FILES`,
+	`sh -c 'rm -f "$@"' _ "$@"`,
+	`bash -c 'cd "$1" && go test ./...' _ $(git rev-parse --show-toplevel)`,
+	`sh -c 'if [ "$1" = -v ]; then shift; fi; echo "$1"' _ -v x`,
+	`find . -name '*.go' -exec sh -c 'shift; echo "$@"' _ a {} +`,
+	`bash -c 'n=1; echo "${!n:-x}"' _ notes.txt`,
+	`sh -c 'cat "$@"' _ $X .niwa/authority.json`,
+	`sh -c 'rm "$2"' _ $X notes.txt build/x`,
+	`sh -c 'for f; do echo "$f"; done' _ $X .niwa/x`,
+	// parallel puts the name where {} is and adds nothing at the end.
+	`find . -name '*.go' | parallel gofmt -l {}`,
+	`find .niwa | parallel cat {}`,
+	`find .niwa | parallel cp {} build`,
 	// A later assignment that drops the match is no copy of it.
 	`find .niwa -exec sh -c 'f="$1"; f=notes.txt; shift; rm "$f"' _ {} \;`,
 	"rsync -av src/ dst/",
