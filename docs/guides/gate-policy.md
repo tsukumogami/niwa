@@ -434,7 +434,13 @@ same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
 replace-string options name, the ones `--plus` adds, and, with `--header` or
 an option that splits inputs into columns (`-C`, `--colsep`, `--csv`), any
 name in braces; other braces (`"${OUT}/"`, `awk '{print}'`) are the
-command's own. The gate parses
+command's own. parallel's own strings can also carry a printf format
+(`{:%6s}`, `{#:%04d}`), and one that writes out the whole value is read as
+the string it formats. A format that cuts the value or adds text
+(`{:%.5s}`, `{:x%s}`), and a `--plus` string with an input's number when
+`--plus` isn't given (`{2..}`), make the line unresolved, since the gate
+can't tell what parallel puts there; the shell's ranges and lists
+(`{1..10}`, `{2,3}`) don't. The gate parses
 the text to see where each replace string stands. One anywhere but in an
 unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
 `parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a

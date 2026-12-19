@@ -104,6 +104,22 @@ var (
 	// parallelColumn is a column's name, spaces and all, alone or with one
 	// of the path forms.
 	parallelColumn = regexp.MustCompile(`^\{[^{}]+\}`)
+	// parallelFormat is one of parallel's own strings with a printf format
+	// after a colon ({:%6s}, {2/:%12s}, {#:%04d}), which needs no option.
+	parallelFormat = regexp.MustCompile(`^\{([-+]?[0-9]+)?(\.|//|/\.|/|#|%)?:([^}]+)\}`)
+	// parallelWhole is a format that writes out the whole of its value
+	// and nothing else but padding.
+	parallelWhole = regexp.MustCompile(`^%[-+ 0#]*[0-9]*(?:s|(?:\.[0-9]+)?[diouxXeEfgG])$`)
+	// parallelPlusColon are the --plus strings that read as a format too:
+	// {:-str}, {:num} and {:pos:len}, which the manual gives to --plus.
+	parallelPlusColon = regexp.MustCompile(`^\{:(?:-[^}%]*|[0-9]+(?::[0-9]+)?)\}`)
+	// parallelNumbered are the --plus strings with an input's number.
+	// Whether parallel fills those without --plus its manual doesn't say.
+	parallelNumbered = regexp.MustCompile(`^\{[-+]?[0-9]+[#%/^:.+][^{}]*\}`)
+	// parallelSettled are the braces parallelNumbered matches that the
+	// manual does settle: the shell's ranges ({1..10}), --match's strings
+	// ({1.2}), and --plus's padded numbers ({0#}, {0%}).
+	parallelSettled = regexp.MustCompile(`^\{(?:[-+]?[0-9]+\.\.[-+]?[0-9]+(?:\.\.[-+]?[0-9]+)?|[0-9]+\.[0-9]+|0[#%])\}`)
 
 	parallelExt = regexp.MustCompile(`\.[^/.]+$`)
 )
@@ -117,6 +133,9 @@ type parallelPart struct {
 	rep  bool
 	num  int
 	form string
+	// any: the string says nothing about its value, so its line is
+	// unresolved (see opaque).
+	any bool
 }
 
 // number reports whether parallel fills the part with a number (the job's
@@ -163,13 +182,11 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 	if m := parallelOwn.FindStringSubmatch(s); m != nil && len(m[0]) > n {
 		form := m[2] + m[3]
 		if m[1] != "" || !p.moved[form] {
-			// Zero, or a number too long to read, is no input's.
-			num, err := strconv.Atoi(m[1])
-			if m[1] != "" && (err != nil || num == 0) {
-				num = math.MaxInt
-			}
-			return parallelPart{rep: true, num: num, form: form}, len(m[0])
+			return parallelPart{rep: true, num: inputNumber(m[1]), form: form}, len(m[0])
 		}
+	}
+	if f, k := p.formatAt(s); k > n {
+		return f, k
 	}
 	var more []*regexp.Regexp
 	if p.plus {
@@ -186,16 +203,96 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 	for _, re := range more {
 		if m := re.FindString(s); len(m) > n {
 			part.form, part.text, n = "?", m, len(m)
+			// A --plus string or a column's name may have a format too.
+			if c := strings.LastIndex(m, ":"); c >= 0 {
+				format := m[c+1 : len(m)-1]
+				part.any = strings.Contains(format, "%") && !parallelWhole.MatchString(format)
+			}
 		}
 	}
 	return part, n
 }
 
+// inputNumber is the input's number a replace string names: 0 for none,
+// and one no input has for zero or a number too long to read.
+func inputNumber(s string) int {
+	if s == "" {
+		return 0
+	}
+	num, err := strconv.Atoi(s)
+	if err != nil || num == 0 {
+		return math.MaxInt
+	}
+	return num
+}
+
+// formatAt returns the string s starts with that a printf format, or an
+// input's number, makes of another replace string, and its length; 0 when
+// s starts with none. One whose format writes out the whole value is read
+// as the string it formats: the padding isn't. For any other, and for a
+// numbered --plus string without --plus, which the manual doesn't settle,
+// the part says nothing about its value.
+func (p *parallelLine) formatAt(s string) (parallelPart, int) {
+	unread := func(text string) (parallelPart, int) {
+		return parallelPart{rep: true, form: "?", text: text, any: true}, len(text)
+	}
+	if m := parallelFormat.FindStringSubmatch(s); m != nil {
+		number := m[2] == "#" || m[2] == "%"
+		switch {
+		case p.plus && (number || !strings.Contains(m[3], "%")):
+			// --plus reads these as its own ({%regexp}, {:num}).
+			return parallelPart{}, 0
+		case parallelPlusColon.MatchString(s):
+			return parallelPart{}, 0
+		case !parallelWhole.MatchString(m[3]), m[1] == "" && !p.stands(m[2]):
+			return unread(m[0])
+		}
+		return parallelPart{rep: true, num: inputNumber(m[1]), form: m[2]}, len(m[0])
+	}
+	if !p.plus && !parallelSettled.MatchString(s) {
+		if m := parallelNumbered.FindString(s); m != "" {
+			return unread(m)
+		}
+	}
+	// A string an option names in braces may have a number and a format.
+	for _, r := range p.reps {
+		if len(r.text) < 3 || r.text[0] != '{' || r.text[len(r.text)-1] != '}' {
+			continue
+		}
+		rest := strings.TrimLeft(s[1:], "+-0123456789")
+		rest, ok := strings.CutPrefix(rest, r.text[1:len(r.text)-1])
+		if !ok || rest == "" || rest[0] != ':' && rest[0] != '}' {
+			continue
+		}
+		if end := strings.IndexByte(rest, '}'); end >= 0 {
+			return unread(s[:len(s)-len(rest)+end+1])
+		}
+	}
+	return parallelPart{}, 0
+}
+
+// stands reports whether parallel's own string for form is still {form}:
+// no option gave the form another.
+func (p *parallelLine) stands(form string) bool {
+	if !p.moved[form] {
+		return true
+	}
+	for _, r := range p.reps {
+		if r.form == form && r.text == "{"+form+"}" {
+			return true
+		}
+	}
+	return false
+}
+
 // opaque reports whether parts hold a replace string that says nothing
-// about its value: a jq program, which can make any text, or a name that
-// isn't a plain word.
+// about its value: a jq program or a format, which can make any text, a
+// name that isn't a plain word, or a form the manual doesn't settle.
 func opaque(parts []parallelPart) bool {
 	for _, t := range parts {
+		if t.any {
+			return true
+		}
 		if t.rep && t.form == "?" && t.text != "" &&
 			(strings.HasPrefix(t.text, "{%jq:") || strings.ContainsAny(t.text[1:], " \t\n;|&$`<>()'\"\\{")) {
 			return true
