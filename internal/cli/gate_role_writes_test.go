@@ -1,0 +1,96 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/worktree"
+)
+
+// roleWritesPolicy is a workspace config whose role config-edit carries one
+// writes entry and no authority.
+const roleWritesPolicy = "[authority]\nceiling = []\n\n" +
+	"[authority.roles.config-edit]\nauthorities = []\nwrites = [\"public/dot-niwa/.niwa/hooks/**\"]\n"
+
+// roleWritesInstance gives inst two repository checkouts, a niwa worktree
+// of each recorded in the instance's worktree records, and a directory
+// dropped by hand into .niwa/worktrees.
+func roleWritesInstance(t *testing.T, inst string) {
+	t.Helper()
+	for _, repo := range []string{"dot-niwa", "niwa"} {
+		writeShowFile(t, filepath.Join(inst, "public", repo, ".git", "HEAD"), "ref: refs/heads/main\n", 0o644)
+		writeShowFile(t, filepath.Join(inst, "public", repo, ".niwa", "hooks", "pre.sh"), "#!/bin/sh\n", 0o644)
+	}
+	sessions := filepath.Join(inst, ".niwa", "sessions")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for sid, repo := range map[string]string{"aaaa1111": "dot-niwa", "bbbb2222": "niwa"} {
+		wt := filepath.Join(inst, ".niwa", "worktrees", repo+"-"+sid)
+		writeShowFile(t, filepath.Join(wt, ".git"), "gitdir: x\n", 0o644)
+		writeShowFile(t, filepath.Join(wt, ".niwa", "hooks", "pre.sh"), "#!/bin/sh\n", 0o644)
+		if err := worktree.WriteSessionLifecycleState(sessions, worktree.NewSessionLifecycleState(sid, repo, "p", "", wt, "session/"+sid)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeShowFile(t, filepath.Join(inst, ".niwa", "worktrees", "handmade", ".niwa", "hooks", "pre.sh"), "#!/bin/sh\n", 0o644)
+}
+
+// niwa gate explain lets a session holding config-edit write what its
+// writes entry names, in the checkout and in that repository's recorded
+// worktree, through Bash and the Write tool, naming the role and the entry
+// in the verdict and the verdict log; another repository's worktree, a
+// directory no record names and a session without the role are denied, each
+// saying what would lift it or that nothing does.
+func TestGateExplainRoleWrites(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+
+	cmds := []string{
+		"echo x > public/dot-niwa/.niwa/hooks/pre.sh",
+		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks/pre.sh",
+	}
+	for i, got := range explainResults(t, inst, showSessionA, cmds...) {
+		if got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" || !strings.Contains(got.Reason, "public/dot-niwa/.niwa/hooks/**") {
+			t.Errorf("%s = %+v, want none by role:config-edit naming the entry", cmds[i], got)
+		}
+	}
+
+	in, _ := json.Marshal(map[string]string{"file_path": filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks", "pre.sh"), "content": "x"})
+	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--tool", "Write", "--input", string(in))
+	var doc gate.ExplainDoc
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+		t.Fatalf("Write explain: %v\n%s%s", err, r.stdout, r.stderr)
+	}
+	if got := doc.Results[0]; got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" {
+		t.Errorf("Write tool = %+v, want none by role:config-edit", got)
+	}
+
+	denied := map[string]string{
+		"echo x > .niwa/worktrees/niwa-bbbb2222/.niwa/hooks/pre.sh": "[authority.roles.<name>] writes",
+		"echo x > .niwa/worktrees/handmade/.niwa/hooks/pre.sh":      "no role lifts it",
+		"echo x > .niwa/authority.json":                              "no role lifts it",
+	}
+	for cmd, want := range denied {
+		if got := explainResults(t, inst, showSessionA, cmd)[0]; got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite || !strings.Contains(got.Reason, want) {
+			t.Errorf("%s = %+v, want gate-write deny saying %q", cmd, got, want)
+		}
+	}
+	if got := explainResults(t, inst, showSessionB, cmds[0])[0]; got.Verdict != gate.VerdictDeny ||
+		!strings.Contains(got.Reason, `role config-edit's writes entry "public/dot-niwa/.niwa/hooks/**" lifts it`) {
+		t.Errorf("session without the role = %+v, want deny naming config-edit's entry", got)
+	}
+
+	log, err := os.ReadFile(filepath.Join(home, ".niwa", gateLogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), `"rule":"role:config-edit"`) || !strings.Contains(string(log), "public/dot-niwa/.niwa/hooks/**") {
+		t.Errorf("gate log does not name the role and entry:\n%s", log)
+	}
+}

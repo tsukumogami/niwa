@@ -32,6 +32,11 @@ type PathEnv struct {
 	// session records from whatever HOME says. Its .config/niwa and
 	// .claude/sessions are protected beside Home's.
 	AccountHome string
+	// WorktreeRepo maps the name of a directory under the instance's
+	// .niwa/worktrees/ to the instance-relative checkout of the repository
+	// niwa's worktree record says it is a worktree of. Nil, or false for a
+	// name no record names, maps nothing.
+	WorktreeRepo func(name string) (string, bool)
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy

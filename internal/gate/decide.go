@@ -142,6 +142,16 @@ type Binding struct {
 	// command line past an ask command rule (RoleMatch); it never answers
 	// an authority rule, a deny rule, an operation or the unresolved rule.
 	RoleCommands []authority.RoleCommand
+	// RoleWrites are the writes entries of the roles the session holds,
+	// resolved from the current policy. An entry lets a gate-write past
+	// only when the target is protected by a .niwa directory under a
+	// repository checkout alone (Operation.LiftPaths); it never answers
+	// anything else.
+	RoleWrites []authority.RoleWrite
+	// DeclaredWrites are the writes entries of every role the policy
+	// declares, which a refused gate-write's reason names when one would
+	// lift it.
+	DeclaredWrites []authority.RoleWrite
 }
 
 // BindingFromCheck builds a Binding from a check answer, the points named
