@@ -559,12 +559,18 @@ func (c retaskCaller) lockHolder() string {
 
 // runsOptionChecks reports whether the caller kind runs the saved-options and
 // policy checks before the stop and the drift check after the wake: the CLI,
-// the observer, authority change and the wake pass, which act on a launch
-// record's worker. The wake pass reaches only dispatched workers, each with a
-// launch record, so its kind alone answers here; a target with no launch
-// record (a watch review) would need the view asked too.
-func runsOptionChecks(kind string) bool {
-	return kind == retaskCallerCLI || kind == retaskCallerObserve || kind == retaskCallerAuthorityChange || kind == retaskCallerWake
+// the observer and authority change, which act on a launch record's worker,
+// and the wake pass when its target has a launch record. A wake of a niwa
+// watch review has none, as watch's own continuation hasn't, and doesn't run
+// them: the launch record checks have nothing to read.
+func runsOptionChecks(kind string, v workerView) bool {
+	switch kind {
+	case retaskCallerCLI, retaskCallerObserve, retaskCallerAuthorityChange:
+		return true
+	case retaskCallerWake:
+		return v.Record != nil
+	}
+	return false
 }
 
 // retaskOutcome is how a retask ended.
@@ -918,7 +924,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// (4) The saved options and the permission policy (the CLI and the
 	// observer), then PreStop (watch and the observer). The CLI sets no
 	// PreStop; watch checks no launch record.
-	if runsOptionChecks(c.Kind) {
+	if runsOptionChecks(c.Kind, v) {
 		if res, err := r.checkOptionsAndPolicy(&snap); err != nil {
 			return res, err
 		}
@@ -952,7 +958,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		// The wake pass wakes only a stopped session: it never stops one. A
 		// live idle session may have background work a stop would kill, and
 		// stopping a session waiting on a person needs the armed observer,
-		// which a later wake step brings. Its PreStop and Accepts already
+		// which the wake doesn't consult yet. Its PreStop and Accepts already
 		// refuse every live session; this guard holds whatever a hook does.
 		if c.Kind == retaskCallerWake {
 			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
@@ -1571,7 +1577,7 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 // checked here.
 func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	v := r.v
-	if !runsOptionChecks(r.c.Kind) || v.Record == nil {
+	if !runsOptionChecks(r.c.Kind, v) || v.Record == nil {
 		return r.res, nil
 	}
 	flag, why := "", ""

@@ -2312,8 +2312,8 @@ line only, one of retask's [reason words](#reason-words), carried from the
 retask path the wake runs through. They never appear in a
 `niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
 `switch-off`, `running`, `running-overdue`, `quiet-period`,
-`stopped-on-purpose`, `wake-limit` and `unit-over` what releases the hold
-or what the owner can do; for a spent `outcome-lost` record, that `niwa
+`stopped-on-purpose`, `wake-limit`, `unit-over` and `review-path-missing`
+what releases the hold or what the owner can do; for a spent `outcome-lost` record, that `niwa
 retask` delivers the lost turn. For `running-overdue`, `wake-limit` and
 `outcome-lost` it also says how the alert to a person stands. [The session
 watcher guide](session-watcher.md) says more about each.
@@ -2334,6 +2334,7 @@ watcher guide](session-watcher.md) says more about each.
 | `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
+| `review-path-missing` | The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger |
 
 ## Wake alerted lines
 

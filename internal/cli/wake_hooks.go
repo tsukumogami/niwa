@@ -51,12 +51,16 @@ const (
 	// wakeReasonRunningOverdue marks a running hold that has stood for the
 	// same wait for wakeRunningOverdue: a person is alerted.
 	wakeReasonRunningOverdue = "running-overdue"
-	wakeReasonAlreadyWoken   = "already-woken"
-	wakeReasonOutcomeLost    = "outcome-lost"
-	wakeReasonWaitChanged    = "wait-changed"
-	wakeReasonNotMet         = "not-met"
-	wakeReasonCantTell       = "cant-tell"
-	wakeReasonRecord         = "record-unreadable"
+	// wakeReasonReviewPathMissing holds a niwa watch review with a met item:
+	// the wake has no path that delivers a turn to a review yet, so it names
+	// the review's wait and sends nothing.
+	wakeReasonReviewPathMissing = "review-path-missing"
+	wakeReasonAlreadyWoken      = "already-woken"
+	wakeReasonOutcomeLost       = "outcome-lost"
+	wakeReasonWaitChanged       = "wait-changed"
+	wakeReasonNotMet            = "not-met"
+	wakeReasonCantTell          = "cant-tell"
+	wakeReasonRecord            = "record-unreadable"
 	// wakeReasonStoppedOnPurpose holds a session a person stopped with niwa
 	// stop, until a turn in the session is newer than the stop note.
 	wakeReasonStoppedOnPurpose = "stopped-on-purpose"
@@ -104,6 +108,9 @@ type wakeTarget struct {
 	SessionID  string // the launch session id, which keys the record
 	DispatchID string
 	WaitID     string
+	// Review is a niwa watch review: its met wait is held
+	// review-path-missing, since the wake can't deliver to a review yet.
+	Review bool
 }
 
 // wakeRun is one wake's hooks and what they did. logged is the log event
@@ -406,7 +413,9 @@ func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor,
 }
 
 // preStop runs under the lock before any stop: the record, the session's
-// state, the wait, the limits and the switch, in that order. A live idle
+// state, the wait, the limits and the switch, in that order. A niwa watch
+// review with a met item is held review-path-missing once its wait is read,
+// and nothing past that is read. A live idle
 // session with a met item is held running, or running-overdue, after its
 // wait is read, and nothing past that is read; a session in any other live
 // state is refused running before its wait is read and holds nothing. So
@@ -431,6 +440,12 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	if err != nil {
 		return err
 	}
+	if w.target.Review {
+		// The hold names the review's wait and its met items, so status says
+		// why it isn't woken. retaskCore has no review guard yet, so this is
+		// the only check on a review; once that guard lands, it runs first.
+		return w.hold(s, rec, met, reviewPathMissingHold)
+	}
 	if s.State == liveIdle {
 		// The count is read first, so the hold carries it.
 		now := w.now().UTC()
@@ -449,6 +464,10 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	}
 	return nil
 }
+
+// reviewPathMissingHold is the hold a niwa watch review with a met item
+// gets: the wake has no path that delivers a turn to a review yet.
+var reviewPathMissingHold = heldFor{reason: wakeReasonReviewPathMissing, detail: "the session is a niwa watch review, and the wake can't deliver to a review yet"}
 
 // switchOffHold is the hold the switch off gives.
 var switchOffHold = heldFor{reason: wakeReasonSwitchOff, detail: "the wake pass is off on this host"}

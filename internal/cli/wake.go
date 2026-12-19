@@ -53,7 +53,8 @@ The wake pass is off on every host until a person runs niwa wake on.`,
 var wakeRunCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Run one wake pass",
-	Long: `Run one wake pass over the dispatched sessions of every registered workspace.
+	Long: `Run one wake pass over the dispatched sessions and niwa watch reviews of every
+registered workspace.
 
 For each session the pass asks the workspace's [session.answers.waits]
 command for its koto wait. A stopped session whose wait is in effect with a
@@ -69,6 +70,12 @@ pass wakes it as any stopped session. Held running for the same wait for
 six minutes, three of the pass's two-minute intervals, it is marked
 running-overdue, and a person is alerted. A session busy mid-turn or
 waiting on a person is refused and nothing is held.
+
+The pass reads niwa watch reviews too, found through their watch mappings
+and the record niwa watch staged for each. The wake can't deliver to a
+review yet: one whose wait has a met item is held, with reason
+review-path-missing, and sent nothing; niwa watch continues it on its own
+trigger.
 
 The pass reads every session's wait first, then hands every due wake to
 retask's path, at most eight at the same time and never two at once for
@@ -235,7 +242,7 @@ var wakeStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show the wake switch and each dispatched session's wake state",
 	Long: `Show whether the wake pass is on for this host, who turned it on and
-when, and one line for each dispatched session that has a wake record:
+when, and one line for each session that has a wake record:
 its state (held, claimed, delivered, sent-unconfirmed, spent, or unknown
 when the record can't be read), the reason, the wait and since when.
 
@@ -246,8 +253,10 @@ owner can do (look at the session and end what keeps it running or let it
 go on, send the turn by hand with niwa retask, which stops the session and
 kills its background work, or end it with niwa stop); quiet-period gives
 the time the quiet period ends; stopped-on-purpose and wake-limit are
-released by a person's next turn in the session; and for unit-over the
-removal takes the unit. A spent outcome-lost line says niwa retask delivers
+released by a person's next turn in the session; for unit-over the
+removal takes the unit; and review-path-missing says the session is a
+niwa watch review, which the wake can't deliver to yet, and that niwa
+watch continues it on its own trigger. A spent outcome-lost line says niwa retask delivers
 the lost turn.
 
 A running-overdue, wake-limit or outcome-lost line then says how its alert
@@ -371,6 +380,8 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return fmt.Sprintf("; woken %d times since a person last typed in it, and their next turn in the session releases it", wakeLimit)
 	case wakeReasonUnitOver:
 		return "; its unit is marked over, and the removal takes the unit"
+	case wakeReasonReviewPathMissing:
+		return "; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger"
 	}
 	return ""
 }
@@ -453,11 +464,16 @@ var wakeResolve = resolveRetaskTarget
 type wakeCandidate struct {
 	Root      string
 	SessionID string
+	// Review is a niwa watch review, found through its watch mapping, and
+	// Instance the instance that mapping names. The wake holds a review with
+	// a met item review-path-missing and sends it nothing.
+	Review   bool
+	Instance string
 }
 
-// wakeCandidates are the dispatched sessions of every workspace the registry
-// under home names: each root's session mappings whose origin is dispatch,
-// ordered by root and session id. A registry that can't be read is an error;
+// wakeCandidates are the dispatched sessions and niwa watch reviews of every
+// workspace the registry under home names: each root's session mappings
+// whose origin is dispatch or watch, ordered by root and session id. A registry that can't be read is an error;
 // a root whose store can't be read is skipped with a line on errOut.
 func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 	gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
@@ -482,10 +498,15 @@ func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 			continue
 		}
 		for _, m := range maps {
-			if m.Origin != workspace.MappingOriginDispatch || !workspace.ValidSessionID(m.SessionID) {
+			if !workspace.ValidSessionID(m.SessionID) {
 				continue
 			}
-			out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID})
+			switch m.Origin {
+			case workspace.MappingOriginDispatch:
+				out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID})
+			case workspace.MappingOriginWatch:
+				out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID, Review: true, Instance: m.InstancePath})
+			}
 		}
 	}
 	return out, nil
@@ -723,23 +744,40 @@ type dueWake struct {
 	index int
 }
 
+// readWakeView is the view of c the pass reads and wakes through: a
+// dispatched worker's from its launch record, a review's from the staged
+// record niwa watch wrote. A candidate with neither is skipped, said on out
+// when its view can't be built.
+func readWakeView(c wakeCandidate, out io.Writer) (workerView, bool) {
+	if c.Review {
+		v, err := wakeResolveReview(c.Root, c.SessionID, c.Instance)
+		if err != nil {
+			fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, safeText(err.Error()))
+			return workerView{}, false
+		}
+		return v, true
+	}
+	v, err := wakeResolve(c.Root, c.SessionID)
+	if err != nil {
+		fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, refusalWord(err))
+		return workerView{}, false
+	}
+	return v, v.Record != nil
+}
+
 // readWake reads one session's wait and reports whether it is due.
 func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) (dueWake, bool) {
 	// A workspace with no waits table has nothing for the pass to read.
 	if !gate.waitsConnected(c.Root) {
 		return dueWake{}, false
 	}
-	v, err := wakeResolve(c.Root, c.SessionID)
-	if err != nil {
-		fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, refusalWord(err))
-		return dueWake{}, false
-	}
-	if v.Record == nil {
+	v, ok := readWakeView(c, out)
+	if !ok {
 		return dueWake{}, false
 	}
 	m := observe.Marker{
 		SessionID:     v.running(),
-		DispatchID:    v.Record.DispatchID,
+		DispatchID:    v.dispatchID(),
 		WorkspaceRoot: c.Root,
 		Instance:      v.InstancePath,
 	}
@@ -899,7 +937,7 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 		force    bool
 	)
 	for reruns := 0; ; reruns++ {
-		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
+		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.dispatchID(), WaitID: a.WaitID, Review: c.Review}, checks)
 		w.slots, w.slotIndex, w.slotForce = slots, d.index, force
 		res, err = wakeRetaskCore(ctx, v, w.caller(a))
 		if !w.slotNotYet {
