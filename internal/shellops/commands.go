@@ -145,8 +145,19 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				prefixOld = true
 			}
 		}
-		// Every move sets the previous directory to the one it left.
+		// Every move sets the previous directory to the one it left. A move
+		// that fails leaves OLDPWD and the stack alone, so cd - and popd are
+		// followed only through moves known to have succeeded (markSure):
+		// one that may not have forgets both, for itself and what follows.
 		prev := sc.here()
+		mover := false
+		switch foldName(own[0].val) {
+		case "cd", "chdir", "pushd", "popd":
+			mover = true
+			if !c.sureCalls[call] {
+				sc.forgetMoves()
+			}
+		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
 			sc.moved = true
@@ -199,6 +210,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
+		}
+		if mover && !c.sureCalls[call] {
+			sc.forgetMoves()
 		}
 	}
 	// A call to a function the line defines runs its body in this shell,
@@ -314,6 +328,10 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 			sc.allexport = on
 		case "noallexport":
 			sc.allexport = !on
+		case "errexit":
+			sc.errexit = on
+		case "noerrexit":
+			sc.errexit = !on
 		case "xtrace":
 			if on {
 				c.setXtrace()
@@ -327,6 +345,9 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 	unknown := func() {
 		sc.allexport = true
 		c.setXtrace()
+		// errexit only ever keeps cd - followed, so an unknown word turns
+		// it off.
+		sc.errexit = false
 	}
 	base := foldName(argv[0].val)
 	if base != "set" {
@@ -352,6 +373,9 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 		on, letters := v[0] == '-', v[1:]
 		if strings.Contains(letters, "a") {
 			sc.allexport = on
+		}
+		if strings.Contains(letters, "e") {
+			sc.errexit = on
 		}
 		if on && strings.Contains(letters, "x") {
 			c.setXtrace()

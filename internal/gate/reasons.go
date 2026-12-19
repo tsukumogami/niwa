@@ -84,7 +84,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonSedExec:          "drop sed's e command",
 	shellops.ReasonTilde:            "niwa can't expand this ~ prefix; write the path out",
 	shellops.ReasonSourced:          "a sourced file may change directory; write the target as an absolute path, or list the file in [gate] sourced_keeps_dir. A separate command doesn't help: a separate command starts in the same directory",
-	shellops.ReasonMovedDir:         "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd past the line's own moves may change directory; write the target as an absolute path. A separate command doesn't help: a separate command starts in the same directory",
+	shellops.ReasonMovedDir:         "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd without && or set -e may change directory; write the target as an absolute path. A separate command doesn't help: a separate command starts in the same directory",
 	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                 "use a tool the gate lists",
 	ReasonRunLookup:                 "retry once gh can read the workflow from GitHub",
