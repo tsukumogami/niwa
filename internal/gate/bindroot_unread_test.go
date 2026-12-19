@@ -110,3 +110,33 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		}
 	}
 }
+
+// TestBindRootStderrMessage: standard error is another descriptor, so a
+// message naming authority sent with >&2 counts as written text next to a
+// script run or a variable command word, and after a nocorrect or noglob
+// prefix as after command or builtin. Split into two calls, neither part
+// is denied.
+func TestBindRootStderrMessage(t *testing.T) {
+	for _, line := range []string{
+		`echo "authority check failed" >&2; sh "$SCRIPT"`,
+		`echo "authority check failed" 1>&2; . "$SCRIPT"`,
+		`echo "authority check failed" >&2; $X run`,
+		`nocorrect echo "niwa authority b$Y" > "$F"; sh "$F"`,
+		`noglob echo "niwa authority b$Y" > "$F"; sh "$F"`,
+	} {
+		v := decideCmd(line, Floor(), notDispatched(false), "default")
+		wantVerdict(t, line, v, VerdictDeny)
+		if v.Rule != RuleBindRoot {
+			t.Errorf("%s: rule %q, want %q", line, v.Rule, RuleBindRoot)
+		}
+	}
+	for _, line := range []string{
+		`echo "authority check failed" >&2`,
+		`sh "$SCRIPT"`,
+		`$X run`,
+	} {
+		if v := decideCmd(line, Floor(), notDispatched(false), "default"); v.Rule == RuleBindRoot {
+			t.Errorf("%s denied by %s", line, RuleBindRoot)
+		}
+	}
+}

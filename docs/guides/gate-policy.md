@@ -435,12 +435,15 @@ for every session, not asked as the unresolved rule would ask a session no
 dispatch started. A run that could only be a script file (`sh f`,
 `sh "$F"`, `. "$F"`) is denied the same way only when another command of the
 line writes text naming `authority` where the line could run it: the words
-of an `echo`, `print` or `printf` (after any `command`, `builtin` or `exec`
-in front of it), or a here-document or here-string any command reads when
+of an `echo`, `print` or `printf` (after any `command`, `builtin`, `exec`,
+`nocorrect` or `noglob` in front of it), or a here-document or here-string any command reads when
 that command has an output redirect or an operand (`cat > "$F" <<EOF`,
 `tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with that output going to
 a file, another descriptor, a pipe or a substitution (`printf ... > f; sh
-f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`). The
+f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`).
+Standard error is another descriptor, so `>&2` counts: `echo "authority
+check failed" >&2; sh "$SCRIPT"` is denied, and so is a message naming
+`authority` sent with `>&2` on a line whose command word is a variable. The
 output counts as going there when the redirect is on the writer itself, on
 a `{ ...; }`, `( ... )`, `if`, `for`, `while` or `case` around it, on a
 call to a function whose body writes it, or on a bare `exec >"$F"` earlier
@@ -462,12 +465,15 @@ keep theirs, and so does `./bin/$X test authority`, whose command word has
 a literal file name. That cost is stated: a line whose command word is a
 variable and that has `authority` followed by a run-time word goes from ask
 to deny for a session no dispatch started, and a line that writes text
-naming `authority` to a file or a pipe and runs a script goes from none to
-deny, since such a line passed with no verdict before. That includes a
-harmless line such as `echo "see authority docs" > notes.txt; sh
-"$SCRIPT"`: it's denied because the gate can't tell the script from the
-file just written. Split it into two Bash calls, or run the script by a
-literal path. It also denies
+naming `authority` and runs a script goes from none to deny, since such a
+line passed with no verdict before. Writes text here means any of the
+forms above: to a file, a pipe, a substitution, standard error (`>&2`) or
+another descriptor, or a here-document or here-string read by a command
+with an operand. That includes harmless lines such as `echo "see authority
+docs" > notes.txt; sh "$SCRIPT"` and `echo "authority check failed" >&2; sh
+"$SCRIPT"`: they're denied because the gate can't tell the script from the
+text just written. Split such a line into two Bash calls, or run the script
+by a literal path. It also denies
 `grep bind-root docs`, and a line that pipes formatted text naming
 `authority` into a shell; that's the cost of reading the line as written.
 
