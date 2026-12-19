@@ -439,9 +439,10 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	a.recordUnits(res.Outcomes)
 
 	// The kept set's due entries: each part due is shown due once and
-	// removed at the first acting pass a day after that. It runs on every
-	// acting pass, after the units, under the kept-set lock, whatever time
-	// the pass has left; its lock wait is bounded on its own.
+	// removed at the first acting pass a day after that, once its files
+	// match entry.json. It runs on every acting pass, after the units, under
+	// the kept-set lock, whatever time the pass has left; its lock wait is
+	// bounded on its own.
 	expireKeptSet(context.Background(), workspaceRoot, cfg, time.Now(), reapStderr)
 
 	// After the mapped units, the deadline decides what starts, not how long

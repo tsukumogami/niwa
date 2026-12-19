@@ -30,6 +30,7 @@ func workspaceKeptSet(workspaceRoot string, cfg *config.WorkspaceConfig, holder 
 		LockPath: hostdir.KeptFilesLockPath(home, workspaceRoot),
 		MaxBytes: rc.KeptSetMaxBytes(),
 		Holder:   holder,
+		LogPath:  hostdir.KeptFilesLogPath(home, workspaceRoot),
 	}
 }
 
@@ -73,11 +74,16 @@ func keptRefusalAnswer(err error) string {
 }
 
 // expireKeptSet runs the kept set's day's-notice rule for an acting pass,
-// under the kept-set lock. What it couldn't read or remove is named on w.
+// under the kept-set lock: a part past its due date, first shown due at
+// least a day before, goes once its files match entry.json. What it held,
+// couldn't read or couldn't remove is named on w.
 func expireKeptSet(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, now time.Time, w io.Writer) {
 	res, err := workspaceKeptSet(workspaceRoot, cfg, "reap").Expire(ctx, now)
 	if err != nil {
 		fmt.Fprintf(w, "niwa: the kept set was not checked for due entries: %s\n", removal.ScrubEvidence(err.Error(), 300))
+	}
+	for _, h := range res.Held {
+		fmt.Fprintf(w, "niwa: kept-set part left in place: %s\n", removal.ScrubEvidence(h, 300))
 	}
 	for _, p := range res.Problems {
 		fmt.Fprintf(w, "niwa: kept-set entry left in place: %s\n", removal.ScrubEvidence(p, 300))
@@ -101,10 +107,16 @@ type keptListFile struct {
 
 // keptListPart is one part of an entry in niwa list --kept --json.
 type keptListPart struct {
-	Due           string         `json:"due"`
-	State         string         `json:"state"`
-	FirstShownDue string         `json:"first_shown_due,omitempty"`
-	Files         []keptListFile `json:"files"`
+	Due           string `json:"due"`
+	State         string `json:"state"`
+	FirstShownDue string `json:"first_shown_due,omitempty"`
+	// Review is the keep record's review day when the review ceiling
+	// capped Due; left out otherwise.
+	Review string `json:"review,omitempty"`
+	// Held is why a removal would keep this due part: a file that is
+	// missing or doesn't match entry.json. Left out otherwise.
+	Held  string         `json:"held,omitempty"`
+	Files []keptListFile `json:"files"`
 }
 
 // keptListEntry is one kept-set entry in niwa list --kept --json.
@@ -119,26 +131,45 @@ type keptListEntry struct {
 	Error     string        `json:"error,omitempty"`
 }
 
-// The due states the kept-set listing shows.
+// The due states the kept-set listing shows. A part is due once its due
+// date has come, removable once a pass showed it due at least a day ago (the
+// next acting pass removes it), and held when it is due but its files don't
+// match entry.json, so no removal takes it. An entry takes the most pressing
+// of its parts' states.
 const (
 	keptStateNotDue     = "not-due"
 	keptStateDue        = "due"
+	keptStateRemovable  = "removable"
+	keptStateHeld       = "held"
 	keptStateUnreadable = "unreadable"
 )
+
+// keptStateRank orders the states for an entry's own state.
+var keptStateRank = map[string]int{keptStateNotDue: 0, keptStateDue: 1, keptStateRemovable: 2, keptStateHeld: 3}
 
 // keptScrub is the listing's scrub of a string from the kept set.
 func keptScrub(s string) string { return removal.ScrubEvidence(s, 400) }
 
-func keptPartView(p removal.KeptPart) *keptListPart {
+func keptPartView(ks removal.KeptSet, e removal.KeptEntry, part string, p removal.KeptPart, now time.Time) *keptListPart {
 	if !p.Present {
 		return nil
 	}
 	v := &keptListPart{Due: p.Due.UTC().Format(time.RFC3339), State: keptStateNotDue, Files: []keptListFile{}}
 	if p.IsDue {
 		v.State = keptStateDue
+		// Only a due part is checked: the removal checks it the same way
+		// before it removes anything.
+		if err := ks.CheckPart(e, part); err != nil {
+			v.State, v.Held = keptStateHeld, keptScrub(err.Error())
+		} else if p.Removable(now) {
+			v.State = keptStateRemovable
+		}
 	}
 	if !p.FirstShownDue.IsZero() {
 		v.FirstShownDue = p.FirstShownDue.UTC().Format(time.RFC3339)
+	}
+	if !p.ReviewCapped.IsZero() {
+		v.Review = p.ReviewCapped.UTC().Format(time.DateOnly)
 	}
 	for _, f := range p.Files {
 		v.Files = append(v.Files, keptListFile{Path: keptScrub(f.Path), Bytes: f.Bytes})
@@ -146,17 +177,20 @@ func keptPartView(p removal.KeptPart) *keptListPart {
 	return v
 }
 
-func keptEntryView(e removal.KeptEntry) keptListEntry {
+func keptEntryView(ks removal.KeptSet, e removal.KeptEntry, now time.Time) keptListEntry {
 	v := keptListEntry{Instance: keptScrub(e.Instance), Entry: keptScrub(e.Name), Path: keptScrub(e.Dir), State: keptStateNotDue}
 	if e.Err != "" {
 		v.State, v.Error = keptStateUnreadable, keptScrub(e.Err)
 		return v
 	}
 	v.Moved = e.Moved.UTC().Format(time.RFC3339)
-	if e.IsDue() {
-		v.State = keptStateDue
+	v.Files = keptPartView(ks, e, "files", e.Files, now)
+	v.Discarded = keptPartView(ks, e, "discarded", e.Discarded, now)
+	for _, p := range []*keptListPart{v.Files, v.Discarded} {
+		if p != nil && keptStateRank[p.State] > keptStateRank[v.State] {
+			v.State = p.State
+		}
 	}
-	v.Files, v.Discarded = keptPartView(e.Files), keptPartView(e.Discarded)
 	return v
 }
 
@@ -171,7 +205,7 @@ func runListKept(w io.Writer, workspaceRoot string, asJSON bool, now time.Time) 
 	}
 	views := make([]keptListEntry, 0, len(entries))
 	for _, e := range entries {
-		views = append(views, keptEntryView(e))
+		views = append(views, keptEntryView(ks, e, now))
 	}
 	if asJSON {
 		enc := json.NewEncoder(w)
@@ -187,10 +221,10 @@ func runListKept(w io.Writer, workspaceRoot string, asJSON bool, now time.Time) 
 	}
 	for _, v := range views {
 		if v.Error != "" {
-			fmt.Fprintf(w, "%s %s: unreadable: %s\n", v.Instance, v.Entry, v.Error)
+			fmt.Fprintf(w, "%s/%s: unreadable, so nothing in it is removed: %s\n", v.Instance, v.Entry, v.Error)
 			continue
 		}
-		fmt.Fprintf(w, "%s moved %s, %s\n", v.Instance, v.Moved, v.State)
+		fmt.Fprintf(w, "%s/%s moved %s, %s\n", v.Instance, v.Entry, v.Moved, v.State)
 		for _, part := range []struct {
 			name string
 			p    *keptListPart
@@ -199,8 +233,17 @@ func runListKept(w io.Writer, workspaceRoot string, asJSON bool, now time.Time) 
 				continue
 			}
 			line := fmt.Sprintf("  %s/ due %s, %s", part.name, part.p.Due, part.p.State)
+			if part.p.Review != "" {
+				line += ", review date capped at " + part.p.Due + " (the keep record gave " + part.p.Review + ")"
+			}
 			if part.p.FirstShownDue != "" {
 				line += ", first shown due " + part.p.FirstShownDue
+			}
+			switch part.p.State {
+			case keptStateRemovable:
+				line += "; the next pass removes it"
+			case keptStateHeld:
+				line += "; no removal takes it: " + part.p.Held
 			}
 			fmt.Fprintln(w, line)
 			for _, f := range part.p.Files {

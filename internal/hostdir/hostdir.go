@@ -97,6 +97,16 @@ func KeptFilesDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), KeptFilesDirName)
 }
 
+// KeptFilesLogName is the kept set's removal log beside it, one JSON line
+// per part removed, renamed to KeptFilesLogName.1 at 1 MiB.
+const KeptFilesLogName = "kept-files.log"
+
+// KeptFilesLogPath is the kept set's removal log,
+// ~/.niwa/w-<key>/kept-files.log.
+func KeptFilesLogPath(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), KeptFilesLogName)
+}
+
 // KeptFilesLockPath is the lock every write to and removal from the
 // workspace's kept set takes, ~/.niwa/locks/k-<32 hex>.lock, the hex being
 // the workspace key's.

@@ -135,6 +135,10 @@ const (
 	ReasonNotConfirmed   = "not-confirmed"
 )
 
+// ReasonKeptEntryUnknown is the reason niwa kept clear gives for a name the
+// kept set holds no entry for.
+const ReasonKeptEntryUnknown = "kept-entry-unknown"
+
 // The reasons niwa release add, list, withdraw and log give. The first four
 // are the forge's contradictions of a proof, which internal/release names
 // too.
@@ -213,9 +217,10 @@ var reasons = []Reason{
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
-	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove."},
+	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove. niwa kept clear was run from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside an instance of the workspace, or niwa couldn't tell."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
-	{ReasonNoTerminal, "--override-not-over needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
+	{ReasonNoTerminal, "--override-not-over, or niwa kept clear of an entry not yet due, needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
+	{ReasonKeptEntryUnknown, "niwa kept clear was given an <instance>/<entry> name the kept set holds no entry for; nothing was removed."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
 
 	// Release.
@@ -240,7 +245,7 @@ var reasons = []Reason{
 	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa instance state-path, CLAUDE_CODE_SESSION_ID is unset or malformed, so niwa can't tell which session is calling; for niwa wait clear and niwa mode set, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for niwa retire, niwa stop, niwa cleanup and niwa destroy, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give; for niwa destroy, an agent session that named an instance one of whose sessions is outside its subtree, or the whole workspace, which only a person destroys."},
+	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give; for niwa destroy, an agent session that named an instance one of whose sessions is outside its subtree, or the whole workspace, which only a person destroys; for niwa kept clear, an agent session that named an entry not yet due, which only a person clears."},
 	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies; for niwa destroy, a caller whose one mark is that it has no terminal goes through as a person instead when the account's ~/.config/niwa/config.toml lists destroy in [global] unattended_person_commands and neither HOME nor XDG_CONFIG_HOME names a directory elsewhere, and the refusal names that key."},
 	{ReasonTargetUnusable, "The session has no authority record niwa authority change can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed."},
 	{ReasonSelfChange, "A session asked niwa authority change to change its own authority, adding or removing alike; nothing changed."},

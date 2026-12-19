@@ -664,21 +664,70 @@ file found at one again keeps the unit as `changed during the pass`, the moved
 files staying in their entry.
 
 Every entry is due. Its `files/` part is due on the keep record's `review`
-day, or otherwise when the restore window ends after the move: Claude Code's
+day, but never later than 365 days after the move, or, with no review day,
+when the restore window ends after the move: Claude Code's
 `cleanupPeriodDays` from its user `settings.json`, 30 days when that isn't
-set. A later `discarded/` part, for what a person chose to set aside, is due
-the restore window after it was written. Each part goes on its own, by a
-day's notice: the first acting pass that finds a part past its due date
-records `first_shown_due` and shows it due, and the first acting pass a day
-or more after that removes it. The entry directory goes once both parts are
-gone. Nothing keeps an entry for ever.
+set. A review day past the 365-day ceiling is capped there, and `entry.json`
+keeps both dates (`due` the capped one, `review` the day the keep record gave);
+`niwa list --kept` shows `review date capped at <date>`. The ceiling is fixed,
+not a setting. A person can write a keep record as well as an agent, and a
+short cap would delete files someone asked to keep for months, which is the
+worse failure; the ceiling only stops a far-off review day from keeping an
+entry for ever, and the size limit below is what bounds the disk, whatever
+the dates say. A later `discarded/` part, for what a person chose to set
+aside, is due the restore window after it was written.
+
+Each part goes on its own, by a day's notice: the first acting pass that
+finds a part past its due date records `first_shown_due` and shows it due,
+and the first acting pass a day or more after that removes it. Before it
+removes a part, the pass opens each of its files without following a link
+and checks it is a regular file of the user's, with one link and the SHA-256
+`entry.json` records. A part with a file that is missing, swapped or changed
+stays, and the pass names it (`kept-set part left in place: ...`). An entry
+whose `entry.json` can't be read is never removed; the pass names it too. The
+entry directory goes once both parts are gone. Nothing keeps an entry for
+ever, and no setting turns the ceiling or the removal off.
+
+Each removal is a line in `~/.niwa/w-<key>/kept-files.log`: `at`, `entry`
+(`<instance>/<entry>`), `part`, `due`, `first_shown_due`, `bytes` and `by`
+(`pass` or `clear`). At 1 MiB the log is renamed to `kept-files.log.1`,
+replacing the one before, so the two hold at most 2 MiB. Destroying the
+workspace leaves the log with the kept set.
 
 `niwa list` ends with `kept set: <n> entries, <m> due (niwa list --kept)`,
 and the dispatch line counts the due entries (`1 kept-set entry due`).
-`niwa list --kept` lists every entry by instance, moved time and due state,
-with each file's path and size, and `niwa list --kept --json` gives the same
-as JSON; neither prints a file's contents. Destroying the workspace leaves
-the kept set in place and prints its path.
+`niwa list --kept` lists every entry as `<instance>/<entry>`, with its moved
+time and state, and each part's due date and files with their sizes; `niwa
+list --kept --json` gives the same as JSON. Neither prints a file's contents.
+A part is `not-due`, `due`, `removable` (the next acting pass removes it),
+`held` (it is due and one of its files doesn't check, so no removal takes it,
+with what was found) or, for the entry, `unreadable`. Destroying the
+workspace leaves the kept set in place and prints its path.
+
+#### Clearing entries
+
+`niwa kept clear` removes entries before a pass would:
+
+```text
+niwa kept clear [--workspace <root-or-name>] [--json] --due
+niwa kept clear [--workspace <root-or-name>] [--json] <instance>/<entry>...
+```
+
+`--due` removes every part past its due date now, without the day's notice.
+A name removes that entry whole, whatever its due dates. Both check each
+file the way a pass does, so a part that doesn't check stays and is named,
+and an entry whose `entry.json` can't be read stays. Each removal goes into
+the removal log with `by` set to `clear`.
+
+Removing a named entry before its due date deletes files ahead of the date
+the keep record asked for, so it is a person's decision. niwa shows what
+would go and asks for a code typed at the controlling terminal. It refuses
+an agent session, a caller it can't place as a person, and a run with no
+terminal, and no flag skips the confirmation. `--due` asks nothing. The
+command refuses inside an instance of the workspace, in a dispatched session
+and in a reap's on-reap command, so a session can't clear what its own unit
+kept, and it runs under the kept-set lock. `--json` prints a
+`niwa.kept.clear/v1` document ([program results](program-results.md)).
 
 #### The size limit
 
@@ -694,7 +743,8 @@ Leaving it out or setting `0` means the default of 5 GiB. A negative value
 fails the config load, and there is no unlimited value. A move that would take
 the kept set past the limit moves nothing and keeps the unit, with evidence
 naming the kept set's size and the limit and saying what a person can do:
-raise `kept_set_max_gib`, or clear the entries that are due. While the kept
+raise `kept_set_max_gib`, or clear the entries that are due (`niwa kept
+clear --due`). While the kept
 set is at or past the limit, `niwa list` and the dispatch line print a
 warning line saying so.
 

@@ -91,6 +91,10 @@ const (
 	// KindAuthorityChange is the result of niwa authority change: what
 	// changed and whether the session was told.
 	KindAuthorityChange = "niwa.authority.change/v1"
+
+	// KindKeptClear is the result of niwa kept clear: the parts removed and
+	// the ones kept.
+	KindKeptClear = "niwa.kept.clear/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -126,6 +130,7 @@ func Kinds() []string {
 		KindDestroy,
 		KindWorktreeDestroy,
 		KindAuthorityChange,
+		KindKeptClear,
 	}
 }
 
@@ -383,6 +388,29 @@ type SessionMessage struct {
 // human text that isn't part of the contract. The members after Detail are
 // ones a particular reason adds: Session is the part of a session's identity
 // that existed when dispatch refused with session-unknown.
+// KeptClear is the niwa.kept.clear/v1 document.
+type KeptClear struct {
+	Schema  string        `json:"schema"`
+	Removed []KeptRemoved `json:"removed"`
+	// Held names each part that was to go and was kept because a file is
+	// missing or doesn't match entry.json.
+	Held []string `json:"held"`
+	// Unknown names each named entry that was gone when the clear reached it.
+	Unknown []string `json:"unknown"`
+	// Problems names each entry that couldn't be read, removed or recorded.
+	Problems []string `json:"problems"`
+}
+
+// KeptRemoved is one part niwa kept clear removed, as the removal log
+// records it.
+type KeptRemoved struct {
+	Entry         string `json:"entry"`
+	Part          string `json:"part"`
+	Due           string `json:"due"`
+	FirstShownDue string `json:"first_shown_due,omitempty"`
+	Bytes         int64  `json:"bytes"`
+}
+
 type Refusal struct {
 	Schema  string            `json:"schema"`
 	Command string            `json:"command"`

@@ -64,6 +64,18 @@ Feature: niwa reap moves a unit's named files into the kept set
     And the output contains "tools/myapp/results.txt"
     And the output contains "not-due"
 
+  Scenario: niwa kept clear leaves an entry not yet due and refuses a name it doesn't hold
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    When I run "niwa kept clear --due" from the workspace root
+    Then the exit code is 0
+    And the output contains "Nothing in the kept set was due."
+    And the kept set holds "tools/myapp/results.txt" from the dispatch instance with its recorded sha256
+    When I run "niwa kept clear --json ws-1/20000101T000000Z" from the workspace root
+    Then the exit code is not 0
+    And the output contains "kept-entry-unknown"
+    And the kept set holds "tools/myapp/results.txt" from the dispatch instance with its recorded sha256
+
   @critical
   Scenario: a named file changed since the record keeps the unit with nothing moved
     Given the file "tools/myapp/results.txt" in the dispatch instance now holds "other results"

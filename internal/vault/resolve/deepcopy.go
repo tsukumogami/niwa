@@ -190,13 +190,14 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 		// DisposablePattern holds only strings, so cloning the slice is a
 		// full copy.
 		Removal: config.SessionRemovalConfig{
-			IgnoredFiles: in.Removal.IgnoredFiles,
-			JobScratch:   in.Removal.JobScratch,
-			Disposable:   slices.Clone(in.Removal.Disposable),
-			ProofRemotes: slices.Clone(in.Removal.ProofRemotes),
-			Trim:         cloneBoolPtr(in.Removal.Trim),
-			TrimAfter:    in.Removal.TrimAfter,
-			WaitKeep:     in.Removal.WaitKeep,
+			IgnoredFiles:  in.Removal.IgnoredFiles,
+			JobScratch:    in.Removal.JobScratch,
+			Disposable:    slices.Clone(in.Removal.Disposable),
+			ProofRemotes:  slices.Clone(in.Removal.ProofRemotes),
+			Trim:          cloneBoolPtr(in.Removal.Trim),
+			TrimAfter:     in.Removal.TrimAfter,
+			WaitKeep:      in.Removal.WaitKeep,
+			KeptSetMaxGiB: in.Removal.KeptSetMaxGiB,
 		},
 		// Posture and Admission hold only strings and ints, so a value copy is
 		// a full copy. Leaving either out made the resolved config read as

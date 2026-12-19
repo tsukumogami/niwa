@@ -30,6 +30,7 @@ func testKeptSet(t *testing.T) KeptSet {
 		LockPath: filepath.Join(home, ".niwa", "locks", "k-test.lock"),
 		MaxBytes: 1 << 30,
 		Holder:   "test",
+		LogPath:  filepath.Join(home, ".niwa", "w-test", "kept-files.log"),
 	}
 }
 
@@ -437,17 +438,69 @@ func TestKeptMoveSizeLimit(t *testing.T) {
 	}
 }
 
+// A review day past the ceiling is capped at the move plus 365 days, and the
+// entry records both dates; one inside it is recorded as the due date alone.
+func TestKeptMoveReviewCeiling(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		review time.Time
+		due    time.Time
+		capped bool
+	}{
+		{"inside", now.Add(180 * 24 * time.Hour), now.Add(180 * 24 * time.Hour), false},
+		{"past", time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC), now.Add(KeptReviewCeiling), true},
+		{"none", time.Time{}, now.Add(7 * 24 * time.Hour), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := keptInstance(t, map[string]string{"r.txt": "r\n"})
+			k := testKeptSet(t)
+			dir, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst}, Instance: "ws-1",
+				Files: []KeepFile{{Path: "r.txt", SHA256: sumOf("r\n")}}, Review: tc.review, Now: now, Window: 7 * 24 * time.Hour})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := readEntry(t, dir)
+			if !rec.Due.Equal(tc.due) {
+				t.Fatalf("due %s, want %s", rec.Due, tc.due)
+			}
+			if tc.capped != !rec.Review.IsZero() || (tc.capped && !rec.Review.Equal(tc.review)) {
+				t.Fatalf("review %s, capped %v", rec.Review, tc.capped)
+			}
+			entries, err := k.List(now)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("list %+v %v", entries, err)
+			}
+			if got := !entries[0].Files.ReviewCapped.IsZero(); got != tc.capped {
+				t.Fatalf("listed capped %v, want %v", got, tc.capped)
+			}
+		})
+	}
+}
+
 // files/ is due on the review day when the record gives one, else after the
 // restore window; discarded/ always after the window.
 func TestKeptDueDates(t *testing.T) {
 	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	review := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
 	w := 30 * 24 * time.Hour
-	if got := FilesDue(moved, review, w); !got.Equal(review) {
-		t.Fatalf("with a review day %s", got)
+	// A review day inside the ceiling is the due date, even one past the
+	// restore window.
+	if got, capped := FilesDue(moved, review, w); !got.Equal(review) || capped {
+		t.Fatalf("with a review day %s %v", got, capped)
 	}
-	if got := FilesDue(moved, time.Time{}, w); !got.Equal(moved.Add(w)) {
-		t.Fatalf("without one %s", got)
+	late := moved.Add(200 * 24 * time.Hour)
+	if got, capped := FilesDue(moved, late, w); !got.Equal(late) || capped {
+		t.Fatalf("with a review day past the window %s %v", got, capped)
+	}
+	// One past the ceiling is capped at the move plus 365 days.
+	far := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
+	if got, capped := FilesDue(moved, far, w); !got.Equal(moved.Add(KeptReviewCeiling)) || !capped {
+		t.Fatalf("with a review day past the ceiling %s %v", got, capped)
+	}
+	// None: the restore window.
+	if got, capped := FilesDue(moved, time.Time{}, w); !got.Equal(moved.Add(w)) || capped {
+		t.Fatalf("without one %s %v", got, capped)
 	}
 	if got := DiscardedDue(moved, w); !got.Equal(moved.Add(w)) {
 		t.Fatalf("discarded %s", got)
@@ -568,5 +621,228 @@ func TestKeptExpirySkipsLinks(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(k.Dir, "ws-1", "20000101T000000Z")); err != nil {
 		t.Fatalf("the link was removed: %v", err)
+	}
+}
+
+// keptDueEntry moves one file into k, due at moved plus a day, and returns
+// the entry's directory and its due date.
+func keptDueEntry(t *testing.T, k KeptSet, moved time.Time) (string, time.Time) {
+	t.Helper()
+	inst := keptInstance(t, map[string]string{"kept.txt": "k\n"})
+	dir, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst}, Instance: "ws-1",
+		Files: []KeepFile{{Path: "kept.txt", SHA256: sumOf("k\n")}}, Now: moved, Window: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, moved.Add(24 * time.Hour)
+}
+
+func readRemovals(t *testing.T, path string) []KeptRemoval {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []KeptRemoval
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var r KeptRemoval
+		if err := json.Unmarshal([]byte(l), &r); err != nil {
+			t.Fatalf("log line %q: %v", l, err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// A pass removes a part only past its due date and a day after it was first
+// shown due, and records the removal.
+func TestKeptExpiryRecordsEachRemoval(t *testing.T) {
+	k := testKeptSet(t)
+	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	dir, due := keptDueEntry(t, k, moved)
+	shown := due.Add(time.Minute)
+	if res, err := k.Expire(context.Background(), shown); err != nil || res.Shown != 1 || len(res.Removed) != 0 {
+		t.Fatalf("first due pass %+v %v", res, err)
+	}
+	if got := readRemovals(t, k.LogPath); len(got) != 0 {
+		t.Fatalf("a removal was logged before any: %+v", got)
+	}
+	at := shown.Add(24 * time.Hour)
+	res, err := k.Expire(context.Background(), at)
+	if err != nil || len(res.Removed) != 1 || res.Entries != 1 {
+		t.Fatalf("pass after the notice %+v %v", res, err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the entry is still there: %v", err)
+	}
+	got := readRemovals(t, k.LogPath)
+	want := KeptRemoval{At: at, Entry: "ws-1/" + filepath.Base(dir), Part: "files", Due: due, FirstShownDue: shown.Format(time.RFC3339), Bytes: 2, By: KeptByPass}
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("removal log %+v, want %+v", got, want)
+	}
+}
+
+// A due part whose file no longer matches entry.json, or is gone, stays and
+// is reported, by a pass and by both clears.
+func TestKeptRemovalHoldsAPartThatDoesNotMatch(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, f string)
+	}{
+		{"changed", func(t *testing.T, f string) { writeFile(t, f, "other\n") }},
+		{"missing", func(t *testing.T, f string) {
+			if err := os.Remove(f); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"link", func(t *testing.T, f string) {
+			if err := os.Remove(f); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("/etc/hostname", f); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := testKeptSet(t)
+			moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+			dir, due := keptDueEntry(t, k, moved)
+			tc.spoil(t, filepath.Join(dir, "files", "kept.txt"))
+			name := "ws-1/" + filepath.Base(dir)
+			runs := []func() (KeptExpiry, error){
+				func() (KeptExpiry, error) { return k.Expire(context.Background(), due.Add(time.Minute)) },
+				func() (KeptExpiry, error) { return k.Expire(context.Background(), due.Add(48*time.Hour)) },
+				func() (KeptExpiry, error) { return k.ClearDue(context.Background(), due.Add(72*time.Hour)) },
+				func() (KeptExpiry, error) { return k.ClearNamed(context.Background(), moved, []string{name}) },
+			}
+			for i, run := range runs {
+				res, err := run()
+				if err != nil || len(res.Removed) != 0 {
+					t.Fatalf("run %d removed %+v %v", i, res, err)
+				}
+				if i > 0 && (len(res.Held) != 1 || !strings.Contains(res.Held[0], "kept.txt")) {
+					t.Fatalf("run %d held %+v", i, res.Held)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "files")); err != nil {
+				t.Fatalf("files/ went: %v", err)
+			}
+			if got := readRemovals(t, k.LogPath); len(got) != 0 {
+				t.Fatalf("logged %+v", got)
+			}
+		})
+	}
+}
+
+// An entry whose entry.json can't be read is never removed, by a pass or a
+// clear, and is reported.
+func TestKeptRemovalLeavesAnUnreadableEntry(t *testing.T) {
+	k := testKeptSet(t)
+	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	dir, due := keptDueEntry(t, k, moved)
+	writeFile(t, filepath.Join(dir, keptEntryName), "{not json")
+	name := "ws-1/" + filepath.Base(dir)
+	for i, run := range []func() (KeptExpiry, error){
+		func() (KeptExpiry, error) { return k.Expire(context.Background(), due.Add(100*24*time.Hour)) },
+		func() (KeptExpiry, error) { return k.ClearDue(context.Background(), due.Add(100*24*time.Hour)) },
+		func() (KeptExpiry, error) { return k.ClearNamed(context.Background(), due, []string{name}) },
+	} {
+		res, err := run()
+		if err != nil || len(res.Removed) != 0 || len(res.Problems) != 1 || !strings.Contains(res.Problems[0], "entry.json can't be read") {
+			t.Fatalf("run %d %+v %v", i, res, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "files", "kept.txt")); err != nil {
+		t.Fatalf("the file went: %v", err)
+	}
+}
+
+// MarkDue shows a due part due and removes nothing, however long after.
+func TestKeptMarkDueRemovesNothing(t *testing.T) {
+	k := testKeptSet(t)
+	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	dir, due := keptDueEntry(t, k, moved)
+	for _, at := range []time.Time{due, due.Add(48 * time.Hour)} {
+		if res, err := k.MarkDue(context.Background(), at); err != nil || len(res.Removed) != 0 {
+			t.Fatalf("mark at %s: %+v %v", at, res, err)
+		}
+	}
+	if rec := readEntry(t, dir); rec.FirstShownDue != due.Format(time.RFC3339) {
+		t.Fatalf("first shown due %q", rec.FirstShownDue)
+	}
+}
+
+// clear --due takes a due part with no day's notice and leaves one not due;
+// a named clear takes an entry whole before its due date; a name the set
+// doesn't hold is listed unknown.
+func TestKeptClear(t *testing.T) {
+	k := testKeptSet(t)
+	moved := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	dir, due := keptDueEntry(t, k, moved)
+	if res, err := k.ClearDue(context.Background(), due.Add(-time.Minute)); err != nil || len(res.Removed) != 0 {
+		t.Fatalf("clear before due %+v %v", res, err)
+	}
+	res, err := k.ClearDue(context.Background(), due)
+	if err != nil || len(res.Removed) != 1 || res.Removed[0].By != KeptByClear {
+		t.Fatalf("clear --due %+v %v", res, err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the entry is still there: %v", err)
+	}
+
+	later := moved.Add(time.Hour)
+	dir2, _ := keptDueEntry(t, k, later)
+	name := "ws-1/" + filepath.Base(dir2)
+	res, err = k.ClearNamed(context.Background(), later, []string{name, "ws-1/20000101T000000Z"})
+	if err != nil || len(res.Removed) != 1 || res.Entries != 1 || len(res.Unknown) != 1 || res.Unknown[0] != "ws-1/20000101T000000Z" {
+		t.Fatalf("named clear %+v %v", res, err)
+	}
+	if _, err := os.Lstat(dir2); !os.IsNotExist(err) {
+		t.Fatalf("the named entry is still there: %v", err)
+	}
+	if got := readRemovals(t, k.LogPath); len(got) != 2 || got[1].Entry != name || got[1].FirstShownDue != "" {
+		t.Fatalf("removal log %+v", got)
+	}
+}
+
+// The removal log is renamed to .1 once it reaches its size, so the two
+// files hold at most twice it.
+func TestKeptRemovalLogRotates(t *testing.T) {
+	k := testKeptSet(t)
+	if err := os.MkdirAll(filepath.Dir(k.LogPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, k.LogPath+".1", "old\n")
+	writeFile(t, k.LogPath, strings.Repeat("x", KeptLogRotateSize))
+	if err := k.logRemoval(KeptRemoval{Entry: "ws-1/e", Part: "files", By: KeptByPass}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(k.LogPath + ".1"); err != nil || st.Size() != KeptLogRotateSize {
+		t.Fatalf("the full log wasn't moved to .1: %v %v", st, err)
+	}
+	if got := readRemovals(t, k.LogPath); len(got) != 1 || got[0].Entry != "ws-1/e" {
+		t.Fatalf("new log %+v", got)
+	}
+}
+
+// A file the keep record named in the job directory checks against its
+// place under files/job:/ and goes with its entry.
+func TestKeptClearChecksJobFiles(t *testing.T) {
+	inst := keptInstance(t, map[string]string{"a.txt": "a\n"})
+	job := keptInstance(t, map[string]string{"notes.md": "n\n"})
+	k := testKeptSet(t)
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	files := []KeepFile{{Path: "a.txt", SHA256: sumOf("a\n")}, {Path: "job:notes.md", SHA256: sumOf("n\n")}}
+	dir, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst, JobDir: job}, Instance: "ws-1", Files: files, Now: now, Window: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := k.ClearNamed(context.Background(), now, []string{"ws-1/" + filepath.Base(dir)})
+	if err != nil || len(res.Held) != 0 || len(res.Removed) != 1 || res.Removed[0].Bytes != 4 {
+		t.Fatalf("clear %+v %v", res, err)
 	}
 }

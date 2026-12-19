@@ -106,9 +106,13 @@ type KeptEntryRecord struct {
 	Moved   time.Time `json:"moved"`
 	// Due is when files/ is due; FirstShownDue is when a pass first showed
 	// it due (RFC 3339), empty until then.
-	Due           time.Time       `json:"due"`
-	FirstShownDue string          `json:"first_shown_due"`
-	Files         []KeptEntryFile `json:"files"`
+	Due           time.Time `json:"due"`
+	FirstShownDue string    `json:"first_shown_due"`
+	// Review is the keep record's review day when KeptReviewCeiling capped
+	// it, so Due is the ceiling and the record keeps both dates. Zero when
+	// no cap applied.
+	Review time.Time       `json:"review,omitzero"`
+	Files  []KeptEntryFile `json:"files"`
 	// DiscardedDue is when discarded/ is due, and DiscardedFirstShownDue
 	// when a pass first showed it due. Both are empty for an entry with
 	// no discarded/.
@@ -127,6 +131,9 @@ type KeptSet struct {
 	MaxBytes int64
 	// Holder names the lock's holder.
 	Holder string
+	// LogPath is the removal log, ~/.niwa/w-<key>/kept-files.log; empty
+	// writes none.
+	LogPath string
 }
 
 // KeptRefusal is why a move into the kept set didn't happen. The unit is
@@ -169,12 +176,24 @@ type KeptMove struct {
 
 // FilesDue is when an entry's files/ is due: the review day when the keep
 // record gives one, else the move time plus the restore window.
-func FilesDue(moved, review time.Time, window time.Duration) time.Time {
+func FilesDue(moved, review time.Time, window time.Duration) (due time.Time, capped bool) {
 	if !review.IsZero() {
-		return review.UTC()
+		if ceiling := moved.UTC().Add(KeptReviewCeiling); review.After(ceiling) {
+			return ceiling, true
+		}
+		return review.UTC(), false
 	}
-	return moved.UTC().Add(window)
+	return moved.UTC().Add(window), false
 }
+
+// KeptReviewCeiling is the latest a keep record's review day can make
+// files/ due: the move plus 365 days. A review day past it is capped there,
+// and the entry records both dates. A person may want files kept for months,
+// which the restore window would cut short, so a review day is honoured up
+// to the ceiling; the ceiling keeps a far-future day, written by an agent or
+// a person, from keeping an entry for ever. The size limit bounds the disk
+// whatever the dates.
+const KeptReviewCeiling = 365 * 24 * time.Hour
 
 // DiscardedDue is when an entry's discarded/ is due: the move time plus the
 // restore window, whatever the keep record says.
@@ -257,7 +276,7 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 	}
 	if limit := k.MaxBytes; limit > 0 && size+add > limit {
 		return "", &KeptRefusal{Evidence: fmt.Sprintf(
-			"the kept set holds %s of its %s limit, and the %s the keep record names would pass it, so nothing was moved: raise [session.removal] kept_set_max_gib, or clear entries that are due (niwa list --kept)",
+			"the kept set holds %s of its %s limit, and the %s the keep record names would pass it, so nothing was moved: raise [session.removal] kept_set_max_gib, or clear entries that are due (niwa kept clear --due)",
 			FormatBytes(size), FormatBytes(limit), FormatBytes(add))}
 	}
 
@@ -288,8 +307,12 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 		return "", r
 	}
 
+	due, capped := FilesDue(moved, m.Review, m.Window)
 	rec := KeptEntryRecord{Schema: KeptEntrySchema, Instance: m.Instance, Created: m.Created.UTC(), Moved: moved,
-		Due: FilesDue(moved, m.Review, m.Window), Files: []KeptEntryFile{}}
+		Due: due, Files: []KeptEntryFile{}}
+	if capped {
+		rec.Review = m.Review.UTC()
+	}
 	for _, s := range srcs {
 		f := KeptEntryFile{Path: s.n.Path, SHA256: s.sha, Bytes: s.bytes}
 		if s.part == keptDiscardedPart {
@@ -843,7 +866,16 @@ type KeptPart struct {
 	IsDue bool
 	// FirstShownDue is when a pass first showed it due, zero until then.
 	FirstShownDue time.Time
-	Files         []KeptEntryFile
+	// ReviewCapped is the keep record's review day when KeptReviewCeiling
+	// capped files/'s due date at Due; zero otherwise and for discarded/.
+	ReviewCapped time.Time
+	Files        []KeptEntryFile
+}
+
+// Removable reports whether a pass at now would remove the part, once its
+// files check: it is due and a pass showed it due at least a day before.
+func (p KeptPart) Removable(now time.Time) bool {
+	return p.IsDue && !p.FirstShownDue.IsZero() && now.Sub(p.FirstShownDue) >= keptNotice
 }
 
 // KeptEntry is one entry of the kept set as the listing shows it. Every
@@ -880,7 +912,7 @@ func (s KeptSummary) LimitWarning() string {
 	if !s.AtLimit() {
 		return ""
 	}
-	return fmt.Sprintf("the kept set holds %s, at or past its %s limit: a reaped unit whose keep record names files is kept until there is room (raise [session.removal] kept_set_max_gib, or clear entries that are due)",
+	return fmt.Sprintf("the kept set holds %s, at or past its %s limit: a reaped unit whose keep record names files is kept until there is room (raise [session.removal] kept_set_max_gib, or clear entries that are due with niwa kept clear --due)",
 		FormatBytes(s.Size), FormatBytes(s.Max))
 }
 
@@ -909,10 +941,8 @@ func (k KeptSet) view(v keptVisit, now time.Time) KeptEntry {
 	e.Files.Due, e.Files.Files = rec.Due, rec.Files
 	e.Files.IsDue = e.Files.Present && !now.Before(rec.Due)
 	e.Files.FirstShownDue = parseShown(rec.FirstShownDue)
-	e.Discarded.Due, e.Discarded.Files = rec.DiscardedDue, rec.Discarded
-	if e.Discarded.Present && rec.DiscardedDue.IsZero() {
-		e.Discarded.Due = rec.Due
-	}
+	e.Files.ReviewCapped = rec.Review
+	e.Discarded.Due, e.Discarded.Files = rec.discardedDue(), rec.Discarded
 	e.Discarded.IsDue = e.Discarded.Present && !now.Before(e.Discarded.Due)
 	e.Discarded.FirstShownDue = parseShown(rec.DiscardedFirstShownDue)
 	return e
@@ -942,25 +972,111 @@ func (k KeptSet) Summary(now time.Time) (KeptSummary, error) {
 	return s, err
 }
 
-// KeptExpiry is what one pass's expiry did.
+// KeptExpiry is what one sweep of the kept set did.
 type KeptExpiry struct {
-	// Shown counts the parts first shown due on this pass, Removed the
-	// parts removed, and Entries the entry directories removed.
-	Shown, Removed, Entries int
-	// Problems names each entry the expiry couldn't read or remove.
+	// Shown counts the parts first shown due on this sweep, and Entries the
+	// entry directories removed.
+	Shown, Entries int
+	// Removed is every part removed, in the order removed, as the removal
+	// log records it.
+	Removed []KeptRemoval
+	// Held names each part that was due to go and was kept because its files
+	// couldn't be checked against entry.json or didn't match it.
+	Held []string
+	// Unknown names each entry a clear asked for that the kept set doesn't
+	// hold.
+	Unknown []string
+	// Problems names each entry the sweep couldn't read, remove or record.
 	Problems []string
 }
 
+// KeptRemoval is one line of the removal log, kept-files.log: one part of
+// one entry removed.
+type KeptRemoval struct {
+	At    time.Time `json:"at"`
+	Entry string    `json:"entry"`
+	Part  string    `json:"part"`
+	Due   time.Time `json:"due"`
+	// FirstShownDue is when a pass first showed the part due, left out when
+	// none did (a clear can remove a part before a pass shows it).
+	FirstShownDue string `json:"first_shown_due,omitempty"`
+	Bytes         int64  `json:"bytes"`
+	// By is pass or clear.
+	By string `json:"by"`
+}
+
+// The By values of a removal.
+const (
+	KeptByPass  = "pass"
+	KeptByClear = "clear"
+)
+
+// KeptLogRotateSize is the size at which kept-files.log is renamed to
+// kept-files.log.1, replacing any earlier one, so the two together hold at
+// most twice this.
+const KeptLogRotateSize = 1 << 20
+
+// keptSweep is what one sweep removes.
+type keptSweep struct {
+	// remove off only marks parts first shown due.
+	remove bool
+	// notice requires the day's notice after a part is first shown due.
+	notice bool
+	// named, when set, limits the sweep to these entries (instance/name),
+	// each removed whole whatever its due dates.
+	named map[string]bool
+	by    string
+}
+
+// MarkDue records, holding the kept-set lock, when each entry part on disk
+// whose due date has come was first shown due. It removes nothing.
+func (k KeptSet) MarkDue(ctx context.Context, now time.Time) (KeptExpiry, error) {
+	return k.sweep(ctx, now, keptSweep{})
+}
+
 // Expire runs the day's-notice rule over the kept set as of now, holding the
-// kept-set lock. For each entry part on disk whose due date has come, the
-// first pass that shows it due records the time in entry.json, and the first
-// pass at least a day after that removes the part, through the no-follow
-// removal from the entry's descriptor. files/ and discarded/ expire apart.
-// An entry directory goes once neither part is left, and an instance's
-// directory once it holds no entry. An entry with no entry.json and no part
-// is one whose write never finished, and goes too. An entry whose
-// entry.json can't be read is left in place and named.
+// kept-set lock; every acting pass runs it. For each entry part on disk
+// whose due date has come, the first sweep that shows it due records the
+// time in entry.json, and the first sweep at least a day after that removes
+// the part. files/ and discarded/ go apart, each on its own due date.
+//
+// A part is removed only once each of its files, opened without following a
+// link, has the SHA-256 entry.json records for it; a part that can't be
+// checked or doesn't match stays and is named in Held. An entry whose
+// entry.json can't be read is never removed and is named in Problems. Each
+// removal is written to the removal log. An entry directory goes once
+// neither part is left, and an instance's directory once it holds no entry.
+// An entry with no entry.json and no part is one whose write never finished,
+// and goes too.
 func (k KeptSet) Expire(ctx context.Context, now time.Time) (KeptExpiry, error) {
+	return k.sweep(ctx, now, keptSweep{remove: true, notice: true, by: KeptByPass})
+}
+
+// ClearDue removes every part whose due date has come, without the day's
+// notice, under the same checks as Expire.
+func (k KeptSet) ClearDue(ctx context.Context, now time.Time) (KeptExpiry, error) {
+	return k.sweep(ctx, now, keptSweep{remove: true, by: KeptByClear})
+}
+
+// ClearNamed removes the named entries (instance/name) whole, whatever their
+// due dates, under the same checks as Expire. A name the kept set doesn't
+// hold is listed in Unknown.
+func (k KeptSet) ClearNamed(ctx context.Context, now time.Time, names []string) (KeptExpiry, error) {
+	sel := keptSweep{remove: true, by: KeptByClear, named: map[string]bool{}}
+	for _, n := range names {
+		sel.named[n] = true
+	}
+	res, err := k.sweep(ctx, now, sel)
+	for _, n := range names {
+		if sel.named[n] {
+			res.Unknown = append(res.Unknown, n)
+		}
+	}
+	return res, err
+}
+
+// sweep is MarkDue, Expire and the clears.
+func (k KeptSet) sweep(ctx context.Context, now time.Time, sel keptSweep) (KeptExpiry, error) {
 	var res KeptExpiry
 	if _, err := os.Lstat(k.Dir); errors.Is(err, os.ErrNotExist) {
 		return res, nil
@@ -975,6 +1091,15 @@ func (k KeptSet) Expire(ctx context.Context, now time.Time) (KeptExpiry, error) 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		id := v.instance + "/" + v.name
+		named := false
+		if sel.named != nil {
+			if !sel.named[id] {
+				return nil
+			}
+			named = true
+			delete(sel.named, id)
+		}
 		instDirs[v.instance] = true
 		instPath := filepath.Join(k.Dir, v.instance)
 		entryPath := filepath.Join(instPath, v.name)
@@ -982,48 +1107,54 @@ func (k KeptSet) Expire(ctx context.Context, now time.Time) (KeptExpiry, error) 
 		discarded := hasPart(v.entryFd, keptDiscardedPart)
 		rec, err := readKeptEntry(v.entryFd)
 		if err != nil {
-			if errors.Is(err, os.ErrNotExist) && !files && !discarded {
+			if sel.remove && errors.Is(err, os.ErrNotExist) && !files && !discarded {
 				if err := RemoveTreeAt(v.instFd, instPath, v.name); err == nil {
 					res.Entries++
 				} else {
-					res.Problems = append(res.Problems, v.instance+"/"+v.name+": "+err.Error())
+					res.Problems = append(res.Problems, id+": "+err.Error())
 				}
 				return nil
 			}
-			res.Problems = append(res.Problems, v.instance+"/"+v.name+": entry.json can't be read: "+errText(err))
+			res.Problems = append(res.Problems, id+": entry.json can't be read, so nothing in it is removed: "+errText(err))
 			return nil
 		}
 		dirty := false
-		step := func(present bool, due time.Time, shown *string, part string) bool {
-			if !present || now.Before(due) {
+		step := func(present bool, due time.Time, shown *string, part string, recorded []KeptEntryFile) bool {
+			if !present || (!named && now.Before(due)) {
 				return present
 			}
-			first := parseShown(*shown)
-			if first.IsZero() {
+			if !named && parseShown(*shown).IsZero() {
 				*shown = now.UTC().Format(time.RFC3339)
 				dirty = true
 				res.Shown++
+				if sel.notice {
+					return true
+				}
+			}
+			if !sel.remove || (sel.notice && now.Sub(parseShown(*shown)) < keptNotice) {
 				return true
 			}
-			if now.Sub(first) < keptNotice {
+			bytes, err := checkPart(entryPath, part, recorded)
+			if err != nil {
+				res.Held = append(res.Held, id+"/"+part+": "+err.Error())
 				return true
 			}
 			if err := RemoveTreeAt(v.entryFd, entryPath, part); err != nil {
-				res.Problems = append(res.Problems, v.instance+"/"+v.name+"/"+part+": "+err.Error())
+				res.Problems = append(res.Problems, id+"/"+part+": "+err.Error())
 				return true
 			}
-			res.Removed++
+			r := KeptRemoval{At: now.UTC(), Entry: id, Part: part, Due: due.UTC(), FirstShownDue: *shown, Bytes: bytes, By: sel.by}
+			res.Removed = append(res.Removed, r)
+			if err := k.logRemoval(r); err != nil {
+				res.Problems = append(res.Problems, id+"/"+part+": removed, but the removal log couldn't be written: "+err.Error())
+			}
 			return false
 		}
-		files = step(files, rec.Due, &rec.FirstShownDue, keptFilesPart)
-		discardedDue := rec.DiscardedDue
-		if discardedDue.IsZero() {
-			discardedDue = rec.Due
-		}
-		discarded = step(discarded, discardedDue, &rec.DiscardedFirstShownDue, keptDiscardedPart)
-		if !files && !discarded {
+		files = step(files, rec.Due, &rec.FirstShownDue, keptFilesPart, rec.Files)
+		discarded = step(discarded, rec.discardedDue(), &rec.DiscardedFirstShownDue, keptDiscardedPart, rec.Discarded)
+		if sel.remove && !files && !discarded {
 			if err := RemoveTreeAt(v.instFd, instPath, v.name); err != nil {
-				res.Problems = append(res.Problems, v.instance+"/"+v.name+": "+err.Error())
+				res.Problems = append(res.Problems, id+": "+err.Error())
 				return nil
 			}
 			res.Entries++
@@ -1031,13 +1162,16 @@ func (k KeptSet) Expire(ctx context.Context, now time.Time) (KeptExpiry, error) 
 		}
 		if dirty {
 			if err := writeKeptRecord(v.entryFd, keptEntryName, rec); err != nil {
-				res.Problems = append(res.Problems, v.instance+"/"+v.name+": entry.json couldn't be written: "+err.Error())
+				res.Problems = append(res.Problems, id+": entry.json couldn't be written: "+err.Error())
 			}
 		}
 		return nil
 	})
 	// An instance's directory that holds nothing goes; rmdir refuses one
 	// that still holds anything.
+	if !sel.remove {
+		return res, err
+	}
 	if storeFd, oerr := k.openStore(false); oerr == nil {
 		for inst := range instDirs {
 			_ = unix.Unlinkat(storeFd, inst, unix.AT_REMOVEDIR)
@@ -1045,6 +1179,91 @@ func (k KeptSet) Expire(ctx context.Context, now time.Time) (KeptExpiry, error) 
 		unix.Close(storeFd)
 	}
 	return res, err
+}
+
+// discardedDue is discarded/'s due date: its own, or files/'s for a record
+// that carries none.
+func (r KeptEntryRecord) discardedDue() time.Time {
+	if r.DiscardedDue.IsZero() {
+		return r.Due
+	}
+	return r.DiscardedDue
+}
+
+// checkPart checks each file entry.json records for one part of the entry
+// at entryPath: opened from the part without following a link, a regular
+// file of the caller's with one link, and the recorded SHA-256. It returns
+// the files' total size. Any file that can't be checked or doesn't match is
+// an error naming it, and the part must stay.
+func checkPart(entryPath, part string, recorded []KeptEntryFile) (int64, error) {
+	partPath := filepath.Join(entryPath, part)
+	base := Base{Instance: partPath, JobDir: filepath.Join(partPath, strings.TrimSuffix(jobPrefix, "/"))}
+	var total int64
+	for _, f := range recorded {
+		n, err := verifyNamed(base, f.Path, f.SHA256)
+		if err != nil {
+			return 0, fmt.Errorf("%s doesn't match entry.json (%s)", f.Path, keptCheckText(err))
+		}
+		total += n.size()
+		n.close()
+	}
+	return total, nil
+}
+
+// keptCheckText says what a failed check of a kept file found.
+func keptCheckText(err error) string {
+	var r *namedRefusal
+	switch {
+	case isNamedMissing(err):
+		return "it is missing"
+	case errors.Is(err, errNamedChanged):
+		return "its SHA-256 differs"
+	case errors.Is(err, errNamedNoHash):
+		return "entry.json records no SHA-256 for it"
+	case errors.As(err, &r):
+		return r.what
+	}
+	return err.Error()
+}
+
+// CheckPart checks one part of a listed entry as a removal would, for the
+// listing to say whether a removal would keep it. Nil means it would go.
+func (k KeptSet) CheckPart(e KeptEntry, part string) error {
+	files := e.Files.Files
+	if part == keptDiscardedPart {
+		files = e.Discarded.Files
+	}
+	_, err := checkPart(filepath.Join(k.Dir, e.Instance, e.Name), part, files)
+	return err
+}
+
+// logRemoval appends r to the removal log, renaming a log that has reached
+// KeptLogRotateSize to its .1 first. It runs under the kept-set lock, so no
+// two writers interleave or rotate twice.
+func (k KeptSet) logRemoval(r KeptRemoval) error {
+	if k.LogPath == "" {
+		return nil
+	}
+	if st, err := os.Lstat(k.LogPath); err == nil && st.Mode().IsRegular() && st.Size() >= KeptLogRotateSize {
+		if err := os.Rename(k.LogPath, k.LogPath+".1"); err != nil {
+			return err
+		}
+	}
+	line, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	fd, err := unix.Open(k.LogPath, unix.O_WRONLY|unix.O_APPEND|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), k.LogPath)
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return errors.New("the removal log isn't a regular file")
+	}
+	_, err = f.Write(append(line, '\n'))
+	return err
 }
 
 // FormatBytes renders a size the way the listing does: B, KiB, MiB or GiB.
