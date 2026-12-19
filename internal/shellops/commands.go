@@ -68,6 +68,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			delete(env.vars, a.Name.Value)
 		}
 	}
+	// The prefix assignments stop at env (see prefixEnv); a HOME or PWD
+	// that what the command runs writes (eval text, a sourced file) is the
+	// line's own.
+	env.prefixEnv = false
 	argv := c.evalArgs(call.Args, sc)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
@@ -489,6 +493,8 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			name = strings.TrimSuffix(name, "+")
 			if base != "unset" {
 				c.slotAssign(name, sc, via)
+			} else {
+				sc.noteWrite(name)
 			}
 			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
@@ -596,7 +602,9 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 		// know, the directory isn't known, and a later relative write
 		// could land anywhere, so it is unresolved.
 		if home, ok := c.homeDir(sc); ok && !prefixHome {
-			sc.dir = home
+			// A known home is a directory the gate can see, even after the
+			// walker lost track of the one before.
+			sc.dir, sc.dirKnown = home, true
 			return
 		}
 		sc.dirKnown = false
@@ -636,7 +644,8 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 		sc.dirKnown = false
 		return
 	}
-	sc.dir = dir
+	// An absolute directory is known again after one that wasn't.
+	sc.dir, sc.dirKnown = dir, true
 }
 
 func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string) {
@@ -1362,6 +1371,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 			return
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
+		// The file runs in this shell and may write any variable, HOME and
+		// PWD among them.
+		sc.noteWrite("")
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
 	case base == "trap":
