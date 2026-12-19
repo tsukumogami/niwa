@@ -372,7 +372,8 @@ const (
 // The words a refusal against a niwa watch review carries, beside retask's
 // state words. They aren't in retaskStateWords: no dispatched worker is ever
 // refused with them, and a watch continuation never meets them (see
-// reviewGuard). retaskReviewWords lists them.
+// reviewGuard). A review is also refused with retask's own invalid-record and
+// options-drift, and with any other core state word.
 const (
 	// retaskReviewLocked is a follow-up whose review instance's lock another
 	// niwa command holds.
@@ -392,17 +393,6 @@ const (
 	// authority change.
 	retaskNotDispatched = clidoc.ReasonNotDispatched
 )
-
-// retaskReviewWords are the words only a review target's refusal carries,
-// in the order the guide lists them. A review is also refused with retask's
-// own invalid-record and options-drift, and with any other core state word.
-var retaskReviewWords = []string{
-	retaskReviewLocked,
-	retaskReviewWorking,
-	retaskNoSessionID,
-	retaskSettingsDrift,
-	retaskNotDispatched,
-}
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text

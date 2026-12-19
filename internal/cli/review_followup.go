@@ -350,6 +350,12 @@ func (r *retaskRun) reviewGuard() (retaskResult, error) {
 	if rec.LaunchOptionsDigest == "" {
 		return r.refuse(retaskInvalidRecord, "the review's staged record holds no launch options digest: it was staged before niwa recorded one. The next niwa watch pass records it once the review is idle and its saved options pass the pass's check")
 	}
+	// The record is a file in the workspace, so a digest that isn't one
+	// LaunchOptionsDigest could have written is refused as the record's fault,
+	// not reported as drift in the saved options.
+	if !watch.ValidLaunchOptionsDigest(rec.LaunchOptionsDigest) {
+		return r.refuse(retaskInvalidRecord, "the review's staged record holds a launch options digest that isn't one niwa writes")
+	}
 	if rec.SettingsDigest == "" {
 		return r.refuse(retaskInvalidRecord, "the review's staged record holds no settings digest, so its instance can't be checked; dismiss the review session and a later pass stages a fresh review")
 	}

@@ -938,7 +938,9 @@ func recordPausedPass(out io.Writer, root string, review *reviewSource, reviewOK
 // single continuable record for the identity -- if two live sessions for the
 // same PR both classify continuable, neither is continued (fail-closed to Defer)
 // rather than guessing which to resume. sandbox is the pass's plan, which the
-// saved options are checked against.
+// saved options are checked against. It isn't read-only: a continuable record
+// with no launch options digest has one written to it
+// (backfillLaunchOptionsDigest).
 func liveStagedSessions(root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {

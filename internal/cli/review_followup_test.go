@@ -321,6 +321,20 @@ func TestReviewFollowup_Refusals(t *testing.T) {
 			t.Errorf("the stub was called:\n%s", claudestub.Quote(calls))
 		}
 	})
+	t.Run("invalid-record-malformed-launch-digest", func(t *testing.T) {
+		f := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
+			s.Record.LaunchOptionsDigest = "sha256:not-a-digest"
+		})
+		before := f.recordBytes(t)
+		_, _, err := f.followup(t, false, false)
+		f.assertFollowupRefused(t, err, retaskInvalidRecord, before)
+		if !strings.Contains(err.Error(), "isn't one niwa writes") {
+			t.Errorf("refusal %q doesn't say the digest is malformed", err)
+		}
+		if calls := f.calls(t); len(calls) != 0 {
+			t.Errorf("the stub was called:\n%s", claudestub.Quote(calls))
+		}
+	})
 	t.Run("invalid-record-no-settings-digest", func(t *testing.T) {
 		f := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
 			s.OmitDigest = true
