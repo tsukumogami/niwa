@@ -19,7 +19,7 @@ func TestCodexSkillsOutsideCheck(t *testing.T) {
 		t.Helper()
 		return outsideEvidence(EvaluateHand(ctx, f.unit(), f.policy(t)))
 	}
-	_, owner, _, ok := niwaDelivery(t.TempDir())
+	dir, owner, ok := niwaSkillsDelivery(t.TempDir())
 	if !ok {
 		t.Fatal("no delivery plan for Codex")
 	}
@@ -57,14 +57,28 @@ func TestCodexSkillsOutsideCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("a link elsewhere is unique", func(t *testing.T) {
+	t.Run("a fresh create's layout reads as generated", func(t *testing.T) {
+		// What apply delivers: niwa's own plugin as a link to its tree,
+		// a configured plugin as a link into the plugin store, and one as a
+		// copy carrying the sentinel.
 		f := checkedOut(t)
-		mkdirAll(t, filepath.Join(f.instance, ".codex", "skills"))
-		if err := os.Symlink(t.TempDir(), filepath.Join(f.instance, ".codex", "skills", "niwa")); err != nil {
+		if dir != ".codex/skills" {
+			t.Fatalf("skills directory %q", dir)
+		}
+		own := filepath.Join(f.instance, ".niwa", "plugin", "niwa")
+		mkdirAll(t, own)
+		skills := filepath.Join(f.instance, filepath.FromSlash(dir))
+		mkdirAll(t, skills)
+		if err := os.Symlink(own, filepath.Join(skills, "niwa")); err != nil {
 			t.Fatal(err)
 		}
-		if ev := evidence(t, f); !strings.Contains(ev, ".codex/skills/niwa") {
-			t.Fatalf("outside evidence %q; want the link named", ev)
+		if err := os.Symlink(t.TempDir(), filepath.Join(skills, "skills-kit")); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(skills, "copied", agentplan.TreeMarkerFileName()), owner+"\n")
+		writeFile(t, filepath.Join(skills, "copied", "SKILL.md"), "x\n")
+		if ev := evidence(t, f); strings.Contains(ev, ".codex") {
+			t.Fatalf("outside evidence %q; want the deliveries generated", ev)
 		}
 	})
 

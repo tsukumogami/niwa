@@ -70,51 +70,36 @@ func dispatchCapture(name string) bool {
 	return ok && program != "" && !strings.ContainsAny(program, "./") && (stream == "out" || stream == "err")
 }
 
-// niwaDelivery is niwa's own plugin as apply delivers it into the Codex
-// skills directory of the instance: the delivery path relative to the
-// instance, the owner line its copy's sentinel carries, and the tree a link
-// there must lead to. Nothing else under .codex/skills is niwa's; a person
-// can put their own skills beside it.
-func niwaDelivery(instance string) (rel, owner, tree string, ok bool) {
-	tree = workspace.NiwaPluginTreeRoot(instance)
+// niwaSkillsDelivery is where apply delivers plugin trees into the Codex
+// skills directory of the instance, and the owner line its copies carry: the
+// directory relative to the instance, and the sentinel owner. It reads both
+// from the plan apply itself writes from, not from a list of its own. Apply
+// delivers niwa's own plugin there and every plugin the workspace
+// configures, each as a direct child of the directory.
+func niwaSkillsDelivery(instance string) (dir, owner string, ok bool) {
+	tree := workspace.NiwaPluginTreeRoot(instance)
 	plan, err := agentplan.For(agent.AgentCodex).NiwaPluginPlan(agentplan.NiwaPluginInputs{Dir: instance, Source: tree})
 	if err != nil || len(plan.Entries) != 1 {
-		return "", "", "", false
+		return "", "", false
 	}
 	r, err := filepath.Rel(instance, plan.Entries[0].Path)
 	if err != nil {
-		return "", "", "", false
+		return "", "", false
 	}
-	return filepath.ToSlash(r), plan.Entries[0].Owner, tree, true
+	return path.Dir(filepath.ToSlash(r)), plan.Entries[0].Owner, true
 }
 
-// niwaDeliveryIsNiwas reports whether the entry at p, the delivery path, is
-// what apply places there: a real directory carrying the owner sentinel
-// (the check dispatch's Codex check and apply itself use), or a link that
-// resolves to niwa's own extracted tree in this instance. Only that is
-// generated; the walk never skips a directory it can't vouch for.
-func niwaDeliveryIsNiwas(instance, p, owner, tree string, d fs.DirEntry) bool {
+// niwaDeliveryIsNiwas reports whether the entry at p, a direct child of the
+// skills directory, is a delivery by shape, as apply itself recognizes its
+// own (deliverPlanTree): a link, which only apply plants there and which
+// removing leaves its target alone, or a real directory carrying the owner
+// sentinel. Only that is generated. A real directory without the sentinel is
+// a person's own and is walked, so what is inside it is named.
+func niwaDeliveryIsNiwas(p, owner string, d fs.DirEntry) bool {
 	if d.IsDir() {
 		return workspace.DeliveredTreeCopyIsNiwas(p, owner)
 	}
-	if d.Type()&fs.ModeSymlink == 0 {
-		return false
-	}
-	resolved, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return false
-	}
-	inst, err := filepath.EvalSymlinks(instance)
-	if err != nil {
-		return false
-	}
-	// The tree is compared by its place in the resolved instance, not resolved
-	// itself: it may not exist, and a link out of the instance must not match.
-	rel, err := filepath.Rel(filepath.Clean(instance), tree)
-	if err != nil {
-		return false
-	}
-	return resolved == filepath.Join(inst, rel)
+	return d.Type()&fs.ModeSymlink != 0
 }
 
 // provisionedClaudeFiles are the files niwa writes inside the provisioned
@@ -470,7 +455,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 
 	// delRel is empty when there is no delivery plan, and nothing under
 	// .codex/skills is then treated as niwa's.
-	delRel, delOwner, delTree, _ := niwaDelivery(u.InstancePath)
+	skillsDir, delOwner, _ := niwaSkillsDelivery(u.InstancePath)
 
 	// A non-nil list, even an empty one, marks a hand caller that judged the
 	// worktrees itself; nil is reap, which counts .niwa/worktrees whole.
@@ -594,9 +579,9 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			s.classes.add(slash, class, "")
 			return nil
 		}
-		if delRel != "" && slash == delRel && niwaDeliveryIsNiwas(u.InstancePath, path, delOwner, delTree, d) {
-			// Niwa's own delivery, vouched for by its sentinel or by the
-			// link's target, and nothing else under .codex/skills.
+		if skillsDir != "" && pathDir(slash) == skillsDir && niwaDeliveryIsNiwas(path, delOwner, d) {
+			// A delivery of apply's, vouched for by its shape, and nothing
+			// else under .codex/skills.
 			if isDir {
 				s.classes.add(dirPath(slash), ClassGenerated, "")
 				return filepath.SkipDir
@@ -856,3 +841,6 @@ func emptyTree(dir string, depth int) bool {
 	}
 	return true
 }
+
+// pathDir is the slash-separated parent of rel.
+func pathDir(rel string) string { return path.Dir(rel) }
