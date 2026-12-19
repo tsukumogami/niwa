@@ -637,6 +637,9 @@ func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.
 	if err != nil {
 		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
 	}
+	if why := unplacedMapping(mappings, t.InstancePath); why != "" {
+		return removal.LivenessUnreadable, why
+	}
 	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
 	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
 	case sessionIsLive:

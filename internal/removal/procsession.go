@@ -108,6 +108,11 @@ func judgeOwnership(ident processIdentity, ids []string, uid uint32) (Ownership,
 	}
 	switch len(values) {
 	case 0:
+		if len(ident.env) == 0 {
+			// macOS hands back no environment at all for its own programs
+			// (/bin/sleep, /bin/sh), whatever they were started with.
+			return NotOwned, "its environment reads empty, as macOS shows its own programs', so niwa can't tell which session started it"
+		}
 		return NotOwned, "its environment holds no Claude Code session id"
 	case 1:
 	default:

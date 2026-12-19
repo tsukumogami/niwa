@@ -875,43 +875,24 @@ func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
 }
 
 // ephemeralInstancePaths returns the set of instance directories (absolute
-// paths) backed by an ephemeral session mapping under workspaceRoot.
+// paths under workspaceRoot as given) backed by an ephemeral session mapping.
 //
-// It reads the workspace-root session mapping store at
-// .niwa/sessions/<session_id>.json, the single source of truth shared with
-// the session teardown path and the reaper. When the store is absent (the
-// common case for non-ephemeral workspaces) it returns an empty set.
-// Malformed or unreadable entries are skipped rather than failing the scan,
-// since `niwa list` must stay usable even with a partially written store.
+// It reads the mapping store through ListSessionMappings, so a mapping's path
+// is matched as every other reader matches it. A store that is absent (the
+// common case for non-ephemeral workspaces) or can't be listed gives an empty
+// set, and a malformed entry is skipped, since `niwa list` must stay usable
+// with a partially written store.
 func ephemeralInstancePaths(workspaceRoot string) map[string]bool {
 	out := make(map[string]bool)
-
-	sessionsDir := filepath.Join(workspaceRoot, StateDir, "sessions")
-	entries, err := os.ReadDir(sessionsDir)
+	mappings, err := ListSessionMappings(workspaceRoot)
 	if err != nil {
 		return out
 	}
-
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(sessionsDir, entry.Name()))
-		if err != nil {
-			continue
-		}
-		var m struct {
-			InstancePath string `json:"instance_path"`
-			Ephemeral    bool   `json:"ephemeral"`
-		}
-		if err := json.Unmarshal(data, &m); err != nil {
-			continue
-		}
+	for _, m := range mappings {
 		if m.Ephemeral && m.InstancePath != "" {
 			out[m.InstancePath] = true
 		}
 	}
-
 	return out
 }
 

@@ -519,6 +519,32 @@ Feature: niwa dispatch: provision, rollback, and reaper reclamation
     And a dispatch instance was created with a well-formed instance file
     And the fake claude removed no session
 
+  # The workspace reached through a symlink is the same workspace: the session
+  # recorded under the real path still holds its instance.
+  @critical
+  Scenario: A workspace reached through a link still keeps a running session's instance
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "abababab-abab-4bab-8bab-abababababab"
+    When I run "niwa dispatch come-back --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When the dispatch session "abababab-abab-4bab-8bab-abababababab" is resumed as "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd"
+    And I run "niwa destroy {instance}" from a link to the workspace root
+    Then the exit code is not 0
+    And the error output contains "Claude session cdcdcdcd is still running"
+    And the error output contains "nothing was destroyed"
+    When I run "niwa reap" from a link to the workspace root
+    Then a dispatch instance was created with a well-formed instance file
+    And the fake claude removed no session
+
   Scenario: niwa destroy --keep-session keeps a finished owning Claude session
     Given a clean niwa environment
     And a local git server is set up
