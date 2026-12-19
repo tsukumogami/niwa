@@ -1616,7 +1616,9 @@ force flag and stops no process. Then it prints one of:
 
 - `niwa: retired <name> and removed it`
 - `niwa: retired <name> (marked by <who>); kept by <check>: <paths>`, or the
-  check's evidence when it names no paths, with an `also kept by` line for each
+  check's evidence when it names no paths, when it is the repository check, or
+  when it names something in a job directory (the evidence says which session's
+  directory, and `niwa list` prints it too), with an `also kept by` line for each
   further check
 - `niwa: retired <name> (marked by <who>); kept by a disagreement: <step>
   refused: <message>`

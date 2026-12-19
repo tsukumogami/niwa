@@ -485,7 +485,9 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 		return age + ", " + size + ", " + tail
 	}
 	keepDetail := func(k removal.UnitKeep) string {
-		if len(k.Paths) > 0 {
+		// A job path alone doesn't say whose job directory it is in; the
+		// evidence names the session and the directory.
+		if len(k.Paths) > 0 && (k.Evidence == "" || !jobPaths(k.Paths)) {
 			paths := make([]string, len(k.Paths))
 			for i, p := range k.Paths {
 				paths[i] = removal.ScrubEvidence(p, unitEvidenceMax)
