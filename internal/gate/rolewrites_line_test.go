@@ -486,8 +486,6 @@ func TestRoleWritesOffTheList(t *testing.T) {
 	}
 	inHooks([]string{
 		// A second path the command writes.
-		"cp -t.niwa H/pre.sh",
-		"cp -ft .niwa authority.json H/",
 		"install -d .niwa/x H/n",
 		"chmod -x .niwa/authority.json H/pre.sh",
 		"chmod --reference=.niwa/authority.json H/b.sh H/pre.sh",
@@ -564,6 +562,13 @@ func TestRoleWritesOffTheList(t *testing.T) {
 		"cp s1/.mc* H/",
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "Write or Edit tool", wantOneWrite)
+	})
+	// A target directory joined to its option, the instance's own .niwa.
+	inHooks([]string{
+		"cp -t.niwa H/pre.sh",
+		"cp -ft .niwa authority.json H/",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "gate-write")
 	})
 	// The refusal names what stopped the lift.
 	for cmd, want := range map[string]string{
