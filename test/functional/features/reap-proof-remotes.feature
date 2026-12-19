@@ -73,7 +73,7 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     And the output contains "remote URL not allowed: scheme not allowed: file (remote origin)"
     And the ext marker was never written
 
-  Scenario: an agent-added remote that advertises the unit's commit is never contacted
+  Scenario: an agent-added remote keeps the unit, and the question reads it as destroy does and writes nothing
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -100,12 +100,16 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     And the https git server serves "agent/myapp.git" holding branch "agent-work" of repo "tools/myapp" in the dispatch instance
     And repo "tools/myapp" of the dispatch instance has remote "agent" at "https://{server}/agent/myapp.git"
     And the dispatch session "f3f3f3f3-f3f3-4f3f-8f3f-f3f3f3f3f3f3" is deleted from the Agent View
+    And the workspace's units and records are recorded
     And I run "niwa reap --verdict-only" from the workspace root
     Then the exit code is 0
     And the output gives the dispatch instance the verdict "keep"
     And the output contains "remote not recognized: agent"
     And the output contains "commits the clone URL does not show"
-    And the https git server saw no request
+    # The scan an unforced niwa destroy runs reads every remote the clone
+    # lists, into a scratch store, so the question does too.
+    And the https git server saw a request for "agent/myapp.git/git-upload-pack"
+    And the workspace's units and records are unchanged
 
   Scenario: a commit pushed to the clone URL is held and the unit is removed
     Given a clean niwa environment
@@ -136,7 +140,7 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     Then the exit code is 0
     And no dispatch instance remains
 
-  Scenario: a workspace clone whose origin is re-pointed keeps and its new origin is never contacted
+  Scenario: a workspace clone whose origin is re-pointed keeps, and the question reads the new origin as destroy does
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -167,9 +171,9 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     Then the exit code is 0
     And the output gives the dispatch instance the verdict "keep"
     And the output contains "remote not recognized: origin"
-    And the https git server saw no request
+    And the https git server saw a request for "elsewhere/myapp.git/git-upload-pack"
 
-  Scenario: a bare repository whose remote equals the clone URL is held when pushed and kept when not
+  Scenario: a bare repository is kept by the scan, and a branch pushed to it is named
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -195,7 +199,11 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     And the dispatch session "f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6" is deleted from the Agent View
     And I run "niwa reap --verdict-only" from the workspace root
     Then the exit code is 0
-    And the output gives the dispatch instance the verdict "reap"
+    # A bare repository has no work tree, so the scan an unforced niwa
+    # destroy runs can't read what it holds and keeps the instance. The
+    # question gives destroy's answer.
+    And the output gives the dispatch instance the verdict "keep"
+    And the output contains "keep.git: a repository with no work tree"
     When a commit with a file change is made on branch "local-only" in repo "tools/myapp" of the dispatch instance
     And branch "local-only" of repo "tools/myapp" in the dispatch instance is pushed to "keep.git"
     And I run "niwa reap --verdict-only" from the workspace root
@@ -264,7 +272,7 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     And no dispatch instance remains
     And the https git server saw a request for "dana/myapp.git"
 
-  Scenario: remotes a proof_remotes prefix must not vouch for keep the unit and are never contacted
+  Scenario: remotes a proof_remotes prefix must not vouch for keep the unit, and the question reads them as destroy does
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -307,7 +315,9 @@ Feature: niwa reap counts a commit as held only when a proof remote shows it
     And the output contains "remote not recognized: evil"
     And the output contains "remote not recognized: port"
     And no output contains "hunter2"
-    And the https git server saw no request
+    # Destroy's scan contacts these remotes too; none of them vouches.
+    And the https git server saw a request for "mallory/myapp.git/git-upload-pack"
+    And the https git server saw a request for "dana-evil/myapp.git/git-upload-pack"
 
   Scenario: a local tag keeps the unit until a proof remote lists the same tag at the same object
     Given a clean niwa environment

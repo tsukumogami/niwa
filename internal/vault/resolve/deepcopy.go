@@ -193,6 +193,7 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			IgnoredFiles: in.Removal.IgnoredFiles,
 			JobScratch:   in.Removal.JobScratch,
 			Disposable:   slices.Clone(in.Removal.Disposable),
+			Unique:       slices.Clone(in.Removal.Unique),
 			ProofRemotes: slices.Clone(in.Removal.ProofRemotes),
 			Trim:         cloneBoolPtr(in.Removal.Trim),
 			TrimAfter:    in.Removal.TrimAfter,

@@ -382,10 +382,12 @@ func TestPassVerdictOnlyRemovesNothing(t *testing.T) {
 			t.Errorf("mapping %s is gone: %v", id, err)
 		}
 	}
-	for _, m := range []string{"on-reap", "gate"} {
-		if _, err := os.Stat(filepath.Join(markers, m)); err == nil {
-			t.Errorf("the %s command ran in a verdict-only pass", m)
-		}
+	// The question asks the pre-removal command, never the on-reap one.
+	if _, err := os.Stat(filepath.Join(markers, "on-reap")); err == nil {
+		t.Errorf("the on-reap command ran in a verdict-only pass")
+	}
+	if _, err := os.Stat(filepath.Join(markers, "gate")); err != nil {
+		t.Errorf("the pre-removal command was never asked: %v", err)
 	}
 	if len(res.Verdicts) != 2 || len(res.Kept) != 0 {
 		t.Fatalf("verdicts %+v, kept %+v; want two verdicts and no kept line", res.Verdicts, res.Kept)
@@ -439,25 +441,28 @@ func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 	}
 }
 
-func TestPassVerdictOnlyMarksAUnitWhoseLockIsHeldNotReached(t *testing.T) {
+func TestPassVerdictOnlyReadsAHeldLockAsACheckThatCouldNotRun(t *testing.T) {
 	f := newPassFixture(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) {
-		return nil, workspace.ErrLockHeld
+	t.Setenv("HOME", t.TempDir())
+	release, err := takeInstanceLock(f.inst, "other")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	defer release()
 
 	res := runVerdictPass(t, f, "")
-	if len(res.Verdicts) != 1 || res.Verdicts[0].Reached {
-		t.Fatalf("verdicts %+v; want the unit listed, not reached", res.Verdicts)
+	if len(res.Verdicts) != 1 || !res.Verdicts[0].Reached || res.Verdicts[0].Verdict.Kind != removal.Keep {
+		t.Fatalf("verdicts %+v; want the unit listed and kept", res.Verdicts)
 	}
-	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: another niwa command") {
-		t.Errorf("output %q; want the held lock named", f.stderr.String())
+	checks := res.Verdicts[0].Verdict.Checks
+	if len(checks) != 1 || checks[0].Name != removal.CheckLock || checks[0].Held() {
+		t.Fatalf("checks %s; want one could-not-check lock item", describeItems(checks))
 	}
 }
 
-func TestPassVerdictOnlyTakesTheLockAsAVerdictOnlyReap(t *testing.T) {
+func TestPassVerdictOnlyNeverTakesTheLock(t *testing.T) {
 	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
 	var holders []string
 	prev := tryInstanceLockFunc
 	tryInstanceLockFunc = func(_ string, holder string) (func(), error) {
@@ -467,8 +472,8 @@ func TestPassVerdictOnlyTakesTheLockAsAVerdictOnlyReap(t *testing.T) {
 	t.Cleanup(func() { tryInstanceLockFunc = prev })
 
 	runVerdictPass(t, f, "")
-	if len(holders) != 1 || !strings.HasPrefix(holders[0], "niwa reap --verdict-only (pid ") {
-		t.Fatalf("lock holders %q; want one verdict-only reap", holders)
+	if len(holders) != 0 {
+		t.Fatalf("lock holders %q; the question reads the lock and never takes it", holders)
 	}
 }
 
@@ -489,13 +494,15 @@ func TestPassVerdictOnlyPrintsTheLivenessKeep(t *testing.T) {
 		live.Verdict.Checks[0].Name != removal.CheckLiveness || live.Verdict.Checks[1].Name != removal.CheckRepository {
 		t.Errorf("live unit %+v; want kept on liveness with the repository check still listed", live)
 	}
+	// An instance no session is mapped to is judged as an unforced destroy
+	// judges it: the missing mapping alone keeps nothing.
 	dev := verdictByName(t, res.Verdicts, "test-ws-dev")
-	if first, _ := dev.Verdict.First(); !dev.Reached || first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "no session mapping") {
-		t.Errorf("unmapped instance %+v; want kept on liveness, naming the missing mapping", dev)
+	if !dev.Reached || dev.Verdict.Kind != removal.Reap || len(dev.Verdict.Checks) != 0 {
+		t.Errorf("unmapped instance %+v; want removed, as destroy has it", dev)
 	}
 	nonEphemeral := verdictByName(t, res.Verdicts, "test-ws-other")
-	if first, _ := nonEphemeral.Verdict.First(); first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "ephemeral") {
-		t.Errorf("non-ephemeral instance %+v; want kept on liveness", nonEphemeral)
+	if !nonEphemeral.Reached || nonEphemeral.Verdict.Kind != removal.Reap || len(nonEphemeral.Verdict.Checks) != 0 {
+		t.Errorf("non-ephemeral instance %+v; want removed, as destroy has it (its session isn't running)", nonEphemeral)
 	}
 	if len(*f.destroyed) != 0 {
 		t.Errorf("destroyed %v", *f.destroyed)
@@ -559,8 +566,8 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 	if !launchRecordKept(t, f.root, rec) {
 		t.Error("the launch record was swept")
 	}
-	if v := verdictByName(t, res.Verdicts, dispInstOld); v.Verdict.Kind != removal.Keep {
-		t.Errorf("the orphan's verdict %+v; want kept on liveness", v)
+	if v := verdictByName(t, res.Verdicts, dispInstOld); v.Verdict.Kind != removal.Reap {
+		t.Errorf("the orphan's verdict %+v; want removed, as unforced destroy has it", v)
 	}
 
 	// The same workspace under an acting pass does all three, so the
@@ -881,8 +888,8 @@ func TestReapVerdictOnlyExitsNonZeroOnInvalidSettings(t *testing.T) {
 
 			out, _, err := runReapCommand(t, f.root, args...)
 			var exit *sessionattach.ExitCodeError
-			if !errors.As(err, &exit) || exit.Code == 0 {
-				t.Fatalf("error %v; want a non-zero exit", err)
+			if !errors.As(err, &exit) || exit.Code != reapVerdictsNoDocumentExit {
+				t.Fatalf("error %v; want exit %d", err, reapVerdictsNoDocumentExit)
 			}
 			if exit.Msg != "" {
 				t.Errorf("exit message %q; want none, the removed-nothing line says why", exit.Msg)

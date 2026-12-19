@@ -217,8 +217,9 @@ func TestPrintVerdictsTextScrubsEveryUnitString(t *testing.T) {
 
 // verdictsDocMirror is what a consumer of niwa.verdicts/v1 decodes into.
 type verdictsDocMirror struct {
-	Schema string `json:"schema"`
-	Units  []struct {
+	Schema   string   `json:"schema"`
+	Judgment []string `json:"judgment"`
+	Units    []struct {
 		Instance string `json:"instance"`
 		Verdict  string `json:"verdict"`
 		Reached  bool   `json:"reached"`
@@ -227,6 +228,13 @@ type verdictsDocMirror struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Items    []struct {
+				Repo   string `json:"repo"`
+				Kind   string `json:"kind"`
+				Branch string `json:"branch"`
+			} `json:"items"`
+			Sessions []string `json:"sessions"`
+			Answer   string   `json:"answer"`
 			Review   string   `json:"review"`
 			Due      bool     `json:"due"`
 		} `json:"checks"`
@@ -365,6 +373,9 @@ func TestPrintVerdictsJSONCarriesReviewAndDue(t *testing.T) {
 		}
 	}
 	for field := range documented {
+		if field == "items" || field == "sessions" {
+			continue // only a scan, forge or session check carries them
+		}
 		if _, ok := loose.Units[0].Checks[0][field]; !ok {
 			t.Errorf("program-results.md lists %q for a check, which a dated check doesn't carry", field)
 		}

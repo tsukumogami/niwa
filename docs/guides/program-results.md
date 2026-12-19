@@ -1082,6 +1082,7 @@ stays empty.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.verdicts/v1` |
+| `judgment` | The families of checks every unit was judged with, in this order: `scan`, `hand`, `gate`, `session`, `liveness`. A reader that needs all five checks the list is whole; one that doesn't ignores it |
 | `units` | One object per instance the preview judged, each with the fields below |
 
 Each unit:
@@ -1090,8 +1091,8 @@ Each unit:
 |---|---|
 | `instance` | The instance's directory name |
 | `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
-| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
-| `removal_answer` | Present for a unit the preview reached: `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held` |
+| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short. A unit whose instance lock another command held is reached: it carries a `lock` check that couldn't run |
+| `removal_answer` | `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held`. A unit the preview didn't reach, or one the deadline cut short, is `could-not-check`: it is never answered removable |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
 | `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
@@ -1126,8 +1127,11 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside` or `named files` |
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, or ran out of the pass's time), `session` (a running Claude Code session of the instance, or a session listing that couldn't be read), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
+| `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
+| `items` | For a `scan` or `forge` check, what it found, one object each, built from the scan's own findings and never from `evidence`. `items` is the per-finding record and `paths` only the check's repository list, so act on `items`: `repo` (the repository or linked worktree directory in the instance, the same value as in `paths`), `kind` (one of the item kinds below) and `branch` (left out when the finding has none). Left out of every other check |
+| `sessions` | For a `session` check that found a running session, the ids of the holding sessions, each a valid session id, so a caller can run `niwa stop <id>`. A session whose id isn't a valid session id is left out of `sessions` (its `evidence` still names it), and so is every session of a check that couldn't list them. Left out when none remains |
 | `evidence` | What it saw, as human text. Show it to a person; never parse it |
 | `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts or from the keep record can have one; left out when the keep has no date |
 | `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. For the keep record's hold: `true` once `review` has passed, `false` when the record has no review day. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
@@ -1140,9 +1144,40 @@ or an agent, keeps the unit; its `evidence` names the session id and says
 set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
 two sessions carries one `hold` check for each, ordered by session id.
 
-The preview takes the same locks and reads the same records a `niwa reap`
-would at that moment, and writes nothing. Settings it can't read print no
-document; the message goes to standard error and the exit code is non-zero.
+The preview answers the same question `niwa destroy` (unforced) and `niwa
+cleanup` answer, with the same checks: the before_remove command (asked once
+for each unit, within the pass's remaining time), the running-session listing,
+the linked-worktree scan, the instance scan with its forge findings, then the
+rule's checks. A unit's `checks` list them in the order the preview gathers
+them, which is not the order it runs the stages in: the rule's checks first,
+in the rule's own order (`liveness` first), then `gate`, `session`, the `scan`
+and `forge` items (each repository's, before the linked worktrees'), and for an
+instance another command holds the lock of, a lone `lock` check. The preview
+adds liveness, which destroy doesn't read, so a unit the rule reads as having a
+live session or an unreadable one is held by `liveness` where an unforced
+destroy has no such check. An instance no session is mapped to, or one a
+non-ephemeral mapping names, isn't held for that alone: the preview judges it as
+destroy does, by the session listing, the process tree and the other checks.
+The one deliberate difference from destroy is the process-tree check: a process
+whose working directory is inside the instance keeps it.
+
+It reads the instance's lock and never takes it: an instance another niwa
+command holds is a `lock` check, `could-not-check`, "the instance is being
+changed", and the preview reads nothing else in it. The one exception is a
+workspace that configures `[session.over]`, whose command is asked under the
+lock as a reap asks it; there the preview tries the lock once, and an instance
+it can't take is reached the same way, with a `lock` check. The preview
+writes nothing itself, but it runs the workspace's `[session.before_remove]`
+command and its `[session.over]` command, so it is read-only only as far as
+those commands are.
+
+Exit codes of `niwa reap --verdict-only`: `0` whenever a document is printed,
+whatever its verdicts say (a keep is an answer, not a failure); `3` when no
+document could be produced (removal settings it can't read, instances or the
+working directory it can't read, or a named instance the pass found no unit
+for), with the reason on standard error and nothing on standard output; `1` for a usage
+error, as for every niwa command. An instance name that isn't in the workspace
+is a usage error (exit 1).
 
 ### The unit object in niwa list --json
 
@@ -2169,6 +2204,23 @@ The `state` of a `niwa.verdicts/v1` unit's `over` object is one of these.
 | `working` | The unit's session is working, so it wasn't asked |
 | `marked` | The unit carries a valid mark its ledger vouches for, so it wasn't asked; `mark` is that mark |
 | `not-asked` | The unit is stopped with no valid mark and wasn't asked, for the reason in `note`: the dispatch-retain marker holds it, the preview's time ran out, or a reap wouldn't ask it either |
+
+## Verdict item kinds
+
+The `kind` of an item on a `niwa.verdicts/v1` `scan` or `forge` check is one of these, the scan's own words (see the `kind` of a `niwa.cleanup/v1` loss).
+
+| Word | Meaning |
+|---|---|
+| `dirty` | Modified or staged files in a working tree, a linked worktree's included |
+| `untracked` | Files git isn't tracking |
+| `unpushed` | A branch whose commits the remote no longer holds in full, and that no default branch holds |
+| `local-only` | A branch no remote branch holds and no default branch contains |
+| `unlanded` | A branch whose pull request merged or closed without its commits landing (a `forge` check) |
+| `unverified` | A branch whose durability couldn't be checked (a `forge` check) |
+| `scan-error` | Something the scan couldn't read, or a linked worktree niwa won't remove on its own |
+| `stash` | Stash entries |
+| `detached` | A detached HEAD with commits no local branch holds |
+| `external-wt` | A linked worktree outside the instance |
 
 ## Steps
 

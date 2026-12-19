@@ -26,6 +26,7 @@ const (
 	cloneReasonSection = "## Clone reasons"
 	unitStateSection   = "## Unit states"
 	overStateSection   = "## Over states"
+	itemKindSection    = "## Verdict item kinds"
 	exitCodeSection    = "## Exit codes"
 	// wakeUnknownSection is read apart from the reason words, since
 	// config-unreadable is both a refusal word and an unknown reason.
@@ -272,6 +273,10 @@ func TestPageListsEveryUnitState(t *testing.T) {
 
 func TestPageListsEveryOverState(t *testing.T) {
 	compareSets(t, "over state", OverStates(), tableWords(pageSection(t, readPage(t), overStateSection)))
+}
+
+func TestPageListsEveryVerdictItemKind(t *testing.T) {
+	compareSets(t, "verdict item kind", VerdictItemKinds(), tableWords(pageSection(t, readPage(t), itemKindSection)))
 }
 
 // The "Each over object:" table on the page lists the over object's JSON

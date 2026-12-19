@@ -43,6 +43,28 @@ const (
 	CheckNamedFiles CheckName = "named files"
 )
 
+// The names of the items the removal question adds beside the rule's checks:
+// what only the commands that judge an instance (niwa destroy, niwa cleanup
+// and niwa reap --verdict-only) read. They are never run by Evaluate; the one
+// judgment function in the cli package makes them.
+const (
+	// CheckGate is the workspace's before_remove command refusing, or not
+	// being able to answer.
+	CheckGate CheckName = "gate"
+	// CheckSession is a Claude Code session of the instance that is running,
+	// or a session listing that couldn't be read.
+	CheckSession CheckName = "session"
+	// CheckForge is a branch whose work did not land (its pull request
+	// merged or closed without its commits reaching the default branch) or
+	// whose result could not be verified with the forge.
+	CheckForge CheckName = "forge"
+	// CheckScan is every other finding of the instance scan: work in a
+	// repository or a linked worktree, or a scan that couldn't finish.
+	CheckScan CheckName = "scan"
+	// CheckLock is another niwa command holding the instance's lock.
+	CheckLock CheckName = "lock"
+)
+
 // checkOrder is the order Evaluate runs the checks in.
 var checkOrder = []CheckName{
 	CheckLiveness,
@@ -82,8 +104,14 @@ func (k Kind) String() string {
 // and Due once that time has passed or the keep has no date it can trust.
 // Being due changes how a keep is shown, never whether it keeps.
 type Check struct {
-	Name     CheckName
-	Paths    []string
+	Name  CheckName
+	Paths []string
+	// Items are the findings a scan or forge check holds, one for each,
+	// from the scan's own structs; they, not Paths, say what to act on. Sessions are the ids of the sessions a
+	// session check holds. Both are additive: a check that has neither
+	// leaves them empty.
+	Items    []CheckItem
+	Sessions []string
 	Evidence string
 	Review   time.Time
 	Due      bool
@@ -94,6 +122,15 @@ type Check struct {
 	// Hold is the keep record's hold, set only on the hold check's keep for
 	// it, so the pass can record the unit as held.
 	Hold *KeepHold
+}
+
+// CheckItem is one finding of a scan or forge check: the repository (or
+// linked worktree) directory in the instance, the scan's kind word (the
+// workspace.LossKind values) and the branch when the finding has one.
+type CheckItem struct {
+	Repo   string
+	Kind   string
+	Branch string
 }
 
 // KeepClass is what kind of keep a Check is.
@@ -302,6 +339,10 @@ type Policy struct {
 	// Disposable are the workspace's own disposable patterns, matched
 	// beside the shipped ones.
 	Disposable []string
+	// Unique are the workspace's patterns for paths that count as unique
+	// work. A match keeps the unit and wins over every disposable reading.
+	// A configuration error leaves them in place: they can only keep.
+	Unique []string
 	// BuildTrees returns the build trees the workspace declares for a
 	// repository, as paths relative to its root ending in "/".
 	BuildTrees func(repo string) []string

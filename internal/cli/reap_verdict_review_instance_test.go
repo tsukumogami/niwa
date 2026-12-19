@@ -42,6 +42,8 @@ func TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved(t *testing.T
 		"  outside check: files outside every repository: agent-notes.txt, watch-review-draft.md\n" +
 		"    agent-notes.txt\n" +
 		"    watch-review-draft.md\n" +
+		"  scan check: pr-clone: branch pr: 1 commit not on any remote default branch; no remote branch holds them (no remote default branch found to compare against)\n" +
+		"    pr-clone\n" +
 		"  paths:\n" +
 		"    .niwa/ generated\n" +
 		"    agent-notes.txt unique\n" +
@@ -68,7 +70,7 @@ func TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved(t *testing.T
 	for _, c := range u.Checks {
 		checks = append(checks, c.Check+"="+strings.Join(c.Paths, ","))
 	}
-	if got, want := strings.Join(checks, " "), "liveness= repository=pr-clone outside=agent-notes.txt,watch-review-draft.md"; got != want {
+	if got, want := strings.Join(checks, " "), "liveness= repository=pr-clone outside=agent-notes.txt,watch-review-draft.md scan=pr-clone"; got != want {
 		t.Errorf("checks %q, want %q", got, want)
 	}
 	classes := map[string]string{}

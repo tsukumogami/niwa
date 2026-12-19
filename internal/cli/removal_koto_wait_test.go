@@ -120,3 +120,43 @@ func TestKotoWaitFact(t *testing.T) {
 		})
 	}
 }
+
+// The question reaches a koto wait through the same session facts and
+// policy a reap judges with: the unit is kept, the keeping check names the
+// wait (or says it couldn't be read), and a wait the command can't settle is
+// could-not-check, never removable. No wait leaves it removed.
+func TestQuestionReachesTheKotoWaitKeep(t *testing.T) {
+	cases := []struct {
+		name, wait, want string
+		answer           string
+	}{
+		{"in effect", `{"id":"w-0123456789ab","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2999-01-01T00:00:00Z","met":false}],"ended_at":null}`,
+			"waits on koto (w-0123456789ab); look again 2999-01-01T00:00:00Z", "held"},
+		{"can't tell", `{"id":"w-0123456789ab","harness_session":"someone-else","activity_hook":"seen","items":[],"ended_at":null}`,
+			"its koto wait can't be read", "could-not-check"},
+		{"no wait", `null`, "", "removed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := modeAnswerPass(t, "auto")
+			setWaitsCommand(t, f, tc.wait)
+			res := f.preview(t, "")
+			u := verdictByName(t, res.Verdicts, filepath.Base(f.inst))
+			if got := verdictAnswer(u.Verdict); got != tc.answer {
+				t.Fatalf("answer %s, want %s; checks %s", got, tc.answer, describeItems(u.Verdict.Checks))
+			}
+			if tc.want == "" {
+				return
+			}
+			found := false
+			for _, c := range u.Verdict.Checks {
+				if strings.Contains(c.Evidence, tc.want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("no check names %q: %+v", tc.want, u.Verdict.Checks)
+			}
+		})
+	}
+}

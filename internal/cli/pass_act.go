@@ -256,6 +256,11 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 	a.attributed = append(a.attributed, instances...)
 	if a.env == nil {
 		a.env = newRemovalEnv(a.root, userHomeDir(), os.Getenv("PATH"))
+		if a.verdictOnly {
+			// The question writes nothing into an instance: the scan's
+			// merge-tree runs on a scratch copy of the objects.
+			a.env.EnableReadOnlyScan()
+		}
 		a.policy = removalPolicy(a.cfg, a.env)
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
@@ -334,7 +339,24 @@ type unitTake struct {
 func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	name := reapTargetName(t.reapTarget)
 	out := unitTake{outcome: unitOutcome{Name: name, InstancePath: t.InstancePath, Kind: outcomeUnreached, SessionID: t.SessionID}}
-	if !a.lockHeld {
+	if a.verdictOnly && (a.vover == nil || a.vover.seam == nil) && !a.lockHeld {
+		// The question reads the instance's lock and never takes it: it
+		// writes nothing, so another command's hold is read, not waited on
+		// or disturbed. A held lock, or one that can't be read, is a check
+		// that couldn't run. The one exception is a workspace that
+		// configures [session.over]: its command is asked under the lock,
+		// as an acting pass asks it, so that unit's judgment takes the lock.
+		held, holder, err := readInstanceLock(t.InstancePath)
+		if err != nil || held {
+			item := lockCheck(holder)
+			if err != nil {
+				item.Evidence = "the instance's lock couldn't be read: " + removal.ScrubEvidence(err.Error(), 200)
+			}
+			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(workspace.ErrLockHeld), true
+			out.judged = &unitVerdict{Name: name, Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{item}}}
+			return out
+		}
+	} else if !a.lockHeld {
 		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 		if err != nil {
 			// The pass prints the line with its other kept lines, from
@@ -342,7 +364,14 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
 			out.kept = []keptUnit{{Name: name, Reason: instanceLockReason(err), Class: clidoc.AnswerCouldNotCheck}}
 			if a.verdictOnly {
-				out.judged = &unitVerdict{Name: name}
+				// Reached has one meaning: the unit was read as far as
+				// niwa could, and a lock another command holds is a lock
+				// check that couldn't run, as in the branch above.
+				item := lockCheck("")
+				if !errors.Is(err, workspace.ErrLockHeld) {
+					item.Evidence = "the instance's lock couldn't be taken: " + removal.ScrubEvidence(err.Error(), 200)
+				}
+				out.judged = &unitVerdict{Name: name, Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{item}}}
 			}
 			return out
 		}
@@ -394,6 +423,14 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	// niwa watch recorded for it; a record that can't be read keeps.
 	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
+	case a.verdictOnly && t.asDestroy:
+		// The question must equal unforced destroy, which removes an
+		// instance no session is mapped to. The missing mapping alone is
+		// no liveness keep here; the session listing, the process tree and
+		// every other check still apply. The reap's own pass keeps
+		// treating such an instance as live: it acts only on what it
+		// dispatched.
+		unit.Liveness = removal.LivenessGone
 	case t.never != "" && t.neverHeld:
 		// Found, not unread: the instance has no ephemeral session mapping.
 		unit.Liveness, unit.LivenessReason = removal.LivenessLive, t.never
@@ -452,7 +489,12 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// for it.
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
-	verdict := evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
+	var verdict removal.Verdict
+	if a.verdictOnly {
+		verdict = a.askQuestion(t, unit)
+	} else {
+		verdict = evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
+	}
 	if a.verdictOnly {
 		// A verdict-only pass runs no prelude and removes nothing: staged
 		// remains of an earlier removal keep the unit, as a check that
