@@ -381,7 +381,42 @@ niwa (by file name, in any case) followed by `bind-root`, or by a word that is
 or could be `authority` and then one that could be `bind-root`, so
 `niwa --instance x authority bind-root`, `env -i X=1 niwa ...`,
 `sh -c '...'`, `xargs niwa bind-root` and `niwa $X authority bind-root` are
-all denied. Any other command whose words could become a niwa line at run
+all denied. That search stops once a literal word fixes the subcommand path
+somewhere else, since cobra picks the subcommand at the first word that isn't
+a flag. A known top-level subcommand other than `authority` as niwa's first
+word, or a known `authority` subcommand other than `bind-root` right after a
+literal `authority`, means the line can't be `bind-root`, so
+`niwa authority check --session "$SID"`, `niwa gate explain -C $I` and
+`niwa sessions $X` aren't denied by it. The known words are read from niwa's
+own command tree, names and aliases both. A known word after a word that could
+be a flag fixes nothing, since it could be that flag's value:
+`niwa --instance gate authority $Y` is still denied. The bare word `niwa`
+behind a wrapper that runs its words as one program's arguments (`timeout`,
+`env`, `nice`, `nohup`, `stdbuf`, `ionice`, `time`, `command`, `exec`,
+`xargs`) is read the same way from there, when no `authority` comes before it
+and nothing after it holds shell syntax or another `niwa`, so
+`timeout 30 niwa authority check --session "$SID"` isn't denied by it. Behind
+any other wrapper, or written as a path, it isn't. A command GNU `parallel`
+runs gets no such reading: parallel's configuration files can make any of its
+words a replace string, so every word could be anything, and
+`parallel niwa authority check $Y ::: a` is denied. A `parallel` line naming
+`authority` whose options can't be read is denied too, and the reason for
+either says to run niwa directly or through `xargs`, not `parallel`.
+parallel's options can't be read when the line sets a variable parallel
+reads its options, config or shell from (`PARALLEL`, `PARALLEL_HOME`,
+`PARALLEL_CSH`, `PARALLEL_SHELL`, `SHELL`, `XDG_CONFIG_HOME`,
+`XDG_CONFIG_DIRS`, `HOME`), names a `-J` profile, gives an option parallel
+doesn't have or a word starting with `+`, attaches anything but a number to
+`-l` or `-H` (`-l1I`), or gives an option that runs code or re-runs
+parallel: a `{= =}` string, `--rpl`, `--parens`, `--filter`, `--limit`,
+`--ssh`, an `-S` or `--sshlogin` value holding a space, `--sshloginfile`,
+the compress and decompress programs, and `--shebang`. Without `-q`
+parallel joins its command's words with spaces and runs the result in a
+shell, so the gate reads them the same way, as shell text with each replace
+string standing for one input: `parallel echo 'x;gh pr merge 1' ::: a` is
+read as running `gh pr merge`, and a word it can't read there makes the
+line unresolved. Any other command whose
+words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
 denies any line holding `bind-root` as a whole word in any case, which
