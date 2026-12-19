@@ -2171,7 +2171,11 @@ itself to see what its gate sees. A role with no entries lists `commands` as
 `[]`. Once `niwa authority change` has withheld an authority from a session,
 the gate gives its roles no commands, and each role lists `commands` as
 `[]` with `"withheld": true`. A session holding no role has no `roles`
-member.
+member. A role whose base config gives it `writes` entries lists them as
+`writes`, the paths under a repository's `.niwa/` the gate lets the session
+write (see [Letting a role write under a repository's
+`.niwa`](gate-policy.md#letting-a-role-write-under-a-repositorys-niwa)); a
+role with none, or withheld, has no `writes` member.
 
 `machine` is this host's identity and the instance's created time, the two
 values an `[[instance_roles]]` entry has to match. Only a `not-dispatched`

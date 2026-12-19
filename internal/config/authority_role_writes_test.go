@@ -67,7 +67,7 @@ func TestRoleWritesLoad(t *testing.T) {
 	refused := map[string]string{
 		"*/*/.niwa/**":                   "literal",
 		"public/*/.niwa/**":              "literal",
-		"**/.niwa/hooks/x":               "literal",
+		"**/.niwa/hooks/x":               "last component",
 		".niwa/**":                       "instance's own .niwa",
 		"/abs/.niwa/x":                   "relative to the instance root",
 		"public/x/foo/**":                "no .niwa",
