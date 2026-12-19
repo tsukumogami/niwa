@@ -87,8 +87,9 @@ type runningSession struct {
 // instance: each of mapped, the mappings that name the instance, whose session
 // is running wherever it works, then every other running session rooted at the
 // instance. The second part is what finds a session Claude Code resumed under
-// a new id, since its mapping still names the first one. An instance with no
-// running session, or one whose session has stopped, gives none.
+// a new id, since its mapping still names the first one. Each session id comes
+// back once; a row without one always comes back. An instance with no running
+// session, or one whose session has stopped, gives none.
 func runningSessionsIn(rows []claudeSessionRow, instancePath string, mapped []workspace.SessionMapping) []runningSession {
 	byID := make(map[string]claudeSessionRow, len(rows))
 	for _, row := range rows {
@@ -106,6 +107,7 @@ func runningSessionsIn(rows []claudeSessionRow, instancePath string, mapped []wo
 	}
 	for _, row := range sessionsRootedAtInstance(rows, instancePath, "") {
 		if row.running() && !seen[row.SessionID] {
+			seen[row.SessionID] = row.SessionID != ""
 			out = append(out, runningSession{Row: row, Mapping: workspace.SessionMapping{SessionID: row.SessionID}})
 		}
 	}

@@ -190,10 +190,10 @@ Before any prompt, destroy refuses an instance something still needs: a
 session niwa mapped to it that Claude Code lists as running, any other running
 session working inside an instance that has a mapped one (a resume can give a
 session a new id), or the workspace's [session.before_remove] command exiting
-non-zero for it. It lists every reason, removes nothing and exits non-zero. --force <name> prints the
-reasons as overridden and destroys the instance anyway, leaving a running
-session in place. --workspace refuses as a whole when any instance is still
-needed.
+non-zero for it. It lists every reason, removes nothing and exits non-zero.
+--force <name> prints the reasons as overridden and destroys the instance
+anyway, leaving a running session in place. --workspace refuses as a whole
+when any instance is still needed.
 
 While another niwa command (a resume, a reap or another destroy) is acting on
 an instance, destroy keeps it, names that command and exits non-zero without

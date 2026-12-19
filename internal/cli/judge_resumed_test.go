@@ -59,7 +59,7 @@ func TestResumedSession_HoldsItsInstance(t *testing.T) {
 	}{
 		{name: "the id its mapping records", runID: passSessionID},
 		{name: "a new id, at the instance root", runID: resumedRunID},
-		{name: "a new id, marked", runID: resumedRunID, marked: true},
+		{name: "a new id, in a unit marked over", runID: resumedRunID, marked: true},
 		{name: "a new id, in a repository", runID: resumedRunID, in: "tools/app"},
 		{name: "a new id, in a worktree", runID: resumedRunID, in: ".niwa/worktrees/app-1"},
 	} {
@@ -117,6 +117,14 @@ func TestRunningSessionsIn(t *testing.T) {
 			{SessionID: resumedRunID, Cwd: inst, PID: 2},
 			{SessionID: passSessionID, Cwd: inst, PID: 1},
 		}, []string{passSessionID, resumedRunID}},
+		{"one session listed twice", []claudeSessionRow{
+			{SessionID: resumedRunID, Cwd: inst, PID: 2},
+			{SessionID: resumedRunID, Cwd: inst, PID: 3},
+		}, []string{resumedRunID}},
+		{"two rows with no session id", []claudeSessionRow{
+			{ID: "aaaaaaaa", Cwd: inst, PID: 2},
+			{ID: "bbbbbbbb", Cwd: inst, PID: 3},
+		}, []string{"", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
@@ -131,6 +139,10 @@ func TestRunningSessionsIn(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A running row with no id niwa can print still gives a reason.
+func TestRunningSessionReason_NoUsableID(t *testing.T) {
 	if got := runningSessionReason(claudeSessionRow{ID: "a b;c", SessionID: "x\x1b[2J"}, workspace.SessionMapping{SessionID: "x\x1b[2J"}); got != "a Claude session with no usable id is still running" {
 		t.Errorf("a row with no usable id reads %q", got)
 	}

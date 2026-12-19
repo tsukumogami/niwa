@@ -40,9 +40,9 @@ type preflightItem struct {
 
 // destroyPreflight finds the instances among instanceDirs that something
 // still needs, before destroy prompts or removes anything. Two things keep an
-// instance: a Claude session Claude Code lists as running that is mapped to it
-// or, when the instance has a mapped Claude session, works inside it under any
-// id, and the workspace's [session.before_remove] command, asked once per
+// instance. One is a session Claude Code lists as running: the Claude session
+// mapped to it and, when it has one, any other session working inside it. The
+// other is the workspace's [session.before_remove] command, asked once per
 // instance under step. Every reason is collected, not only the first, so a
 // refusal can say everything that stands in the way at once.
 //
