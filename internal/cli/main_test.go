@@ -162,11 +162,9 @@ var preStubPath string
 
 // preStubEnv is the process environment as runWithAgentStubs found it, before
 // it put throwaway directories in HOME, XDG_CONFIG_HOME and XDG_STATE_HOME and
-// its stubs first on PATH. Only the live probes read it: the real claude and
-// niwa they start run as the person, with the person's Claude Code login and
-// state, which the suite's own HOME hides. TestMain has already dropped
-// CLAUDE_CONFIG_DIR and the session variables by then, so they run with
-// Claude Code's default config directory under HOME.
+// its stubs first on PATH. Only the live probes read it: they build niwa with
+// it, so the build uses the cache the suite's own HOME hides, and tell the
+// person's home apart from their own by it.
 var preStubEnv []string
 
 // preStubGetenv reads one variable from preStubEnv.

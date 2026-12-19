@@ -2025,42 +2025,47 @@ The pass clears one kind of live dialog: an `AskUserQuestion` dialog tagged
 with a need the wait shows settled, on a host where the switch is on and a
 person ran `niwa observe arm`. Clearing rests on a stop closing the open call
 as interrupted, and on the woken session not asking the question again.
-That's Claude Code behaviour nothing documents, so a probe checks it on a
-real Claude Code before the clearing ships, and again after every Claude
-Code version bump.
+That's Claude Code behaviour nothing documents, so a probe checks the stop
+and the wake on a real Claude Code before the clearing ships, and again
+after every Claude Code version bump.
 
-The probe dispatches real workers, stops one and removes them all, so run it
-only in a local VM that is thrown away after it, never on a machine whose
-sessions matter, and copy nothing from your own machine into it. In the VM,
-with this checkout in place, log Claude Code in, then:
+The probe dispatches real workers, stops one and removes them all, so it
+runs only in a local VM built for it and thrown away after. There:
 
 ```sh
-NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 \
-  -run TestDialogClearSeedObserverRecord -v ./internal/cli/
-niwa wake on
-niwa observe arm --guard-reads-wake-record
-NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=<trusted dir> \
-  go test -tags live -count=1 -timeout 40m \
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
   -run TestDialogClearOnArmedHost -v ./internal/cli/
 ```
 
-A fresh VM's observer record holds no stops, so `arm` refuses there. The
-first command writes 200 finished stops into the record, each with the
-reason `seeded-for-vm-probe`, so `arm`'s accuracy conditions pass. That
-makes the arm meaningless in that VM: arming is meant to rest on the
-observer's own scored record of the host's sessions, and this one is made
-up. It's acceptable only because the VM is thrown away after the probe. The
-seeding refuses without `NIWA_LIVE_DISPOSABLE=1`, when `systemd-detect-virt
---vm` is missing or reads `none`, and when the record already holds
-anything. Never seed a host whose record matters. The person still runs
-`niwa wake on` and `niwa observe arm` by hand; the probe never runs either.
+The workers are real Claude Code sessions, but a scripted stand-in answers
+for the model, so the VM needs no Claude Code login and no network. Claude
+Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end. **The stand-in can't show whether a real
+model would ask its question again after the wake**, because it never does:
+a passing run says the stop closes the call as interrupted and the woken
+session carries on, and leaves that question open. A tool the session never
+offers makes the run not observed.
 
-The probe refuses and starts nothing without `NIWA_LIVE_DISPOSABLE=1`, when
-the home it would hand Claude Code holds no Claude Code login, while
-`claude agents --json --all` lists any session, on a Claude Code older than
-the oldest one retask acts on, and unless the switch reads on and the host
-reads armed. It builds niwa from the checkout and makes a workspace in its
-scratch directory from two local bare repositories, with `[claude]
+The pass clears a dialog only where the wake switch is on and the host is
+armed. On any real host a person does both, with `niwa wake on` and `niwa
+observe arm`, and neither command changes for the probe. Nobody is in the VM
+to do it, so the probe writes both markers itself, under its own temporary
+home. Each marker names `vm-probe-seed` as the user and gives as evidence
+that it was seeded for the VM probe and that no person did it, and the
+probe's log says the same. Arming also rests on the observer's own record of
+at least 200 stops, so the probe writes 200 made-up ones with the reason
+`seeded-for-vm-probe`. That makes the arm meaningless as a judgement of the
+host, which is acceptable only because the home is thrown away.
+
+The probe refuses, with nothing started or written, unless all of these
+hold: `NIWA_LIVE_DISPOSABLE=1` is set, the VM base image's marker file
+`/etc/niwa-probe-vm` is there with its text, and `systemd-detect-virt --vm`
+names a VM. The variable alone never arms a host. The seeding also refuses
+a home that isn't the probe's own or that already holds a `.niwa`.
+
+It also refuses on a Claude Code older than the oldest one retask acts on.
+It builds niwa from the checkout and makes a workspace in its
+temp directory from two local bare repositories, with `[claude]
 trust_instances = true` and `[claude.settings] permissions = "bypass"`. Its
 waits and needs commands are one stand-in script that prints, for each
 session, a document the probe writes. Like koto, it drops a need from the

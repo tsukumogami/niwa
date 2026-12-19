@@ -876,12 +876,30 @@ until the owner has run the probe and its results are in the guide.
   the probe, so it can be reviewed on its own.
 - [ ] The dialog-clear probe, `TestDialogClearOnArmedHost` in
   `internal/cli/dialogclear_live_test.go`, under the `live` build tag beside
-  the lifetime probe. It refuses, starting nothing, unless
-  `NIWA_LIVE_DISPOSABLE=1` is set, while `claude agents --json --all` lists
-  any session, on a Claude Code older than `retaskMinClaudeVersion`, or
-  unless the wake switch reads on and the arm reads armed. Turning both on is
-  the person's step in the VM, done before the probe, and the probe never
-  runs `niwa wake on` or `niwa observe arm` itself.
+  the lifetime probe. It refuses, starting nothing, unless the machine is
+  the probes' throwaway VM, and on a Claude Code older than
+  `retaskMinClaudeVersion`.
+- [ ] The probe turns the wake switch on and arms its host itself, by
+  writing both markers. An earlier version of this step left both to a
+  person. The VM has no network and nobody logs in to it, so there is no
+  person there to type the codes. The limits that keep this from ever arming
+  a real host:
+  - only `live`-tagged test code writes the markers, never the niwa binary,
+    and `niwa wake on`, `niwa observe arm` and their typed-code checks don't
+    change;
+  - `NIWA_LIVE_DISPOSABLE=1` alone is never enough. The base image's marker
+    file `/etc/niwa-probe-vm` has to be there with its text, and
+    `systemd-detect-virt --vm` has to name a VM;
+  - it writes only under the home of the probe's own temp root, and refuses
+    a home that is the person's, that the process doesn't run with, or that
+    already holds a `.niwa`;
+  - the user and the evidence in both markers, and the probe's log, say they
+    were seeded for the VM probe. Their attribution kind still reads
+    `person`, since the markers' strict readers take nothing else and don't
+    change for this.
+
+  The guard is built without the `live` tag, so hosted CI runs its unit
+  tests. One sets only the variable and expects a refusal.
 - [ ] What it plants. The probe builds niwa from the checkout and makes a
   workspace in its scratch directory from local bare repositories: one
   config repository and one small code repository, with
@@ -936,19 +954,20 @@ until the owner has run the probe and its results are in the guide.
   need as koto does, no worker can be settled and still listed
   non-blocking. A needs read that does so stands for an adapter that
   disagrees with koto, and unit tests cover the veto, as the guide says.
-- [ ] A third test in the same file, `TestDialogClearSeedObserverRecord`,
-  lets a fresh VM be armed. `niwa observe arm` refuses on a record with
-  fewer than 200 stops, and a new VM has none, so it writes 200 finished
-  stops, each marked seeded in its reason, into the guest's observer
-  record. It refuses without `NIWA_LIVE_DISPOSABLE=1`, when
-  `systemd-detect-virt --vm` is missing or reads `none`, and when the
-  record already holds anything. Nothing in niwa changes for it. The guide
-  says plainly that the seeded record makes the arm meaningless in that VM,
-  and that this is acceptable only because the VM is thrown away.
-- [ ] Every live probe runs the real claude and niwa as the person: their
-  environment and home come from the environment the test binary started
-  with, before the suite's stubs replaced HOME, and a probe refuses as not
-  observed when that home holds no Claude Code login.
+- [ ] Arming refuses on a record with fewer than 200 stops, and a new home
+  has none, so the same seeding writes 200 finished stops, each marked
+  seeded in its reason, into the probe's observer record. The guide says
+  plainly that this makes the arm meaningless there, and that it is
+  acceptable only because the home is thrown away.
+- [ ] Every live probe runs the real claude in a livegate temp root, with
+  its own home, configuration and supervisor, and a scripted stand-in for
+  the model. So it needs no Claude Code login and no network, and touches no
+  session outside that root. A scripted call the session never offered the
+  tool for makes the run not observed, never a pass.
+- [ ] The probe's output and the guide say what the stand-in can't show:
+  whether a real model would ask its question again after the wake. The
+  probe still counts new questions, which only a real-model run makes
+  meaningful.
 - [ ] A second test in the same file, `TestPermissionRequestForAskUserQuestion`,
   only records. It dispatches one worker whose plugin directory installs a
   PermissionRequest hook that writes a marker, has it ask one
@@ -960,15 +979,12 @@ until the owner has run the probe and its results are in the guide.
 - [ ] Both tests clean up every worker they started (`niwa destroy` on each
   instance, then `claude stop` and `claude rm` on any session still listed)
   and the scratch workspace, on success, on failure and on interrupt.
-- [ ] It reuses the step 8 VM unchanged except for one argument. The VM
-  script takes an optional test name after its port arguments, defaulting to
-  the lifetime probe, and prints the probe command for that test. The owner
-  runs it once with this step's branch and `TestDialogClearOnArmedHost`. The
-  steps after it are the same as step 8's: ssh in and log Claude Code in.
-  Then come the seed test, `niwa wake on` and `niwa observe arm` in the VM,
-  and then the probe. The
-  script copies nothing from the host into the guest, and stays outside the
-  repository until niwa#1306 settles how a live test's VM is built.
+- [ ] It runs in the same VM as step 8's probe: one script builds a base
+  image, and another boots a throwaway copy with no network device, copies
+  in the branch and its Go modules, runs the named tests and prints each
+  one's outcome. Nobody logs in to the guest, and no credential goes into
+  it. Both scripts stay outside the repository until niwa#1306 settles how a
+  live test's VM is built.
 - [ ] A new subsection under "Waking a session whose wait came true" in
   `docs/guides/session-watcher.md` says which dialog the wake clears and on
   which host, why the probe runs only in a local VM, how to run it, and its
@@ -980,15 +996,14 @@ until the owner has run the probe and its results are in the guide.
   its code ships only behind a passing result, and the live waiting session
   stays refused as today.
 
-**Check**: In the step 8 VM, on the Claude Code version the guide names and
-with the switch on and the host armed, run `NIWA_LIVE_DISPOSABLE=1 go test
--tags live -count=1 -timeout 40m -run TestDialogClearOnArmedHost -v
-./internal/cli/` from the trusted scratch parent. It prints a line for each
+**Check**: In the step 8 VM, on the Claude Code version the guide names, run
+`NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m -run
+TestDialogClearOnArmedHost -v ./internal/cli/`. It prints a line for each
 of the five workers, `cleared` delivered and the other four left with their
-reasons, and passes, and `claude agents --json --all` lists none of them
-afterwards. With the host disarmed, the same command refuses and starts
-nothing. On the host without `NIWA_LIVE_DISPOSABLE` it refuses and starts
-nothing. The guide's results table matches the printed lines.
+reasons, and passes, with nothing left running under its temp root. On a
+machine without the base image's marker file the same command refuses,
+starts nothing and writes no marker. The guide's results table matches the
+printed lines.
 
 **Dependencies**: Step 8
 

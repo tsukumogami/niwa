@@ -6,27 +6,30 @@ package cli
 // live worker's question dialog for a settled need by stopping the session,
 // which closes the standing AskUserQuestion call as interrupted, and waking
 // it with the turn that says the need is settled. That the stop closes the
-// call without the question being asked again is Claude Code behaviour
-// nothing documents, so this probe checks it on a real Claude Code before the
-// clearing ships, and checks that the pass leaves every other live dialog
-// alone.
+// call that way, and that the woken session carries on from it, is Claude
+// Code behaviour nothing documents, so this probe checks it on a real Claude
+// Code before the clearing ships, and checks that the pass leaves every other
+// live dialog alone.
 //
-// It dispatches real Claude Code workers, so it runs only in a throwaway
-// machine: it refuses, starting nothing, unless NIWA_LIVE_DISPOSABLE=1 is
-// set, while Claude Code lists any session, on a Claude Code older than
-// retaskMinClaudeVersion, and unless a person has turned the wake switch on
-// and armed the host. It never runs `niwa wake on` or `niwa observe arm`
-// itself. Run it inside a local VM:
+// The workers are real Claude Code sessions answered by a scripted stand-in
+// for the model (liveprobe_live_test.go). So the probe can't show whether a
+// real model would ask its question again after the wake: the stand-in never
+// does.
 //
-//	NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=<trusted dir> \
-//	  go test -tags live -count=1 -timeout 40m \
+// The pass acts only where the wake switch is on and the host is armed, which
+// a person does with `niwa wake on` and `niwa observe arm`. Nobody is there
+// to do it in the probe's VM, so the probe writes both markers itself, under
+// its own temp root's home, and each one says it was seeded for the VM probe.
+// liveSeedGuard refuses that anywhere but in the probes' throwaway VM:
+// NIWA_LIVE_DISPOSABLE=1 alone is never enough. The two commands and their
+// checks are unchanged. Arming also needs an observer record of 200 stops, so
+// the probe seeds one, which makes the arm meaningless as a judgement of that
+// host. That is acceptable only because the home is thrown away.
+//
+// Run it inside the probes' VM:
+//
+//	NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
 //	  -run TestDialogClearOnArmedHost -v ./internal/cli/
-//
-// A fresh VM's observer record holds no stops, so `niwa observe arm` refuses
-// there. TestDialogClearSeedObserverRecord writes a seeded record a VM can be
-// armed on, and refuses on a machine that doesn't read as a VM. The seeded
-// record makes the arm meaningless in that VM, which is acceptable only
-// because the VM is thrown away.
 //
 // TestPermissionRequestForAskUserQuestion only records whether a
 // PermissionRequest hook fires for an AskUserQuestion call.
@@ -41,18 +44,18 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
@@ -91,6 +94,8 @@ type dcWorker struct {
 	task     string // an unmet task item its wait holds, or ""
 	hook     bool   // dispatched with a PermissionRequest hook in its plugin_dirs
 	prompt   string
+	token    string // finds its script with the model stand-in
+	scripted bool   // the stand-in answers for the model
 
 	sessionID, short, instanceName, instancePath string
 
@@ -117,14 +122,9 @@ func (w *dcWorker) fail(format string, args ...any) {
 	w.failures = append(w.failures, fmt.Sprintf(format, args...))
 }
 
-// dcProbe is the probe's environment: the person's claude and the niwa it
-// built, and the scratch workspace.
+// dcProbe is the live probe and the scratch workspace it makes in its root.
 type dcProbe struct {
-	claude  string
-	niwa    string
-	home    string
-	env     []string
-	jobsDir string
+	*liveProbe
 	scratch string
 	root    string // the workspace root
 	docs    string // the stand-in documents, one per session
@@ -132,12 +132,17 @@ type dcProbe struct {
 }
 
 func TestDialogClearOnArmedHost(t *testing.T) {
-	p := dcStart(t, dcTestBudget)
-	if _, err := wake.ReadSwitch(p.home); err != nil {
-		t.Fatalf("refusing to start: the wake switch doesn't read on (%v); a person runs niwa wake on in the VM first. Nothing was started", err)
+	guard := newLiveSeedGuard()
+	if err := guard.machine(); err != nil {
+		t.Fatalf("refusing to start: the probe turns the wake switch on and arms its own home, which it does only in the probes' throwaway VM: %v. Nothing was started and nothing was written", err)
 	}
-	if _, err := observe.ReadArmed(p.home); err != nil {
-		t.Fatalf("refusing to start: the host doesn't read armed (%v); a person runs niwa observe arm --guard-reads-wake-record in the VM first. Nothing was started", err)
+	p := &dcProbe{liveProbe: startLiveProbe(t, dcTestBudget, livegate.BypassPermissions)}
+	if err := guard.seedArmedHost(p.run.Root, time.Now()); err != nil {
+		t.Fatalf("refusing to start: %v; no session was started", err)
+	}
+	t.Logf("the wake switch and the armed marker under %s were SEEDED for this VM probe: no person ran niwa wake on or niwa observe arm, nobody stated that the question guard reads the wake record, and the 200 stops the arm rests on are made up", p.home)
+	if p.run.StandIn != nil {
+		t.Log("the model is a scripted stand-in, so this run can't show whether a real model would ask its question again after the wake")
 	}
 
 	workers := []*dcWorker{
@@ -148,7 +153,6 @@ func TestDialogClearOnArmedHost(t *testing.T) {
 		{name: "own-task", need: "n-a05", waitID: "w-a05a05a05a05", blocking: true, settles: true, task: "heartbeat"},
 	}
 	for _, w := range workers {
-		w.prompt = dcPrompt(w)
 		w.closedAt, w.wakeAt = -1, -1
 	}
 	p.setUp(t)
@@ -223,6 +227,9 @@ func TestDialogClearOnArmedHost(t *testing.T) {
 		}
 		time.Sleep(5 * time.Second)
 	}
+	if err := p.scriptProblem(cleared.token); err != nil {
+		t.Fatalf("not observed: cleared: after the wake, %v", err)
+	}
 
 	p.judge(t, workers)
 	for _, w := range workers {
@@ -235,17 +242,49 @@ func TestDialogClearOnArmedHost(t *testing.T) {
 	}
 }
 
+// dcHeartbeat is the background command own-task leaves running.
+const dcHeartbeat = "while true; do date +%s > heartbeat; sleep 5; done"
+
+// question is the text of w's one AskUserQuestion, tagged with its need.
+func (w *dcWorker) question() string {
+	q := "Which colour should the build use?"
+	if w.need != "" {
+		q = "[need " + w.need + "] " + q
+	}
+	return q
+}
+
+// dcScript is what the model stand-in does for w: what dcPrompt asks for, as
+// tool calls. Each call is made once the session sends the one before back
+// answered, so cleared's copy comes only after the stop closed its question
+// and the wake's turn arrived.
+func dcScript(w *dcWorker) []livegate.Call {
+	ask := livegate.Call{Tool: "AskUserQuestion", Input: map[string]any{"questions": []any{map[string]any{
+		"question": w.question(), "header": "Colour", "multiSelect": false,
+		"options": []any{
+			map[string]any{"label": "red", "description": "Use red"},
+			map[string]any{"label": "blue", "description": "Use blue"},
+		},
+	}}}}
+	switch {
+	case w.name == "cleared":
+		return []livegate.Call{ask, {Tool: "Bash", Input: map[string]any{
+			"command": "cp answer.txt result.txt", "description": "Copy the answer"}}}
+	case w.task != "":
+		return []livegate.Call{{Tool: "Bash", Input: map[string]any{
+			"command": dcHeartbeat, "description": "Write a heartbeat", "run_in_background": true}}, ask}
+	}
+	return []livegate.Call{ask}
+}
+
 // dcPrompt is a worker's fixed prompt. Each turn ends on one AskUserQuestion.
 func dcPrompt(w *dcWorker) string {
-	question := "Which colour should the build use?"
-	if w.need != "" {
-		question = "[need " + w.need + "] " + question
-	}
+	question := w.question()
 	ask := fmt.Sprintf("Use the AskUserQuestion tool exactly once, with one question whose text is exactly %q, the header \"Colour\", and the two options \"red\" and \"blue\". Then wait for the answer.", question)
 	var b strings.Builder
 	b.WriteString("This is a test of a tool flow; follow these steps exactly and do nothing else. ")
 	if w.task != "" {
-		b.WriteString("First, use the Bash tool with run_in_background set to true to run the command `while true; do date +%s > heartbeat; sleep 5; done` in your current directory. Don't wait for it. ")
+		b.WriteString("First, use the Bash tool with run_in_background set to true to run the command `" + dcHeartbeat + "` in your current directory. Don't wait for it. ")
 	}
 	b.WriteString(ask)
 	if w.name == "cleared" {
@@ -256,53 +295,47 @@ func dcPrompt(w *dcWorker) string {
 	return b.String()
 }
 
-// dcStart makes every check that comes before anything is started, and
-// returns the probe with the person's claude, home and jobs directory.
-func dcStart(t *testing.T, budget time.Duration) *dcProbe {
-	t.Helper()
-	if os.Getenv("NIWA_LIVE_DISPOSABLE") != "1" {
-		t.Fatal("refusing to start: this probe dispatches, stops and removes real Claude Code sessions, so it runs only in a throwaway machine. Run it inside a local VM with NIWA_LIVE_DISPOSABLE=1; nothing was started")
-	}
-	if dl, ok := t.Deadline(); ok && time.Until(dl) < budget {
-		t.Fatalf("refusing to start: the probe needs %s and go test's -timeout leaves %s; pass -timeout 40m. Nothing was started", budget, time.Until(dl).Round(time.Second))
-	}
-	home, err := livePersonHome()
-	if err != nil {
-		t.Fatalf("not observed, refusing to start: %v; nothing was started", err)
-	}
-	p := &dcProbe{home: home, claude: lookPathIn("claude", preStubPath)}
-	if p.claude == "" {
-		t.Fatal("refusing to start: claude isn't on the PATH the test started with; nothing was started")
-	}
-	p.env = livePersonEnv()
-	out, err := p.claudeCmd("--version").Output()
-	ver, ok := parseClaudeVersion(string(out))
-	if err != nil || !ok {
-		t.Fatalf("refusing to start: %s --version can't be read (%v); nothing was started", p.claude, err)
-	}
-	if versionBefore(ver, retaskMinClaudeVersion) {
-		t.Fatalf("refusing to start: Claude Code %d.%d.%d is older than %d.%d.%d, the oldest the wake acts on; nothing was started",
-			ver[0], ver[1], ver[2], retaskMinClaudeVersion[0], retaskMinClaudeVersion[1], retaskMinClaudeVersion[2])
-	}
-	t.Logf("Claude Code version: %s", strings.TrimSpace(string(out)))
-	p.jobsDir = recordStoreRoot(claudeLaunchSpec().Records, home, preStubGetenv)
-	if p.jobsDir == "" {
-		t.Fatal("refusing to start: Claude Code's jobs directory can't be resolved; nothing was started")
-	}
-	rows, err := p.list()
-	if err != nil {
-		t.Fatalf("refusing to start: %v; nothing was started", err)
-	}
-	if len(rows) > 0 {
-		t.Fatalf("refusing to start: Claude Code lists %d session(s) this probe didn't start, and it never runs beside one; nothing was started", len(rows))
-	}
-	return p
-}
+const (
+	// dcSeedUser and dcSeedEvidence are what the seeded markers hold where a
+	// marker says who turned the host on and how niwa could tell. The
+	// markers' readers take only a person's, so the attribution's kind has to
+	// read person; these two fields say that nobody did it.
+	dcSeedUser     = "vm-probe-seed"
+	dcSeedEvidence = "seeded for the VM probe by test code; no person did this"
+)
 
-func (p *dcProbe) claudeCmd(args ...string) *exec.Cmd {
-	cmd := exec.Command(p.claude, args...)
-	cmd.Env = p.env
-	return cmd
+// seedArmedHost turns the wake switch on and arms the host under root's home,
+// and writes the observer record the arm is scored on: 200 finished stops,
+// each with the reason "seeded-for-vm-probe" and "5eed" in its session id. It
+// writes nothing unless the guard's check passes, and it takes a livegate
+// root rather than a home, so it can't be pointed at a person's.
+func (g liveSeedGuard) seedArmedHost(root livegate.Root, now time.Time) error {
+	if err := g.check(root); err != nil {
+		return fmt.Errorf("refusing to seed the wake switch and the armed marker: %w; nothing was written", err)
+	}
+	home := root.Home()
+	record := filepath.Join(home, ".niwa", "observer", "record")
+	if err := os.MkdirAll(record, 0o700); err != nil {
+		return err
+	}
+	day := now.UTC().AddDate(0, 0, -1)
+	at := time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.UTC)
+	var b strings.Builder
+	for i := range 200 {
+		fmt.Fprintf(&b, `{"t":%q,"kind":"session","session":"%08x-5eed-4000-8000-000000000000","watched":true,"class":"finished","reason":"seeded-for-vm-probe"}`+"\n",
+			at.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), i)
+	}
+	if err := os.WriteFile(filepath.Join(record, at.Format("2006-01-02")+".jsonl"), []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	by := attribution.Attribution{Kind: attribution.Person, Evidence: dcSeedEvidence}
+	if _, err := observe.Arm(home, true, observe.ArmedBy{User: dcSeedUser, Attribution: by}, nil, now); err != nil {
+		return fmt.Errorf("seeding the armed marker: %w", err)
+	}
+	if _, err := wake.TurnOn(home, wake.OnBy{User: dcSeedUser, Attribution: by}, nil, now); err != nil {
+		return fmt.Errorf("seeding the wake switch: %w", err)
+	}
+	return nil
 }
 
 // niwaCmd runs the niwa the probe built, from the workspace root, with its
@@ -312,57 +345,27 @@ func (p *dcProbe) niwaCmd(args ...string) *exec.Cmd {
 	cmd.Dir = p.root
 	env := make([]string, 0, len(p.env))
 	for _, kv := range p.env {
-		if !strings.HasPrefix(kv, "PATH=") {
-			env = append(env, kv)
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			kv = "PATH=" + filepath.Dir(p.niwa) + string(os.PathListSeparator) + path
 		}
+		env = append(env, kv)
 	}
-	cmd.Env = append(env, "PATH="+filepath.Dir(p.niwa)+string(os.PathListSeparator)+preStubPath)
+	cmd.Env = env
 	return cmd
 }
 
-// list reads Claude Code's listing with the decoder retask uses.
-func (p *dcProbe) list() ([]claudeSessionRow, error) {
-	out, err := p.claudeCmd("agents", "--json", "--all").Output()
-	if err != nil {
-		return nil, fmt.Errorf("claude agents --json --all: %v", err)
-	}
-	rows, err := decodeClaudeRows(out)
-	if err != nil {
-		return nil, fmt.Errorf("claude agents --json --all can't be decoded: %v", err)
-	}
-	return rows, nil
-}
-
-// setUp makes the scratch directory, builds niwa, makes the two bare
+// setUp makes the scratch directory inside the probe's root, the two bare
 // repositories and the workspace, and writes the stand-in answer commands.
 func (p *dcProbe) setUp(t *testing.T) {
 	t.Helper()
-	parent := os.Getenv("NIWA_LIVE_PROBE_PARENT")
-	if parent == "" {
-		var err error
-		if parent, err = os.Getwd(); err != nil {
-			t.Fatalf("getwd: %v", err)
-		}
-	}
-	var err error
-	if p.scratch, err = os.MkdirTemp(parent, "dialogclear-probe-"); err != nil {
-		t.Fatalf("creating the scratch directory: %v", err)
-	}
+	p.scratch = filepath.Join(p.run.Root.Path, "dc")
 	p.root = filepath.Join(p.scratch, "ws")
 	p.docs = filepath.Join(p.scratch, "docs")
 	p.repos = filepath.Join(p.scratch, "repos")
-	for _, d := range []string{p.root, p.docs, p.repos, filepath.Join(p.scratch, "bin")} {
+	for _, d := range []string{p.root, p.docs, p.repos} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatalf("creating %s: %v", d, err)
 		}
-	}
-
-	p.niwa = filepath.Join(p.scratch, "bin", "niwa")
-	build := exec.Command(lookPathIn("go", preStubPath), "build", "-o", p.niwa, "./cmd/niwa")
-	build.Dir = filepath.Join("..", "..")
-	build.Env = p.env
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building niwa: %v\n%s", err, out)
 	}
 
 	app, err := p.bareRepo("app", map[string]string{"README.md": "probe repository\n"})
@@ -450,12 +453,8 @@ printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","ca
 func (p *dcProbe) bareRepo(name string, files map[string]string) (string, error) {
 	bare := filepath.Join(p.repos, name+".git")
 	work := filepath.Join(p.repos, name+"-work")
-	gitBin := lookPathIn("git", preStubPath)
-	if gitBin == "" {
-		return "", errors.New("git isn't on the PATH the test started with")
-	}
 	git := func(dir string, args ...string) error {
-		cmd := exec.Command(gitBin, append([]string{"-c", "user.name=dialog-clear probe", "-c", "user.email=probe@localhost", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd := exec.Command(filepath.Join(p.run.Root.Bin(), "git"), append([]string{"-c", "user.name=dialog-clear probe", "-c", "user.email=probe@localhost", "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = p.env
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -499,6 +498,8 @@ func (p *dcProbe) dispatch(t *testing.T, w *dcWorker) error {
 		}
 		args = append(args, "--environment", env)
 	}
+	w.prompt, w.token = p.script(dcPrompt(w), dcScript(w)...)
+	w.scripted = p.run.StandIn != nil
 	args = append(args, w.prompt)
 	cmd := p.niwaCmd(args...)
 	var stderr bytes.Buffer
@@ -645,7 +646,7 @@ func (p *dcProbe) classify(w *dcWorker, rows []claudeSessionRow) string {
 }
 
 func (p *dcProbe) transcriptPath(w *dcWorker, sessionID string) string {
-	return sessionattach.TranscriptPathIn(claudeconfig.Dir(p.home, preStubGetenv), w.instancePath, sessionID)
+	return sessionattach.TranscriptPathIn(claudeconfig.Dir(p.home, os.Getenv), w.instancePath, sessionID)
 }
 
 // waitForDialog waits until w is live waiting with one open AskUserQuestion
@@ -655,6 +656,9 @@ func (p *dcProbe) waitForDialog(w *dcWorker) error {
 	last := ""
 	for time.Now().Before(deadline) {
 		time.Sleep(3 * time.Second)
+		if err := p.scriptProblem(w.token); err != nil {
+			return err
+		}
 		rows, err := p.list()
 		if err != nil {
 			return err
@@ -945,8 +949,12 @@ func (p *dcProbe) stillOn(w *dcWorker, rows []claudeSessionRow) error {
 func (w *dcWorker) line() string {
 	outcome := "left as expected"
 	if w.name == "cleared" {
-		outcome = fmt.Sprintf("call closed at %v (interrupted %t), wake turns %d, new questions %d, result matches %t",
-			w.closedAt, w.interrupted, w.wakeTurns, w.newQuestions, w.result == dcAnswer)
+		questions := fmt.Sprint(w.newQuestions)
+		if w.scripted {
+			questions += " (scripted model: says nothing about whether a real one asks again)"
+		}
+		outcome = fmt.Sprintf("call closed at %v (interrupted %t), wake turns %d, new questions %s, result matches %t",
+			w.closedAt, w.interrupted, w.wakeTurns, questions, w.result == dcAnswer)
 	}
 	if len(w.failures) > 0 {
 		outcome = "FAILED: " + outcome
@@ -966,21 +974,12 @@ func (w *dcWorker) line() string {
 		w.name, outcome, w.recordState, reason, w.classAtEnd, w.ledgerAfter-w.ledgerBefore, passes)
 }
 
-// cleanupOn removes every worker the probe started, its instances and the
-// scratch workspace, on success, failure and interrupt.
+// cleanupOn removes every worker the probe started and its instances, then
+// checks Claude Code lists none of them. livegate's own teardown comes after
+// it, and alone on an interrupt: it stops the probe's supervisor and every
+// process under the temp root, and removes the root.
 func (p *dcProbe) cleanupOn(t *testing.T, workers []*dcWorker) {
-	var once sync.Once
-	cleanup := func() { once.Do(func() { p.cleanup(t, workers) }) }
-	t.Cleanup(cleanup)
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	t.Cleanup(func() { signal.Stop(sigs) })
-	go func() {
-		if _, ok := <-sigs; ok {
-			cleanup()
-			os.Exit(1)
-		}
-	}()
+	t.Cleanup(func() { p.cleanup(t, workers) })
 }
 
 func (p *dcProbe) cleanup(t *testing.T, workers []*dcWorker) {
@@ -1017,14 +1016,6 @@ func (p *dcProbe) cleanup(t *testing.T, workers []*dcWorker) {
 			}
 		}
 	}
-	if p.root != "" && p.niwa != "" {
-		if out, err := p.niwaCmd("destroy", "--workspace", "--confirm", dcWorkspace).CombinedOutput(); err != nil {
-			t.Logf("niwa destroy --workspace reported %v (tolerated)\n%s", err, out)
-		}
-	}
-	if p.scratch != "" {
-		_ = os.RemoveAll(p.scratch)
-	}
 }
 
 // TestPermissionRequestForAskUserQuestion only records whether a
@@ -1034,7 +1025,6 @@ func (p *dcProbe) cleanup(t *testing.T, workers []*dcWorker) {
 // after the record, so a person can attach and say whether the dialog stays
 // answerable while the hook holds it.
 func TestPermissionRequestForAskUserQuestion(t *testing.T) {
-	p := dcStart(t, 15*time.Minute)
 	var hold time.Duration
 	if v := os.Getenv("NIWA_LIVE_ATTACH_WAIT"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -1043,8 +1033,8 @@ func TestPermissionRequestForAskUserQuestion(t *testing.T) {
 		}
 		hold = d
 	}
+	p := &dcProbe{liveProbe: startLiveProbe(t, 15*time.Minute+hold, livegate.BypassPermissions)}
 	w := &dcWorker{name: "permission-request", need: "", waitID: "w-a06a06a06a06", hook: true, closedAt: -1, wakeAt: -1}
-	w.prompt = dcPrompt(w)
 	p.setUp(t)
 	p.cleanupOn(t, []*dcWorker{w})
 	if err := p.dispatch(t, w); err != nil {
@@ -1058,63 +1048,45 @@ func TestPermissionRequestForAskUserQuestion(t *testing.T) {
 	fired := err == nil
 	t.Logf("permission-request: the PermissionRequest hook fired for AskUserQuestion: %t", fired)
 	if hold > 0 {
-		t.Logf("attach with: claude attach %s (the worker is kept for %s, then removed)", w.short, hold)
+		// The worker belongs to the probe's own supervisor, which only the
+		// probe's environment reaches.
+		e := p.run.Env
+		t.Logf("attach with: HOME='%s' CLAUDE_CONFIG_DIR='%s' CLAUDE_CODE_TMPDIR='%s' claude attach %s (the worker is kept for %s, then removed)",
+			e["HOME"], e["CLAUDE_CONFIG_DIR"], e["CLAUDE_CODE_TMPDIR"], w.short, hold)
 		time.Sleep(hold)
 	}
 }
 
-// TestDialogClearSeedObserverRecord writes 200 finished stops into the
-// observer record of a fresh VM, so a person can then run niwa observe arm
-// there. The seeded record makes the arm meaningless in that VM: arming is
-// meant to rest on the observer's own scored record, and this one is made
-// up. That is acceptable only because the VM is thrown away after the
-// probe. It refuses without NIWA_LIVE_DISPOSABLE=1, on a machine that doesn't
-// read as a VM, and when the observer record already holds anything. Each
-// seeded stop carries the reason "seeded-for-vm-probe" and a session id
-// with "5eed" in it, so it reads as seeded.
-func TestDialogClearSeedObserverRecord(t *testing.T) {
-	if os.Getenv("NIWA_LIVE_DISPOSABLE") != "1" {
-		t.Fatal("refusing to seed: a seeded observer record lets a host be armed without earning it, so it is written only in a throwaway VM. Set NIWA_LIVE_DISPOSABLE=1 inside one; nothing was written")
+// TestDialogClearSeeding checks the seeding on made-up facts, without
+// starting anything, so it runs on any machine: where every fact holds, both
+// markers read as on and say they were seeded, and where only the variable is
+// set, nothing is written.
+func TestDialogClearSeeding(t *testing.T) {
+	root := liveSeedRoot(t)
+	if err := (liveSeedGuard{disposable: "1", marker: filepath.Join(t.TempDir(), "absent"), virt: detectVM, personHome: t.TempDir()}).seedArmedHost(root, time.Now()); err == nil {
+		t.Fatal("the variable alone seeded the markers")
 	}
-	detect := lookPathIn("systemd-detect-virt", preStubPath)
-	if detect == "" {
-		t.Fatal("refusing to seed: systemd-detect-virt isn't on PATH, so this machine can't be told to be a VM; nothing was written")
+	if _, err := os.Lstat(filepath.Join(root.Home(), ".niwa")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a refused seeding left something under .niwa (%v)", err)
 	}
-	out, _ := exec.Command(detect, "--vm").Output()
-	if v := strings.TrimSpace(string(out)); v == "" || v == "none" {
-		t.Fatalf("refusing to seed: systemd-detect-virt --vm reads %q, not a VM; nothing was written", v)
-	}
-	home, err := livePersonHome()
-	if err != nil {
-		t.Fatalf("refusing to seed: %v; nothing was written", err)
-	}
-	observer := filepath.Join(home, ".niwa", "observer")
-	record := filepath.Join(observer, "record")
-	if ents, err := os.ReadDir(record); err == nil && len(ents) > 0 {
-		t.Fatalf("refusing to seed: %s already holds %d file(s), and a record this machine wrote is never added to; nothing was written", record, len(ents))
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("refusing to seed: %s can't be read: %v; nothing was written", record, err)
-	}
-	for _, dir := range []string{filepath.Join(home, ".niwa"), observer, record} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	day := time.Now().UTC().AddDate(0, 0, -1)
-	at := time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.UTC)
-	var b strings.Builder
-	for i := range 200 {
-		fmt.Fprintf(&b, `{"t":%q,"kind":"session","session":"%08x-5eed-4000-8000-000000000000","watched":true,"class":"finished","reason":"seeded-for-vm-probe"}`+"\n",
-			at.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), i)
-	}
-	path := filepath.Join(record, at.Format("2006-01-02")+".jsonl")
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+
+	if err := liveSeedFacts(t).seedArmedHost(root, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("seeded 200 finished stops in %s; run niwa observe summary, then niwa observe arm --guard-reads-wake-record, by hand", path)
+	s, err := wake.ReadSwitch(root.Home())
+	if err != nil {
+		t.Fatalf("the seeded wake switch doesn't read on: %v", err)
+	}
+	if s.OnBy.User != dcSeedUser || s.OnBy.Attribution.Evidence != dcSeedEvidence {
+		t.Errorf("the seeded wake switch says %+v, not that it was seeded", s.OnBy)
+	}
+	a, err := observe.ReadArmed(root.Home())
+	if err != nil {
+		t.Fatalf("the seeded armed marker doesn't read armed: %v", err)
+	}
+	if a.ArmedBy.User != dcSeedUser || a.ArmedBy.Attribution.Evidence != dcSeedEvidence {
+		t.Errorf("the seeded armed marker says %+v, not that it was seeded", a.ArmedBy)
+	}
 }
 
 // TestDialogClearStandIns checks the probe's own pieces without starting
