@@ -521,6 +521,33 @@ func theDispatchSessionHasExited(ctx context.Context, sessionID string) (context
 	return ctx, nil
 }
 
+// theDispatchSessionIsResumedAs ends the first session and lists the second as
+// a live one in the same directory, as Claude Code does when a resume gives a
+// session a new id. The first one's job entry and mapping stay.
+func theDispatchSessionIsResumedAs(ctx context.Context, oldID, newID string) (context.Context, error) {
+	ctx, err := theDispatchSessionHasExited(ctx, oldID)
+	if err != nil {
+		return ctx, err
+	}
+	s := getState(ctx)
+	jobs := filepath.Join(s.homeDir, ".claude", "jobs")
+	state, err := os.ReadFile(filepath.Join(jobs, oldID[:8], "state.json"))
+	if err != nil {
+		return ctx, fmt.Errorf("reading the first session's job state: %w", err)
+	}
+	if !strings.Contains(string(state), oldID) {
+		return ctx, fmt.Errorf("the job state of %s doesn't name it: %s", oldID, state)
+	}
+	job := filepath.Join(jobs, newID[:8])
+	if err := os.MkdirAll(job, 0o755); err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(strings.ReplaceAll(string(state), oldID, newID)), 0o644); err != nil {
+		return ctx, err
+	}
+	return ctx, os.WriteFile(filepath.Join(job, "running"), nil, 0o644)
+}
+
 // iDestroyTheDispatchInstanceFromTheWorkspaceRoot runs `niwa destroy <name>`
 // at the workspace root for the instance the last dispatch created, with any
 // extra flags. The name is read from the instance's own state, since the
@@ -794,6 +821,7 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no dispatch-origin mapping remains$`, noDispatchOriginMappingRemains)
 	ctx.Step(`^the dispatch session "([^"]*)" is deleted from the Agent View$`, theDispatchSessionIsDeleted)
 	ctx.Step(`^the dispatch session "([^"]*)" has exited$`, theDispatchSessionHasExited)
+	ctx.Step(`^the dispatch session "([^"]*)" is resumed as "([^"]*)"$`, theDispatchSessionIsResumedAs)
 	ctx.Step(`^I destroy the dispatch instance from the workspace root with "([^"]*)"$`, iDestroyTheDispatchInstanceFromTheWorkspaceRoot)
 	ctx.Step(`^the fake claude removed session "([^"]*)"$`, theFakeClaudeRemovedSession)
 	ctx.Step(`^the fake claude removed no session$`, theFakeClaudeRemovedNoSession)
