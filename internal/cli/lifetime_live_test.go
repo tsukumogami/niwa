@@ -111,7 +111,13 @@ func TestBackgroundProcessLifetime(t *testing.T) {
 	if bin == "" {
 		t.Fatal("refusing to start: claude isn't on the PATH the test started with; nothing was started")
 	}
-	p := &lifetimeProbe{bin: bin, env: lifetimeEnv()}
+	// The person's home comes first: TestMain gave the test a throwaway one,
+	// in which claude has no login and lists no session.
+	home, err := livePersonHome()
+	if err != nil {
+		t.Fatalf("not observed, refusing to start: %v; nothing was started", err)
+	}
+	p := &lifetimeProbe{bin: bin, env: livePersonEnv()}
 
 	out, err := p.command("--version").Output()
 	ver, ok := parseClaudeVersion(string(out))
@@ -124,11 +130,7 @@ func TestBackgroundProcessLifetime(t *testing.T) {
 	}
 	t.Logf("Claude Code version: %s", strings.TrimSpace(string(out)))
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatalf("refusing to start: no home directory: %v", err)
-	}
-	p.jobsDir = recordStoreRoot(claudeLaunchSpec().Records, home, os.Getenv)
+	p.jobsDir = recordStoreRoot(claudeLaunchSpec().Records, home, preStubGetenv)
 	if p.jobsDir == "" {
 		t.Fatal("refusing to start: Claude Code's jobs directory can't be resolved; nothing was started")
 	}
@@ -191,19 +193,6 @@ func TestBackgroundProcessLifetime(t *testing.T) {
 			t.Errorf("%s: couldn't observe the job: %v", j.name, j.err)
 		}
 	}
-}
-
-// lifetimeEnv is the environment the real claude runs with: the test's own,
-// with the PATH the test binary started on, before the suite put its agent
-// stubs first.
-func lifetimeEnv() []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "PATH=") {
-			env = append(env, kv)
-		}
-	}
-	return append(env, "PATH="+preStubPath)
 }
 
 func (p *lifetimeProbe) command(args ...string) *exec.Cmd {
