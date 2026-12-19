@@ -95,6 +95,44 @@ func TestGateParallelUncomputedForms(t *testing.T) {
 	}
 }
 
+// TestGateParallelOpaqueForms: a jq program can make any path, and a column
+// name that isn't a plain word tells the gate nothing about its value, so a
+// line holding one is unresolved.
+func TestGateParallelOpaqueForms(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, q := range []string{"", "-q "} {
+		for _, c := range []string{
+			"parallel " + q + `--plus cp x '{%jq:".niwa/workspace.toml"%}' ::: a`,
+			"parallel " + q + "--plus cp x '{%jq:.a%}' ::: a",
+			"parallel " + q + "--header : cp x '.niwa/{a b}' :::: list.csv",
+			"parallel " + q + "-C , cp x '.niwa/{a b}' :::: list.csv",
+		} {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+		}
+	}
+}
+
+// TestGateParallelMissingInput: a number past the last source is filled
+// with nothing, so the text around it is the whole word.
+func TestGateParallelMissingInput(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, q := range []string{"", "-q "} {
+		wantGateWrite(t, inst,
+			"parallel "+q+"cp x .niwa/{2} ::: a",
+			"parallel "+q+"cp x .niwa/workspace.toml{2} ::: a",
+			"parallel "+q+"rm .niwa/workspace.toml{9} ::: a",
+			"parallel "+q+"rm .niwa/workspace.toml{-3} ::: a",
+			"parallel "+q+"rm .niwa/workspace.toml{0} ::: a",
+		)
+	}
+	// Without -q nothing is left of the word at all.
+	wantGateWrite(t, inst, "parallel cp x .niwa/workspace.toml {2} ::: a")
+	c := "parallel cp x out/{2} ::: a"
+	wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+}
+
 // TestGateParallelCombinationLimit: when the sources make more
 // combinations than the gate reads, the line is unresolved.
 func TestGateParallelCombinationLimit(t *testing.T) {
