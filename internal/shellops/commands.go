@@ -836,11 +836,45 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 		sc.dirKnown = false
 		return
 	}
+	// With -P a .. goes up from where a link before it leads, which only the
+	// file system can say, so the operand is kept as written beside the
+	// directory its names give. A later relative move carries it on.
+	if from, moved := c.physDirs[sc.dir]; physicalCd(argv) || moved && !path.IsAbs(a.val) {
+		if !moved {
+			from = sc.dir
+		}
+		raw := a.val
+		if !path.IsAbs(raw) {
+			raw = strings.TrimSuffix(from, "/") + "/" + raw
+		}
+		if !c.grow(0, len(raw)) {
+			sc.dirKnown = false
+			return
+		}
+		if c.physDirs == nil {
+			c.physDirs = map[string]string{}
+		}
+		c.physDirs[dir] = raw
+	}
 	// An absolute directory is known again after one that wasn't.
 	sc.dir, sc.dirKnown = dir, true
 	if path.IsAbs(a.val) {
 		sc.sourced = ""
 	}
+}
+
+// physicalCd reports a cd given -P, alone or among its short options, whose
+// operand holds a .. component.
+func physicalCd(argv []arg) bool {
+	if !strings.Contains("/"+argv[len(argv)-1].val+"/", "/../") {
+		return false
+	}
+	for _, a := range argv[1 : len(argv)-1] {
+		if len(a.val) > 1 && a.val[0] == '-' && a.val[1] != '-' && strings.Contains(a.val, "P") {
+			return true
+		}
+	}
+	return false
 }
 
 // stackIndex reports whether a is a literal +N or -N: a stack entry to cd,
@@ -3387,7 +3421,9 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, via string) {
 		}
 		c.addWrite(d.val, sc, via)
 		if dest != "" && !path.IsAbs(d.val) {
-			c.addWrite(path.Join(dest, d.val), sc, via)
+			// Not cleaned: a .. after a link in dest goes up from where
+			// the link leads.
+			c.addWrite(strings.TrimSuffix(dest, "/")+"/"+d.val, sc, via)
 		}
 	}
 }
@@ -4170,7 +4206,11 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		// file nobody knows.
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: sc.sourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
+	dir := sc.dirOrEmpty()
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via})
+	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
+		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via})
+	}
 }
 
 // addContentWrite records a file whose content the line produced. It is a

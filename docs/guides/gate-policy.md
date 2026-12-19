@@ -695,7 +695,8 @@ instance is missed:
   inside one of these directories isn't protected, and neither are
   `~/.parallel/tmp/` and `~/.parallel/semaphores/` with all they hold, where
   parallel keeps its own working files; a link or a `..` that leads out of
-  them is judged by where it leads. A repo's own `.parallel/`, `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
+  them is judged by where it leads. A repo's own `.parallel/`,
+  `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
   read it; those names are protected only in a relative path whose directory
   the gate can't tell, which could be the home directory.
 
@@ -736,8 +737,10 @@ combined short options such as `-al`, anywhere before a `--`, `--link` or
 an abbreviation of it, or any non-literal argument before a `--`, which may
 expand to `-l`), since its sources then share an inode with the new name.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
-`cp` and `ln`. Paths are compared after resolving `..` and every symlink,
-and an existing file with more than one link also by device and inode
+`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`..` after a link is read both ways, taken off by name and going up from
+where the link leads, and either one reaching a protected path is enough. An
+existing file with more than one link is also compared by device and inode
 against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home

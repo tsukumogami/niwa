@@ -51,6 +51,22 @@ func TestGateDotDotAfterALink(t *testing.T) {
 		"rm ~/.parallel/tmp/l/../config",
 		"cd ~/.parallel/tmp/l && echo x > ../config",
 		"cd ~/.parallel/tmp/l; tee ../config < x",
+		"cp -t ~/.parallel/tmp/l/.. config",
+		"mv x ~/.parallel/tmp/l/../config",
+		"mv ~/.parallel/tmp/l/../config x",
+		"ln -sf x ~/.parallel/tmp/l/../config",
+		"install -m 644 x ~/.parallel/tmp/l/../config",
+		"sed -i s/a/b/ ~/.parallel/tmp/l/../config",
+		"truncate -s 0 ~/.parallel/tmp/l/../config",
+		"rsync x ~/.parallel/tmp/l/../config",
+		"cd ~/.parallel/tmp/l && cp x ../config",
+		"pushd ~/.parallel/tmp/l && echo x > ../config",
+		"(cd ~/.parallel/tmp/l && mv x ../config)",
+		"bash -c 'cd ~/.parallel/tmp/l && echo x > ../config'",
+		// cd -P goes up from where the link leads.
+		"cd -P ~/.parallel/tmp/l/.. && echo x > config",
+		"cd ~/.parallel/tmp && cd -P l/.. && rm -f config",
+		"cd -P ~/.parallel/tmp/l/../tmp && cd .. && echo x > config",
 	} {
 		wantVerdict(t, c, run(c), gate.VerdictDeny, names)
 	}
@@ -62,6 +78,10 @@ func TestGateDotDotAfterALink(t *testing.T) {
 		"cd ~/.parallel/tmp/ok && echo x > ../f",
 		"echo x > wa/../f",
 		"cd wa && echo x > ../f",
+		// A plain cd takes the .. off by name, so this stays in tmp.
+		"cd ~/.parallel/tmp/l/.. && echo x > config",
+		"cd -P ~/.parallel/tmp/ok/.. && echo x > f",
+		"cd -P wa/.. && echo x > f",
 	} {
 		wantVerdict(t, c, run(c), gate.VerdictNone)
 	}

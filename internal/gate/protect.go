@@ -72,32 +72,55 @@ var claudeDirs = []string{"hooks", "skills", "commands", "agents"}
 // or a directory holding any of these. A relative p resolves against
 // env.Cwd; with no Cwd it is matched by pattern only. The path is compared
 // as written and with every symlink resolved (the final component
-// included), with case folded, and an existing file is also compared by
-// identity against the concrete protected files, so a hard link doesn't
-// hide one.
+// included), a .. after a link read both ways (see pathReadings), with case
+// folded, and an existing file is also compared by identity against the
+// concrete protected files, so a hard link doesn't hide one.
 func ProtectedWrite(p string, env PathEnv) bool {
 	if p == "" {
 		return false
 	}
-	if !filepath.IsAbs(p) {
-		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
-			cs := splitFold(filepath.Clean(p))
-			return patternProtected(cs) || !env.noParallel && parallelNamed(cs)
-		}
-		p = filepath.Join(env.Cwd, p)
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		cs := splitFold(filepath.Clean(p))
+		return patternProtected(cs) || !env.noParallel && parallelNamed(cs)
 	}
-	p = filepath.Clean(p)
 	a := newAnchors(env)
-	resolved := resolvePath(p)
-	for _, q := range []string{p, resolved} {
-		if patternProtected(splitFold(q)) || a.covers(q) {
+	if patternProtected(splitFold(written)) || a.covers(written) {
+		return true
+	}
+	for _, r := range resolved {
+		if patternProtected(splitFold(r)) || a.covers(r) || holdsProtected(r) || a.sameFile(r) {
 			return true
 		}
 	}
-	if holdsProtected(resolved) {
-		return true
+	return false
+}
+
+// pathReadings returns the paths a write to p can mean: p made absolute from
+// cwd and cleaned, and that with its symlinks resolved. A shell's cd and a
+// tool that cleans its paths take a .. off by name; the system goes up from
+// where a link before it leads. So resolved holds the cleaned path's answer
+// and, when it differs, the answer for p as given. ok is false for a
+// relative p with no absolute cwd.
+func pathReadings(p, cwd string) (written string, resolved []string, ok bool) {
+	if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(cwd) {
+			return "", nil, false
+		}
+		p = joinRaw(cwd, p)
 	}
-	return a.sameFile(resolved)
+	written = filepath.Clean(p)
+	resolved = []string{resolvePath(written)}
+	if r := resolveExact(p); r != resolved[0] {
+		resolved = append(resolved, r)
+	}
+	return written, resolved, true
+}
+
+// joinRaw joins dir and p without cleaning, so a .. in p still comes after
+// the link it follows.
+func joinRaw(dir, p string) string {
+	return strings.TrimSuffix(dir, string(filepath.Separator)) + string(filepath.Separator) + p
 }
 
 // ParallelConfigWrite reports whether p is a path ProtectedWrite protects
@@ -114,20 +137,23 @@ func ParallelConfigWrite(p string, env PathEnv) bool {
 // WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
 // wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
 // marker (on), its needed stamp, its records under sessions/ or its log. It
-// is matched as written and with every symlink resolved. A relative p
-// resolves against env.Cwd, as ProtectedWrite does.
+// is matched as written and with every symlink resolved, through the same
+// readings as ProtectedWrite. A relative p resolves against env.Cwd, as
+// ProtectedWrite does.
 func WakeWrite(p string, env PathEnv) bool {
 	if p == "" {
 		return false
 	}
-	if !filepath.IsAbs(p) {
-		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
-			return inWakeTree(splitFold(filepath.Clean(p)))
-		}
-		p = filepath.Join(env.Cwd, p)
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return inWakeTree(splitFold(filepath.Clean(p)))
 	}
-	p = filepath.Clean(p)
-	return inWakeTree(splitFold(p)) || inWakeTree(splitFold(resolvePath(p)))
+	for _, q := range append(resolved, written) {
+		if inWakeTree(splitFold(q)) {
+			return true
+		}
+	}
+	return false
 }
 
 var fWake = foldKey("wake")
@@ -161,7 +187,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		case filepath.IsAbs(w.Dir):
 			e.Cwd = w.Dir
 		case env.Cwd != "":
-			e.Cwd = filepath.Join(env.Cwd, w.Dir)
+			e.Cwd = joinRaw(env.Cwd, w.Dir)
 		default:
 			e.Cwd = ""
 		}
@@ -203,24 +229,26 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 // directory or file below it (. at an instance or workspace root). It
 // decides only the reason's wording, never whether the write is denied.
 func enclosesProtected(p string, env PathEnv) bool {
-	if !filepath.IsAbs(p) {
-		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
-			return false
-		}
-		p = filepath.Join(env.Cwd, p)
-	}
-	p = filepath.Clean(p)
-	resolved := resolvePath(p)
-	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
 		return false
 	}
 	a := newAnchors(env)
-	for _, q := range []string{p, resolved} {
+	for _, q := range append([]string{written}, resolved...) {
 		if patternProtected(splitFold(q)) || a.inside(q) {
 			return false
 		}
 	}
-	return holdsProtected(resolved) || a.holdsBelow(p) || a.holdsBelow(resolved)
+	for i, r := range resolved {
+		if info, err := os.Stat(r); err != nil || !info.IsDir() {
+			continue
+		}
+		// The first is the written path's own answer.
+		if holdsProtected(r) || a.holdsBelow(r) || i == 0 && a.holdsBelow(written) {
+			return true
+		}
+	}
+	return false
 }
 
 // inside reports whether q lies in a protected tree or is a protected file
@@ -609,8 +637,12 @@ func newAnchors(env PathEnv) *anchors {
 func withResolved(ps []string) []string {
 	out := append([]string(nil), ps...)
 	for _, p := range ps {
-		if r := resolvePath(filepath.Clean(p)); r != p {
+		r := resolvePath(filepath.Clean(p))
+		if r != p {
 			out = append(out, r)
+		}
+		if e := resolveExact(p); e != r && e != p {
+			out = append(out, e)
 		}
 	}
 	return out
@@ -854,8 +886,16 @@ func joinIf(base string, parts ...string) string {
 // resolvePath resolves every symlink in the absolute, cleaned path p, the
 // final component included, without requiring the path to exist: the part
 // past the first missing component is appended as written. A link loop or a
-// path past maxLinkHops stops resolution where it got to.
-func resolvePath(p string) string {
+// path past maxLinkHops stops resolution where it got to. A .. inside a
+// link's own target is taken off by name.
+func resolvePath(p string) string { return resolveLinks(p, true) }
+
+// resolveExact is resolvePath for an absolute path that may hold a .., in p
+// or in a link's target: each goes up from where the links before it lead,
+// as the system's own lookup does.
+func resolveExact(p string) string { return resolveLinks(p, false) }
+
+func resolveLinks(p string, cleanTargets bool) string {
 	vol := filepath.VolumeName(p)
 	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := vol + string(filepath.Separator)
@@ -884,9 +924,11 @@ func resolvePath(p string) string {
 			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
 		}
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(cur, target)
+			target = joinRaw(cur, target)
 		}
-		target = filepath.Clean(target)
+		if cleanTargets {
+			target = filepath.Clean(target)
+		}
 		tv := filepath.VolumeName(target)
 		parts := strings.Split(strings.TrimPrefix(target[len(tv):], string(filepath.Separator)), string(filepath.Separator))
 		rest = append(parts, rest[i+1:]...)
@@ -901,24 +943,47 @@ func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 // expandGlob expands a glob path against the filesystem the way a shell
 // would, with case folded and leading dots matched (both only widen the
 // set). over is set when it reads more than MaxGlobEntries directory
-// entries or finds more than MaxGlobMatches matches.
+// entries or finds more than MaxGlobMatches matches. A pattern holding a ..
+// is expanded as written, the .. going up from where a link leads, and
+// cleaned, with the bounds applied to each.
 func expandGlob(pattern, cwd string) (matches []string, over bool) {
 	if !filepath.IsAbs(pattern) {
-		pattern = filepath.Join(cwd, pattern)
+		pattern = joinRaw(cwd, pattern)
 	}
-	pattern = filepath.Clean(pattern)
+	clean := filepath.Clean(pattern)
+	matches, over = expandGlobPath(clean)
+	if over || !hasDotDot(pattern) {
+		return matches, over
+	}
+	raw, over := expandGlobPath(pattern)
+	return append(matches, raw...), over
+}
+
+// hasDotDot reports a .. component in p.
+func hasDotDot(p string) bool {
+	for _, c := range strings.Split(p, string(filepath.Separator)) {
+		if c == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// expandGlobPath expands one absolute pattern, its .. components kept in the
+// matches.
+func expandGlobPath(pattern string) (matches []string, over bool) {
 	vol := filepath.VolumeName(pattern)
 	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := []string{vol + string(filepath.Separator)}
 	entries := 0
 	for _, c := range parts {
-		if c == "" {
+		if c == "" || c == "." {
 			continue
 		}
 		var next []string
 		if !hasGlob(c) {
 			for _, d := range cur {
-				next = append(next, filepath.Join(d, c))
+				next = append(next, joinRaw(d, c))
 			}
 			cur = next
 			continue
@@ -936,7 +1001,7 @@ func expandGlob(pattern, cwd string) (matches []string, over bool) {
 			for _, e := range list {
 				ok, err := filepath.Match(fc, foldKey(e.Name()))
 				if err != nil || ok {
-					next = append(next, filepath.Join(d, e.Name()))
+					next = append(next, joinRaw(d, e.Name()))
 					if len(next) > MaxGlobMatches {
 						return nil, true
 					}

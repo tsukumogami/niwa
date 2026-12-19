@@ -55,13 +55,17 @@ type classifier struct {
 	contentPaths      map[string]bool
 	contentBases      map[string]bool
 	contentBasesNoDir map[string]bool
-	refs              []RefTarget
-	steps             int
-	tripped           bool
-	scripts           map[string]bool
-	relWF             map[string]bool
-	prot              map[string]bool
-	ro                map[string]bool
+	// physDirs gives, for a directory a cd -P reached through a .., the
+	// path as written, for the gate to resolve: addWrite records a relative
+	// target in both.
+	physDirs map[string]string
+	refs     []RefTarget
+	steps    int
+	tripped  bool
+	scripts  map[string]bool
+	relWF    map[string]bool
+	prot     map[string]bool
+	ro       map[string]bool
 	// ifsSet records that the line may assign IFS somewhere. bash splits an
 	// unquoted expansion at IFS characters, so under a changed IFS
 	// `X=gh_pr_merge_12; $X` runs gh pr merge 12. Classify then walks the
