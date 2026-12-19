@@ -8,6 +8,7 @@ package filelock
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 )
 
@@ -31,6 +32,25 @@ func CanonicalPath(p string) string {
 		p = abs
 	}
 	return filepath.Clean(resolveExistingPrefix(filepath.Clean(p)))
+}
+
+// OnDiskPath is CanonicalPath in the letter case the file system stores, where
+// the file system finds a name in any case. Use it to tell whether two paths
+// name one directory. CanonicalPath keeps the case it was given, and the lock
+// and state directory names hashed from it stay as they are.
+func OnDiskPath(p string) string {
+	c := CanonicalPath(p)
+	for d, rest := c, ""; ; {
+		if _, err := os.Lstat(d); err == nil {
+			return filepath.Join(caseOnDisk(d), rest)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return c
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+		d = parent
+	}
 }
 
 // resolveExistingPrefix resolves the symlinks of the longest existing prefix

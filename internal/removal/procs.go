@@ -8,10 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
 // listTimeout bounds the one process listing a pass takes. A variable so a
@@ -64,8 +67,9 @@ func (e *Env) ListProcesses(ctx context.Context) *Listing {
 }
 
 // dirForms is a directory as given, cleaned, plus its symlink-resolved form
-// when that differs, so a process path the OS reports through the resolved
-// form (macOS reports /private/var for /var) still matches.
+// and that form in its on-disk case, each when it differs, so a process path
+// the OS reports through the resolved form (macOS reports /private/var for
+// /var, and every name in the case it is stored in) still matches.
 type dirForms struct {
 	name  string
 	forms []string
@@ -78,6 +82,9 @@ func formsOf(dir string) (dirForms, bool) {
 	clean := filepath.Clean(dir)
 	d := dirForms{name: dir, forms: []string{clean}}
 	if r, err := filepath.EvalSymlinks(clean); err == nil && r != clean {
+		d.forms = append(d.forms, r)
+	}
+	if r := filelock.OnDiskPath(clean); !slices.Contains(d.forms, r) {
 		d.forms = append(d.forms, r)
 	}
 	return d, true

@@ -289,7 +289,33 @@ func ReadSessionMapping(workspaceRoot, sessionID string) (SessionMapping, error)
 	if err := json.Unmarshal(data, &m); err != nil {
 		return SessionMapping{}, fmt.Errorf("parsing session mapping %s: %w", sessionID, err)
 	}
+	m.InstancePath = underRoot(workspaceRoot, m.InstancePath)
 	return m, nil
+}
+
+// underRoot returns a recorded instance path as a child of workspaceRoot when
+// the directory it was recorded in is that root under another spelling (a
+// symlink, another case where the file system finds either), and unchanged
+// otherwise. A mapping keeps the spelling of the command that wrote it, while
+// its readers match it against instances listed under the root as they were
+// given it; unmatched, an instance reads as one no session owns.
+func underRoot(workspaceRoot, instancePath string) string {
+	if instancePath == "" || !filepath.IsAbs(instancePath) {
+		return instancePath
+	}
+	parent, root := filepath.Dir(filepath.Clean(instancePath)), filepath.Clean(workspaceRoot)
+	if parent == root {
+		return instancePath
+	}
+	a, err := os.Stat(parent)
+	if err != nil {
+		return instancePath
+	}
+	b, err := os.Stat(root)
+	if err != nil || !os.SameFile(a, b) {
+		return instancePath
+	}
+	return filepath.Join(root, filepath.Base(instancePath))
 }
 
 // ListSessionMappings returns every session mapping recorded under the
@@ -326,6 +352,7 @@ func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
 		if err := json.Unmarshal(data, &m); err != nil {
 			continue
 		}
+		m.InstancePath = underRoot(workspaceRoot, m.InstancePath)
 		out = append(out, m)
 	}
 

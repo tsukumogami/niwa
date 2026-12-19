@@ -78,3 +78,9 @@ func InstanceLockPath(home, instancePath string) string {
 func CanonicalPath(p string) string {
 	return filelock.CanonicalPath(p)
 }
+
+// OnDiskPath returns CanonicalPath in the letter case the file system stores;
+// see filelock.OnDiskPath.
+func OnDiskPath(p string) string {
+	return filelock.OnDiskPath(p)
+}
