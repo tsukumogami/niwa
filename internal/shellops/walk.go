@@ -36,9 +36,12 @@ type classifier struct {
 	// (walkStmt): no assignment inside one ends a copy.
 	probeRead map[string]*scope
 	probeHold int
-	ops       []Operation
-	opSeen    map[string]bool
-	cmds      []Command
+	// lostRead: the shell text being walked read a positional parameter
+	// the walker can't place, so unplacedWrites probes it (shell).
+	lostRead bool
+	ops      []Operation
+	opSeen   map[string]bool
+	cmds     []Command
 	// captured counts the pipes' left sides, substitutions, compound
 	// commands with an output redirect and lists after a bare exec with
 	// one, that the walk is inside: a command's output there is read by the
@@ -462,8 +465,8 @@ type scope struct {
 	// posFrom, when not 0, is the first positional parameter the walker
 	// can't place: a word of unknown field count was bound before it
 	// (bindPositional), or a shift it didn't follow ran (losePositional,
-	// which makes it 1). Reading it or a later one, $#, $@ or $* is
-	// unresolved (lostPositional).
+	// which makes it 1). It, a later one, $@ or $* may be any of the words
+	// the shell was given (lostPositional, unplacedWrites).
 	posFrom  int
 	aliases  map[string]*alias
 	dir      string
@@ -1138,7 +1141,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		return
 	}
 	if lost {
-		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+		c.lostRead = true
 	}
 	for _, it := range items {
 		if it.literal || it.glob {
@@ -1508,28 +1511,29 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 				c.paramAssign(x, sc, depth, via)
 			}
 			// A positional parameter the walker can't place may hold any
-			// of the words the shell was given.
+			// of the words the shell was given: whether the text writes
+			// one is asked once it's read (unplacedWrites).
 			if x.Param != nil && lostPositional(sc, x.Param.Value) {
-				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+				c.lostRead = true
 			}
 			// ${!x} reads the variable x's value names, subscript and all.
 			// An unknown x stays unresolved by design: its value may name
 			// a($(cmd)). ${!a[@]} and ${!prefix*} list names instead.
 			if x.Excl && x.Param != nil && x.Names == 0 && x.Index == nil {
-				// x naming $# or a positional parameter the walker doesn't
-				// know (n=#; ${!n} with $# unknown) is unresolved as ${!#}
-				// is: the value names a parameter it can't place.
+				// x naming $# (n=#; ${!n}) is unresolved as ${!#} is when
+				// the count isn't known, and with an operator.
 				v, ok := sc.lookup(x.Param.Value)
 				if !ok || hasSubstText(v) {
 					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
-				} else if v == "#" || positionalName(v) {
-					// With an operator (${!n:-x}) too: the walker gives no
-					// value for one, so the parameter named isn't placed.
-					if _, known := sc.lookup(v); !known || lostPositional(sc, v) {
-						c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
-					} else if _, ok := c.paramValue(x, sc); !ok {
+				} else if v == "#" {
+					if _, ok := c.paramValue(x, sc); !ok {
 						c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
 					}
+				} else if _, plain := indirectName(x, sc); positionalName(v) && (!plain || lostPositional(sc, v)) {
+					// x naming a positional parameter reads it, and with an
+					// operator (${!n:-x}) the walker gives no value for it,
+					// so it isn't placed either.
+					c.lostRead = true
 				}
 			}
 			// An indexed array's subscript and a slice are arithmetic.
@@ -2678,11 +2682,18 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 // positional parameter nothing binds ($2 under find -exec ... {} +, $1
 // after shift) or a variable read filled is the matched file, and so is
 // any expansion of one, or of a variable holding the match, that still
-// names a file (${1%.x}, ${f#./}). A length, a set test or a list of names
-// is no file.
+// names a file (${1%.x}, ${f#./}). So is ${!n} with an operator (${!n:-x})
+// where n names a positional parameter, bound or not, since the walker
+// gives no value for one. A length, a set test or a list of names is no
+// file.
 func (c *classifier) probeParam(p *syntax.ParamExp, sc *scope) (string, bool) {
 	if t, ok := indirectName(p, sc); ok {
 		return c.probeName(t, sc)
+	}
+	if p.Excl && p.Param != nil && p.Names == 0 && p.Index == nil {
+		if v, ok := sc.lookup(p.Param.Value); ok && positionalName(v) {
+			return findMatch, true
+		}
 	}
 	if p.Param == nil || p.Excl || p.Length || p.IsSet || p.Names != 0 {
 		return "", false
