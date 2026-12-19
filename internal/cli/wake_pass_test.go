@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,10 +32,11 @@ const (
 // session with no launch record), and passCore in retaskCore's place.
 type wakePassFixture struct {
 	*answerFixture
-	cores   []string // the session ids handed to retaskCore
-	sent    int      // turns passCore would have sent
-	refusal error    // when set, passCore refuses with it and runs no hook
-	prompts []string // the turn each sent wake carried
+	cores   []string   // the session ids handed to retaskCore
+	sent    int        // turns passCore would have sent
+	refusal error      // when set, passCore refuses with it and runs no hook
+	mu      sync.Mutex // guards cores, sent and prompts: the pass delivers at once
+	prompts []string   // the turn each sent wake carried
 }
 
 const passWait = "w-1"
@@ -64,7 +66,9 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 		return v, nil
 	}
 	wakeRetaskCore = func(ctx context.Context, v workerView, c retaskCaller) (retaskResult, error) {
+		f.mu.Lock()
 		f.cores = append(f.cores, v.SessionID)
+		f.mu.Unlock()
 		if f.refusal != nil {
 			return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, f.refusal
 		}
@@ -80,8 +84,10 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 			_ = c.PostCommit(ctx, snap, res)
 			return res, err
 		}
+		f.mu.Lock()
 		f.sent++
 		f.prompts = append(f.prompts, c.Prompt)
+		f.mu.Unlock()
 		res := retaskResult{Outcome: retaskDelivered}
 		return res, c.PostCommit(ctx, snap, res)
 	}
