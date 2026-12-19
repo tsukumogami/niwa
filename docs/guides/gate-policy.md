@@ -417,20 +417,35 @@ and `--shebang`. `--rpl` and `--parens`, which define replace strings, are
 unresolved with a hint to use the built-in ones or `--plus`. The file a
 `--joblog` names (with or without its leading `+`), the `--results` path
 and the `--tmpdir` directory are files parallel writes, so a protected one
-is `gate-write`; one the gate can't read is unresolved. Without `-q`
-parallel joins its command's words with spaces and runs the result in a
-shell, quoting each input itself, so the gate reads them the same way, as
-shell text with each unquoted replace string standing for one quoted
-input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running `gh pr
-merge`, and a word it can't read there makes the line unresolved. A replace
-string the command already puts inside quotes, or after a backslash
-(`parallel "echo '{}'" ::: a`, `parallel echo "'" {} "'" ::: a`), is
-unresolved too, since the input's own quoting then meets the command's and
-the input can end it; drop the quotes around `{}`. With or without `-q`,
-each literal `:::` input is also read in the replace string's place (or at
-the end), so `parallel -q cp x {} ::: <path>` writes `<path>` as `cp x
-<path>` does. Any other command whose
-words could become a niwa line at run
+is `gate-write`; one the gate can't read is unresolved, and so is one
+holding a replace string (`--results out/{}`), with a hint to name a plain
+path. An unresolved `parallel` line still has its command read wherever the
+command can be found, so a gated operation in it gets its own verdict too.
+
+Without `-q` parallel joins its command's words with spaces and runs the
+result in a shell, quoting each input itself, so the gate reads them the
+same way, as shell text with each unquoted replace string standing for one
+quoted input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running
+`gh pr merge`, and a word it can't read there makes the line unresolved. The
+replace strings are parallel's own (`{}`, `{.}`, `{/}`, `{//}`, `{/.}`, the
+same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
+replace-string options name, and the ones `--plus` and `--header` add; other
+braces (`"${OUT}/"`, `awk '{print}'`) are the command's own. The gate parses
+the text to see where each replace string stands. One anywhere but in an
+unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
+`parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a
+here-document, a comment, or a `${...}` or arithmetic expansion. There the
+input's own quoting meets the command's and the input can end it, so drop
+the quotes around `{}`. `{#}` and `{%}` are numbers and can stand anywhere.
+Text the shell can't parse is unresolved.
+
+With or without `-q`, the command is also read with the literal `:::` inputs
+in the replace strings' places (or at the end), so `parallel -q cp x {1} :::
+<path>` writes `<path>` as `cp x <path>` does, and `cp x <dir>/{}` writes the
+file the input names there. The gate reads 32 literal inputs; a line with
+more is unresolved, with a hint to split it.
+
+Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
 denies any line holding `bind-root` as a whole word in any case, which
