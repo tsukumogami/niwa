@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +41,23 @@ func TestEnclosingWorkspaceRoot_CheckoutInsideInstance(t *testing.T) {
 	}
 	if got, err := enclosingWorkspaceRoot(lone); err != nil || got != lone {
 		t.Errorf("enclosingWorkspaceRoot(%s) = %q, %v; want %q", lone, got, err, lone)
+	}
+
+	// An instance reached through a link from under another directory
+	// holding .niwa/workspace.toml is refused, not given that directory.
+	other := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(other, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, ".niwa", "workspace.toml"), []byte("\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "alpha"), filepath.Join(other, "alpha")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, dir := range []string{filepath.Join(other, "alpha"), filepath.Join(other, "alpha", "public", "dot-niwa")} {
+		if got, err := enclosingWorkspaceRoot(dir); err == nil || !strings.Contains(err.Error(), "through a link") {
+			t.Errorf("enclosingWorkspaceRoot(%s) = %q, %v; want a refusal naming the link", dir, got, err)
+		}
 	}
 }
