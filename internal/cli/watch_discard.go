@@ -588,9 +588,6 @@ type discarder struct {
 	writable []string
 }
 
-// discard is discardWhy's reason alone.
-func (d *discarder) discard(row discardRow) string { return d.discardWhy(row).Reason }
-
 // deleteStagedRecordFunc is the seam over watch.DeleteStagedRecord for
 // discard's last step, so a test can make the delete fail.
 var deleteStagedRecordFunc = watch.DeleteStagedRecord

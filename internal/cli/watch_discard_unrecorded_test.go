@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -31,11 +32,42 @@ func unrecordedReview(t *testing.T) (*discardEnv, watch.StagedRecord, string) {
 	t.Helper()
 	d, rec, jobDir := judgeFirstReview(t)
 	d.destroyForReal()
+	writeReviewMapping(io.Discard, d.root, rec)
+	if _, err := workspace.ReadSessionMapping(d.root, unrecordedID); err != nil {
+		t.Fatal(err)
+	}
 	rec.SessionID, rec.ShortID = "", ""
 	if err := watch.SaveStagedRecord(d.root, rec); err != nil {
 		t.Fatal(err)
 	}
 	return d, rec, jobDir
+}
+
+// With no session id on the record, only a watch mapping that names the
+// review's instance goes with it.
+func TestRemoveReviewMapping_ARecordWithNoSessionID(t *testing.T) {
+	root := t.TempDir()
+	instance := filepath.Join(root, "instance")
+	ids := map[string]workspace.SessionMapping{
+		unrecordedID:                           {Origin: workspace.MappingOriginWatch, InstancePath: instance},
+		secondID:                               {Origin: workspace.MappingOriginDispatch, InstancePath: instance},
+		"abcd1234-0000-4000-8000-0000000000aa": {Origin: workspace.MappingOriginWatch, InstancePath: instance + "-2"},
+	}
+	for id, m := range ids {
+		m.SessionID, m.InstanceName = id, filepath.Base(m.InstancePath)
+		if err := workspace.WriteSessionMapping(root, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := removeReviewMapping(root, watch.StagedRecord{InstancePath: instance}); err != nil {
+		t.Fatal(err)
+	}
+	for id := range ids {
+		_, err := workspace.ReadSessionMapping(root, id)
+		if gone := errors.Is(err, fs.ErrNotExist); gone != (id == unrecordedID) {
+			t.Errorf("mapping %s: %v", id, err)
+		}
+	}
 }
 
 // addSession lists another, stopped session in dir.

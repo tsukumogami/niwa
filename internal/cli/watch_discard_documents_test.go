@@ -46,6 +46,9 @@ func documentDiscarder(t *testing.T, f *watchDecideFixture) (*discarder, *bytes.
 	return d, &out, destroyed, c
 }
 
+// discard is discardWhy's reason alone.
+func (d *discarder) discard(row discardRow) string { return d.discardWhy(row).Reason }
+
 func (f *watchDecideFixture) discardRow() discardRow {
 	return discardRow{handle: decideTestHandle, rec: f.rec}
 }
