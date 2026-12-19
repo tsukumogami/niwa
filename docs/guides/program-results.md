@@ -268,9 +268,10 @@ without `--json`.
 A target that names a review `niwa watch` staged, by its handle, session id or
 short id, is a follow-up: the prompt goes to the review session as its next
 turn, and the same `niwa.retask/v1` document reports it, with `session` the
-review's identity (a review has no dispatch id). A follow-up writes nothing to
-the review's staged record, so its `drafted_commit` and `dispatched_sha` stay
-as they were, and it records its wake in the session's state ledger as any
+review's identity (a review has no dispatch id). The only change a follow-up
+makes to the review's staged record is its settings digest, when re-applying
+the review's settings rewrote `.claude/settings.json`, so its `drafted_commit`
+and `dispatched_sha` stay as they were, and it records its wake in the session's state ledger as any
 retask does. Before anything is locked it checks the staged record: no session
 id gives `no-session-id`; no launch options digest, no settings digest or an
 instance path niwa didn't derive gives `invalid-record` (a review staged before
