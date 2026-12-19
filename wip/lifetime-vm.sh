@@ -4,7 +4,7 @@
 #
 # Run it once, as yourself, from a plain terminal outside any agent session:
 #
-#   sh lifetime-vm.sh <workdir> [branch] [ssh-port] [seed-port]
+#   sh lifetime-vm.sh <workdir> [branch] [ssh-port] [seed-port] [test]
 #
 #   <workdir>   a new or empty directory; everything the script writes goes
 #               here (image, disk, seed, ssh key, logs). Nothing else on this
@@ -12,6 +12,9 @@
 #   branch      niwa branch the guest checks out (feat/wake-lifetime-probe)
 #   ssh-port    host loopback port forwarded to the guest's ssh (2222)
 #   seed-port   host loopback port the cloud-init seed is served on (8711)
+#   test        the live probe to print the command for
+#               (TestBackgroundProcessLifetime); TestDialogClearOnArmedHost
+#               adds the seed, wake-on and arm steps before it
 #
 # It needs no sudo. It needs qemu-system-x86_64, qemu-img, curl, sha256sum,
 # ssh, ssh-keygen and python3 on PATH, and read-write access to /dev/kvm.
@@ -27,11 +30,12 @@ set -eu
 
 die() { printf 'lifetime-vm: %s\n' "$*" >&2; exit 1; }
 
-[ $# -ge 1 ] || die "usage: sh lifetime-vm.sh <workdir> [branch] [ssh-port] [seed-port]"
+[ $# -ge 1 ] || die "usage: sh lifetime-vm.sh <workdir> [branch] [ssh-port] [seed-port] [test]"
 WORK=$1
 BRANCH=${2:-feat/wake-lifetime-probe}
 SSH_PORT=${3:-2222}
 SEED_PORT=${4:-8711}
+TEST=${5:-TestBackgroundProcessLifetime}
 
 GO_VERSION=1.26.0
 CLAUDE_MIN=2.1.314
@@ -43,6 +47,13 @@ case $BRANCH in
   *[!A-Za-z0-9._/-]*|'') die "branch name has characters this script won't pass on: $BRANCH" ;;
 esac
 case $SSH_PORT$SEED_PORT in *[!0-9]*) die "ports must be numbers" ;; esac
+case $TEST in
+  Test*) ;;
+  *) die "the test name must start with Test: $TEST" ;;
+esac
+case $TEST in
+  *[!A-Za-z0-9_]*) die "test name has characters this script won't pass on: $TEST" ;;
+esac
 case $WORK in *[!A-Za-z0-9._/-]*) die "keep <workdir> to letters, digits and . _ / -, so the commands it prints copy cleanly" ;; esac
 
 for c in qemu-system-x86_64 qemu-img curl sha256sum ssh ssh-keygen python3; do
@@ -125,6 +136,7 @@ write_files:
       mkdir -p probe-parent
       cd niwa
       go vet -tags live ./internal/cli/
+      go install ./cmd/niwa
       { go version; echo "claude \$v"; git rev-parse HEAD; } > "\$HOME/READY"
 runcmd:
   - [sh, -c, "/usr/local/sbin/lifetime-root.sh > /var/log/lifetime-setup.log 2>&1 || touch /home/probe/FAILED"]
@@ -166,7 +178,24 @@ case $state in
 esac
 $SSH cat READY
 
-# (5) Next steps.
+# (5) Next steps. The dialog-clear probe needs the switch on and the host
+# armed first, and a fresh VM's observer record must be seeded before arm
+# accepts it; the seed test refuses outside a VM.
+PROBE="cd ~/niwa && NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=\$HOME/probe-parent go test -tags live -count=1 -timeout 40m -run $TEST -v ./internal/cli/"
+if [ "$TEST" = TestDialogClearOnArmedHost ]; then
+  PRE="3. Seed the VM's observer record, then turn the wake switch on and arm
+   the host, typing the code each shows (the seeded record makes the arm
+   meaningless in this VM, which is fine only because it's thrown away):
+     cd ~/niwa && NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -run TestDialogClearSeedObserverRecord -v ./internal/cli/
+     niwa wake on
+     niwa observe arm --guard-reads-wake-record
+
+4. Run the probe (about 15 minutes):"
+  LAST=5
+else
+  PRE="3. Run the probe (about 22 minutes):"
+  LAST=4
+fi
 cat <<EOF
 
 lifetime-vm: the VM is ready. Left for you:
@@ -179,9 +208,9 @@ lifetime-vm: the VM is ready. Left for you:
      cd ~/probe-parent && claude
    (inside it: /login, follow the link, then /exit)
 
-3. Run the probe (about 22 minutes):
-     cd ~/niwa && NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=\$HOME/probe-parent go test -tags live -count=1 -timeout 40m -run TestBackgroundProcessLifetime -v ./internal/cli/
+$PRE
+     $PROBE
 
-4. When done, stop the VM and remove everything:
+$LAST. When done, stop the VM and remove everything:
      kill \$(cat $WORK/qemu.pid) && rm -rf $WORK
 EOF
