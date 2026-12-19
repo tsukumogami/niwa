@@ -565,6 +565,14 @@ rest), stays protected, as does a brief that's a symlink to one of those
 files or a hard link to `workspace.toml` or `authority.json`, and a `.claude`
 or `.git` directory under it.
 
+A write under `~/.niwa/wake/` (the wake pass's switch `on`, its records under
+`sessions/` and the `needed` stamp) is `gate-write` like the rest of
+`~/.niwa/`, but its reason names the wake pass's files rather than the gate's
+own, and `niwa gate explain` shows the operation's reason as `wake-files`.
+Only niwa writes them: a session that could write the switch would turn the
+wake pass on without the person's confirmation, and one that could write a
+record could mark a wait woken or held.
+
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable

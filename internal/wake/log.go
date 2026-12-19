@@ -19,12 +19,14 @@ import (
 // LogSchema is the schema each wake log line carries.
 const LogSchema = "niwa.wake.log/v1"
 
-// The events a wake log line names. Later steps add held, outcome-lost,
-// alerted, skipped, deferred and pass-gap.
+// The events a wake log line names. Later steps add alerted, skipped,
+// deferred and pass-gap.
 const (
+	EventHeld            = "held"
 	EventDelivered       = "delivered"
 	EventSentUnconfirmed = "sent-unconfirmed"
 	EventRefused         = "refused"
+	EventOutcomeLost     = "outcome-lost"
 	EventCantTell        = "cant-tell"
 )
 
@@ -58,6 +60,19 @@ func logLockPath(home string) string { return filepath.Join(hostdir.WakeDir(home
 // lock, held only for the append. The file is 0600, opened for append
 // without following a symlink.
 func AppendLog(home string, e Entry) error {
+	_, err := appendLog(home, e, false)
+	return err
+}
+
+// AppendLogChanged appends e as AppendLog does, unless the last line logged
+// for e's session has the same wait id and reason, so a refusal or hold met
+// again on every pass is written once. The last line is read under the log's
+// lock, with the append. It reports whether the line was written.
+func AppendLogChanged(home string, e Entry) (bool, error) {
+	return appendLog(home, e, true)
+}
+
+func appendLog(home string, e Entry, onlyChanged bool) (bool, error) {
 	e.Schema = LogSchema
 	if e.At.IsZero() {
 		e.At = time.Now()
@@ -65,23 +80,32 @@ func AppendLog(home string, e Entry) error {
 	e.At = e.At.UTC()
 	data, err := json.Marshal(e)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := ensureTree(home); err != nil {
-		return err
+		return false, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), logLockWait)
 	defer cancel()
 	release, err := filelock.WaitFileLock(ctx, logLockPath(home), "niwa wake", logLockWait)
 	if err != nil && !errors.Is(err, filelock.ErrLockUnsupported) {
-		return fmt.Errorf("taking the wake log's lock: %w", err)
+		return false, fmt.Errorf("taking the wake log's lock: %w", err)
 	}
 	if release != nil {
 		defer release()
 	}
+	if onlyChanged {
+		last, found, err := lastForSession(home, e.SessionID)
+		if err != nil {
+			return false, err
+		}
+		if found && last.WaitID == e.WaitID && last.Reason == e.Reason {
+			return false, nil
+		}
+	}
 	f, err := os.OpenFile(LogPath(home), os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		return fmt.Errorf("opening the wake log: %w", err)
+		return false, fmt.Errorf("opening the wake log: %w", err)
 	}
 	info, err := f.Stat()
 	if err == nil && !info.Mode().IsRegular() {
@@ -94,9 +118,24 @@ func AppendLog(home string, e Entry) error {
 		err = cerr
 	}
 	if err != nil {
-		return fmt.Errorf("appending to the wake log: %w", err)
+		return false, fmt.Errorf("appending to the wake log: %w", err)
 	}
-	return nil
+	return true, nil
+}
+
+// lastForSession is the last line the log holds for sessionID, and whether
+// it holds one.
+func lastForSession(home, sessionID string) (Entry, bool, error) {
+	entries, err := ReadLog(home)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].SessionID == sessionID {
+			return entries[i], true, nil
+		}
+	}
+	return Entry{}, false, nil
 }
 
 // ReadLog reads home's wake log, taking no lock. A line that doesn't parse or

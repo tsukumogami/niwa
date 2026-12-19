@@ -401,6 +401,13 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 	for _, kv := range gitOverrides {
 		argv = append(argv, "-c", kv)
 	}
+	if args[0] == "status" {
+		// A repository's own core.ignorecase=true makes git treat a
+		// directory named .Git, .GIT and the like as a git directory and
+		// leave what is under it out of the status. Only the command line
+		// overrides it, and nothing is written to the repository.
+		argv = append(argv, "-c", "core.ignorecase=false")
+	}
 	if o.excludesUnset {
 		argv = append(argv, "-c", "core.excludesFile=")
 	}
