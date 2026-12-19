@@ -165,6 +165,18 @@ func TestWatchDiscard_ARuleThatCantBeAskedKeepsTheWholeReview(t *testing.T) {
 			},
 			want: "the removal rule couldn't be asked: the jobs root can't be resolved",
 		},
+		// A jobs root the rule can't list reads to it as a session with no
+		// job directory.
+		"jobs root listing": {
+			arrange: func(t *testing.T, _ *discardEnv) {
+				home := t.TempDir()
+				writeTestFile(t, filepath.Join(home, ".claude", "jobs"), "not a directory\n")
+				prev := passHomeDir
+				passHomeDir = func() (string, error) { return home, nil }
+				t.Cleanup(func() { passHomeDir = prev })
+			},
+			want: "the removal rule couldn't be asked: the jobs root can't be listed",
+		},
 		"session facts": {
 			arrange: func(t *testing.T, _ *discardEnv) {
 				prev := unitSessionFactsFunc

@@ -575,8 +575,9 @@ For each review, in that order, discard:
    option that throws away unpushed work;
 6. waits, for at most 10 seconds, for the stopped session's own processes
    to leave the instance (see below);
-7. asks the whole rule once more, destroys the instance and deletes the
-   staged record, as a pass does for a review whose session is gone.
+7. asks the whole rule once more, about the instance alone now that the job
+   directory is gone, destroys the instance and deletes the staged record, as
+   a pass does for a review whose session is gone.
 
 Nothing is forced. A review is kept, with its record, and reported with the
 reason when another niwa command holds its instance, its record holds no
@@ -584,7 +585,11 @@ session id, the pre-removal command refuses it, the removal rule keeps it or
 can't be asked, or Claude Code won't stop or remove its session; discard goes
 on to the rest and exits 1 at the end. So a commit nobody pushed, in the
 instance or in the session's job directory, keeps the whole review. One kept
-at step 3 hasn't been touched: its session is still running.
+at step 3 hasn't been touched, its session included. If another command
+removed the instance in the meantime and the job directory is still there,
+discard keeps the review too, since the rule can't judge that directory
+alone: take what you want from it and dismiss the session in `claude agents`,
+and the next pass removes the record.
 
 When the instance can't be destroyed, discard reports the error, keeps the
 staged record and the session's mapping, and exits 1. The session is already

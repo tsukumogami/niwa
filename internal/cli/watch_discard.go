@@ -462,15 +462,21 @@ func discardedDraft(rec watch.StagedRecord) []string {
 // The rule has nothing to judge once the instance is gone, as when another
 // command removed it while discard waited for an answer. A job directory still
 // there would then go to claude rm unjudged, so it keeps the review.
+//
+// A jobs root that can't be listed reads to the rule as a session with no job
+// directory, so it is listed here first and keeps when it can't be. One that
+// doesn't exist holds no job directory.
 func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
-	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) {
-		jobsRoot, err := passJobsRoot()
-		if err != nil {
-			return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(jobsRootReason(err), 400))
-		}
-		if jobDirFor(jobsRoot, rec.SessionID) != "" {
-			return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory, which claude rm would delete")
-		}
+	jobsRoot, err := passJobsRoot()
+	if err != nil {
+		return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(jobsRootReason(err), 400))
+	}
+	if _, err := os.ReadDir(jobsRoot); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return failedWhy("the removal rule couldn't be asked: the jobs root can't be listed: " + removal.ScrubEvidence(err.Error(), 400))
+	}
+	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) && jobDirFor(jobsRoot, rec.SessionID) != "" {
+		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory, which claude rm would delete; " +
+			"keep what you want from that directory, then dismiss the session in claude agents, and the next pass removes the record")
 	}
 	verdict, unasked := judgeByRule(d.root, rollbackUnit{
 		InstancePath: rec.InstancePath,
