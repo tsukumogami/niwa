@@ -479,8 +479,11 @@ func (c *classifier) catalog() []Kind { return catalogFor(c.opts) }
 
 // scope is the shell state the walker tracks while it reads a line.
 type scope struct {
-	vars     map[string]string // literal assignments still usable
-	broken   bool              // a statement off the allowlist ran: no $NAME resolves any more
+	vars   map[string]string // literal assignments still usable
+	broken bool              // a statement off the allowlist ran: no $NAME resolves any more
+	// pos, once broken, holds the positional parameters a break kept
+	// (breakKeepingPositional): only they still resolve.
+	pos      map[string]string
 	aliases  map[string]*alias
 	dir      string
 	dirKnown bool
@@ -573,6 +576,9 @@ func (s *scope) setVar(name, v string) {
 		return
 	}
 	s.vars[name] = v
+	if s.broken && s.pos != nil && positionalVar(name) {
+		s.pos[name] = v
+	}
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -582,6 +588,7 @@ func (s *scope) setVar(name, v string) {
 // unsetVar forgets name's value: it is assigned, but not to a known value.
 func (s *scope) unsetVar(name string) {
 	delete(s.vars, name)
+	delete(s.pos, name)
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -709,6 +716,7 @@ func newScope(cwd string) *scope {
 func (s *scope) childScope() *scope {
 	n := s.clone()
 	n.vars = map[string]string{}
+	n.pos = nil
 	for k, v := range s.vars {
 		if s.exported[k] {
 			n.vars[k] = v
@@ -805,6 +813,12 @@ func (s *scope) clone() *scope {
 	for k, v := range s.vars {
 		n.vars[k] = v
 	}
+	if s.pos != nil {
+		n.pos = make(map[string]string, len(s.pos))
+		for k, v := range s.pos {
+			n.pos[k] = v
+		}
+	}
 	for k, v := range s.aliases {
 		n.aliases[k] = v
 	}
@@ -825,14 +839,44 @@ func (s *scope) dirOrEmpty() string {
 func (s *scope) breakVars() {
 	s.broken = true
 	s.vars = map[string]string{}
+	s.pos = nil
+}
+
+// breakKeepingPositional is breakVars for a call that can't change the
+// positional parameters, a function's: the shell gives the function its
+// own and puts the caller's back when it returns. The caller's stay known
+// through the break.
+func (s *scope) breakKeepingPositional() {
+	kept := map[string]string{}
+	for k, v := range s.vars {
+		if positionalVar(k) {
+			kept[k] = v
+		}
+	}
+	if s.broken {
+		for k, v := range s.pos {
+			kept[k] = v
+		}
+	}
+	s.breakVars()
+	s.pos = kept
+}
+
+// positionalVar reports a positional parameter's name, or $#, $@ or $*.
+func positionalVar(name string) bool {
+	return name == "#" || name == "@" || name == "*" || name != "" && name != "0" && isDigits(name)
 }
 
 func (s *scope) lookup(name string) (string, bool) {
 	// A run-time word is written back into re-parsed text as runTimeVar
 	// (see joinShell), so the name never resolves, whatever the line
 	// assigns it and however it spells the assignment.
-	if s.broken || name == runTimeVar {
+	if name == runTimeVar {
 		return "", false
+	}
+	if s.broken {
+		v, ok := s.pos[name]
+		return v, ok && positionalVar(name)
 	}
 	v, ok := s.vars[name]
 	return v, ok
@@ -1327,13 +1371,23 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	if wi.InPos.IsValid() {
 		items = c.evalArgs(wi.Items, sc)
 	} else {
-		// $1, $2 and on as bound, until one isn't, and $@ when it holds
+		// $1 to $# as bound, skipping one only known at run time, or, with
+		// $# unknown, $1 and on until one isn't bound; and $@ when it holds
 		// the match. In a probe with $@ unbound (find -exec sh -c ... {} +,
 		// the match as $0), the parameters are the matched files.
-		for k := 1; ; k++ {
+		count := -1
+		if v, ok := sc.lookup("#"); ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				count = n
+			}
+		}
+		for k := 1; count >= 0 && k <= count || count < 0; k++ {
 			v, ok := sc.lookup(strconv.Itoa(k))
 			if !ok {
-				break
+				if count < 0 {
+					break
+				}
+				continue
 			}
 			items = append(items, arg{val: v, literal: true})
 		}
@@ -2401,11 +2455,15 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	} else {
 		sc.unsetVar(name)
 	}
-	if c.probing && strings.Contains(v, findMatch) {
+	if c.probing {
 		// A copy of the matched file (g=$f, f="$1") is still the match
 		// once read or shift breaks the scope's values, as the name read
-		// filled is.
-		c.probeRead[name] = true
+		// filled is; a later value that doesn't hold it ends the copy.
+		if strings.Contains(v, findMatch) {
+			c.probeRead[name] = true
+		} else {
+			delete(c.probeRead, name)
+		}
 	}
 	c.execVar(name, v, info, sc, depth, via)
 }
@@ -3050,6 +3108,9 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 			return v, true
 		}
 	}
+	if t, ok := indirectName(p, sc); ok {
+		return sc.lookup(t)
+	}
 	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
 		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
 		zshPrefixed(p) {
@@ -3065,10 +3126,50 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 // names a file (${1%.x}, ${f#./}). A length, a set test or a list of names
 // is no file.
 func (c *classifier) probeParam(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if t, ok := indirectName(p, sc); ok {
+		return c.probeName(t, sc)
+	}
 	if p.Param == nil || p.Excl || p.Length || p.IsSet || p.Names != 0 {
 		return "", false
 	}
-	name := p.Param.Value
+	return c.probeName(p.Param.Value, sc)
+}
+
+// indirectName returns the parameter a plain ${!name} reads: name's value,
+// when that is a known parameter name ($#, a digit string, @, * or an
+// identifier). Any operator, subscript or a value that isn't such a name
+// gives false, and the expansion stays an eval sink.
+func indirectName(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if !p.Excl || p.Param == nil || p.Names != 0 || p.Index != nil || p.Length || p.Width || p.IsSet ||
+		p.Flags != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil || len(p.Modifiers) > 0 || zshPrefixed(p) {
+		return "", false
+	}
+	v, ok := sc.lookup(p.Param.Value)
+	if !ok || !isParamName(v) {
+		return "", false
+	}
+	return v, true
+}
+
+// isParamName reports a parameter name ${!x} may hold: digits, #, @, * or
+// an identifier.
+func isParamName(v string) bool {
+	switch {
+	case v == "#" || v == "@" || v == "*":
+		return true
+	case v != "" && isDigits(v):
+		return true
+	}
+	for i, r := range v {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return v != ""
+}
+
+// probeName is probeParam for the parameter name.
+func (c *classifier) probeName(name string, sc *scope) (string, bool) {
 	v, ok := sc.lookup(name)
 	switch {
 	case c.probeRead[name], !ok && positionalName(name):
