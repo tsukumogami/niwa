@@ -241,6 +241,34 @@ func TestPassJobDirs_AJobsRootThatCantBeListed(t *testing.T) {
 	}
 }
 
+// The directory is the session's own and the jobs root lists it, but nothing
+// in it can be read.
+func TestPassJobDirs_AJobDirectoryThatCantBeReadKeepsTheUnit(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	for _, id := range []string{passSessionID, secondSessionID} {
+		t.Run(id[:8], func(t *testing.T) {
+			f := newMarkedPass(t, 0, true)
+			deletingClaudeRm(t, f.jobsDir)
+			f.addSecondSession(t)
+			shut := filepath.Join(f.jobsDir, id[:8], "shut")
+			writeTestFile(t, filepath.Join(shut, "notes.txt"), "findings\n")
+			if err := os.Chmod(shut, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(shut, 0o700) })
+
+			res := f.run(t)
+			f.kept(t, res, "session "+id[:8]+"'s job directory ")
+			f.kept(t, res, "unreadable: job:shut")
+			if !exists(shut) {
+				t.Fatalf("%s is gone", shut)
+			}
+		})
+	}
+}
+
 // A real missing root, with no listing failed by the test.
 func TestPassJobDirs_AMissingJobsRootDoesntStrandAnUnmarkedUnit(t *testing.T) {
 	f := newPassFixture(t)
