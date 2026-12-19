@@ -39,6 +39,9 @@ type PathEnv struct {
 	// noParallel leaves GNU parallel's configuration out of the protected
 	// paths, so ParallelConfigWrite can tell what else protects one.
 	noParallel bool
+	// built is this host's anchors when they're built already: they don't
+	// depend on Cwd, so ResolveWrites builds them once for all its targets.
+	built *anchors
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -182,6 +185,9 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
+		}
+		if env.built == nil {
+			env.built = newAnchors(env)
 		}
 		e := env
 		switch {
@@ -524,6 +530,9 @@ type anchors struct {
 }
 
 func newAnchors(env PathEnv) *anchors {
+	if env.built != nil {
+		return env.built
+	}
 	a := &anchors{env: env}
 	addTree := func(base string, parts ...string) {
 		if base != "" && filepath.IsAbs(base) {
