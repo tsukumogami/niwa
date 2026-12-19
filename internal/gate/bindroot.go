@@ -69,8 +69,11 @@ func bindRootItem(in Input) *item {
 // For any other command, whose words may become a niwa line at run time
 // (built and piped to a shell, or run by a wrapper), it holds when a word
 // that is authority, or a glob matching it, is followed by a run-time word
-// that could be bind-root, so x authority bind-$X is found. A literal
-// bind-root anywhere is the word check's to find.
+// that could be bind-root, so x authority bind-$X is found. A literal niwa
+// word in its words, before any authority, is read as niwa's own line from
+// there, so timeout 30 niwa authority check --session "$SID" is not found
+// and timeout 30 niwa authority $Y is. A literal bind-root anywhere is the
+// word check's to find.
 func BindRootCommand(cmd shellops.Command) bool {
 	if len(cmd.Argv) == 0 {
 		return false
@@ -94,6 +97,22 @@ func BindRootCommand(cmd shellops.Command) bool {
 	authority := false
 	for i := 1; i < len(cmd.Argv); i++ {
 		w := cmd.Argv[i]
+		// A literal niwa word behind a wrapper the classifier doesn't see
+		// through (timeout 30 niwa ..., env X=1 niwa ...) is read as niwa's
+		// own line from there, so a literal word after it fixes the path as
+		// it does for niwa itself. Only before any authority word: one
+		// before it is the run-time rule's to judge. And only when the
+		// words after it could be nothing but niwa's arguments: a later
+		// word holding shell syntax, or another niwa, could start a second
+		// command once the words reach a shell (echo niwa gate ';' niwa
+		// authority $Y | sh), so the run-time rule judges the whole line.
+		if !isNiwa && !authority && w != shellops.NonLiteral && strings.EqualFold(path.Base(w), "niwa") && niwaArgsOnly(cmd.Argv[i+1:]) {
+			sub := shellops.Command{Argv: cmd.Argv[i:]}
+			if i < len(cmd.Patterns) {
+				sub.Patterns = cmd.Patterns[i:]
+			}
+			return BindRootCommand(sub)
+		}
 		if isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, bindRootWord) {
 			return true
 		}
@@ -127,6 +146,21 @@ func BindRootCommand(cmd shellops.Command) bool {
 		}
 	}
 	return false
+}
+
+// niwaArgsOnly reports whether words, the words after a literal niwa behind
+// a wrapper, hold no shell syntax and no other niwa word, so they can only
+// be that niwa's arguments however the line runs.
+func niwaArgsOnly(words []string) bool {
+	for _, w := range words {
+		if w == shellops.NonLiteral {
+			continue
+		}
+		if strings.ContainsAny(w, ";&|\n`$()<>{}") || strings.EqualFold(path.Base(w), "niwa") {
+			return false
+		}
+	}
+	return true
 }
 
 // bindRootSpliced is the line-as-written form of the run-time rule: after a

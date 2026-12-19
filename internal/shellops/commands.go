@@ -2277,16 +2277,32 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 		}
 	case "parallel":
-		i := 0
-		for i < len(rest) && rest[i].literal && strings.HasPrefix(rest[i].val, "-") {
-			i++
+		i, reps, ok := parallelOptions(rest)
+		if !ok {
+			c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, via)
+			return
 		}
 		var cmd []arg
+		replaced := false
 		for ; i < len(rest); i++ {
 			if rest[i].val == ":::" || rest[i].val == "::::" || rest[i].val == ":::+" {
 				break
 			}
-			cmd = append(cmd, rest[i])
+			// A word holding a replace string is filled in at run time.
+			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
+			// the --plus ones) are all in braces, so any word with a { and
+			// a later } counts too.
+			a := rest[i]
+			if open := strings.Index(a.val, "{"); open >= 0 && strings.Contains(a.val[open:], "}") {
+				a, replaced = runtimeArg, true
+			}
+			for _, r := range reps {
+				if a.literal && strings.Contains(a.val, r) {
+					a, replaced = runtimeArg, true
+					break
+				}
+			}
+			cmd = append(cmd, a)
 		}
 		if len(cmd) == 0 {
 			// parallel reads whole commands from stdin.
@@ -2297,8 +2313,220 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			c.shellTextArg(cmd[0], sc, depth, ViaShellText)
 			return
 		}
-		c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
+		// With a replace string in the command the input goes into the
+		// words that hold it, and nothing is added at the end.
+		if !replaced {
+			cmd = append(cmd, runtimeArg)
+		}
+		c.dispatch(cmd, nil, sc, depth, via, nil)
 	}
+}
+
+// parallelArg is how a GNU parallel option takes its value.
+type parallelArg int
+
+const (
+	// parallelFlag takes no value.
+	parallelFlag parallelArg = iota
+	// parallelValue takes one, attached (-j4, --jobs=4) or as the next word.
+	parallelValue
+	// parallelOptional takes one only when attached; with none attached,
+	// parallel takes the next word as the value unless it starts with -.
+	parallelOptional
+)
+
+// parallelReplace are the options whose value is a replace string, and
+// what each one's default is when it takes an optional value and has none.
+var parallelReplace = map[string]string{
+	"-I": "", "-i": "{}", "--replace": "{}",
+	"--extensionreplace": "", "--er": "",
+	"--basenamereplace": "", "--bnr": "",
+	"--basenameextensionreplace": "", "--bner": "",
+	"--dirnamereplace": "", "--dnr": "",
+	"--seqreplace": "", "--slotreplace": "",
+	"--rpl": "",
+}
+
+// parallelShort are GNU parallel's single-letter options. A letter not
+// here makes the line unresolved: parallel might read the next word as its
+// value, so the program can't be found.
+var parallelShort = map[byte]parallelArg{
+	'0': parallelFlag, 'k': parallelFlag, 'u': parallelFlag, 'v': parallelFlag,
+	't': parallelFlag, 'q': parallelFlag, 'r': parallelFlag, 'X': parallelFlag,
+	'm': parallelFlag, 'p': parallelFlag, 'h': parallelFlag, 'V': parallelFlag,
+	'x': parallelFlag, 'M': parallelFlag, 'o': parallelFlag,
+	'a': parallelValue, 'C': parallelValue, 'd': parallelValue, 'E': parallelValue,
+	'I': parallelValue, 'j': parallelValue, 'P': parallelValue, 'L': parallelValue,
+	'n': parallelValue, 'N': parallelValue, 's': parallelValue, 'S': parallelValue,
+	'J': parallelValue,
+	'e': parallelOptional, 'i': parallelOptional, 'l': parallelOptional, 'D': parallelOptional,
+}
+
+// parallelLong are GNU parallel's long options, by their full names. A
+// name not here, an abbreviation among them, makes the line unresolved.
+var parallelLong = map[string]parallelArg{
+	"--arg-file": parallelValue, "--arg-file-sep": parallelValue, "--arg-sep": parallelValue,
+	"--basefile": parallelValue, "--bf": parallelValue,
+	"--basenamereplace": parallelValue, "--bnr": parallelValue,
+	"--basenameextensionreplace": parallelValue, "--bner": parallelValue,
+	"--bin": parallelValue, "--block": parallelValue, "--block-size": parallelValue,
+	"--block-timeout": parallelValue, "--bt": parallelValue,
+	"--colsep": parallelValue, "--combineexec": parallelValue, "--combine-executable": parallelValue,
+	"--compress-program": parallelValue, "--decompress-program": parallelValue,
+	"--ctagstring": parallelValue, "--delay": parallelValue, "--delimiter": parallelValue,
+	"--dirnamereplace": parallelValue, "--dnr": parallelValue, "--env": parallelValue,
+	"--extensionreplace": parallelValue, "--er": parallelValue,
+	"--filter": parallelValue, "--group-by": parallelValue,
+	"--halt-on-error": parallelValue, "--halt": parallelValue, "--header": parallelValue,
+	"--joblog": parallelValue, "--jl": parallelValue,
+	"--jobs": parallelValue, "--max-procs": parallelValue,
+	"--limit": parallelValue, "--load": parallelValue, "--match": parallelValue,
+	"--memfree": parallelValue, "--memsuspend": parallelValue, "--milestone": parallelValue,
+	"--minversion": parallelValue, "--max-args": parallelValue, "--max-replace-args": parallelValue,
+	"--process-slot-var": parallelValue, "--nice": parallelValue, "--parens": parallelValue,
+	"--profile": parallelValue, "--recstart": parallelValue, "--recend": parallelValue,
+	"--results": parallelValue, "--res": parallelValue, "--retries": parallelValue,
+	"--return": parallelValue, "--rpl": parallelValue, "--rsync-opts": parallelValue,
+	"--max-chars": parallelValue, "--seqreplace": parallelValue, "--slotreplace": parallelValue,
+	"--semaphore-name": parallelValue, "--id": parallelValue,
+	"--semaphore-timeout": parallelValue, "--st": parallelValue,
+	"--shard": parallelValue, "--shell-completion": parallelValue,
+	"--ssh": parallelValue, "--ssh-delay": parallelValue,
+	"--sshlogin": parallelValue, "--sshloginfile": parallelValue, "--slf": parallelValue,
+	"--template": parallelValue, "--tmpl": parallelValue, "--tagstring": parallelValue,
+	"--term-seq": parallelValue, "--total-jobs": parallelValue, "--total": parallelValue,
+	"--tmpdir": parallelValue, "--timeout": parallelValue,
+	"--transferfile": parallelValue, "--tf": parallelValue, "--trc": parallelValue,
+	"--trim": parallelValue, "--workdir": parallelValue, "--wd": parallelValue,
+	"--sql": parallelValue, "--sql-master": parallelValue, "--sql-worker": parallelValue,
+	"--sql-and-worker": parallelValue,
+
+	"--replace": parallelOptional, "--eof": parallelOptional, "--max-lines": parallelOptional,
+
+	"--null": parallelFlag, "--bar": parallelFlag, "--bg": parallelFlag,
+	"--bibtex": parallelFlag, "--citation": parallelFlag, "--cat": parallelFlag,
+	"--cleanup": parallelFlag, "--color": parallelFlag, "--color-failed": parallelFlag,
+	"--cf": parallelFlag, "--compress": parallelFlag, "--csv": parallelFlag,
+	"--ctag": parallelFlag, "--dry-run": parallelFlag, "--embed": parallelFlag,
+	"--eta": parallelFlag, "--fast": parallelFlag, "--fg": parallelFlag,
+	"--fifo": parallelFlag, "--filter-hosts": parallelFlag, "--gnu": parallelFlag,
+	"--group": parallelFlag, "--hostgroups": parallelFlag, "--hgrp": parallelFlag,
+	"--help": parallelFlag, "--keep-order": parallelFlag, "--latest-line": parallelFlag,
+	"--ll": parallelFlag, "--line-buffer": parallelFlag, "--lb": parallelFlag,
+	"--link": parallelFlag, "--xapply": parallelFlag, "--controlmaster": parallelFlag,
+	"--nonall": parallelFlag, "--onall": parallelFlag, "--open-tty": parallelFlag,
+	"--output-as-files": parallelFlag, "--outputasfiles": parallelFlag,
+	"--files": parallelFlag, "--files0": parallelFlag, "--pipe": parallelFlag,
+	"--spreadstdin": parallelFlag, "--pipe-part": parallelFlag, "--plain": parallelFlag,
+	"--plus": parallelFlag, "--progress": parallelFlag,
+	"--number-of-cpus": parallelFlag, "--number-of-cores": parallelFlag,
+	"--number-of-sockets": parallelFlag, "--number-of-threads": parallelFlag,
+	"--no-keep-order": parallelFlag, "--interactive": parallelFlag, "--quote": parallelFlag,
+	"--no-run-if-empty": parallelFlag, "--noswap": parallelFlag, "--record-env": parallelFlag,
+	"--regexp": parallelFlag, "--remove-rec-sep": parallelFlag, "--removerecsep": parallelFlag,
+	"--rrs": parallelFlag, "--resume": parallelFlag, "--resume-failed": parallelFlag,
+	"--retry-failed": parallelFlag, "--round-robin": parallelFlag, "--round": parallelFlag,
+	"--semaphore": parallelFlag, "--session": parallelFlag, "--shebang": parallelFlag,
+	"--hashbang": parallelFlag, "--shebang-wrap": parallelFlag, "--shell-quote": parallelFlag,
+	"--shuf": parallelFlag, "--skip-first-line": parallelFlag, "--silent": parallelFlag,
+	"--tty": parallelFlag, "--tag": parallelFlag, "--tee": parallelFlag,
+	"--tmux": parallelFlag, "--tmuxpane": parallelFlag, "--verbose": parallelFlag,
+	"--transfer": parallelFlag, "--ungroup": parallelFlag, "--unsafe": parallelFlag,
+	"--version": parallelFlag, "--wait": parallelFlag, "--exit": parallelFlag,
+	"--xargs": parallelFlag, "--use-sockets-instead-of-threads": parallelFlag,
+	"--use-cores-instead-of-threads": parallelFlag, "--use-cpus-instead-of-cores": parallelFlag,
+	"--show-limits": parallelFlag, "--max-line-length-allowed": parallelFlag,
+}
+
+// parallelOptions reads GNU parallel's leading options in rest, as the
+// xargs reader does, and returns the index of the command's first word and
+// the replace strings the options set. A value is attached or the next
+// word, as the option takes it; a short group (-kj4, -kI x) ends at its
+// first letter that takes a value. A replace string is -I's or -i's value,
+// --replace's, the other replacement options' (--er, --bnr and the rest)
+// and the tag that starts --rpl's value. It reports false, so the line is
+// unresolved, for an option it doesn't know, an abbreviated long name, a
+// value it can't read as a literal, and an optional value left off when
+// the next word doesn't start with -, since parallel may take that word as
+// the value and the program can't be told.
+func parallelOptions(rest []arg) (int, []string, bool) {
+	var reps []string
+	addRep := func(opt, val string) {
+		if _, ok := parallelReplace[opt]; !ok {
+			return
+		}
+		if opt == "--rpl" {
+			val, _, _ = strings.Cut(strings.TrimSpace(val), " ")
+		}
+		if val != "" {
+			reps = append(reps, val)
+		}
+	}
+	// take reads the value of opt, which has nothing attached, from the
+	// word after rest[i]; it returns how many words the option used.
+	take := func(i int, opt string, kind parallelArg) (int, bool) {
+		switch kind {
+		case parallelValue:
+			if i+1 >= len(rest) || !rest[i+1].literal {
+				return 0, false
+			}
+			addRep(opt, rest[i+1].val)
+			return 2, true
+		case parallelOptional:
+			if i+1 < len(rest) && !(rest[i+1].literal && strings.HasPrefix(rest[i+1].val, "-")) {
+				return 0, false
+			}
+			addRep(opt, parallelReplace[opt])
+		}
+		return 1, true
+	}
+	i := 0
+	for i < len(rest) {
+		v := rest[i].val
+		if !rest[i].literal || !strings.HasPrefix(v, "-") || v == "-" {
+			break
+		}
+		if v == "--" {
+			return i + 1, reps, true
+		}
+		if strings.HasPrefix(v, "--") {
+			name, val, eq := strings.Cut(v, "=")
+			kind, ok := parallelLong[name]
+			if !ok || (eq && kind == parallelFlag) {
+				return 0, nil, false
+			}
+			if eq {
+				addRep(name, val)
+				i++
+				continue
+			}
+			n, ok := take(i, name, kind)
+			if !ok {
+				return 0, nil, false
+			}
+			i += n
+			continue
+		}
+		step := 1
+		for k := 1; k < len(v); k++ {
+			opt := "-" + string(v[k])
+			kind, ok := parallelShort[v[k]]
+			if !ok {
+				return 0, nil, false
+			}
+			if kind == parallelFlag {
+				continue
+			}
+			if attached := v[k+1:]; attached != "" {
+				addRep(opt, attached)
+			} else if step, ok = take(i, opt, kind); !ok {
+				return 0, nil, false
+			}
+			break
+		}
+		i += step
+	}
+	return i, reps, true
 }
 
 // findPaths returns the paths find searches: the words after its leading

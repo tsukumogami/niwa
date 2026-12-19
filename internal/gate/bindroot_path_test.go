@@ -95,14 +95,14 @@ func TestBindRootFixedPathVerdict(t *testing.T) {
 // TestBindRootCommandWithoutTheTree: with no command tree (unset, or empty),
 // the check knows no subcommand word and denies as it always has.
 func TestBindRootCommandWithoutTheTree(t *testing.T) {
+	prev := NiwaCommandWords
+	t.Cleanup(func() { NiwaCommandWords = prev })
 	for _, w := range []func() CommandWords{nil, func() CommandWords { return CommandWords{} }} {
-		prev := NiwaCommandWords
 		NiwaCommandWords = w
 		for _, line := range []string{`niwa authority check --session "$SID"`, `niwa gate explain -C $I --command "$c"`} {
 			if !bindRootHit(line) {
 				t.Errorf("%s: not denied with no command tree", line)
 			}
 		}
-		NiwaCommandWords = prev
 	}
 }
