@@ -1,8 +1,10 @@
 package shellops
 
 import (
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -109,6 +111,13 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.tripped {
 				return
 			}
+			// The alias text runs in this shell: a directory it changes,
+			// a file it sources or eval text it runs is the line's own.
+			if why := movedBy(env); why != "" {
+				sc.loseDir(why)
+			} else if !env.dirKnown {
+				sc.dirKnown = false
+			}
 			if !c.allowlistedArgv(argv, sc) {
 				sc.breakVars()
 			}
@@ -166,15 +175,50 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	}
 	// A call to a function the line defines runs its body in this shell,
 	// in a directory the body (walked where it is defined) may change.
-	if len(argv) > 0 && argv[0].literal && c.funcNames[argv[0].val] {
-		sc.dirKnown = false
-		if why := c.funcMoves[argv[0].val]; why != "" {
-			sc.loseDir(why)
+	if len(argv) > 0 && argv[0].literal {
+		// A call in a body being walked is one that body makes, read at
+		// its own calls once the line has defined what it reaches.
+		for _, f := range c.defining {
+			if c.funcCalls[f] == nil {
+				c.funcCalls[f] = map[string]bool{}
+			}
+			c.funcCalls[f][argv[0].val] = true
+		}
+		if c.funcNames[argv[0].val] {
+			sc.dirKnown = false
+			if why := c.funcMove(argv[0].val); why != "" {
+				sc.loseDir(why)
+			}
 		}
 	}
 	if !c.allowlistedArgv(argv, sc) {
 		sc.breakVars()
 	}
+}
+
+// funcMove is the reason a call to the line's function name leaves the
+// caller's directory unfollowed: that of the first function, among name and
+// every function the line defines that its body reaches through calls,
+// whose body changes directory or sources a file; "" when none does. The
+// calls are read now, at the call, so a function defined after the one
+// that calls it counts, at any depth.
+func (c *classifier) funcMove(name string) string {
+	seen := map[string]bool{name: true}
+	queue := []string{name}
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+		if why := c.funcMoves[f]; why != "" {
+			return why
+		}
+		for _, g := range slices.Sorted(maps.Keys(c.funcCalls[f])) {
+			if c.funcNames[g] && !seen[g] {
+				seen[g] = true
+				queue = append(queue, g)
+			}
+		}
+	}
+	return ""
 }
 
 // shellOptions follows the two shell options the walker reads: allexport
