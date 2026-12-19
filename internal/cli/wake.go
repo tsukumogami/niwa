@@ -77,8 +77,10 @@ declares is read, with the token GITHUB_TOKEN, GH_TOKEN or gh auth token
 gives. The forge is read only when the last pass that read it started 120
 seconds ago or more, for at most 10 pull requests and 30 GitHub requests a
 pass, with 10 seconds a request, and not at all while its last answer left
-under 20% of the rate limit before the reset. An item that can't be read is logged unknown, with
-a reason, and wakes nothing.
+under 20% of the rate limit before the reset. A pass that can't keep that
+spacing, because ~/.niwa/wake/forge.json can't be read or written or this
+host's files can't be locked, reads nothing from GitHub. An item that can't
+be read is logged unknown, with a reason, and wakes nothing.
 
 Only one pass runs on a host at a time: a pass started while another holds
 ~/.niwa/wake/pass.lock says so, reads nothing and exits 0.`,
@@ -386,12 +388,15 @@ func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 //
 // The pass first takes the host-wide pass lock without waiting: a second
 // pass while one runs reads nothing and returns nil. A host whose files
-// can't be locked runs without it.
+// can't be locked runs without it, reading waits and waking sessions for
+// other items, but with nothing to keep two passes apart it can't keep the
+// forge reads spaced, so it reads no checks item from GitHub.
 func runWakePass(ctx context.Context, home string, out io.Writer) error {
 	if err := wake.EnsureTree(home); err != nil {
 		return err
 	}
-	release, err := filelock.TryFileLock(wake.PassLockPath(home), "niwa wake run")
+	locked := false
+	release, err := wakeTryPassLock(wake.PassLockPath(home), "niwa wake run")
 	switch {
 	case errors.Is(err, filelock.ErrLockHeld):
 		fmt.Fprintln(out, "niwa wake: a pass is already running; nothing was read")
@@ -400,6 +405,7 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 	case err != nil:
 		return fmt.Errorf("taking the wake pass lock: %w", err)
 	default:
+		locked = true
 		defer release()
 	}
 	cands, err := wakeCandidates(home, os.Stderr)
@@ -408,6 +414,7 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 	}
 	gate := newAnswerGate(home, wakePassBudget)
 	checks := newWakeChecks(home, gate, out, os.Stderr)
+	checks.unlocked = !locked
 	for _, c := range cands {
 		wakeOne(ctx, home, gate, checks, c, out)
 	}

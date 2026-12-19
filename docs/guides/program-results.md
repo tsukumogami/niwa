@@ -2233,3 +2233,4 @@ same word for a session whose last log line is `unknown`.
 | `response-unreadable` | An answer was over 8 MiB, didn't parse, or lacked what the read needs |
 | `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none |
 | `read-limit` | The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read |
+| `spacing-unavailable` | The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked |

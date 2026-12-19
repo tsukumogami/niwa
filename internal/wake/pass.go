@@ -48,9 +48,10 @@ func EnsureTree(home string) error { return ensureTree(home) }
 
 // ReadForgeStamp reads home's forge stamp. A missing stamp is a zero stamp
 // and no error. One that isn't a private regular file of the user's, is over
-// the size cap, doesn't parse or carries another schema is also read as a
-// zero stamp, with an error saying why, so a bad stamp never stops the pass
-// from reading for good: the next pass that reads replaces it.
+// the size cap, doesn't parse or carries another schema returns a zero stamp
+// and an error saying why. The wake pass reads nothing from the forge on
+// such an error, since it can't tell when the last read was: the stamp stays
+// as it is until a person repairs or removes it.
 func ReadForgeStamp(home string) (ForgeStamp, error) {
 	path := ForgeStampPath(home)
 	if _, err := os.Lstat(path); err != nil {

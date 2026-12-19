@@ -835,3 +835,115 @@ func TestWakeChecksRequestBudget(t *testing.T) {
 		t.Fatalf("%d turns sent while every check is running", f.sent)
 	}
 }
+
+// The spacing fails closed. A stamp that is there and can't be read, a stamp
+// that can't be written before the first request, and a host whose files
+// can't be locked each make a pass send no request: the session waiting on
+// a finished checks item isn't woken, and is unknown spacing-unavailable,
+// logged once across two passes and shown by niwa wake status, while a
+// session whose met item is a time item is woken as usual.
+func TestWakeChecksSpacingFailsClosed(t *testing.T) {
+	writeStampPath := func(t *testing.T, f *checksPassFixture, body string) {
+		t.Helper()
+		if err := wake.EnsureTree(f.home); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(wake.ForgeStampPath(f.home), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		set  func(t *testing.T, f *checksPassFixture)
+	}{
+		{"a directory at the stamp", func(t *testing.T, f *checksPassFixture) {
+			if err := wake.EnsureTree(f.home); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(wake.ForgeStampPath(f.home), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"garbage in the stamp", func(t *testing.T, f *checksPassFixture) {
+			writeStampPath(t, f, "not a stamp")
+		}},
+		{"a stamp of another schema", func(t *testing.T, f *checksPassFixture) {
+			writeStampPath(t, f, `{"schema":"niwa.other/v1"}`)
+		}},
+		{"a stamp that can't be written", func(t *testing.T, f *checksPassFixture) {
+			wakeWriteForgeStamp = func(string, wake.ForgeStamp) error {
+				return errors.New("writing the forge stamp: no space left on device")
+			}
+		}},
+		{"locking unsupported", func(t *testing.T, f *checksPassFixture) {
+			wakeTryPassLock = func(string, string) (func(), error) {
+				return nil, filelock.ErrLockUnsupported
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChecksPassFixture(t)
+			oldWrite, oldLock := wakeWriteForgeStamp, wakeTryPassLock
+			t.Cleanup(func() { wakeWriteForgeStamp, wakeTryPassLock = oldWrite, oldLock })
+			f.turnOn(t)
+			writeFillInMapping(t, f.root, passSecondSession, f.inst, workspace.MappingOriginDispatch)
+			f.items(t, answerTestSession, checksItem(checksTestPullRef, "build"))
+			f.items(t, passSecondSession, `{"kind":"time","at":"2026-01-01T00:00:00Z","met":true}`, checksItem(checksTestPullRef, "build"))
+			// Were the forge read, this would wake the first session too.
+			f.forge.runs[7] = "completed"
+			tc.set(t, f)
+			before, _ := os.ReadFile(wake.ForgeStampPath(f.home))
+
+			var outs []string
+			for pass := 0; pass < 2; pass++ {
+				outs = append(outs, f.run(t))
+			}
+			if n := f.forge.total(); n != 0 {
+				t.Fatalf("%d requests made to the forge, want none", n)
+			}
+			for i, out := range outs {
+				if !strings.Contains(out, unknownLine(answerTestSession, clidoc.WakeUnknownSpacingUnavailable)) {
+					t.Fatalf("pass %d output = %q", i+1, out)
+				}
+				if !strings.Contains(out, "niwa wake: checks items aren't read this pass: ") {
+					t.Fatalf("pass %d doesn't say why the checks aren't read: %q", i+1, out)
+				}
+			}
+			if f.sent != 1 || len(f.cores) != 1 || f.cores[0] != passSecondSession {
+				t.Fatalf("sent %d, cores %v; want the time item's session woken once", f.sent, f.cores)
+			}
+			unknown := 0
+			for _, e := range lastEntries(t, f.home) {
+				if e.Event == wake.EventUnknown {
+					unknown++
+					if e.SessionID != answerTestSession || e.Reason != clidoc.WakeUnknownSpacingUnavailable {
+						t.Fatalf("unknown entry = %+v", e)
+					}
+				}
+			}
+			if unknown != 1 {
+				t.Fatalf("%d unknown lines after two passes, want 1: %v", unknown, logEvents(t, f.home))
+			}
+			var status, errOut strings.Builder
+			if err := printWakeStatus(f.home, &status, &errOut); err != nil {
+				t.Fatal(err)
+			}
+			if want := answerTestSession + ": checks unknown (spacing-unavailable) for wait w-1 since "; !strings.Contains(status.String(), want) {
+				t.Fatalf("status = %q, want a line starting %q", status.String(), want)
+			}
+			// A stamp the pass couldn't read is left as it was.
+			if after, _ := os.ReadFile(wake.ForgeStampPath(f.home)); string(after) != string(before) {
+				t.Fatalf("the stamp changed from %q to %q", before, after)
+			}
+		})
+	}
+}
+
+func lastEntries(t *testing.T, home string) []wake.Entry {
+	t.Helper()
+	entries, err := wake.ReadLog(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}

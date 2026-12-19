@@ -1571,7 +1571,9 @@ asking the session to read the answer before it goes on.
 Only one pass runs on a host at a time. A pass takes `~/.niwa/wake/pass.lock`
 without waiting before it reads anything, and a `niwa wake run` started while
 another pass holds it prints `niwa wake: a pass is already running; nothing
-was read` and exits 0.
+was read` and exits 0. On a host whose files can't be locked, a pass runs
+without the lock: it reads waits and wakes sessions, but makes no GitHub
+request, so its `checks` items are unknown `spacing-unavailable`.
 
 **The wake record.** `~/.niwa/wake/sessions/<session id>.json`, keyed by the
 session's launch id, says which wait was woken and how: `held` while the
@@ -1685,6 +1687,15 @@ whoever runs `niwa wake run`, by constants with no configuration key:
   that window still reads waits and wakes sessions for other items, but
   treats every `checks` item as not yet read: not met and not logged. It
   prints `niwa wake: checks items aren't read this pass` with the reason.
+- The spacing fails closed. Only a stamp that doesn't exist yet reads as no
+  stamp. A pass whose stamp is there and can't be read (it isn't a private
+  regular file of yours, it's over 16 KiB, it doesn't parse, or it carries
+  another schema), whose stamp can't be written before its first request,
+  or that runs without the pass lock because the host's files can't be
+  locked, makes no GitHub request that pass. It still reads waits and wakes
+  sessions for other items, and its `checks` items are unknown
+  `spacing-unavailable`. It prints `niwa wake: checks items aren't read this
+  pass` with the reason, and the stamp's error on stderr.
 - A pass reads at most 10 pull requests. Items on further pull requests are
   unknown `read-limit`. Two sessions on one pull request cost one read: a
   pull request's answer is kept for the rest of the pass, and answers from
@@ -1754,6 +1765,7 @@ The words, and what to do about each:
 | `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
 | `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included |
 | `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
+| `spacing-unavailable` | Read the error the pass printed on stderr. Make `~/.niwa/wake/` a 0700 directory of yours that you can write, and `~/.niwa/wake/forge.json` a 0600 regular file of yours, or remove the stamp and let the next pass that reads write a new one. On a host whose files can't be locked, `checks` items aren't read at all; wait on something else there |
 
 [program-results.md](program-results.md#wake-unknown-reasons) lists the same
 words for programs.

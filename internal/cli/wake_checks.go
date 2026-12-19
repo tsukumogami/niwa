@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -33,6 +34,13 @@ import (
 // request has wakeForgeRequestTimeout, all of them drawn from the pass's
 // time budget. At one pass every 120 seconds the request budget is at most
 // 900 requests an hour, under a fifth of the 5,000 a token gets.
+//
+// The spacing fails closed. A pass whose stamp is there and can't be read,
+// whose stamp can't be written before its first request, or that runs
+// without the pass lock because the host's files can't be locked, makes no
+// GitHub request that pass, and its checks items are unknown
+// spacing-unavailable; its waits reads and its wakes for other items go
+// ahead.
 const (
 	wakeForgeSpacing        = 120 * time.Second
 	wakeForgePRLimit        = 10
@@ -46,12 +54,14 @@ const (
 	wakeRateResetHorizon = 2 * time.Hour
 )
 
-// The pass's seams, variables so a test can set the clock, the token and the
-// workspace scope.
+// The pass's seams, variables so a test can set the clock, the token, the
+// workspace scope, the stamp write and the pass lock.
 var (
-	wakeNow      = time.Now
-	wakeToken    = resolveGitHubToken
-	wakeScopeFor = func(g *answerGate, root string) (*watch.WorkspaceScope, error) {
+	wakeNow             = time.Now
+	wakeToken           = resolveGitHubToken
+	wakeWriteForgeStamp = wake.WriteForgeStamp
+	wakeTryPassLock     = filelock.TryFileLock
+	wakeScopeFor        = func(g *answerGate, root string) (*watch.WorkspaceScope, error) {
 		l := g.load(root)
 		if l.err != nil || l.ws == nil {
 			return nil, errors.New("the workspace configuration can't be read")
@@ -70,6 +80,11 @@ const (
 	// not yet read, not met and not logged.
 	forgeSpaced
 	forgeReading
+	// forgeUnavailable is a pass that can't keep the spacing: the stamp
+	// can't be read or written, or the pass runs without its lock. It makes
+	// no request, and every checks item it would read is unknown
+	// spacing-unavailable.
+	forgeUnavailable
 )
 
 // prAnswer is one pull request's read: its state, or the unknown word its
@@ -94,6 +109,9 @@ type wakeChecks struct {
 
 	mode  forgeMode
 	stamp wake.ForgeStamp
+	// unlocked is a pass running without the host-wide pass lock, which
+	// can't keep the spacing: another pass could read at the same time.
+	unlocked bool
 
 	tokenDone bool
 	token     string
@@ -170,11 +188,20 @@ func hasChecksItem(a *wake.Answer) bool {
 	return false
 }
 
-// decide reads the stamp and settles whether this pass reads the forge.
+// decide reads the stamp and settles whether this pass reads the forge. The
+// spacing fails closed: a pass without the pass lock, or whose stamp is there
+// and can't be read, can't tell when the last read was, so it reads nothing.
+// Only a stamp that doesn't exist yet reads as no stamp.
 func (c *wakeChecks) decide() {
+	if c.unlocked {
+		c.unavailable("this host's files can't be locked, so passes can't be kept one at a time")
+		return
+	}
 	s, err := wake.ReadForgeStamp(c.home)
 	if err != nil {
-		fmt.Fprintf(c.errOut, "niwa wake: %v; read as no stamp\n", err)
+		fmt.Fprintf(c.errOut, "niwa wake: %v\n", err)
+		c.unavailable("the forge stamp can't be read")
+		return
 	}
 	c.stamp = s
 	c.mode = forgeReading
@@ -188,6 +215,13 @@ func (c *wakeChecks) decide() {
 			fmt.Fprintf(c.out, "niwa wake: checks items aren't read this pass: the last pass that read the forge started under %d seconds ago\n", int(wakeForgeSpacing/time.Second))
 		}
 	}
+}
+
+// unavailable turns the pass's forge reads off for the rest of the pass, and
+// says why.
+func (c *wakeChecks) unavailable(why string) {
+	c.mode = forgeUnavailable
+	fmt.Fprintf(c.out, "niwa wake: checks items aren't read this pass: %s, so the forge reads can't be spaced\n", why)
 }
 
 // item decides one checks item. network says whether a pull request the
@@ -249,8 +283,12 @@ func (c *wakeChecks) scope(root string) (*watch.WorkspaceScope, error) {
 // caches nothing, when the read isn't made: the rate limit is low, the pass
 // has read its pull requests or made its requests, there is no token, or the
 // time budget is spent. A read the request budget cuts off part way is
-// cached read-limit, never as an answer.
+// cached read-limit, never as an answer. A pass that can't keep the spacing
+// makes no request at all.
 func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number int) string {
+	if c.mode == forgeUnavailable {
+		return clidoc.WakeUnknownSpacingUnavailable
+	}
 	if c.rateLow() {
 		return clidoc.WakeUnknownRateLimited
 	}
@@ -269,14 +307,17 @@ func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number i
 	}
 	if !c.wroteStart {
 		// Written before the first request, so a pass that dies mid-read
-		// still spaces the next one.
-		c.wroteStart = true
+		// still spaces the next one. A stamp that can't be written can't
+		// space the next pass, so this one makes no request either.
 		s := c.stamp
 		start := c.start.UTC()
 		s.ReadStartedAt = &start
-		if err := wake.WriteForgeStamp(c.home, s); err != nil {
+		if err := wakeWriteForgeStamp(c.home, s); err != nil {
 			fmt.Fprintf(c.errOut, "niwa wake: %v\n", err)
+			c.unavailable("the forge stamp can't be written")
+			return clidoc.WakeUnknownSpacingUnavailable
 		}
+		c.wroteStart = true
 	}
 	if c.client == nil {
 		c.client = github.NewAPIClient(c.token)
@@ -339,7 +380,7 @@ func (c *wakeChecks) finish() {
 		reset := c.rate.Reset.UTC()
 		s.RateRemaining, s.RateLimit, s.RateReset = c.rate.Remaining, c.rate.Limit, &reset
 	}
-	if err := wake.WriteForgeStamp(c.home, s); err != nil {
+	if err := wakeWriteForgeStamp(c.home, s); err != nil {
 		fmt.Fprintf(c.errOut, "niwa wake: %v\n", err)
 	}
 }

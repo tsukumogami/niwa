@@ -39,7 +39,7 @@ func TestForgeStampMissingIsZero(t *testing.T) {
 }
 
 // A stamp that doesn't parse, or carries another schema, reads as a zero
-// stamp with an error, so it never stops the pass reading for good.
+// stamp with an error, which the wake pass takes as no forge reads.
 func TestForgeStampMalformedIsZero(t *testing.T) {
 	for name, body := range map[string]string{
 		"not json":     "{",
