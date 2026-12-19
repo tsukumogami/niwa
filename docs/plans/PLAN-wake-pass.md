@@ -448,7 +448,132 @@ read.)
 
 ### Step 6: the pass wakes once per wait record and respects the limits
 
-A second met item on the same wait id, a session stopped by `niwa stop`, the wake limit and the quiet period hold the wake with their reason, and at most eight wakes run at once with the rest logged `deferred`.
+**Goal**: A session gets at most one turn per koto wait, however many of
+the wait's items come true and however many runs see them. A session a
+person stopped with `niwa stop`, one they typed in within the last 15
+minutes, one already woken ten times since a person last typed in it, and
+one whose unit is marked over isn't woken, and each is held under a reason
+a person can read in `niwa wake status`. A pass with more than eight wakes
+due sends eight at once and defers the rest to the next pass, oldest first.
+Nothing the pass declines to wake waits without a reason shown.
+
+**Acceptance Criteria**:
+
+- [ ] Once per wait. A wait whose record is `claimed`, `delivered`,
+  `sent-unconfirmed` or `spent` gets no second turn: not when a second item
+  of the same wait comes true, not on a later pass, and not when two runs
+  reach the session at once. Of two runs racing for one session, exactly one
+  claims under the instance lock, and the other is refused `already-woken`
+  in PreStop or PreDeliver. A newer wait id is a new wait and may be woken
+  once in turn. Step 1's record rules and step 3's `spent` rule are
+  unchanged.
+- [ ] The stop note gains an optional `by` field. `niwa stop` writes
+  `by: "niwa stop"`, and `retaskCore`'s own note writes its caller kind
+  (`cli`, `watch`, `observe`, `authority-change` or `wake`). A note with
+  no `by`, as an older niwa wrote, isn't a person's stop.
+- [ ] A session is stopped on purpose when its stop note says `niwa stop`
+  and was written after the transcript's last turn. PreStop holds it with
+  reason `stopped-on-purpose`. A person's next turn, whether typed or sent
+  through `niwa retask`, is newer than the note and ends the hold. A plain
+  `claude stop` leaves no note, so niwa can't tell it from a clean end; the
+  guide says to use `niwa stop` to keep a session from being woken. A note
+  that fails its strict read refuses the wake as `cant-tell`. A transcript
+  that can't be read, beside a `niwa stop` note, holds the session.
+- [ ] The wake limit. The record gains `wakes`, the number of wakes since a
+  person last typed in the session, and `wakes_since`, the time that count
+  began. Every record the hooks write for the session carries both forward,
+  across wait ids, and `delivered`, `sent-unconfirmed` and a dead claim
+  marked `spent` each add one. When the session's last person's turn is
+  newer than `wakes_since`, the count starts again from zero at that turn.
+  At ten, PreStop holds the wake with reason `wake-limit`, and PreDeliver
+  reads the count again, so two runs can't both pass it. An activity read
+  that can't tell leaves the count as it stands.
+- [ ] The quiet period. A person's turn in the last 15 minutes holds the wake
+  with reason `quiet-period`, read in both PreStop and PreDeliver. The next
+  pass after the 15 minutes sends it, if the wait is still met. Wake turns
+  are retask ledger entries, so they never count as a person's turn. An
+  activity read that can't tell refuses the wake as `cant-tell`. The read
+  moves into one shared function, `lastPersonTurn`, which the removal keep's
+  72-hour activity window uses too, so the two can't disagree on what counts
+  as a person typing.
+- [ ] A unit marked over. A session whose instance carries a valid over mark,
+  read with `removal.ReadMark`, is held with reason `unit-over`, and the
+  removal takes it from there. A mark that isn't valid doesn't count. A
+  session whose job entry is gone is refused by `retaskCore` with
+  `job-entry-gone`, as today.
+- [ ] Order of checks in PreStop: the record (a claim is spent; a settled
+  wait is `already-woken`), the session's state (`running`), the wait (same
+  id, an item still met, or `wait-changed`, `not-met` or `cant-tell`), then
+  `unit-over`, `stopped-on-purpose`, `wake-limit`, `quiet-period`, and last
+  the switch (`switch-off`). A held record therefore names a limit before it
+  names the switch, since turning the switch on wouldn't release a limit. A
+  hold never replaces a `claimed`, `delivered`, `sent-unconfirmed` or `spent`
+  record for the same wait. A new reason for the same wait replaces the old
+  one and restarts `held_since`. The same reason keeps it. The `held` log
+  line follows step 3's change-only rule.
+- [ ] Eight at once. The pass reads every session's wait first, one at a
+  time as today, and only then delivers. It sends at most eight wakes per
+  pass and runs them at the same time, with no two at once for sessions of
+  the same instance, so a second one there never meets the instance lock as
+  `concurrency`. The order is: a session whose last log line is `deferred`
+  for the same wait goes first, oldest line first; then the earliest met
+  `time` item's `at`; then waits with no met `time` item, by session id. Each
+  wake past the eighth is logged `deferred` with reason `pass-full`, under
+  the change-only rule, and sent nothing. The per-pass checks cache, the
+  budget and the log appends are safe to share between the eight.
+- [ ] Every reason shows. A new closed set in `internal/clidoc` holds every
+  reason word a wake record or a `held`, `refused` or `deferred` log line can
+  carry that isn't a `retask` refusal word: `switch-off`, `running`,
+  `already-woken`, `outcome-lost`, `wait-changed`, `not-met`, `cant-tell`,
+  `record-unreadable`, `stopped-on-purpose`, `wake-limit`, `quiet-period`,
+  `unit-over` and `pass-full`. A new "Wake hold reasons" table in
+  `docs/guides/program-results.md` lists them, and the page test fails when
+  the two disagree. A test fails when a reason the hooks or the pass write
+  is in neither this set nor retask's refusal words.
+- [ ] `niwa wake status` prints, for each held record, what releases it:
+  `quiet-period` gives the time it ends, `stopped-on-purpose` and
+  `wake-limit` say a person's turn in the session releases it, and
+  `unit-over` says the removal takes the unit. Beside step 5's `unknown`
+  line, it prints a line for each session whose last log line is `refused` or
+  `deferred` and is newer than its record's `since`, with the reason and the
+  wait. `niwa sessions --json` shows the held record's `wake` object, as step
+  3 does.
+- [ ] No alert is sent in this step. Step 7 brings the alert send, and a
+  session held at `wake-limit` raises the same kind of alert there.
+- [ ] Unit tests cover: two runs racing for one session sending one turn; a
+  second met item, a later pass and a newer wait id; the stop note's `by`
+  for each writer, an old note with none, a person's turn after the note,
+  an unreadable note and an unreadable transcript; the count carried across
+  wait ids, added to for each settled state, started again at a person's
+  turn, and held at ten in PreStop and again in PreDeliver; a person's turn
+  14 and 16 minutes ago and an activity that can't tell; a valid and an
+  invalid over mark; the order of checks, with each limit beside the switch
+  off; nine due wakes sending eight at once, never two at once in one
+  instance, logging one `deferred` and sending it first on the next pass;
+  `lastPersonTurn` giving the removal keep the same answers it gives today;
+  and each new status line.
+
+**Check**: Run the new `@critical` scenario in
+`test/functional/features/wake-pass.feature` with `make
+test-functional-critical`. Two stopped dispatched workers have stand-in
+`waits` commands that each report a wait with two `time` items, one already
+passed. The first worker was stopped with `niwa stop`. One `niwa wake run`
+sends the second worker exactly one turn and sends the first none. The first
+worker's record reads `held` with reason `stopped-on-purpose`, and `niwa
+wake status` shows that reason for it. Once the second `time` item has also
+passed, the next `niwa wake run` sends no turn to either worker. The fake
+claude's turn log holds one wake turn in all, and the wake log holds one
+`delivered` line.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/wake/record.go`, `internal/wake/log.go`,
+`internal/workspace/stop_note.go`, `internal/cli/stop.go`,
+`internal/cli/retask_guard.go`, `internal/cli/session_activity.go`,
+`internal/cli/removal_facts.go`, `internal/cli/wake.go`,
+`internal/cli/wake_hooks.go`, `internal/clidoc/`,
+`docs/guides/session-watcher.md`, `docs/guides/program-results.md`,
+`test/functional/features/wake-pass.feature`
 
 ### Step 7: a session still running with a met item is held and raises the lost-wake alert after three passes
 
