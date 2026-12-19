@@ -564,8 +564,9 @@ func theOutputGivesNoVerdictForTheFirst(ctx context.Context) error {
 
 // verdictsDocument is niwa.verdicts/v1 as a consumer decodes it.
 type verdictsDocument struct {
-	Schema string `json:"schema"`
-	Units  []struct {
+	Schema   string   `json:"schema"`
+	Judgment []string `json:"judgment"`
+	Units    []struct {
 		Instance string `json:"instance"`
 		Verdict  string `json:"verdict"`
 		Reached  bool   `json:"reached"`
@@ -574,6 +575,7 @@ type verdictsDocument struct {
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
 			Review   string   `json:"review"`
+			Answer   string   `json:"answer"`
 			Due      bool     `json:"due"`
 		} `json:"checks"`
 		Paths []struct {
