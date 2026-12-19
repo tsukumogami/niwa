@@ -177,6 +177,22 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"cd ~/.claude; pushd /tmp; cd -1; echo x > settings.json",
 		"cd ~/.claude; pushd /tmp; chdir +1; echo x > settings.json",
 		"cd /tmp; cd +0; echo x > notes.txt",
+		// A cd that fails leaves OLDPWD and the stack alone, so cd - and
+		// popd are followed only through moves known to have succeeded:
+		// joined by && to what follows, or under set -e.
+		"cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
+		"cd ~/.claude && cd /tmp && cd /nope || true; cd -; echo x > settings.json",
+		"cd ~/.claude && cd /tmp && ! cd /nope && cd - && echo x > settings.json",
+		"set -e; cd ~/.claude; cd /tmp; if cd /nope; then :; fi; cd -; echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp; pushd /nope; popd; echo x > settings.json",
+		"pushd ~/.claude && pushd /tmp; pushd /nope; popd; echo x > settings.json",
+		"cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"cd ~/.claude; cd /tmp; cd ~-; echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
+		"cd /tmp; cd -; echo x > notes.txt",
+		"pushd /tmp; popd; echo x > notes.txt",
+		"cd /tmp; cd ~-; echo x > notes.txt",
+		"pushd a; pushd b; popd; popd; echo x > notes.txt",
 	} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		if doc.Verdict == gate.VerdictNone {
@@ -201,16 +217,19 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		}
 	}
 	// The previous directory after a known cd, and a stack the line builds,
-	// are followed: going back to a protected directory is a plain
-	// gate-write.
+	// are followed through moves known to have succeeded: going back to a
+	// protected directory is a plain gate-write.
 	for _, c := range []string{
-		"cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
-		"cd ~/.claude; cd /tmp; cd ~-; echo x > settings.json",
-		"cd ~/.claude; cd /tmp; cd -; cd -; cd -; echo x > settings.json",
+		"cd ~/.claude && cd /tmp && cd - && echo x > settings.json",
+		"cd ~/.claude && cd /tmp && cd ~- && echo x > settings.json",
+		"cd ~/.claude && cd /tmp && cd - && cd - && cd - && echo x > settings.json",
 		"cd ~/.claude && cd /tmp && cd ~-/ && echo x > settings.json",
-		"pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
-		"cd ~/.claude; pushd /tmp; popd; echo x > settings.json",
-		"cd ~/.claude; pushd /tmp; pushd /etc; popd; popd; echo x > settings.json",
+		"pushd ~/.claude && pushd /tmp && popd && echo x > settings.json",
+		"cd ~/.claude && pushd /tmp && popd && echo x > settings.json",
+		"cd ~/.claude && pushd /tmp && pushd /etc && popd && popd && echo x > settings.json",
+		"set -e; cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"set -o errexit; cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"set -e; pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
 	}
@@ -224,10 +243,9 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		// Going back to where the line was, through what it built.
 		"pushd x && make && popd && echo done > status.txt",
 		"cd build && make && cd - && echo ok > status.txt",
-		"cd /tmp; cd -; echo x > notes.txt",
-		"pushd /tmp; popd; echo x > notes.txt",
-		"cd /tmp; cd ~-; echo x > notes.txt",
-		"pushd a; pushd b; popd; popd; echo x > notes.txt",
+		"cd build && make; cd - && echo ok > status.txt",
+		"pushd a && pushd b && popd && popd && echo x > notes.txt",
+		"set -e; cd build; make; cd -; echo ok > status.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
