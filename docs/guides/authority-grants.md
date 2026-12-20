@@ -1332,7 +1332,7 @@ list of them, and the other guides point here.
   Such a process is placed unknown, and its dispatch holds no authority
   unless `[global] unattended_person_commands` lists `dispatch`. A process
   that only backgrounds itself keeps whatever controlling terminal its
-  session has, and one that opens a terminal of its own gets one; either
+  session has, and one that makes a terminal its controlling one gets one; either
   reads as a person at a plain terminal, for dispatch as for the rest.
 - **Any process can make itself non-dumpable without privilege, so a walk
   reads past it.** Both walks skip a process the kernel withholds from every
