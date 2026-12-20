@@ -61,6 +61,13 @@ func TestParallelNameOwnAndSuffix(t *testing.T) {
 		{"find . | parallel --colsep , cp {} out/{/}", []string{"suffix:"}},
 		{"find . | parallel --csv cp {} out/{/}", []string{"suffix:"}},
 		{"find . | parallel -N2 cp {} out/{/}", []string{"suffix:"}},
+		{"find . | parallel -s 100 cp {} out/{/}", []string{"suffix:"}},
+		{"find . | parallel --max-chars=100 cp {} out/{/}", []string{"suffix:"}},
+		// A cp the line defines or exports as a function.
+		{"cp() { :; }; find . | parallel cp {} out/{/}", []string{"suffix:"}},
+		{"export -f cp; find . | parallel cp {} out/{/}", []string{"suffix:"}},
+		{"declare -fx gcp; find . | parallel gcp {} out/{/}", []string{"suffix:"}},
+		{"lsx() { :; }; export -f lsx; find . | parallel cp {} out/{/}", []string{"own"}},
 		// The text after the name.
 		{"find . | parallel cp {} out/{/}.bak", []string{"suffix:.bak"}},
 		{"find . -name '*.md' | parallel cp x out/{/}", []string{"suffix:"}},
