@@ -22,24 +22,24 @@ const secondSessionID = "77777777-7777-4777-8777-777777777777"
 // by Claude Code and with a job directory, which it returns.
 func (f markedPass) addSecondSession(t *testing.T) string {
 	t.Helper()
-	mapEphemeral(t, f.root, secondSessionID, f.inst, true)
-	return f.addSecondJobDir(t)
+	return f.addSession(t, secondSessionID)
 }
 
-// addSecondJobDir is addSecondSession without the mapping.
-func (f markedPass) addSecondJobDir(t *testing.T) string {
+// addSession is addSecondSession for a session of the test's own.
+func (f markedPass) addSession(t *testing.T, id string) string {
 	t.Helper()
-	dir := filepath.Join(f.jobsDir, secondSessionID[:8])
+	mapEphemeral(t, f.root, id, f.inst, true)
+	dir := filepath.Join(f.jobsDir, id[:8])
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	state := filepath.Join(dir, "state.json")
-	writeTestFile(t, state, fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"done","tempo":"idle"}`, secondSessionID))
+	writeTestFile(t, state, fmt.Sprintf(`{"sessionId":%q,"template":"bg","state":"done","tempo":"idle"}`, id))
 	old := time.Now().Add(-time.Hour)
 	if err := os.Chtimes(state, old, old); err != nil {
 		t.Fatal(err)
 	}
-	f.fake.rows = append(f.fake.rows, claudeSessionRow{ID: secondSessionID[:8], SessionID: secondSessionID})
+	f.fake.rows = append(f.fake.rows, claudeSessionRow{ID: id[:8], SessionID: id})
 	return dir
 }
 
