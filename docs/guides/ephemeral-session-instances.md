@@ -2813,11 +2813,13 @@ What retask can't read costs names, not the wake:
 - A transcript in a worktree's folder that can't be read refuses
   `state-unknown`, since niwa can't tell whether it is the current one. The
   next rule is for one in the instance root's folder.
-- A transcript that can't be read after the stop, or whose last 64 KiB don't
+- A transcript that can't be read after the stop, or whose last 4 MiB don't
   reach back to the last turn's calls, still wakes the worker. The block
   names any call the first read found and adds a line saying niwa couldn't
   read the transcript, so a call it declined may not be named and one that was
-  waiting on a person may have been cut. `--json` reports `names_lost`.
+  waiting on a person may have been cut. The result has a `names lost` line, and
+  `--json` reports `names_lost`. When retask stops the worker and then refuses
+  instead of waking it, the refusal says the open calls couldn't be read.
 - A stop note that can't be read still wakes the worker. The calls are named
   from the transcript, and the third case of the first label doesn't apply.
 - A failed koto read, or a session koto holds no anchor for, no longer

@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -385,6 +386,76 @@ func TestRetaskNeedsTheGateAfterAMove(t *testing.T) {
 			t.Errorf("%d wake calls, want none", w)
 		}
 	})
+}
+
+// TestRetaskRefusalAfterAMoveSaysCallsUnread: a refusal from the look after
+// the stop says the open calls couldn't be read when they can't be where the
+// transcript is by then, whatever the read before the stop found.
+func TestRetaskRefusalAfterAMoveSaysCallsUnread(t *testing.T) {
+	move := func(t *testing.T, rf *retaskFixture) (string, string) {
+		dir := addGitWorktree(t, rf.instancePath(), filepath.Join(rf.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+		return dir, moveTranscript(t, rf.home, rf.instancePath(), dir, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), dir))
+	}
+	toUngated := func(t *testing.T, rf *retaskFixture) string {
+		_, path := move(t, rf)
+		return path
+	}
+	for _, tc := range []struct {
+		name string
+		// change runs during the stop and returns the transcript's new path,
+		// or "" when it has none.
+		change func(t *testing.T, rf *retaskFixture) string
+		// unread is whether the read before the stop fails, and unreadNow
+		// whether one at the new path does.
+		unread, unreadNow bool
+		state             string
+	}{
+		{"hooks missing, readable only there", toUngated, true, false, retaskHooksMissing},
+		{"hooks missing, unreadable there", toUngated, false, true, retaskHooksMissing},
+		{"directory gone, readable", func(t *testing.T, rf *retaskFixture) string {
+			dir, path := move(t, rf)
+			if err := os.RemoveAll(dir); err != nil {
+				t.Error(err)
+			}
+			return path
+		}, true, false, retaskTranscriptDirGone},
+		{"transcript gone", func(t *testing.T, rf *retaskFixture) string {
+			_, path := move(t, rf)
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			}
+			return ""
+		}, false, true, retaskTranscriptGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			declareStartDirGate(t, rf.root)
+			stopped, newPath := false, ""
+			innerStop, innerRead := stopSessionFunc, readPendingCallsFunc
+			t.Cleanup(func() { stopSessionFunc, readPendingCallsFunc = innerStop, innerRead })
+			stopSessionFunc = func(ctx context.Context, short string) error {
+				stopped, newPath = true, tc.change(t, rf)
+				return innerStop(ctx, short)
+			}
+			readPendingCallsFunc = func(path string) ([]sources.PendingCall, error) {
+				if stopped && path != newPath {
+					t.Errorf("after the stop the calls were read at %q, want %q", path, newPath)
+				}
+				if (!stopped && tc.unread) || (stopped && tc.unreadNow && path != "") {
+					return nil, sources.ErrPendingUnknown
+				}
+				return innerRead(path)
+			}
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			msg := assertRefusal(t, err, resumeTestInstance, tc.state)
+			if !stopped {
+				t.Fatal("retask refused before the stop")
+			}
+			if got := strings.Contains(msg, callsUnreadNote); got != tc.unreadNow {
+				t.Errorf("the refusal says the calls couldn't be read = %v, want %v: %s", got, tc.unreadNow, msg)
+			}
+		})
+	}
 }
 
 // TestResumeNeedsTheGateWhereItStarts: resume makes the same check and

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
@@ -76,7 +77,7 @@ func TestRetask_DeclinesPermissionPrompt(t *testing.T) {
 			heading: declineCutHeading, tool: "Bash"},
 		{name: "a last line longer than the part of the transcript read",
 			lines: []string{tUserPrompt("first task"),
-				tReplyCall("msg_1", "toolu_big", "Write", map[string]any{"content": strings.Repeat("x", sources.TailBytes+1024)})},
+				tReplyCall("msg_1", "toolu_big", "Write", map[string]any{"content": strings.Repeat("x", sources.PendingMaxBytes+1024)})},
 			lost: true},
 		{name: "a stop note for another call id", lines: cut,
 			note:    &workspace.StopNote{SessionID: resumeTestSessionID, PendingCallIDs: []string{"toolu_other"}, PriorClass: stopPriorAwaitingInput},
@@ -411,6 +412,42 @@ func TestRetask_ReadFailuresWake(t *testing.T) {
 		}
 		if task := wakeTask(t, rf); !strings.Contains(task, declineNamesLost) {
 			t.Errorf("task lacks the fallback line:\n%s", task)
+		}
+	})
+	t.Run("a refusal after the stop says the calls couldn't be read", func(t *testing.T) {
+		for _, unread := range []bool{true, false} {
+			rf := newRetaskFixture(t, nil)
+			setKnob(t, rf, "SETTLE_LISTINGS", "100000")
+			shortenRetaskBounds(t, 60*time.Millisecond, 5*time.Second)
+			saved := readPendingCallsFunc
+			t.Cleanup(func() { readPendingCallsFunc = saved })
+			readPendingCallsFunc = func(string) ([]sources.PendingCall, error) {
+				if unread {
+					return nil, sources.ErrPendingUnknown
+				}
+				return nil, nil
+			}
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			msg := assertRefusal(t, err, resumeTestInstance, retaskSettleTimeout)
+			if got := strings.Contains(msg, callsUnreadNote); got != unread {
+				t.Errorf("calls unreadable %v: the refusal says so = %v: %s", unread, got, msg)
+			}
+		}
+	})
+	t.Run("a hold set by the stop says the calls couldn't be read", func(t *testing.T) {
+		rf := newRetaskFixture(t, nil)
+		saved, savedStop := readPendingCallsFunc, stopSessionFunc
+		t.Cleanup(func() { readPendingCallsFunc, stopSessionFunc = saved, savedStop })
+		readPendingCallsFunc = func(string) ([]sources.PendingCall, error) { return nil, sources.ErrPendingUnknown }
+		stopSessionFunc = func(ctx context.Context, short string) error {
+			if _, err := workspace.WriteHold(rf.root, resumeTestSessionID, "waiting for the owner"); err != nil {
+				t.Error(err)
+			}
+			return savedStop(ctx, short)
+		}
+		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+		if msg := assertRefusal(t, err, resumeTestInstance, retaskHeldForPerson); !strings.Contains(msg, callsUnreadNote) {
+			t.Errorf("the refusal doesn't say the calls couldn't be read: %s", msg)
 		}
 	})
 	t.Run("an unreadable stop note drops the note's label", func(t *testing.T) {

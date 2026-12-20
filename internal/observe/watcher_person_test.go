@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
 
 const sessC = "cccccccc-3333-4333-8333-333333333333"
@@ -446,6 +448,90 @@ func wantReading(t *testing.T, l map[string]any, class Class, reason string, fla
 }
 
 func promptRow() runner.Row { return waitingOn(sessA, "aaaaaaaa", "permission prompt") }
+
+// TestPromptCallFarBack reads a session at a permission prompt whose pending
+// call lies further back than the transcript's last 64 KiB: the call is
+// found, and only one past the reader's limit is unreadable. The answer is
+// remembered from pass to pass while the transcript is unchanged.
+func TestPromptCallFarBack(t *testing.T) {
+	startup := func(n int) string {
+		return `{"type":"attachment","content":"` + strings.Repeat("s", n) + `"}` + "\n"
+	}
+	for name, tc := range map[string]struct {
+		behind int
+		want   Pending
+		callID string
+	}{
+		"within the limit": {4 * sources.TailBytes, PendingYes, "call-1"},
+		"past the limit":   {sources.PendingMaxBytes, PendingUnreadable, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := testHome(t, sessA)
+			jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+			w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+			paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall + startup(tc.behind)})
+			got, _, callID := w.readPending(testMarker(sessA), paths[sessA], nil)
+			if got != tc.want || callID != tc.callID {
+				t.Fatalf("pending = %v, call %q; want %v, %q", got, callID, tc.want, tc.callID)
+			}
+			if tc.want == PendingUnreadable {
+				wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonTranscriptUnreadable, false)
+				wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonTranscriptUnreadable, false)
+				return
+			}
+			wantReading(t, promptPass(t, w, home), ClassCantTell, ReasonNoEarlierSize, false)
+			wantReading(t, promptPass(t, w, home), ClassPermissionPrompt, ReasonWaitingPermission, true)
+		})
+	}
+}
+
+// TestMovedTranscriptIsReadAfresh: the answer remembered for a transcript is
+// kept by path, so a session whose transcript moves to a worktree's folder is
+// read there. Only the path tells the two apart here: the moved file is the
+// same file, with the same size and modification time, and holds another call.
+func TestMovedTranscriptIsReadAfresh(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+	paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+	wantCall := func(want string) {
+		t.Helper()
+		calls, err := w.pendingCalls(testMarker(sessA))
+		if err != nil || len(calls) != 1 || calls[0].ID != want {
+			t.Fatalf("pending calls = %+v, %v; want %s", calls, err, want)
+		}
+	}
+	old := paths[sessA]
+	info, err := os.Stat(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrite := func(path string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(strings.Replace(transcriptWithCall, "call-1", "call-9", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	promptPass(t, w, home)
+	wantCall("call-1")
+	// At the old path the rewrite goes unseen: this is the remembered answer
+	// the move has to get past.
+	rewrite(old)
+	wantCall("call-1")
+
+	moved := filepath.Join(t.TempDir(), filepath.Base(old))
+	if err := os.Rename(old, moved); err != nil {
+		t.Fatal(err)
+	}
+	rewrite(moved)
+	paths[sessA] = moved
+	promptPass(t, w, home)
+	wantCall("call-9")
+}
 
 // TestPromptRowAgainstTheTranscript walks a dispatched session at a
 // permission prompt through two passes for each row of the R1 table: the
