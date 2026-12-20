@@ -44,8 +44,9 @@ func defaultRetaskDeliverer(spec agentplan.LaunchSpec) deliverer {
 
 // resumeWakeDeliverer is the flagless wake: the agent's leading arguments, its
 // resume-launch arguments, the session id, a bare "--" and the prompt, run from
-// the instance, and nothing else. Claude Code keeps a stopped background
-// session's launch options with its job and re-applies them on this wake; any
+// the directory the session's transcript belongs to (the instance root, or the
+// worktree Claude Code moved it to), and nothing else. Claude Code keeps a
+// stopped background session's launch options with its job and re-applies them on this wake; any
 // flag of niwa's own would make it start a copy instead. So the argv is built
 // through reentryResumeArgs with only the session id, the instance and the
 // prompt set, never through a launch path that adds flags.
@@ -103,7 +104,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	// A session its agent resumed under a new id is continued under that id:
 	// its transcript is there, and its first id's is the conversation as it
 	// stood before that resume.
-	argv := resumeWakeArgs(d.spec, s.View.running(), s.View.InstancePath, prompt)
+	argv := resumeWakeArgs(d.spec, s.View.running(), s.wakeDir(), prompt)
 	if argv == nil {
 		return errors.New("the agent declares no way to wake a session")
 	}
@@ -135,7 +136,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	}
 	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: wakeWatcherOnPath()}
 	env := resumeEnvShaped(os.Environ(), shape, recorded)
-	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env, stderr)
+	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
 
 // retaskModelEnv is the environment variable that decides the model of a

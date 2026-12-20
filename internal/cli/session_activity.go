@@ -10,7 +10,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -103,7 +102,7 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 	if c.InstancePath == "" {
 		return activity.Result{}, false
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""), activity.MaxRead)
 	if err != nil {
 		return activity.Result{}, false
 	}
@@ -286,7 +285,7 @@ func sessionPersonTyped(c sessionCandidate, now time.Time) bool {
 	if c.InstancePath == "" {
 		return false
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""), activity.MaxRead)
 	if err != nil {
 		return false
 	}

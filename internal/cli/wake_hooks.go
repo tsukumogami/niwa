@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -587,7 +586,7 @@ var needTagPattern = regexp.MustCompile(`\[need ([^\]\s]+)\]`)
 // needs PreStop read are checked again; any call still pending is checked as
 // in PreStop.
 func (w *wakeRun) clearableDialog(s workerSnapshot, prior []string) ([]string, error) {
-	path := sessionattach.TranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running())
+	path := sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
 	calls, err := readPendingCallsFunc(path)
 	if err != nil {
 		return nil, wakeRefusal(wakeReasonCantTell, "the session's open dialog can't be read from its transcript (%v)", err)
@@ -985,7 +984,7 @@ func wakeStoppedOnPurposeOf(s workerSnapshot) (bool, error) {
 	if !note.StoppedOnPurpose() {
 		return false, nil
 	}
-	last, ok := lastTranscriptTurn(sessionattach.TranscriptPath(userHomeDir(), v.InstancePath, v.running()))
+	last, ok := lastTranscriptTurn(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if !ok {
 		return true, nil
 	}

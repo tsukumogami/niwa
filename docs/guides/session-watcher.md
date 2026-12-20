@@ -448,7 +448,9 @@ The watcher reads, for each watched session:
   All the reads are of the file as it stood when it was opened. Calls still
   out of reach at 4 MiB are unreadable, never none. The watcher keeps the
   answer while the file's size and modification time are unchanged, so a
-  session that waits for hours is read once.
+  session that waits for hours is read once. The answer belongs to the file's
+  path: a session whose transcript moves to a worktree's folder is read again
+  there.
 - **The relaunch note**, for a live row whose transcript grew since the last
   recorded pass. The runner writes no settle for a session whose process
   dies mid-run. When it relaunches the session under the same id, it writes

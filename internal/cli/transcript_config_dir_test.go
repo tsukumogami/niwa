@@ -81,11 +81,11 @@ func TestResumeTranscriptCheckHonorsClaudeConfigDir(t *testing.T) {
 		_, claudeDir := transcriptDirs(t, set)
 		root := t.TempDir()
 		instance := filepath.Join(root, "inst-1")
-		if _, err := checkWorkerInstance("resume", "x", instance, "inst-1", transcriptTestSession); err == nil {
+		if _, _, err := checkWorkerInstance("resume", "x", instance, "inst-1", transcriptTestSession, transcriptTestSession); err == nil {
 			t.Fatal("no transcript anywhere: want a refusal")
 		}
 		writeTranscriptUnder(t, claudeDir, instance)
-		if _, err := checkWorkerInstance("resume", "x", instance, "inst-1", transcriptTestSession); err != nil {
+		if _, _, err := checkWorkerInstance("resume", "x", instance, "inst-1", transcriptTestSession, transcriptTestSession); err != nil {
 			t.Errorf("transcript under %s: %v", claudeDir, err)
 		}
 	})
