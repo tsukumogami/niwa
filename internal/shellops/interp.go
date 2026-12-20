@@ -338,8 +338,10 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 // charges the step budget, so long code can't buy unbounded path checks.
 // wordVia is removalVia's answer for the code: the gate counts a bare
 // directory word only when the code makes a qualified removal or rename
-// call. Then a quoted ., .. or plain word (repo, tests) is recorded too, so
-// a directory named that way under the working directory is checked.
+// call. Then a quoted ., .. or plain word (repo, tests) that the call takes
+// as a whole argument (removalWords) is recorded too, so a directory named
+// that way under the working directory is checked; one elsewhere in the code
+// ('.'.join, print('.')) isn't.
 func (c *classifier) interpreterPaths(family, text string, sc *scope, wordVia string) {
 	seen := map[string]bool{}
 	for start := 0; start < len(text); {
@@ -366,8 +368,8 @@ func (c *classifier) interpreterPaths(family, text string, sc *scope, wordVia st
 	if wordVia != ViaInterpreterRemoval {
 		return
 	}
-	for _, s := range scanCode(family, text).strs {
-		if seen[s] || !quotedDirWord.MatchString(s) {
+	for _, s := range removalWords(family, text) {
+		if seen[s] {
 			continue
 		}
 		seen[s] = true
