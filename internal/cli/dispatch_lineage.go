@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 )
 
@@ -233,6 +234,10 @@ type callerSession struct {
 	RootReason string
 	rooted     bool // atRoot has run
 }
+
+// callerHasTerminal reports whether niwa's caller has a controlling
+// terminal. A variable so a test says what the caller has.
+var callerHasTerminal = callerplace.Terminal
 
 // callerLaunchSpec is the launch spec that describes the calling session:
 // the first launchable agent, in agent.All's order, whose session, record or
