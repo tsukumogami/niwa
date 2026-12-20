@@ -849,6 +849,24 @@ func liPass(t *testing.T, p *dcProbe, workers []*liWorker, n int, before func(sh
 	// this process, and with the niwa built from this checkout first on
 	// PATH, so the hooks a resume runs find it.
 	t.Setenv("PATH", filepath.Dir(p.niwa)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The package's tests list no Claude Code sessions unless a test asks
+	// for the real listing (claude_vet_test.go's init), and the pass runs
+	// in this process, so it asks: without it every worker reads unlisted
+	// with its job state present, which retask refuses state-unknown.
+	keepList := listClaudeSessionsFunc
+	listClaudeSessionsFunc = realListClaudeSessions
+	defer func() { listClaudeSessionsFunc = keepList }()
+	// Each refusal's own text goes to the log: the pass's lines carry only
+	// its word.
+	keepCore := wakeRetaskCore
+	wakeRetaskCore = func(ctx context.Context, v workerView, c retaskCaller) (retaskResult, error) {
+		res, err := keepCore(ctx, v, c)
+		if err != nil {
+			t.Logf("pass %d: %s: retask's core: %s: %v", n, v.SessionID, res.State, err)
+		}
+		return res, err
+	}
+	defer func() { wakeRetaskCore = keepCore }()
 	if before != nil {
 		real := stopSessionFunc
 		stopSessionFunc = func(ctx context.Context, short string) error {
