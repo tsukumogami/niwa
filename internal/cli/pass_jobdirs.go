@@ -41,7 +41,9 @@ type unitJobDirs struct {
 // unit's own, with the session it belongs to. It reads every mapped Claude
 // session, not only those Claude Code lists, so a session listed later in the
 // pass has had its directory judged. With no directory to set, the unit keeps
-// the session it was taken for and what FindJobDir said of its directory.
+// the session it was taken for. It also keeps what FindJobDir said of its
+// directory, unless the jobs root can't be listed, since an unread root
+// doesn't show that a directory is gone.
 //
 // It lists the jobs root itself, since jobDirFor's empty answer means either
 // no directory or a root it couldn't list. A root that isn't there leaves an
