@@ -24,6 +24,17 @@ func homeWithEmptyJobs(t *testing.T) string {
 	return home
 }
 
+// configDirWithEmptyJobs points CLAUDE_CONFIG_DIR, which Claude Code's jobs
+// root honors ahead of HOME, at a fresh directory holding an empty jobs root.
+func configDirWithEmptyJobs(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+}
+
 // writeDamagedJobEntry writes a job state for sessionID under jobsDir that
 // exists and doesn't decode, as a half-written state.json would.
 func writeDamagedJobEntry(t *testing.T, jobsDir, sessionID string) {

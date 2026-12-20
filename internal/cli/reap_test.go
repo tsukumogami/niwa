@@ -293,9 +293,12 @@ func TestReap_MappingWhoseLivenessCannotBeRead_Spared(t *testing.T) {
 // symptom until somebody counts directories. This asserts every spared instance
 // is named, with a reason, and with something to do about it.
 func TestReap_SparedInstancesAreReported(t *testing.T) {
+	// Probe with the jobs directory the sweep below reads: an empty one reads a
+	// Claude Code session as unreadable (#1409), which isn't this test's case.
+	jobsDir := t.TempDir()
 	unreadable := []agent.Agent{}
 	for _, ag := range agent.All() {
-		if v, _ := sessionState(string(ag), reapDeadSessionID, "", "", time.Now()); v == sessionIsUnreadable {
+		if v, _ := sessionState(string(ag), reapDeadSessionID, jobsDir, "", time.Now()); v == sessionIsUnreadable {
 			unreadable = append(unreadable, ag)
 		}
 	}
@@ -304,7 +307,6 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 	}
 
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
 
 	inst := makeReapInstance(t, root, "test-ws-spared")
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{

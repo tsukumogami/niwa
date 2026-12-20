@@ -278,16 +278,20 @@ func TestPassJobDirs_AMissingJobsRootKeepsAnUnmarkedUnit(t *testing.T) {
 	lockTestHome(t)
 	installFakeClaudeSessions(t, &fakeClaudeSessions{})
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: filepath.Join(f.jobsDir, "gone"), Now: time.Now()})
+	var res passResult
+	var err error
+	kept := captureOSStderr(t, func() {
+		res, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: filepath.Join(f.jobsDir, "gone"), Now: time.Now()})
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Reaped != 0 || len(*removed) != 0 {
-		t.Fatalf("reaped %d, removed %v; want the unit kept\n%s", res.Reaped, *removed, f.stderr.String())
+		t.Fatalf("reaped %d, removed %v; want the unit kept\n%s", res.Reaped, *removed, kept)
 	}
 	for _, want := range []string{"test-ws-pass", "jobs directory doesn't exist", "niwa destroy <name>"} {
-		if !strings.Contains(f.stderr.String(), want) {
-			t.Errorf("kept line doesn't name %q:\n%s", want, f.stderr.String())
+		if !strings.Contains(kept, want) {
+			t.Errorf("kept line doesn't name %q:\n%s", want, kept)
 		}
 	}
 }

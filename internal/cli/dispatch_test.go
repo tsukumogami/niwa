@@ -1219,11 +1219,14 @@ func TestDispatch_OnReapInItsReap(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			root := setupDispatchWorkspace(t)
 			chdir(t, root)
-			t.Setenv("HOME", homeWithEmptyJobs(t)) // an empty jobs dir: the mapped session is gone
+			t.Setenv("HOME", t.TempDir())
 			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"1s\"", command))
 			inst := makeReapInstance(t, root, "test-ws-dead")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 			installDispatchFakes(t, root)
+			// After the fakes, which reset CLAUDE_CONFIG_DIR: an empty jobs
+			// root, so the mapped session reads as deleted.
+			configDirWithEmptyJobs(t)
 			stderr := captureReapStderr(t)
 			dispatchDetach = true
 
