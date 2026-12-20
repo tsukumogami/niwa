@@ -31,7 +31,7 @@ func spelledRoot(t *testing.T, root, how string) string {
 	case "case":
 		upper := filepath.Join(filepath.Dir(root), strings.ToUpper(filepath.Base(root)))
 		if _, err := os.Stat(upper); err != nil {
-			t.Skip("the file system tells cases apart")
+			notSpelledHere(t, err)
 		}
 		return upper
 	}

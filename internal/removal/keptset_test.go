@@ -283,6 +283,44 @@ func TestMovedPathsBack(t *testing.T) {
 	}
 }
 
+// recordKeep writes a keep record naming files into inst and returns it as
+// niwa reads it.
+func recordKeep(t *testing.T, inst string, files ...KeepFile) *KeepRecord {
+	t.Helper()
+	writeKeep(t, inst, keepAt(time.Now(), map[string]any{"instance": filepath.Base(inst), "files": files}))
+	k := ReadKeep(Base{Instance: inst})
+	if k.Err != nil {
+		t.Fatal(k.Err)
+	}
+	return k.Record
+}
+
+// A record rewritten or deleted since the files were judged moves nothing.
+func TestKeptMoveRefusesAChangedRecord(t *testing.T) {
+	inst := keptInstance(t, map[string]string{"a.txt": "a\n"})
+	a := KeepFile{Path: "a.txt", SHA256: sumOf("a\n"), Bytes: 2}
+	rec := recordKeep(t, inst, a)
+	k := testKeptSet(t)
+	refused := func(when string) {
+		t.Helper()
+		_, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst}, Instance: "ws-1",
+			Keep: rec, Files: rec.Files, Now: time.Now(), Window: time.Hour})
+		var r *KeptRefusal
+		if !errors.As(err, &r) || r.Evidence != "changed during the pass: .niwa/keep.json" {
+			t.Errorf("%s: %v, want a refusal naming the record", when, err)
+		}
+		if _, err := os.Lstat(filepath.Join(inst, "a.txt")); err != nil {
+			t.Errorf("%s: the move took the file: %v", when, err)
+		}
+	}
+	recordKeep(t, inst, a, KeepFile{Path: "b.txt", SHA256: sumOf("b\n"), Bytes: 2})
+	refused("rewritten")
+	if err := os.Remove(filepath.Join(inst, KeepRecordPath)); err != nil {
+		t.Fatal(err)
+	}
+	refused("deleted")
+}
+
 func TestKeptMoveSameVolume(t *testing.T) {
 	inst := keptInstance(t, map[string]string{"bench/results.csv": "a,b\n"})
 	job := keptInstance(t, map[string]string{"notes.md": "n\n"})
@@ -291,10 +329,9 @@ func TestKeptMoveSameVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := testKeptSet(t)
-	rec := &KeepRecord{Schema: KeepSchema, Instance: "ws-1", WrittenAt: time.Now(), Files: []KeepFile{
-		{Path: "bench/results.csv", SHA256: sumOf("a,b\n"), Bytes: 4},
-		{Path: "job:notes.md", SHA256: sumOf("n\n"), Bytes: 2},
-	}}
+	rec := recordKeep(t, inst,
+		KeepFile{Path: "bench/results.csv", SHA256: sumOf("a,b\n"), Bytes: 4},
+		KeepFile{Path: "job:notes.md", SHA256: sumOf("n\n"), Bytes: 2})
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	created := now.Add(-48 * time.Hour)
 	dir, err := k.Move(context.Background(), KeptMove{Base: Base{Instance: inst, JobDir: job}, Instance: "ws-1", Created: created,
@@ -425,6 +462,59 @@ func TestKeptMoveRefusesAsAWhole(t *testing.T) {
 	}
 	if got := storeFiles(t, k.Dir); len(got) != 0 {
 		t.Fatalf("the kept set holds %v", got)
+	}
+}
+
+// A move takes none of niwa's own files or Claude Code's, whichever record
+// names one, and moves nothing beside it: a removal that stops later still
+// finds them where they were.
+func TestKeptMoveRefusesOwnFiles(t *testing.T) {
+	for _, own := range []string{".niwa/instance.json", ".NIWA/instance.json", "job:state.json", "tools/app/.git/config"} {
+		for _, by := range []string{"keep", "discard"} {
+			t.Run(own+" in the "+by+" record", func(t *testing.T) {
+				inst := keptInstance(t, map[string]string{"a.txt": "a\n"})
+				job := keptInstance(t, nil)
+				at := filepath.Join(inst, own)
+				if rel, ok := strings.CutPrefix(own, jobPrefix); ok {
+					at = filepath.Join(job, rel)
+				}
+				writeFile(t, at, "own\n")
+				k := testKeptSet(t)
+				m := KeptMove{Base: Base{Instance: inst, JobDir: job}, Instance: "ws-1", Created: time.Now().Add(-time.Hour), Now: time.Now(), Window: time.Hour}
+				if by == "keep" {
+					m.Files = []KeepFile{{Path: "a.txt", SHA256: sumOf("a\n")}, {Path: own, SHA256: sumOf("own\n")}}
+				} else {
+					m.Discarded = []string{"a.txt", own}
+				}
+				refused := func() {
+					t.Helper()
+					_, err := k.Move(context.Background(), m)
+					var r *KeptRefusal
+					if !errors.As(err, &r) || r.CouldNotCheck || !strings.Contains(r.Evidence, by+" record names") || !strings.Contains(r.Evidence, own) {
+						t.Fatalf("refusal %v, want one naming the %s record and %s", err, by, own)
+					}
+				}
+				refused()
+				for _, p := range []string{at, filepath.Join(inst, "a.txt")} {
+					if _, err := os.Lstat(p); err != nil {
+						t.Errorf("the move took %s: %v", p, err)
+					}
+				}
+				if got := storeFiles(t, k.Dir); len(got) != 0 {
+					t.Errorf("the kept set holds %v", got)
+				}
+				// Gone already, as an earlier niwa's move left it.
+				if err := os.Remove(at); err != nil {
+					t.Fatal(err)
+				}
+				refused()
+				// And with a link there, which nothing could resolve.
+				if err := os.Symlink("elsewhere", at); err != nil {
+					t.Fatal(err)
+				}
+				refused()
+			})
+		}
 	}
 }
 

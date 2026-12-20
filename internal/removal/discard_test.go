@@ -763,7 +763,7 @@ func TestKeptMoveDiscarded(t *testing.T) {
 	files := []KeepFile{{Path: "keep.csv", SHA256: sumOf("k\n")}}
 	m := KeptMove{
 		Base: Base{Instance: inst, JobDir: job}, Instance: "ws-1", Created: created,
-		Keep: &KeepRecord{Schema: KeepSchema, Files: files}, Files: files, Review: now.Add(24 * time.Hour),
+		Keep: recordKeep(t, inst, files...), Files: files, Review: now.Add(24 * time.Hour),
 		Discarded: []string{"gone/a.txt", "job:notes.md", "keep.csv", "work.patch"},
 		Patch:     &DiscardPatch{Path: "work.patch", SHA256: sumOf("diff\n")},
 		Now:       now, Window: 30 * 24 * time.Hour,

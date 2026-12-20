@@ -524,6 +524,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonParallelConfig
 		case op.Reason == ReasonPathSpace:
 			it.why = reasonGateWriteSpace
+		case op.Reason == ReasonParallelName:
+			it.why = reasonParallelName
 		case shellops.IsInterpreterVia(op.Via):
 			// Before any role lift: the code may read the file as well
 			// as write it, and no role's entry names interpreter code.

@@ -150,11 +150,51 @@ const (
 	// to its list by &&: a file sourced since the pushd may have changed
 	// the stack, say. Joining it, ReasonMovedDir's way out, wouldn't help.
 	ReasonMovedJoined = "moved-joined"
+	// ReasonParallelCode marks a GNU parallel option whose value parallel
+	// runs as code (--filter, --ssh, the compress programs and the rest),
+	// --shebang, which re-runs parallel on a script, and a {= =} string,
+	// which parallel runs as perl.
+	ReasonParallelCode = "parallel-code"
+	// ReasonParallelReplace marks --rpl and --parens, which define replace
+	// strings the walker doesn't read.
+	ReasonParallelReplace = "parallel-replace"
+	// ReasonParallelArgSep marks --arg-sep and --arg-file-sep, which
+	// change the words that start parallel's inputs.
+	ReasonParallelArgSep = "parallel-separator"
+	// ReasonParallelQuoted marks a replace string inside quotes, or after
+	// a backslash, in the shell text parallel runs without -q: the input's
+	// own quoting then meets the template's.
+	ReasonParallelQuoted = "parallel-quoted-replace"
+	// ReasonParallelNames is ReasonParallelQuoted for braces that are only a
+	// replace string if a --header column has their text as its name, on a
+	// line whose names the walker can't read.
+	ReasonParallelNames = "parallel-header-names"
+	// ReasonParallelPath marks a replace string in a path parallel writes
+	// (--results, --joblog, --tmpdir), which each job fills differently.
+	ReasonParallelPath = "parallel-output-path"
+	// ReasonParallelInputs marks a line with more literal ::: inputs, or
+	// more combinations of them, than the walker reads the command with.
+	ReasonParallelInputs = "parallel-inputs"
+	// ReasonParallelWord marks a word of the command the walker can't
+	// read, which may expand to a {= =} string that parallel runs as perl.
+	ReasonParallelWord = "parallel-word"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
 	ReasonUnmodelled = "unmodelled"
 )
+
+// ParallelReason reports whether reason is one a GNU parallel line is
+// unresolved for.
+func ParallelReason(reason string) bool {
+	switch reason {
+	case ReasonParallelOption, ReasonParallelCode, ReasonParallelReplace,
+		ReasonParallelArgSep, ReasonParallelQuoted, ReasonParallelPath,
+		ReasonParallelInputs, ReasonParallelWord, ReasonParallelNames:
+		return true
+	}
+	return false
+}
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
 // time. A literal value never contains this byte: the parser drops NUL from
@@ -275,6 +315,33 @@ type WriteTarget struct {
 	// as the home directory (homevar.go). One the line also names without
 	// $HOME is recorded a second time, without it.
 	HomeVar bool
+	// NameIn, when set, is a directory the command gives an input's name in
+	// (parallel cp {} out/{/}), relative to the line's own directory unless
+	// absolute, and the target counts only where writing in NameIn could
+	// touch a protected path. Only the gate, which reads the filesystem, can
+	// tell. Path is then the input: one a find prints names under, or, with
+	// Name, a glob, where what is written is Name in NameIn for each path the
+	// glob gives, its name in {/}'s place and, without its extension, in
+	// {/.}'s.
+	NameIn string
+	Name   string
+	// NameOwn, set only with NameIn, says the command copies the input
+	// itself into NameIn under its own name: parallel runs cp or gcp with
+	// {} alone as its source and a literal destination ending in /{/}, with
+	// no option that changes the name or the source, and no parallel option
+	// that splits or spreads the input. NameSuffix, set only with NameIn and
+	// no Name, is for a name a find prints, which nobody knows before it
+	// runs: it is the literal text the command writes right after the name
+	// ({/} or {/.}) in its path component, so the name written ends in it.
+	// A path that holds the name twice gives a target for each, and one the
+	// name ends without a suffix gives an empty NameSuffix.
+	NameOwn    bool
+	NameSuffix string
+	// elsewhere, set only in a probe, says a relative Path may not be one in
+	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
+	// destination of a cp that copies the match under its own name.
+	elsewhere bool
+	ownName   bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may
@@ -510,12 +577,14 @@ func (c *classifier) inherit(from *classifier) {
 	c.noHelp = from.noHelp
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
+	c.copyRedefined = from.copyRedefined
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
 	c.shiftDefined = c.shiftDefined || sub.shiftDefined
+	c.copyRedefined = c.copyRedefined || sub.copyRedefined
 	if sub.tripped {
 		c.tripped = true
 	}

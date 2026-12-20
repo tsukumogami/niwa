@@ -46,6 +46,10 @@ const (
 	// ReasonParallelConfig marks a gate-write whose target is protected
 	// only as GNU parallel's configuration, so its reason says that.
 	ReasonParallelConfig = "parallel-config"
+	// ReasonParallelName marks a gate-write that is a name of its input a
+	// parallel command writes in a directory, counted as the input, so its
+	// reason says how to write the name instead.
+	ReasonParallelName = "parallel-name"
 	// ReasonPathSpace marks an edit tool's gate-write whose path has space
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
@@ -60,6 +64,9 @@ const (
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
 	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
+	// reasonParallelName is for a name parallel writes in a directory that
+	// counts as its input, since it may be one of the gate's own names.
+	reasonParallelName = "gate-write: parallel writes a name its input gives, which may be one of the gate's own (.git, .claude, .mcp.json), so it counts as the input, and no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command, with nothing else in the path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.
@@ -125,6 +132,14 @@ var rewriteHints = map[string]string{
 	shellops.ReasonSourced:           "a sourced file may change directory; use an absolute path, or list it in [gate] sourced_keeps_dir (a repo path such as .env) and source it first, running what precedes it as a separate Bash call; a separate command starts in the same directory",
 	shellops.ReasonMovedDir:          "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd not &&-joined to its moves may change directory; write the target as an absolute path or join them with &&; a separate command starts in the same directory",
 	shellops.ReasonMovedJoined:       "a cd -, cd +N, popd or pushd +N niwa can't follow may change directory; write the target as an absolute path, or write it in a separate Bash call; a separate command starts in the same directory",
+	shellops.ReasonParallelCode:      "this option runs code; run the command without parallel",
+	shellops.ReasonParallelReplace:   "use parallel's built-in replace strings or --plus, not --rpl or --parens",
+	shellops.ReasonParallelArgSep:    "start the inputs with ::: or ::::, not a separator set by --arg-sep or --arg-file-sep",
+	shellops.ReasonParallelQuoted:    "drop the quotes around {}, and keep it out of backquotes, here-documents and comments: parallel quotes each input itself",
+	shellops.ReasonParallelNames:     "drop the quotes around {} or a column's {name}; if the braces are the command's own, as in awk '{print}', leave --header out and write {1}, or name the columns in ::: inputs with no -a, -C, --csv, -d or --trim",
+	shellops.ReasonParallelPath:      "name a plain file or directory, such as --results out, with no replace string in it",
+	shellops.ReasonParallelInputs:    "split the ::: inputs over several lines, each with 512 or fewer inputs and combinations of them",
+	shellops.ReasonParallelWord:      "write out the words of parallel's command: one the gate can't read may hold a {= =} string, which parallel runs as code",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",

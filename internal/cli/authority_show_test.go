@@ -644,24 +644,61 @@ func TestShowDecide_UnusableRecordsFail(t *testing.T) {
 	}
 }
 
+// watchdogWork collects the work the watchdog runners start, so a test that
+// stalls a read can wait for that work to return. A runner that gives up
+// leaves its work running; once the test releases the read, the work goes on
+// reading the workspace, and must be done before the test's temporary
+// directories are removed (watchdogWorkStarted says why).
+type watchdogWork struct{ finished []<-chan struct{} }
+
+// trackWatchdogWork sets watchdogWorkStarted for the rest of t. Call it
+// before the stalled seam's cleanup is registered, so that cleanup, which
+// waits, runs before this one puts the seam back.
+func trackWatchdogWork(t *testing.T) *watchdogWork {
+	t.Helper()
+	w := &watchdogWork{}
+	prev := watchdogWorkStarted
+	watchdogWorkStarted = func(finished <-chan struct{}) { w.finished = append(w.finished, finished) }
+	t.Cleanup(func() { watchdogWorkStarted = prev })
+	return w
+}
+
+// wait returns once every piece of work the runners started has returned.
+func (w *watchdogWork) wait() {
+	for _, f := range w.finished {
+		<-f
+	}
+}
+
+// signalEntered tells the test a stalled seam was reached. It never blocks,
+// so a later call to the seam from the released work can't hang the
+// cleanup that waits for that work.
+func signalEntered(entered chan<- struct{}) {
+	select {
+	case entered <- struct{}{}:
+	default:
+	}
+}
+
 func TestShow_WatchdogOnAStalledRead(t *testing.T) {
 	w := newShowWorkspace(t, "")
 	inst := w.instance(t, "a")
 	// The stalled read is left behind in the watchdog's goroutine, so the
-	// cleanup has to be ordered against it: the goroutine read the seam
-	// before it signalled entered, and once released it returns an error and
-	// touches nothing shared, so restoring the seam after both is race-free.
+	// cleanup releases it and waits for that work to return before the seam
+	// is put back and the workspace is removed.
+	work := trackWatchdogWork(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	prev := authorityReadRecord
 	authorityReadRecord = func(string) (authority.Record, bool, error) {
-		entered <- struct{}{}
+		signalEntered(entered)
 		<-release
 		return authority.Record{}, false, errors.New("released")
 	}
 	t.Cleanup(func() {
 		<-entered
 		close(release)
+		work.wait()
 		authorityReadRecord = prev
 	})
 	start := time.Now()

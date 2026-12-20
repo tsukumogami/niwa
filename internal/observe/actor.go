@@ -142,6 +142,11 @@ type actor struct {
 	// an outcome is waiting. Both hold at most one signal.
 	kick  chan struct{}
 	ready chan struct{}
+	// running is the act Config.Unstick is in the middle of, nil when none
+	// is. stopping is set once the watcher is on its way out: no queued act
+	// starts after it.
+	running  *actJob
+	stopping bool
 }
 
 // startActor starts the actor's goroutine, which runs until ctx ends. Jobs
@@ -179,6 +184,7 @@ func (a *actor) run(ctx context.Context) {
 			}
 			a.mu.Lock()
 			a.outcomes = append(a.outcomes, actOutcome{m: job.m, req: job.req, started: job.started, res: res, at: a.now().UTC()})
+			a.running = nil
 			a.mu.Unlock()
 			signal(a.ready)
 			if ctx.Err() != nil {
@@ -192,12 +198,36 @@ func (a *actor) run(ctx context.Context) {
 func (a *actor) next() (actJob, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.queue) == 0 {
+	if len(a.queue) == 0 || a.stopping {
 		return actJob{}, false
 	}
 	job := a.queue[0]
 	a.queue = a.queue[1:]
+	a.running = &job
 	return job, true
+}
+
+// stop keeps every queued act from starting and returns the one running, if
+// any. A dropped act's in_flight is what the next watcher finds, as for a
+// watcher that ended with acts queued.
+func (a *actor) stop() *actJob {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopping = true
+	return a.running
+}
+
+// busy reports whether an act is running.
+func (a *actor) busy() bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running != nil
 }
 
 // enqueue puts an act on the queue, unless the session already holds a slot.

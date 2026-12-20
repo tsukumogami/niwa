@@ -404,20 +404,159 @@ words a replace string, so every word could be anything, and
 `authority` whose options can't be read is denied too, and the reason for
 either says to run niwa directly or through `xargs`, not `parallel`.
 parallel's options can't be read when the line sets a variable parallel
-reads its options, config or shell from (`PARALLEL`, `PARALLEL_HOME`,
-`PARALLEL_CSH`, `PARALLEL_SHELL`, `SHELL`, `XDG_CONFIG_HOME`,
-`XDG_CONFIG_DIRS`, `HOME`), names a `-J` profile, gives an option parallel
+reads its options, config or shell from (`PARALLEL` or any `PARALLEL_`
+name, exported or not, and `SHELL`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`
+and `HOME` for parallel), names a `-J` profile, gives an option parallel
 doesn't have or a word starting with `+`, attaches anything but a number to
-`-l` or `-H` (`-l1I`), or gives an option that runs code or re-runs
-parallel: a `{= =}` string, `--rpl`, `--parens`, `--filter`, `--limit`,
-`--ssh`, an `-S` or `--sshlogin` value holding a space, `--sshloginfile`,
-the compress and decompress programs, and `--shebang`. Without `-q`
-parallel joins its command's words with spaces and runs the result in a
-shell, so the gate reads them the same way, as shell text with each replace
-string standing for one input: `parallel echo 'x;gh pr merge 1' ::: a` is
-read as running `gh pr merge`, and a word it can't read there makes the
-line unresolved. Any other command whose
-words could become a niwa line at run
+`-l` or `-H` (`-l1I`), or changes the words that start its inputs
+(`--arg-sep`, `--arg-file-sep`). An option that runs code or re-runs
+parallel makes the line unresolved with a hint saying so: a `{= =}`
+string, `--filter`, `--limit`, `--ssh`, an `-S` or `--sshlogin` value
+holding a space, `--sshloginfile`, the compress and decompress programs,
+and `--shebang`. A word of the command the gate can't read (`parallel echo
+$X ::: a`) may hold a `{= =}` string, so it's unresolved too, with a hint to
+write it out. `--rpl` and `--parens`, which define replace strings, are
+unresolved with a hint to use the built-in ones or `--plus`. The file a
+`--joblog` names (with or without its leading `+`), the `--results` path
+and the `--tmpdir` directory are files parallel writes, so a protected one
+is `gate-write`; one the gate can't read is unresolved, and so is one
+holding a replace string (`--results out/{}`), with a hint to name a plain
+path. An unresolved `parallel` line still has its command read wherever the
+command can be found, so a gated operation in it gets its own verdict too.
+
+Without `-q` parallel joins its command's words with spaces and runs the
+result in a shell, quoting each input itself, so the gate reads them the
+same way, as shell text with each unquoted replace string standing for one
+quoted input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running
+`gh pr merge`, and a word it can't read there makes the line unresolved. The
+replace strings are parallel's own (`{}`, `{.}`, `{/}`, `{//}`, `{/.}`, the
+same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
+replace-string options name, the ones `--plus` adds, and, with `--header`,
+the columns' names. With `--header :` and only literal `:::` inputs those
+are the names the line gives; otherwise any name in braces may be one. That
+includes a line with `-a`, with `-C`, `--colsep` or `--csv`, which split a
+header into several names, and with `-d`, `--delimiter` or a `--trim` other
+than `n`, which may change them in a way parallel's manual doesn't settle.
+Without `--header` the options that split inputs into columns add numbers,
+not names. Any of these strings can carry a printf format, and one
+an option sets can have an input's number too when it starts with `{`
+(`-I '{x}'` gives `{1x}` and `{x:%s}`). A format that is one directive is
+read as the string it formats, cut where a precision cuts it (`{:%.5s}`),
+and a job's number is worked out (`{#:%04d}` is 0001). Two kinds make the
+line unresolved: a format holding any other text (`{:x%s}`), and a `--plus`
+string with an input's number when `--plus` isn't given (`{2..}`), which
+parallel's manual doesn't settle. Braces that are none of these are the
+command's own: `awk '{print}'`, the shell's ranges and lists (`{1..10}`,
+`{2,3}`), and, after a `$`, a name the line doesn't give a column
+(`"${OUT}/"`, `${1:-x}`). Under `-q`, where an input isn't quoted, a name
+after a `$` may be a column too when the gate can't read the names, so the
+command is read both ways: as a column, and as written. Where
+braces are unresolved only because of those unread names
+(`parallel --header : "awk '{print}' {a}" :::: list`), the hint also says
+to leave `--header` out or give the names on the line. The gate parses
+the text to see where each replace string stands. One anywhere but in an
+unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
+`parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a
+here-document, a comment, or a `${...}` or arithmetic expansion. There the
+input's own quoting meets the command's and the input can end it, so drop
+the quotes around `{}`. `{#}` and `{%}` are numbers and can stand anywhere.
+Text the shell can't parse is unresolved.
+
+With or without `-q`, the command is also read with the literal `:::` inputs
+in the replace strings' places (or at the end), so `parallel -q cp x {1} :::
+<path>` writes `<path>` as `cp x <path>` does, and `cp x <dir>/{}` writes the
+file the input names there. A replace string whose value the gate doesn't
+work out (a column's name, most of `--plus`'s, a numbered or formatted one
+an option set) is read with each input as given; a `{%jq:...%}` string, or,
+where the gate can't read the names, one that isn't a plain word (`{a b}`),
+makes the line unresolved. A brace list with a replace string in it still
+has its other words read (`rm <dir>/{a,{}}` removes `<dir>/a`). `{#}` and `{%}` are read as the first job's
+number and slot, 1. A number past the last source is filled with nothing. With `-n2`, `-N2` and the other options that give a job several
+inputs, each input is also read alone, so `parallel -n2 cp ::: <protected>
+out`, a copy from a protected file, is refused as a write to it: write the
+copies out, or name the target directory with `cp -t`. The gate reads up to
+512 literal inputs, and up to 512 combinations when a line has several
+sources; a line with more is unresolved, with a hint to split it.
+
+An option that splits an input (`-C`, `--colsep`, `--csv`, `-d`,
+`--delimiter`) or trims it (`--trim`, and the first three unless `--trim n`
+is given) has each piece, and the trimmed input, read as an input of its
+own, so `parallel -C , rm {2} ::: 'a,<path>'` writes `<path>`. Pieces count
+towards the 512. A path put together from two pieces isn't read.
+
+A glob after `:::` is written when the command writes its input, so
+`parallel rm ::: <dir>/*` is read as `rm <dir>/*` is. So are the paths a
+`find` on the left of the pipe searches, and there the command is read as the
+shell text it is: `find <dir> | parallel 'test -f {} && { rm {}; }'` writes
+`<dir>`, as `find <dir> | xargs rm` does. In both, a target counts as the
+input when it's the input's path or keeps its directory (`{}`, `{}.bak`,
+`{.}`, `{//}/x`).
+
+`{/}` or `{/.}` after a directory, with or without more path after it, is a
+name in that directory, and what it may touch depends on the directory and on
+the name. For the paths a `find` gives, whose names the gate doesn't know, it
+counts as the input unless the directory is harmless: spelled out (no glob and
+no variable the gate can't read), in a place the gate knows, and not a
+protected path or a directory that holds one, with links followed. So `./{/}`
+and `../{/}` count as the input at an instance root, and so does a directory
+that is a link to a protected one.
+
+In a harmless directory the name has to be harmless too, since a `.git`, a
+`.claude` or a `.mcp.json` is protected in any directory. `find`'s filters
+aren't read, so `find . -name '*.md' | parallel cp x out/{/}` counts as the
+input, as `find . | parallel touch out/{/}` does. The name is harmless in two
+cases. One is a suffix: the plain text right after `{/}` or `{/.}` in its
+part of the path, when it is printable ASCII and none of those names ends in
+it, case ignored. So `out/{/}.bak`, `> out/{/}.txt`, `{/.}.html` and
+`logs/{/}.log` get no verdict, while `out/{/}.json` and `out/{/.}.json` count
+as the input, since a name can end up as `.mcp.json`. The other is a copy of
+the input itself under its own name, which writes what `cp <file> out/`
+writes and gets no verdict, as that does. It counts only in this form, as
+written: `cp` or `gcp` by any path or after `command`, with only
+recursion, preserving, dereferencing, overwrite and verbosity options (`-r`,
+`-a`, `-p`, `-L`, `-f`, `-n`, `-v` and their long forms), `{}` as its one
+source, and a destination of plain text ending in `/{/}`, with no other
+replace string in it. One quoted word in that form counts too. The line's
+options must leave each input whole: no `-d`, `-C`, `--colsep`, `--csv`,
+`--trim`, `-N`, `-X`, `-s` or other spread of inputs (`-s` and `--max-chars`
+imply `-X`), no option that sets its own replace string, no `--header`, no
+option that moves the jobs, no `PARALLEL` variable, and one input source.
+Nothing on the line may define or export a function named `cp` or `gcp`
+(`cp() { ...; }`, `export -f cp`, `declare -fx cp`), since `cp` then may be
+the function. So `cp {} out/{/}`, `cp -a {} out/{/}` and
+`'cp -r {} out/{/}'` get no verdict, while `cp {.} out/{/}`, `cp --parents
+{} out/{/}`, `cp -S .x {} out/{/}`, `nice cp {} out/{/}`, `mkdir -p out && cp
+{} out/{/}` and `cp {} out/{/}/copy` count as the input. The refusal says to
+add a suffix or to make `cp {} <dir>/{/}` the whole command.
+
+The gate knows the place of an absolute directory, and of a relative one only
+while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
+`popd` or `cd -`, with an option of parallel's that may move the jobs (`--wd`
+and its other names, `-S`, `--profile`), or behind a program that may run its
+command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
+and any program the gate doesn't know), the name counts as the input. Write the
+directory as an absolute path there, with a suffix after the name, since a
+copy under the input's own name counts only where parallel runs `cp` itself.
+It counts as the input too when the path after the name goes back up
+(`out/{/}/../x`).
+
+The names a glob gives are known, so each is read in the directory as it is,
+a relative one from where the line's `cd`s lead, a harmless directory
+included: `parallel touch out/{/} ::: .*` writes each name `.*` matches in
+`out/`. The gate matches a leading dot there, so `*` may give `.claude`. A
+copy under the input's own name, in the form above, is read as for a `find`,
+so `parallel cp {} out/{/} ::: *` gets no verdict, while `parallel 'mkdir -p
+out && cp {} out/{/}' ::: *` is refused: run `mkdir -p out &&` before
+`parallel` instead.
+
+After a `cd` into the input (`cd {} && make > ../logs/{/}.log`, or `cd {//}`),
+the directory is worked out from the one that holds the input and judged the
+same way. Where it can't be worked out, the name isn't refused on that
+account. For a `find`, a `{/}` with no directory before it counts as the
+input. So do a name after a prefix (`out/x-{/}`) and `--plus`'s strings
+(`out/{/..}`), for a glob too: write `cp {} out/` or `> logs/{#}.log` there.
+
+Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
 denies any line holding `bind-root` as a whole word in any case, which
@@ -728,10 +867,11 @@ decides, which is why each write is a call of its own: the gate then decides
 each one against what the earlier one left.
 
 A lifted write is a change to a working tree, not to a live config: since
-`niwa apply` binds the workspace root's config from its source, a hook a
-session edits in a checkout or worktree isn't installed until the change is
-merged and applied from the source. The exception is a config source that
-is a local path or a `file://` URL: `niwa apply` binds that checkout's
+each refresh (an apply, create, reset, dispatch or session start) binds the
+workspace root's config from its source, a hook a session edits in a
+checkout or worktree isn't installed until the change is merged into the
+source and the next refresh picks it up. The exception is a config source
+that is a local path or a `file://` URL: each refresh binds that checkout's
 `HEAD`, so a commit there reaches the live config with no review. Don't
 point a workspace's config source at a checkout a role can write. The role's entries are read from the
 current config on every call, as its commands are, and a session judged
@@ -950,9 +1090,12 @@ matched by pattern, so no repo, worktree or instance is missed:
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots, Claude Code's per-process session records
-  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files;
+  shell snapshots, its `session-env/` directory (the `*.sh` files it sources
+  before each Bash command, so a write there would change how a later
+  command runs after the gate decided it), Claude Code's per-process session
+  records (`sessions/`, which niwa places a caller by; this and
+  `session-env/` are guarded under `~/.claude/`, `CLAUDE_CONFIG_DIR` and the
+  account home's `.claude/`) and the shell startup files;
 - GNU parallel's configuration, since parallel puts the words there that
   aren't options before the command it runs, and an `-I` or `--rpl` there
   rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the

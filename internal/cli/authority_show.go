@@ -27,6 +27,16 @@ var (
 	authorityReadSessionMapping = workspace.ReadSessionMapping
 	authorityReadLaunchRecord   = workspace.ReadLaunchRecordChecked
 	authorityWatchdog           = 2 * time.Second
+
+	// watchdogWorkStarted, when set, is handed a channel that closes once
+	// the work runUnderWatchdog or runGateUnderWatchdog started has
+	// returned, given-up work included. Production leaves it nil: the
+	// process exits right after a watchdog gives up. A test process doesn't,
+	// so a test that stalls a read waits on the channel before its
+	// temporary directories go, since the released work keeps reading
+	// them and a config read that finds the config half removed takes the
+	// snapshot lock, which creates its file again.
+	watchdogWorkStarted func(finished <-chan struct{})
 )
 
 func init() {
@@ -268,16 +278,22 @@ func readSelectedDispatch(sel dispatchSelectors, warn io.Writer) (dispatchAnswer
 // so a stalled filesystem, a timeout or any error leaves stdout empty, and a
 // caller reading the output never sees half a document. The watchdog is
 // armed before work makes its first filesystem call. A stalled read is left
-// behind in its goroutine; the process exits right after.
+// behind in its goroutine; the process exits right after. A test, whose
+// process doesn't exit, waits for that goroutine through watchdogWorkStarted.
 func runUnderWatchdog(cmd *cobra.Command, work func(stdout, stderr io.Writer) error) error {
 	type result struct {
 		out, errOut bytes.Buffer
 		err         error
 	}
 	done := make(chan *result, 1)
+	finished := make(chan struct{})
+	if watchdogWorkStarted != nil {
+		watchdogWorkStarted(finished)
+	}
 	timer := time.NewTimer(authorityWatchdog)
 	defer timer.Stop()
 	go func() {
+		defer close(finished)
 		r := &result{}
 		r.err = work(&r.out, &r.errOut)
 		done <- r
