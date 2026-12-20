@@ -261,21 +261,25 @@ const (
 	// whose directory, a worktree since removed, is gone: a wake from
 	// anywhere else wouldn't find it.
 	retaskTranscriptDirGone = "transcript-dir-gone"
-	retaskJobEntryGone      = "job-entry-gone"
-	retaskStateUnknown      = "state-unknown"
-	retaskHeldForPerson     = "held-for-person"
-	retaskBusy              = "busy"
-	retaskPolicyTightened   = "policy-tightened"
-	retaskOptionsDrift      = "options-drift"
-	retaskStraySession      = "stray-session"
-	retaskConcurrency       = "concurrency"
-	retaskAgentUnsupported  = "agent-unsupported"
-	retaskBuildForks        = "build-forks"
-	retaskStopFailed        = "stop-failed"
-	retaskSettleTimeout     = "settle-timeout"
-	retaskCopyStarted       = "copy-started"
-	retaskCopyLeft          = "copy-left"
-	retaskWakeUnconfirmed   = "wake-unconfirmed"
+	// retaskHooksMissing is a session that can only be continued in a
+	// directory where the hooks the workspace configuration declares, a tool
+	// gate among them, aren't all in force (checkStartDirHooks).
+	retaskHooksMissing     = "hooks-missing"
+	retaskJobEntryGone     = "job-entry-gone"
+	retaskStateUnknown     = "state-unknown"
+	retaskHeldForPerson    = "held-for-person"
+	retaskBusy             = "busy"
+	retaskPolicyTightened  = "policy-tightened"
+	retaskOptionsDrift     = "options-drift"
+	retaskStraySession     = "stray-session"
+	retaskConcurrency      = "concurrency"
+	retaskAgentUnsupported = "agent-unsupported"
+	retaskBuildForks       = "build-forks"
+	retaskStopFailed       = "stop-failed"
+	retaskSettleTimeout    = "settle-timeout"
+	retaskCopyStarted      = "copy-started"
+	retaskCopyLeft         = "copy-left"
+	retaskWakeUnconfirmed  = "wake-unconfirmed"
 	// retaskWokeWithDrift is a wake that continued the same session but left
 	// saved options that differ from the launch record, the model above all:
 	// Claude Code writes the model a session resolved at startup into its own
@@ -299,6 +303,7 @@ var retaskStateWords = []string{
 	retaskInstanceOccupied,
 	retaskTranscriptGone,
 	retaskTranscriptDirGone,
+	retaskHooksMissing,
 	retaskJobEntryGone,
 	retaskStateUnknown,
 	retaskHeldForPerson,

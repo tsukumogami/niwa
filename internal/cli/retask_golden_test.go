@@ -166,6 +166,16 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			// The transcript is a worktree's that has none of the hooks the
+			// workspace declares.
+			name: "hooks-missing", word: retaskHooksMissing,
+			before: func(t *testing.T, rf *retaskFixture) {
+				declareStartDirGate(t, rf.root)
+				wt := addGitWorktree(t, rf.instancePath(), filepath.Join(rf.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+				moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
 			name: "job-entry-gone", word: retaskJobEntryGone,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) { s.Session = nil },
 		},

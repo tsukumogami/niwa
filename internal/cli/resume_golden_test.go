@@ -49,6 +49,7 @@ var resumeRefusalWords = []string{
 	retaskInstanceOccupied,
 	retaskTranscriptGone,
 	retaskTranscriptDirGone,
+	retaskHooksMissing,
 	retaskStateUnknown,
 	retaskPolicyTightened,
 	retaskAgentUnsupported,
@@ -172,6 +173,16 @@ func resumeGoldenCases() []resumeGoldenCase {
 			name: "transcript-dir-gone", word: retaskTranscriptDirGone,
 			before: func(t *testing.T, f *resumeFixture) {
 				wt := filepath.Join(f.instancePath(), ".niwa", "worktrees", "niwa-abcd1234")
+				moveTranscript(t, f.home, f.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
+			// The transcript is a worktree's that has none of the hooks the
+			// workspace declares.
+			name: "hooks-missing", word: retaskHooksMissing, present: true,
+			before: func(t *testing.T, f *resumeFixture) {
+				declareStartDirGate(t, f.root)
+				wt := addGitWorktree(t, f.instancePath(), filepath.Join(f.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
 				moveTranscript(t, f.home, f.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 			},
 		},

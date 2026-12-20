@@ -88,6 +88,7 @@ var watchCoreDeferReasons = map[string]string{
 	retaskInstanceOccupied:  "something other than the review instance occupies its path",
 	retaskTranscriptGone:    "the review session's transcript is gone, so there is nothing to continue",
 	retaskTranscriptDirGone: "the review session's transcript belongs to a directory that is gone, so it can't be continued",
+	retaskHooksMissing:      "the review session can only be continued in a directory where the workspace's hooks aren't in force",
 	retaskJobEntryGone:      "the review session's job entry is gone; the record is discarded and a fresh review staged on a later pass",
 	retaskStateUnknown:      "the review session's state couldn't be read as idle",
 	retaskHeldForPerson:     "the review session set a hold to wait on a person",

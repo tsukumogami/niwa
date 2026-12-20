@@ -43,9 +43,11 @@ func transcriptPathFor(q sessiontranscript.Query) string {
 // they stop or launch anything. It returns where the session's transcript is
 // and the directory it has to be continued from, or the refusal:
 // transcript-gone only when no acceptable transcript exists, state-unknown
-// when one is there and can't be used, and transcript-dir-gone when the
-// transcript is whole and its directory was removed, since a session started
-// anywhere else wouldn't be found and Claude Code would start another.
+// when one is there and can't be used, transcript-dir-gone when the transcript
+// is whole and its directory was removed, since a session started anywhere
+// else wouldn't be found and Claude Code would start another, and
+// hooks-missing when that directory is there without the hooks the workspace
+// configuration declares (checkStartDirHooks).
 func findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID string) (sessiontranscript.Found, error) {
 	found, err := sessiontranscript.Find(sessiontranscript.Query{
 		ClaudeDir: claudeconfig.Dir(home, os.Getenv),
@@ -69,6 +71,13 @@ func findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID string
 		return found, workerRefuse(verb, arg, retaskTranscriptDirGone,
 			"the transcript of session %s is still there, at %s, but the directory it belongs to, %s, is gone, and Claude Code finds a session only from its own directory; put that directory back and %s again",
 			sessionID, found.Path, found.Dir, verb)
+	}
+	if found.Dir != filepath.Clean(instancePath) {
+		if err := checkStartDirHooks(instancePath, found.Dir); err != nil {
+			return found, workerRefuse(verb, arg, retaskHooksMissing,
+				"session %s can only be continued in %s, and niwa can't tell that the hooks the workspace configuration declares would run there: %v",
+				sessionID, found.Dir, err)
+		}
 	}
 	return found, nil
 }

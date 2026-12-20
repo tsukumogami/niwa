@@ -2469,6 +2469,54 @@ off. Two of niwa's own hooks are
   send, so the session has it until its context is cleared or compacted. A
   resume with no prompt can't, and warns.
 
+#### The hooks that have to be there
+
+A worktree niwa made has your configuration's hooks, a tool gate among them. A
+worktree made with `git worktree add`, or by Claude Code with worktree
+delegation off, has none, and neither does a plain folder such as a repo
+group's. So before retask stops a worker or resume launches one anywhere but
+the instance root, niwa checks that every PreToolUse hook your configuration
+declares for that directory's repo is in force there. A directory that is in no
+repo needs the instance root's. Each hook needs:
+
+- its entry in the directory's own `.claude/settings.json` or
+  `.claude/settings.local.json`, with the declared matcher and nothing niwa
+  doesn't write;
+- its script there, executable and the same as the one it was installed from.
+
+Two versions of the hooks count, and the directory has to match one of them in
+full:
+
+- the one your configuration has now, read from the workspace root and its
+  overlay as the gate reads them;
+- the one installed in the instance, in the repo's clone. Until you run
+  `niwa apply` after changing a hook, a worker at the instance root runs the
+  old one, so a worktree with the old one is gated the same. A clone with no
+  installed hooks, or with a script that is empty or can't run, doesn't count.
+
+A workspace that declares no PreToolUse hooks needs none, and every directory
+passes.
+
+Anything else refuses as `hooks-missing`, a settings file that can't be read
+and `disableAllHooks` in either file included. The refusal names the directory,
+what is missing and the command that installs it. For a worktree niwa made
+that's `cd <instance> && niwa worktree apply <id>`, with the worktree's own id,
+which works from any session and puts back a script that is out of date, empty,
+gone or not executable. It can't help where your configuration turns Claude off
+for the repo, where the repo's own settings turn hooks off, or where niwa
+didn't make the directory; the refusal says which it is.
+
+Retask makes the same check each time it looks for the transcript, so a worker
+that moves after the first look is refused too, and the refusal after the stop
+says the worker is stopped.
+
+The check doesn't cover the hooks a personal overlay declares or the ones niwa
+adds itself. A personal overlay with PreToolUse hooks can also cause a refusal
+that isn't needed, since the clone gets those hooks and `niwa worktree apply`
+doesn't install them; the same command clears it. The check looks at the
+directory once: it can't stop a session that is running from editing its
+settings afterwards.
+
 A `niwa watch` review's own settings are only at its instance root, so a review
 whose transcript belongs anywhere else is refused as `state-unknown`.
 
@@ -2935,7 +2983,8 @@ so a script can act on them.
 | `instance-gone` | The instance directory is gone. Retask never restores one. | `niwa resume <target> <prompt>`. |
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | No transcript of the session exists that retask accepts as this worker's ([where the transcript is](#where-the-transcript-is)). The error names the folders it looked in, and any file it didn't accept. | Nothing to continue; dispatch again. |
-| `transcript-dir-gone` | The transcript is there, but the directory it belongs to, a worktree since removed, is gone. The error names both. Claude Code finds a session only from its own directory, so a wake from anywhere else would start another one. | Put the directory back (the worktree, or an empty directory at that path) and retask again, or dispatch again. |
+| `transcript-dir-gone` | The transcript is there, but the directory it belongs to, a worktree since removed, is gone. The error names both. Claude Code finds a session only from its own directory, so a wake from anywhere else would start another one. | Put the worktree back and retask again, or dispatch again. An empty directory at that path is enough only where your configuration declares no PreToolUse hooks. |
+| `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. | Check `niwa sessions <target>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
