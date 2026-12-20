@@ -297,7 +297,9 @@ The three commands that name an instance make the same reading by two routes:
   (`internal/cli/sessions_ended.go`), which takes `stoppedLivenessOf`, the
   reading retire selects by, and then the process listing. Both have already
   refused a session Claude Code lists as running. Cleanup hands over the
-  listing it has just taken, so its process check now comes before the gate.
+  listing it has just taken, so it now takes its first process listing
+  before the gate, and still reports what that listing finds after the
+  gate's answer.
   Destroy takes one, only when a gate command is declared and the instance has
   a mapped session.
 
@@ -329,10 +331,11 @@ call:
 A process left in the instance withholds the bit whatever it is, a shell left
 sitting in the directory included.
 
-**Refusal by name.** Retire and cleanup refuse a live session before the gate
-is asked, by the existing liveness check, and the message names the session.
-Destroy collects every reason, so it names the running session and still asks
-the gate, which hears an empty value.
+**Refusal by name.** Retire refuses a live session before the gate is asked,
+by the existing liveness check, and the message names the session. Cleanup and
+destroy collect every reason and name the running session. Cleanup then doesn't
+ask the gate and lists it as not checked; destroy still asks it, and the gate
+hears an empty value.
 
 ### koto
 

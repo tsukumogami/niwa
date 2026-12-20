@@ -360,8 +360,9 @@ on disk after the step.
 - **Cleanup and destroy read before they ask.** The first version left both
   with koto's plain answer, because each asked the gate before it had read
   all the facts. Both now read the sessions and the processes first. The cost
-  is one process listing for destroy, and for cleanup a different refusal
-  printed first when both a process and the gate would keep the instance.
+  is one process listing for destroy. Cleanup takes its first listing before
+  the gate instead of after it, and still reports what it finds after the
+  gate's answer.
 - **A process left in the instance withholds the finding, whatever it is.**
   That includes a shell somebody left sitting in the directory. niwa can't
   tell which process matters, and leaving the directory is cheap.

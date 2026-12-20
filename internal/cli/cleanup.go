@@ -774,10 +774,11 @@ func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) end
 func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
 	root, dir := c.WorkspaceRoot, c.InstancePath
 
-	// reportProcesses is what a process listing gives: state-unknown when it
+	// reportProcesses reports a listing already taken: state-unknown when it
 	// can't be read, instance-in-use when a live process is in the instance.
-	// checkProcesses lists and reports at once. The first and the second
-	// listing word it the same way.
+	// checkProcesses takes a listing and reports it at once. The first
+	// listing is taken before the gate and reported after its answer; the
+	// second goes through checkProcesses. Both are worded the same way.
 	reportProcesses := func(listing *removal.Listing) {
 		if listing == nil || listing.Err != nil {
 			b.refuse(retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
@@ -835,8 +836,9 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// answers, so it isn't run when the checks of the instance's sessions
 	// found anything; a process or unpushed work in the instance doesn't keep
 	// it from being asked. A workspace that declares no command has no check
-	// to name. The gate hears the sessions ended only when the reading retire
-	// decides by agrees.
+	// to name. The session was read stopped or gone before this, and every
+	// other one mapped here gone; the gate hears the sessions ended only when
+	// the reading retire decides by agrees.
 	gate := newRemovalGate(root, removeStepDestroy, errOut)
 	if gate.active() {
 		if b.blocked() {
