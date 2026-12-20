@@ -336,3 +336,87 @@ func TestAWatcherWhoseProgramIsGoneCountsAsUnknown(t *testing.T) {
 		t.Fatalf("stopped %v, started %d", f.stopped, observerSpawnsFor(f.home))
 	}
 }
+
+// markingProgram writes a stand-in niwa that, if it were run, would leave a
+// mark file and print a version. It returns the program and the mark's path.
+func markingProgram(t *testing.T) (prog, mark string) {
+	t.Helper()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	prog = filepath.Join(dir, "niwa")
+	mark = filepath.Join(dir, "ran")
+	body := "#!" + sh + "\n: > '" + mark + "'\necho 'niwa version 0.59.1'\n"
+	if err := os.WriteFile(prog, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return prog, mark
+}
+
+// The probe is where niwa runs another program, so it runs nothing for a
+// process whose command line isn't <prog> observe run.
+func TestRunVersionOfRunsNothingForAProcessThatIsntAWatcher(t *testing.T) {
+	prog, mark := markingProgram(t)
+	prev := readWatcherProcess
+	t.Cleanup(func() { readWatcherProcess = prev })
+	for _, argv := range [][]string{
+		{prog, "dispatch"},
+		{prog, "observe"},
+		{prog, "observe", "log"},
+		{prog, "observe", "run", "--extra"},
+		{prog, "run", "observe"},
+		{prog},
+		nil,
+	} {
+		readWatcherProcess = func(int) (string, []string, error) { return prog, argv, nil }
+		if v, err := runVersionOf(4242); err == nil || v != "" {
+			t.Errorf("argv %q: version %q, err %v; want a refusal", argv, v, err)
+		}
+		if _, err := os.Stat(mark); err == nil {
+			t.Fatalf("argv %q: the program was run", argv)
+		}
+	}
+	// The stand-in does leave its mark when it is a watcher, so the check
+	// above can see a run.
+	readWatcherProcess = func(int) (string, []string, error) { return prog, []string{prog, "observe", "run"}, nil }
+	if v, err := runVersionOf(4242); err != nil || v != "0.59.1" {
+		t.Fatalf("version %q, err %v", v, err)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatalf("the stand-in left no mark when run: %v", err)
+	}
+}
+
+// A process that isn't the user's is refused when it is read, and the probe
+// runs nothing for it.
+func TestRunVersionOfRunsNothingForAnotherUsersProcess(t *testing.T) {
+	_, mark := markingProgram(t)
+	prev := readWatcherProcess
+	t.Cleanup(func() { readWatcherProcess = prev })
+	readWatcherProcess = func(pid int) (string, []string, error) {
+		return "", nil, fmt.Errorf("process %d isn't yours", pid)
+	}
+	if v, err := runVersionOf(4242); err == nil || v != "" || !strings.Contains(err.Error(), "isn't yours") {
+		t.Fatalf("version %q, err %v; want the refusal", v, err)
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("the program was run")
+	}
+	// The real reader refuses a process another user owns. Process 1 is
+	// root's on a normal host; where it is this user's (a container, or
+	// running as root) there is no other user's process to read.
+	if os.Getuid() == 0 {
+		return
+	}
+	readWatcherProcess = prev
+	if _, _, err := watcherProcess(1); err == nil {
+		t.Skip("process 1 is readable as this user's here")
+	} else if !strings.Contains(err.Error(), "isn't yours") {
+		t.Skipf("process 1 can't be read here: %v", err)
+	}
+	if _, err := runVersionOf(1); err == nil || !strings.Contains(err.Error(), "isn't yours") {
+		t.Fatalf("err %v; want the refusal", err)
+	}
+}
