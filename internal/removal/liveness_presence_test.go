@@ -46,7 +46,7 @@ func TestSessionStatePresence(t *testing.T) {
 	// A root that can't be trusted is named, with what is wrong with it and
 	// the two ways out: fix the directory or the variable that moves it, or
 	// destroy an instance the person knows is finished.
-	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "CLAUDE_CONFIG_DIR", "niwa destroy <name>"}
+	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", "niwa destroy <name>"}
 	for _, tc := range []struct {
 		name   string
 		setup  func(t *testing.T) string
@@ -117,7 +117,7 @@ func TestSessionStatePresence(t *testing.T) {
 		}, SessionUnreadable, append([]string{"symlink"}, rootWayOut...)},
 		{"a jobs root everyone can write", func(t *testing.T) string {
 			return rootWithMode(t, 0o777)
-		}, SessionUnreadable, append([]string{"writable by everyone (mode 0777)"}, rootWayOut...)},
+		}, SessionUnreadable, append([]string{"writable by everyone (mode 0777)", "chmod go-w "}, rootWayOut...)},
 		{"no jobs root niwa can name", func(*testing.T) string { return "" }, SessionUnreadable, []string{"Claude Code's jobs directory", "niwa destroy <name>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,6 +133,10 @@ func TestSessionStatePresence(t *testing.T) {
 				if !strings.Contains(reason, want) {
 					t.Errorf("reason %q doesn't name %q", reason, want)
 				}
+			}
+			// The path goes last, so a reason cut short keeps what is wrong.
+			if tc.want == SessionUnreadable && jobs != "" && !strings.HasSuffix(reason, jobs) {
+				t.Errorf("reason %q doesn't end with the jobs directory %s", reason, jobs)
 			}
 			if tc.want == SessionUnreadable && !strings.Contains(strings.ToLower(reason), "claude") {
 				t.Errorf("reason %q doesn't name the agent", reason)

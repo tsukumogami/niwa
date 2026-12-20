@@ -108,12 +108,13 @@ func TestCheckPresenceGroupWritableRoot(t *testing.T) {
 		otherGID bool
 		want     Presence
 		why      string
+		fix      string
 	}{
-		{"0775 with the user's own group, no entry", 0o775, false, false, PresenceAbsent, ""},
-		{"0775 with the user's own group, an entry", 0o775, true, false, PresencePresent, ""},
-		{"0775 with another group", 0o775, false, true, PresenceUnknown, "is writable by its group "},
-		{"0777", 0o777, false, false, PresenceUnknown, "is writable by everyone (mode 0777)"},
-		{"0757", 0o757, false, false, PresenceUnknown, "is writable by everyone (mode 0757)"},
+		{"0775 with the user's own group, no entry", 0o775, false, false, PresenceAbsent, "", ""},
+		{"0775 with the user's own group, an entry", 0o775, true, false, PresencePresent, "", ""},
+		{"0775 with another group", 0o775, false, true, PresenceUnknown, "is writable by its group ", "chmod g-w"},
+		{"0777", 0o777, false, false, PresenceUnknown, "is writable by everyone (mode 0777)", "chmod go-w"},
+		{"0757", 0o757, false, false, PresenceUnknown, "is writable by everyone (mode 0757)", "chmod go-w"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d := t.TempDir()
@@ -140,6 +141,9 @@ func TestCheckPresenceGroupWritableRoot(t *testing.T) {
 			var root *RootError
 			if !errors.As(err, &root) || !strings.Contains(root.Why, c.why) {
 				t.Fatalf("CheckPresence error %v, want a root error saying %q", err, c.why)
+			}
+			if root.Fix != c.fix {
+				t.Fatalf("RootError.Fix = %q, want %q", root.Fix, c.fix)
 			}
 		})
 	}
