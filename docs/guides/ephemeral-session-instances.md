@@ -854,6 +854,10 @@ saved diff. It moves with the discarded files. `job:` always means the job
 directory, so a file in the instance whose own name starts with `job:` can't
 be discarded, and it keeps the unit.
 
+A path can't name a git directory, a file niwa writes in `.niwa/`, or the job
+directory's `state.json` and `timeline.jsonl`. That holds in any letter case,
+and for any other spelling the file system opens the same file by.
+
 A discard covers paths, not what is in them when you confirm. Whatever is at
 them when the instance is removed goes with it. That includes changes made
 after the confirmation and, for a directory, files added after it. The patch

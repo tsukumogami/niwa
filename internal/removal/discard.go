@@ -270,8 +270,16 @@ func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
 	if r.Patch != nil {
 		paths = append(paths, r.Patch.Path)
 	}
+	// An earlier niwa could record its own file under another spelling.
+	var refused error
 	for _, p := range paths {
-		if _, err := ResolveRecorded(base, p); err != nil && !errors.Is(err, fs.ErrNotExist) && !jobDirGone(base, p) {
+		_, err := ResolveRecorded(base, p)
+		switch {
+		case err == nil:
+			if refused == nil {
+				refused = CheckRecordedPath(base, p)
+			}
+		case !errors.Is(err, fs.ErrNotExist) && !jobDirGone(base, p):
 			out.BadPaths = append(out.BadPaths, DiscardBadPath{Path: p, Err: err})
 		}
 	}
@@ -281,6 +289,10 @@ func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
 	}
 	if err := r.check(filepath.Base(base.Instance)); err != nil {
 		out.Reason = err.Error()
+		return out
+	}
+	if refused != nil {
+		out.Reason = refused.Error()
 		return out
 	}
 	if ledger == nil {
@@ -352,9 +364,13 @@ func (r *DiscardRecord) check(name string) error {
 
 // CheckDiscardPath refuses a path no discard may name whatever is there: a
 // git directory or anything in one, and the files niwa and Claude Code keep
-// for the unit, which a removal still reads. It doesn't look at the disk.
+// for the unit, which a removal still reads. Letter case makes no difference.
+// It doesn't look at the disk: CheckRecordedPath does.
 func CheckDiscardPath(p string) error {
 	rel, isJob := strings.CutPrefix(strings.TrimSuffix(p, "/"), jobPrefix)
+	// Every name below is in lower case. Upper-casing first also folds a
+	// letter like the long s, which has no lower case of its own.
+	rel = strings.ToLower(strings.ToUpper(rel))
 	for _, part := range strings.Split(rel, "/") {
 		if strings.EqualFold(part, ".git") {
 			return fmt.Errorf("%q is in a git directory", p)
@@ -375,6 +391,60 @@ func CheckDiscardPath(p string) error {
 		return fmt.Errorf("%q is niwa's own", p)
 	}
 	return nil
+}
+
+// CheckRecordedPath refuses what ResolveRecorded and CheckDiscardPath
+// refuse, p's other spellings included. A file system can open one file by
+// many names: in another letter case, or with one character standing for two.
+// So the names checked are the ones the directories list, not the ones p is
+// written with.
+func CheckRecordedPath(base Base, p string) error {
+	if _, err := ResolveRecorded(base, p); err != nil {
+		return err
+	}
+	if err := CheckDiscardPath(p); err != nil {
+		return err
+	}
+	dir, prefix := base.Instance, ""
+	rel, isJob := strings.CutPrefix(strings.TrimSuffix(p, "/"), jobPrefix)
+	if isJob {
+		dir, prefix = base.JobDir, jobPrefix
+	}
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		listed, err := listedName(dir, part)
+		if err != nil {
+			return fmt.Errorf("%q: %w", p, err)
+		}
+		parts[i], dir = listed, filepath.Join(dir, part)
+	}
+	if err := CheckDiscardPath(prefix + strings.Join(parts, "/")); err != nil {
+		return fmt.Errorf("%q names another path on disk: %w", p, err)
+	}
+	return nil
+}
+
+// listedName returns the name dir lists the entry that name opens by.
+func listedName(dir, name string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", fmt.Errorf("the directory holding %q can't be listed: %s", name, errText(err))
+	}
+	for _, e := range entries {
+		if e.Name() == name {
+			return name, nil
+		}
+	}
+	at, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && os.SameFile(info, at) {
+			return e.Name(), nil
+		}
+	}
+	return "", fmt.Errorf("its directory doesn't list %q", name)
 }
 
 // NewDiscardPaths adds paths, confirmed by owner at at for a unit whose

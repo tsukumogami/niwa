@@ -205,7 +205,9 @@ func TestCheckDiscardPath(t *testing.T) {
 // is: on a disk that folds case each spelling is the file itself.
 func TestCheckDiscardPathInAnotherCase(t *testing.T) {
 	refused := []string{".NIWA", ".Niwa/", ".NIWA/instance.json", ".niwa/INSTANCE.JSON", ".niwa/Instance.json.TMP-1",
-		".niwa/dispatch-claude.OUT", ".niwa/PIDS/1.json", ".niwa/Dispatch-Prompts/x"}
+		".niwa/dispatch-claude.OUT", ".niwa/PIDS/1.json", ".niwa/Dispatch-Prompts/x",
+		// The long s and the Kelvin sign, which fold to s and k.
+		".niwa/in\u017ftance.json", ".niwa/\u212aeep.json"}
 	for _, own := range []string{keepName, pidsDirName} {
 		refused = append(refused, ".niwa/"+strings.ToUpper(own))
 	}

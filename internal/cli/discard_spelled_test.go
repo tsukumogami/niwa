@@ -105,6 +105,10 @@ var ownFileSpellings = []string{
 	".NIWA/instance.json", ".niwa/INSTANCE.JSON", ".niwa/in\ufb06ance.json", "job:STATE.JSON", "job:\ufb06ate.json",
 }
 
+// spellingName is p as a subtest's name, in ASCII: the test's name is in its
+// temporary directory's path, and niwa refuses a remote whose URL isn't ASCII.
+func spellingName(p string) string { return strings.ReplaceAll(p, "\ufb06", "(st)") }
+
 // opensOwnFile skips the test unless this disk opens the unit's file at p,
 // one of ownFileSpellings.
 func (f discardCmdFixture) opensOwnFile(t *testing.T, p string) {
@@ -122,7 +126,7 @@ func (f discardCmdFixture) opensOwnFile(t *testing.T, p string) {
 // before the person is asked anything.
 func TestDiscard_RefusesNiwasOwnFilesInAnotherSpelling(t *testing.T) {
 	for _, p := range ownFileSpellings {
-		t.Run(p, func(t *testing.T) {
+		t.Run(spellingName(p), func(t *testing.T) {
 			f := newDiscardCmdFixture(t)
 			f.opensOwnFile(t, p)
 			argLists := [][]string{{"test-ws-pass", p}}
@@ -147,7 +151,7 @@ func TestDiscard_RefusesNiwasOwnFilesInAnotherSpelling(t *testing.T) {
 // the removal fails, the instance and the session still have their own state.
 func TestDiscard_APassNeverMovesNiwasOwnFiles(t *testing.T) {
 	for _, p := range ownFileSpellings {
-		t.Run(p, func(t *testing.T) {
+		t.Run(spellingName(p), func(t *testing.T) {
 			f := newDiscardCmdFixture(t)
 			f.opensOwnFile(t, p)
 			if err := os.RemoveAll(filepath.Join(f.inst, "bench")); err != nil {
