@@ -490,13 +490,25 @@ A glob after `:::` is written when the command writes its input, so
 shell text it is: `find <dir> | parallel 'test -f {} && { rm {}; }'` writes
 `<dir>`, as `find <dir> | xargs rm` does. In both, a target counts as the
 input when it's the input's path or keeps its directory (`{}`, `{}.bak`,
-`{.}`, `{//}/x`). `{/}` or `{/.}` right after a directory is a file in that
-directory, so `cp {} out/{/}` only reads the input. It still counts as the
-input too after the directory the inputs are in or start at
-(`find . | parallel rm ./{/}`, `parallel rm src/{/} ::: src/*`), after a
-directory whose name starts with a dot (`.claude/{/}`), on its own, or after a
-prefix (`out/x-{/}`), and so do `--plus`'s strings (`out/{/..}`): write
-`cp {} out/` or `> logs/{#}.log` there.
+`{.}`, `{//}/x`).
+
+`{/}` or `{/.}` after a directory, with or without more path after it, is a
+name in that directory, and what it may touch depends on the directory. For
+the paths a `find` gives, whose names the gate doesn't know, it counts as the
+input unless the directory is harmless: spelled out (no glob and no variable
+the gate can't read), in a place the gate knows, and not a protected path or
+a directory that holds one, with links followed. So `cp {} out/{/}` only reads
+the input, while `./{/}` and `../{/}` count as the input at an instance root,
+and so does a directory that is a link to a protected one. The names a glob
+gives are known, so each is read in the directory as it is:
+`parallel cp {} out/{/} ::: *` writes `out/` and nothing else.
+
+After a `cd` into the input (`cd {} && make > ../logs/{/}.log`, or `cd {//}`),
+the directory is worked out from the one that holds the input and judged the
+same way. Where it can't be worked out, the name isn't refused on that
+account. For a `find`, a `{/}` with no directory before it counts as the
+input. So do a name after a prefix (`out/x-{/}`) and `--plus`'s strings
+(`out/{/..}`), for a glob too: write `cp {} out/` or `> logs/{#}.log` there.
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
