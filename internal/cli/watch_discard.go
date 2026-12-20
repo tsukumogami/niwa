@@ -820,7 +820,7 @@ func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
 	}
 	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) && jobDirFor(jobsRoot, rec.SessionID) != "" {
 		named, wayOut := sessionsAtStake(d.root, rec.InstancePath, []claudeSessionRow{{ID: rec.ShortID, SessionID: rec.SessionID}})
-		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory with it, and claude rm would delete that directory: " +
+		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory with it, and Claude Code's removal would delete that directory: " +
 			named + "; " + wayOut + ", and the next pass removes the record")
 	}
 	if why := d.otherSessionsWhy(rec); why.Reason != "" {
@@ -932,12 +932,12 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 	}
 	if row.running() {
 		if err := stopSessionFunc(d.ctx, rec.ShortID); err != nil {
-			return failedWhy("claude stop " + rec.ShortID + " failed: " + removal.ScrubEvidence(err.Error(), 400))
+			return failedWhy("Claude Code's stop of " + rec.ShortID + " failed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
 		list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
 		switch waitSessionStopped(d.ctx, list, rec.SessionID, rec.ShortID, retaskSettleBound, retaskSettlePoll) {
 		case waitTimedOut:
-			return heldWhy("its session didn't stop after claude stop " + rec.ShortID)
+			return heldWhy("its session didn't stop after Claude Code's stop of " + rec.ShortID)
 		case waitGone:
 			return keepWhy{}
 		}
@@ -953,10 +953,10 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 	d.noteLeftStopped(rec)
 	var ve *removal.VetError
 	if !errors.As(err, &ve) {
-		return heldWhy("claude rm refused it: " + removal.ScrubEvidence(firstLine(out, err), 400))
+		return heldWhy("Claude Code's removal refused it: " + removal.ScrubEvidence(firstLine(out, err), 400))
 	}
-	// niwa's own check refused the job directory before claude rm ran.
-	reason := "niwa's check before claude rm refused it: " + removal.ScrubEvidence(err.Error(), 400)
+	// niwa's own check refused the job directory before Claude Code's removal ran.
+	reason := "niwa's check before Claude Code's removal refused it: " + removal.ScrubEvidence(err.Error(), 400)
 	if p := removal.VetWritablePath(err); p != "" {
 		// The fix is named once for every review it applies to, after the
 		// summary.
@@ -978,7 +978,7 @@ func (d *discarder) noteLeftStopped(rec watch.StagedRecord) {
 // directory niwa's check refused for it.
 func (d *discarder) report() {
 	if len(d.leftStopped) > 0 {
-		fmt.Fprintf(d.out, "niwa watch: left stopped, still listed in claude agents: %s\n", strings.Join(d.leftStopped, ", "))
+		fmt.Fprintf(d.out, "niwa watch: left stopped, still listed in Claude Code's agent view: %s\n", strings.Join(d.leftStopped, ", "))
 	}
 	if len(d.writable) > 0 {
 		paths := make([]string, len(d.writable))

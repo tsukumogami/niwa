@@ -150,7 +150,7 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 		answer  string
 	}{
 		"a session with a clean job directory": {
-			kept:   []string{"session " + unrecordedID, filepath.Join("jobs", unrecordedShort) + ": no unpushed work found there", "; remove that session in claude agents, then run discard again"},
+			kept:   []string{"session " + unrecordedID, filepath.Join("jobs", unrecordedShort) + ": no unpushed work found there", "; remove that session in Claude Code's agent view, then run discard again"},
 			lacks:  saveFirst,
 			answer: clidoc.AnswerHeld,
 		},
@@ -159,13 +159,13 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 				unpushedWork(t, d.root, jobDir)
 			},
 			kept: []string{"session " + unrecordedID, filepath.Join("jobs", unrecordedShort) + ": it holds work: job:scratch: ", saveFirst,
-				", and only after that remove that session in claude agents, then run discard again"},
+				", and only after that remove that session in Claude Code's agent view, then run discard again"},
 			answer: clidoc.AnswerHeld,
 		},
 		"a session whose job directory can't be read": {
 			arrange: func(t *testing.T, _ *discardEnv, _ watch.StagedRecord, jobDir string) { unreadableDir(t, jobDir) },
 			kept: []string{"session " + unrecordedID, filepath.Join("jobs", unrecordedShort) + ": niwa couldn't check it for unpushed work: ", saveFirst,
-				", and only after that remove that session in claude agents, then run discard again"},
+				", and only after that remove that session in Claude Code's agent view, then run discard again"},
 			answer: clidoc.AnswerHeld,
 		},
 		"two job directories for one session": {
@@ -193,7 +193,7 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 				unpushedWork(t, d.root, filepath.Join(d.jobsDir, secondShort))
 			},
 			kept: []string{"session " + unrecordedID, "session " + secondID, filepath.Join("jobs", unrecordedShort) + ": no unpushed work",
-				filepath.Join("jobs", secondShort) + ": it holds work: ", "remove those sessions in claude agents"},
+				filepath.Join("jobs", secondShort) + ": it holds work: ", "remove those sessions in Claude Code's agent view"},
 			answer: clidoc.AnswerHeld,
 		},
 		"a listing that can't be read": {

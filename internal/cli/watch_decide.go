@@ -833,7 +833,7 @@ func (d *decideRun) stop() error {
 	if safeShortID(d.rec.ShortID) {
 		if err := stopSessionFunc(d.ctx, d.rec.ShortID); err != nil {
 			claudeStop = claudeStopFailed
-			fmt.Fprintf(d.errOut, "niwa watch decide: claude stop %s: %v; checking the processes instead\n", d.rec.ShortID, err)
+			fmt.Fprintf(d.errOut, "niwa watch decide: Claude Code's stop of %s: %v; checking the processes instead\n", d.rec.ShortID, err)
 		} else {
 			claudeStop = claudeStopRan
 		}
@@ -900,11 +900,11 @@ func stopUnconfirmedNote(claudeStop claudeStopOutcome, signalled int) string {
 	case signalled > 0:
 		return fmt.Sprintf("niwa sent SIGKILL to %d of the session's processes before giving up, so some of them can already be gone and the session may be partly stopped; nothing was recorded", signalled)
 	case claudeStop == claudeStopRan:
-		return "claude stop ran, but niwa killed none of the session's processes, so the session may have stopped or may still be running; nothing was recorded"
+		return "Claude Code's stop ran, but niwa killed none of the session's processes, so the session may have stopped or may still be running; nothing was recorded"
 	case claudeStop == claudeStopFailed:
-		return "claude stop failed and niwa killed none of the session's processes, so the session may still be running; nothing was recorded"
+		return "Claude Code's stop failed and niwa killed none of the session's processes, so the session may still be running; nothing was recorded"
 	default:
-		return "niwa neither ran claude stop nor killed any of the session's processes, so the session was left as it is; nothing was recorded"
+		return "niwa neither ran Claude Code's stop nor killed any of the session's processes, so the session was left as it is; nothing was recorded"
 	}
 }
 

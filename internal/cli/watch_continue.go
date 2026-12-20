@@ -304,14 +304,14 @@ func (wc *watchContinuation) haltText(state string, res retaskResult) string {
 		if safeRetaskHandle(res.CopyID) {
 			b.WriteString(" (short id " + res.CopyID + ")")
 		}
-		b.WriteString("; check claude agents for a second session rooted at " + wc.inst + " and remove it")
+		b.WriteString("; look in Claude Code's agent view for a second session rooted at " + wc.inst + " and remove it")
 	case retaskWokeWithDrift:
 		b.WriteString("the wake continued the review session for " + wc.prName() + ", but the options saved with it afterwards differ from its launch record, so it was stopped again")
 	default:
-		b.WriteString("the wake ran, but the review session for " + wc.prName() + " wasn't seen running; check claude agents for a second session rooted at " + wc.inst)
+		b.WriteString("the wake ran, but the review session for " + wc.prName() + " wasn't seen running; look in Claude Code's agent view for a second session rooted at " + wc.inst)
 	}
-	fmt.Fprintf(&b, ". The staged review is halted at %s: the re-review prompt may already have been acted on, so watch won't send it again. Dismiss the review session with claude rm %s and a later pass stages a fresh review",
-		shortSHA(wc.head.SHA), wc.rec.ShortID)
+	fmt.Fprintf(&b, ". The staged review is halted at %s: the re-review prompt may already have been acted on, so watch won't send it again. To end it, %s, and %s",
+		shortSHA(wc.head.SHA), dismissReviewHint(wc.rec), freshReviewAfterDiscard)
 	return b.String()
 }
 
@@ -456,16 +456,16 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		// The handled set first: if either write fails, the marker is still on
 		// disk, the record stays halted, and no second prompt goes out.
 		if err := watch.AppendHandled(wc.root, o, repo, n, wc.head.SHA); err != nil {
-			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but recording head %s failed (%w); the staged review stays halted, so dismiss it with claude rm %s",
-				wc.prName(), shortSHA(wc.head.SHA), err, wc.rec.ShortID)
+			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but recording head %s failed (%w); the staged review stays halted, so %s",
+				wc.prName(), shortSHA(wc.head.SHA), err, dismissReviewHint(wc.rec))
 			return wc.commitErr
 		}
 		nr := wc.rec
 		nr.ContinuationHalted = ""
 		stampDelivery(&nr, wc.head.SHA, wc.prContext.Title, wc.draftBeforeAt, wc.draftBeforeDigest)
 		if err := saveStagedRecordFunc(wc.root, nr); err != nil {
-			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but its staged record couldn't be written (%w); the staged review stays halted, so dismiss it with claude rm %s",
-				wc.prName(), err, wc.rec.ShortID)
+			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but its staged record couldn't be written (%w); the staged review stays halted, so %s",
+				wc.prName(), err, dismissReviewHint(wc.rec))
 			return wc.commitErr
 		}
 		wc.rec = nr
@@ -482,8 +482,8 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		if err := saveStagedRecordFunc(wc.root, nr); err != nil {
 			// The core ignores PostCommit's error on this path, so it is kept
 			// for report.
-			wc.commitErr = fmt.Errorf("clearing the pending continuation of %s failed (%w); the staged review stays halted, so dismiss it with claude rm %s",
-				wc.prName(), err, wc.rec.ShortID)
+			wc.commitErr = fmt.Errorf("clearing the pending continuation of %s failed (%w); the staged review stays halted, so %s",
+				wc.prName(), err, dismissReviewHint(wc.rec))
 			return wc.commitErr
 		}
 		wc.rec = nr
@@ -541,7 +541,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 			return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digests can't be compared")
 		}
 		if len(window) > 0 {
-			return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec.ShortID))
+			return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec))
 		}
 	}
 
@@ -589,7 +589,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	}
 	window = slices.DeleteFunc(window, func(p string) bool { return p == ".claude/settings.json" })
 	if len(window) > 0 {
-		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec.ShortID))
+		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec))
 	}
 	return ask, post, nil
 }
@@ -652,7 +652,7 @@ func checkReviewSettingsFiles(inst, recorded string, cur reviewSettingsSnapshot)
 func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
 	if rec.SettingsDigest == "" {
 		return watchDefer(watchDeferMissingDigest,
-			"the staged record holds no settings digest, so the review instance can't be checked; dismiss the review session with claude rm %s and a later pass stages a fresh review", rec.ShortID)
+			"the staged record holds no settings digest, so the review instance can't be checked; %s, and %s", dismissReviewHint(rec), freshReviewAfterDiscard)
 	}
 	if cur.err != nil {
 		return watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken")
@@ -660,10 +660,10 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 	changed, err := watch.ReviewSettingsDigestChanges(rec.SettingsDigest, cur.digest)
 	if err != nil {
 		return watchDefer(watchDeferSettingsDigest,
-			"the staged record's settings digest can't be read; dismiss the review session with claude rm %s and a later pass stages a fresh review", rec.ShortID)
+			"the staged record's settings digest can't be read; %s, and %s", dismissReviewHint(rec), freshReviewAfterDiscard)
 	}
 	if len(changed) > 0 {
-		return watchDefer(watchDeferSettingsDigest, "%s", digestRefusalText(changed, rec.ShortID))
+		return watchDefer(watchDeferSettingsDigest, "%s", digestRefusalText(changed, rec))
 	}
 	return nil
 }
@@ -707,17 +707,17 @@ const digestMaxNamed = 10
 // digestRefusalText is the settings-digest refusal: the changed paths,
 // relative to the instance and quoted, what that means and what to do. It
 // names no content and no value.
-func digestRefusalText(changed []string, short string) string {
-	return fmt.Sprintf("the review instance changed since the review was staged (%s); a niwa apply in the instance since then also causes this, not only an edit by the review agent; dismiss the review session with claude rm %s and a later pass stages a fresh review",
-		digestPathList(changed), short)
+func digestRefusalText(changed []string, rec watch.StagedRecord) string {
+	return fmt.Sprintf("the review instance changed since the review was staged (%s); a niwa apply in the instance since then also causes this, not only an edit by the review agent; %s, and %s",
+		digestPathList(changed), dismissReviewHint(rec), freshReviewAfterDiscard)
 }
 
 // digestWindowRefusalText is the settings-digest refusal for a change made
 // while the continuation fetched the head and ran the gate. Like
 // digestRefusalText it names paths only.
-func digestWindowRefusalText(changed []string, short string) string {
-	return fmt.Sprintf("the review instance changed while the wake was being prepared (%s); something is still writing into the instance; dismiss the review session with claude rm %s and a later pass stages a fresh review",
-		digestPathList(changed), short)
+func digestWindowRefusalText(changed []string, rec watch.StagedRecord) string {
+	return fmt.Sprintf("the review instance changed while the wake was being prepared (%s); something is still writing into the instance; %s, and %s",
+		digestPathList(changed), dismissReviewHint(rec), freshReviewAfterDiscard)
 }
 
 // digestPathList quotes up to digestMaxNamed changed paths and counts the

@@ -139,7 +139,7 @@ func TestWatchOpenStaleNotOpened(t *testing.T) {
 			if !strings.Contains(err.Error(), "is stale") || !strings.Contains(err.Error(), tc.reason) {
 				t.Errorf("error %q doesn't say stale with reason %q", err, tc.reason)
 			}
-			if !strings.Contains(err.Error(), "claude rm ab12cd34") {
+			if !strings.Contains(err.Error(), dismissReviewHint(f.rec)) {
 				t.Errorf("error %q doesn't say how to dismiss the session", err)
 			}
 			// A continued session stays listed, so no later pass discards
@@ -221,8 +221,8 @@ func TestWatchOpenFreshWithoutShortID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	if len(f.attached) != 0 || !strings.Contains(out, "claude agents") {
-		t.Errorf("attached %v, output %q; want no attach and a pointer to claude agents", f.attached, out)
+	if len(f.attached) != 0 || !strings.Contains(out, "Claude Code's agent view") {
+		t.Errorf("attached %v, output %q; want no attach and a pointer to Claude Code's agent view", f.attached, out)
 	}
 }
 
