@@ -14,7 +14,7 @@ goals: |
   them. Its children hold what it passes on; it holds none of it. Only a person
   gives the right, it reaches one hop, it stays inside the ceiling, taking it
   away takes the authority from the children that got it through the right, and
-  no older niwa or existing reader counts it as held.
+  no existing reader counts it as held.
 absorbed:
   - docs/briefs/BRIEF-pass-on-authority.md
 ---
@@ -39,13 +39,13 @@ authority on to the work it starts, at dispatch or in place, without the
 coordinator holding it. Its workers merge; it can't. Only a person gives the
 right, it reaches one hop, it stays inside the ceiling, taking it away takes
 the authority from the workers that got it through the right, and nothing that
-reads a record today, an older niwa included, counts it as held.
+reads a record today counts it as held.
 
 Five journeys frame it: the operator dispatching a coordinator that can hand
 merging down; the operator giving the right to a coordinator already running;
 the operator taking it away and seeing the workers lose it; a session trying
 to widen the right, by passing it further or giving it to a child, and being
-refused; and a reviewer or an older niwa reading the record and seeing nothing
+refused; and a reviewer reading the record and seeing nothing
 held. The boundary holds out parentless dispatch, giving a running session a
 caller key, a session giving the right (apart from the parentless launch
 exception in R6), passing on the level, roles and the
@@ -86,8 +86,7 @@ ceiling.
 - The right never grows past what a person meant: no session can give it, it
   doesn't travel past the first child, it never leaves the ceiling, and taking
   it away takes the authority from the children that got it through the right.
-- Nothing that exists today counts the right as held: not an older niwa, not a
-  gate, not `niwa authority check`, and not a session that edits its own copy
+- Nothing that exists today counts the right as held: not a gate, not `niwa authority check`, and not a session that edits its own copy
   of its record.
 
 ## User Stories
@@ -112,8 +111,8 @@ ceiling.
   the right stays one hop and stays a person's to give. As a session never
   given the right, I expect `--grant merge-pr` to be refused as wider than my
   dispatcher, as it is today.
-- **A reviewer reading what a session may do.** As a reviewer, or an older
-  niwa on the same host, reading the coordinator's record, I want the right
+- **A reviewer reading what a session may do.** As a reviewer reading the
+  coordinator's record, I want the right
   shown apart from what the session holds, so that nothing reads it as held,
   and a review session `niwa watch` stages carries no such right.
 
@@ -274,14 +273,6 @@ these requirements fix its behaviour.
   either copy of the authority record goes through `RewriteAuthorityRecord`,
   and the existing test that fails when any other code writes the record
   covers it.
-- **R25. An older niwa reads nothing.** The latest niwa release before this
-  feature, reading the record of a session that carries the right and holds
-  nothing, reads it as valid (never malformed), holding no authority, and
-  passing nothing on. A child that got an authority through the right reads as
-  holding no more on that release than on this one. Rewriting the record with
-  that release keeps the right's data byte for byte. "That release" is the
-  latest niwa release tagged before this feature merges (v0.57.0 when this was
-  written).
 - **R26. No existing reader counts it as held.** The right is carried in a form
   that no reader in this release, other than the code that implements R11 to
   R17, treats as part of the grant: the gate, `niwa authority check`,
@@ -424,11 +415,6 @@ Taking it away:
 
 Records and readers:
 
-- [ ] **Older niwa reads nothing (R25).** The latest niwa release before this
-  feature, reading the coordinator's record, reports it valid, holding no
-  authority, with no grant of `merge-pr`; reading the child's record reports
-  it holding no more than this release does. Rewriting the coordinator's
-  record with that release leaves the right's data byte for byte.
 - [ ] **One writer (R24).** The writer guard test passes, and a test writing
   the right through any path other than `RewriteAuthorityRecord` fails it.
 - [ ] **The instance copy can't widen it (R27).** In a session with no right,
@@ -448,7 +434,7 @@ Records and readers:
 - [ ] **Unchanged sessions (R29).** For a session dispatched with `--grant
   merge-pr` and never given the right, the record's bytes and the output of
   `show`, `check`, `decide` and `niwa list --json` match what the release
-  named in R25 writes and prints.
+  tagged before this feature writes and prints.
 
 ## Out of Scope
 

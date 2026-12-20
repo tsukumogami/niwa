@@ -257,10 +257,6 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   the config doesn't bring it back to this session. Other authorities a role
   granted stay held, and the resume message (R20) still names the roles the
   session holds.
-- **R15. An older niwa reads less, never more.** The niwa release before this
-  feature, reading a changed record, reads it as valid (never malformed) and
-  as holding no authority the new niwa doesn't, at the same level. It may
-  hold less: an authority added by a change may read as not held there.
 - **R16. Every write keeps what it doesn't own.** Every rewrite of the record
   goes through the authority-record rewrite helper the peer dispatch design
   specifies, built in this feature, which holds a lock across both copies, refuses a record in a
@@ -528,10 +524,6 @@ The record:
   reflects both. With the record's lock held by the test for longer than 5
   seconds, a change is refused with `concurrency` and the session is
   unchanged.
-- [ ] **An older niwa reads less (R15).** A record changed by this niwa (an
-  authority added, one removed from a role, the level moved, history present)
-  is read by the niwa release before this feature: `show --json` exits 0, its
-  grant holds no authority the new niwa's doesn't, and its level is the same.
 - [ ] **Other members survive (R16).** A record carrying a member this build
   doesn't own (an unknown top-level member written by hand, and a nested
   unknown member) keeps that member byte for byte after a change.
@@ -636,12 +628,6 @@ Documentation:
   can wake it. That's unchanged here; only the authority change is guarded.
 - A removal takes effect at the next guarded action. An action the session
   started before the change runs to completion (R25).
-- An authority added by a change may read as not held on a niwa that predates
-  this feature, so a mixed-version host can give a changed session less than
-  the change granted until every niwa on it is updated (R15). After any
-  removal, such a niwa may also read the session as holding none of its
-  roles' authorities, keeping only those named at dispatch or added by a
-  change.
 - A coordinator whose seat passed to a successor can't change its
   predecessor's children, since the successor isn't the session the
   children's records name.

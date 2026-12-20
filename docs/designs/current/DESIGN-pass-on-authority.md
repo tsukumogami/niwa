@@ -76,10 +76,7 @@ requirements by number.
 right so that no existing reader counts it as held (R1, R26): the gate,
 `check`, `decide`, `niwa list --json` and the authority block keep answering
 for a carrier of `merge-pr` exactly as for a session without it, and only
-`show` and `check` add a statement (R19, R20). The latest release before this
-one, v0.60.0, must read the same bytes as valid, holding and passing nothing,
-read a child as holding no more than this release does, and keep the bytes
-when it rewrites the record (R25). Every write goes through
+`show` and `check` add a statement (R19, R20). Every write goes through
 `RewriteAuthorityRecord` (R24).
 
 **How the walk counts it.** The resolver must widen what a child of the
