@@ -142,10 +142,12 @@ func TestWatchDiscard_AHookWhoseEnvironmentReadsEmptyKeepsTheInstanceWithoutAWai
 }
 
 // emptyEnvHookIn starts /bin/sleep in dir with an empty environment and
-// returns its pid once its exec has finished. On Linux that is when
-// /proc/<pid>/cmdline reads non-empty: the kernel records the new program's
-// arguments late in exec, after os/exec's Start has returned. macOS's Start
-// returns after the exec.
+// returns its pid once its exec has finished. /bin/sleep can't write hookIn's
+// ready byte, so on Linux it waits for /proc/<pid>/cmdline to read non-empty
+// instead: the kernel records the new program's arguments late in exec, after
+// os/exec's Start has returned (internal/removal's startSleeper comment
+// describes the same window). macOS gets no wait: the window is a Linux one,
+// and whether macOS has one too was reasoned about, not probed.
 func emptyEnvHookIn(t *testing.T, dir string) int {
 	t.Helper()
 	cmd := exec.Command("/bin/sleep", "60")
