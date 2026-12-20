@@ -124,6 +124,8 @@ type wakeChecks struct {
 	client    *github.APIClient
 
 	cache map[string]prAnswer
+	// heads are the review pull requests' heads, as readHead read them.
+	heads map[string]headAnswer
 	reads int
 	// requests counts the GitHub requests the client made this pass; the
 	// client asks before each one and is refused past
@@ -139,7 +141,7 @@ type wakeChecks struct {
 func newWakeChecks(home string, gate *answerGate, out, errOut io.Writer) *wakeChecks {
 	return &wakeChecks{
 		home: home, gate: gate, out: out, errOut: errOut, start: wakeNow(),
-		cache: map[string]prAnswer{}, scopes: map[string]scopeLoad{},
+		cache: map[string]prAnswer{}, heads: map[string]headAnswer{}, scopes: map[string]scopeLoad{},
 	}
 }
 
@@ -260,7 +262,7 @@ func (c *wakeChecks) item(ctx context.Context, root string, it *wake.Item, netwo
 	if !github.ValidCheckNames(it.Checks) {
 		return clidoc.WakeUnknownChecksInvalid
 	}
-	key := strings.ToLower(owner+"/"+repo) + "#" + strconv.Itoa(number)
+	key := pullKey(owner, repo, number)
 	ans, hit := c.cache[key]
 	if !hit {
 		if !network {
@@ -305,6 +307,21 @@ func (c *wakeChecks) scope(root string) (*watch.WorkspaceScope, error) {
 // cached read-limit, never as an answer. A pass that can't keep the spacing
 // makes no request at all.
 func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number int) string {
+	return c.request(ctx, func(rctx context.Context) {
+		st, err := c.client.ReadPullChecks(rctx, owner, repo, number)
+		if err != nil {
+			c.cache[key] = prAnswer{reason: checksFailureWord(err)}
+			return
+		}
+		c.cache[key] = prAnswer{state: st}
+	})
+}
+
+// request makes one pull request read under every bound the pass keeps on the
+// forge, counting it against wakeForgePRLimit. It returns an unknown word,
+// with do not run, when a bound refuses the read. What do itself finds,
+// failures included, is do's to keep.
+func (c *wakeChecks) request(ctx context.Context, do func(context.Context)) string {
 	if c.mode == forgeUnavailable {
 		return clidoc.WakeUnknownSpacingUnavailable
 	}
@@ -352,16 +369,88 @@ func (c *wakeChecks) read(ctx context.Context, key, owner, repo string, number i
 	}
 	rctx, cancel := context.WithTimeout(ctx, left)
 	began := answerNow()
-	st, err := c.client.ReadPullChecks(rctx, owner, repo, number)
+	do(rctx)
 	cancel()
 	c.gate.spend(answerNow().Sub(began))
 	c.reads++
-	if err != nil {
-		c.cache[key] = prAnswer{reason: checksFailureWord(err)}
-	} else {
-		c.cache[key] = prAnswer{state: st}
-	}
 	return ""
+}
+
+// headAnswer is one review's pull request as the pass read it: closed when
+// it is merged or closed, otherwise its head commit, or the unknown word of
+// the read that failed.
+type headAnswer struct {
+	closed bool
+	sha    string
+	reason string
+}
+
+// readHead reads the state and head of rec's pull request for the review's wake,
+// and keeps the answer, a failure included, for cachedHead. It asks GitHub
+// only when the pass hasn't read that pull request for a checks item already,
+// and under the same bounds. It reports false, keeping nothing, on a pass
+// inside the spacing window: the review then waits for a pass that reads.
+func (c *wakeChecks) readHead(ctx context.Context, root string, rec watch.StagedRecord) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.mode == forgeUndecided {
+		c.decide()
+	}
+	if c.mode == forgeSpaced {
+		return false
+	}
+	key := pullKey(rec.Owner, rec.Repo, rec.Number)
+	if _, ok := c.heads[key]; !ok {
+		c.heads[key] = c.head(ctx, root, key, rec)
+	}
+	return true
+}
+
+func (c *wakeChecks) head(ctx context.Context, root, key string, rec watch.StagedRecord) headAnswer {
+	scope, err := c.scope(root)
+	if err != nil {
+		return headAnswer{reason: clidoc.WakeUnknownConfigUnreadable}
+	}
+	if !scope.Contains(rec.Owner, rec.Repo) {
+		return headAnswer{reason: clidoc.WakeUnknownRepoOutsideWorkspace}
+	}
+	if ans, ok := c.cache[key]; ok {
+		if ans.state == nil {
+			return headAnswer{reason: ans.reason}
+		}
+		return headAnswer{closed: ans.state.Closed, sha: ans.state.HeadSHA}
+	}
+	var got headAnswer
+	if why := c.request(ctx, func(rctx context.Context) {
+		head, err := c.client.ReadPullHead(rctx, rec.Owner, rec.Repo, rec.Number)
+		if err != nil {
+			got.reason = checksFailureWord(err)
+			return
+		}
+		got.closed, got.sha = head.Closed, head.SHA
+	}); why != "" {
+		return headAnswer{reason: why}
+	}
+	return got
+}
+
+// cachedHead is what readHead found for rec's pull request this pass, making
+// no request: closed, its head commit, or why neither is known.
+func (c *wakeChecks) cachedHead(rec watch.StagedRecord) headAnswer {
+	if c == nil {
+		return headAnswer{reason: clidoc.WakeUnknownReadLimit}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h, ok := c.heads[pullKey(rec.Owner, rec.Repo, rec.Number)]; ok {
+		return h
+	}
+	return headAnswer{reason: clidoc.WakeUnknownReadLimit}
+}
+
+// pullKey is one pull request's key in the pass's caches.
+func pullKey(owner, repo string, number int) string {
+	return strings.ToLower(owner+"/"+repo) + "#" + strconv.Itoa(number)
 }
 
 // rateLow reports whether the last known rate-limit answer, this pass's or

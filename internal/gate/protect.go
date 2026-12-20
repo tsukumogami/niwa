@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -23,6 +24,10 @@ type PathEnv struct {
 	PATH            []string
 	NiwaBin         string
 	Cwd             string
+	// CwdUp: the session's directory was given with a .. in it, which Cwd may
+	// no longer show. Past a link, Cwd may then be another directory than the
+	// session's, so no role lifts a write, one to an absolute path included.
+	CwdUp bool
 	// NiwaConfigDir is the directory niwa reads its machine config from,
 	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
 	// tree beside ~/.config/niwa, which stays protected either way.
@@ -39,6 +44,11 @@ type PathEnv struct {
 	// noParallel leaves GNU parallel's configuration out of the protected
 	// paths, so ParallelConfigWrite can tell what else protects one.
 	noParallel bool
+	// WorktreeRepo maps the name of a directory under the instance's
+	// .niwa/worktrees/ to the instance-relative checkout of the repository
+	// niwa's worktree record says it is a worktree of. Nil, or false for a
+	// name no record names, maps nothing.
+	WorktreeRepo func(name string) (string, bool)
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -176,9 +186,22 @@ func inWakeTree(cs []string) bool {
 // counts past the bounds only where the directory it is in is a protected
 // path, under one or above one. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
-// Dir is unknown is matched by pattern only.
-func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation {
+// Dir is unknown is matched by pattern only. line reads the line ws came from
+// for a role's lift (shellops.LiftLine); it is asked at most once, and only
+// when a role could lift one of ws, as given or written in full, or one is an
+// existing directory, whose refusal may say to name the file instead. An
+// operation a role can lift then carries the lift paths of every path the
+// line's command writes, not only its own, and one only a .. or a link on the
+// way keeps from a lift carries them as LiftFull. No role lifts a glob.
+func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
+	all := sync.OnceValue(func() lineLift {
+		ts, stop := line()
+		if stop != "" {
+			return lineLift{stop: stop}
+		}
+		return liftLinePaths(ts, env)
+	})
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
@@ -195,6 +218,8 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 			e.Cwd = ""
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
+		var lifts, full []string
+		stop := ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
@@ -205,15 +230,49 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 				hit = ProtectedWrite(m, e)
 				wakeHit = hit && WakeWrite(m, e)
 				parallelHit = hit && ParallelConfigWrite(m, e)
+				if hit && !wakeHit && !parallelHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
+					stop = stopGlob
+				}
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
 			wakeHit = hit && WakeWrite(w.Path, e)
 			parallelHit = hit && ParallelConfigWrite(w.Path, e)
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
+			if hit && !wakeHit && !parallelHit && !encloses {
+				own := LiftPath(w.Path, e)
+				asGiven := own != ""
+				if !asGiven && isDir(w.Path, e) {
+					if l := all(); l.held[absIn(w.Path, e)] {
+						if stop = l.stop; stop == "" {
+							stop = stopInto
+						}
+					}
+				}
+				if !asGiven && stop == "" {
+					own = FullLiftPath(w.Path, e, false)
+				}
+				if own != "" {
+					l := all()
+					if stop = l.stop; stop == "" {
+						var paths []string
+						if !l.dirs[own] {
+							paths = append(paths, own)
+						}
+						paths = append(paths, l.paths...)
+						// own as given must lift too, not only the line's
+						// own reading of it.
+						if asGiven && !l.full {
+							lifts = paths
+						} else {
+							full = paths
+						}
+					}
+				}
+			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts, LiftFull: full}
 			switch {
 			case wakeHit:
 				op.Reason = ReasonWakeFiles
@@ -903,7 +962,7 @@ func resolvePath(p string) string {
 // so without one p is resolved once.
 func resolveReadings(p string) (byName, exact string) {
 	byName, dots := resolveLinks(filepath.Clean(p), true)
-	if !dots && !hasDotDot(p) {
+	if !dots && !HasDotDot(p) {
 		return byName, byName
 	}
 	exact, _ = resolveLinks(p, false)
@@ -943,7 +1002,7 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 		if err != nil || hops > maxLinkHops {
 			return filepath.Join(append([]string{next}, rest[i+1:]...)...), dots
 		}
-		dots = dots || hasDotDot(target)
+		dots = dots || HasDotDot(target)
 		if !filepath.IsAbs(target) {
 			target = joinRaw(cur, target)
 		}
@@ -986,15 +1045,15 @@ func expandGlob(pattern, cwd string) (matches []string, over bool) {
 	}
 	clean := filepath.Clean(pattern)
 	matches, over = expandGlobPath(clean)
-	if over || !hasDotDot(pattern) {
+	if over || !HasDotDot(pattern) {
 		return matches, over
 	}
 	raw, over := expandGlobPath(pattern)
 	return append(matches, raw...), over
 }
 
-// hasDotDot reports a .. component in p.
-func hasDotDot(p string) bool {
+// HasDotDot reports a .. component in p.
+func HasDotDot(p string) bool {
 	for _, c := range strings.Split(p, string(filepath.Separator)) {
 		if c == ".." {
 			return true
