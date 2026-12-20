@@ -396,6 +396,11 @@ type cleanupPlan struct {
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
 
+// processCommandFunc names the program a process runs and its first argument,
+// for the refusal that lists the processes in an instance. A variable so a
+// test can name processes that aren't there.
+var processCommandFunc = removal.ProcessCommand
+
 // cleanupWayOut is the way out of the unpushed-work refusal of target. A
 // session above the worker in its dispatch lineage decides what happens to
 // its work, as a person may, so it names --discard-unpushed as what either
