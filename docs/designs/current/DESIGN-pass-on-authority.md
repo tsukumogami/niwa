@@ -379,15 +379,15 @@ and `[authority.root]`, and `RootRecord` never writes `pass_on`, so a review
 carries none by construction. A role could carry the right later only as a
 role marked person-only, which a session's `--role` can't name; that needs
 caller placement inside `authority.Resolve`, which doesn't exist today. The
-root share shouldn't carry it at all, because it reaches every parentless
-dispatch and every review with no person acting on each session.
+root share shouldn't carry it at all, because it reaches every dispatch
+run from no session and every review with no person acting on each session.
 
 #### Alternatives Considered
 
 - **A `pass_on` key on roles now**: rejected because a session could give the
   right by naming the role.
 - **A `pass_on` key on `[authority.root]`**: rejected because every review
-  and every parentless dispatch would get the right.
+  and every dispatch run from no session would get the right.
 
 ### Decision 6: Who may bound a person's grant addition to a child of a carrier
 
@@ -584,7 +584,8 @@ which only a person at a terminal gives; nothing was written or launched."
 
 Giving at dispatch: the person runs `niwa dispatch --pass-on merge-pr`.
 Placement says person; the requested right is checked against the ceiling and
-against the dispatcher's `held` (or the root share for a parentless dispatch).
+against the dispatcher's `held` (or the root share for a dispatch run from
+no session).
 Only then are the child's records written, and `pass_on` is added to them
 through `RewriteAuthorityRecord` before launch.
 

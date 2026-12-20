@@ -25,7 +25,8 @@ rationale: |
   dispatch's dispatchers covers the grant, the level and grant bounds on a
   change and the pass-on right at once, and puts the session on the path a
   session a person dispatched already takes. Filtering inside the subtree
-  helper covers mode set, wait, stop, retire, destroy and reset together.
+  helper covers mode set, wait, stop, retire, cleanup, destroy and reset
+  together.
 upstream: docs/prds/PRD-peer-dispatch.md
 decision_provenance: inline-resolved
 ---
@@ -245,11 +246,14 @@ in `sessionCap`. An instance record edited to name a wider session's dispatch
 would otherwise pick that session's root copy, so an id counts only when the
 root lineage entry under it names the same dispatch and, in its `instance`
 member, the instance the id was read for: the one the dispatch runs in or
-`--parent-from` names, or the one the session mapping names. On a mismatch the
-launcher may give nothing. The instance is compared and not the session id,
-since a resume can give a session a new id and the entry keeps the first. As
-today, the cap of the session the caller key identifies is taken too, and the
-narrower of the two decides.
+`--parent-from` names, or the one the session mapping names. On a mismatch, or
+with no such entry, niwa can't place the launcher: it may give nothing, and
+the link is recorded as `stripped`, without the id that failed the match, so
+an edited record can't name another session as the launcher either. A `niwa watch` review has a root record and,
+on purpose, no lineage entry, so it may give nothing this way. The instance is
+compared and not the session id, since a resume can give a session a new id
+and the entry keeps the first. As today, the cap of the session the caller key
+identifies is taken too, and the narrower of the two decides.
 
 Third, the recheck after provisioning. Today `recheckDispatchAuthority`
 re-reads the policy and reuses the cap read before provisioning, which is
@@ -257,6 +261,8 @@ enough for a child, whose own reads follow the launcher. For `--no-parent` it
 reads the launcher's root record again and rebuilds the cap. When the launcher
 lost something the dispatch asked for while the instance was being made, the
 dispatch is refused and the instance removed, as for a policy that changed.
+`recheckDispatchAuthority` is given only the first check's result, so that
+result carries the caller and instance the launcher was found from.
 
 Fourth, how the grant is recorded. `CapByDispatcher` marks an authority the
 launcher only passes on with the single source `pass-on:dispatcher`, and one
@@ -315,7 +321,8 @@ passed over, and one that has lost it reads as a child.
   and the answer gains a separate `launcher` object. The fact is computed in
   `internal/cli` and passed in, because `authority` can't import `workspace`.
   `niwa authority decide` calls `Decide` on the record by itself, so
-  `printDecide` asks the same question and wraps its answer the same way.
+  `printDecide` asks the same question, under the same condition on the
+  parent link (see Data Flow), and wraps its answer the same way.
 - The authority block. `RenderBlock` reads the same answer. With no `parent`
   it would already print `the person who ran the dispatch`, which is wrong
   here, since a session ran it. `parentText` and `escalationText` gain one
@@ -450,10 +457,11 @@ Dispatch parses and checks every option before `resolveDispatchAuthority`
 `parseDispatchRequest`, `parsePassOn`, `parseMCPServerFlags`, the
 `--no-mcp-server` conflict, the `--parent-from` shape check
 (`checkParentFrom`, today reached later through `dispatchParent`), the
-`--skill` check (`validateRequestedSkill`), `--first-read 0` and an empty
-`--environment`. The last four move ahead of the policy read. Checks that read
-a file an option names, such as the brief, stay where they are. Every one of
-those mistakes goes through `dispatchUsage`. That includes an empty
+`--skill` check (`validateRequestedSkill`), the `--first-read` checks (zero, a
+negative count, or the option without `--brief`) and an empty `--environment`.
+All of them run after the policy read today and move ahead of it. Checks that
+read a file an option names, such as the brief, stay where they are. Every one
+of those mistakes goes through `dispatchUsage`. That includes an empty
 `--mcp-server` entry, an invalid server name, too many servers, and an empty
 or relative `--parent-from`. An unknown option is a cobra error raised before
 `RunE`, and dispatch already routes it through `documentingFlagError`
@@ -639,8 +647,8 @@ older niwa (doesn't know relation)
   no dispatcher through `WithoutDispatcher`; the check document gains
   `launcher`; the block's `Parent:` and `Escalation target:` lines gain their
   parentless form.
-- **`internal/callerplace/subtree.go`**: `ReadLinks` and `NamedChildren` skip
-  a parentless session's links.
+- **`internal/callerplace/subtree.go`**: `ReadLinks` skips a parentless
+  session's links, so `NamedChildren` never sees them.
 - **`internal/cli/koto_dispatcher.go`, `dispatch_env.go`**: no dispatcher;
   inherited values removed.
 - **`internal/cli/observe_orphan.go`**, **`internal/watch/coordinator.go`**:
@@ -659,7 +667,8 @@ older niwa (doesn't know relation)
 
 ```json
 {
-  "record": "niwa.authority.record/v1",
+  "schema": "niwa.authority.record/v1",
+  "record": true,
   "parent_session_id": "<launcher session>",
   "parent_dispatch_id": "<launcher dispatch>",
   "parent_dispatch_source": "keyed",
@@ -690,13 +699,15 @@ and `CheckDoc.Text()` gains the branch that prints the line above when
 
 `session_name` is left out when niwa has no name for the launcher, and the
 text then prints its session id. A launcher niwa couldn't verify has neither;
-the object then holds only `relation` and `session_source: "stripped"`, and
-the text says `an unrecorded session`. Each point that would name decider
-`dispatcher` names `person`, with the existing ` (no dispatcher)` suffix on its
-source. No state, decider or author-exclusion word is added. `niwa authority
-show --json` gains the same `relation` member; its version doesn't change,
-since the member is optional. Its text, which prints the parent session id,
-adds `(started with no parent)` after that id.
+the object then holds `relation`, `session_source: "stripped"` and, when the
+record has one, `dispatch_id`, and the text says `an unrecorded session`. Each
+point that would name decider `dispatcher` names `person`, with the existing
+` (no dispatcher)` suffix on its source. No state, decider or author-exclusion
+word is added. `niwa authority show --json` gains the same `relation` member;
+its version doesn't change, since the member is optional. Its text, which
+prints the parent session id, adds `(started with no parent)` after that id.
+Both come from `IsParentless` and not from the instance record the command
+prints, which the session can edit.
 
 **The authority block for a parentless session.** Two lines differ from a
 child's:
@@ -746,9 +757,9 @@ the records hold no parent link and `relation: "parentless"`. No reader's
 answer changes there, since there was no launcher to stop following (R3). The
 check takes the parentless form only when `IsParentless` is true and the
 parent link names a launcher or is stripped; with neither, `checkParent`
-returns no launcher, so the check, the block, `niwa lineage show` and
-`niwa list` print today's answer for a session a person dispatched, apart from
-the `relation` member in JSON.
+returns no launcher, so the check, `niwa authority decide`, the block, `niwa
+lineage show` and `niwa list` print today's answer for a session a person
+dispatched, apart from the `relation` member in JSON.
 
 **A read of the session's grant.** `resolve` calls `dispatchersCap`, which
 calls `dispatchersOf`, which answers none. `CurrentGrant` runs with no cap:
@@ -1028,8 +1039,8 @@ provisioning. A dispatched launcher with no readable root copy may give
 nothing.
 
 What remains is the workspace root itself. The caller key is matched against
-the session mappings kept there, so a process that could rewrite another
-session's mapping could launch as that session, as it could already run
+the session mappings kept there, so a process that could rewrite a mapping,
+its own included, could launch as another session, as it could already run
 `niwa mode set` or `niwa stop` as it. The workspace gate counts a write to
 the mappings as a guarded write, as it does for the record copies and the
 lineage entries, and the same limit applies to all three: niwa can't enforce
