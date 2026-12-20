@@ -1079,10 +1079,10 @@ tree is idle, and the trim may remove it, only when all of these hold:
   This uses the pass's one process listing (`/proc` on Linux, `lsof` on
   macOS), and the trim takes a fresh listing again just before it removes
   the tree. If a listing fails, nothing is trimmed.
-- No repository is anywhere inside it: no `.git` directory or file, and no
-  directory that is a git directory by its structure (a `HEAD` beside
-  `objects/` and `refs/`). A tree holding one stays, and the verdict names
-  the repository's path.
+- No repository is anywhere inside it: no `.git` directory or file in any
+  letter case (`.GIT` too), and no directory that is a git directory by its
+  structure (a `HEAD` beside `objects/` and `refs/`). A tree holding one
+  stays, and the verdict names the repository's path.
 - Nothing in it, the tree's own directory included, was written within
   `trim_after` of the pass's start.
 
@@ -1092,7 +1092,7 @@ without waiting, then asks the pre-removal command, when there is one, with
 keeps the whole tree. The removal itself walks the tree from a descriptor for
 the instance, opening every directory `O_DIRECTORY|O_NOFOLLOW` and removing
 each entry relative to its parent, so a directory swapped for a link sends
-nothing outside the instance. If a `.git` entry or git directory appears in
+nothing outside the instance. If a `.git` entry in any letter case or a git directory appears in
 the tree after the checks, the walk stops there with the path named, and a
 directory on another device stops it with `another filesystem at <path>`.
 What it removed stays removed and the rest of the tree stays; the unit stays
@@ -1563,8 +1563,9 @@ Bash gets past it.
   - its recorded name's directory holds no git repository (reset used to
     stop with an error there);
   - the walk keeps it: an external git directory, a `.git` that's a link,
-    an unreadable git file, another filesystem, a worktree outside the
-    instance or a path it can't read;
+    an unreadable git file, a `.git` entry in another letter case (such as
+    `.GIT`), another filesystem, a worktree outside the instance or a path
+    it can't read;
   - its configuration has a key that names a program (the key is named,
     such as `core.fsmonitor`), can't be read, sets a work tree outside the
     instance, or belongs to a partial clone on a git older than 2.45;

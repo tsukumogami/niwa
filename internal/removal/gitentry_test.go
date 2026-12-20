@@ -129,7 +129,9 @@ func TestTrimTreeStopsAtAGitEntryInAnotherCase(t *testing.T) {
 		make func(t *testing.T, dir string)
 	}{
 		{"file", func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, ".GIT"), "gitdir: elsewhere\n") }},
-		{"directory", func(t *testing.T, dir string) { writeFile(t, filepath.Join(dir, ".Git", "HEAD"), "ref: refs/heads/main\n") }},
+		{"directory", func(t *testing.T, dir string) {
+			writeFile(t, filepath.Join(dir, ".Git", "HEAD"), "ref: refs/heads/main\n")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := trimFixture(t)

@@ -313,9 +313,18 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 		if path == rootDir {
 			return nil
 		}
+		kind := gitEntryOf(d.Name())
+		if kind == gitEntryVariant {
+			// Never judged as a repository, whatever it is: see gitentry.go.
+			w.f.keep(label, gitVariantReason(label))
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			// Never followed. A .git that is a link can't be judged.
-			if d.Name() == ".git" {
+			if kind == gitEntryExact {
 				w.f.keep(label, "unreadable git file: "+label+" is a symlink")
 			}
 			return nil
@@ -332,7 +341,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 				return filepath.SkipDir
 			}
 			switch {
-			case d.Name() == ".git":
+			case kind == gitEntryExact:
 				w.addGitDir(path, filepath.Dir(path), info, false)
 				return filepath.SkipDir
 			case isGitDir(path):
@@ -341,7 +350,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 			}
 			return nil
 		}
-		if d.Name() == ".git" {
+		if kind == gitEntryExact {
 			if d.Type().IsRegular() {
 				w.readGitFile(path)
 			} else {
