@@ -75,7 +75,7 @@ func TestReadPresence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := ReadPresence(dir, sid, owner, nil); got != c.want {
+			if got := ReadPresence(dir, sid, owner, nil, nil); got != c.want {
 				t.Fatalf("ReadPresence = %d, want %d", got, c.want)
 			}
 		})
@@ -172,7 +172,7 @@ func TestCheckPresenceGroupWritableRoot(t *testing.T) {
 					return true, nil
 				}
 			}
-			got, err := CheckPresence(d, sid, uid, rule)
+			got, err := CheckPresence(d, sid, uid, rule, nil)
 			if got != c.want {
 				t.Fatalf("CheckPresence = %d (%v), want %d", got, err, c.want)
 			}
@@ -183,11 +183,73 @@ func TestCheckPresenceGroupWritableRoot(t *testing.T) {
 				return
 			}
 			var root *RootError
-			if !errors.As(err, &root) || !strings.Contains(root.Why, c.why) {
+			if !errors.As(err, &root) || !strings.Contains(root.Error(), c.why) {
 				t.Fatalf("CheckPresence error %v, want a root error saying %q", err, c.why)
 			}
 			if root.Fix != c.fix {
 				t.Fatalf("RootError.Fix = %q, want %q", root.Fix, c.fix)
+			}
+		})
+	}
+}
+
+// A write bit on the jobs root is trusted when the closed rule says a
+// directory on the way to it is closed to other accounts, the rule the check
+// before claude rm uses; the group rule isn't asked then. The closed rule is
+// asked only about a root with a write bit, and an error from it trusts no
+// write bit and says so after the fault.
+func TestCheckPresenceClosedRule(t *testing.T) {
+	uid := os.Getuid()
+	shared := func(uint32) (bool, error) { return false, nil }
+	for _, c := range []struct {
+		name   string
+		mode   os.FileMode
+		closed func(t *testing.T, root string) func(string) (bool, error)
+		want   Presence
+		why    string
+	}{
+		{"0775 under a closed directory", 0o775, func(t *testing.T, root string) func(string) (bool, error) {
+			return func(dir string) (bool, error) {
+				if dir != root {
+					t.Errorf("closed rule asked about %s, want %s", dir, root)
+				}
+				return true, nil
+			}
+		}, PresenceAbsent, ""},
+		{"0777 under a closed directory", 0o777, func(*testing.T, string) func(string) (bool, error) {
+			return func(string) (bool, error) { return true, nil }
+		}, PresenceAbsent, ""},
+		{"0775 with nothing closed", 0o775, func(*testing.T, string) func(string) (bool, error) {
+			return func(string) (bool, error) { return false, nil }
+		}, PresenceUnknown, "group"},
+		{"0775 when whether a directory is closed can't be read", 0o775, func(*testing.T, string) func(string) (bool, error) {
+			return func(string) (bool, error) { return false, errors.New("/home/a/.claude can't be read") }
+		}, PresenceUnknown, "whether a directory on the way to it is closed to other accounts can't be read: /home/a/.claude can't be read"},
+		{"0755 never asks the closed rule", 0o755, func(t *testing.T, _ string) func(string) (bool, error) {
+			return func(string) (bool, error) {
+				t.Error("the closed rule was asked about a root with no write bit")
+				return true, nil
+			}
+		}, PresenceAbsent, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := t.TempDir()
+			if err := os.Chown(d, -1, os.Getgid()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(d, c.mode); err != nil {
+				t.Fatal(err)
+			}
+			got, err := CheckPresence(d, sid, uid, shared, c.closed(t, d))
+			if got != c.want {
+				t.Fatalf("CheckPresence = %d (%v), want %d", got, err, c.want)
+			}
+			if c.why == "" {
+				return
+			}
+			var root *RootError
+			if !errors.As(err, &root) || !strings.Contains(root.Error(), c.why) || root.Fix != "chmod g-w" {
+				t.Fatalf("CheckPresence error %v, want a root error saying %q with chmod g-w", err, c.why)
 			}
 		})
 	}

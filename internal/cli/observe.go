@@ -447,7 +447,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
 	answers := &observerAnswers{home: home, log: log}
 	jobsDir := jobsDirFor(home)
-	orphan := newOrphanFacts(jobsDir)
+	orphan := newOrphanFacts(home, jobsDir)
 	return observe.Config{
 		Home:  home,
 		Host:  host,

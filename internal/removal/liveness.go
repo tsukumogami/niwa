@@ -249,9 +249,11 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 // session, under jobstate.CheckPresence's rules. The reason for an unreadable
 // answer names what failed: the entry and why, or the root, what is wrong with
 // it and the way out, which is to fix the root or the variable that moves it,
-// or to destroy an instance the person knows is finished. A mode fault names
-// its chmod. The path goes last, so a reader that cuts the reason short keeps
-// what is wrong and the way out.
+// or to destroy an instance the person knows is finished. A mode fault gives
+// its chmod with the path right after the fault, and what explains it last,
+// so the kept line, which cuts a reason at 200 characters, keeps the fix.
+// Any other root's path goes last, so a cut keeps what is wrong and the way
+// out.
 func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent.Agent, sessionID string) (SessionVerdict, string) {
 	destroy := "run niwa destroy <name> if the instance is finished"
 	setVar := ""
@@ -273,7 +275,7 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	if groupPrivate == nil {
 		groupPrivate = GroupIsPrivate
 	}
-	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), groupPrivate)
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), groupPrivate, ClosedOnTheWay(env.Home, groupPrivate))
 	switch p {
 	case jobstate.PresencePresent:
 		return SessionLive, ""
@@ -282,15 +284,20 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	}
 	var root *jobstate.RootError
 	if errors.As(err, &root) {
-		lead := fmt.Sprintf("Claude Code's jobs directory %s, so niwa can't tell whether the %s session was deleted; ", root.Why, ag)
 		if root.Fix != "" {
-			// The command ends the line with the path, ready to copy.
+			// The fix comes straight after the fault, with the path, ready
+			// to copy; the explanation goes last, where a cut costs least.
 			alt := destroy
 			if setVar != "" {
-				alt = setVar + " or " + destroy
+				alt = setVar + ", or " + destroy
 			}
-			return SessionUnreadable, lead + alt + ", or fix it with: " + root.Fix + " " + root.Dir
+			reason := fmt.Sprintf("Claude Code's jobs directory %s; fix it with %s %s, %s; niwa can't tell whether the %s session was deleted", root.Why, root.Fix, root.Dir, alt, ag)
+			if root.Detail != "" {
+				reason += " (" + root.Detail + ")"
+			}
+			return SessionUnreadable, reason
 		}
+		lead := fmt.Sprintf("Claude Code's jobs directory %s, so niwa can't tell whether the %s session was deleted; ", root.Why, ag)
 		return SessionUnreadable, lead + wayOut + ": " + root.Dir
 	}
 	why := "it can't be read"

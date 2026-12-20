@@ -251,8 +251,16 @@ func TestSessionStatePresence(t *testing.T) {
 					t.Errorf("reason %q doesn't name %q", reason, want)
 				}
 			}
-			// The path goes last, so a reason cut short keeps what is wrong.
-			if tc.want == SessionUnreadable && jobs != "" && !strings.HasSuffix(reason, jobs) {
+			// A mode fault gives the path in its chmod, straight after the
+			// fault; any other reason ends with it, so a reason cut short
+			// keeps what is wrong.
+			switch {
+			case tc.want != SessionUnreadable || jobs == "":
+			case strings.Contains(reason, "chmod go-w "):
+				if !strings.Contains(reason, "chmod go-w "+jobs+",") {
+					t.Errorf("reason %q doesn't give chmod go-w with the jobs directory %s", reason, jobs)
+				}
+			case !strings.HasSuffix(reason, jobs):
 				t.Errorf("reason %q doesn't end with the jobs directory %s", reason, jobs)
 			}
 			if tc.want == SessionUnreadable && !strings.Contains(strings.ToLower(reason), "claude") {
@@ -303,8 +311,8 @@ func TestSessionStateGroupWritableRoot(t *testing.T) {
 					t.Errorf("reason %q doesn't name %q", reason, want)
 				}
 			}
-			if tc.want == SessionUnreadable && !strings.HasSuffix(reason, jobs) {
-				t.Errorf("reason %q doesn't end with the jobs directory %s", reason, jobs)
+			if tc.want == SessionUnreadable && !strings.Contains(reason, "chmod g-w "+jobs+",") {
+				t.Errorf("reason %q doesn't give chmod g-w with the jobs directory %s", reason, jobs)
 			}
 		})
 	}
