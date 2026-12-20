@@ -3108,9 +3108,10 @@ func parallelOptions(rest []arg) parallelLine {
 			p.headerVal = val
 			return
 		}
-		if opt == "--trim" && val != "n" {
+		if opt == "--trim" {
 			// It may trim the columns' names; n, the default, doesn't.
-			p.foreign, p.trims = true, true
+			p.trim = val
+			p.foreign = p.foreign || val != "n"
 			return
 		}
 		if cut := parallelCut(opt, val); cut != nil {
