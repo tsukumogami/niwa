@@ -424,6 +424,28 @@ func TestWatchDiscard_AGoneInstanceJudgesTheJobDirectoryBeforeItsAdvice(t *testi
 	}
 }
 
+// TestWatchDiscard_AnUnusableSessionIDIsNotCalledMissing: a record that holds
+// an id niwa can't use is kept, and the reason doesn't say it holds none,
+// whether or not the sessions could be listed.
+func TestWatchDiscard_AnUnusableSessionIDIsNotCalledMissing(t *testing.T) {
+	f := setupDecide(t)
+	d, _, _, c := documentDiscarder(t, f)
+	f.rec.SessionID = "not-a-session-id"
+	for _, listErr := range []error{nil, errors.New("no listing")} {
+		listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, listErr } // documentDiscarder restores it
+		why := d.discardWhy(f.discardRow())
+		if !strings.Contains(why.Reason, "holds a session id niwa can't use") || strings.Contains(why.Reason, noSessionID) {
+			t.Errorf("listing error %v: reason %q", listErr, why.Reason)
+		}
+		if listErr != nil && !strings.Contains(why.Reason, "; Claude Code's sessions could not be listed: no listing") {
+			t.Errorf("reason %q doesn't say the listing failed", why.Reason)
+		}
+		if !f.hasRecord(t) || len(c.rms) != 0 || len(c.stops) != 0 {
+			t.Errorf("record there %v, rms %v, stops %v", f.hasRecord(t), c.rms, c.stops)
+		}
+	}
+}
+
 // TestWatchDiscardDocument_WithNoSessionIDIsRefused: finishing with no session
 // id is for reviews only. A document session with none is kept, and what
 // discard says to remove by hand it has looked at first.

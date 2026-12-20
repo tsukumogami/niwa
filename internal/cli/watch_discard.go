@@ -835,10 +835,17 @@ func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
 // use keeps its session, and what to do about the sessions Claude Code lists
 // in its instance.
 func (d *discarder) unusableSessionWhy(rec watch.StagedRecord) string {
-	reason := noSessionID + ", so niwa can't stop or remove its Claude Code session"
-	sessions, why := sessionsInReview(d.ctx, rec)
-	if why.Reason != "" {
-		return reason + "; " + strings.TrimPrefix(why.Reason, noSessionID+", and ")
+	reason := noSessionID
+	switch {
+	case workspace.ValidSessionID(rec.SessionID):
+		reason = "its record holds no short id niwa can use"
+	case rec.SessionID != "":
+		reason = "its record holds a session id niwa can't use"
+	}
+	reason += ", so niwa can't stop or remove its Claude Code session"
+	sessions, unread := sessionsInReview(d.ctx, rec)
+	if unread != "" {
+		return reason + "; " + unread
 	}
 	if len(sessions) == 0 {
 		return reason + "; Claude Code lists none in its instance, and the next pass removes the record"

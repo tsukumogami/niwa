@@ -57,32 +57,35 @@ func (r *discardRun) findUnrecordedSessions(root string, rows []discardRow) {
 // kept: a session is listed in its instance or below it, stopped ones
 // included, or the listing couldn't be read in full.
 func keptForListedSessions(ctx context.Context, root string, rec watch.StagedRecord) keepWhy {
-	sessions, why := sessionsInReview(ctx, rec)
-	if why.Reason != "" || len(sessions) == 0 {
-		return why
+	sessions, unread := sessionsInReview(ctx, rec)
+	if unread != "" {
+		return failedWhy(noSessionID + ", and " + unread)
+	}
+	if len(sessions) == 0 {
+		return keepWhy{}
 	}
 	named, wayOut := sessionsAtStake(root, rec.InstancePath, sessions)
 	return heldWhy(noSessionID + ", and niwa can't prove which session Claude Code lists in its instance is the review's: " + named + "; " + wayOut + ", then run discard again")
 }
 
 // sessionsInReview is every session Claude Code lists in the review's
-// instance or below it, stopped ones included. A listing that can't be read
-// in full keeps the review, and so does a session listed with no directory
-// niwa can place: it could be in the instance.
-func sessionsInReview(ctx context.Context, rec watch.StagedRecord) ([]claudeSessionRow, keepWhy) {
+// instance or below it, stopped ones included. unread is why niwa can't tell,
+// empty when it can: the listing can't be read in full, or it has a session
+// with no directory niwa can place, which could be in the instance.
+func sessionsInReview(ctx context.Context, rec watch.StagedRecord) (sessions []claudeSessionRow, unread string) {
 	rows, err := listClaudeSessionsFunc(ctx)
 	if err != nil {
-		return nil, failedWhy(noSessionID + ", and Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
+		return nil, "Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400)
 	}
 	for _, row := range rows {
 		if !filepath.IsAbs(row.Cwd) {
-			return nil, failedWhy(noSessionID + ", and Claude Code lists session " + listedID(row) + " with no directory niwa can read, so it may be the review's")
+			return nil, "Claude Code lists session " + listedID(row) + " with no directory niwa can read, so it may be the review's"
 		}
 		if err := unplacedDirectory(row.Cwd, rec.InstancePath); err != nil {
-			return nil, failedWhy(noSessionID + ", and Claude Code lists session " + listedID(row) + " in a directory niwa can't resolve, so it may be the review's (" + removal.ScrubEvidence(err.Error(), 400) + ")")
+			return nil, "Claude Code lists session " + listedID(row) + " in a directory niwa can't resolve, so it may be the review's (" + removal.ScrubEvidence(err.Error(), 400) + ")"
 		}
 	}
-	return sessionsRootedAtInstance(rows, rec.InstancePath, ""), keepWhy{}
+	return sessionsRootedAtInstance(rows, rec.InstancePath, ""), ""
 }
 
 // listedID names a listed session by its id, or by its short id when the
@@ -127,8 +130,8 @@ func sessionsAtStake(root, instance string, sessions []claudeSessionRow) (named,
 
 // jobDirProblem is the job directory s would lose with its removal, as text to
 // print, and what is wrong with deleting it: the work the removal rule finds
-// there, or why niwa couldn't tell. Both are empty when there is no directory,
-// and only problem is when the directory holds nothing the rule keeps.
+// there, or why niwa couldn't tell. Both are empty when there is no directory;
+// only problem is empty when the directory holds nothing the rule keeps.
 func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem string) {
 	const unknown = "niwa couldn't check it for unpushed work: "
 	jobsRoot, err := passJobsRoot()
