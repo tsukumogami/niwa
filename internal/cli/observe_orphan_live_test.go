@@ -475,7 +475,7 @@ func (s *liveOrphanScene) remove(t *testing.T, ctx context.Context, sess liveOrp
 
 // presence reads a session's job entry the way the observer does.
 func (s *liveOrphanScene) presence(sid string) observe.Presence {
-	return presenceOf(jobstate.ReadPresence(jobsDirFor(s.h.run.Root.Home()), sid, os.Getuid()))
+	return presenceOf(jobstate.ReadPresence(jobsDirFor(s.h.run.Root.Home()), sid, os.Getuid(), os.Getgid()))
 }
 
 // liveOrphanTouch is what says a worker was left as it was: its process and

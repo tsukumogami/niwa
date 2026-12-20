@@ -420,11 +420,13 @@ A Claude Code session is **live** as long as its job entry at
 set; [What to deny the agent writes to](#what-to-deny-the-agent-writes-to) says
 where) exists and records that session's `sessionId`. It is **dead** only when
 the jobs directory is one niwa trusts (a real directory you own that nobody
-else can write) and holds no entry for the session. Anything else says nothing
+else can write; group write is allowed when its group is your own primary
+group, as a umask of 002 makes it) and holds no entry for the session. Anything else says nothing
 about whether you deleted the session, so it reads as unreadable and keeps the
 instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
-directory, is a symlink, isn't yours or is writable by others, including one
+directory, is a symlink, isn't yours, or is writable by everyone or by a
+group other than yours, including one
 someone deleted by hand. The kept line names the directory and what is wrong
 with it; fix it or point `CLAUDE_CONFIG_DIR` at the one Claude Code uses, or
 run `niwa destroy <name>` for an instance you know is finished, which doesn't

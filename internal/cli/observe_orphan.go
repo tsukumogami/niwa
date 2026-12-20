@@ -29,11 +29,11 @@ type orphanFacts struct {
 // newOrphanFacts reads the lineage under each marker's workspace root and job
 // entries under jobsDir, owned by the current user.
 func newOrphanFacts(jobsDir string) orphanFacts {
-	uid := os.Getuid()
+	uid, gid := os.Getuid(), os.Getgid()
 	return orphanFacts{
 		read: workspace.ReadLineageEntry,
 		presence: func(sessionID string) observe.Presence {
-			return presenceOf(jobstate.ReadPresence(jobsDir, sessionID, uid))
+			return presenceOf(jobstate.ReadPresence(jobsDir, sessionID, uid, gid))
 		},
 	}
 }

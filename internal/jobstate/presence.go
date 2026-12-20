@@ -36,12 +36,14 @@ func (e *RootError) Error() string { return e.Dir + " " + e.Why }
 
 // ReadPresence reads whether sessionID still has a job entry under jobsDir,
 // as ReadChecked reads it, after checking that jobsDir is a directory, not a
-// symlink, owned by ownerUID and writable by no one else. Only a missing
-// entry under such a root is absent. A root that doesn't exist is unknown,
-// not absent: deleting a session never removes the root, so a missing root
-// says nothing about any one session.
-func ReadPresence(jobsDir, sessionID string, ownerUID int) Presence {
-	p, _ := CheckPresence(jobsDir, sessionID, ownerUID)
+// symlink, owned by ownerUID, not writable by everyone, and writable by its
+// group only when that group is ownerGID, the user's own primary group (a
+// root made under umask 002). Only a missing entry under such a root is
+// absent. A root that doesn't exist is unknown, not absent: deleting a
+// session never removes the root, so a missing root says nothing about any
+// one session.
+func ReadPresence(jobsDir, sessionID string, ownerUID, ownerGID int) Presence {
+	p, _ := CheckPresence(jobsDir, sessionID, ownerUID, ownerGID)
 	return p
 }
 
@@ -49,7 +51,7 @@ func ReadPresence(jobsDir, sessionID string, ownerUID int) Presence {
 // *RootError when the root is what couldn't be trusted, and ReadChecked's
 // error when the entry exists and can't be read. The error is nil for
 // present and absent.
-func CheckPresence(jobsDir, sessionID string, ownerUID int) (Presence, error) {
+func CheckPresence(jobsDir, sessionID string, ownerUID, ownerGID int) (Presence, error) {
 	if jobsDir == "" {
 		return PresenceUnknown, errors.New("no Claude Code jobs directory")
 	}
@@ -60,7 +62,7 @@ func CheckPresence(jobsDir, sessionID string, ownerUID int) (Presence, error) {
 		}
 		return PresenceUnknown, &RootError{Dir: jobsDir, Why: "can't be read"}
 	}
-	if why := rootFault(info, ownerUID); why != "" {
+	if why := rootFault(info, ownerUID, ownerGID); why != "" {
 		return PresenceUnknown, &RootError{Dir: jobsDir, Why: why}
 	}
 	switch _, err := ReadChecked(jobsDir, sessionID, ownerUID); {
@@ -79,17 +81,21 @@ func CheckPresence(jobsDir, sessionID string, ownerUID int) (Presence, error) {
 }
 
 // rootFault says what keeps a jobs root from being trusted, or "".
-func rootFault(info fs.FileInfo, ownerUID int) string {
+func rootFault(info fs.FileInfo, ownerUID, ownerGID int) string {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		return "is a symlink"
 	case !info.IsDir():
 		return "isn't a directory"
-	case info.Mode().Perm()&0o022 != 0:
-		return fmt.Sprintf("is writable by others (mode %04o)", info.Mode().Perm())
+	case info.Mode().Perm()&0o002 != 0:
+		return fmt.Sprintf("is writable by everyone (mode %04o)", info.Mode().Perm())
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != ownerUID {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(st.Uid) != ownerUID {
 		return "isn't owned by the current user"
+	}
+	if info.Mode().Perm()&0o020 != 0 && int(st.Gid) != ownerGID {
+		return fmt.Sprintf("is writable by its group %d", st.Gid)
 	}
 	return ""
 }

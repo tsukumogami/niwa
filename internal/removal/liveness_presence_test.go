@@ -39,7 +39,7 @@ func rootWithMode(t *testing.T, mode os.FileMode) string {
 
 // A Claude Code session is gone only when a jobs root niwa trusts holds no
 // entry for it. An entry that exists and can't be read or decoded, and a root
-// that is missing, isn't a directory or is writable by others, each say
+// that is missing, isn't a directory or is writable by everyone, each say
 // nothing about whether the session still exists, so each reads unreadable,
 // with a reason that names what failed (#1409).
 func TestSessionStatePresence(t *testing.T) {

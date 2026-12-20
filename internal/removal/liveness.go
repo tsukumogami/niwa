@@ -259,7 +259,7 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 		}
 		return SessionUnreadable, fmt.Sprintf("niwa can't find Claude Code's jobs directory (%s), so it can't tell whether the %s session was deleted; %s", why, ag, wayOut)
 	}
-	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid())
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), os.Getgid())
 	switch p {
 	case jobstate.PresencePresent:
 		return SessionLive, ""
@@ -272,9 +272,14 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	}
 	why := "it can't be read"
 	if err != nil {
-		why = err.Error()
+		// Named from the jobs root, which goes last, so a reason cut short
+		// still says what is wrong with the entry.
+		why = strings.ReplaceAll(err.Error(), env.JobsDir+string(filepath.Separator), "")
+		if strings.HasPrefix(why, "job directory ") {
+			why = "the " + why
+		}
 	}
-	return SessionUnreadable, fmt.Sprintf("the %s session's job record exists and can't be read (%s), so niwa can't tell whether the session was deleted", ag, why)
+	return SessionUnreadable, fmt.Sprintf("the %s session's job record exists and can't be read (%s), so niwa can't tell whether the session was deleted; it is under %s", ag, why, env.JobsDir)
 }
 
 // SessionListed reports whether the session identified by sessionID still
