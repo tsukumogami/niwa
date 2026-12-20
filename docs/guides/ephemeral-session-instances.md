@@ -428,9 +428,10 @@ or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
 group other than yours, including one
 someone deleted by hand. The kept line names the directory and what is wrong
-with it; fix it or point `CLAUDE_CONFIG_DIR` at the one Claude Code uses, or
-run `niwa destroy <name>` for an instance you know is finished, which doesn't
-wait on this reading.
+with it; fix it (for a mode fault the line ends with the `chmod go-w` or
+`chmod g-w` that clears it) or set `CLAUDE_CONFIG_DIR` to the directory Claude
+Code uses, or run `niwa destroy <name>` for an instance you know is finished,
+which doesn't wait on this reading.
 
 This is the whole rule: **entry present = live, entry gone = deleted.** Job-entry
 presence is a faithful proxy for "the session still exists in the Agent View,"
