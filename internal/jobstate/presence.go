@@ -39,8 +39,10 @@ func (e *RootError) Error() string { return e.Dir + " " + e.Why }
 // ReadPresence reads whether sessionID still has a job entry under jobsDir,
 // as ReadChecked reads it, after checking that jobsDir is a directory, not a
 // symlink, owned by ownerUID, not writable by everyone, and writable by its
-// group only when that group is ownerGID, the user's own primary group (a
-// root made under umask 002). Only a missing entry under such a root is
+// group only when groupPrivate says that group is the user's private group,
+// one no other account can use (a root made under umask 002 on a host with a
+// group per user). A nil groupPrivate trusts no group-write bit, and an
+// error from it refuses the root. Only a missing entry under such a root is
 // absent. A root that doesn't exist is unknown, not absent: deleting a
 // session never removes the root, so a missing root says nothing about any
 // one session.
@@ -54,7 +56,6 @@ func ReadPresence(jobsDir, sessionID string, ownerUID int, groupPrivate func(gid
 // error when the entry exists and can't be read. The error is nil for
 // present and absent.
 func CheckPresence(jobsDir, sessionID string, ownerUID int, groupPrivate func(gid uint32) (bool, error)) (Presence, error) {
-	ownerGID := os.Getgid()
 	if jobsDir == "" {
 		return PresenceUnknown, errors.New("no Claude Code jobs directory")
 	}
@@ -65,7 +66,7 @@ func CheckPresence(jobsDir, sessionID string, ownerUID int, groupPrivate func(gi
 		}
 		return PresenceUnknown, &RootError{Dir: jobsDir, Why: "can't be read"}
 	}
-	if why, fix := rootFault(info, ownerUID, ownerGID); why != "" {
+	if why, fix := rootFault(info, ownerUID, groupPrivate); why != "" {
 		return PresenceUnknown, &RootError{Dir: jobsDir, Why: why, Fix: fix}
 	}
 	switch _, err := ReadChecked(jobsDir, sessionID, ownerUID); {
@@ -84,8 +85,10 @@ func CheckPresence(jobsDir, sessionID string, ownerUID int, groupPrivate func(gi
 }
 
 // rootFault says what keeps a jobs root from being trusted, or "", and for a
-// mode fault the chmod that clears it.
-func rootFault(info fs.FileInfo, ownerUID, ownerGID int) (why, fix string) {
+// mode fault the chmod that clears it. A group-write bit is trusted only when
+// groupPrivate says the root's group is one no other account can use; a nil
+// groupPrivate trusts no group.
+func rootFault(info fs.FileInfo, ownerUID int, groupPrivate func(gid uint32) (bool, error)) (why, fix string) {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		return "is a symlink", ""
@@ -98,8 +101,17 @@ func rootFault(info fs.FileInfo, ownerUID, ownerGID int) (why, fix string) {
 	if !ok || int(st.Uid) != ownerUID {
 		return "isn't owned by the current user", ""
 	}
-	if info.Mode().Perm()&0o020 != 0 && int(st.Gid) != ownerGID {
+	if info.Mode().Perm()&0o020 == 0 {
+		return "", ""
+	}
+	if groupPrivate == nil {
 		return fmt.Sprintf("is writable by its group %d", st.Gid), "chmod g-w"
+	}
+	switch private, err := groupPrivate(st.Gid); {
+	case err != nil:
+		return fmt.Sprintf("is writable by its group %d, whose members can't be read (%s)", st.Gid, err), "chmod g-w"
+	case !private:
+		return fmt.Sprintf("is writable by its group %d, which isn't the user's private group", st.Gid), "chmod g-w"
 	}
 	return "", ""
 }
