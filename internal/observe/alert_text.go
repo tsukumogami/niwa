@@ -181,7 +181,7 @@ func alertDetail(d alertDue, e passEntry) string {
 	if e.transcript == "" {
 		return detailUnreadable
 	}
-	calls, err := sources.ReadPendingCalls(e.transcript)
+	calls, err := e.pending.Read(e.transcript)
 	if err != nil || len(calls) == 0 {
 		return detailUnreadable
 	}

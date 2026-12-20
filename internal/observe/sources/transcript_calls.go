@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
@@ -68,16 +69,26 @@ type callBlock struct {
 // rather than the model's reply.
 const syntheticModel = "<synthetic>"
 
-// ErrPendingUnknown is returned by ReadPendingCalls when the part of the
-// transcript it reads doesn't reach back to where the last turn's calls are
-// settled: the last line alone is longer than TailBytes, or the walk back
-// ran off the start of a tail cut from a longer file. Unanswered calls may
-// lie before it, so a caller must not read it as none.
+// PendingMaxBytes is the most of a transcript's end ReadPendingCalls reads.
+// The line before a session's first reply is its startup context, often a few
+// hundred kilobytes, and a call's result can be larger still.
+const PendingMaxBytes = 4 << 20
+
+// ErrPendingUnknown is returned by ReadPendingCalls when the last
+// PendingMaxBytes of the transcript don't reach back to where the last turn's
+// calls are settled: the last line alone is longer, or the walk back ran off
+// the start of a tail cut from a longer file. Unanswered calls may lie before
+// it, so a caller must not read it as none.
 var ErrPendingUnknown = errors.New("the transcript's last turn starts before the part read, so its unanswered calls can't be told")
 
-// ReadPendingCalls reads the last TailBytes of the transcript at path and
-// returns the calls its last main-chain turn left unanswered. The file must
-// be a regular file the user owns, opened without following a symlink.
+// ReadPendingCalls reads the end of the transcript at path and returns the
+// calls its last main-chain turn left unanswered. The file must be a regular
+// file the user owns, opened without following a symlink.
+//
+// It reads the last TailBytes, and while those don't settle the answer reads
+// again from twice as far back, up to PendingMaxBytes. The file is opened
+// once and every read ends where the file ended then, so lines written in
+// between don't change the answer.
 //
 // It walks the turn lines back from the end, passing over subagent lines,
 // lines that don't decode, the runner's bookkeeping lines, lines Claude Code
@@ -95,20 +106,93 @@ var ErrPendingUnknown = errors.New("the transcript's last turn starts before the
 //     with no answer noted is pending.
 //
 // A whole file that holds no turn line is no pending call. A tail cut from a
-// longer file that the walk runs off is ErrPendingUnknown.
+// longer file that the walk runs off is read again from further back, and is
+// ErrPendingUnknown once PendingMaxBytes have been read.
 func ReadPendingCalls(path string) ([]PendingCall, error) {
+	return (*PendingReader)(nil).Read(path)
+}
+
+// pendingFrom is ReadPendingCalls over the first size bytes of f.
+func pendingFrom(f io.ReaderAt, size int64) ([]PendingCall, error) {
+	for n := int64(TailBytes); ; n *= 2 {
+		tail, cut, err := tailAt(f, size, n, "the transcript")
+		if err != nil {
+			return nil, err
+		}
+		if calls, known := pendingCalls(tail, cut); known {
+			return calls, nil
+		}
+		if n >= PendingMaxBytes {
+			return nil, ErrPendingUnknown
+		}
+	}
+}
+
+// PendingReader is ReadPendingCalls for a caller that reads the same
+// transcripts again and again: it answers from its last read of a file while
+// the file's size and modification time are unchanged, so a transcript that
+// takes the full PendingMaxBytes costs that once and not on every read. A
+// read that failed is never remembered. The zero value is ready to use, a nil
+// PendingReader reads and remembers nothing, and both are safe for concurrent
+// use. A caller must not change the calls it returns.
+type PendingReader struct {
+	mu   sync.Mutex
+	seen map[string]*pendingSeen
+}
+
+// pendingSeen is one transcript's last read: the file it was, and the answer.
+type pendingSeen struct {
+	info  os.FileInfo
+	calls []PendingCall
+	err   error // nil or ErrPendingUnknown
+	used  bool  // read since the last Sweep
+}
+
+// Read is ReadPendingCalls for the transcript at path.
+func (r *PendingReader) Read(path string) ([]PendingCall, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("the transcript path is not absolute and clean")
 	}
-	tail, cut, err := readTailCut(path, TailBytes, "the transcript")
+	if r == nil {
+		r = new(PendingReader)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f, info, err := openOwned(path, "the transcript")
 	if err != nil {
+		delete(r.seen, path)
 		return nil, err
 	}
-	calls, known := pendingCalls(tail, cut)
-	if !known {
-		return nil, ErrPendingUnknown
+	defer f.Close()
+	if s := r.seen[path]; s != nil && os.SameFile(s.info, info) && s.info.Size() == info.Size() && s.info.ModTime().Equal(info.ModTime()) {
+		s.used = true
+		return s.calls, s.err
 	}
-	return calls, nil
+	calls, err := pendingFrom(f, info.Size())
+	if err != nil && !errors.Is(err, ErrPendingUnknown) {
+		delete(r.seen, path)
+		return nil, err
+	}
+	if r.seen == nil {
+		r.seen = map[string]*pendingSeen{}
+	}
+	r.seen[path] = &pendingSeen{info: info, calls: calls, err: err, used: true}
+	return calls, err
+}
+
+// Sweep forgets the transcripts not read since the last Sweep. A caller that
+// reads in passes calls it once a pass, so what is remembered stays with the
+// transcripts it still reads.
+func (r *PendingReader) Sweep() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for path, s := range r.seen {
+		if !s.used {
+			delete(r.seen, path)
+			continue
+		}
+		s.used = false
+	}
 }
 
 // pendingCalls judges a tail: see ReadPendingCalls. cut says lines before the
