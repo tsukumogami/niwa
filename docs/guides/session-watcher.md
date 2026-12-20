@@ -2010,10 +2010,19 @@ jobs that each end their turn cleanly: `idle` runs nothing, `shell` leaves
 a background shell running `sleep 1800`, and `monitor` leaves a `Monitor`
 watching a command that runs for 30 minutes. From the end of each job's
 turn, the probe reads the job every 10 seconds for 20 minutes, or until its
-process has ended and stays ended for two reads. Each read records the
-listing row's pid and status, the job state's lifecycle fields, and the
-class retask's own classify gives the session, which is what the wake would
-do with it at that moment. The probe records no transcript text.
+process has ended and stays ended for two reads.
+
+A turn counts as over once the stand-in has served its last reply and the
+job state's tempo is `idle`. `idle` must also be listed `idle` with nothing
+in flight. `shell` and `monitor` must have exactly their one task in flight,
+and may be listed `busy`, `shell` or `idle`: Claude Code 2.1.353 goes on
+listing a session as `busy` after its turn while its task runs, and another
+version may differ.
+
+Each read records the listing row's pid and status, the job state's
+lifecycle fields, and the class retask's own classify gives the session,
+which is what the wake would do with it at that moment. The probe records no
+transcript text.
 
 The probe starts real background sessions, then stops and removes them, so
 run it only inside a local VM, never on a machine whose sessions matter:
@@ -2034,21 +2043,27 @@ Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing, and on a
 Claude Code build older than the oldest one retask acts on it starts no
 session. A job whose one tool call didn't go through, because Claude Code
 didn't offer the tool or answered with an error, is reported as not
-observed. The probe prints the Claude Code
-version and one line per job: whether its process ended and how many
-seconds after the turn, or `still up at 20m`, and the classes it read in
-order with the time each was first read. It passes once all three jobs were
-read to the end, whatever they showed, and fails only when it couldn't
-observe a job. Run it again after each Claude Code version bump, since the
-behaviour can change with any release.
+observed.
 
-Results, on Claude Code (pending: the probe hasn't run yet):
+The probe prints the Claude Code version and one line per job: whether its
+process ended and how many seconds after the turn, or `still up at 20m0s`,
+and the classes and listing statuses it read, in order, with the time each
+was first read. A process still up at 20 minutes lasts at least that long;
+the probe doesn't show when it would end. The probe passes once all three
+jobs were read to the end, whatever they showed, and fails only when it
+couldn't observe a job. The other jobs' lines are printed and count even
+then. Run it again after each Claude Code version bump, since the behaviour
+can change with any release.
 
-| Job | Process after the turn | Classes read |
-|---|---|---|
-| `idle` | pending | pending |
-| `shell` | pending | pending |
-| `monitor` | pending | pending |
+Results so far, on Claude Code 2.1.353. The first run timed only `idle`: it
+didn't yet accept `busy` for a turn that leaves a task running, so it timed
+neither of the other two.
+
+| Job | Process after the turn | Listing status | Classes read |
+|---|---|---|---|
+| `idle` | still up at 20 minutes, so it lasts at least that long | `idle` | pending: that run classed it `busy`, under the rule niwa had before niwa#1391 |
+| `shell` | pending | `busy` | pending |
+| `monitor` | pending | `busy` | pending |
 
 ## Idle workers whose parent is gone
 

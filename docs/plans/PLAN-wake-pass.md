@@ -764,10 +764,13 @@ code path.
   - `shell`: start `sleep 1800` as a background shell, then end the turn;
   - `monitor`: start a `Monitor` on a command that runs for 30 minutes, then
     end the turn.
-- [ ] From the end of each job's turn, which is the first time the listing
-  shows it with no turn running, the probe reads the job every 10 seconds for
-  20 minutes, or until its process has ended and stayed ended for two
-  reads. Each read records:
+- [ ] The probe reads each job from the end of its turn, every 10 seconds
+  for 20 minutes, or until its process has ended and stayed ended for two
+  reads. The turn is over once the stand-in has served its last reply and
+  the job state's tempo is `idle`. `idle` must also be listed `idle` with
+  nothing in flight. `shell` and `monitor` must have exactly their one task
+  in flight, and may be listed `busy`, `shell` or `idle`, since Claude Code
+  2.1.353 lists a session as `busy` while its task runs. Each read records:
   - the listing row's pid and status;
   - the job state's kind, through `readJobState`;
   - the class niwa's wake would give it (live and idle, busy, waiting or
@@ -777,9 +780,12 @@ code path.
   It records no transcript text, prompt or path outside the scratch
   directories.
 - [ ] It prints one line per job: whether the process ended, the seconds from
-  the turn's end until it did, or `still up at 20m`, and the classes read in
-  between, in order, with their first times. It passes when all three jobs
-  were read to the end, whatever they showed. It fails only when it couldn't
+  the turn's end until it did, or `still up at 20m0s`, and the classes and
+  listing statuses read in between, in order, with their first times. A
+  process still up at 20 minutes is reported as lasting at least that long,
+  never as its lifetime. A job that couldn't be observed doesn't hide the
+  others' lines. The probe passes when all three jobs were read to the end,
+  whatever they showed. It fails only when it couldn't
   observe a job: it didn't start, its one tool call didn't go through, the
   listing couldn't be read, or the job state couldn't be decoded.
 - [ ] It cleans up every job it started (`claude stop` then `claude rm`) and

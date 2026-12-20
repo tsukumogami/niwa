@@ -79,14 +79,19 @@ func (r turnRead) String() string {
 
 // running says why r doesn't show a live session whose turn is over, or ""
 // when it does. leaves is how many background tasks the turn was told to
-// start and leave running: with any, Claude Code lists the session as
-// "shell" and not "idle", and counts them in flight.
+// start and leave running. With none, the listing has to read "idle". With
+// any, exactly that many have to be in flight, and the listing may read
+// "busy" (as Claude Code 2.1.353 does for as long as a task runs), "shell" or
+// "idle": the status can't tell that turn from a finished one, so the caller
+// also checks that the turn's last reply was served.
 func (r turnRead) running(leaves int) string {
 	switch {
 	case !r.Listed || r.PID <= 0:
 		return "no live process is listed"
-	case r.Status != "idle" && !(leaves > 0 && r.Status == "shell"):
+	case leaves == 0 && r.Status != "idle":
 		return "its listing status isn't idle"
+	case leaves > 0 && r.Status != "idle" && r.Status != "shell" && r.Status != "busy":
+		return "its listing status isn't busy, shell or idle"
 	case r.Awaiting || r.State == "blocked":
 		return "it waits on a person"
 	case r.Tempo != "idle":
@@ -95,8 +100,10 @@ func (r turnRead) running(leaves int) string {
 		return "its job state doesn't say what is in flight"
 	case *r.Queued != 0:
 		return "a message is queued"
-	case *r.Tasks < 0 || *r.Tasks > leaves:
+	case *r.Tasks > leaves:
 		return "it has work in flight"
+	case *r.Tasks < leaves:
+		return "the task it leaves running isn't in flight"
 	}
 	return ""
 }
@@ -166,7 +173,11 @@ func TestTurnReadRunning(t *testing.T) {
 		{"queued missing", func(r *turnRead) { r.Queued = nil }, 0, false},
 		{"its own task left", func(r *turnRead) { r.Status, r.Tasks = "shell", n(1) }, 1, true},
 		{"its own task left, status idle", func(r *turnRead) { r.Tasks = n(1) }, 1, true},
-		{"its own task left, status busy", func(r *turnRead) { r.Status, r.Tasks = "busy", n(1) }, 1, false},
+		{"its own task left, status busy", func(r *turnRead) { r.Status, r.Tasks = "busy", n(1) }, 1, true},
+		{"its own task left, status waiting", func(r *turnRead) { r.Status, r.Tasks = "waiting", n(1) }, 1, false},
+		{"its own task left, status empty", func(r *turnRead) { r.Status, r.Tasks = "", n(1) }, 1, false},
+		{"its own task left, tempo active", func(r *turnRead) { r.Status, r.Tasks, r.Tempo = "busy", n(1), "active" }, 1, false},
+		{"its own task gone", func(r *turnRead) { r.Status = "busy" }, 1, false},
 		{"one task too many", func(r *turnRead) { r.Status, r.Tasks = "shell", n(2) }, 1, false},
 		{"its own task left and a queued message", func(r *turnRead) { r.Status, r.Tasks, r.Queued = "shell", n(1), n(1) }, 1, false},
 	} {

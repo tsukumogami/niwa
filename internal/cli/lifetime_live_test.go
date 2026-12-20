@@ -30,6 +30,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -193,7 +194,9 @@ func (p *lifetimeProbe) follow(j *lifetimeJob) error {
 			return turnRead{}, errors.New("its turn hasn't reached the model yet")
 		}
 		// A job whose tool call didn't go through has nothing running, so
-		// its time would be read for the wrong thing.
+		// its time would be read for the wrong thing. The last call's
+		// result also comes in the request that the turn's last reply
+		// answers, so past this the stand-in has no more to serve.
 		if err := p.scriptAnswered(j.token); err != nil {
 			return turnRead{}, err
 		}
@@ -280,28 +283,38 @@ func (p *lifetimeProbe) classify(j *lifetimeJob, rows []claudeSessionRow) string
 }
 
 // line is the job's result: whether its process ended and when, and the
-// classes read in order with the first time each was read.
+// classes and listing statuses read in order with the first time each was
+// read. A process that was still up says only that it lasts at least as long
+// as the probe watched.
 func (j *lifetimeJob) line() string {
-	outcome := fmt.Sprintf("still up at %s", lifetimeWindow.Round(time.Minute))
+	outcome := fmt.Sprintf("still up at %s, when the probe stopped watching, so it lasts at least that long", lifetimeWindow)
 	if j.endedAt >= 0 {
 		outcome = fmt.Sprintf("process ended %ds after the turn", int(j.endedAt.Seconds()))
 	}
 	if j.err != nil {
 		outcome = "not observed to the end"
 	}
-	var classes []string
+	b, _ := json.Marshal(j.reads)
+	return fmt.Sprintf("%s: %s; classes: %s; listing statuses: %s; reads: %s", j.name, outcome,
+		j.changes(func(r lifetimeRead) string { return r.Class }),
+		j.changes(func(r lifetimeRead) string { return strconv.Quote(r.Status) }), b)
+}
+
+// changes is what of reads in order, each value once per stretch with the
+// time it was first read.
+func (j *lifetimeJob) changes(of func(lifetimeRead) string) string {
+	var out []string
 	last := ""
 	for _, r := range j.reads {
-		if r.Class != last {
-			classes = append(classes, fmt.Sprintf("%s at %ds", r.Class, int(r.At.Seconds())))
-			last = r.Class
+		if v := of(r); v != last {
+			out = append(out, fmt.Sprintf("%s at %ds", v, int(r.At.Seconds())))
+			last = v
 		}
 	}
-	if len(classes) == 0 {
-		classes = []string{"none read"}
+	if len(out) == 0 {
+		return "none read"
 	}
-	b, _ := json.Marshal(j.reads)
-	return fmt.Sprintf("%s: %s; classes: %s; reads: %s", j.name, outcome, strings.Join(classes, ", "), b)
+	return strings.Join(out, ", ")
 }
 
 // logAfterStop logs what j's job reads once claude stop has settled.
