@@ -56,13 +56,27 @@ type Config struct {
 	// record names beside the watcher's pid and start. Package cli supplies
 	// it from os.Hostname; empty names no host.
 	Host string
-	// Reader is the runner.
+	// Reader is the runner as the watcher found it at start.
 	Reader runner.Reader
-	// RunnerPath is the resolved runner binary, for the pass line.
+	// RunnerPath is the resolved runner binary at start, for the pass line.
 	RunnerPath string
+	// Resolve finds the runner again, for each pass: the reader the pass's
+	// calls go to and the binary it runs. The runner upgrades itself while
+	// a watcher runs, and its updater removes the version the watcher found
+	// at start, so a watcher that kept Reader for its lifetime would read
+	// an old runner's listing and then none. A pass that finds a different
+	// binary than the last one reads its version again, so runner and
+	// runner_path on each pass line name the binary that pass used. A
+	// failure is the pass's listing failure. Nil keeps Reader and
+	// RunnerPath for the watcher's lifetime.
+	Resolve func() (runner.Reader, string, error)
 	// PID is the watcher's process id, for the pass line and the lock's
 	// holder line.
 	PID int
+	// NiwaVersion is the niwa version the watcher runs, kept in the version
+	// file (replace.go) while it holds the lock so a newer niwa can tell it
+	// is older. Empty writes no file.
+	NiwaVersion string
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Interval is the time between passes; DefaultInterval when zero.
@@ -235,7 +249,19 @@ func (c Config) withDefaults() Config {
 type Watcher struct {
 	cfg     Config
 	version string
-	last    map[string]Reading
+	// reader and runnerPath are the runner the last pass used, which
+	// Config.Resolve replaces as it finds the runner again; version is
+	// that binary's version line.
+	reader     runner.Reader
+	runnerPath string
+	// unreadableSince and unreadablePasses count the passes in a row whose
+	// session listing couldn't be read, from the first of them; the
+	// unreadable file (ListingUnreadable) is written once there are
+	// ListingUnreadablePasses of them, and goes with the first readable
+	// pass.
+	unreadableSince  time.Time
+	unreadablePasses int
+	last             map[string]Reading
 	// pending reads the transcripts' pending calls and remembers each answer
 	// while the file is unchanged. A pass reads a waiting session's more than
 	// once, and the session may wait for days.
@@ -318,14 +344,16 @@ func (w *Watcher) stillArmed() bool {
 // version every pass line carries.
 func NewWatcher(cfg Config, version string) *Watcher {
 	return &Watcher{
-		cfg:      cfg.withDefaults(),
-		version:  version,
-		last:     map[string]Reading{},
-		sizes:    map[string]int64{},
-		seenLive: map[string]bool{},
-		reported: map[string]bool{},
-		faults:   map[string]bool{},
-		alerts:   map[string]AlertState{},
+		cfg:        cfg.withDefaults(),
+		version:    version,
+		reader:     cfg.Reader,
+		runnerPath: cfg.RunnerPath,
+		last:       map[string]Reading{},
+		sizes:      map[string]int64{},
+		seenLive:   map[string]bool{},
+		reported:   map[string]bool{},
+		faults:     map[string]bool{},
+		alerts:     map[string]AlertState{},
 	}
 }
 
@@ -384,8 +412,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 
 	var listing runner.Listing
 	var listErr error
-	if len(markers) > 0 || alerting {
-		listing, listErr = w.cfg.Reader.List(ctx)
+	read := len(markers) > 0 || alerting
+	if read {
+		w.resolveRunner(ctx)
+		listing, listErr = w.reader.List(ctx)
 		if listErr != nil {
 			w.reportFault("session", runner.FaultKind(listErr), fmt.Sprintf("the session listing couldn't be read: %v", listErr))
 		}
@@ -396,12 +426,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if w.started.IsZero() {
 		w.started = now
 	}
+	if read {
+		w.noteListing(now, listErr)
+	}
 	pass := PassLine{
 		T:          now,
 		Kind:       kindPass,
 		PID:        w.cfg.PID,
 		Runner:     w.version,
-		RunnerPath: w.cfg.RunnerPath,
+		RunnerPath: w.runnerPath,
 		Counts:     map[string]int{},
 		Unchanged:  []string{},
 		Unreadable: listErr != nil,
@@ -1072,7 +1105,7 @@ func (w *Watcher) recordFinal() error {
 		Kind:       kindPass,
 		PID:        w.cfg.PID,
 		Runner:     w.version,
-		RunnerPath: w.cfg.RunnerPath,
+		RunnerPath: w.runnerPath,
 		Counts:     map[string]int{},
 		Unchanged:  []string{},
 		Final:      true,
@@ -1420,6 +1453,33 @@ func (w *Watcher) readQuestionCall(path string, pathErr error) string {
 	return dialogCall(calls)
 }
 
+// resolveRunner finds the runner again through Config.Resolve, before a
+// pass's listing. A binary other than the last pass's has its version read
+// again and is said once in the log; one that can't be found leaves the pass
+// with no runner, so its listing fails and the pass line names no binary.
+func (w *Watcher) resolveRunner(ctx context.Context) {
+	if w.cfg.Resolve == nil {
+		return
+	}
+	r, path, err := w.cfg.Resolve()
+	if err != nil {
+		w.reader, w.runnerPath, w.version = runner.Unavailable(err), "", ""
+		return
+	}
+	if path == w.runnerPath && w.version != "" {
+		w.reader = r
+		return
+	}
+	version, verr := r.Version(ctx)
+	if verr != nil {
+		w.reportFault("version", runner.FaultKind(verr), fmt.Sprintf("the runner version couldn't be read: %v", verr))
+	}
+	if w.runnerPath != "" && path != w.runnerPath {
+		fmt.Fprintf(w.cfg.Log, "niwa observe: the runner is now %s (%s), was %s (%s)\n", path, version, w.runnerPath, w.version)
+	}
+	w.reader, w.runnerPath, w.version = r, path, version
+}
+
 // reportFault writes msg to the log the first time the watcher sees a fault
 // of this kind on this listing ("session" or "process"), and never again for
 // the watcher's lifetime: a listing that fails every pass logs one line per
@@ -1504,7 +1564,18 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer release()
-	for _, path := range []string{hostdir.ObserverExitingPath(cfg.Home), hostdir.ObserverSpawnedPath(cfg.Home)} {
+	// The unreadable file is this watcher's to keep from here on: one an
+	// earlier watcher left says nothing about this one, and none outlives
+	// the watcher that wrote it.
+	unreadable := hostdir.ObserverListingUnreadablePath(cfg.Home)
+	defer func() { _ = removeIfPresent(unreadable) }()
+	if cfg.NiwaVersion != "" {
+		if err := WriteWatcherVersion(cfg.Home, cfg.PID, cfg.NiwaVersion); err != nil {
+			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
+		}
+		defer removeWatcherVersion(cfg.Home, cfg.PID)
+	}
+	for _, path := range []string{hostdir.ObserverExitingPath(cfg.Home), hostdir.ObserverSpawnedPath(cfg.Home), unreadable} {
 		if err := removeIfPresent(path); err != nil {
 			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
 		}

@@ -37,8 +37,9 @@ standard error, `niwa: started the session watcher again`. A watcher that was
 killed comes back with the next niwa command anyone runs. `niwa observe run`,
 the watcher itself, never makes the check. On a host with no marker the check
 is one directory read; it opens no lock, and the command prints nothing about
-the watcher. Neither does a command that finds a watcher holding the lock.
-When a start fails, the command prints one line, `niwa: the session watcher
+the watcher. Neither does a command that finds a watcher holding the lock,
+unless that watcher is from an older niwa or can't read the session listing
+(below). When a start fails, the command prints one line, `niwa: the session watcher
 isn't running and couldn't be restarted:` and the reason, and goes on with
 its own work. Dispatch's own start of a watcher prints nothing.
 
@@ -83,6 +84,53 @@ watcher anyway, and that watcher waits up to five seconds for the lock the
 old one is releasing. That covers a dispatch whose marker lands after the
 old watcher's second read. A new watcher removes `exiting` and `spawned` as
 soon as it holds the lock.
+
+### After an upgrade
+
+A watcher keeps running the niwa it started from until it ends, which on a
+host that keeps dispatching can take days. So the check also asks which niwa
+the running watcher is. Each watcher writes its version, with its pid, to
+`~/.niwa/observer/watcher-version` once it holds the lock, and removes it
+before it lets go. For a watcher from before that file existed, the command
+runs the watcher's own binary (on Linux, `/proc/<pid>/exe`, which still runs
+after the upgrade replaced or removed the file) with `--version`, once, and
+writes the file for it.
+
+A watcher older than the installed niwa is stopped with SIGTERM and a new
+one started from the installed binary, which waits for the lock the old one
+lets go of. The command prints one line, `niwa: replaced the session watcher
+from niwa <old> with niwa <new>`. It doesn't do that, and prints one line
+naming both versions and why, when:
+
+- the watcher is acting on a session (some session's unstick state holds an
+  `in_flight`): a later command replaces it once the act is done;
+- the watcher is from before 0.49.0 and the host is armed
+  (`~/.niwa/observer/armed`), or from before 0.53.1 and an alert route is set:
+  that watcher can't act, or can't alert, and a new one would start doing so
+  at once, so stopping it is left to you;
+- the old watcher couldn't be stopped or the new one started.
+
+An older niwa never replaces a newer watcher, nor does a development build,
+and a watcher started in the last 60 seconds is left to come up. None of this
+is a reason for a command to fail.
+
+### When the runner upgrades
+
+Each pass finds `claude` on the watcher's PATH again, with the same checks as
+at start, so a watcher reads the runner the host runs now. A pass that finds
+a different binary reads its version again, and says so once on its log;
+`runner` and `runner_path` on each pass line name the binary that pass used.
+A pass that finds none records the pass as unreadable with no binary named.
+
+When the session listing has failed three passes in a row, the watcher
+writes `~/.niwa/observer/listing-unreadable`, and every niwa command prints
+one line while it is there: `niwa: the session watcher hasn't been able to
+read the session listing since <time> (<n> passes):` and the last error. The
+first pass that reads a listing removes it, and so does the watcher when it
+starts or ends. The log names each kind of listing failure only once, so this
+line is where a long run of failed passes shows.
+
+### Where it runs
 
 The watcher runs with `~/.niwa/observer` as its working directory and its
 standard input on `/dev/null`, whichever command started it, so it never
