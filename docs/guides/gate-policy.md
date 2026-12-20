@@ -950,9 +950,12 @@ matched by pattern, so no repo, worktree or instance is missed:
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots, Claude Code's per-process session records
-  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files;
+  shell snapshots, its `session-env/` directory (the `*.sh` files it sources
+  before each Bash command, so a write there would change how a later
+  command runs after the gate decided it), Claude Code's per-process session
+  records (`sessions/`, which niwa places a caller by; this and
+  `session-env/` are guarded under `~/.claude/`, `CLAUDE_CONFIG_DIR` and the
+  account home's `.claude/`) and the shell startup files;
 - GNU parallel's configuration, since parallel puts the words there that
   aren't options before the command it runs, and an `-I` or `--rpl` there
   rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the
