@@ -2144,10 +2144,12 @@ it found instead of printing the `niwa: kept` line; `--force` overrides it.
 `niwa cleanup` asks it with step `destroy`, as `niwa destroy` does, with the
 session's id and those of every other session mapped to the instance, after
 its own checks of the session's state and before the process listing, the
-unpushed-work scan and any removal. It is asked even when the session is still
-running, so one refusal lists everything that blocks the cleanup; only a
-session record niwa can't read or pass on keeps it from being asked, and the
-refusal then says so. A refusal there refuses the cleanup
+unpushed-work scan and any removal. It is asked only once the session has
+stopped and every other one is gone: while the session is running, another one
+recorded for the instance or listed in it is live, or the state of either can't
+be read, the command isn't run and the refusal names it as not checked. Anything else that blocks the cleanup, a
+process in the instance for example, doesn't keep it from being asked. A
+refusal there refuses the cleanup
 with `removal-gate` and the gate's reason, and nothing is removed;
 `--discard-unpushed` doesn't override it.
 

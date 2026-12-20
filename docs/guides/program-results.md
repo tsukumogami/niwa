@@ -680,9 +680,10 @@ second time, and a worktree that changed or can't be read again refuses with
 
 A check that couldn't run because another one failed is named in
 `not_checked`, and in `detail` after `not checked:`. With the session listing
-unread, for example, niwa can't tell which job directory is the session's, and
-with a session record unread it can't give the gate every session of the
-instance. A refusal from before the checks (a session record that fails one, a
+unread, for example, niwa can't tell which job directory is the session's. The
+before-removal gate is asked only once the session has stopped and every other
+session of the instance is gone; until then, a gate the workspace declares is
+named there too. A refusal from before the checks (a session record that fails one, a
 caller who may not clean up the session, the instance's lock held, or an
 earlier run's worktrees that can't be put back) names every check there.
 

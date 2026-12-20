@@ -67,6 +67,11 @@ type cleanupBlockers struct {
 	running bool
 	named   map[string]bool
 	pids    map[int]bool
+
+	// notGone is set once the session itself is found running, another
+	// session of the instance is found live, or niwa can't tell. The
+	// before-removal command may change things, so it isn't run then.
+	notGone bool
 }
 
 // cleanupBlocker is one thing that keeps the cleanup: the refusal it gives
@@ -100,6 +105,12 @@ func (b *cleanupBlockers) add(err error) {
 // refuse records a blocker in state.
 func (b *cleanupBlockers) refuse(state, format string, args ...any) {
 	b.add(workerRefuse(verbCleanup, b.target, state, format, args...))
+}
+
+// refuseNotGone is refuse for what sets notGone.
+func (b *cleanupBlockers) refuseNotGone(state, format string, args ...any) {
+	b.notGone = true
+	b.refuse(state, format, args...)
 }
 
 // refuseAnswered is refuse with the removal answer the blocker gives.
