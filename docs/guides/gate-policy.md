@@ -770,8 +770,9 @@ prefix on one command changes only that command, as in the shell, except
 that `HOME=/x cd` with no directory leaves the directory unknown. A
 variable written where niwa doesn't follow the value leaves `HOME` and
 `PWD` unknown from then on: `eval` text, a trap handler, a sourced file
-(`source f`, `. f`), and a function body, which runs with the caller's
-`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+(`source f`, `. f`; one that only sets the environment, below, leaves `HOME`
+known), and a function body, which runs with the caller's `HOME`
+(`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
 first character, isn't expanded, as in the shell.
 
 A tilde niwa can't expand (`~name` for an account the user database doesn't
@@ -785,6 +786,39 @@ the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
 look accounts up in `/etc/passwd` only, so an account known only to a
 directory service counts as unknown. Write the path out to get past either.
 
+A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
+
+- It's read as the hook's home only in a path on the line itself: a redirect
+  target, an operand a command writes, and the directory of a `cd` or
+  `pushd`. So `echo x > "$HOME/.claude/settings.json"` and `cd $HOME/.claude
+  && echo x > settings.json` are denied as their `~` spellings are. In text
+  a shell or another program runs (`eval`, `bash -c`, a pipe into a shell,
+  `GIT_SSH_COMMAND`, `EDITOR`, a trap handler, a function body, `ssh`), it
+  stays a variable niwa doesn't know.
+- Once the line may have changed `HOME`, in any way niwa sees, `$HOME` is
+  read as any other variable is, and a path with one is never refused for
+  it: `export HOME=$(mktemp -d) && cd "$HOME" && git init` gets no verdict.
+
+A write to a protected path that reaches `$HOME` any other way isn't seen.
+Some examples, not a full list:
+
+- a write after the line may have changed `HOME` to a value niwa doesn't
+  know, or under a `HOME=` prefix on the same command;
+- one inside text a shell runs;
+- one by a command another program starts (`sudo`, `env`, `find -exec`);
+- one through another variable set from `$HOME`;
+- one whose target is a variable, after a `cd` to a `$HOME` directory;
+- one to an item of a `for` loop;
+- one in an alias.
+
+The gate expands a glob a command writes through and checks each match, up to
+1,000 matches and 10,000 directory entries. A glob past that is refused, since
+a protected path may be among the rest. One that only `$HOME` places
+(`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
+the limit only when the directory its first glob character is in is a
+protected path, or is under one or above one. A glob written with `~` or in
+full is refused past the limit wherever it is.
+
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
@@ -794,8 +828,9 @@ parts are `bin/activate` (a Python virtual environment's activate script),
 and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
 `~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
 only in the line's leading segment: every command before it on the line is
-a `cd`, `pushd` or `popd` whose words are all literal, or another such
-source, each a plain command with no assignment or redirection, joined by
+a `cd`, `pushd` or `popd` whose words are all literal, quoted or not, or
+another such source, each a plain command with no assignment or redirection,
+joined by
 `;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
 requirements.txt`, `cd x && . venv/bin/activate && make > log` and
 `. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
@@ -808,9 +843,13 @@ unresolved, and the hint says to run what comes before the source as a
 separate Bash call. The same holds for a source in the text a command runs
 (`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
 since the part before it may be a link, and names compare case-folded, as
-on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
-later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
-no directory. The base config can list more:
+on a case-folding file system. Such a file sets the environment but not
+`HOME`, so `~` and `$HOME` stay known after it: `. ~/.cargo/env && .
+~/.nvm/nvm.sh && make > log` is checked as usual. Its name may start with a
+plain `$HOME` in place of `~` (`. "$HOME/.cargo/env"`), but a `cd "$HOME/x"`
+before it ends the leading segment, as any variable does. Any other sourced
+file may set `HOME`, and neither is known after one. The base config can
+list more:
 
 ```toml
 [gate]
@@ -823,7 +862,10 @@ starting directory, such as `.env` or `scripts/env.sh`, written out with no
 glob, no variable and no `.` or `..` part. A sourced file matches an entry
 when its name, read from the line's directory when it's relative, is the
 same path, so with `.env` listed, `source .env; echo x > notes.txt` is
-checked as usual anywhere in the repository, and `sub/.env` doesn't match.
+checked as usual only where the line's directory is the repository's root;
+from `sub/`, `source ../.env` has a `..` part and `source .env` names
+`sub/.env`, and neither matches. A listed file is also trusted not to change
+`HOME`, so don't list one that does.
 A listed file keeps the directory only in the leading segment too, so `set
 -a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
 repository a relative entry matches nothing. An overlay can't set the key:
@@ -856,8 +898,10 @@ starting directory, and
 ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
 the list runs (eval text, alias text, a trap) isn't part of the list.
 
-Anything else is unresolved, with `sourced` when a file was sourced earlier
-in the line and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+Anything else is unresolved, with `sourced` when a file that may move was
+sourced earlier in the line, `moved-joined` when the move (a `cd -`, `popd`,
+`cd +N` or `pushd +N`, say) is already joined by `&&` to an earlier one, and
+`moved-dir` otherwise: a `cd -` or `popd` whose move is
 outside its list (`cd /tmp; cd -; echo x > notes.txt`,
 `cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
 wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
@@ -865,9 +909,11 @@ plain `cd`, a sourced file or other text that may move came since the
 `pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
 whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
 `pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
-go to a stack entry. Give the target as an absolute path, or join the moves
-and the `cd -` or `popd` with `&&`: a separate command doesn't help, since
-it starts in the same directory.
+go to a stack entry. Give the target as an absolute path, or, for
+`moved-dir`, join the moves and the `cd -` or `popd` with `&&`. For
+`moved-joined` that's already done (`pushd x && . venv/bin/activate && make
+&& popd && echo ok > status.txt`, where the sourced file may have changed
+the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde

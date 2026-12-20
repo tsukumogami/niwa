@@ -376,7 +376,10 @@ func readRecordAt(d *niwaDir, name string, max int64, schema string, v any) erro
 // later restore starts from: a marked unit with none keeps with "no launch
 // record", and one whose record exists but can't be read strictly keeps with
 // the record named. A unit whose session was deleted needs no record.
-func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
+//
+// A keep or discard record that names a path through a link or with ".."
+// keeps the unit with that path named.
+func checkRecords(_ context.Context, u Unit, p Policy, s *evalState) []Check {
 	var keeps []Check
 	if u.Marked {
 		if c, ok := checkLaunchRecord(u.LaunchRecord); ok {
@@ -392,7 +395,8 @@ func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
 	if err := s.niwa.checkDir("pids"); err != nil {
 		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Class: readClass(err), Evidence: "records could not be read: " + errText(err)})
 	}
-	return append(keeps, keepRecordChecks(s.keepRead(u))...)
+	keeps = append(keeps, keepRecordChecks(s.keepRead(u))...)
+	return append(keeps, discardRecordChecks(s.discardRead(u, p))...)
 }
 
 // EvidenceNoLaunchRecord is the evidence a marked unit with no launch record

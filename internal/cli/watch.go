@@ -544,7 +544,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// recorded settings digest and saved options the plan's posture accepts) --
 	// the Continue input. Reviews are keyed by PR identity (HandledIdentity) and
 	// documents by handle, so the two never collide; both count toward the cap.
-	live, continuableRecs, err := liveStagedSessions(root, plan.sandbox)
+	live, continuableRecs, err := liveStagedSessions(ctx, root, plan.sandbox)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: reading staged records: %w", err)
 	}
@@ -941,13 +941,14 @@ func recordPausedPass(out io.Writer, root string, review *reviewSource, reviewOK
 // saved options are checked against. It isn't read-only: a continuable record
 // with no launch options digest has one written to it
 // (backfillLaunchOptionsDigest).
-func liveStagedSessions(root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
+func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	jobsDir := defaultJobsDir()
 	now := timeNow()
+	rows := newSessionRows(ctx, root)
 	live = map[string]bool{}
 	continuable = map[string]watch.StagedRecord{}
 	ambiguous := map[string]bool{}
@@ -969,7 +970,7 @@ func liveStagedSessions(root string, sandbox bool) (live map[string]bool, contin
 			continue
 		}
 		live[id] = true
-		if !recordContinuable(jobsDir, rec, now, sandbox) {
+		if !recordContinuable(jobsDir, rec, now, sandbox, rows) {
 			continue
 		}
 		// A continuable record's saved options passed CheckReviewSavedOptions
@@ -999,16 +1000,22 @@ var timeNow = time.Now
 // context-preserving-resume: it must carry a valid captured resume id (a UUID)
 // AND a safe short id (needed to stop the prior process), pass the two-way
 // liveness cross-check (sessionLive on the id AND instanceHasLiveJob on the
-// instance), and classify as detached-idle. A stopped session whose job entry
-// is still listed reads detached-idle too (`claude stop` leaves the job state
-// alone), so a review a gate refusal left stopped is continued once the cause
-// is gone. The record must also not be halted, must carry the settings digest
+// instance), and classify as detached-idle. A stopped session whose job state
+// still reads done after `claude stop` reads detached-idle too, so a review a
+// gate refusal left stopped is continued once the cause is gone; one whose
+// state reads stopped isn't (niwa#1384). The record must also not be halted, must carry the settings digest
 // the gate compares against, and the options Claude Code saved with the job
 // must pass watch.CheckReviewSavedOptions for this pass's posture. Any failure
 // -> not continuable (Defer), and Defer stops nothing, so a cause that persists
 // doesn't stop the review on every pass. This is the fail-closed gate:
 // Continue fires only on positive confirmation across every axis.
-func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sandbox bool) bool {
+//
+// rows is the pass's session listing, read only for a job state that reads
+// working with the turn over (reviewSessionIdle); nil leaves such a review
+// deferred. No lock is held here, so a turn can start after this answer. It
+// only nominates the review: the continuation reads both again under the
+// instance's lock before it stops anything.
+func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sandbox bool, rows *sessionRows) bool {
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return false // no resume-usable id captured: can never Continue (stays Defer)
 	}
@@ -1030,7 +1037,7 @@ func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sa
 	if !instanceHasLiveJob(jobsDir, rec.InstancePath) {
 		return false
 	}
-	if watch.ClassifySessionActivity(recordJobActivity(jobsDir, rec)) != watch.ActivityDetachedIdle {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return rows.row(rec.SessionID) }) {
 		return false
 	}
 	// A read error is never "no options": it refuses like a bad option does.
@@ -1090,6 +1097,8 @@ func jobActivityFromState(js jobState) watch.JobActivity {
 		NonCronInFlight: nonCron,
 		CronOnly:        cronOnly,
 		AwaitingInput:   len(js.Block) > 0 || js.Needs != "",
+		Asked:           len(js.NeedsAsk) > 0 && string(js.NeedsAsk) != "null",
+		NothingInFlight: js.InFlight.Empty,
 	}
 }
 

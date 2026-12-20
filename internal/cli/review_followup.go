@@ -208,7 +208,7 @@ func (fu *reviewFollowup) refuse(state, format string, args ...any) error {
 // one the guard checked, checks the session is detached and idle, and runs
 // the settings gate's read-only checks, as a continuation's preStop does.
 // Nothing is written or stopped.
-func (fu *reviewFollowup) preStop(_ context.Context, _ workerSnapshot) error {
+func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error {
 	cur, err := watch.LoadStagedRecord(fu.root, fu.rec.Handle)
 	if err != nil {
 		return fu.refuse(retaskInvalidRecord, "the review's staged record can't be read again under the instance lock")
@@ -226,7 +226,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, _ workerSnapshot) error {
 	if err != nil {
 		return fu.refuse(retaskStateUnknown, "the review session's job state can't be read again under the instance lock")
 	}
-	if watch.ClassifySessionActivity(jobActivityFromState(js)) != watch.ActivityDetachedIdle {
+	if !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
 		return fu.refuse(retaskReviewWorking, "the review session %s doesn't read as detached and idle; a follow-up is sent once the review is idle, and isn't queued", cur.SessionID)
 	}
 	opts, err := readSavedOptionsFunc(jobsDir, cur.SessionID)

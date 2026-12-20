@@ -303,21 +303,28 @@ var errNamedChanged = errors.New("its SHA-256 doesn't match the keep record's")
 // errNamedNoHash is a named file whose record carries no SHA-256.
 var errNamedNoHash = errors.New("the keep record carries no sha256 for it")
 
+// How the evidence says which record names a file.
+const (
+	byKeepRecord    = "named by the keep record"
+	byDiscardRecord = "named by the discard record"
+	byDiscardPatch  = "named by the discard record as its patch"
+)
+
 // namedEvidence is the evidence a named file that can't be let go keeps
-// with: what is wrong with it, then the path.
-func namedEvidence(err error) string {
+// with: the record that names it (by), then what is wrong with it.
+func namedEvidence(by string, err error) string {
 	var r *namedRefusal
 	switch {
 	case errors.Is(err, errNamedMissing):
-		return "named by the keep record and missing"
+		return by + " and missing"
 	case errors.Is(err, errNamedChanged):
-		return "named by the keep record and changed since it was recorded"
+		return by + " and changed since it was recorded"
 	case errors.Is(err, errNamedNoHash):
-		return "named by the keep record with no sha256"
+		return by + " with no sha256"
 	case errors.As(err, &r):
-		return "named by the keep record and refused (" + r.what + ")"
+		return by + " and refused (" + r.what + ")"
 	}
-	return "named by the keep record and could not be checked (" + err.Error() + ")"
+	return by + " and could not be checked (" + err.Error() + ")"
 }
 
 // isNamedMissing reports whether err is a missing named file.

@@ -89,8 +89,9 @@ func reviewDraftDigest(rec watch.StagedRecord) (string, error) {
 }
 
 // reviewFactsPass is one prune's reading of what it needs for every review's
-// facts. The koto version and the process listing are each read at most once
-// a pass, and only when some review needs them.
+// facts. The koto version, the process listing and Claude Code's session
+// listing are each read at most once a pass, and only when some review needs
+// them.
 type reviewFactsPass struct {
 	ctx     context.Context
 	root    string
@@ -101,10 +102,12 @@ type reviewFactsPass struct {
 
 	procsRead bool
 	procs     *removal.Listing
+
+	rows *sessionRows
 }
 
 func newReviewFactsPass(ctx context.Context, root, jobsDir string) *reviewFactsPass {
-	return &reviewFactsPass{ctx: ctx, root: root, jobsDir: jobsDir}
+	return &reviewFactsPass{ctx: ctx, root: root, jobsDir: jobsDir, rows: newSessionRows(ctx, root)}
 }
 
 // reviewKotoMeetsFunc is the seam over watch.KotoMeetsReviewNeedVersion.
@@ -133,13 +136,13 @@ func (p *reviewFactsPass) listing() *removal.Listing {
 }
 
 // sessionIdle reports whether rec's session has finished its turn. A review
-// with a session id is idle when its job state classifies detached and idle.
-// One without has no job state niwa can name, so it is idle when no process
-// has its working directory in the instance; a listing that can't be read
-// counts as a process still working.
+// with a session id is idle as reviewSessionIdle reads it. One without has no
+// job state niwa can name, so it is idle when no process has its working
+// directory in the instance; a listing that can't be read counts as a process
+// still working. Nothing is stopped or woken on this answer.
 func (p *reviewFactsPass) sessionIdle(rec watch.StagedRecord) bool {
 	if workspace.ValidSessionID(rec.SessionID) {
-		return watch.ClassifySessionActivity(recordJobActivity(p.jobsDir, rec)) == watch.ActivityDetachedIdle
+		return reviewSessionIdle(recordJobActivity(p.jobsDir, rec), func() claudeSessionRow { return p.rows.row(rec.SessionID) })
 	}
 	if rec.InstancePath == "" {
 		return false

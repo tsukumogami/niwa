@@ -116,6 +116,51 @@ func TestRetaskWakesInTranscriptsDirectory(t *testing.T) {
 	})
 }
 
+// TestRetaskRecheckFollowsAMovedTranscript: the check right before the stop
+// reads the transcript where it is by then. A worker that entered a worktree
+// since the first check and has a call open there is busy, though its listing
+// and job state still read idle, and one whose transcript can't be found or
+// woken any more refuses as the first look would. Nothing is stopped.
+func TestRetaskRecheckFollowsAMovedTranscript(t *testing.T) {
+	const model = "claude-opus-5-5"
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, rf *retaskFixture, wt string)
+		word   string
+	}{
+		{"an open call in the worktree", func(t *testing.T, rf *retaskFixture, wt string) {
+			moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID,
+				withCwd(t, tUserPrompt("task"), wt), withCwd(t, tToolUse(model, "toolu_1", "Bash"), wt))
+		}, retaskBusy},
+		{"the worktree is gone", func(t *testing.T, rf *retaskFixture, wt string) {
+			moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd(model), wt))
+			if err := os.RemoveAll(wt); err != nil {
+				t.Error(err)
+			}
+		}, retaskTranscriptDirGone},
+		{"the transcript is gone", func(t *testing.T, rf *retaskFixture, wt string) {
+			if err := os.Remove(sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID)); err != nil {
+				t.Error(err)
+			}
+		}, retaskTranscriptGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rf := newRetaskFixture(t, endedWorkingWorker)
+			wt := rf.addWorktree(t, "abcd1234", worktree.SessionStatusActive)
+			moved := false
+			beforeListing(t, 2, func() { moved = true; tc.change(t, rf, wt) })
+			_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+			assertRefusal(t, err, resumeTestInstance, tc.word)
+			if !moved {
+				t.Error("retask refused before its second check")
+			}
+			if s, r, w := actionCount(rf.stubCalls(t)); s+r+w != 0 {
+				t.Errorf("%d stop, %d rm and %d wake calls, want none", s, r, w)
+			}
+		})
+	}
+}
+
 // TestRetaskTranscriptRefusals: each refusal comes before anything is stopped
 // or woken, and only a transcript that isn't there is called gone.
 func TestRetaskTranscriptRefusals(t *testing.T) {

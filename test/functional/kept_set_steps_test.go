@@ -88,6 +88,11 @@ func theFileInTheDispatchInstanceHolds(ctx context.Context, rel, want string) er
 // written an hour ago that protects files and names each of the
 // comma-separated paths with its current sha256 and size.
 func theDispatchInstanceCarriesAKeepRecordNamingFiles(ctx context.Context, paths string) error {
+	return carryKeepRecordNamingFiles(ctx, paths, nil)
+}
+
+// carryKeepRecordNamingFiles is that step with extra members in the record.
+func carryKeepRecordNamingFiles(ctx context.Context, paths string, extra map[string]any) error {
 	inst, err := lastDispatchInstance(ctx)
 	if err != nil {
 		return err
@@ -102,7 +107,11 @@ func theDispatchInstanceCarriesAKeepRecordNamingFiles(ctx context.Context, paths
 		sum := sha256.Sum256(b)
 		files = append(files, map[string]any{"path": rel, "sha256": hex.EncodeToString(sum[:]), "bytes": len(b)})
 	}
-	members, err := json.Marshal(map[string]any{"owner": "dana", "reason": "results", "protects": []string{"files"}, "files": files})
+	record := map[string]any{"owner": "dana", "reason": "results", "protects": []string{"files"}, "files": files}
+	for k, v := range extra {
+		record[k] = v
+	}
+	members, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}

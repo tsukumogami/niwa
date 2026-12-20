@@ -326,7 +326,7 @@ func shortSHA(sha string) string {
 // without writing: the staged record, liveness, the saved options and the
 // instance's settings (reviewWakePrecheck). Every refusal is a
 // *watchDeferError.
-func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error {
+func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) error {
 	// The core re-reads only a CLI caller's records, so the staged record is
 	// read again here, under the lock: another pass may have continued,
 	// halted or discarded it since this pass's sweep read it.
@@ -348,9 +348,10 @@ func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error 
 	}
 	// sessionLive and instanceHasLiveJob only see that the entry is there. A
 	// fresh checked read, classified again, catches a turn that started after
-	// the core's listing.
+	// the core's listing. The core reads the listing again right before it
+	// stops the session (recheckBeforeStop).
 	js, err := readJobStateChecked(jobsDir, sid)
-	if err != nil || watch.ClassifySessionActivity(jobActivityFromState(js)) != watch.ActivityDetachedIdle {
+	if err != nil || !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
 		return watchDefer(watchDeferLiveness, "the review session's job state doesn't read as detached and idle")
 	}
 

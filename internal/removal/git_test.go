@@ -299,7 +299,7 @@ func TestParseStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []statusEntry{{"changed", "src/a b.go"}, {"renamed", "new.go"}, {"untracked", "notes\ntxt"}}
+	want := []statusEntry{{Kind: "changed", Path: "src/a b.go", XY: ".M"}, {Kind: "renamed", Path: "new.go"}, {Kind: "untracked", Path: "notes\ntxt"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseStatus = %+v, want %+v", got, want)
 	}
