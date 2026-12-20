@@ -456,6 +456,8 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; sent once niwa wake on is run"
 	case wakeReasonRunning:
 		return "; still running; woken once its process ends"
+	case wakeReasonAttached:
+		return "; idle with nothing in flight, but a terminal may be attached to it, and niwa never stops a session with one attached; stopped and resumed once the terminal is gone, or woken once its process ends"
 	case wakeReasonStopsBlocked:
 		return "; idle with nothing in flight, but niwa stops no running session on this host since a stop's turn wasn't confirmed; niwa wake on lets stops go on, or it is woken once its process ends"
 	case wakeReasonTurnUnconfirmed:
@@ -573,9 +575,10 @@ its own when its koto wait comes true:
   - A session that is still up but idle is stopped and resumed with
     that turn, the way niwa retask does it, but only when no dialog is
     open, nothing runs in the background, no message is queued, and
-    nobody has sent it anything in the last 15 minutes. Anyone watching
-    that session sees it stop and start again, and text typed into it
-    but not sent may be lost.
+    nobody has sent it anything in the last 15 minutes. A session with
+    a terminal attached is never stopped: niwa holds its turn until the
+    terminal is gone. Another viewer of the session sees it stop and
+    start again.
   - A session with background work or an open dialog, and a niwa watch
     review, is never stopped. niwa holds its turn and alerts a person
     when an alert route is set.

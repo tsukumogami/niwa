@@ -64,6 +64,9 @@ func wakeStopIdleRefusal(v workerView, snap workerSnapshot) *retaskHookRefusal {
 	case !snap.InFlight.Empty:
 		return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: inFlightDetail}
 	}
+	if attached, why := wakeAttachedFunc(v, snap); attached {
+		return &retaskHookRefusal{Reason: wakeReasonAttached, Detail: attachedDetail(why)}
+	}
 	return nil
 }
 
@@ -107,6 +110,16 @@ func (w *wakeRun) idleStopHold(s workerSnapshot, rec *wake.Record) *heldFor {
 			running.detail = inFlightDetail
 		}
 		return &running
+	}
+	if attached, why := wakeAttachedFunc(s.View, s); attached {
+		// A hold that has stood as long as a running one is marked
+		// running-overdue, which alerts a person; the attached hold itself
+		// alerts nobody.
+		if running.reason == wakeReasonRunningOverdue {
+			running.detail = attachedDetail(why) + "; " + running.detail
+			return &running
+		}
+		return &heldFor{reason: wakeReasonAttached, detail: attachedDetail(why)}
 	}
 	return nil
 }

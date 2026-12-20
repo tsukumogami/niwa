@@ -108,3 +108,39 @@ func TestReadStatusRecordFiles(t *testing.T) {
 		}
 	})
 }
+
+// ReadUnwatched answers "nobody attached" only for a record of the session
+// that holds unwatched as exactly true; the attach-signal probe saw the field
+// true with no viewer and absent while a terminal was attached.
+func TestReadUnwatched(t *testing.T) {
+	sid := `"sessionId":"` + askSession + `"`
+	for name, tc := range map[string]struct {
+		body string
+		ok   bool
+	}{
+		"true, nobody attached":     {`{` + sid + `,"status":"idle","unwatched":true}`, true},
+		"absent, as while attached": {`{` + sid + `,"status":"idle"}`, false},
+		"false":                     {`{` + sid + `,"status":"idle","unwatched":false}`, false},
+		"a string":                  {`{` + sid + `,"status":"idle","unwatched":"true"}`, false},
+		"null":                      {`{` + sid + `,"status":"idle","unwatched":null}`, false},
+		"another session's record":  {`{"sessionId":"other","unwatched":true}`, false},
+		"no session id":             {`{"unwatched":true}`, false},
+		"not json":                  {`{` + sid, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ReadUnwatched(writeStatusRecord(t, tc.body), 4242, askSession)
+			if (err == nil) != tc.ok {
+				t.Errorf("ReadUnwatched = %v; want nil %t", err, tc.ok)
+			}
+		})
+	}
+	if err := ReadUnwatched(t.TempDir(), 4242, askSession); err == nil {
+		t.Error("ReadUnwatched with no record = nil, want an error")
+	}
+	if err := ReadUnwatched(writeStatusRecord(t, `{`+sid+`,"unwatched":true}`), 0, askSession); err == nil {
+		t.Error("ReadUnwatched with no pid = nil, want an error")
+	}
+	if err := ReadUnwatched("", 4242, askSession); err == nil {
+		t.Error("ReadUnwatched with no directory = nil, want an error")
+	}
+}

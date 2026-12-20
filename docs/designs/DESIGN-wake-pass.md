@@ -1266,8 +1266,11 @@ restraint.
   sending two.
 - A session woken ten times with nobody typing is held until a person does.
 - A live idle session with a met wait is stopped and resumed only under the
-  current terms and with nothing in flight; anyone watching it sees it stop
-  and start again, and text typed into it but not sent may be lost. Any
+  current terms, with nothing in flight and no terminal attached; a viewer
+  other than `claude attach` sees it stop and start again. The attached
+  hold rests on Claude Code clearing `unwatched` in the session's status
+  record while a terminal is attached, which was checked for `claude
+  attach` only. Any
   other live idle session waits until its process ends. If something keeps
   it running indefinitely, it isn't woken by the pass; after three intervals
   a person is alerted instead.

@@ -63,6 +63,12 @@ const (
 	// a person is alerted, and the session, now stopped, is woken as an
 	// ended one on a later pass.
 	wakeReasonTurnUnconfirmed = "turn-unconfirmed"
+	// wakeReasonAttached holds a live idle session the pass would have
+	// stopped while a terminal may be attached to it (wake_attached.go): a
+	// person typing there would lose text not yet sent. It writes no stops
+	// block and alerts nobody; a hold that stands as long as a running one
+	// is marked running-overdue.
+	wakeReasonAttached = "attached"
 	// The refusals retaskCore makes before any stop that no later pass
 	// clears on its own (wakeStuckReasons): the wake is held with retask's
 	// own word, and a person is alerted.
@@ -901,7 +907,8 @@ func (w *wakeRun) runningHold(rec *wake.Record, now time.Time) heldFor {
 	}
 	switch rec.Reason {
 	case wakeReasonRunningOverdue:
-	case wakeReasonRunning:
+	case wakeReasonRunning, wakeReasonAttached:
+		// An attached hold counts toward the mark as a running one does.
 		if now.Sub(*rec.HeldSince) < wakeRunningOverdue {
 			return running
 		}

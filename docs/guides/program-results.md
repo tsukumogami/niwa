@@ -2546,7 +2546,7 @@ never appear in a `niwa.refusal/v1` document. `niwa wake status` shows the
 same word, and for `switch-off`, `running`, `running-overdue`, `kept-up`,
 `kept-up-overdue`, `quiet-period`, `stopped-on-purpose`, `wake-limit`,
 `unit-over`, `head-moved`, `pull-closed`, `not-armed`, `own-task`,
-`stops-blocked`, `turn-unconfirmed` and those four what releases the hold or
+`stops-blocked`, `turn-unconfirmed`, `attached` and those four what releases the hold or
 what the owner can do; for a spent `outcome-lost` record, that `niwa retask`
 delivers the lost turn. For `running-overdue`, `kept-up-overdue`,
 `wake-limit`, `outcome-lost`, `turn-unconfirmed` and the three held retask
@@ -2580,6 +2580,7 @@ guide](session-watcher.md) says more about each.
 | `own-task` | The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends |
 | `stops-blocked` | The session is live and idle with nothing in flight, but an earlier stop on this host left a session whose turn wasn't confirmed, so the wake pass stops no more running sessions until a person runs niwa wake on again; sessions that have ended are still woken |
 | `turn-unconfirmed` | The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and since the turn may have arrived no pass sends this wait to the session again until a person runs niwa wake on |
+| `attached` | The session is live and idle with nothing in flight, but a terminal may be attached to it: Claude Code's status record for its process doesn't read unwatched true, or can't be read, or a claude attach process for it is running; the wake pass never stops a session with a terminal attached, writes no stops block and alerts nobody for it, and stops and resumes the session once the terminal is gone |
 
 ## Wake alerted lines
 

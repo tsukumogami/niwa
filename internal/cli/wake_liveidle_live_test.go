@@ -51,6 +51,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -546,10 +547,11 @@ func stripTerminal(b []byte) string {
 // liWorker is one dispatched worker of the stop/resume probe.
 type liWorker struct {
 	*dcWorker
-	detached string // a pgrep pattern its turn leaves alive, or ""
-	quiet    bool   // a person's message is typed into it before the settle
-	halfType bool   // text is typed into an attached terminal and not sent
-	seam     bool   // a message is planted at the stop seam
+	detached    string // a pgrep pattern its turn leaves alive, or ""
+	quiet       bool   // a person's message is typed into it before the settle
+	halfType    bool   // text is typed into an attached terminal and not sent
+	seam        bool   // a message is planted at the stop seam
+	detachFirst bool   // a terminal is attached and closed again before the passes
 
 	att       *liAttach
 	msgToken  string // the token of the message typed into it, if any
@@ -557,7 +559,7 @@ type liWorker struct {
 	notSetUp  string
 
 	// Facts read after the passes.
-	pass1, pass2      []string
+	passes            map[int][]string
 	rec               wake.Record
 	recRead           string // "read", "none" or why it can't be read
 	humanTurns        int    // person-labelled turns in its transcript at the settle
@@ -568,11 +570,20 @@ type liWorker struct {
 	plantedKept       bool // the planted message is in the transcript after the resume
 	plantedAnswered   bool // the stand-in got the planted message's turn
 	shownBeforeStop   bool
-	shownAfterResume  bool
 	sentAsTurn        bool
 	attachExited      bool
-	wakeTurns         int
-	failures          []string
+	unwatchedBack     string // how the status record read before a pass with no terminal attached
+
+	// The half-typed worker's facts after the pass under the current
+	// terms, with its terminal still attached.
+	held           wake.Record
+	heldRead       string
+	heldSamePID    bool
+	heldShows      bool // the typed text still on the attached screen
+	heldExited     bool // the attached terminal exited
+	heldSentAsTurn bool
+	wakeTurns      int
+	failures       []string
 }
 
 func (w *liWorker) fail(format string, args ...any) {
@@ -605,6 +616,7 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 		{dcWorker: mk("quiet", "n-b03", "w-b03b03b03b03"), quiet: true},
 		{dcWorker: mk("half-typed", "n-b04", "w-b04b04b04b04"), halfType: true},
 		{dcWorker: mk("seam", "n-b05", "w-b05b05b05b05"), seam: true},
+		{dcWorker: mk("detached-terminal", "n-b06", "w-b06b06b06b06"), detachFirst: true},
 	}
 	p.setUp(t)
 	all := make([]*dcWorker, len(workers))
@@ -632,9 +644,11 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 	}
 
 	// The person's message for the quiet worker, the text for the
-	// half-typed one, and the terminal the seam's message is typed into.
+	// half-typed one, and a terminal attached and closed again for the
+	// detached-terminal one. The seam's terminal is attached at the stop
+	// itself: one attached before the pass would hold it attached.
 	for _, w := range workers {
-		if !w.quiet && !w.halfType && !w.seam {
+		if !w.quiet && !w.halfType && !w.detachFirst {
 			continue
 		}
 		a, err := p.attach(w.short, filepath.Join(p.scratch, w.name+".attach.log"))
@@ -661,6 +675,16 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 				w.notSetUp = "the text couldn't be typed: " + err.Error()
 			}
 			w.shownBeforeStop = a.awaitShows(0, liHalfTyped, 10*time.Second)
+		case w.detachFirst:
+			a.close()
+			w.att = nil
+		}
+	}
+	// A terminal closed again: the status record reads unwatched true a few
+	// seconds after it goes (the attach-signal probe saw 5s).
+	for _, w := range workers {
+		if w.detachFirst && w.notSetUp == "" {
+			w.unwatchedBack = liAwaitUnwatched(p, w, 60*time.Second)
 		}
 	}
 
@@ -709,23 +733,25 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 	}
 	var seamWorker *liWorker
 	for _, w := range workers {
-		if w.seam && w.att != nil {
+		if w.seam {
 			seamWorker = w
 		}
 	}
-	stopAt := map[string]int64{}
 	var mu sync.Mutex
 	plant := func(short string) {
 		mu.Lock()
 		defer mu.Unlock()
-		for _, w := range workers {
-			if w.short == short && w.att != nil {
-				stopAt[w.name] = w.att.size()
-			}
-		}
-		if seamWorker == nil || short != seamWorker.short || seamWorker.msgToken != "" {
+		if seamWorker == nil || short != seamWorker.short || seamWorker.msgToken != "" || seamWorker.notSetUp != "" {
 			return
 		}
+		// After the last read: a person attaching and typing here is the
+		// seam the stop can't close.
+		a, err := p.attach(short, filepath.Join(p.scratch, seamWorker.name+".attach.log"))
+		if err != nil {
+			seamWorker.notSetUp = "no terminal could be attached at the stop: " + err.Error()
+			return
+		}
+		seamWorker.att = a
 		msg, token := p.script("Reply with the single word ok and end your turn.")
 		seamWorker.msgToken = token
 		if seamWorker.att.send(msg+"\r") != nil {
@@ -742,8 +768,60 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 	if err := liPass(t, p, workers, 2, plant); err != nil {
 		t.Fatalf("not observed: the pass under the current terms: %v", err)
 	}
+	liAwaitWakeTurns(t, p, workers)
 
-	// Wait for the woken workers' turns.
+	// The half-typed worker, its terminal still attached: held attached,
+	// its process the same, its text on the screen and not sent. Then the
+	// terminal goes, and a third pass stops and resumes it.
+	if rows, err = p.list(); err != nil {
+		t.Fatalf("not observed: %v", err)
+	}
+	for _, w := range workers {
+		if !w.halfType || w.att == nil || w.notSetUp != "" {
+			continue
+		}
+		switch rec, err := wake.ReadRecord(p.home, w.sessionID); {
+		case err == nil:
+			w.held, w.heldRead = rec, "read"
+		case errors.Is(err, fs.ErrNotExist):
+			w.heldRead = "none"
+		default:
+			w.heldRead = "can't be read: " + err.Error()
+		}
+		r, ok := dcRow(rows, w.short)
+		w.heldSamePID = ok && r.PID != 0 && r.PID == w.pidBefore
+		w.heldExited = w.att.exited()
+		w.heldShows = w.att.shows(0, liHalfTyped)
+		w.heldSentAsTurn = liTranscriptHas(p.transcriptPath(w.dcWorker, p.running(w.dcWorker, rows)), liHalfTyped)
+		w.att.close()
+		w.att = nil
+		w.unwatchedBack = liAwaitUnwatched(p, w, 60*time.Second)
+	}
+	if err := liPass(t, p, workers, 3, nil); err != nil {
+		t.Fatalf("not observed: the pass after the terminal closed: %v", err)
+	}
+	liAwaitWakeTurns(t, p, workers)
+	for _, w := range workers {
+		if w.seam && w.att != nil {
+			w.attachExited = w.att.exited()
+		}
+	}
+
+	liJudge(t, p, workers)
+	for _, w := range workers {
+		t.Log(w.line())
+	}
+	for _, w := range workers {
+		for _, f := range w.failures {
+			t.Errorf("%s: %s", w.name, f)
+		}
+	}
+}
+
+// liAwaitWakeTurns waits until every worker the wake stopped live has its
+// wake turn in its transcript, or liWakeBudget has passed, then lets the
+// turns settle.
+func liAwaitWakeTurns(t *testing.T, p *dcProbe, workers []*liWorker) {
 	deadline := time.Now().Add(liWakeBudget)
 	for time.Now().Before(deadline) {
 		rows, err := p.list()
@@ -765,16 +843,30 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 		time.Sleep(5 * time.Second)
 	}
 	time.Sleep(liTurnSettle)
+}
 
-	liJudge(t, p, workers, stopAt)
-	for _, w := range workers {
-		t.Log(w.line())
-	}
-	for _, w := range workers {
-		for _, f := range w.failures {
-			t.Errorf("%s: %s", w.name, f)
+// liAwaitUnwatched waits until w's status record reads unwatched true, as
+// the wake's check reads it, and says how it last read.
+func liAwaitUnwatched(p *dcProbe, w *liWorker, bound time.Duration) string {
+	last := "not read"
+	for end := time.Now().Add(bound); time.Now().Before(end); time.Sleep(time.Second) {
+		rows, err := p.list()
+		if err != nil {
+			last = "the listing can't be read: " + err.Error()
+			continue
 		}
+		r, ok := dcRow(rows, w.short)
+		if !ok || r.PID <= 0 {
+			last = "not listed with a pid"
+			continue
+		}
+		if err := sources.ReadUnwatched(statusRecordsDirFor(p.home), r.PID, p.running(w.dcWorker, rows)); err != nil {
+			last = err.Error()
+			continue
+		}
+		return "unwatched true"
 	}
+	return "not unwatched true within " + bound.String() + ": " + last
 }
 
 // liSeedSwitch turns the wake switch on under home: under the current terms,
@@ -883,6 +975,12 @@ func liPass(t *testing.T, p *dcProbe, workers []*liWorker, n int, before func(sh
 	keepList := listClaudeSessionsFunc
 	listClaudeSessionsFunc = realListClaudeSessions
 	defer func() { listClaudeSessionsFunc = keepList }()
+	// Likewise the attach check, which the package's tests answer "not
+	// attached" (wake_attached_test.go's init): the probe reads the real
+	// status records and process table.
+	keepAttached := wakeAttachedFunc
+	wakeAttachedFunc = wakeAttached
+	defer func() { wakeAttachedFunc = keepAttached }()
 	// Each refusal's own text goes to the log: the pass's lines carry only
 	// its word.
 	keepCore := wakeRetaskCore
@@ -913,11 +1011,10 @@ func liPass(t *testing.T, p *dcProbe, workers []*liWorker, n int, before func(sh
 	for _, w := range workers {
 		for _, l := range strings.Split(out.String(), "\n") {
 			if rest, ok := strings.CutPrefix(l, w.sessionID+": "); ok {
-				if n == 1 {
-					w.pass1 = append(w.pass1, rest)
-				} else {
-					w.pass2 = append(w.pass2, rest)
+				if w.passes == nil {
+					w.passes = map[int][]string{}
 				}
+				w.passes[n] = append(w.passes[n], rest)
 			}
 		}
 	}
@@ -952,7 +1049,7 @@ func liTranscriptHas(path, text string) bool {
 
 // liJudge reads each worker's end state and checks it against what the wake
 // must do.
-func liJudge(t *testing.T, p *dcProbe, workers []*liWorker, stopAt map[string]int64) {
+func liJudge(t *testing.T, p *dcProbe, workers []*liWorker) {
 	rows, err := p.list()
 	if err != nil {
 		t.Fatalf("not observed: %v", err)
@@ -983,11 +1080,7 @@ func liJudge(t *testing.T, p *dcProbe, workers []*liWorker, stopAt map[string]in
 				w.plantedAnswered = !first.IsZero()
 			}
 		}
-		if w.halfType && w.att != nil {
-			w.attachExited = w.att.exited()
-			if off, ok := stopAt[w.name]; ok {
-				w.shownAfterResume = w.att.awaitShows(off, liHalfTyped, 10*time.Second)
-			}
+		if w.halfType {
 			w.sentAsTurn = liTranscriptHas(path, liHalfTyped)
 		}
 
@@ -1033,9 +1126,40 @@ func liJudge(t *testing.T, p *dcProbe, workers []*liWorker, stopAt map[string]in
 				w.fail("its record doesn't say the stop cut a turn short, with a message planted at the stop")
 			}
 		case w.halfType:
-			// Reported, not judged: this says what a stop does to text
-			// typed but not sent.
+			// With its terminal attached, the pass under the current terms
+			// holds it attached and touches nothing: the same process, the
+			// typed text still on the screen, nothing sent, the terminal
+			// still open. Once the terminal is gone, the next pass stops and
+			// resumes it. Whether the text, typed into a terminal that then
+			// closed, was sent is reported, not judged.
+			if !w.shownBeforeStop {
+				w.notSetUp = "the typed text never showed on the attached screen"
+				continue
+			}
+			if w.held.State != wake.StateHeld || w.held.Reason != wakeReasonAttached {
+				w.fail("with a terminal attached its wake record reads %q (%s), want held (%s)", w.held.State, w.held.Reason, wakeReasonAttached)
+			}
+			if w.held.StoppedLive || !w.heldSamePID {
+				w.fail("it was stopped with a terminal attached (stopped live %t, same process %t)", w.held.StoppedLive, w.heldSamePID)
+			}
+			if w.heldExited || !w.heldShows || w.heldSentAsTurn {
+				w.fail("with a terminal attached: terminal exited %t, typed text on screen %t, sent as a turn %t; want open, on screen, not sent", w.heldExited, w.heldShows, w.heldSentAsTurn)
+			}
+			if w.unwatchedBack != "unwatched true" {
+				w.notSetUp = "after the terminal closed, the status record read " + w.unwatchedBack
+				continue
+			}
+			if w.rec.State != wake.StateDelivered || !w.rec.StoppedLive {
+				w.fail("after the terminal closed its wake record reads %q (%s, stopped live %t), want delivered after a live stop", w.rec.State, w.rec.Reason, w.rec.StoppedLive)
+			}
+			if w.wakeTurns != 1 {
+				w.fail("%d wake turns arrived, want exactly 1", w.wakeTurns)
+			}
 		default:
+			if w.detachFirst && w.unwatchedBack != "unwatched true" {
+				w.notSetUp = "after the terminal closed, the status record read " + w.unwatchedBack
+				continue
+			}
 			// The dispatch prompt alone isn't a person's turn, so the
 			// idle worker isn't held by the quiet period.
 			if w.rec.State != wake.StateDelivered || !w.rec.StoppedLive {
@@ -1071,28 +1195,18 @@ func (w *liWorker) line() string {
 		fmt.Fprintf(&b, "; detached process after the stop: %s", w.detachedAfter)
 	}
 	if w.halfType {
-		fmt.Fprintf(&b, "; half-typed text on screen before the stop %t, on screen after the resume %t, sent as a turn %t, attached terminal exited %t; lost text: %s",
-			w.shownBeforeStop, w.shownAfterResume, w.sentAsTurn, w.attachExited, w.lostText())
+		fmt.Fprintf(&b, "; half-typed text on screen before the pass %t; with the terminal attached: wake record %s, state %q, reason %q, stopped live %t, same process %t, text on screen %t, sent as a turn %t, terminal exited %t; after it closed: status record %s, text sent as a turn %t",
+			w.shownBeforeStop, w.heldRead, w.held.State, w.held.Reason, w.held.StoppedLive, w.heldSamePID, w.heldShows, w.heldSentAsTurn, w.heldExited, w.unwatchedBack, w.sentAsTurn)
+	}
+	if w.detachFirst {
+		fmt.Fprintf(&b, "; terminal attached and closed before the passes: status record %s", w.unwatchedBack)
 	}
 	if w.seam {
-		fmt.Fprintf(&b, "; planted at the stop seam (between the last read and the stop): reached the transcript before the stop %t, in the transcript after the resume %t, its turn reached the model %t",
-			w.plantedSeen, w.plantedKept, w.plantedAnswered)
+		fmt.Fprintf(&b, "; terminal attached and message planted at the stop seam (between the last read and the stop): reached the transcript before the stop %t, in the transcript after the resume %t, its turn reached the model %t, terminal exited %t",
+			w.plantedSeen, w.plantedKept, w.plantedAnswered, w.attachExited)
 	}
-	fmt.Fprintf(&b, "; pass 1: %s; pass 2: %s", strings.Join(w.pass1, " | "), strings.Join(w.pass2, " | "))
+	for n := 1; n <= 3; n++ {
+		fmt.Fprintf(&b, "; pass %d: %s", n, strings.Join(w.passes[n], " | "))
+	}
 	return b.String()
-}
-
-// lostText is what the half-typed case shows about text typed and not sent.
-func (w *liWorker) lostText() string {
-	switch {
-	case !w.rec.StoppedLive:
-		return "can't tell: the session wasn't stopped"
-	case !w.shownBeforeStop:
-		return "can't tell: the typed text never showed on the attached screen"
-	case w.sentAsTurn:
-		return "not lost, but sent as a turn"
-	case w.shownAfterResume:
-		return "kept: it is on the attached screen after the resume"
-	}
-	return "lost: it isn't on the attached screen after the resume and wasn't sent"
 }

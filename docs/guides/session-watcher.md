@@ -1688,9 +1688,28 @@ counts as a task, or a done session with no counts doesn't qualify); every
 limit above passes, the quiet period included; it isn't a niwa watch review;
 retask's checks of the transcript, the hooks and the trust pass; and all of
 it reads the same again under the instance lock right before the stop. A
-dispatch prompt isn't a person's turn, so it starts no quiet period. Anyone
-watching the session sees it stop and start again, and text typed into it
-but not sent may be lost.
+dispatch prompt isn't a person's turn, so it starts no quiet period.
+
+A session with a terminal attached is never stopped. The pass stops a live
+idle session only when Claude Code's status record for its process
+(`sessions/<pid>.json` in Claude Code's config directory) names the session
+and reads `"unwatched": true`, and no `claude attach <handle>` process for
+it is running. Claude Code drops `unwatched` while a terminal is attached
+and sets it back to `true` a few seconds after the terminal closes. A field
+that's absent, `false` or anything else, a record that can't be read or
+names another session, a session listed with no pid, an attach process, or
+a process table that can't be read all hold the wake `attached`, checked
+before the stop and again in the last read under the instance lock. The
+hold writes no stops block and alerts nobody; `niwa wake status` shows it,
+and the next pass after the terminal closes stops and resumes the session.
+A hold that stands as long as a `running` one is marked `running-overdue`
+and alerted the same way. Text a person typed into the attached terminal
+and didn't send stays where it is while the hold stands. Only `claude
+attach` was checked: the hold relies on Claude Code clearing `unwatched`
+for any other viewer (Agent View, the desktop app) the same way, which
+wasn't tested, and such a viewer sees the session stop and start again if
+it doesn't. The same read applies on macOS, where `pgrep` is at
+`/usr/bin/pgrep`; without `pgrep` the process check fails, which holds.
 
 Once stopped, it's always resumed: the limits and the switch aren't read
 again. The transcript's last turn is read before and after the stop; a
@@ -1756,7 +1775,9 @@ hasn't shown that live and doesn't count on it. When the job listing shows
 a session live and idle and an item of its wait is met, but the stop above
 doesn't apply, the wake reads the wait under the instance's lock and holds
 the record `running`, with the wait id, the met items and `held_since`, and
-sends nothing. A stops block holds it `stops-blocked` instead. This comes
+sends nothing. A stops block holds it `stops-blocked` instead, and a
+terminal attached to a session the stop would otherwise take holds it
+`attached`. This comes
 where the state check is, after the record and the wait and before the
 limits above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
@@ -1769,9 +1790,9 @@ any stopped session, under the same limits. A session with nothing running
 can stay up long after its turn: see [How long an idle background session
 stays up](#how-long-an-idle-background-session-stays-up).
 
-A session held `running` for the same wait for six minutes or more since
-`held_since`, still live and idle with an item still met, is marked
-`running-overdue`. Six minutes is three times the pass's two-minute
+A session held `running` or `attached` for the same wait for six minutes or
+more since `held_since`, still live and idle with an item still met, is
+marked `running-overdue`. Six minutes is three times the pass's two-minute
 interval, a constant with no configuration key. It's time that decides, not
 a count of passes: two passes run back to back can't mark a session
 overdue, and a slower timer marks it on its first pass after the six

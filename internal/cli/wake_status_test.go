@@ -47,6 +47,7 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 		{wakeReasonWakeLimit, nil, "; woken 10 times since a person last typed in it, and their next turn in the session releases it"},
 		{wakeReasonUnitOver, nil, "; its unit is marked over, and the removal takes the unit"},
 		{wakeReasonRunning, nil, "; still running; woken once its process ends"},
+		{wakeReasonAttached, nil, "; idle with nothing in flight, but a terminal may be attached to it, and niwa never stops a session with one attached; stopped and resumed once the terminal is gone, or woken once its process ends"},
 		{wakeReasonRunningOverdue, nil, "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session" +
 			"; no alert sent: the wake pass is off on this host"},
 		{wakeReasonKeptUp, nil, "; its turn is over and a background shell or Monitor keeps it up; woken once its process ends"},

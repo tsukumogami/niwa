@@ -424,13 +424,14 @@ func writeOldTermsSwitch(t *testing.T, home string) {
 }
 
 // The terms niwa wake on shows say it is for this host only, that nothing
-// else needs it, and what happens to an idle session and its unsent text.
+// else needs it, what happens to an idle session, and that one with a
+// terminal attached isn't stopped.
 func TestWakeOnTerms(t *testing.T) {
 	for _, want := range []string{
 		"for this host only",
 		"nothing else needs it turned on",
 		"stopped and resumed",
-		"may be lost",
+		"terminal attached is never stopped",
 		"last 15 minutes",
 		"Ended sessions are still woken",
 		"niwa wake off turns all of this off",
