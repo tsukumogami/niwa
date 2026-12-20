@@ -18,6 +18,8 @@ const (
 	locksDirName    = "locks"
 	exitingName     = "exiting"
 	spawnedName     = "spawned"
+	unreadableName  = "listing-unreadable"
+	versionName     = "watcher-version"
 	alertDirName    = "alert"
 
 	// AlertRouteName is the alert route's file in the watched directory. It
@@ -74,6 +76,20 @@ func ObserverExitingPath(home string) string {
 // its lock isn't started again by every command that follows.
 func ObserverSpawnedPath(home string) string {
 	return filepath.Join(ObserverDir(home), spawnedName)
+}
+
+// ObserverListingUnreadablePath is the file a running watcher keeps while
+// its session listing has failed several passes in a row,
+// ~/.niwa/observer/listing-unreadable, so a command can say so.
+func ObserverListingUnreadablePath(home string) string {
+	return filepath.Join(ObserverDir(home), unreadableName)
+}
+
+// ObserverVersionPath is where the running watcher's niwa version is kept,
+// ~/.niwa/observer/watcher-version, with the pid it belongs to, so a command
+// from another niwa can tell whether the watcher is older than itself.
+func ObserverVersionPath(home string) string {
+	return filepath.Join(ObserverDir(home), versionName)
 }
 
 // ObserverLockPath is the watcher's lifetime lock, ~/.niwa/locks/o-observer.lock.

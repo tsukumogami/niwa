@@ -60,6 +60,10 @@ type Entry struct {
 	Reason    string    `json:"reason,omitempty"`
 	Met       []string  `json:"met,omitempty"`
 	Outcome   string    `json:"outcome,omitempty"`
+	// StoppedLive and CutShort are the record's: the wake stopped the
+	// session live, and the stop cut a turn short.
+	StoppedLive bool `json:"stopped_live,omitempty"`
+	CutShort    bool `json:"cut_short,omitempty"`
 }
 
 // LogPath is the wake log, ~/.niwa/wake/log.jsonl.

@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -605,6 +606,9 @@ type workerSnapshot struct {
 	// WakeDir is the directory the worker's transcript belongs to, where the
 	// wake starts. Empty means the instance root.
 	WakeDir string
+	// InFlight is the job state's inFlight as the last classification read
+	// it: what the worker still has running or queued.
+	InFlight jobstate.InFlight
 }
 
 // wakeDir is where the wake starts: WakeDir, or the instance root.
@@ -657,6 +661,11 @@ type retaskCaller struct {
 	// refuses after PreWake returned nil, so the caller can undo what PreWake
 	// wrote.
 	PostCommit func(ctx context.Context, s workerSnapshot, r retaskResult) error
+	// PreStopFinal runs right before the stop of a live idle worker, after
+	// the listing and the job state were read again: the wake pass's last
+	// read of its own conditions. Only the wake pass sets it, and the core
+	// runs it only for a live idle worker.
+	PreStopFinal func(ctx context.Context, s workerSnapshot) error
 	// Actor names who is acting, for the wake's ledger entry and the
 	// instance lock's holder. Only the observer sets it.
 	Actor *workspace.LedgerActor
@@ -728,6 +737,15 @@ type retaskResult struct {
 	// without a stop carries neither.
 	StoppedAt time.Time
 	TurnID    string
+	// CutShort says the transcript's last turn changed between the read
+	// right before the stop and the read after it: a message reached the
+	// worker in between, and the stop cut its turn short. Only a wake's stop
+	// of a live idle worker sets it.
+	CutShort bool
+	// TurnSaved says Claude Code refused to start the stopped worker again
+	// in a directory it doesn't trust: the task is saved and arrives when
+	// the session next starts.
+	TurnSaved bool
 }
 
 // safeRetaskHandle reports whether a short id may become an argument of a
@@ -1097,25 +1115,34 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
-		// The wake pass stops one live session only: one waiting on a person,
-		// to clear a dialog whose need was settled, and only on a host a
-		// person armed. A live idle session may have background work a stop
-		// would kill, and a busy one is mid-turn. Its PreStop decides which
-		// question dialog may be cleared (the need tags, the met items, the
-		// needs read); this guard holds the state, the arm and the kind of
-		// dialog whatever a hook does. A permission prompt or a plan approval
-		// is never cleared, so every open call the transcript shows must be
-		// an AskUserQuestion, read as the observer reads them, and a
-		// transcript that can't be read refuses.
+		// The wake pass stops two kinds of live session. One waiting on a
+		// person, to clear a dialog whose need was settled, only on a host a
+		// person armed: its PreStop decides which question dialog may be
+		// cleared (the need tags, the met items, the needs read), and this
+		// guard holds the state, the arm and the kind of dialog whatever a
+		// hook does. A permission prompt or a plan approval is never cleared,
+		// so every open call the transcript shows must be an AskUserQuestion,
+		// read as the observer reads them, and a transcript that can't be
+		// read refuses. And one live and idle with nothing in flight, only
+		// while the switch's terms allow it and no unconfirmed stop blocks
+		// it: this guard holds the switch and the block, and once the worker
+		// is read again below, the job state's two counts. A busy session is
+		// mid-turn and never stopped.
 		if c.Kind == retaskCallerWake {
-			if snap.State != liveWaiting {
+			switch snap.State {
+			case liveWaiting:
+				if !wakeStopArmed() {
+					return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonNotArmed, Detail: "the wake pass stops a session waiting on a person only on a host a person armed with niwa observe arm"})
+				}
+				if refusal := wakeStopDialogRefusal(r.transcript); refusal != nil {
+					return r.hookFailed(refusal)
+				}
+			case liveIdle:
+				if refusal := wakeStopIdleRefusal(v, snap); refusal != nil {
+					return r.hookFailed(refusal)
+				}
+			default:
 				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
-			}
-			if !wakeStopArmed() {
-				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonNotArmed, Detail: "the wake pass stops a session waiting on a person only on a host a person armed with niwa observe arm"})
-			}
-			if refusal := wakeStopDialogRefusal(r.transcript); refusal != nil {
-				return r.hookFailed(refusal)
 			}
 		}
 		fresh, res, err := r.recheckBeforeStop(rows, &snap)
@@ -1123,6 +1150,32 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 			return res, err
 		}
 		rows = fresh
+		// The wake's stop of a live idle worker: the guard again on the fresh
+		// read, both counts included, then the pass's own last read, and the
+		// transcript's last turn, which the read after the stop compares.
+		idleWake := c.Kind == retaskCallerWake && snap.State == liveIdle
+		var turnBefore string
+		if idleWake {
+			if refusal := wakeStopIdleRefusal(v, snap); refusal != nil {
+				return r.hookFailed(refusal)
+			}
+			if c.PreStopFinal != nil {
+				if err := c.PreStopFinal(ctx, snap); err != nil {
+					return r.hookFailed(err)
+				}
+			}
+			// Without the turn before, the read after the stop couldn't say
+			// whether a message reached the session in between, so it isn't
+			// stopped.
+			var terr error
+			if turnBefore, terr = sources.ReadLastTurnID(r.transcript); terr != nil || turnBefore == "" {
+				why := "it holds no turn"
+				if terr != nil {
+					why = terr.Error()
+				}
+				return r.hookFailed(wakeRefusal(wakeReasonCantTell, "the last turn of session %s's transcript can't be read before the stop (%s), so a message reaching it right before the stop couldn't be told; it wasn't stopped", v.SessionID, why))
+			}
+		}
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.running(), v.ShortID)
@@ -1182,6 +1235,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		// read leaves the turn id empty.
 		r.res.StoppedAt = time.Now()
 		r.res.TurnID, _ = sources.ReadLastTurnID(r.transcript)
+		// A turn that started between the last read and the stop was cut
+		// short by it. The worker is still woken: its turn is due, and the
+		// cut message stays in the transcript for the session to see. A read
+		// after the stop that finds no turn can't rule one out, so it counts
+		// as cut short too: that case is never silent.
+		if idleWake && r.res.TurnID != turnBefore {
+			r.res.CutShort = true
+		}
 	}
 
 	// (5b) The calls the wake declines, from a read of the transcript now that
@@ -1553,7 +1614,7 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	if !obs.ShortIDMatches {
 		return fail(retaskStateUnknown, "Claude Code lists session %s under a short id other than the mapped %s", v.SessionID, v.ShortID)
 	}
-	snap.Row, snap.Activity = obs.Row, obs.JobActivity
+	snap.Row, snap.Activity, snap.InFlight = obs.Row, obs.JobActivity, js.InFlight
 	snap.Proc = observeWorkerProcessFunc(obs.Row.PID)
 
 	// A job Claude Code recorded stopped, with no live process, is a worker
@@ -1656,7 +1717,7 @@ func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnaps
 		res, err := r.refuse(retaskStateUnknown, "session %s changed while retask was checking it, from %s to %s or to another process, so retask didn't stop it; run it again", r.v.SessionID, snap.State, now.State)
 		return nil, res, err
 	}
-	snap.Row, snap.Activity, snap.WakeDir = now.Row, now.Activity, now.WakeDir
+	snap.Row, snap.Activity, snap.WakeDir, snap.InFlight = now.Row, now.Activity, now.WakeDir, now.InFlight
 	return fresh, r.res, nil
 }
 
@@ -1830,6 +1891,7 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 	default:
 		r.res.Outcome = retaskUnconfirmed
 		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
+			r.res.TurnSaved = true
 			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
 				v.SessionID, r.wakeDir, r.savedTaskNote(), startDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
 		}

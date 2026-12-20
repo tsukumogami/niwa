@@ -257,8 +257,8 @@ func TestPageListsEveryWakeHoldReason(t *testing.T) {
 		pkg = append(pkg, r.Word)
 	}
 	compareSets(t, "wake hold reason", pkg, tableWords(lines))
-	if len(pkg) != 20 {
-		t.Errorf("%d wake hold reasons, want the 20 a wake record or log line can carry", len(pkg))
+	if len(pkg) != 26 {
+		t.Errorf("%d wake hold reasons, want the 26 a wake record or log line can carry", len(pkg))
 	}
 	onPage := pageRowMeanings(lines)
 	for _, r := range WakeHoldReasons() {
@@ -380,6 +380,36 @@ func checkKindFields(t *testing.T, kind string, want []string) string {
 		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
 	}
 	return strings.Join(section, "\n")
+}
+
+// The niwa.watch.review/v1 section does the same for its document, and names
+// every field of a comment.
+func TestPageListsEveryWatchReviewField(t *testing.T) {
+	section := pageSection(t, readPage(t), "### "+KindWatchReview)
+	row := regexp.MustCompile("^\\| `([a-z_]+)` \\|")
+	var onPage []string
+	comments := ""
+	for _, l := range section {
+		if strings.HasPrefix(l, "### ") {
+			break // pageSection runs on to the next "## " heading
+		}
+		if m := row.FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+			if m[1] == "comments" {
+				comments = l
+			}
+		}
+	}
+	want := jsonFields(reflect.TypeOf(WatchReview{}))
+	compareSets(t, "watch review field", want, onPage)
+	if strings.Join(want, " ") != strings.Join(onPage, " ") {
+		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
+	}
+	for _, f := range jsonFields(reflect.TypeOf(ReviewComment{})) {
+		if !strings.Contains(comments, "`"+f+"`") {
+			t.Errorf("the comments row doesn't name a comment's %s", f)
+		}
+	}
 }
 
 // jsonFields is the JSON name of every field of the struct type t.

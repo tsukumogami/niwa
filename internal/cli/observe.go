@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -433,6 +434,16 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 		cfg.Reader = r
 		cfg.RunnerPath = r.Path()
 	}
+	// Each pass finds claude again, with Resolve's checks, so a runner that
+	// upgrades while the watcher runs is read at its new version, and one
+	// whose old version was removed doesn't leave every pass unreadable.
+	cfg.Resolve = func() (runner.Reader, string, error) {
+		r, err := runner.New(pathEnv, hostdir.ObserverDir(home))
+		if err != nil {
+			return nil, "", err
+		}
+		return r, r.Path(), nil
+	}
 	return observe.Run(ctx, cfg)
 }
 
@@ -449,11 +460,14 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	jobsDir := jobsDirFor(home)
 	orphan := newOrphanFacts(jobsDir)
 	return observe.Config{
-		Home:  home,
-		Host:  host,
-		PID:   os.Getpid(),
-		Log:   log,
-		Trees: observerTrees(home, pathEnv),
+		Home: home,
+		Host: host,
+		PID:  os.Getpid(),
+		// The version file a newer niwa reads to tell this watcher is
+		// older (observe_replace.go).
+		NiwaVersion: buildinfo.Version(),
+		Log:         log,
+		Trees:       observerTrees(home, pathEnv),
 		Transcript: func(m observe.Marker) string {
 			// Not Deep: this runs for every session on every pass, so it
 			// never lists Claude Code's project folders. The watcher makes
