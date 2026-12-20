@@ -929,7 +929,7 @@ const parallelInput = `"$__niwa_parallel_input"`
 
 // parallelWritesInput reports whether the command writes the names it gets
 // from standard input (see matchWritten), where a find of the paths in from
-// prints them, with the paths it starts at and its filters in from. Inputs the
+// prints them, with the paths it starts at in from. Inputs the
 // line gives itself (::: and its kin) leave standard input unread, and so does
 // a line with no command.
 func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from *stdin, sc *scope, depth int, via string) inputWrites {
@@ -939,7 +939,7 @@ func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from *std
 		}
 	}
 	p.readNames(words)
-	in := parallelSource{from: from.findPaths, found: true, names: from.findNames}
+	in := parallelSource{from: from.findPaths, found: true, many: p.spread}
 	return c.parallelWritesMatch(words, p, in, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
 }
 
@@ -997,7 +997,7 @@ func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope,
 				// Any part of the match's path counts as the match.
 				return parallelPart{rep: true, num: t.num}.fill(job)
 			}
-			w := c.parallelWritesMatch(cmd, p, parallelSource{from: globs[src]}, fill, sc, depth, via)
+			w := c.parallelWritesMatch(cmd, p, parallelSource{from: globs[src], many: spread || sources > 1}, fill, sc, depth, via)
 			writes.nameIn = append(writes.nameIn, w.nameIn...)
 			if w.always {
 				writes.always = true
@@ -1012,14 +1012,87 @@ func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope,
 	}
 }
 
+// ownCopy reports whether cmd, parallel's command as written, copies each
+// input itself into a directory under its own name, which is all a
+// WriteTarget's NameOwn may stand for: cp or gcp, by any path or after
+// command, with only the options ownCopyOption allows, {} as its one
+// source, and a literal destination ending in /{/} that holds no other
+// replace string. One quoted word is read the same way, when it is plain
+// words with nothing the shell would expand or treat specially. The line's
+// options must leave each input whole and its own replace strings alone: no
+// -d, -C, --csv or kin, no -N or other spread, no replace-string option, no
+// --header, and nothing that may move the job or read options from a file.
+// The caller checks the sources and the environment.
+func (p *parallelLine) ownCopy(cmd []arg) bool {
+	if p.spread || p.foreign || p.columns || len(p.cuts) > 0 || len(p.reps) > 0 || p.header || p.elsewhere || p.trim != "" {
+		return false
+	}
+	words := cmd
+	if len(cmd) == 1 && cmd[0].literal && strings.Contains(cmd[0].val, " ") {
+		if p.quoted || strings.ContainsAny(cmd[0].val, "'\"\\$`;&|<>()*?[]~#=!%\t\n") {
+			return false
+		}
+		words = nil
+		for _, f := range strings.Split(cmd[0].val, " ") {
+			if f != "" {
+				words = append(words, arg{val: f, literal: true})
+			}
+		}
+	}
+	for _, a := range words {
+		if !a.literal || a.glob {
+			return false
+		}
+	}
+	if len(words) > 0 && words[0].val == "command" {
+		words = words[1:]
+	}
+	if len(words) < 3 {
+		return false
+	}
+	if b := path.Base(words[0].val); b != "cp" && b != "gcp" {
+		return false
+	}
+	src, dst := words[len(words)-2].val, words[len(words)-1].val
+	dir, ok := strings.CutSuffix(dst, "/{/}")
+	if src != "{}" || !ok || strings.ContainsAny(dir, "{}") {
+		return false
+	}
+	for _, o := range words[1 : len(words)-2] {
+		if !ownCopyOption(o.val) {
+			return false
+		}
+	}
+	return true
+}
+
+// ownCopyOption reports whether a cp option leaves a copy of one source as
+// the file the destination names, with that source's content: recursion,
+// preserving, dereferencing, overwrite and verbosity choices, alone or
+// grouped. Others, -t, -T, --parents, -S and --suffix, -b, -l, -s and the
+// rest, name another file or write a link, and an option with a value
+// isn't read.
+func ownCopyOption(o string) bool {
+	switch o {
+	case "--recursive", "--archive", "--force", "--no-clobber", "--verbose", "--interactive",
+		"--dereference", "--no-dereference", "--update", "--one-file-system", "--preserve":
+		return true
+	}
+	if len(o) < 2 || o[0] != '-' || o[1] == '-' {
+		return false
+	}
+	return strings.Trim(o[1:], "rRapfnviLPHdux") == ""
+}
+
 // parallelSource is where the inputs a command is probed for come from: the
 // globs after a :::, or, with found, the paths a find on the left of the pipe
-// starts at, under any depth of which they may be. names are then the find's
-// -name filters every name it prints matches (findNames).
+// starts at, under any depth of which they may be. many says a job may get
+// more than one input in {}'s place: there are several sources, or the
+// line spreads them.
 type parallelSource struct {
 	from  []arg
 	found bool
-	names []string
+	many  bool
 }
 
 // globJobLimit bounds how many combinations of the other sources' literal
@@ -1070,11 +1143,15 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, in parallel
 	if len(cmd) == 0 {
 		return out
 	}
+	own := !in.many && !parallelEnvSet(sc) && p.ownCopy(cmd)
 	probeFor := func(unless bool, walk func(sub *classifier)) {
 		if c.tripped {
 			return
 		}
-		w := c.namedWrites(c.probeMatch(walk).writes, in, unless, sc)
+		w := c.namedWrites(c.probeMatch(func(sub *classifier) {
+			sub.ownCopy = own
+			walk(sub)
+		}).writes, in, unless, sc)
 		out.always = out.always || w.always
 		out.nameIn = append(out.nameIn, w.nameIn...)
 	}
@@ -1218,7 +1295,7 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 			case strings.Contains(w.NameIn, findMatch):
 				out.always = out.always || unless
 			default:
-				out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn, own: w.NameOwn, like: w.NameLike})
+				out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn, own: w.NameOwn, suffix: w.NameSuffix})
 			}
 			continue
 		}
@@ -1250,9 +1327,9 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 			t.dir = strings.TrimSuffix(w.Dir, "/") + "/" + dir
 		}
 		t.own = w.ownName && rest == nameMatch
-		var likes []string
+		var suffixes []string
 		if in.found {
-			likes = foundLikes(rest, in.names)
+			suffixes = foundSuffixes(rest)
 		} else {
 			t.name = nameStrings.Replace(rest)
 		}
@@ -1269,8 +1346,8 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 		default:
 			// One target for each name the path holds: any of them may be
 			// protected.
-			for _, like := range likes {
-				t.like = like
+			for _, s := range suffixes {
+				t.suffix = s
 				out.nameIn = append(out.nameIn, t)
 			}
 		}
@@ -1278,14 +1355,13 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 	return out
 }
 
-// foundLikes returns WriteTarget.NameLike for each name rest writes, where
-// rest is the path from a name a find prints ({/}) or its stem ({/.}), and
-// names are the find's -name filters. Each component of rest that holds the
-// name, with plain text before and after it, is one name, matched by each
-// filter with that text around it, or by * with it where the find has none.
-// Of a stem only a filter with no glob in it says anything: the name is then
-// that filter. A component the name is in otherwise gives an empty pattern.
-func foundLikes(rest string, names []string) []string {
+// foundSuffixes returns WriteTarget.NameSuffix for each name rest writes,
+// where rest is the path from a name a find prints ({/}) or its stem
+// ({/.}). Each component of rest that holds the name is one name, and its
+// suffix is the plain text after the name, or its stem, there. A component
+// with text before the name, or with other text the walk filled in, gives
+// an empty suffix, as does one the name ends.
+func foundSuffixes(rest string) []string {
 	var out []string
 	for _, comp := range strings.Split(rest, "/") {
 		at := strings.Index(comp, nameMatch)
@@ -1295,28 +1371,12 @@ func foundLikes(rest string, names []string) []string {
 			}
 			continue
 		}
-		before, after := comp[:at], comp[at+len(nameMatch):]
-		stem := false
-		if s, ok := strings.CutPrefix(after, nameStem); ok {
-			after, stem = s, true
-		}
-		if !plainDir(before) || !plainDir(after) || strings.Contains(after, "niwa-find-") {
+		before, after := comp[:at], strings.TrimPrefix(comp[at+len(nameMatch):], nameStem)
+		if before != "" || !plainDir(after) || strings.Contains(after, "niwa-find-") {
 			out = append(out, "")
 			continue
 		}
-		var pats []string
-		for _, n := range names {
-			if !stem {
-				pats = append(pats, before+n+after)
-			} else if !strings.ContainsAny(n, `*?[\`) {
-				pats = []string{before + strings.TrimSuffix(n, path.Ext(n)) + after}
-				break
-			}
-		}
-		if len(pats) == 0 {
-			pats = []string{before + "*" + after}
-		}
-		out = append(out, strings.Join(pats, "/"))
+		out = append(out, after)
 	}
 	return out
 }

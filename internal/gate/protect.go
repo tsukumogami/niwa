@@ -202,7 +202,7 @@ func inWakeTree(cs []string) bool {
 // a protected path, or the directory's place isn't known.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
-	ws = countedNames(ws, &env)
+	ws, named := countedNames(ws, &env)
 	all := sync.OnceValue(func() lineLift {
 		ts, stop := line()
 		if stop != "" {
@@ -292,6 +292,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				op.Reason = ReasonWakeFiles
 			case parallelHit:
 				op.Reason = ReasonParallelConfig
+			case named[w] && lifts == nil && full == nil:
+				op.Reason = ReasonParallelName
 			}
 			out = append(out, op)
 		}
@@ -305,41 +307,50 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 // copies the input itself there under its own name (NameOwn), as cp <file>
 // out/ does. Otherwise a glob's target is kept, and ResolveWrites judges
 // each name it gives, which are known. A name a find prints is also harmless
-// where its patterns (NameLike) can't match a name protected at any depth;
-// otherwise it may make a .git or a .claude there, and the target is kept as
-// the input. Each
-// directory is asked about once, and a target without a Name, which is the
-// same input whatever the directory, is kept once.
-func countedNames(ws []shellops.WriteTarget, env *PathEnv) []shellops.WriteTarget {
+// where it ends in a suffix (NameSuffix) no name protected at any depth ends
+// in; otherwise it may make a .git or a .claude there, and the target is
+// kept as the input. find's filters aren't read. Each directory is asked
+// about once, and a target without a Name, which is the same input whatever
+// the directory, is kept once. named holds the targets kept for their name
+// alone, in a harmless directory, so a refusal can say how to write the name
+// instead.
+func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.WriteTarget, named map[shellops.WriteTarget]bool) {
 	if !slices.ContainsFunc(ws, func(w shellops.WriteTarget) bool { return w.NameIn != "" }) {
-		return ws
+		return ws, nil
 	}
 	if env.built == nil {
 		env.built = newAnchors(*env)
 	}
-	var out []shellops.WriteTarget
 	harmless, kept := map[string]bool{}, map[shellops.WriteTarget]bool{}
+	named = map[shellops.WriteTarget]bool{}
 	for _, w := range ws {
 		if dir := w.NameIn; dir != "" {
-			ok, asked := harmless[dir]
+			dirOK, asked := harmless[dir]
 			if !asked {
-				ok = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, *env)
-				harmless[dir] = ok
+				dirOK = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, *env)
+				harmless[dir] = dirOK
 			}
+			ok := dirOK
 			if w.Name != "" {
 				ok = ok && w.NameOwn
 			} else {
-				ok = ok && (w.NameOwn || w.NameLike != "" && !mayBeProtectedName(w.NameLike))
-				w.NameIn, w.NameOwn, w.NameLike = "", false, ""
+				ok = ok && (w.NameOwn || safeSuffix(w.NameSuffix))
+				w.NameIn, w.NameOwn, w.NameSuffix = "", false, ""
 			}
-			if ok || kept[w] {
+			if ok {
+				continue
+			}
+			if dirOK {
+				named[w] = true
+			}
+			if kept[w] {
 				continue
 			}
 			kept[w] = true
 		}
 		out = append(out, w)
 	}
-	return out
+	return out, named
 }
 
 // namesIn returns what w, a target with a Name, writes in its NameIn for each
@@ -875,28 +886,26 @@ func exists(p string) bool {
 // alone or with what it protects below them.
 var anyDepthNames = []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"}
 
-// mayBeProtectedName reports whether a name that matches every pattern in
-// like (WriteTarget.NameLike: find's glob patterns, separated by "/") may be
-// one of anyDepthNames. Case is ignored, as patternProtected ignores it, and
-// a pattern find reads but path.Match can't is taken to match.
-func mayBeProtectedName(like string) bool {
-	pats := strings.Split(strings.ToLower(like), "/")
-	for i, p := range pats {
-		pats[i] = strings.ReplaceAll(p, "[!", "[^")
+// safeSuffix reports whether a name that ends in suffix
+// (WriteTarget.NameSuffix) can't be one of anyDepthNames: the suffix is
+// printable ASCII, so no case folding a file system does can change it, and
+// none of those names ends in it, case ignored as patternProtected ignores
+// it. An empty suffix is never safe.
+func safeSuffix(suffix string) bool {
+	if suffix == "" {
+		return false
+	}
+	for _, r := range suffix {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
 	}
 	for _, n := range anyDepthNames {
-		all := true
-		for _, p := range pats {
-			if ok, err := path.Match(p, n); err == nil && !ok {
-				all = false
-				break
-			}
-		}
-		if all {
-			return true
+		if len(n) >= len(suffix) && strings.EqualFold(n[len(n)-len(suffix):], suffix) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // holdsProtected reports whether the existing directory dir directly holds a

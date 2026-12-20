@@ -10,8 +10,9 @@ import (
 
 // TestResolveWritesNameIn: a target with a NameIn counts where the directory
 // isn't harmless, and in a harmless one unless the name is: the input's own,
-// or, for a find, one its patterns keep from being protected. With a Name
-// it is that name, for each path the glob gives, in the directory.
+// or, for a find, one that ends in a printable ASCII suffix no name
+// protected at any depth ends in, case ignored. With a Name it is that name,
+// for each path the glob gives, in the directory.
 func TestResolveWritesNameIn(t *testing.T) {
 	env, inst := protectFixture(t)
 	env.Cwd = inst
@@ -34,25 +35,27 @@ func TestResolveWritesNameIn(t *testing.T) {
 		want bool
 	}{
 		// A name a find prints: the directory has to be harmless, and the
-		// name has to be the input's own or one its patterns keep from being
-		// protected.
+		// name has to be the input's own or end in a safe suffix.
 		{target{Path: ".claude", Dir: ".", NameIn: "out", NameOwn: true}, inst, false},
 		{target{Path: ".claude", Dir: ".", NameIn: filepath.Join(inst, "out"), NameOwn: true}, inst, false},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.md"}, inst, false},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.go/x*.bak"}, inst, false},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.log"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".md"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".bak"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".log"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: "x.json"}, inst, false},
 		{target{Path: ".claude", Dir: ".", NameIn: "out"}, inst, true},
 		{target{Path: ".claude", Dir: ".", NameIn: filepath.Join(inst, "out")}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.json"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".mcp.json"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".GIT"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".[!x]it"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".*/*e"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".*/*.md"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".json"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: "json"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: "p.JSON"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".GIT"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: "t"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: "e"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: "-lineage"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".md\u017f"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameSuffix: ".m d"}, inst, true},
 		{target{Path: ".claude", Dir: ".", NameIn: ".", NameOwn: true}, inst, true},
 		{target{Path: ".claude", Dir: ".", NameIn: "out/link", NameOwn: true}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: filepath.Dir(inst), NameLike: "*.md"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: filepath.Dir(inst), NameSuffix: ".md"}, inst, true},
 		{target{Path: "src", Dir: ".", NameIn: "."}, inst, false},
 		// With no directory to start from, the place isn't known.
 		{target{Path: ".claude", Dir: ".", NameIn: "out", NameOwn: true}, "", true},

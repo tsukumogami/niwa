@@ -3424,36 +3424,6 @@ leading:
 	return paths
 }
 
-// findNames returns the -name and -iname patterns of a find with rest as its
-// words where every name it prints matches all of them: they are joined only
-// by an and, and nothing changes what it prints. It returns nil when there is
-// none, or where that isn't sure: an -o, a comma, a !, -not or a parenthesis,
-// a word that isn't literal, a pattern that holds a / (which matches nothing),
-// or an action that prints something other than the path (-ls, -printf, -exec
-// and their kin).
-func findNames(rest []arg) []string {
-	var out []string
-	for i := 0; i < len(rest); i++ {
-		a := rest[i]
-		if !a.literal {
-			return nil
-		}
-		switch a.val {
-		case "-o", "-or", ",", "!", "-not", "(", ")",
-			"-ls", "-fls", "-printf", "-fprintf", "-fprint", "-fprint0",
-			"-exec", "-execdir", "-ok", "-okdir":
-			return nil
-		case "-name", "-iname":
-			if i+1 == len(rest) || !rest[i+1].literal || strings.Contains(rest[i+1].val, "/") {
-				return nil
-			}
-			i++
-			out = append(out, rest[i].val)
-		}
-	}
-	return out
-}
-
 // findFlagGroup reports a word of find's leading flags, alone or grouped
 // in one word: -L, -HL, -sx.
 func findFlagGroup(v string) bool {
@@ -3582,11 +3552,11 @@ type inputWrites struct {
 }
 
 // nameTarget is a directory an input's name is written in, with
-// WriteTarget's Name, NameOwn and NameLike for it.
+// WriteTarget's Name, NameOwn and NameSuffix for it.
 type nameTarget struct {
 	dir, name string
 	own       bool
-	like      string
+	suffix    string
 }
 
 func (w inputWrites) any() bool { return w.always || len(w.nameIn) > 0 }
@@ -3601,7 +3571,7 @@ func (c *classifier) matchInputs() inputWrites {
 		case w.NameIn == "" || strings.Contains(w.NameIn, findMatch):
 			return inputWrites{always: true}
 		default:
-			out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn, own: w.NameOwn, like: w.NameLike})
+			out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn, own: w.NameOwn, suffix: w.NameSuffix})
 		}
 	}
 	return out
@@ -3616,14 +3586,14 @@ func (c *classifier) addInputs(w inputWrites, add func()) {
 		return
 	}
 	for _, t := range dedupe(w.nameIn, func(t nameTarget) string {
-		return t.dir + "|" + t.name + "|" + strconv.FormatBool(t.own) + "|" + t.like
+		return t.dir + "|" + t.name + "|" + strconv.FormatBool(t.own) + "|" + t.suffix
 	}) {
 		n, size := len(c.writes), 0
 		add()
 		for i := n; i < len(c.writes); i++ {
 			c.writes[i].NameIn, c.writes[i].Name = t.dir, t.name
-			c.writes[i].NameOwn, c.writes[i].NameLike = t.own, t.like
-			size += len(c.writes[i].Path) + len(t.dir) + len(t.name) + len(t.like)
+			c.writes[i].NameOwn, c.writes[i].NameSuffix = t.own, t.suffix
+			size += len(c.writes[i].Path) + len(t.dir) + len(t.name) + len(t.suffix)
 		}
 		if !c.charge(len(c.writes)-n) || !c.grow(0, size) {
 			return
@@ -3711,7 +3681,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameLike: w.NameLike}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}
@@ -4762,7 +4732,7 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		}
 		if !targetSet && len(operands) > 0 {
 			prev := c.ownName
-			c.ownName = base == "cp" && copiesOwnName(rest, operands) && len(late) == 0 && last == nil
+			c.ownName = c.ownCopy && base == "cp" && copiesOwnName(rest, operands) && len(late) == 0 && last == nil
 			write(operands[len(operands)-1], false)
 			c.ownName = prev
 		}
@@ -4793,7 +4763,8 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 // copiesOwnName reports whether a probed cp, given rest and its operands,
 // copies the match alone into a directory under its own name: cp {} out/{/}
 // or cp -r {} out/{/}, and not with --parents, which writes the match's
-// whole path there.
+// whole path there. It checks the probe; parallelLine.ownCopy checks the
+// command as written, which tells {} from {.}.
 func copiesOwnName(rest, operands []arg) bool {
 	if len(operands) != 2 || !operands[0].literal || operands[0].val != findMatch ||
 		!operands[1].literal || path.Base(operands[1].val) != nameMatch || strings.HasSuffix(operands[1].val, "/") {

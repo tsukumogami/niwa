@@ -46,6 +46,10 @@ const (
 	// ReasonParallelConfig marks a gate-write whose target is protected
 	// only as GNU parallel's configuration, so its reason says that.
 	ReasonParallelConfig = "parallel-config"
+	// ReasonParallelName marks a gate-write that is a name of its input a
+	// parallel command writes in a directory, counted as the input, so its
+	// reason says how to write the name instead.
+	ReasonParallelName = "parallel-name"
 	// ReasonPathSpace marks an edit tool's gate-write whose path has space
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
@@ -60,6 +64,9 @@ const (
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
 	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
+	// reasonParallelName is for a name parallel writes in a directory that
+	// counts as its input, since it may be one of the gate's own names.
+	reasonParallelName = "gate-write: parallel writes a name its input gives, which may be one of the gate's own (.git, .claude, .mcp.json), so it counts as the input, and no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command, with nothing else in the path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.

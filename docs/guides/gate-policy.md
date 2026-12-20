@@ -502,21 +502,29 @@ and `../{/}` count as the input at an instance root, and so does a directory
 that is a link to a protected one.
 
 In a harmless directory the name has to be harmless too, since a `.git`, a
-`.claude` or a `.mcp.json` is protected in any directory. It is when the
-command copies the input itself there under its own name (`cp {} out/{/}`,
-`cp -r {} out/{/}`), which writes what `cp <file> out/` writes and gets no
-verdict, as that does. Otherwise it is when `find`'s `-name` or `-iname`
-filters keep it from being one of the names protected in any directory:
-`find . -name '*.md' | parallel cp x out/{/}` gets no verdict, while
-`find . | parallel touch out/{/}` and `find . -name '*.json' | parallel touch
-out/{/}` count as the input. Each name in the path is judged with what the
-command puts around it (`out/{/}.bak` can't be one of them), and case is
-ignored. The filters count only when every name `find` prints has to match
-them. With an `-o`, a `!` or a parenthesis, a pattern in a variable, an action
-that prints something other than the path (`-ls`, `-printf`, `-exec`), or a
-stage between `find` and `parallel` other than `sort`, `uniq` or `tac` given
-options only, the name counts as the input. A `{/.}` takes something from a
-filter only when the filter is a plain name.
+`.claude` or a `.mcp.json` is protected in any directory. `find`'s filters
+aren't read, so `find . -name '*.md' | parallel cp x out/{/}` counts as the
+input, as `find . | parallel touch out/{/}` does. The name is harmless in two
+cases. One is a suffix: the plain text right after `{/}` or `{/.}` in its
+part of the path, when it is printable ASCII and none of those names ends in
+it, case ignored. So `out/{/}.bak`, `> out/{/}.txt`, `{/.}.html` and
+`logs/{/}.log` get no verdict, while `out/{/}.json` and `out/{/.}.json` count
+as the input, since a name can end up as `.mcp.json`. The other is a copy of
+the input itself under its own name, which writes what `cp <file> out/`
+writes and gets no verdict, as that does. It counts only in this form, as
+written: `cp` or `gcp` by any path or after `command`, with only
+recursion, preserving, dereferencing, overwrite and verbosity options (`-r`,
+`-a`, `-p`, `-L`, `-f`, `-n`, `-v` and their long forms), `{}` as its one
+source, and a destination of plain text ending in `/{/}`, with no other
+replace string in it. One quoted word in that form counts too. The line's
+options must leave each input whole: no `-d`, `-C`, `--colsep`, `--csv`,
+`--trim`, `-N` or other spread of inputs, no option that sets its own replace
+string, no `--header`, no option that moves the jobs, no `PARALLEL` variable,
+and one input source. So `cp {} out/{/}`, `cp -a {} out/{/}` and
+`'cp -r {} out/{/}'` get no verdict, while `cp {.} out/{/}`, `cp --parents
+{} out/{/}`, `cp -S .x {} out/{/}`, `nice cp {} out/{/}`, `mkdir -p out && cp
+{} out/{/}` and `cp {} out/{/}/copy` count as the input. The refusal says to
+add a suffix or to make `cp {} <dir>/{/}` the whole command.
 
 The gate knows the place of an absolute directory, and of a relative one only
 while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
@@ -524,14 +532,19 @@ while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
 and its other names, `-S`, `--profile`), or behind a program that may run its
 command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
 and any program the gate doesn't know), the name counts as the input. Write the
-directory as an absolute path there. It counts as the input too when the path
-after the name goes back up (`out/{/}/../x`).
+directory as an absolute path there, with a suffix after the name, since a
+copy under the input's own name counts only where parallel runs `cp` itself.
+It counts as the input too when the path after the name goes back up
+(`out/{/}/../x`).
 
 The names a glob gives are known, so each is read in the directory as it is,
 a relative one from where the line's `cd`s lead, a harmless directory
 included: `parallel touch out/{/} ::: .*` writes each name `.*` matches in
-`out/`. A command that copies each input there under its own name is read as
-for a `find`, so `parallel cp {} out/{/} ::: *` gets no verdict.
+`out/`. The gate matches a leading dot there, so `*` may give `.claude`. A
+copy under the input's own name, in the form above, is read as for a `find`,
+so `parallel cp {} out/{/} ::: *` gets no verdict, while `parallel 'mkdir -p
+out && cp {} out/{/}' ::: *` is refused: run `mkdir -p out &&` before
+`parallel` instead.
 
 After a `cd` into the input (`cd {} && make > ../logs/{/}.log`, or `cd {//}`),
 the directory is worked out from the one that holds the input and judged the
