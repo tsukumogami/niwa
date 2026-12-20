@@ -507,6 +507,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		switch {
 		case op.Reason == ReasonWakeFiles:
 			it.why = reasonWakeWrite
+		case op.Reason == ReasonParallelConfig:
+			it.why = reasonParallelConfig
 		case op.Encloses:
 			it.why = reasonGateWriteEncloses
 		}

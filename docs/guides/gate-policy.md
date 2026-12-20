@@ -683,7 +683,33 @@ instance is missed:
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
   shell snapshots, Claude Code's per-process session records
   (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files.
+  `.claude/`, which niwa places a caller by) and the shell startup files;
+- GNU parallel's configuration, since parallel puts the words there that
+  aren't options before the command it runs, and an `-I` or `--rpl` there
+  rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the
+  profiles `-J` names), `~/.parallelrc` and `~/.config/parallel/`, each
+  under the hook's `HOME` and the account home, `$XDG_CONFIG_HOME/parallel/`,
+  `/parallel/` (where parallel looks when `XDG_CONFIG_HOME` is unset), and,
+  when the hook's environment sets them, `$PARALLEL_HOME/` and each
+  `$XDG_CONFIG_DIRS` entry's `parallel/`. The `will-cite` marker directly
+  inside one of these directories isn't protected, and neither are
+  `~/.parallel/tmp/` and `~/.parallel/semaphores/` with all they hold, where
+  parallel keeps its own working files; a link or a `..` that leads out of
+  them is judged by where it leads. A repo's own `.parallel/`,
+  `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
+  read it; those names are protected only in a relative path whose directory
+  the gate can't tell, which could be the home directory.
+
+GNU parallel's configuration is a person's to change, from a terminal outside
+any agent session; no workspace setting or role lifts it today. The refusal
+says so instead of naming the gate's own files, and says to write the full
+path of a target that isn't parallel's configuration, since a relative path
+the gate can't place is matched by name. `niwa gate explain` shows the
+operation's reason as `parallel-config`. A way for a role to lift these
+writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+`XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
+with, which is the session's. A value that a later command sets for itself and the hook
+never sees names a directory this list doesn't hold.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
@@ -714,9 +740,12 @@ combined short options such as `-al`, anywhere before a `--`, `--link` or
 an abbreviation of it, or any non-literal argument before a `--`, which may
 expand to `-l`), since its sources then share an inode with the new name.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
-`cp` and `ln`. Paths are compared after resolving `..` and every symlink,
-and an existing file with more than one link also by device and inode
-against the protected files that exist: the settings files, the instance's
+`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`..` after a link is read both ways, taken off by name and going up from
+where the link leads, and either one reaching a protected path is enough.
+After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
+only. An existing file with more than one link is also compared by device and
+inode against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
 directory, up to 2,000 files; and, on a budget of their own (100,000
