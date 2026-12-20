@@ -37,6 +37,7 @@ func registerWatchSessionRolesSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the sessions table row holding "([^"]*)" has ROLE "([^"]*)"$`, theSessionsTableRowHasRole)
 	registerWatchDraftSteps(ctx)
 	registerReviewFollowupSteps(ctx)
+	registerReviewNeedSteps(ctx)
 	registerWatchDiscardSteps(ctx)
 }
 

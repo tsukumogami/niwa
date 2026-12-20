@@ -90,20 +90,32 @@ func wakeAlertText(kind, sessionID, waitID, handle, host string) (observe.Alert,
 	return observe.WakeReviewAlert(kind, sessionID, waitID, handle, host)
 }
 
+// wakeAlertSwitchOffKinds are the alerts that go out with the wake switch
+// off. Each reports something that has already happened and that a person
+// must act on whatever the switch says now: a lost wake was claimed while the
+// switch was on, a review's wait was ended with no turn sent or niwa can't
+// tell whether it was, and a person's answer didn't reach a review.
+var wakeAlertSwitchOffKinds = []string{
+	observe.WakeAlertOutcomeLost,
+	observe.WakeAlertWaitClearedUnsent,
+	observe.WakeAlertWaitClearUnknown,
+	observe.WakeAlertOwnWords,
+	observe.WakeAlertAnswerMismatch,
+}
+
 // wakeAlertNeedsSwitch reports whether an alert of kind goes out only while
-// the wake switch is on. The overdue, wake-limit and koto-unreadable alerts
-// tell a person a wake is waiting on them, which means nothing on a host
-// where nobody turned the wake pass on. The rest report something that has
-// already happened and that a person must act on whatever the switch says
-// now: a lost wake was claimed while the switch was on, a review's wait was
-// ended with no turn sent, and a person's answer didn't reach a review.
+// the wake switch is on: every kind not in wakeAlertSwitchOffKinds. The
+// overdue, wake-limit and koto-unreadable alerts tell a person a wake is
+// waiting on them, which means nothing on a host where nobody turned the
+// wake pass on, and a kind added later stays quiet with the switch off until
+// someone places it.
 func wakeAlertNeedsSwitch(kind string) bool {
-	switch kind {
-	case observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue,
-		observe.WakeAlertWakeLimit, observe.WakeAlertKotoUnreadable:
-		return true
+	for _, k := range wakeAlertSwitchOffKinds {
+		if k == kind {
+			return false
+		}
 	}
-	return false
+	return true
 }
 
 // wakeSwitchOn reports whether the wake switch reads on, strictly.

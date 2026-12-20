@@ -12,32 +12,19 @@ import (
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
-// TestWakeAlertEveryDueKindHasText runs every record the hooks can write, each
-// state with each word of the closed reason set, through wakeAlertFor, and
-// checks that every kind it makes due has alert text. A kind added there
-// without a builder in observe.WakeAlert or observe.WakeReviewAlert would
-// otherwise be skipped at send time, and a person would never hear of the
-// wake it is about. A review's answer note makes its own kinds due, checked
-// the same way.
-func TestWakeAlertEveryDueKindHasText(t *testing.T) {
+// wakeAlertKindsMadeDue is every alert kind the code can make due, read from
+// the code: every record the hooks can write, each state with each word of
+// the closed reason set, run through wakeAlertFor, and each cause a review's
+// answer note may carry. Each kind maps to the first source that made it due.
+func wakeAlertKindsMadeDue(t *testing.T) map[string]string {
+	t.Helper()
 	since := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
 	states := []string{wake.StateHeld, wake.StateClaimed, wake.StateDelivered, wake.StateSentUnconfirmed, wake.StateSpent}
 	reasons := []string{""}
 	for _, r := range clidoc.WakeHoldReasons() {
 		reasons = append(reasons, r.Word)
 	}
-	kinds := map[string]bool{}
-	check := func(what, kind string) {
-		kinds[kind] = true
-		a, ok := wakeAlertText(kind, "0123456789abcdef", "w-3f9a1c2b7d4e", "watch_acme_widget_7", "host")
-		if !ok {
-			t.Errorf("%s makes a %q alert due, and niwa has no alert text for it", what, kind)
-			return
-		}
-		if !a.Withheld {
-			t.Errorf("the %q alert isn't withheld", kind)
-		}
-	}
+	kinds := map[string]string{}
 	for _, state := range states {
 		for _, reason := range reasons {
 			rec := wake.Record{SessionID: "s", WaitID: "w-3f9a1c2b7d4e", State: state, Reason: reason, WakesSince: &since, HeldSince: &since}
@@ -45,15 +32,37 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 			if !ok {
 				continue
 			}
-			check("a "+state+" record with reason "+reason, kind)
+			if _, seen := kinds[kind]; !seen {
+				kinds[kind] = "a " + state + " record with reason " + reason
+			}
 		}
 	}
 	for _, cause := range []string{watch.AnswerCauseOwnWords, watch.AnswerCauseMismatch} {
-		check("an answer note with cause "+cause, cause)
+		if _, seen := kinds[cause]; !seen {
+			kinds[cause] = "an answer note with cause " + cause
+		}
 	}
+	return kinds
+}
+
+// TestWakeAlertEveryDueKindHasText checks that every kind the code can make
+// due has alert text. A kind added to wakeAlertFor without a builder in
+// observe.WakeAlert or observe.WakeReviewAlert would otherwise be skipped at
+// send time, and a person would never hear of the wake it is about. A
+// review's answer note makes its own kinds due, checked the same way.
+func TestWakeAlertEveryDueKindHasText(t *testing.T) {
+	kinds := wakeAlertKindsMadeDue(t)
 	var got []string
-	for k := range kinds {
-		got = append(got, k)
+	for kind, what := range kinds {
+		got = append(got, kind)
+		a, ok := wakeAlertText(kind, "0123456789abcdef", "w-3f9a1c2b7d4e", "watch_acme_widget_7", "host")
+		if !ok {
+			t.Errorf("%s makes a %q alert due, and niwa has no alert text for it", what, kind)
+			continue
+		}
+		if !a.Withheld {
+			t.Errorf("the %q alert isn't withheld", kind)
+		}
 	}
 	sort.Strings(got)
 	want := []string{
@@ -64,5 +73,60 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("the kinds made due are %v, want %v", got, want)
+	}
+}
+
+// wakeAlertKindsNeedingSwitch are the alerts that tell a person a wake is
+// waiting on them, which go out only while the wake switch is on. Together
+// with wakeAlertSwitchOffKinds in the code they must place every kind.
+var wakeAlertKindsNeedingSwitch = []string{
+	observe.WakeAlertRunningOverdue,
+	observe.WakeAlertKeptUpOverdue,
+	observe.WakeAlertWakeLimit,
+	observe.WakeAlertKotoUnreadable,
+}
+
+// Every alert kind the code can make due is in exactly one of the two lists:
+// the code's list of kinds that go out with the switch off, or this test's
+// list of kinds that need it. A kind added later fails here until someone
+// places it, and wakeAlertNeedsSwitch answers as the lists say.
+func TestWakeAlertEveryKindPlacedForTheSwitch(t *testing.T) {
+	off := map[string]bool{}
+	for _, k := range wakeAlertSwitchOffKinds {
+		if off[k] {
+			t.Errorf("%q is listed twice among the kinds that go out with the switch off", k)
+		}
+		off[k] = true
+	}
+	needs := map[string]bool{}
+	for _, k := range wakeAlertKindsNeedingSwitch {
+		if needs[k] {
+			t.Errorf("%q is listed twice among the kinds that need the switch", k)
+		}
+		needs[k] = true
+	}
+	kinds := wakeAlertKindsMadeDue(t)
+	for kind, what := range kinds {
+		switch {
+		case off[kind] && needs[kind]:
+			t.Errorf("%q (made due by %s) is in both lists", kind, what)
+		case !off[kind] && !needs[kind]:
+			t.Errorf("%q (made due by %s) is in neither list: place it in wakeAlertSwitchOffKinds or the test's needs-switch list", kind, what)
+		case wakeAlertNeedsSwitch(kind) != needs[kind]:
+			t.Errorf("wakeAlertNeedsSwitch(%q) = %v, want %v", kind, wakeAlertNeedsSwitch(kind), needs[kind])
+		}
+	}
+	for k := range off {
+		if _, ok := kinds[k]; !ok {
+			t.Errorf("%q goes out with the switch off, and the code makes no such alert due", k)
+		}
+	}
+	for k := range needs {
+		if _, ok := kinds[k]; !ok {
+			t.Errorf("%q needs the switch, and the code makes no such alert due", k)
+		}
+	}
+	if !wakeAlertNeedsSwitch("a-kind-nobody-placed") {
+		t.Error("a kind in neither list goes out with the switch off; it should need the switch")
 	}
 }
