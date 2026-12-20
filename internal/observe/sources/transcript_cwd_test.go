@@ -1,6 +1,9 @@
 package sources
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestReadLastCwd(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -50,6 +53,28 @@ func TestReadLastTurnID(t *testing.T) {
 			`not json`,
 		}, "a-2"},
 		"no uuid anywhere": {[]string{userLine, cleanLine}, ""},
+		// Claude Code writes attachment lines far larger than the tail
+		// after a turn: the turn before them is still found.
+		"a turn followed by one line longer than the tail": {[]string{
+			`{"type":"user","uuid":"u-1","message":{"content":"do it"}}`,
+			bigLine("attachment", 3*TailBytes),
+		}, "u-1"},
+		"a turn followed by more than a chunk of long lines": {[]string{
+			`{"type":"user","uuid":"u-1","message":{"content":"do it"}}`,
+			`{"type":"user","uuid":"u-2","message":{"content":"right before the stop"}}`,
+			bigLine("attachment", turnIDChunk/2),
+			bigLine("attachment", turnIDChunk),
+			bigLine("api-request-blob", turnIDChunk+17),
+		}, "u-2"},
+		"a turn line that spans a chunk boundary": {[]string{
+			`{"type":"user","uuid":"u-1","message":{"content":"do it"}}`,
+			bigTurn("u-2", turnIDChunk+5),
+			bigLine("attachment", turnIDChunk-3),
+		}, "u-2"},
+		"only long lines with no turn": {[]string{
+			bigLine("attachment", turnIDChunk+1),
+			bigLine("attachment", 2*TailBytes),
+		}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := ReadLastTurnID(writeTranscript(t, tc.lines...))
@@ -61,4 +86,14 @@ func TestReadLastTurnID(t *testing.T) {
 	if _, err := ReadLastTurnID("relative/session.jsonl"); err == nil {
 		t.Error("ReadLastTurnID read a relative path")
 	}
+}
+
+// bigLine is a transcript line of typ about n bytes long that isn't a turn.
+func bigLine(typ string, n int) string {
+	return `{"type":"` + typ + `","uuid":"x","pad":"` + strings.Repeat("p", n) + `"}`
+}
+
+// bigTurn is a main-chain user turn line with uuid id, about n bytes long.
+func bigTurn(id string, n int) string {
+	return `{"type":"user","uuid":"` + id + `","message":{"content":"` + strings.Repeat("t", n) + `"}}`
 }

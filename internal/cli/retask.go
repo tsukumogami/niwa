@@ -1164,7 +1164,17 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 					return r.hookFailed(err)
 				}
 			}
-			turnBefore, _ = sources.ReadLastTurnID(r.transcript)
+			// Without the turn before, the read after the stop couldn't say
+			// whether a message reached the session in between, so it isn't
+			// stopped.
+			var terr error
+			if turnBefore, terr = sources.ReadLastTurnID(r.transcript); terr != nil || turnBefore == "" {
+				why := "it holds no turn"
+				if terr != nil {
+					why = terr.Error()
+				}
+				return r.hookFailed(wakeRefusal(wakeReasonCantTell, "the last turn of session %s's transcript can't be read before the stop (%s), so a message reaching it right before the stop couldn't be told; it wasn't stopped", v.SessionID, why))
+			}
 		}
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
@@ -1227,8 +1237,10 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		r.res.TurnID, _ = sources.ReadLastTurnID(r.transcript)
 		// A turn that started between the last read and the stop was cut
 		// short by it. The worker is still woken: its turn is due, and the
-		// cut message stays in the transcript for the session to see.
-		if idleWake && turnBefore != "" && r.res.TurnID != "" && r.res.TurnID != turnBefore {
+		// cut message stays in the transcript for the session to see. A read
+		// after the stop that finds no turn can't rule one out, so it counts
+		// as cut short too: that case is never silent.
+		if idleWake && r.res.TurnID != turnBefore {
 			r.res.CutShort = true
 		}
 	}

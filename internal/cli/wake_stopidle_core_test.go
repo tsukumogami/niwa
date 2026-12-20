@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
@@ -92,11 +93,60 @@ func TestWakeCoreFinalReadRefusesBeforeTheStop(t *testing.T) {
 // A message that lands between the last read and the stop: the session is
 // still resumed with its turn, and the result says the stop cut a turn
 // short. The message is planted at the stop itself, the latest point.
+//
+// Claude Code writes attachment lines far longer than a tail read after a
+// typed message, so the second case plants one after it: the turn is still
+// found and the stop is still said to have cut it short.
 func TestWakeCoreSaysAStopCutATurnShort(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after []string
+	}{
+		{name: "a message alone"},
+		{name: "a message followed by long lines", after: []string{
+			`{"type":"attachment","uuid":"x-1","pad":"` + strings.Repeat("p", 200<<10) + `"}`,
+			`{"type":"attachment","uuid":"x-2","pad":"` + strings.Repeat("p", 80<<10) + `"}`,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withStopIdleAllowed(t, true, true)
+			rf := newRetaskFixture(t, nil)
+			rf.writeTranscriptLines(t, tTurn("user", "u-1", "first task"), tTurn("assistant", "a-1", "done"))
+			rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
+			plantAtStop(t, rf, append([]string{tTurn("user", "u-2", "a message right before the stop")}, tc.after...)...)
+			res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
+			if err != nil || res.Outcome != retaskDelivered || !res.CutShort {
+				t.Fatalf("core = %+v, %v; want delivered and cut short", res, err)
+			}
+			if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
+				t.Errorf("stub log holds %d stops and %d wakes, want 1 and 1", stops, wakes)
+			}
+		})
+	}
+}
+
+// A transcript whose last turn can't be found before the stop: the read
+// after the stop couldn't tell whether a message landed in between, so the
+// session isn't stopped.
+func TestWakeCoreRefusesAStopWithNoTurnToCompare(t *testing.T) {
 	withStopIdleAllowed(t, true, true)
 	rf := newRetaskFixture(t, nil)
-	rf.writeTranscriptLines(t, tTurn("user", "u-1", "first task"), tTurn("assistant", "a-1", "done"))
+	rf.writeTranscriptLines(t, `{"type":"attachment","uuid":"x-1","pad":"p"}`)
 	rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
+	res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
+	var hr *retaskHookRefusal
+	if !errors.As(err, &hr) || hr.Reason != wakeReasonCantTell || res.Stopped {
+		t.Fatalf("core = %+v, %v; want refused %s with nothing stopped", res, err, wakeReasonCantTell)
+	}
+	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
+		t.Errorf("stub log holds %d stops and %d wakes, want none", stops, wakes)
+	}
+}
+
+// plantAtStop appends lines to the worker's transcript at the stop itself,
+// the latest point a message can land before it.
+func plantAtStop(t *testing.T, rf *retaskFixture, lines ...string) {
+	t.Helper()
 	inner := stopSessionFunc
 	t.Cleanup(func() { stopSessionFunc = inner })
 	stopSessionFunc = func(ctx context.Context, short string) error {
@@ -105,7 +155,7 @@ func TestWakeCoreSaysAStopCutATurnShort(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = f.WriteString(tTurn("user", "u-2", "a message right before the stop") + "\n")
+		_, err = f.WriteString(strings.Join(lines, "\n") + "\n")
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -113,12 +163,5 @@ func TestWakeCoreSaysAStopCutATurnShort(t *testing.T) {
 			return err
 		}
 		return inner(ctx, short)
-	}
-	res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
-	if err != nil || res.Outcome != retaskDelivered || !res.CutShort {
-		t.Fatalf("core = %+v, %v; want delivered and cut short", res, err)
-	}
-	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
-		t.Errorf("stub log holds %d stops and %d wakes, want 1 and 1", stops, wakes)
 	}
 }

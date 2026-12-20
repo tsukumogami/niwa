@@ -177,35 +177,71 @@ type turnIDLine struct {
 	UUID        string `json:"uuid"`
 }
 
-// ReadLastTurnID reads the last TailBytes of the transcript at path and
-// returns the uuid of its last main-chain turn line: the last line whose type
-// is "user" or "assistant", that isn't a subagent's, and that carries a uuid.
-// It returns "" when the tail holds no such line. The file is opened as
-// ReadTurnEnd opens it. The value is an identifier to compare, never shown.
+// turnIDChunk is how much of the transcript ReadLastTurnID reads at a time,
+// walking back from its end.
+const turnIDChunk = 1 << 20
+
+// ReadLastTurnID returns the uuid of the last main-chain turn line of the
+// transcript at path: the last line whose type is "user" or "assistant", that
+// isn't a subagent's, and that carries a uuid. It walks back from the end
+// until it finds one, however much comes after it: Claude Code writes
+// attachment and other lines far larger than TailBytes after a turn, and a
+// read of the tail alone would find no turn there. It returns "" only when
+// the whole file holds no such line. The file is opened as ReadTurnEnd opens
+// it. The value is an identifier to compare, never shown.
 func ReadLastTurnID(path string) (string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return "", errors.New("the transcript path is not absolute and clean")
 	}
-	tail, err := readTail(path, TailBytes, "the transcript")
+	f, info, err := openOwned(path, "the transcript")
 	if err != nil {
 		return "", err
 	}
-	lines := bytes.Split(tail, []byte("\n"))
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := bytes.TrimSpace(lines[i])
-		if len(line) == 0 {
-			continue
+	defer f.Close()
+	// head is the start of a line whose beginning lies before pos, carried
+	// to the next read back; every line after it was looked at already.
+	var head []byte
+	for pos := info.Size(); ; {
+		n := min(int64(turnIDChunk), pos)
+		pos -= n
+		block := make([]byte, n, n+int64(len(head)))
+		if _, err := f.ReadAt(block, pos); err != nil && err != io.EOF {
+			return "", fmt.Errorf("reading the transcript: %w", err)
 		}
-		var l turnIDLine
-		if json.Unmarshal(line, &l) != nil || l.IsSidechain || l.UUID == "" {
-			continue
+		block = append(block, head...)
+		lines := bytes.Split(block, []byte("\n"))
+		first := 0
+		if pos > 0 {
+			// The first piece may start mid-line: keep it for the next read.
+			first = 1
 		}
-		if l.Type != "user" && l.Type != "assistant" {
-			continue
+		for i := len(lines) - 1; i >= first; i-- {
+			if id := turnIDOf(lines[i]); id != "" {
+				return id, nil
+			}
 		}
-		return l.UUID, nil
+		if pos == 0 {
+			return "", nil
+		}
+		head = lines[0]
 	}
-	return "", nil
+}
+
+// turnIDOf is the uuid of line when it is a main-chain turn line, "" when it
+// isn't.
+func turnIDOf(line []byte) string {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return ""
+	}
+	var l turnIDLine
+	if json.Unmarshal(line, &l) != nil || l.IsSidechain || l.UUID == "" {
+		return ""
+	}
+	if l.Type != "user" && l.Type != "assistant" {
+		return ""
+	}
+	return l.UUID
 }
 
 // readTail returns the last max bytes of path, starting at a line boundary:
