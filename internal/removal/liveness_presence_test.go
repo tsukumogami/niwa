@@ -26,6 +26,17 @@ func writePresenceEntry(t *testing.T, jobsDir, body string) string {
 	return path
 }
 
+// rootWithMode returns a fresh jobs root set to mode, so a row doesn't depend
+// on the runner's umask.
+func rootWithMode(t *testing.T, mode os.FileMode) string {
+	t.Helper()
+	jobs := t.TempDir()
+	if err := os.Chmod(jobs, mode); err != nil {
+		t.Fatal(err)
+	}
+	return jobs
+}
+
 // A Claude Code session is gone only when a jobs root niwa trusts holds no
 // entry for it. An entry that exists and can't be read or decoded, and a root
 // that is missing, isn't a directory or is writable by others, each say
@@ -43,23 +54,31 @@ func TestSessionStatePresence(t *testing.T) {
 		reason []string
 	}{
 		{"an entry that names the session", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := rootWithMode(t, 0o700)
 			writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
 			return jobs
 		}, SessionLive, nil},
-		{"no entry at all", func(t *testing.T) string { return t.TempDir() }, SessionGone, nil},
+		{"no entry at all", func(t *testing.T) string { return rootWithMode(t, 0o700) }, SessionGone, nil},
+		// Under umask 002 the root is group-writable, with the user's own
+		// group: trusted, so the session reads as usual.
+		{"no entry under a root its own group can write", func(t *testing.T) string { return rootWithMode(t, 0o775) }, SessionGone, nil},
+		{"an entry under a root its own group can write", func(t *testing.T) string {
+			jobs := rootWithMode(t, 0o775)
+			writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
+			return jobs
+		}, SessionLive, nil},
 		{"an entry that doesn't decode", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := rootWithMode(t, 0o700)
 			writePresenceEntry(t, jobs, `{"sessionId":`)
 			return jobs
 		}, SessionUnreadable, []string{"job record", "state.json"}},
 		{"an entry that records no session id", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := rootWithMode(t, 0o700)
 			writePresenceEntry(t, jobs, `{"state":"idle"}`)
 			return jobs
 		}, SessionUnreadable, []string{"job record"}},
 		{"an entry that can't be opened", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := rootWithMode(t, 0o700)
 			path := writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
 			if err := os.Chmod(path, 0); err != nil {
 				t.Fatal(err)
@@ -68,7 +87,7 @@ func TestSessionStatePresence(t *testing.T) {
 			return jobs
 		}, SessionUnreadable, []string{"job record", "state.json"}},
 		{"an entry that is a directory", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := rootWithMode(t, 0o700)
 			if err := os.MkdirAll(filepath.Join(jobs, presenceSessionID, "state.json"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -96,13 +115,9 @@ func TestSessionStatePresence(t *testing.T) {
 			}
 			return link
 		}, SessionUnreadable, append([]string{"symlink"}, rootWayOut...)},
-		{"a jobs root others can write", func(t *testing.T) string {
-			jobs := t.TempDir()
-			if err := os.Chmod(jobs, 0o777); err != nil {
-				t.Fatal(err)
-			}
-			return jobs
-		}, SessionUnreadable, append([]string{"writable by others"}, rootWayOut...)},
+		{"a jobs root everyone can write", func(t *testing.T) string {
+			return rootWithMode(t, 0o777)
+		}, SessionUnreadable, append([]string{"writable by everyone (mode 0777)"}, rootWayOut...)},
 		{"no jobs root niwa can name", func(*testing.T) string { return "" }, SessionUnreadable, []string{"Claude Code's jobs directory", "niwa destroy <name>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,7 +157,7 @@ func TestSessionStateEntryReasonSurvivesTheCut(t *testing.T) {
 		t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
 	}
 	shown := ScrubEvidence(reason, 200)
-	if want := "job directory " + presenceSessionID + " is a symlink"; !strings.Contains(shown, want) {
+	if want := "the job directory " + presenceSessionID + " is a symlink"; !strings.Contains(shown, want) {
 		t.Errorf("the reason as the kept line shows it, %q, doesn't say %q", shown, want)
 	}
 	if !strings.HasSuffix(reason, jobs) {
