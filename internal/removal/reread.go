@@ -31,9 +31,9 @@ import (
 // records a snapshot of each repository's refs, HEADs and stashes and a hash
 // of every record under .niwa. The records are compared too, with the hash
 // the pass took before the rule judged the unit (ReadRecords), so a keep
-// record written while the gate ran keeps the unit. After the flip it takes the same snapshot
-// again, with the marker's own change to instance.json left out of the hash,
-// and compares the two. Any difference keeps the unit and puts the marker
+// record written while the gate ran keeps the unit. After the flip it takes
+// the same snapshot again, with the marker's own change to instance.json
+// left out of the hash, and compares the two. Any difference keeps the unit and puts the marker
 // back, and nothing is removed before that check has passed. The on-reap
 // command runs last, once the instance is gone.
 //

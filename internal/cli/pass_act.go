@@ -438,7 +438,11 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	// The records under .niwa as they are before any read the judgment
 	// makes, under the lock and after the prelude. The re-read compares its
 	// own hash of them with this one, so a record written or changed after
-	// the rule judged the unit (while the gate ran, say) keeps it.
+	// the rule judged the unit (while the gate ran, say) keeps it. Only an
+	// acting pass reaches the re-read, so a verdict-only pass reads nothing
+	// here and leaves records empty. Nothing niwa writes lands under .niwa
+	// between here and the re-read: the over step writes its mark before
+	// the unit is taken.
 	var records removal.Records
 	if !a.verdictOnly {
 		records = removal.ReadRecords(t.InstancePath)
@@ -999,10 +1003,10 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // guards; the two guards alone for a backstop unit), takes a fresh process
 // listing, and reads every repository the walk found again, comparing what
 // it reads with what the rule read. It compares the records under .niwa with
-// records, the hash taken before the rule judged the unit. It returns the
-// snapshot the check after the flip compares with, and every difference it
-// found. A unit on its mark must
-// still read stopped, and its mark must still be valid. A process in the
+// records, the hash takeUnit took before the rule judged the unit. It
+// returns the snapshot the check after the flip compares with, and every
+// difference it found. A unit on its mark must still read stopped, and its
+// mark must still be valid. A process in the
 // fresh listing that one of helpers matches by pid and start time is the
 // unit's own helper and isn't a difference.
 func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord, records removal.Records) (removal.Snapshot, []string, []string) {
