@@ -38,6 +38,11 @@ decision_provenance: inline-resolved
 
 Current
 
+The older-niwa guarantee below was built, but it is no longer required
+before general availability: niwa builds forward, and the change-in-place PRD no
+longer carries it. The passages on older readers record why the code is
+shaped as it is.
+
 ## Context and Problem Statement
 
 A dispatched session's authority lives in its authority record
