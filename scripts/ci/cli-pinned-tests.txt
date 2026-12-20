@@ -10,6 +10,8 @@
 # of either run below, placed largest first, each into the half with less
 # pinned time so far. The comment gives the higher of the two runs' times.
 #   run 50676180068 (085af15d), run 50679583788 (c8dabe2e)
+# The next test down, TestSourceInspect_GzipBombRejected at 14.0 s, fell
+# under the cut and is left to modulo 2.
 # Pinned time: half 0 125.2 s, half 1 123.5 s. To change the list, re-read
 # both halves' slowest-25 reports from recent runs and place again the same
 # way.
