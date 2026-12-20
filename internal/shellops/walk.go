@@ -93,6 +93,9 @@ type classifier struct {
 	// for text a shell runs as written, leaves it as it was. Every help
 	// shortcut must check it, a new one included.
 	noHelp bool
+	// argv0Given: the command being dispatched is run by exec or env with
+	// an option that may give it another name (exec -a).
+	argv0Given bool
 	// expanded counts the bytes the walk has built so far; the
 	// MaxExpansion comment lists what is charged.
 	expanded int
@@ -228,7 +231,7 @@ func (c *classifier) result() Result {
 			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar)
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
-			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
+			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
 		}),
 	}
 }

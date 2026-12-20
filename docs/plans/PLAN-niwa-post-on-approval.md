@@ -163,6 +163,13 @@ into the instance.
 - [ ] The first stage records `DraftEpochSHA` equal to `DispatchedSHA` in
   the same locked write; a staged record without `DraftEpochSHA` (written
   by an older niwa) refuses capture with `draft-not-current`.
+- [ ] Capture refuses with `draft-missing` when the instance holds no
+  `watch-review-draft.json`.
+- [ ] Capture refuses with `draft-not-current` while the review session may
+  still be writing the draft: it's in the middle of a turn, it's waiting on
+  a prompt, or niwa can't tell. A review whose session niwa has positively
+  seen isn't running, with no process left in its instance, isn't refused
+  for that.
 - [ ] A caller in or under any staged instance is refused with
   `caller-in-staged-instance`, through the helper `niwa watch decide`
   now shares, and `watch decide`'s own refusals are unchanged.
