@@ -3001,19 +3001,67 @@ SessionStart hooks (`niwa instance context` at the instance root and
 session's launch record, ask `koto session origin` which dispatcher the
 anchor names, and when it differs from the record run
 `koto session anchor correct`, which appends a `dispatcher_corrected` entry
-and writes the pointer under the recorded dispatcher. A match writes
-nothing, so running the hook twice leaves one correction. A session with no
-launch record, or a record that names no dispatcher, makes no koto call. A
+and writes the pointer under the recorded dispatcher. Running the hook twice
+leaves one correction, because the second run finds the first. A session with
+no launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
-hook: the hook's context says the correction was not written and why.
+hook: the hook's context says what koto command failed and why.
 
 `koto session origin` doesn't print the prefix of a dispatcher that hasn't
 changed since the anchor was opened. When the launch record has a prefix, the
 hook therefore runs `koto session anchor correct` even if the anchor names the
 right dispatcher, and koto compares the prefix it holds. The hook's context
-reports a correction only when koto prints `corrected=yes`. It also says
-nothing when the only difference was a prefix that koto's local backend
-doesn't keep, since the record is the same afterwards.
+reports a correction only when koto prints `corrected=yes`. It says nothing
+in two cases where the dispatcher was already right and only its prefix
+wasn't:
+
+- koto's local backend doesn't keep the prefix. It still appends a
+  `dispatcher_corrected` entry, and `koto session origin` reports `changed_by`
+  `correction` from then on, but the dispatcher is the same.
+- koto refuses to set the prefix because the dispatcher's own anchor isn't
+  there, and `koto config get session.backend` says `local`. Nothing is
+  written. On the cloud backend, or when koto doesn't name its backend, the
+  context says that the dispatcher is right but koto couldn't check its prefix,
+  because a wrong one can keep the worker's questions off its dispatcher's
+  list.
+
+When koto writes the prefix but the read that checks it fails, the context
+says that instead of reporting a correction.
+
+koto's own start hook opens the anchor, and it can run at the same time as
+niwa's. niwa waits up to two seconds for the anchor to exist, and goes on as
+soon as it does. The whole correction gets six seconds, inside the hook's own
+ten. While an open is still running, `koto session origin` can read
+`unrecorded` although koto's record names the dispatcher. niwa then goes by
+the dispatcher koto's refusal says is recorded: it corrects a wrong one, and
+says nothing about the right one once the open has linked it.
+
+An open that was cut short can leave the origin `unrecorded` from then on,
+because it never wrote the link from the anchor to its dispatcher. The
+dispatcher's list of open questions can then leave out the worker's. When niwa
+writes a correction, koto goes by that and the link isn't needed. When there is
+nothing to correct, the hook's context says at every start that the dispatcher
+is right but the link to it is missing, with koto's reason. For
+`link not found` it also names the command that writes the link:
+
+```bash
+koto session link anchor-<session id> --dispatched-by <dispatcher>
+```
+
+That command doesn't help when the reason is `link write failed`: koto goes by
+the failure it recorded, whatever links the anchor has.
+
+On the cloud backend koto can write a correction on this host and still fail to
+push it to the bucket. The context then reports the correction as written, and
+says which of two things happened. When koto exits 3 the push is still owed,
+and `koto session flush anchor-<session id>` tries it again. With any other
+exit code the bucket refused it, because the session was migrated, superseded
+or rebound, so a flush doesn't help.
+
+When koto refuses for another reason, the hook's context names the koto
+command and the error it gave, with the home directory shown as `~`. The text
+of a storage error is left out, because it can name an endpoint or a
+credential; the notice says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
