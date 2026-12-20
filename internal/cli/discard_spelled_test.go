@@ -102,7 +102,7 @@ func TestDiscard_CountsForASpelledInstanceName(t *testing.T) {
 // some disks open: in another letter case, and with the single character some
 // file systems fold to "st".
 var ownFileSpellings = []string{
-	".NIWA/instance.json",".niwa/INSTANCE.JSON",".niwa/in\ufb06ance.json", "job:STATE.JSON", "job:\ufb06ate.json",
+	".NIWA/instance.json", ".niwa/INSTANCE.JSON", ".niwa/in\ufb06ance.json", "job:STATE.JSON", "job:\ufb06ate.json",
 }
 
 // opensOwnFile skips the test unless this disk opens the unit's file at p,
