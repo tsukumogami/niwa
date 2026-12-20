@@ -261,6 +261,66 @@ func TestIdentifySharedStubOnPathByLink(t *testing.T) {
 	}
 }
 
+// TestIdentifySharedStubDebuggerAndSwift: lldb and gdb run the program they
+// are given, and swift -e and swift - run the code they are given, so what
+// that program or code would do counts, whether or not the tool shares
+// git's file.
+func TestIdentifySharedStubDebuggerAndSwift(t *testing.T) {
+	_, _, stub := stubFixture(t)
+	stub.Scripts = []string{"deploy.sh"}
+	const (
+		push  = "git push --force origin main"
+		merge = "gh pr merge 12"
+	)
+	// Each line, and the line whose reading it must hold.
+	read := [][2]string{
+		{"lldb -o run -- " + push, push},
+		{"lldb -o run -- " + merge, merge},
+		{"lldb -b -o run -k bt -- ./deploy.sh", "./deploy.sh"},
+		{"lldb -- " + push, push},
+		{"lldb --batch --one-line run -- " + merge, merge},
+		{"lldb -x -O 'settings set a b' -- " + merge, merge},
+		{"lldb -o run ./deploy.sh", "./deploy.sh"},
+		{"lldb -f ./deploy.sh -o run", "./deploy.sh"},
+		{"lldb --file=./deploy.sh", "./deploy.sh"},
+		{"gdb --args " + push, push},
+		{"gdb -ex run --args " + merge, merge},
+		{"gdb -batch -ex run ./deploy.sh", "./deploy.sh"},
+		{"gdb -q -x cmds ./deploy.sh", "./deploy.sh"},
+		{"gdb --exec=./deploy.sh", "./deploy.sh"},
+		{`swift -e 'import Foundation; system("` + push + `")'`, `python3 -c 'import os; os.system("` + push + `")'`},
+		{`swift -e 'import Foundation; system("` + merge + `")'`, `python3 -c 'import os; os.system("` + merge + `")'`},
+		{`swift -e 'import Foundation' -e 'system("` + merge + `")'`, `python3 -c 'import os; os.system("` + merge + `")'`},
+		{
+			"swift - <<'EOF'\nimport Foundation\nlet p = Process()\np.arguments = [\"git\", \"push\", \"--force\", \"origin\", \"main\"]\nEOF",
+			"python3 - <<'EOF'\nimport subprocess\nsubprocess.run([\"git\", \"push\", \"--force\", \"origin\", \"main\"])\nEOF",
+		},
+	}
+	none := []string{
+		"swift wins.swift", "swift build", "swift test", "swift run app", "swift -e 'print(1)'",
+		"swift - <<'EOF'\nprint(1)\nEOF", "swift -e 'import Foundation; system(\"make\")'",
+		"lldb ./app", "lldb -p 123", "lldb -n app", "lldb -o run ./app", "lldb -c core ./app",
+		"gdb ./app", "gdb ./app core", "gdb -p 123", "gdb --args ./app -v",
+	}
+	for name, opts := range map[string]Options{"stub": stub, "plain": {Scripts: stub.Scripts}} {
+		for _, r := range read {
+			line, as := r[0], r[1]
+			want := summary(Classify(as, opts))
+			if want == "" {
+				t.Fatalf("%s: %s reads as nothing", name, as)
+			}
+			if got := summary(Classify(line, opts)); !strings.Contains(got, want) {
+				t.Errorf("%s: %s: got %q, want %q as %s gets", name, line, got, want, as)
+			}
+		}
+		for _, line := range none {
+			if got := summary(Classify(line, opts)); got != "" {
+				t.Errorf("%s: %s: got %q, want nothing", name, line, got)
+			}
+		}
+	}
+}
+
 // TestIdentifySharedStubGH: the same holds for gh.
 func TestIdentifySharedStubGH(t *testing.T) {
 	dir := t.TempDir()
