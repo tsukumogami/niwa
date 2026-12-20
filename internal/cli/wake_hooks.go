@@ -35,8 +35,15 @@ import (
 // never stops it. A limit, or the switch off, records the wake held under
 // its reason and refuses. A limit is named before the switch, since turning
 // the switch on wouldn't release it. PreDeliver makes the final reads of the wait, the
-// wake limit, the quiet period and the switch, and then claims the wait, as
-// its last step, so a refusal anywhere before the claim leaves no claim.
+// wake limit, the quiet period and the switch, and then claims the wait, so
+// a refusal anywhere before the claim leaves no claim. For a niwa watch
+// review one step follows the claim: the review's koto wait is ended, last,
+// so the wait stands through every check that could still refuse the turn.
+// A refusal after that step finds the claim on record, and PostCommit
+// settles it from what the clear did: a wait still standing puts the record
+// back as before the claim, while a wait that ended (wait-cleared-unsent) or
+// that niwa can't tell about (wait-clear-unknown) is spent, since no wake
+// can come for it.
 // PostCommit settles the claim: delivered when the turn was taken,
 // sent-unconfirmed when a wake ran whose outcome couldn't be confirmed, and
 // back to the record as it was before the claim when nothing was sent, so a
