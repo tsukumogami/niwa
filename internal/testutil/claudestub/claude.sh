@@ -290,7 +290,9 @@ wake() {
     return 0
   fi
 
-  transcript "$wk_cwd" "$wk_sid" "$wk_prompt"
+  # The continued session's transcript is in the folder of the directory the
+  # wake ran from, which is the only one Claude Code looks in.
+  transcript "$(pwd -P)" "$wk_sid" "$wk_prompt"
   case "$(knob WAKE)" in
     dead) ;;
     vanish) : > "$wk_dir/hidden" ;;

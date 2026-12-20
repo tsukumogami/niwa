@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/onboard"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -154,6 +155,14 @@ func retaskGoldenCases() []retaskGoldenCase {
 				if err := os.Remove(sessionattach.TranscriptPath(rf.home, rf.instancePath(), resumeTestSessionID)); err != nil {
 					t.Fatal(err)
 				}
+			},
+		},
+		{
+			// The transcript is a worktree's that isn't there.
+			name: "transcript-dir-gone", word: retaskTranscriptDirGone,
+			before: func(t *testing.T, rf *retaskFixture) {
+				wt := filepath.Join(rf.instancePath(), ".niwa", "worktrees", "niwa-abcd1234")
+				moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 			},
 		},
 		{
@@ -375,9 +384,10 @@ func retaskGoldenText(code int, stdout, stderr string) string {
 	return fmt.Sprintf("exit: %d\n-- stdout --\n%s-- stderr --\n%s", code, stdout, stderr)
 }
 
-// normalizeGolden writes the scratch workspace root as $ROOT and the scratch
-// home as $HOME.
+// normalizeGolden writes the scratch workspace root as $ROOT, or as
+// $ENCODED_ROOT in a project folder's name, and the scratch home as $HOME.
 func (rf *retaskFixture) normalizeGolden(s string) string {
+	s = strings.ReplaceAll(s, claudeconfig.EncodeProjectDir(rf.root), "$ENCODED_ROOT")
 	s = strings.ReplaceAll(s, rf.root, "$ROOT")
 	s = strings.ReplaceAll(s, rf.home, "$HOME")
 	// A hold's age grows with the clock.

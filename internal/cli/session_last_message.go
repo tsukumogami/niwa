@@ -18,8 +18,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 )
 
 // niwa sessions <target> --last-message: what a dispatched Claude Code
@@ -248,7 +248,7 @@ func lastMessageCommand(out io.Writer, jsonOut bool, c sessionCandidate, target 
 	if err != nil {
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoTranscript, "niwa reads a transcript only under the account's own home, and %s", err)
 	}
-	msg, err := readLastMessage(sessionattach.TranscriptPathIn(claudeDir, c.InstancePath, c.SessionID))
+	msg, err := readLastMessage(transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeDir, Instance: c.InstancePath, SessionID: c.SessionID, Deep: true}))
 	switch {
 	case errors.Is(err, errNoMessage):
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoMessage, "its transcript holds no message from the session in the last %d MiB", activity.MaxRead>>20)

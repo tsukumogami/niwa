@@ -17,6 +17,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -47,6 +48,7 @@ var resumeRefusalWords = []string{
 	retaskInvalidRecord,
 	retaskInstanceOccupied,
 	retaskTranscriptGone,
+	retaskTranscriptDirGone,
 	retaskStateUnknown,
 	retaskPolicyTightened,
 	retaskAgentUnsupported,
@@ -163,6 +165,14 @@ func resumeGoldenCases() []resumeGoldenCase {
 				if err := os.Remove(sessionattach.TranscriptPath(f.home, f.instancePath(), resumeTestSessionID)); err != nil {
 					t.Fatal(err)
 				}
+			},
+		},
+		{
+			// The transcript is a worktree's that isn't there.
+			name: "transcript-dir-gone", word: retaskTranscriptDirGone,
+			before: func(t *testing.T, f *resumeFixture) {
+				wt := filepath.Join(f.instancePath(), ".niwa", "worktrees", "niwa-abcd1234")
+				moveTranscript(t, f.home, f.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 			},
 		},
 		{
@@ -373,9 +383,11 @@ func runResumeGoldenCase(t *testing.T, c resumeGoldenCase) (*resumeFixture, stri
 	return f, f.normalizeResumeGolden(retaskGoldenText(code, stdout, stderr))
 }
 
-// normalizeResumeGolden writes the scratch workspace root as $ROOT, the
-// scratch home as $HOME and the repository's commit as $COMMIT.
+// normalizeResumeGolden writes the scratch workspace root as $ROOT, or as
+// $ENCODED_ROOT in a project folder's name, the scratch home as $HOME and the
+// repository's commit as $COMMIT.
 func (f *resumeFixture) normalizeResumeGolden(s string) string {
+	s = strings.ReplaceAll(s, claudeconfig.EncodeProjectDir(f.root), "$ENCODED_ROOT")
 	s = strings.ReplaceAll(s, f.root, "$ROOT")
 	s = strings.ReplaceAll(s, f.home, "$HOME")
 	if f.bareHead != "" {

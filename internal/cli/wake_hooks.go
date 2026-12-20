@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -664,7 +663,7 @@ func wakeStoppedOnPurposeOf(s workerSnapshot) (bool, error) {
 	if !note.StoppedOnPurpose() {
 		return false, nil
 	}
-	last, ok := lastTranscriptTurn(sessionattach.TranscriptPath(userHomeDir(), v.InstancePath, v.running()))
+	last, ok := lastTranscriptTurn(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if !ok {
 		return true, nil
 	}

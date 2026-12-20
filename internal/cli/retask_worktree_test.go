@@ -128,7 +128,7 @@ func TestRetaskLeavesTaskOutsideWorktree(t *testing.T) {
 // the shell would split, so the worker can run it as written.
 func TestWorktreeNoteQuotesPath(t *testing.T) {
 	p := "/work/my inst/.niwa/worktrees/niwa-abcd1234"
-	note := worktreeNote(p)
+	note := worktreeNote(p, "/work/my inst", "/work/my inst")
 	if want := "env -C '" + p + "' <command>"; !strings.Contains(note, want) {
 		t.Errorf("worktreeNote(%q) = %q, want it to hold %q", p, note, want)
 	}

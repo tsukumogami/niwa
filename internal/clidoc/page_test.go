@@ -629,6 +629,8 @@ var reasonsThatKeepNothing = map[string]bool{
 	"instance-occupied": true,
 	"transcript-gone":   true,
 	"job-entry-gone":    true,
+	// A wake that can't start.
+	"transcript-dir-gone": true,
 	// A folder or workspace the command couldn't start in.
 	ReasonFolderMissing:    true,
 	ReasonMidRefresh:       true,

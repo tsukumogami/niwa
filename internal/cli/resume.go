@@ -24,12 +24,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -458,24 +458,23 @@ func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string
 
 // checkWorkerInstance is the instance check both verbs make once they hold
 // the instance's lock: whether the instance is there (present), refusing when
-// something else occupies its path, and whether the session's transcript is.
-func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID string) (bool, error) {
+// something else occupies its path, and where the session's transcript is
+// (findWorkerTranscript). sessionID is the id the session runs under, jobID
+// the one its job state is kept under.
+func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID, jobID string) (bool, sessiontranscript.Found, error) {
 	present, err := instancePresent(instancePath, instanceName)
 	if err != nil {
-		return false, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
+		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
 	}
 	home := userHomeDir()
 	if home == "" {
-		return false, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
+		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
 	}
-	transcript := sessionattach.TranscriptPath(home, instancePath, sessionID)
-	if _, err := os.Lstat(transcript); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, workerRefuse(verb, arg, retaskTranscriptGone, "the transcript of session %s is gone, so there is nothing to %s", sessionID, verb)
-		}
-		return false, workerRefuse(verb, arg, retaskTranscriptGone, "reading the transcript of session %s: %v", sessionID, err)
+	found, err := findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID)
+	if err != nil {
+		return false, found, err
 	}
-	return present, nil
+	return present, found, nil
 }
 
 func runResume(cmd *cobra.Command, args []string) error {
@@ -529,10 +528,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
-	present, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID)
+	present, transcript, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID, rec.SessionID)
 	if err != nil {
 		return refuse(err)
 	}
+	// Claude Code finds a session from the directory its transcript belongs
+	// to: the instance root, or the worktree the session moved into.
+	launchDir := transcript.Dir
 	home := userHomeDir()
 
 	rows, err := listClaudeSessionsFunc(cmd.Context())
@@ -680,7 +682,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// resume-launch arguments before anything is restored.
 	argv := reentryResumeArgs(spec, resumeLaunch{
 		SessionID:      rec.SessionID,
-		Workdir:        instancePath,
+		Workdir:        launchDir,
 		PermissionMode: mode,
 		SessionName:    rec.SessionName,
 		Model:          rec.Model,
@@ -792,7 +794,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		rec.PermissionMode = mode
 	}
-	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
+	if err := resumeLaunchFunc(cmd.Context(), bin, argv, launchDir, env); err != nil {
 		unrecordMode()
 		unmap()
 		undoLaunch()
@@ -822,7 +824,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// stale.
 	shortID := ""
 	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
-	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, instancePath, resumeCaptureTimeout, nil, 0); err != nil {
+	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
 		if id != rec.SessionID {

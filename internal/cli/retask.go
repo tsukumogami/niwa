@@ -20,11 +20,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -257,21 +257,25 @@ const (
 	retaskInstanceGone     = "instance-gone"
 	retaskInstanceOccupied = "instance-occupied"
 	retaskTranscriptGone   = "transcript-gone"
-	retaskJobEntryGone     = "job-entry-gone"
-	retaskStateUnknown     = "state-unknown"
-	retaskHeldForPerson    = "held-for-person"
-	retaskBusy             = "busy"
-	retaskPolicyTightened  = "policy-tightened"
-	retaskOptionsDrift     = "options-drift"
-	retaskStraySession     = "stray-session"
-	retaskConcurrency      = "concurrency"
-	retaskAgentUnsupported = "agent-unsupported"
-	retaskBuildForks       = "build-forks"
-	retaskStopFailed       = "stop-failed"
-	retaskSettleTimeout    = "settle-timeout"
-	retaskCopyStarted      = "copy-started"
-	retaskCopyLeft         = "copy-left"
-	retaskWakeUnconfirmed  = "wake-unconfirmed"
+	// retaskTranscriptDirGone is a session whose transcript is whole and
+	// whose directory, a worktree since removed, is gone: a wake from
+	// anywhere else wouldn't find it.
+	retaskTranscriptDirGone = "transcript-dir-gone"
+	retaskJobEntryGone      = "job-entry-gone"
+	retaskStateUnknown      = "state-unknown"
+	retaskHeldForPerson     = "held-for-person"
+	retaskBusy              = "busy"
+	retaskPolicyTightened   = "policy-tightened"
+	retaskOptionsDrift      = "options-drift"
+	retaskStraySession      = "stray-session"
+	retaskConcurrency       = "concurrency"
+	retaskAgentUnsupported  = "agent-unsupported"
+	retaskBuildForks        = "build-forks"
+	retaskStopFailed        = "stop-failed"
+	retaskSettleTimeout     = "settle-timeout"
+	retaskCopyStarted       = "copy-started"
+	retaskCopyLeft          = "copy-left"
+	retaskWakeUnconfirmed   = "wake-unconfirmed"
 	// retaskWokeWithDrift is a wake that continued the same session but left
 	// saved options that differ from the launch record, the model above all:
 	// Claude Code writes the model a session resolved at startup into its own
@@ -294,6 +298,7 @@ var retaskStateWords = []string{
 	retaskInstanceGone,
 	retaskInstanceOccupied,
 	retaskTranscriptGone,
+	retaskTranscriptDirGone,
 	retaskJobEntryGone,
 	retaskStateUnknown,
 	retaskHeldForPerson,
@@ -552,6 +557,17 @@ type workerSnapshot struct {
 	Row      claudeSessionRow
 	Activity watch.JobActivity
 	Options  []string // the job's saved options
+	// WakeDir is the directory the worker's transcript belongs to, where the
+	// wake starts. Empty means the instance root.
+	WakeDir string
+}
+
+// wakeDir is where the wake starts: WakeDir, or the instance root.
+func (s workerSnapshot) wakeDir() string {
+	if s.WakeDir != "" {
+		return s.WakeDir
+	}
+	return s.View.InstancePath
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
@@ -867,8 +883,9 @@ type retaskRun struct {
 	// wakeOut holds the wake's standard error once the wake has run, and is
 	// nil before it.
 	wakeOut *wakeTail
-	// transcript is the worker's transcript path.
-	transcript string
+	// transcript is the worker's transcript path, and wakeDir the directory
+	// it belongs to (findWorkerTranscript).
+	transcript, wakeDir string
 	// pending are the calls the transcript's last turn left unanswered when
 	// classify read it before the stop, which the stop note names and which
 	// are label evidence only. A read that failed leaves it empty.
@@ -1085,6 +1102,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		if res, err := r.checkHold(true); err != nil {
 			return res, err
 		}
+		// (5a') Where the transcript is now that nothing writes to it.
+		if res, err := r.relocateTranscript(); err != nil {
+			return res, err
+		}
+		snap.WakeDir = r.wakeDir
 		// (5c) The stop's time and the turn it left the transcript on, for a
 		// caller that finishes the wake later. A transcript that can't be
 		// read leaves the turn id empty.
@@ -1170,11 +1192,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 
 	// (8) The commit point. The deliverer sends the resume with the task and
 	// nothing else: nothing approves, denies or answers a call. A worker
-	// whose last turns ran in a niwa worktree is told which one, since the
-	// wake brings it back at the instance root.
+	// whose last turns ran in a niwa worktree is told which one, unless the
+	// wake brings it back there.
 	task := composeTask(noticeTask(c.Kind, notice, c.Prompt), r.declined, r.namesLost)
-	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" {
-		task = worktreeNote(wt) + task
+	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" && !pathWithin(workspace.CanonicalPath(snap.wakeDir()), workspace.CanonicalPath(wt)) {
+		task = worktreeNote(wt, v.InstancePath, snap.wakeDir()) + task
 	}
 	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
@@ -1318,7 +1340,7 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 			return r.refuse(retaskInvalidRecord, "the id session %s runs under changed while retask was reading it", v.SessionID)
 		}
 	}
-	present, err := checkWorkerInstance(verbRetask, r.target, v.InstancePath, name, v.running())
+	present, transcript, err := checkWorkerInstance(verbRetask, r.target, v.InstancePath, name, v.running(), v.SessionID)
 	if err != nil {
 		return r.fail(err)
 	}
@@ -1332,8 +1354,38 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	if r.jobsDir == "" {
 		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(v.Spec.Records, home, os.Getenv))
 	}
-	r.transcript = sessionattach.TranscriptPath(home, v.InstancePath, v.running())
+	return r.useTranscript(transcript)
+}
+
+// useTranscript takes found as the worker's transcript and its directory as
+// where the wake starts.
+func (r *retaskRun) useTranscript(found sessiontranscript.Found) (retaskResult, error) {
+	v := r.v
+	// A review's own settings, its withheld permissions among them, are in
+	// the instance root's .claude, which Claude Code reads from the directory
+	// it starts in. So a review is only ever woken at the root. Only a
+	// review's view sets WithholdCredentials.
+	if v.WithholdCredentials && found.Dir != filepath.Clean(v.InstancePath) {
+		return r.refuse(retaskStateUnknown, "the transcript of review session %s is at %s, so a wake would start in %s, where the review's own settings don't apply%s", v.running(), found.Path, found.Dir, r.stoppedSuffix())
+	}
+	r.transcript, r.wakeDir = found.Path, found.Dir
 	return r.res, nil
+}
+
+// relocateTranscript looks the transcript up again once a live worker has
+// stopped: a worker stopped mid-turn can have entered a worktree since the
+// first look, which moves its transcript.
+func (r *retaskRun) relocateTranscript() (retaskResult, error) {
+	v := r.v
+	found, err := findWorkerTranscript(verbRetask, r.target, userHomeDir(), v.InstancePath, v.running(), v.SessionID)
+	if err != nil {
+		var wr *workerRefusal
+		if errors.As(err, &wr) {
+			wr.Detail += r.stoppedSuffix()
+		}
+		return r.fail(err)
+	}
+	return r.useTranscript(found)
 }
 
 // checkBuild is step 2.
@@ -1361,7 +1413,7 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 // check.
 func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskResult, error) {
 	v := r.v
-	snap := workerSnapshot{View: v}
+	snap := workerSnapshot{View: v, WakeDir: r.wakeDir}
 	fail := func(state, format string, args ...any) (workerSnapshot, retaskResult, error) {
 		res, err := r.refuse(state, format, args...)
 		return snap, res, err

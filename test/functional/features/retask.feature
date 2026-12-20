@@ -41,6 +41,33 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-THREE"
     And the worker is still one session under its dispatch handle
 
+  # A session that enters a worktree can have its transcript moved to the
+  # worktree's project folder, and Claude Code finds it only from there.
+  @critical
+  Scenario: niwa retask wakes a worker in the worktree its transcript moved to
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker is stopped with its job entry kept
+    And the worker's transcript moves to a worktree of its instance
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 0
+    And the worker woke in that worktree
+    And the worker is still one session under its dispatch handle
+    When the retask worker is stopped with its job entry kept
+    And that worktree is removed
+    And I retask the worker by instance name with "FOLLOW-UP-TWO"
+    Then the exit code is 1
+    And the error output contains "transcript-dir-gone"
+
   # A keep-alive-armed worker reads as working while it waits, with only its
   # session_cron self-wake in flight. It is the main case retask exists for, so
   # a classifier that read it as busy would fail here with busy.

@@ -2193,10 +2193,11 @@ The store sits outside every instance and outside `.niwa/`, so `niwa destroy`
 and the on-reap command leave it alone. It's there so a worker can be brought
 back in the posture it was dispatched with after its instance is gone.
 
-A reap removes a Claude Code worker's record once its transcript,
-`~/.claude/projects/<encoded instance path>/<session id>.jsonl`, no longer
-exists. It keeps the record when the transcript exists, when the transcript's
-directory can't be read, when `~/.claude/projects` itself is missing, when the
+A reap removes a Claude Code worker's record once its transcript no longer
+exists in any folder [it could be in](#where-the-transcript-is). It keeps the
+record when the transcript exists, when a file or folder it could be can't be
+read, when a file with the session's name is there that niwa doesn't accept as
+the worker's, when `~/.claude/projects` itself is missing, when the
 record is under an hour old, and for an agent whose transcripts niwa doesn't
 know how to find. A file it can't read, or whose name isn't a dispatch id, is
 left in place with one warning line naming it.
@@ -2293,7 +2294,9 @@ A record is read as input, not trusted because niwa wrote it. Resume refuses,
 naming the argument and before it restores, maps or launches anything, when:
 
 - no record matches, or more than one does (it lists them);
-- the session's transcript is gone, or Claude Code lists the session as
+- the session's transcript is gone, is there and can't be used, or belongs to
+  a directory that is gone ([where the transcript
+  is](#where-the-transcript-is)), or Claude Code lists the session as
   running (or can't list its sessions);
 - the instance is there and Claude Code still lists the session's job entry,
   stopped (that worker is `niwa retask`'s);
@@ -2331,7 +2334,40 @@ naming the argument and before it restores, maps or launches anything, when:
 
 The instance path is always the workspace root joined with the recorded
 instance name, which must be a dispatch instance's name, and the transcript
-path is derived from it, so a record can't point either anywhere else.
+has to belong to a directory at or inside it, so a record can't point either
+anywhere else.
+
+### Where the transcript is
+
+Claude Code keeps a transcript at
+`~/.claude/projects/<encoded directory>/<session id>.jsonl`, in a folder named
+after the session's working directory. A worker starts at the instance root,
+but a session that enters a worktree can have its transcript moved to that
+worktree's folder. So niwa looks in the instance root's folder, in the folders
+Claude Code's job state names for the session, and in any other project folder
+whose name begins as the instance's does. The session watcher, which asks
+about every session on every pass, and the resumed-turn hook look only in the
+first two.
+
+The encoding turns every character but a letter or digit into `-`, so a
+folder's name doesn't say which directory it stands for. Outside the instance
+root's folder, niwa accepts a file only when it has the session's exact id and
+a working directory recorded in the transcript itself, or else in the job
+state, encodes to that folder and is inside the instance with symlinks
+resolved. In the instance root's folder a file is accepted unless its own
+lines name a directory outside the instance that shares the folder.
+
+When two folders hold an accepted file, the one whose last turn is the latest
+is the current one: a transcript is only appended to, so that is the one the
+session last wrote, and waking it from the other would lose the turns since.
+Modification times decide only when one of them has no dated turn.
+
+`niwa retask` and `niwa resume` start the session in the directory its
+transcript belongs to, since that is the only place Claude Code finds it. A
+session started in a worktree reads that worktree's Claude Code settings,
+which niwa installs there too, rather than the instance root's. A `niwa watch`
+review's own settings are only at its instance root, so a review whose
+transcript belongs anywhere else is refused as `state-unknown`.
 
 ### `niwa retask`
 
@@ -2406,18 +2442,21 @@ still refused. Under the instance's lock, it:
    and before the stop refuses `held-for-person` and leaves the worker
    stopped. A worker that was already stopped isn't stopped again, and gets no
    note;
-4. reads the transcript again, now that the worker is stopped, and works out
-   which calls were left open and how to label each one (below);
+4. finds the transcript again if it stopped the worker, which can have entered
+   a worktree since step 2, reads it, and works out which calls were left open
+   and how to label each one (below);
 5. runs exactly `claude --bg --resume <session id> -- <task>` from the
-   instance, with no other argument, so Claude Code re-applies the saved
-   options and continues the session under the same id. The wake's
-   environment carries `ANTHROPIC_MODEL` set to the saved `--model`, over any
+   directory [the transcript belongs to](#where-the-transcript-is), the
+   instance root unless the session moved, with no other argument, so Claude
+   Code re-applies the saved options and continues the session under the same
+   id. The wake's environment carries `ANTHROPIC_MODEL` set to the saved `--model`, over any
    value in your own environment. The task is your
    prompt, with the block that names the declined calls in front of it when
-   there were any. The woken session starts at the instance root, so when the
-   transcript's last line records a directory inside a niwa worktree of this
-   instance, one with an active record under `.niwa/sessions/`, a line in
-   front of the task names that worktree and says to run commands there with
+   there were any. When the wake doesn't start in the worktree the worker was
+   in, that is, when the transcript's last line records a directory inside a
+   niwa worktree of this instance, one with an active record under
+   `.niwa/sessions/`, and the wake starts outside it, a line in front of the
+   task names that worktree and says to run commands there with
    `env -C <worktree>` (EnterWorktree refuses a niwa worktree);
 6. checks the listing (every 500 ms, for up to 20 seconds) until the same
    session is running, and removes a copy the wake started instead;
@@ -2602,6 +2641,9 @@ What retask can't read costs names, not the wake:
 
 - A transcript that is gone refuses `transcript-gone` before the stop, as it
   always did: there is nothing to continue.
+- A transcript in a worktree's folder that can't be read refuses
+  `state-unknown`, since niwa can't tell whether it is the current one. The
+  next rule is for one in the instance root's folder.
 - A transcript that can't be read after the stop, or whose last 64 KiB don't
   reach back to the last turn's calls, still wakes the worker. The block
   names any call the first read found and adds a line saying niwa couldn't
@@ -2771,7 +2813,8 @@ so a script can act on them.
 | `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. It's also the answer when no record that passes its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) matches and the store holds records that fail them: niwa reads none of those, so it can't tell whether one is the target, and names them. | Inspect the record under `.niwa-launch/`. |
 | `instance-gone` | The instance directory is gone. Retask never restores one. | `niwa resume <target> <prompt>`. |
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
-| `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
+| `transcript-gone` | No transcript of the session exists that retask accepts as this worker's ([where the transcript is](#where-the-transcript-is)). The error names the folders it looked in, and any file it didn't accept. | Nothing to continue; dispatch again. |
+| `transcript-dir-gone` | The transcript is there, but the directory it belongs to, a worktree since removed, is gone. The error names both. Claude Code finds a session only from its own directory, so a wake from anywhere else would start another one. | Put the directory back (the worktree, or an empty directory at that path) and retask again, or dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `niwa sessions <target>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
