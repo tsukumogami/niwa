@@ -162,7 +162,9 @@ give sessions a way to start work with more than they may give.
   launcher may not give is refused with the same refusal a child dispatch
   gets, and one that asks for something the launcher may pass on without
   holding is allowed as a child's is. With no `--level`, the session takes the
-  launcher's level when that is narrower, as a child does.
+  launcher's level when that is narrower, as a child does. A pass-on right is
+  the exception: a child dispatch from a session can't ask for one at all,
+  and a parentless one is checked as R16a says.
 - **R5. The launcher isn't read again.** After launch no read of a parentless
   session's authority (`niwa authority check`, `niwa authority show`, the
   workspace gate, a dispatch the session runs, a change a person makes to it)
@@ -265,13 +267,13 @@ give sessions a way to start work with more than they may give.
   the new session can give that authority to sessions it starts, as a
   successor to the launcher would need. Asking for the right for an authority
   the launcher neither holds nor may pass on is refused with
-  `past-dispatcher` (R4). A session still can't give the right to a child it
+  `past-dispatcher`. A session still can't give the right to a child it
   dispatches; only a person does. A right given this way stays after launch
   (R5). Given for an authority the launcher only may pass on, the right
   travels one hop further than the pass-on feature's one-hop rule allows; this
   is the one exception to it. Whether a session that received the right this
   way may give it on again, at launch, to a parentless session of its own is
-  an open question for the owner; until it is answered, it may not.
+  an open question for the owner, answered before this is built.
 
 ### The option and its errors
 

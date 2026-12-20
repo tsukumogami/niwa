@@ -330,9 +330,11 @@ on (R16a). Anything else is refused with `past-dispatcher`. A child dispatch
 from an identified session is still refused `person-only`, and a dispatch
 from an agent session niwa can't identify `caller-unplaced`. Whether a
 session that received the right this way may give it again, at launch, to a
-parentless session of its own is an open question for the owner; until it
-is answered the build refuses it, which needs the record to keep the
-`dispatch` source a launch gift was given by apart from a person's grant.
+parentless session of its own is an open question for the owner, answered
+before step 1 is built. Allowing it needs nothing new; refusing it needs a
+mark on each pass-on entry saying it was a launch gift, since today an entry
+holds only `authority` and `since` and can't tell a launch gift from a right
+a person gave. The answer decides whether that mark is added.
 
 **After launch, the live walk stops at the session.** `dispatchersOf` in
 `internal/cli/grant_resolve.go` is the one function that lists the dispatches
@@ -696,9 +698,10 @@ later reads (IsParentless: true unless both root copies say child
 ### Components
 
 - **`internal/cli/dispatch.go`, `dispatch_authority.go`**: the `--no-parent`
-  flag; the launcher's share read from its root record for it (`instanceCap`,
-  `sessionCap`); `passOnCaller` letting an identified launcher's
-  `--no-parent --pass-on` through, and `passOnDispatcher` checking it against
+  flag; the launcher's share read from its root record for it (`sessionCap`,
+  and `instanceCap` only for a session a person bound at an instance root);
+  `passOnCaller` letting an identified launcher's `--no-parent --pass-on`
+  through, and `passOnDispatcher` checking it against
   `Held` plus `PassOn` from the launcher's root-record cap; grant sources
   recorded
   as asked for; option checks moved ahead of `config.AuthorityPolicy`;
