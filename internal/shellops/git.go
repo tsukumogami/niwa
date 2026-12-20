@@ -135,6 +135,41 @@ func (c *classifier) gitConfigPairs(inv *gitInvocation, sc *scope, depth int, ar
 	}
 }
 
+// gitRm records the paths git rm deletes from the work tree. --cached
+// removes them from the index only, and -n (--dry-run) removes nothing.
+// git's option parser takes options among the paths up to --, and short
+// options in clusters (-rn). A path or option known only at run time, or a
+// pathspec file, is left out as rm's is (writer).
+func (c *classifier) gitRm(args []arg, sc *scope, via string) {
+	var paths []arg
+	options := true
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		switch {
+		case !options:
+			paths = append(paths, a)
+		case !a.literal:
+		case a.val == "--":
+			options = false
+		case a.val == "--cached", a.val == "--dry-run":
+			return
+		case strings.HasPrefix(a.val, "--pathspec-from-file"):
+			if !strings.Contains(a.val, "=") {
+				j++
+			}
+		case strings.HasPrefix(a.val, "--"):
+		case strings.HasPrefix(a.val, "-") && a.val != "-":
+			if strings.Contains(a.val[1:], "n") {
+				return
+			}
+		default:
+			paths = append(paths, a)
+		}
+	}
+	// As for rm "$f": a target known only at run time isn't recorded.
+	c.addLiteralWrites(paths, sc, via)
+}
+
 // git reads a git command.
 func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
 	inv := gitInvocation{cfg: map[string]arg{}, dir: c.copy(sc), cfgUnknown: sc.cfgUnknown}
@@ -248,6 +283,8 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	// file names, fetch's --upload-pack gets the repository and grep -O
 	// the matches: those walk with help off (shellTextArg).
 	switch name {
+	case "rm":
+		c.gitRm(args, dsc, via)
 	case "push":
 		c.gitPush(args, &inv, argvW, dsc, via)
 	case "tag":

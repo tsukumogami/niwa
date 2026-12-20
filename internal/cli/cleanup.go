@@ -603,6 +603,9 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 	if err != nil {
 		return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "the workspace's session records can't be read, so niwa can't tell whether another session uses instance %s", c.InstanceName)
 	}
+	if why := unplacedMapping(mappings, c.InstancePath); why != "" {
+		return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "niwa can't tell whether another session uses instance %s: %s", c.InstanceName, removal.ScrubEvidence(why, unitEvidenceMax))
+	}
 	ids := []string{c.SessionID}
 	now := time.Now()
 	for _, m := range mappings {

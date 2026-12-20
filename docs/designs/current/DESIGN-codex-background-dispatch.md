@@ -707,10 +707,11 @@ weaker claim than it would be to say the guard is stronger than what it
 replaces. It is not stronger; it is wider.
 
 There is one exception, and it is a Claude-path behavior change worth
-naming rather than filing under "no change". The two guards compare
-paths differently: `instanceHasLiveJob` cleans, `instanceHasRecordedSession`
-resolves symlinks first. So a Claude instance whose recorded working
-directory and whose instance path are one directory under two spellings
+naming rather than filing under "no change". When this was written the two
+guards compared paths differently: `instanceHasLiveJob` cleaned them,
+`instanceHasRecordedSession` resolved symlinks first. (Both resolve
+now.) So a Claude instance whose recorded working directory and whose
+instance path are one directory under two spellings
 -- equal once resolved, unequal once merely cleaned -- is now spared on
 the backstop line where it would previously have been reaped. It takes a
 symlinked instance path to reach, it is in the direction the backstop
