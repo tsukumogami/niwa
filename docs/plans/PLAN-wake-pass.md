@@ -976,9 +976,10 @@ until the owner has run the probe and its results are in the guide.
   left to the person, who attaches with the command it prints and says so in
   the guide's table. That result feeds the later decision on clearing in
   place on hosts that aren't armed. Nothing in this step acts on it.
-- [ ] Both tests clean up every worker they started (`niwa destroy` on each
-  instance, then `claude stop` and `claude rm` on any session still listed)
-  and the scratch workspace, on success, on failure and on interrupt.
+- [ ] Both tests clean up every worker they started (`claude stop` and
+  `claude rm` on any session still listed, then a check that none is) and
+  the scratch workspace with the workers' instances in it, on success, on
+  failure and on interrupt.
 - [ ] It runs in the same VM as step 8's probe: one script builds a base
   image, and another boots a throwaway copy with no network device, copies
   in the branch and its Go modules, runs the named tests and prints each

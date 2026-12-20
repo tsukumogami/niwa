@@ -650,10 +650,11 @@ func (p *dcProbe) transcriptPath(w *dcWorker, sessionID string) string {
 }
 
 // waitForDialog waits until w is live waiting with one open AskUserQuestion
-// call, and records the call.
+// call, and records the call. When it gives up, its error describes the
+// transcript's last lines by type and size, never by content.
 func (p *dcProbe) waitForDialog(w *dcWorker) error {
 	deadline := time.Now().Add(dcDialogBudget)
-	last := ""
+	last, path := "", p.transcriptPath(w, w.sessionID)
 	for time.Now().Before(deadline) {
 		time.Sleep(3 * time.Second)
 		if err := p.scriptProblem(w.token); err != nil {
@@ -663,11 +664,12 @@ func (p *dcProbe) waitForDialog(w *dcWorker) error {
 		if err != nil {
 			return err
 		}
+		path = p.transcriptPath(w, p.running(w, rows))
 		last = p.classify(w, rows)
 		if last != liveWaiting.String() {
 			continue
 		}
-		calls, err := readPendingCallsFunc(p.transcriptPath(w, p.running(w, rows)))
+		calls, err := readPendingCallsFunc(path)
 		if err != nil {
 			last += fmt.Sprintf(", its transcript can't be read (%v)", err)
 			continue
@@ -684,7 +686,7 @@ func (p *dcProbe) waitForDialog(w *dcWorker) error {
 		}
 		last += fmt.Sprintf(", %d open call(s), %d of them AskUserQuestion", len(calls), len(ask))
 	}
-	return fmt.Errorf("not on one AskUserQuestion dialog within %s; last read %s", dcDialogBudget, last)
+	return fmt.Errorf("not on one AskUserQuestion dialog within %s; last read %s; %s", dcDialogBudget, last, livegate.TailShape(path, 12))
 }
 
 // dcScan is what the probe reads from a transcript: whether the call it
@@ -974,23 +976,15 @@ func (w *dcWorker) line() string {
 		w.name, outcome, w.recordState, reason, w.classAtEnd, w.ledgerAfter-w.ledgerBefore, passes)
 }
 
-// cleanupOn removes every worker the probe started and its instances, then
-// checks Claude Code lists none of them. livegate's own teardown comes after
-// it, and alone on an interrupt: it stops the probe's supervisor and every
-// process under the temp root, and removes the root.
+// cleanupOn stops and removes every session the probe started, then checks
+// Claude Code lists none of them. livegate's own teardown comes after it, and
+// alone on an interrupt: it stops the probe's supervisor and every process
+// under the temp root, and removes the root, the workers' instances included.
 func (p *dcProbe) cleanupOn(t *testing.T, workers []*dcWorker) {
 	t.Cleanup(func() { p.cleanup(t, workers) })
 }
 
 func (p *dcProbe) cleanup(t *testing.T, workers []*dcWorker) {
-	for _, w := range workers {
-		if w.instanceName == "" {
-			continue
-		}
-		if out, err := p.niwaCmd("destroy", w.instanceName, "--force").CombinedOutput(); err != nil {
-			t.Logf("%s: niwa destroy %s reported %v\n%s", w.name, w.instanceName, err, out)
-		}
-	}
 	if rows, err := p.list(); err == nil {
 		for _, w := range workers {
 			if w.short == "" {
