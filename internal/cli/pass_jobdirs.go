@@ -38,8 +38,10 @@ type unitJobDirs struct {
 }
 
 // placeJobDirs finds the job directories of the unit's sessions and sets the
-// unit's own. It reads every mapped Claude session, not only those Claude Code
-// lists, so a session listed later in the pass has had its directory judged.
+// unit's own, with the session it belongs to. It reads every mapped Claude
+// session, not only those Claude Code lists, so a session listed later in the
+// pass has had its directory judged. With no directory to set, the unit keeps
+// the session it was taken for and what FindJobDir said of its directory.
 //
 // It lists the jobs root itself, since jobDirFor's empty answer means either
 // no directory or a root it couldn't list. A root that isn't there leaves an
@@ -53,6 +55,7 @@ func (a *passActor) placeJobDirs(t passUnit, unit *removal.Unit) unitJobDirs {
 	unit.JobDir = ""
 	entries, err := listJobsRoot(a.jobsDir)
 	if err != nil {
+		unit.JobDirGone = false
 		if !unit.Marked && errors.Is(err, fs.ErrNotExist) {
 			return unitJobDirs{}
 		}
@@ -64,7 +67,7 @@ func (a *passActor) placeJobDirs(t passUnit, unit *removal.Unit) unitJobDirs {
 			if slices.Contains(names, t.SessionID) {
 				name = t.SessionID
 			}
-			unit.JobDir = filepath.Join(a.jobsDir, name)
+			unit.JobDir, unit.JobDirGone = filepath.Join(a.jobsDir, name), false
 		}
 		return unitJobDirs{}
 	}
@@ -99,17 +102,15 @@ func (a *passActor) placeJobDirs(t passUnit, unit *removal.Unit) unitJobDirs {
 	}
 	for i, j := range jobs {
 		if i == own {
-			dirs.own, unit.JobDir = j, j.dir
+			dirs.own = j
 		} else {
 			dirs.alone = append(dirs.alone, j)
 		}
 	}
-	if dirs.own.session.SessionID != t.SessionID {
-		// A person discarded a file of the session the unit was taken for.
+	if dirs.own.dir != "" {
+		// The rule counts a discard's job: path only for the unit's session.
 		// The same path in another session's directory is another file.
-		unit.Discarded = slices.DeleteFunc(slices.Clone(unit.Discarded), func(p string) bool {
-			return strings.HasPrefix(p, jobPathPrefix)
-		})
+		unit.JobDir, unit.JobDirGone, unit.SessionID = dirs.own.dir, false, dirs.own.session.SessionID
 	}
 	return dirs
 }

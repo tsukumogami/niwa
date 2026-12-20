@@ -330,42 +330,6 @@ func TestPassJobDirs_TheKeepRecordsFileInBothDirectoriesKeepsTheUnit(t *testing.
 	}
 }
 
-// A person discards one session's file. The same path in another session's
-// directory is another file, so it must not be let go with it.
-func TestPlaceJobDirs_ADiscardedJobPathStaysWithItsSession(t *testing.T) {
-	const content = "results\n"
-	for _, tc := range []struct {
-		name  string
-		moved bool
-		want  []string
-	}{
-		{"the unit's own directory", false, []string{"draft.md", "job:notes.txt"}},
-		{"another session's directory", true, []string{"draft.md"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newMarkedPass(t, 0, true)
-			second := f.addSecondSession(t)
-			own := filepath.Join(f.jobsDir, passSessionID[:8])
-			dir := own
-			if tc.moved {
-				dir = second
-			}
-			writeTestFile(t, filepath.Join(dir, "results.txt"), content)
-			f.keepJobFile(t, "job:results.txt", content)
-
-			a := &passActor{root: f.root, jobsDir: f.jobsDir}
-			unit := removal.Unit{InstancePath: f.inst, Marked: true, Discarded: []string{"draft.md", "job:notes.txt"}}
-			dirs := a.placeJobDirs(passUnit{reapTarget: reapTarget{SessionID: passSessionID, InstancePath: f.inst}}, &unit)
-			if unit.JobDir != dir || len(dirs.alone) != 1 || len(dirs.keeps) != 0 {
-				t.Fatalf("job directory %s, alone %v, keeps %v; want %s and one alone", unit.JobDir, dirs.alone, dirs.keeps, dir)
-			}
-			if !slices.Equal(unit.Discarded, tc.want) {
-				t.Fatalf("discarded %q; want %q", unit.Discarded, tc.want)
-			}
-		})
-	}
-}
-
 // A directory judged alone gets nothing released by a discard.
 func TestJudgeJobDir_IgnoresDiscardedPaths(t *testing.T) {
 	dir := t.TempDir()
