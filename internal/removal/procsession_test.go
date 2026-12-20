@@ -53,6 +53,8 @@ func startSleeper(t *testing.T, cmd *exec.Cmd) {
 		t.Fatal(err)
 	}
 	if err := r.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
 		t.Fatal(err)
 	}
 	if _, err := r.Read(make([]byte, 1)); err != nil {
@@ -63,8 +65,9 @@ func startSleeper(t *testing.T, cmd *exec.Cmd) {
 }
 
 // sessionChild starts this test binary as a sleeper in its own temporary
-// directory, with env and sleeperVar as its whole environment, and returns it
-// as the host's process listing sees it. It isn't /bin/sleep, because macOS
+// directory, with env, sleeperVar and the sleeperReadyVar startSleeper adds
+// as its whole environment, and returns it as the host's process listing sees
+// it. It isn't /bin/sleep, because macOS
 // shows no environment for a program of its own. startSleeper returns only
 // once the child runs its own code, so the environment read afterwards is the
 // child's own.
