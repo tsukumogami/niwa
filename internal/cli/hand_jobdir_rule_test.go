@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // secondJobSession maps otherSID to instance alpha beside ownerSID, lists it
@@ -292,6 +293,53 @@ func TestDestroyWorkspaceJudgesJobDirectories(t *testing.T) {
 	assertJobDirWorkKept(t, clone, err)
 	if !containsAll(err.Error(), []string{second}) {
 		t.Errorf("refusal doesn't name %s:\n%v", second, err)
+	}
+}
+
+// The session records can stop reading while destroy judges one instance after
+// another, and read again by its last check. No instance may go unjudged for
+// that: the work in its session's job directory keeps the whole workspace.
+func TestDestroyWorkspaceJudgesEveryInstanceWhenTheRecordsStopReading(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	root, jobDir, fake := destroyVetSetup(t, false, true, "testws")
+	second := secondJobSession(t, root, jobDir, fake)
+	writeTestMapping(t, root, otherSID, filepath.Join(root, "beta"), "")
+	clone := jobDirUnpushed(t, root, second)
+	deletingClaudeRm(t, filepath.Dir(jobDir))
+
+	record := filepath.Join(workspace.SessionsDir(root), otherSID+".json")
+	mode := func(m os.FileMode) {
+		if err := os.Chmod(record, m); err != nil {
+			t.Error(err)
+		}
+	}
+	// alpha's directory is looked up first: beta's record stops reading then,
+	// after the sessions to remove were chosen.
+	lookups := 0
+	prevList := listJobsRoot
+	listJobsRoot = func(dir string) ([]os.DirEntry, error) {
+		if lookups++; lookups == 1 {
+			mode(0)
+		}
+		return prevList(dir)
+	}
+	t.Cleanup(func() { listJobsRoot = prevList })
+	prevAfter := afterDestroyJudgment
+	afterDestroyJudgment = func(string) { mode(0o600) }
+	t.Cleanup(func() { afterDestroyJudgment = prevAfter })
+
+	err := runDestroy(destroyCmd, nil)
+	if lookups == 0 {
+		t.Fatal("destroy never looked a job directory up")
+	}
+	assertJobDirWorkKept(t, clone, err)
+	mode(0o600)
+	assertDestroyKept(t, root, fake, err, ownerSID, otherSID)
+	assertInstancesExist(t, root, "beta")
+	if !containsAll(err.Error(), []string{"session " + otherSID[:8] + "'s job directory ", second}) {
+		t.Errorf("refusal doesn't name beta's session and its directory:\n%v", err)
 	}
 }
 

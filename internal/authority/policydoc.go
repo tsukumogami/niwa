@@ -18,6 +18,7 @@ type RoleView struct {
 	Authorities    []Authority // the role's known authorities, R3 order
 	OutsideCeiling []Authority // those outside the effective grant ceiling
 	Commands       [][]string  // the command entries load kept
+	Writes         []string    // the writes entries load kept
 }
 
 // PolicyReport is what `niwa authority policy` prints: each layer's declared
@@ -56,6 +57,7 @@ func BuildPolicyReport(p Policy, warnings []string) PolicyReport {
 				v.Layer = r.Layer
 			}
 			v.Commands = r.Commands
+			v.Writes = r.Writes
 		}
 		for _, a := range v.Authorities {
 			if !in[a] {
@@ -92,6 +94,7 @@ type policyRoleDoc struct {
 	Authorities    []string   `json:"authorities"`
 	OutsideCeiling []string   `json:"outside_ceiling"`
 	Commands       [][]string `json:"commands"`
+	Writes         []string   `json:"writes,omitempty"`
 }
 
 // policyRoleDiagDoc is one role diagnostic in the policy document. rule is
@@ -105,6 +108,7 @@ type policyRoleDiagDoc struct {
 	Reason   string `json:"reason"`
 	Rule     string `json:"rule"`
 	Problem  string `json:"problem,omitempty"`
+	Write    string `json:"write,omitempty"`
 }
 
 type policyNoFlagDoc struct {
@@ -198,11 +202,12 @@ func (r PolicyReport) MarshalJSON() ([]byte, error) {
 			Authorities:    names(role.Authorities),
 			OutsideCeiling: names(role.OutsideCeiling),
 			Commands:       cmds,
+			Writes:         append([]string(nil), role.Writes...),
 		})
 	}
 	for _, d := range r.Policy.RoleDiagnostics {
 		doc.RoleDiagnostics = append(doc.RoleDiagnostics, policyRoleDiagDoc{
-			Severity: d.Severity, Layer: d.Layer, Role: d.Role, Command: d.Command, Reason: d.Reason, Rule: d.Rule, Problem: d.Problem,
+			Severity: d.Severity, Layer: d.Layer, Role: d.Role, Command: d.Command, Reason: d.Reason, Rule: d.Rule, Problem: d.Problem, Write: d.Write,
 		})
 	}
 	return json.MarshalIndent(doc, "", "  ")
@@ -271,6 +276,9 @@ func (r PolicyReport) Text() string {
 					cmds[i] = strings.Join(words, " ")
 				}
 				list += "; commands: " + strings.Join(cmds, ", ")
+			}
+			if len(role.Writes) > 0 {
+				list += "; writes: " + strings.Join(role.Writes, ", ")
 			}
 			fmt.Fprintf(&b, "  %s: %s\n", name, list)
 		}

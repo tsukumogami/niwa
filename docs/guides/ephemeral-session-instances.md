@@ -641,7 +641,8 @@ files it names go into the kept set with it (below).
 A record whose `protects` names `build_tree` keeps the trim out of every build
 tree in the unit, and so does a record that can't be read. Each entry in
 `files` is resolved on every read, relative to the instance or, with a `job:`
-prefix, to the unit's job directory, refusing `..`, links and a change of
+prefix, to the unit's job directory (for a marked unit with several sessions,
+the one that holds the named files), refusing `..`, links and a change of
 device on the way. Each named file is then opened component by component and
 hashed. A file whose sha256 matches the record's doesn't keep the unit: the
 rule classes it `kept`, and a reap moves it into the kept set before anything
@@ -1184,6 +1185,30 @@ Three cases keep everything without any unpushed work:
   the judgment and the first removal. `--force` doesn't skip this one. Run the
   command again.
 
+A reap of a unit marked over runs `claude rm` too, once for each of the unit's
+stopped sessions. It judges the job directory of every session mapped to the
+instance before it removes anything, and work in any of them keeps the whole
+unit. The kept line names the session and the directory. The reap judges the
+directories again right before its first removal, so these keep the unit too:
+
+- Work put in a job directory during the pass, while the before_remove command
+  ran, say.
+- A session it is about to remove whose directory it hadn't judged: one mapped
+  during the pass, or whose mapping couldn't be read when the unit was judged.
+- A jobs root that can't be listed, or two directories that match one session.
+  For a marked unit, a jobs root that isn't there counts as one that can't be
+  listed.
+
+One of those directories is judged together with the instance, and the others
+alone, so the worktree case above applies to them. It is the one holding the
+files the keep record names with `job:` paths, and the reap moves those files
+into the kept set from there. When the named files are in more than one
+session's directory, niwa can't tell which the record means, and keeps the
+unit. A reap of an unmarked unit runs no `claude rm` and judges only the job
+directory of the session the unit belongs to. A jobs root that isn't there
+doesn't keep an unmarked unit, and one that can't be listed for any other
+reason does.
+
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
 delete follows a link. The job-directory check therefore passes a link
@@ -1209,8 +1234,9 @@ say) and run the command again, or check where the link points, then run
 `claude rm <id>` yourself. For a job directory reached through a link: run
 `niwa destroy --keep-session`, check where the link points, then run
 `claude rm <id>` yourself. The way out is printed after the failure's text,
-never cut off by the bound on it. The reap runs no `claude rm`, so it makes
-no such check.
+never cut off by the bound on it. A reap makes the same check for a unit
+marked over, and a refusal keeps the unit. A reap of an unmarked unit runs no
+`claude rm`, so it makes no such check.
 `docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why, and
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
 the system-binary shims.
@@ -1694,7 +1720,9 @@ force flag and stops no process. Then it prints one of:
 
 - `niwa: retired <name> and removed it`
 - `niwa: retired <name> (marked by <who>); kept by <check>: <paths>`, or the
-  check's evidence when it names no paths, with an `also kept by` line for each
+  check's evidence when it names no paths, when it is the repository check, or
+  when it names something in a job directory (the evidence says which session's
+  directory, and `niwa list` prints it too), with an `also kept by` line for each
   further check
 - `niwa: retired <name> (marked by <who>); kept by a disagreement: <step>
   refused: <message>`

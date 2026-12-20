@@ -29,6 +29,12 @@ const (
 	ReasonBaseRoleRedefined     = "base-role-redefined"
 	ReasonRoleLiftableInOverlay = "role-liftable-in-overlay"
 	ReasonWrongType             = "wrong-type"
+	// ReasonWritePattern is a writes entry refused at load; Problem says
+	// why.
+	ReasonWritePattern = "write-pattern"
+	// ReasonWritesInOverlay is an overlay role's writes, which are dropped:
+	// only the base config gives a role writes.
+	ReasonWritesInOverlay = "writes-in-overlay"
 )
 
 // RoleDiagnostic is one load-time report line about a role entry: an
@@ -44,8 +50,10 @@ type RoleDiagnostic struct {
 	Reason   string
 	Rule     string
 	// Problem says what was wrong with an overlay role dropped as
-	// wrong-type.
+	// wrong-type, or why a writes entry was refused.
 	Problem string
+	// Write is the writes entry a write-pattern diagnostic drops.
+	Write string
 }
 
 // String is the diagnostic as niwa prints it.
@@ -65,6 +73,10 @@ func (d RoleDiagnostic) String() string {
 		return fmt.Sprintf("%s role %s ignored (%s): %s", d.Layer, d.Role, detail, d.Problem)
 	case d.Reason == ReasonBaseRoleRedefined:
 		return fmt.Sprintf("%s role %s ignored (%s): the base config declares it, and an overlay can't change a base role", d.Layer, d.Role, detail)
+	case d.Reason == ReasonWritePattern:
+		return fmt.Sprintf("%s role %s writes entry %s dropped (%s): %s", d.Layer, d.Role, quote(d.Write), detail, d.Problem)
+	case d.Reason == ReasonWritesInOverlay:
+		return fmt.Sprintf("%s role %s writes ignored (%s): only the base config gives a role writes", d.Layer, d.Role, detail)
 	case d.Reason == ReasonRoleLiftableInOverlay:
 		return fmt.Sprintf("%s [gate.commands] role_liftable ignored (%s): only the base config may set it", d.Layer, detail)
 	case d.Role == "":
@@ -138,8 +150,10 @@ func applyPipeline(words []string, pipeline []string) bool {
 // must then equal a role_liftable line word for word (a warning when it
 // doesn't); and an entry no ask rule covers is dropped with a warning.
 // The role_liftable list is checked first, for the errors, so a line
-// dropped from it lifts nothing. Nothing here fails the load.
+// dropped from it lifts nothing. Each role's writes entries are checked
+// too (filterRoleWrites). Nothing here fails the load.
 func FilterRoles(p *Policy, f RoleFilter) {
+	filterRoleWrites(p)
 	if f.OverlayLiftable {
 		p.RoleDiagnostics = append(p.RoleDiagnostics, RoleDiagnostic{
 			Severity: SeverityWarning, Layer: RoleLayerOverlay, Reason: ReasonRoleLiftableInOverlay,
