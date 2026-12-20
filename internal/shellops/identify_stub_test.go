@@ -261,6 +261,19 @@ func TestIdentifySharedStubOnPathByLink(t *testing.T) {
 	}
 }
 
+// TestIdentifySharedStubTagThenPush: a tag the stub's git reading records
+// doesn't hide that a later push of the same name may push a protected
+// branch.
+func TestIdentifySharedStubTagThenPush(t *testing.T) {
+	_, _, opts := stubFixture(t)
+	opts.ProtectedBranches = []string{"main"}
+	for _, line := range []string{"swift tag main; git push origin main", "swift tag main && git push origin main:main"} {
+		if got := summary(Classify(line, opts)); !strings.Contains(got, "protected-push") {
+			t.Errorf("%s: got %q, want protected-push among it", line, got)
+		}
+	}
+}
+
 // TestIdentifySharedStubDebuggerAndSwift: lldb and gdb run the program they
 // are given, and swift -e and swift - run the code they are given, so what
 // that program or code would do counts, whether or not the tool shares

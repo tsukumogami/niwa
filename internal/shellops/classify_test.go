@@ -316,6 +316,8 @@ func TestPushes(t *testing.T) {
 		{cmd: `git push origin '+*:*'`, want: "force-push protected-push tag-push"},
 		{cmd: `git push origin 'refs/notes/*:refs/notes/*'`, want: ""},
 		{cmd: `git tag x && git push origin x`, want: "tag-push"},
+		// A tag with a protected branch's name: the push may be either.
+		{cmd: `git tag main && git push origin main`, want: "protected-push tag-push"},
 		{cmd: `git push origin :refs/tags/v1.2.3`, want: "tag-push"},
 		{cmd: `git push origin "$TAG"`, want: gitAll},
 		{cmd: `git -c push.followTags=true push origin feat`, want: "tag-push"},
