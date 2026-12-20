@@ -265,9 +265,14 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		panicked bool
 	}
 	done := make(chan result, 1)
+	finished := make(chan struct{})
+	if watchdogWorkStarted != nil {
+		watchdogWorkStarted(finished)
+	}
 	timer := time.NewTimer(gateWatchdog)
 	defer timer.Stop()
 	go func() {
+		defer close(finished)
 		defer func() {
 			if recover() != nil {
 				done <- result{panicked: true}
