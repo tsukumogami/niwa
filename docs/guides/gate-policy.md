@@ -433,9 +433,12 @@ replace strings are parallel's own (`{}`, `{.}`, `{/}`, `{//}`, `{/.}`, the
 same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
 replace-string options name, the ones `--plus` adds, and, with `--header`,
 the columns' names. With `--header :` and only literal `:::` inputs those
-are the names the line gives; otherwise any name in braces may be one. The
-options that split inputs into columns (`-C`, `--colsep`, `--csv`) add
-numbers, not names. Any of these strings can carry a printf format, and one
+are the names the line gives; otherwise any name in braces may be one. That
+includes a line with `-a`, with `-C`, `--colsep` or `--csv`, which split a
+header into several names, and with `-d`, `--delimiter` or a `--trim` other
+than `n`, which may change them in a way parallel's manual doesn't settle.
+Without `--header` the options that split inputs into columns add numbers,
+not names. Any of these strings can carry a printf format, and one
 an option sets can have an input's number too when it starts with `{`
 (`-I '{x}'` gives `{1x}` and `{x:%s}`). A format that is one directive is
 read as the string it formats, cut where a precision cuts it (`{:%.5s}`),
@@ -445,7 +448,11 @@ string with an input's number when `--plus` isn't given (`{2..}`), which
 parallel's manual doesn't settle. Braces that are none of these are the
 command's own: `awk '{print}'`, the shell's ranges and lists (`{1..10}`,
 `{2,3}`), and, after a `$`, a name the line doesn't give a column
-(`"${OUT}/"`, `${1:-x}`). The gate parses
+(`"${OUT}/"`, `${1:-x}`). Under `-q`, where an input isn't quoted, a name
+after a `$` may be a column too when the gate can't read the names. Where
+braces are unresolved only because of those unread names
+(`parallel --header : "awk '{print}' {a}" :::: list`), the hint also says
+to leave `--header` out or give the names on the line. The gate parses
 the text to see where each replace string stands. One anywhere but in an
 unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
 `parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a
@@ -469,6 +476,13 @@ out`, a copy from a protected file, is refused as a write to it: write the
 copies out, or name the target directory with `cp -t`. The gate reads up to
 512 literal inputs, and up to 512 combinations when a line has several
 sources; a line with more is unresolved, with a hint to split it.
+
+A glob after `:::` is written when the command writes its input, so
+`parallel rm ::: <dir>/*` is read as `rm <dir>/*` is. So are the paths a
+`find` on the left of the pipe searches, and there the command is read as the
+shell text it is: `find <dir> | parallel 'test -f {} && { rm {}; }'` writes
+`<dir>`, as `find <dir> | xargs rm` does. A copy that builds its target from
+the input's name (`cp {} out/{/}`) counts as writing the input too.
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as

@@ -120,6 +120,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonParallelReplace:   "use parallel's built-in replace strings or --plus, not --rpl or --parens",
 	shellops.ReasonParallelArgSep:    "start the inputs with ::: or ::::, not a separator set by --arg-sep or --arg-file-sep",
 	shellops.ReasonParallelQuoted:    "drop the quotes around {}, and keep it out of backquotes, here-documents and comments: parallel quotes each input itself",
+	shellops.ReasonParallelNames:     "drop the quotes around {} or a column's {name}; if the braces are the command's own, as in awk '{print}', leave --header out and write {1}, or name the columns in ::: inputs with no -a, -C, --csv, -d or --trim",
 	shellops.ReasonParallelPath:      "name a plain file or directory, such as --results out, with no replace string in it",
 	shellops.ReasonParallelInputs:    "split the ::: inputs over several lines, each with 512 or fewer inputs and combinations of them",
 	shellops.ReasonParallelWord:      "write out the words of parallel's command: one the gate can't read may hold a {= =} string, which parallel runs as code",
