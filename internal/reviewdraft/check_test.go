@@ -55,10 +55,55 @@ func TestCheckTextLinksABrowserReadsOffSite(t *testing.T) {
 	}
 }
 
+// TestCheckTextLinksNothingHides covers destinations whose markup would
+// otherwise hide or misplace the host: an unclosed angle bracket, character
+// references, backslash escapes, a srcset of several URLs, and link
+// definitions inside a block quote or list item.
+func TestCheckTextLinksNothingHides(t *testing.T) {
+	body := "[a](<https://unclosed.example/x) [b](&#104;ttps://entity.example) [c](https\\://escaped.example)\n" +
+		"<img srcset=\"https://one.example/a.png 1x, https://two.example/b.png 2x\">\n" +
+		"> [q]: //quoted.example/x\n" +
+		"- [l]: https://listed.example/x"
+	c := CheckText(body, nil)
+	want := []CheckLink{
+		linkAt("body", 1, LinkKindLink, "unclosed.example"),
+		linkAt("body", 1, LinkKindLink, "entity.example"),
+		linkAt("body", 1, LinkKindLink, "escaped.example"),
+		linkAt("body", 2, LinkKindImage, "one.example"),
+		linkAt("body", 2, LinkKindImage, "two.example"),
+		linkAt("body", 3, LinkKindLink, "quoted.example"),
+		linkAt("body", 4, LinkKindLink, "listed.example"),
+	}
+	if !reflect.DeepEqual(c.Links, want) {
+		t.Fatalf("links:\n got %+v\nwant %+v", c.Links, want)
+	}
+	defs := 0
+	for _, h := range c.Hidden {
+		if h.Kind == HiddenLinkDefinition {
+			defs++
+		}
+	}
+	if defs != 2 {
+		t.Errorf("hidden = %+v, want both link definitions", c.Hidden)
+	}
+}
+
+func TestCheckTextHiddenMarkup(t *testing.T) {
+	c := CheckText("<!DOCTYPE html>\nok\n<![CDATA[x]]>\n<?php x ?>", nil)
+	want := []CheckHidden{
+		{CheckPlace: CheckPlace{Where: "body", Line: 1}, Kind: HiddenHTMLComment},
+		{CheckPlace: CheckPlace{Where: "body", Line: 3}, Kind: HiddenHTMLComment},
+		{CheckPlace: CheckPlace{Where: "body", Line: 4}, Kind: HiddenHTMLComment},
+	}
+	if !reflect.DeepEqual(c.Hidden, want) {
+		t.Fatalf("hidden = %+v, want %+v", c.Hidden, want)
+	}
+}
+
 func TestCheckTextSuggestionFences(t *testing.T) {
-	body := "````suggestion\nx\n````\n- item\n  ```suggestion\n  y\n  ```\n> ~~~~ Suggestion\n```go\n```"
+	body := "````suggestion\nx\n````\n- item\n  ```suggestion\n  y\n  ```\n> ~~~~ Suggestion\n```go\n```\n1. ```suggestion\n- ```suggestion"
 	got := CheckText(body, nil).Suggestions
-	want := []CheckPlace{{Where: "body", Line: 1}, {Where: "body", Line: 5}, {Where: "body", Line: 8}}
+	want := []CheckPlace{{Where: "body", Line: 1}, {Where: "body", Line: 5}, {Where: "body", Line: 8}, {Where: "body", Line: 11}, {Where: "body", Line: 12}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("suggestions = %+v, want %+v", got, want)
 	}

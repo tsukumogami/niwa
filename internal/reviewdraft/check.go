@@ -2,6 +2,7 @@ package reviewdraft
 
 import (
 	"fmt"
+	"html"
 	"math"
 	"regexp"
 	"strings"
@@ -102,13 +103,15 @@ const (
 var (
 	// A markdown link or image destination: the "](dest" of [text](dest) or
 	// ![alt](dest), with dest either in angle brackets or bare. Matching on
-	// "](" alone keeps the outer link of a nested [![alt](img)](dest).
-	mdDestPattern = regexp.MustCompile(`\]\(\s*(?:<([^>\n]*)>|([^\s)]*))`)
+	// "](" alone keeps the outer link of a nested [![alt](img)](dest). An
+	// unclosed "<" is dropped, so "](<https://host" still names host.
+	mdDestPattern = regexp.MustCompile(`\]\(\s*(?:<([^>\n]*)>|<?([^\s)]*))`)
 	// An HTML attribute that names a URL, its value quoted or bare. A quoted
 	// value runs to its closing quote, tabs and spaces included.
 	htmlAttrPattern = regexp.MustCompile(`(?i)\b(src|srcset|poster|background|data|href|action|formaction|cite)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^"'\s>]+))`)
-	// A link reference definition: [label]: dest.
-	linkDefPattern = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)`)
+	// A link reference definition: [label]: dest, also inside a block quote
+	// or a list item.
+	linkDefPattern = regexp.MustCompile(`^(?:[\s>]|[-*+]\s|[0-9]{1,9}[.)]\s)*\[[^\]]+\]:\s*<?([^\s>]+)`)
 	// A URL GitHub links on its own: any scheme://, or www.
 	bareURLPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]{0,31}://[^\s<>"'` + "`" + `]+|\bwww\.[^\s<>"'` + "`" + `]+`)
 	schemePattern  = regexp.MustCompile(`^(?i)([a-z][a-z0-9+.-]{0,31}):`)
@@ -118,9 +121,12 @@ var (
 	shortRefPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/&#])(#|(?i:gh)-)([0-9]{1,10})\b`)
 	slashPattern    = regexp.MustCompile(`^\s*/([A-Za-z][A-Za-z0-9_-]{0,63})(?:\s|$)`)
 	// A suggestion fence: three or more backticks or tildes, at any indent
-	// or behind block quote markers, so a fence inside a list item counts.
-	suggestPattern = regexp.MustCompile("^[\\s>]*(?:`{3,}|~{3,})\\s*(?i:suggestion)\\b")
-	commentPattern = regexp.MustCompile(`<!--`)
+	// or behind block quote and list markers, so a fence inside a list item
+	// or on its marker's line counts.
+	suggestPattern = regexp.MustCompile("^(?:[\\s>]|[-*+]\\s|[0-9]{1,9}[.)]\\s)*(?:`{3,}|~{3,})\\s*(?i:suggestion)\\b")
+	// An HTML comment, or the other markup GitHub drops from view:
+	// <!DOCTYPE>, <![CDATA[ and <?...?>. All are listed as html_comment.
+	commentPattern = regexp.MustCompile(`<!|<\?`)
 	detailsPattern = regexp.MustCompile(`(?i)<\s*details\b`)
 	entropyPattern = regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/=_-]{%d,}`, minEntropyRun))
 )
@@ -166,12 +172,19 @@ func (c *Check) add(where, text string) {
 
 // addLinks lists every link and image destination on line once: markdown
 // destinations, HTML attributes and link definitions first, then the bare
-// URLs none of those already covered.
+// URLs. A bare URL inside a destination already listed is skipped when the
+// destination was read as the same host or as another site's host; one
+// read as relative, unreadable or a bare scheme never hides a host the
+// bare pass finds. Each candidate of a srcset is a destination of its own.
 func (c *Check) addLinks(at CheckPlace, line string) {
-	var covered [][2]int
+	type span struct {
+		start, end int
+		host       string
+	}
+	var covered []span
 	take := func(kind, dest string, start, end int) {
-		covered = append(covered, [2]int{start, end})
 		host := linkHost(dest)
+		covered = append(covered, span{start, end, host})
 		if host == "-" {
 			return
 		}
@@ -183,7 +196,7 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 			kind = LinkKindImage
 		}
 		s, e := firstGroup(m, 1, 2)
-		take(kind, line[s:e], s, e)
+		take(kind, html.UnescapeString(mdUnescape(line[s:e])), s, e)
 	}
 	for _, m := range htmlAttrPattern.FindAllStringSubmatchIndex(line, -1) {
 		kind := LinkKindImage
@@ -192,20 +205,34 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 			kind = LinkKindLink
 		}
 		s, e := firstGroup(m, 2, 3, 4)
-		take(kind, line[s:e], s, e)
+		if strings.EqualFold(line[m[2]:m[3]], "srcset") {
+			for at, part := s, ""; at < e; at += len(part) + 1 {
+				part = line[at:e]
+				if i := strings.IndexByte(part, ','); i >= 0 {
+					part = part[:i]
+				}
+				fields := strings.Fields(html.UnescapeString(part))
+				if len(fields) > 0 {
+					take(kind, fields[0], at, at+len(part))
+				}
+			}
+			continue
+		}
+		take(kind, html.UnescapeString(line[s:e]), s, e)
 	}
 	if m := linkDefPattern.FindStringSubmatchIndex(line); m != nil {
 		take(LinkKindLink, line[m[2]:m[3]], m[2], m[3])
 	}
 	for _, m := range bareURLPattern.FindAllStringIndex(line, -1) {
-		inside := false
+		host := linkHost(line[m[0]:m[1]])
+		listed := false
 		for _, s := range covered {
-			if m[0] >= s[0] && m[0] < s[1] {
-				inside = true
+			if m[0] >= s.start && m[0] < s.end && (s.host == host || offSite(s.host)) {
+				listed = true
 				break
 			}
 		}
-		if !inside {
+		if !listed {
 			take(LinkKindLink, line[m[0]:m[1]], m[0], m[1])
 		}
 	}
@@ -227,6 +254,28 @@ func openingBracket(line string, close int) int {
 		}
 	}
 	return -1
+}
+
+// offSite says whether host, as linkHost gives it, names another site:
+// not GitHub's own, not unreadable, not empty and not a bare scheme.
+func offSite(host string) bool {
+	return host != "github.com" && host != "" && host != "-" && !strings.HasSuffix(host, ":")
+}
+
+// mdUnescape drops markdown's backslash before ASCII punctuation, as GitHub
+// does in a destination, so "https\://host" reads as a link to host. It
+// keeps "\\" and "\/" as they are: linkHost counts a backslash as a slash,
+// and keeping both errs toward naming a host.
+func mdUnescape(dest string) string {
+	var b strings.Builder
+	for i := 0; i < len(dest); i++ {
+		if dest[i] == '\\' && i+1 < len(dest) && dest[i+1] != '\\' && dest[i+1] != '/' &&
+			strings.IndexByte("!\"#$%&'()*+,-.:;<=>?@[]^_`{|}~", dest[i+1]) >= 0 {
+			continue
+		}
+		b.WriteByte(dest[i])
+	}
+	return b.String()
 }
 
 // firstGroup is the span of the first of the numbered groups that took

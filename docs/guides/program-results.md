@@ -1604,7 +1604,7 @@ when nothing was found:
 | `check.links` | Every link and image: `kind` is `link` or `image`, and `host` the host it points at, lower case, with a non-ASCII label in its `xn--` punycode form. A relative link is `github.com`; a link with no `//` gives its scheme, as `mailto:`; a host niwa can't read is an empty string. The host is read as a browser reads it: tabs and newlines are dropped, a `\` counts as `/` in an `http`, `https`, `ws`, `wss` or `ftp` link or at the start of a destination, so `/\host` and `https:host` name `host` |
 | `check.mentions` | Every `@` mention as `name`, with `team` true for `@org/team` |
 | `check.references` | Every cross-reference as `name`: `#12`, `GH-12` and `owner/repo#12` |
-| `check.hidden` | Every block GitHub doesn't show: `kind` is `html-comment`, `details` (a collapsed `<details>` block) or `link-definition` |
+| `check.hidden` | Every block GitHub doesn't show: `kind` is `html-comment` (an HTML comment, or any other `<!` or `<?` markup such as `<!DOCTYPE>` or `<![CDATA[`), `details` (a collapsed `<details>` block) or `link-definition` (at the start of a line, in a block quote or in a list item) |
 | `check.suggestions` | Every suggestion block, which GitHub offers the author to apply in the reviewer's name; the line is its opening fence |
 | `check.slash_commands` | Every line starting with `/` and a command word, as `name` (`/approve`), which a bot on the repository may act on |
 | `check.high_entropy` | Every run of at least 32 characters from `A-Z a-z 0-9 + / = _ -` mixing at least two of upper case, lower case and digits, at 3.5 bits a character or more, with `column` and `length`; a token or a full commit id looks like this |
