@@ -84,6 +84,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		c.prefixIFS(argv, sc)
 	}
 	c.noteIFS(argv)
+	c.noteArgv0(argv)
 	if sc.lookupUnknown {
 		// A lookup array was written: this name may run anything.
 		c.unresolved(ReasonRunTime, c.catalog(), words(argv), sc, via)
@@ -607,6 +608,34 @@ func (c *classifier) noteIFS(argv []arg) {
 			return
 		}
 	}
+}
+
+// noteArgv0 records a variable-writing builtin, builtin and command looked
+// through, that writes ARGV0 or a name only known at run time.
+func (c *classifier) noteArgv0(argv []arg) {
+	argv = builtinTarget(argv)
+	if len(argv) == 0 || !argv[0].literal {
+		return
+	}
+	base := foldName(path.Base(argv[0].val))
+	if !varWriters[base] {
+		return
+	}
+	known := slotBuiltins[base]
+	slots := nameSlots(base, argv)
+	for i, a := range argv[1:] {
+		if (!known || slots[i+1]) && writesArgv0(a.val) {
+			c.argv0Set = true
+			return
+		}
+	}
+}
+
+// writesArgv0 reports whether a word NAME, NAME=value or NAME+=value may
+// name ARGV0.
+func writesArgv0(word string) bool {
+	name, _, _ := strings.Cut(word, "=")
+	return strings.Contains(name, NonLiteral) || strings.TrimSuffix(name, "+") == "ARGV0"
 }
 
 // slotBuiltins are the variable writers nameSlots reads the name slots of;
@@ -1691,7 +1720,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	}
 	base := foldName(path.Base(name))
 	if c.opts.Identify != nil && !c.known(base) {
-		if id := c.opts.Identify(name); id == "gh" || id == "git" {
+		renamed := c.argv0Given || c.argv0Taint || c.opts.setsArgv0 || sc.renames()
+		if id := c.opts.Identify(name, renamed); id == "gh" || id == "git" {
 			base = id
 		}
 	}
@@ -2456,7 +2486,33 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 	if i >= len(rest) {
 		return
 	}
+	if givesArgv0(base, rest[:i]) {
+		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
+		c.argv0Given = true
+	}
 	c.dispatch(rest[i:], nil, sc, depth, via, in)
+}
+
+// givesArgv0 reports whether exec's or env's words before the command may
+// hold the option that names the program: exec -a, env -a and env --argv0,
+// alone, in a cluster (-ca) or shortened (--arg=). Any one-dash word with
+// an a counts, which can only read more lines as git.
+func givesArgv0(base string, words []arg) bool {
+	if base != "exec" && base != "env" {
+		return false
+	}
+	for _, a := range words {
+		long, _, _ := strings.Cut(a.val, "=")
+		switch {
+		case strings.HasPrefix(long, "--"):
+			if len(long) > 2 && strings.HasPrefix("--argv0", long) {
+				return true
+			}
+		case strings.HasPrefix(a.val, "-") && strings.Contains(a.val, "a"):
+			return true
+		}
+	}
+	return false
 }
 
 // clusterWords returns how many words a short-option word takes: 2 when its

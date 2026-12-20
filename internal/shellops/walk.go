@@ -93,6 +93,16 @@ type classifier struct {
 	// for text a shell runs as written, leaves it as it was. Every help
 	// shortcut must check it, a new one included.
 	noHelp bool
+	// argv0Given: the command being dispatched is run by exec or env with
+	// an option that may give it another name (exec -a).
+	argv0Given bool
+	// argv0Set records that the line exports ARGV0 under a name its text
+	// doesn't show (export AR""GV0=git, export "$n=git"). A function body or
+	// a loop can run a program after an export that comes later in the text,
+	// so run then walks the line again with argv0Taint set, under which any
+	// program may have another name.
+	argv0Set   bool
+	argv0Taint bool
 	// expanded counts the bytes the walk has built so far; the
 	// MaxExpansion comment lists what is charged.
 	expanded int
@@ -585,6 +595,9 @@ type scope struct {
 	// HOME. walkCall clears it once they are applied, so a write by what the
 	// command then runs (eval text) reaches the line.
 	prefixEnv bool
+	// argv0Written: the line wrote ARGV0, or a name the walker can't name.
+	// It is set up the chain as ghMoved is, and read up it (renames).
+	argv0Written bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -660,6 +673,24 @@ func (s *scope) noteWrite(name string) {
 			}
 		}
 	}
+	if s != nil && (name == "" || name == "ARGV0") {
+		for p := s; p != nil; p = p.up {
+			p.argv0Written = true
+		}
+	}
+}
+
+// renames reports whether a program started here may get another name than
+// its file's from ARGV0, which zsh takes the next program's argv[0] from. A
+// child process gets an exported one, so every scope this one was copied
+// from counts.
+func (s *scope) renames() bool {
+	for p := s; p != nil; p = p.up {
+		if p.argv0Written {
+			return true
+		}
+	}
+	return false
 }
 
 // markGHMoved sets ghMoved here and in every scope this one was copied
@@ -2334,6 +2365,9 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 	// A quoted or expanded NAME=value can set any variable, IFS included.
 	// A literal one ("v=text") assigns its text, for arithVerdict.
 	c.ifsSet = true
+	if writesArgv0(v) {
+		c.argv0Set = true
+	}
 	if name, val, ok := strings.Cut(v, "="); ok && info.literal {
 		name, _, _ = strings.Cut(name, "[")
 		c.noteValue(name, val)

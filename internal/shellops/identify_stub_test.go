@@ -56,6 +56,11 @@ func TestIdentifySharedStubOtherTools(t *testing.T) {
 		"exec " + bin + "/swift wins.swift",
 		"exec -c " + bin + "/swift wins.swift",
 		"nohup " + bin + "/swift wins.swift",
+		"env SDKROOT=/sdk " + bin + "/swift wins.swift",
+		"cd src && X=1 swift build",
+		"env --chdir=/app swift build",
+		`export "PATH=/opt/bin:$PATH"; swift build`,
+		`while IFS= read -r f; do swift "$f"; done < list`,
 		other + "/s wins.swift",
 		other + "/hard wins.swift",
 	} {
@@ -80,6 +85,8 @@ func TestIdentifySharedStubStillGit(t *testing.T) {
 		"exec -a git " + bin + "/swift" + push,
 		"exec -ca git " + bin + "/swift" + push,
 		"exec -a /usr/bin/git swift" + push,
+		"env -a git " + bin + "/swift" + push,
+		"env --argv0=git " + bin + "/swift" + push,
 		"ARGV0=git " + bin + "/swift" + push,
 		"export ARGV0=git; swift" + push,
 		`export AR""GV0=git; swift` + push,
@@ -88,9 +95,21 @@ func TestIdentifySharedStubStillGit(t *testing.T) {
 		"(export ARGV0=git; swift" + push + ")",
 		"for i in 1 2; do swift" + push + "; export ARGV0=git; done",
 		"export ARGV0=git; echo main | xargs swift push --force origin",
+		"f() { swift" + push + `; }; export AR""GV0=git; f`,
+		"for i in 1 2; do swift" + push + `; export "$N=git"; done`,
+		`export AR""GV0=git; zsh -c 'swift` + push + "'",
+		`builtin export AR""GV0=git; swift` + push,
+		`builtin export "$N=git"; swift` + push,
+		`typeset -x "$N"=git; swift` + push,
+		`eval 'export AR""GV0=git'; swift` + push,
+		`env AR""GV0=git zsh -c 'swift` + push + "'",
+		`env "$N=git" zsh -c 'swift` + push + "'",
+		"set -a; read -r AR\"\"GV0 < f; swift" + push,
+		"exec -a git bash -c 'swift" + push + "'",
 	} {
-		// exec -ca is read both ways, so it also gives an unresolved one.
-		if got := summary(Classify(line, opts)); !strings.HasPrefix(got, want) {
+		// Some rows are unresolved as well, or instead, with the force push
+		// among what they could be.
+		if got := summary(Classify(line, opts)); !strings.Contains(got, want) {
 			t.Errorf("%s: got %q, want %q", line, got, want)
 		}
 	}
@@ -163,8 +182,11 @@ func TestIdentifySharedStubGH(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{Identify: NewFileIdentify(dir, dir)}
-	if got := summary(Classify("swift pr merge 12", opts)); got != "" {
-		t.Errorf("swift: got %q, want nothing", got)
+	// Any unknown program followed by pr merge is unresolved, so swift has to
+	// read as it does when nothing is identified.
+	want := summary(Classify("swift pr merge 12", Options{}))
+	if got := summary(Classify("swift pr merge 12", opts)); got != want {
+		t.Errorf("swift: got %q, want %q", got, want)
 	}
 	if got := summary(Classify("hub pr merge 12", opts)); got != "pr-merge" {
 		t.Errorf("hub: got %q, want pr-merge", got)
