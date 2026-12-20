@@ -514,3 +514,23 @@ func TestGateParallelGroupedCopy(t *testing.T) {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
 }
+
+// TestGateBraceListWithARunTimeWord: the gate's reading of a brace list keeps
+// its known words when another is known only at run time, on lines without
+// parallel too.
+func TestGateBraceListWithARunTimeWord(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	wantGateWrite(t, inst,
+		`rm .niwa/{workspace.toml,$X}`,
+		`rm .niwa/{"$X",workspace.toml}`,
+		`cp x .niwa/{a,$X}`,
+	)
+	for _, c := range []string{
+		`rm out/{a,$X}`,
+		`cp a out/{a,"$X"}`,
+		`echo {a,$X}`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
