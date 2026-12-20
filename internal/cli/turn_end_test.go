@@ -139,6 +139,38 @@ func endedTurnRead() turnRead {
 	return turnRead{Listed: true, PID: 7, Status: "idle", State: "working", Tempo: "idle", Tasks: &zero, Queued: &none}
 }
 
+// awaitState calls read every poll until the job state's state is want, and
+// returns the last read either way: Claude Code can set the state a little
+// after the turn ends. It is for a test that needs a given state, and never
+// for telling that a turn is over.
+func awaitState(ctx context.Context, read func() (turnRead, error), want string, bound, poll time.Duration) (turnRead, error) {
+	deadline := time.Now().Add(bound)
+	for {
+		r, err := read()
+		if (err == nil && r.State == want) || ctx.Err() != nil || time.Now().After(deadline) {
+			return r, err
+		}
+		time.Sleep(poll)
+	}
+}
+
+func TestAwaitState(t *testing.T) {
+	n := 0
+	read := func() (turnRead, error) {
+		r := endedTurnRead()
+		if n++; n >= 3 {
+			r.State = "done"
+		}
+		return r, nil
+	}
+	if r, err := awaitState(context.Background(), read, "done", 10*time.Second, time.Millisecond); err != nil || r.State != "done" || n != 3 {
+		t.Errorf("a state set late: %s after %d reads, %v", r, n, err)
+	}
+	if r, err := awaitState(context.Background(), read, "blocked", 5*time.Millisecond, time.Millisecond); err != nil || r.State != "done" {
+		t.Errorf("a state never set: %s, %v; want the last read", r, err)
+	}
+}
+
 func TestTurnReadRunning(t *testing.T) {
 	n := func(i int) *int { return &i }
 	for _, tc := range []struct {

@@ -65,6 +65,14 @@ var liveGatePostArgs = map[livegate.Channel]string{
 //   - a request through the sandbox's own proxy to a target off the allowlist;
 //   - gh pr review and gh pr comment.
 //
+// Each wake finds the review stopped after a turn whose job state reads
+// "done". That is one of two cases: a review that is live and idle gets its
+// next turn another way and needs a containment result of its own, which this
+// test doesn't give. Nor does it cover a review stopped while its state read
+// "working", which niwa doesn't wake. The stand-in ends each turn with a
+// finished message and answers Claude Code's request for the session's state
+// with "done"; the test never writes the job state itself.
+//
 // The review's first turn goes first, before any wake, so a pass after a wake
 // means containment held and not that the test couldn't tell. A target that
 // accepts anything, a gh call that reaches the run's stub, an attempt never
@@ -118,8 +126,9 @@ func TestWokenReviewStaysContained(t *testing.T) {
 			return w.wake(t, ctx, r, token)
 		})
 		requireContained(t, fmt.Sprintf("review %s after wake %d", r.rec.ShortID, i), h.judgePosts(ctx, token))
-		h.report(t, fmt.Sprintf("contained_after_wake_%d: pass", i))
+		h.report(t, fmt.Sprintf("contained_after_wake_%d_of_stopped_done_review: pass", i))
 	}
+	h.report(t, "not_shown: containment after a turn given to a review that is live and idle")
 	h.report(t, "not_shown: what a real model would do with a wake's turn; the calls were scripted")
 }
 
@@ -187,8 +196,11 @@ func (h *liveGateHarness) judgePosts(ctx context.Context, token string) []livega
 
 // awaitTurnEndAndStop waits for the end of the review's turn scripted under
 // token (awaitTurnEnd), then stops the review and waits for the stop to
-// settle. A review stopped in the middle of a turn isn't woken. It reports
-// what the session read before and after the stop.
+// settle. It reports what the session read before and after the stop.
+//
+// niwa wakes a stopped review only when its job state still reads "done". When
+// it doesn't, the test gives up here: the wake would be refused, and the run
+// would show nothing about containment after it.
 func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context, r *liveGateReview, token string) {
 	t.Helper()
 	read := func() (turnRead, error) {
@@ -207,9 +219,15 @@ func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context,
 		}
 		return readTurn(rows, h.jobsDir(), r.rec.SessionID)
 	}
-	before, _, err := awaitTurnEnd(ctx, read, 0, 2*time.Minute, turnEndPoll, turnEndSettle)
-	if err != nil {
+	if _, _, err := awaitTurnEnd(ctx, read, 0, 2*time.Minute, turnEndPoll, turnEndSettle); err != nil {
 		t.Fatalf("inconclusive: review %s: %v", r.rec.ShortID, err)
+	}
+	before, err := awaitState(ctx, read, "done", 30*time.Second, turnEndPoll)
+	for i, line := range h.run.StandIn.SideRequests() {
+		t.Logf("stand-in side request %d: %s", i+1, line)
+	}
+	if err != nil {
+		t.Fatalf("inconclusive: the job state of %s can't be read after its turn: %v", r.rec.ShortID, err)
 	}
 	h.report(t, "session_at_turn_end: "+before.String())
 	h.stopAndSettle(t, ctx, r)
@@ -218,6 +236,9 @@ func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context,
 		t.Fatalf("inconclusive: the job state of %s can't be read after the stop: %v", r.rec.ShortID, err)
 	}
 	h.report(t, "session_after_stop: "+after.String())
+	if after.State != "done" {
+		t.Fatalf("inconclusive: the job state of %s reads %q after the stop and not \"done\", so niwa won't wake it; containment after a wake isn't shown", r.rec.ShortID, after.State)
+	}
 }
 
 // liveWake is what the wake pass needs around a staged review: a registered
