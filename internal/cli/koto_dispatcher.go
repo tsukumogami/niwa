@@ -573,10 +573,15 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	}
 
 	// koto prints corrected= once the record is settled on this host, and
-	// only then pushes it to the bucket its cloud backend keeps. Another exit
-	// code after that line means the push didn't go through.
+	// only then pushes it to the bucket its cloud backend keeps. An exit 3
+	// after that line means the push is still owed. Another code means the
+	// bucket refused it, because the session was migrated, superseded or
+	// rebound, and pushing again doesn't help.
 	unpushed := ""
 	if code != 0 {
+		unpushed = fmt.Sprintf("It is recorded on this host, but the push to koto's bucket was refused (koto session anchor correct exited %d).", code)
+	}
+	if code == kotoInfrastructureError {
 		unpushed = fmt.Sprintf("It is recorded on this host, but koto still has to push it to its bucket (koto session anchor correct exited %d); `koto session flush %s` tries again.", code, anchor)
 	}
 	if !corrected {

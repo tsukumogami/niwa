@@ -2945,8 +2945,11 @@ That command doesn't help when the reason is `link write failed`: koto goes by
 the failure it recorded, whatever links the anchor has.
 
 On the cloud backend koto can write a correction on this host and still fail to
-push it to the bucket. The context then reports the correction as written and
-says the push is owed; `koto session flush anchor-<session id>` tries it again.
+push it to the bucket. The context then reports the correction as written, and
+says which of two things happened. When koto exits 3 the push is still owed,
+and `koto session flush anchor-<session id>` tries it again. With any other
+exit code the bucket refused it, because the session was migrated, superseded
+or rebound, so a flush doesn't help.
 
 When koto refuses for another reason, the hook's context names the koto
 command and the error it gave, with the home directory shown as `~`. The text
