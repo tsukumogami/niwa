@@ -85,17 +85,6 @@ func (d *discardEnv) dismissSession(t *testing.T) {
 	}
 }
 
-// beforeListing runs do before the nth listing. newDiscardEnv restores the seam.
-func beforeListing(n int, do func()) {
-	list, calls := listClaudeSessionsFunc, 0
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
-		if calls++; calls == n {
-			do()
-		}
-		return list(ctx)
-	}
-}
-
 // afterStop runs do once claude stop returned.
 func afterStop(do func()) {
 	stop := stopSessionFunc
@@ -238,14 +227,14 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 		"a session that appears after the list is printed": {
 			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
 				d.dismissSession(t)
-				beforeListing(2, func() { d.addSession(t, rec.InstancePath) })
+				beforeListing(t, 2, func() { d.addSession(t, rec.InstancePath) })
 			},
 			kept: []string{"session " + secondID}, answer: clidoc.AnswerHeld,
 		},
 		"a session that appears while the rule is asked": {
 			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
 				d.dismissSession(t)
-				beforeListing(3, func() { d.addSession(t, rec.InstancePath) })
+				beforeListing(t, 3, func() { d.addSession(t, rec.InstancePath) })
 			},
 			kept: []string{"session " + secondID}, answer: clidoc.AnswerHeld,
 		},
