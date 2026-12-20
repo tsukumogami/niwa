@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -785,6 +786,76 @@ func TestRoleWritesDotDotBothReadings(t *testing.T) {
 	} {
 		wantVerdict(t, tc.cmd, decideWrite(t, tc.cmd, tc.dir, env, b), VerdictNone)
 	}
+}
+
+// Each .. is read both ways on its own, since a path may be cleaned first and
+// its links followed after, and a shell may follow one link and take the next
+// .. off by name. A write is lifted only when every mix of readings is under
+// the role's entries; otherwise the reason says to write the full path, which
+// has one reading.
+func TestRoleWritesDotDotEachReading(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	hooks := filepath.Join(inst, filepath.FromSlash(hooksRel))
+	for _, d := range []string{
+		filepath.Join(inst, ".niwa", "sub"),
+		filepath.Join(hooks, "n", "m"),
+		filepath.Join(hooks, "n", "d"),
+		filepath.Join(hooks, "k", "j"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkTo(t, "n/m", filepath.Join(hooks, "x"))
+	linkTo(t, filepath.Join(inst, ".niwa", "sub"), filepath.Join(hooks, "li"))
+	linkTo(t, "li/../authority.json", filepath.Join(hooks, "through"))
+	linkTo(t, "../k/j", filepath.Join(hooks, "n", "y"))
+	linkTo(t, "../li/../authority.json", filepath.Join(hooks, "n", "t"))
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	x := filepath.Join(hooks, "x")
+
+	for _, cmd := range []string{
+		// The .. by name, then the links of what it names.
+		"echo x > ../through",
+		"cd .. && echo x > through",
+		// The first .. by name, the second from where li leads.
+		"cd ../li && echo x > ../authority.json",
+		"cd ../li && cp authority.json ..",
+		// The first .. from where x leads, the second by name.
+		"cd ../y && cd .. && echo x > t",
+	} {
+		v := decideWrite(t, cmd, x, env, b)
+		if v.Verdict != VerdictDeny {
+			t.Errorf("%s: verdict %q (rule %q), want deny", cmd, v.Verdict, v.Rule)
+		}
+	}
+	for _, cmd := range []string{"echo x > ../through", "cd .. && echo x > through"} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictDeny, "no role lifts", "full path")
+		wantVerdict(t, cmd+" with no role", decideWrite(t, cmd, x, env, holding("upkeep", nil)), VerdictDeny, "no role lifts", "full path")
+	}
+	for _, cmd := range []string{
+		"echo x > " + hooks + "/n/through",
+		"echo x > ../a.sh",
+		"cd .. && echo x > pre.sh",
+		"cd ../y && echo x > ../a.sh",
+	} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictNone)
+	}
+	// A full path out of the entries has no such way out.
+	if v := decideWrite(t, "echo x > "+hooks+"/through", x, env, b); v.Verdict != VerdictDeny || strings.Contains(v.Reason, "full path") {
+		t.Errorf("the full path of a link out: %+v, want deny with no mention of the full path", v)
+	}
+
+	// A copy to d goes into the directory n/d when the first .. is read from
+	// where x leads and the second by name, so the file there must be named
+	// too.
+	cmd := "cd ../y && cd .. && cp a.sh d"
+	b = holding("upkeep", []string{hooksRel + "/*", hooksRel + "/*/d"})
+	if v := decideWrite(t, cmd, x, env, b); v.Verdict != VerdictDeny {
+		t.Errorf("%s: verdict %q (rule %q), want deny", cmd, v.Verdict, v.Rule)
+	}
+	b = holding("upkeep", []string{hooksRel + "/**"})
+	wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictNone)
 }
 
 // One simple command is lifted, alone or after a literal cd, in the checkout

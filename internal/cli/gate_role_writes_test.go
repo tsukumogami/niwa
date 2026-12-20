@@ -191,6 +191,61 @@ func TestGateRoleWritesEditToolLinkDotDot(t *testing.T) {
 	}
 }
 
+// An edit tool's relative path from a directory reached through a link may be
+// cleaned first and its links followed after, so that reading is judged too:
+// the role doesn't lift a write whose .. leads, read so, to a link out of the
+// entries. The reason says to write the full path, which is lifted.
+func TestGateRoleWritesEditToolLinkedDirectory(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+
+	for _, dir := range []string{"public/dot-niwa", ".niwa/worktrees/dot-niwa-aaaa1111"} {
+		hooks := filepath.Join(inst, filepath.FromSlash(dir), ".niwa", "hooks")
+		if err := os.MkdirAll(filepath.Join(hooks, "n", "m"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, target := range map[string]string{
+			"x":       "n/m",
+			"li":      filepath.Join(inst, ".niwa", "sessions"),
+			"through": "li/../authority.json",
+		} {
+			if err := os.Symlink(target, filepath.Join(hooks, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cwd := filepath.Join(hooks, "x")
+		for tool, key := range map[string]string{"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"} {
+			explain := func(session, p string) gate.ExplainResult {
+				t.Helper()
+				in, _ := json.Marshal(map[string]string{key: p})
+				r := runGate(t, "", "explain", "--json", "--session", session, "-C", cwd, "--tool", tool, "--input", string(in))
+				var doc gate.ExplainDoc
+				if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+					t.Fatalf("%s %q explain: %v\n%s%s", tool, p, err, r.stdout, r.stderr)
+				}
+				return doc.Results[0]
+			}
+			for who, session := range map[string]string{"holding the role": showSessionA, "without the role": showSessionB} {
+				got := explain(session, "../through")
+				if got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite {
+					t.Errorf("%s ../through under %s, %s = %+v, want gate-write deny", tool, dir, who, got)
+				}
+				if !strings.Contains(got.Reason, "full path") {
+					t.Errorf("%s ../through under %s, %s: reason %q, want one saying to write the full path", tool, dir, who, got.Reason)
+				}
+			}
+			// Every reading of ../a.sh is under the entry, and a full path
+			// has one reading.
+			for _, p := range []string{"../a.sh", filepath.Join(hooks, "n", "through")} {
+				if got := explain(showSessionA, p); got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" {
+					t.Errorf("%s %s under %s = %+v, want none by role:config-edit", tool, p, dir, got)
+				}
+			}
+		}
+	}
+}
+
 // The hook, which logs no other allowed call, logs a write a role lifted,
 // naming the role and the entry.
 func TestGateHookLogsRoleLiftedWrite(t *testing.T) {
