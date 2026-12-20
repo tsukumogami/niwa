@@ -244,6 +244,101 @@ func TestGateRoleWritesEditToolLinkedDirectory(t *testing.T) {
 	}
 }
 
+// roleWriteCall is one tool call that writes a file.
+type roleWriteCall struct {
+	tool  string
+	input map[string]any
+}
+
+// roleWriteCalls is a write to p through a Bash redirect and through each
+// edit tool.
+func roleWriteCalls(p string) []roleWriteCall {
+	return []roleWriteCall{
+		{"Bash", map[string]any{"command": "echo x > '" + p + "'"}},
+		{"Write", map[string]any{"file_path": p}},
+		{"Edit", map[string]any{"file_path": p}},
+		{"MultiEdit", map[string]any{"file_path": p}},
+		{"NotebookEdit", map[string]any{"notebook_path": p}},
+	}
+}
+
+const wantRoleWriteFullPath = "write the file's full path, with no .. and no link on the way"
+
+// A working directory the payload writes with a .. in it lifts nothing, an
+// absolute path included: past a link, the .. names another directory than
+// the one the gate's cleaned reading of it does.
+func TestGateHookRoleWritesDotDotInCwd(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+
+	for _, dir := range []string{"public/dot-niwa", ".niwa/worktrees/dot-niwa-aaaa1111"} {
+		hooks := filepath.Join(inst, filepath.FromSlash(dir), ".niwa", "hooks")
+		if err := os.MkdirAll(filepath.Join(hooks, "n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(inst, ".niwa", "sessions"), filepath.Join(hooks, "li")); err != nil {
+			t.Fatal(err)
+		}
+		abs := filepath.Join(hooks, "a.sh")
+		calls := append(roleWriteCalls("a.sh"), roleWriteCalls(abs)...)
+		calls = append(calls, roleWriteCall{"Bash", map[string]any{"command": "cd '" + hooks + "' && echo x > a.sh"}})
+		for _, c := range calls {
+			if got := hookDoc(t, inst, gatePayloadJSON(t, showSessionA, c.tool, c.input, "default", hooks)); got.Verdict != gate.VerdictNone {
+				t.Errorf("%s %v in %s = %+v, want none", c.tool, c.input, hooks, got)
+			}
+			for _, cwd := range []string{hooks + "/n/..", hooks + "/li/..", hooks + "/n/../", hooks + "/../hooks"} {
+				got := hookDoc(t, inst, gatePayloadJSON(t, showSessionA, c.tool, c.input, "default", cwd))
+				if got.Verdict != gate.VerdictDeny || !strings.Contains(got.Reason, wantRoleWriteFullPath) {
+					t.Errorf("%s %v in %s = %+v, want deny saying to write the full path", c.tool, c.input, cwd, got)
+				}
+			}
+		}
+	}
+}
+
+// The hook knows the instance root with its links followed, so under a
+// linked parent directory only a path written that way is lifted. One
+// through the link, relative paths from there included, is refused, and the
+// reason says to write it with no link on the way.
+func TestGateHookRoleWritesUnderALinkedParent(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+	real, err := filepath.EvalSymlinks(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(filepath.Dir(real)), parent); err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(parent, filepath.Base(filepath.Dir(real)), filepath.Base(real))
+
+	rel := filepath.Join("public", "dot-niwa", ".niwa", "hooks", "pre.sh")
+	for _, tc := range []struct {
+		cwd, path string
+		lifted    bool
+	}{
+		{real, rel, true},
+		{real, filepath.Join(real, rel), true},
+		{linked, filepath.Join(real, rel), true},
+		{linked, rel, false},
+		{real, filepath.Join(linked, rel), false},
+		{linked, filepath.Join(linked, rel), false},
+	} {
+		for _, c := range roleWriteCalls(tc.path) {
+			got := hookDoc(t, linked, gatePayloadJSON(t, showSessionA, c.tool, c.input, "default", tc.cwd))
+			if tc.lifted && got.Verdict != gate.VerdictNone {
+				t.Errorf("%s %s in %s = %+v, want none", c.tool, tc.path, tc.cwd, got)
+			}
+			if !tc.lifted && (got.Verdict != gate.VerdictDeny || !strings.Contains(got.Reason, wantRoleWriteFullPath)) {
+				t.Errorf("%s %s in %s = %+v, want deny saying to write the full path", c.tool, tc.path, tc.cwd, got)
+			}
+		}
+	}
+}
+
 // The hook, which logs no other allowed call, logs a write a role lifted,
 // naming the role and the entry.
 func TestGateHookLogsRoleLiftedWrite(t *testing.T) {
