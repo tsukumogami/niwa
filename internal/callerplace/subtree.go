@@ -85,6 +85,16 @@ func followedSource(source string) bool {
 // missing, can't be read or names another session is no match. A resumed
 // session's mapping is filed under its new id, so its older workers don't
 // match either.
+//
+// The mapping is read as it is now, not as it was when e was written. The
+// rule relies on a session's mapping keeping the dispatch id dispatch gave
+// it, and no known path changes one: resume writes the same id again. But
+// two writes file a mapping under the session id the capture returned
+// without checking for another dispatch's mapping there: dispatch's own in
+// internal/cli/dispatch.go, and resume's after its capture
+// (writeResumedMappingFunc in internal/cli/resume.go). See issue #1420. A
+// change that lets a mapping's dispatch id change has to change this rule
+// too.
 func handedByKeyedSession(root string, e lineage.Entry) bool {
 	if e.ParentDispatch.Source != linksource.Handed || e.ParentSession.Source != linksource.Keyed ||
 		!authority.ValidDispatchID(e.ParentDispatch.ID) {
