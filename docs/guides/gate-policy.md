@@ -551,7 +551,7 @@ an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`
 any name on the list below is refused at load with a warning naming the
 entry and why, and the rest of the role is kept. Only the base
 `workspace.toml` gives a role `writes`: an overlay role's list is dropped
-with a warning saying so, and older niwa versions (0.62.0 and before) refuse
+with a warning saying so, and older niwa versions (0.64.0 and before) refuse
 a config holding the key, which refuses dispatch rather than widening
 anything.
 
