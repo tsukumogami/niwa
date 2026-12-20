@@ -109,14 +109,14 @@ func TestWatchDiscard1209_SetupScriptOutputDoesNotKeepTheInstance(t *testing.T) 
 	}
 }
 
-// TestWatchDiscard1209_AChangedSetupScriptFileKeepsTheInstance: once
-// something changes a file provisioning delivered, it is no longer niwa's
-// delivery, and the instance is kept on it.
-func TestWatchDiscard1209_AChangedSetupScriptFileKeepsTheInstance(t *testing.T) {
+// TestWatchDiscard1209_AChangedSetupScriptFileGoesWithTheInstance: a file
+// provisioning delivered under .claude is in the digest taken at staging, so
+// once something changes it discard names it and deletes it with the instance.
+func TestWatchDiscard1209_AChangedSetupScriptFileGoesWithTheInstance(t *testing.T) {
 	d, rec := setupScriptReview(t)
 	writeTestFile(t, filepath.Join(rec.InstancePath, filepath.FromSlash(setupScriptToolRel)), "#!/bin/sh\necho changed by the session\n")
 
-	assertDiscardKept(t, d, rec, setupScriptToolRel)
+	assertDiscardNamedEdit(t, d, rec, setupScriptToolRel)
 }
 
 // TestWatchDiscard1209_AFileAddedAfterProvisioningKeepsTheInstance: a file

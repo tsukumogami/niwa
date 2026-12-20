@@ -24,7 +24,8 @@ const (
 	StageRemovalRecord = "removal-record"
 	// StageBeforeDelete is cleanup and destroy right before they delete the
 	// instance's directory, after the flip, the removal record, claude rm and
-	// the worktree walk. The command gets the instance's own path as
+	// the worktree walk, and niwa watch discard right before it has a
+	// review's instance destroyed, after claude rm. The command gets the instance's own path as
 	// NIWA_PLANT_INSTANCE_PATH; what it prints and how it exits are ignored.
 	StageBeforeDelete = "before-delete"
 )

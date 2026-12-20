@@ -431,7 +431,9 @@ settings drift checks. A failure in any of them refuses the turn with
 nothing sent. A caller kind with no review handling (`cli` before
 resolution, `observe`, `authority-change`) is refused against a review with
 `not-dispatched`. The kinds allowed to deliver to a review are `watch`,
-`review-followup` and the wake's own kind.
+`review-followup` and the wake's own kind. `watch` is the one kind the core
+doesn't run the guard for: a continuation makes the same checks and re-applies
+the settings in its own preWake.
 
 The wake that resumes a review after its need is settled isn't built here.
 It's specified with the waiting-on-the-person requirements. It must deliver
@@ -637,6 +639,21 @@ Key assumptions:
   `--yes` skips the question. Off a terminal, without `--yes` or `--json`,
   it exits 2. A name together with `--source` is a usage error. `--json`
   prints each review discarded or kept, with the reason for each one kept.
+
+  The checks also keep the review for another session running in its
+  instance, for another session mapped to it that Claude Code still lists,
+  and for a mapping or a running session that may be there and whose path
+  can't be resolved, as destroy and the reap do. They are asked again after
+  step 5.
+
+  With no session id on the record, niwa can't prove which session is the
+  review's, so discard never stops or removes one. While Claude Code lists
+  any session in the instance, or the list can't be read, the checks keep
+  the review whole and name each session, with what the removal rule finds
+  in its job directory, since removing the session by hand deletes that
+  directory. With none listed, the whole rule runs, live processes
+  included, and the steps go on without step 5. A job directory left behind
+  is named and not touched.
 - **cleanup.** `niwa cleanup` given a review refuses, names `niwa watch
   discard <handle>`, and changes nothing.
 - **Gates and authority.** A follow-up is a `retask` and discard is a

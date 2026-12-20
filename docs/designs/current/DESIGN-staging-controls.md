@@ -94,10 +94,11 @@ one pass, plus four subcommands that read or change that state:
   is ready before draft, then oldest first, then repository and number, and
   uses no text the PR's author writes.
 - **Discard by source** needs a loop under the pass lock that runs the
-  pre-removal check, stops and removes the Claude Code session, then calls
-  `discardStagedRecord`, which never forces a removal, reports each failure with its
-  reason, and exits non-zero on any (R12 to R18), and lists what it will
-  remove and asks at a terminal, with `--yes` for scripts.
+  pre-removal check, stops and removes the Claude Code session, then
+  destroys the instance and deletes the record without ever forcing a
+  removal, reports each failure with its reason, and exits non-zero on any
+  (R12 to R18), and lists what it will remove and asks at a terminal, with
+  `--yes` for scripts.
 - **The staging limit** needs a per-user ledger of when each new staging
   happened, shared by every workspace on the host and updated one pass at a
   time, so the pass can count stagings in the last 24 hours and shrink its
@@ -313,8 +314,10 @@ Key assumptions:
 
 - `discardStagedRecord` runs the pre-removal gate and the removal rule,
   destroys the instance and deletes the record, but calls neither
-  `claude stop` nor `claude rm`. Discard runs the check first and adds those
-  two calls before it, so a refused check leaves the session untouched.
+  `claude stop` nor `claude rm`. A pass and `niwa watch open` use it.
+  Discard has its own steps (`discardWhy`): it runs the same checks first
+  and makes those two calls after them, so a refused check leaves the
+  session untouched.
 - The handled entry written when the PR was staged stays, which is what
   keeps the next pass from staging it again at the same head.
 
@@ -332,16 +335,16 @@ terminal attached. For each record, in order: the pre-removal check; then
 the Claude Code session is stopped (`stopSessionFunc`, over
 `realStopSession`) and removed from the agent view
 (`removeClaudeSessionFunc`, over `realRemoveClaudeSession`, which never
-passes the unpushed-work option); then `discardStagedRecord` destroys the
-instance and deletes the record. A refusal at any of the first three steps
-(the check fails, Claude Code refuses, the record has no session id,
-another niwa command holds the instance) is printed with its reason, the
-record is kept, and the loop goes on. When niwa's removal rule keeps the
-instance, the session is already gone and the record is deleted, so it's
-reported as a removal with the instance kept, not a failure. The command
-exits 1 if any record was kept. Tests drive each step through those
-function variables and the existing removal-gate and `destroyInstanceFunc`
-seams.
+passes the unpushed-work option); then the instance is destroyed, the
+review's session mapping deleted and, last, the record. `discardWhy` runs
+all of these steps, not `discardStagedRecord`. A refusal at any of the
+first three steps (the check fails, Claude Code refuses, another niwa
+command holds the instance, or the record has no session id while a session
+is listed in the instance) is printed with its reason, the record is kept,
+and the loop goes on. When niwa's removal rule keeps the instance, the
+record stays too, and the review is reported as kept. The command exits 1
+if any record was kept. Tests drive each step through those function
+variables and the existing removal-gate and `destroyInstanceFunc` seams.
 
 #### Alternatives Considered
 
@@ -556,7 +559,8 @@ niwa watch pause|resume  -> pass lock -> pause file
 niwa watch staged        -> staged records -> Order -> text or JSON
 niwa watch discard       -> pass lock -> Order(source's records) -> confirm
                             -> per record: path checks, pre-removal check,
-                               claude stop, claude rm, discardStagedRecord
+                               claude stop, claude rm, destroy instance,
+                               delete mapping, delete record
 ```
 
 ### How each user-facing outcome is checked

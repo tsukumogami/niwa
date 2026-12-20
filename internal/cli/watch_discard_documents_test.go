@@ -46,6 +46,9 @@ func documentDiscarder(t *testing.T, f *watchDecideFixture) (*discarder, *bytes.
 	return d, &out, destroyed, c
 }
 
+// discard is discardWhy's reason alone.
+func (d *discarder) discard(row discardRow) string { return d.discardWhy(row).Reason }
+
 func (f *watchDecideFixture) discardRow() discardRow {
 	return discardRow{handle: decideTestHandle, rec: f.rec}
 }
@@ -74,8 +77,9 @@ func TestWatchDiscardDocument_RemovesAnUndecidedSession(t *testing.T) {
 	if f.hasRecord(t) {
 		t.Errorf("the record is still there:\n%s", out)
 	}
-	if !containsString(*destroyed, f.inst) {
-		t.Errorf("the instance wasn't destroyed: %v", *destroyed)
+	// Nothing is left at the instance's path to destroy.
+	if len(*destroyed) != 0 {
+		t.Errorf("a destroy ran on an instance that is gone: %v", *destroyed)
 	}
 	if !pathGone(f.store.Dir()) {
 		t.Errorf("the koto store is still there")

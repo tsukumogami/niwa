@@ -335,31 +335,51 @@ func TestPageListsEveryOverField(t *testing.T) {
 // The niwa.watch.draft/v1 section's table lists the document's JSON fields,
 // no more and no fewer, in the struct's order.
 func TestPageListsEveryWatchDraftField(t *testing.T) {
+	checkKindFields(t, KindWatchDraft, jsonFields(reflect.TypeOf(WatchDraft{})))
+}
+
+// The niwa.watch.discard/v1 section's tables list the document's fields, then
+// a review's, and the section names every step and outcome word.
+func TestPageListsEveryWatchDiscardFieldAndWord(t *testing.T) {
+	section := checkKindFields(t, KindWatchDiscard,
+		append(jsonFields(reflect.TypeOf(WatchDiscard{})), jsonFields(reflect.TypeOf(WatchDiscardReview{}))...))
+	for _, word := range append(WatchDiscardSteps(), WatchDiscarded, WatchKept) {
+		if !strings.Contains(section, "`"+word+"`") {
+			t.Errorf("the %s section doesn't name `%s`", KindWatchDiscard, word)
+		}
+	}
+}
+
+// checkKindFields checks that the tables of kind's section list exactly the
+// fields want, in that order, and returns the section's text.
+func checkKindFields(t *testing.T, kind string, want []string) string {
+	t.Helper()
 	lines := strings.Split(readPage(t), "\n")
 	start := -1
 	for i, l := range lines {
-		if l == "### "+KindWatchDraft {
+		if l == "### "+kind {
 			start = i + 1
 			break
 		}
 	}
 	if start < 0 {
-		t.Fatalf("the reference page has no %s section", KindWatchDraft)
+		t.Fatalf("the reference page has no %s section", kind)
 	}
-	var onPage []string
+	var onPage, section []string
 	for _, l := range lines[start:] {
 		if strings.HasPrefix(l, "#") {
 			break
 		}
+		section = append(section, l)
 		if m := regexp.MustCompile("^\\| `([a-z_]+)` \\|").FindStringSubmatch(l); m != nil {
 			onPage = append(onPage, m[1])
 		}
 	}
-	want := jsonFields(reflect.TypeOf(WatchDraft{}))
-	compareSets(t, "watch draft field", want, onPage)
+	compareSets(t, kind+" field", want, onPage)
 	if strings.Join(want, " ") != strings.Join(onPage, " ") {
 		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
 	}
+	return strings.Join(section, "\n")
 }
 
 // The niwa.watch.review/v1 section does the same for its document, and names

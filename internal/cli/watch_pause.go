@@ -76,11 +76,21 @@ func lockWatchWorkspace(verb string) (scheduleWorkspace, func(), error) {
 	if ws.root == "" {
 		return ws, nil, fmt.Errorf("niwa watch %s: not inside a niwa workspace; run it from within a workspace", verb)
 	}
-	release, err := scheduler.WaitForLock(scheduler.KeyLocker(ws.home, ws.key, scheduleClock.Now), scheduleClock, lockWait())
+	release, err := waitForPassLock(verb, ws.home, ws.key)
 	if err != nil {
-		return ws, nil, fmt.Errorf("niwa watch %s: %w", verb, err)
+		return ws, nil, err
 	}
 	return ws, release, nil
+}
+
+// waitForPassLock takes the pass lock of the workspace whose key is key,
+// waiting for a running pass.
+func waitForPassLock(verb, home, key string) (func(), error) {
+	release, err := scheduler.WaitForLock(scheduler.KeyLocker(home, key, scheduleClock.Now), scheduleClock, lockWait())
+	if err != nil {
+		return nil, fmt.Errorf("niwa watch %s: %w", verb, err)
+	}
+	return release, nil
 }
 
 func runWatchPause(cmd *cobra.Command, _ []string) error {

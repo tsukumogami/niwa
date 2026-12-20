@@ -38,6 +38,7 @@ func registerWatchSessionRolesSteps(ctx *godog.ScenarioContext) {
 	registerWatchDraftSteps(ctx)
 	registerWatchReviewPostSteps(ctx)
 	registerReviewFollowupSteps(ctx)
+	registerWatchDiscardSteps(ctx)
 }
 
 // stagedReviewRecord is the part of a staged record the steps read.
