@@ -342,8 +342,11 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     And the ntfy stand-in has received exactly 1 alert
     And the wake log holds 1 "alerted" line with outcome "sent"
 
+  # A review is found through its watch mapping and its staged record. It's
+  # held while its process runs and while its pull request has a commit it
+  # wasn't dispatched for, and woken once, with its record left alone.
   @critical
-  Scenario: niwa wake run holds a niwa watch review whose wait is met as review-path-missing
+  Scenario: niwa wake run wakes a niwa watch review once it has stopped at the head it was dispatched for
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -371,6 +374,10 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     Given the staged review of "acme/widget#7" has finished its turn
     And the workspace config gains:
       """
+      [[sources]]
+      org = "acme"
+      repos = ["widget"]
+
       [session.answers.waits]
       command = ".niwa/answers/waits.sh"
       timeout = "5s"
@@ -383,18 +390,38 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
       printf '{"v":1,"session":"review-x","armed":true,"reason":"task","wait":{"id":"w-5d2e8f1a9c3b","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2026-01-01T00:00:00Z","met":true}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$sid"
       """
 
-    # The review is found through its watch mapping and held: the wake
-    # can't deliver to a review yet, so nothing is sent.
-    When I run "niwa wake run" from the workspace root
+    When I run "niwa wake on" at a terminal, typing the code it shows
     Then the exit code is 0
-    And the output contains "not woken for wait w-5d2e8f1a9c3b: review-path-missing"
+
+    # Its turn is over and its process still runs: held, never stopped.
+    When I run niwa wake run from the workspace root
+    Then the output contains "not woken for wait w-5d2e8f1a9c3b: running"
+    And the last wake run woke the staged review of "acme/widget#7" 0 times
+
+    # The process ends, but the pull request has a new commit, which is
+    # niwa watch's to bring to the review.
+    Given the process of the staged review of "acme/widget#7" has ended with its job entry kept
+    And the fake GitHub's pull requests have a new head
+    And the wake pass's forge stamp is removed
+    When I run niwa wake run from the workspace root
+    Then the output contains "not woken for wait w-5d2e8f1a9c3b: head-moved"
+    And the last wake run woke the staged review of "acme/widget#7" 0 times
     When I run "niwa wake status" from the workspace root
     Then the exit code is 0
-    And the output contains "held (review-path-missing) for wait w-5d2e8f1a9c3b"
-    And the output contains "niwa watch continues it on its own trigger"
-    When I run "niwa wake log" from the workspace root
-    Then the exit code is 0
-    And the output contains "review-path-missing"
+    And the output contains "held (head-moved) for wait w-5d2e8f1a9c3b"
+    And the output contains "niwa watch continues it there"
+
+    # At the dispatched head: one turn, and none on the next pass.
+    Given the fake GitHub's pull requests have their first head again
+    And the wake pass's forge stamp is removed
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the staged review of "acme/widget#7" 1 time
+    And the transcript of the staged review of "acme/widget#7" ends with the wake turn for wait "w-5d2e8f1a9c3b" met at "2026-01-01T00:00:00Z"
+    And the wake log holds 1 "delivered" line for wait "w-5d2e8f1a9c3b"
+    Given the process of the staged review of "acme/widget#7" has ended with its job entry kept
+    And the wake pass's forge stamp is removed
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the staged review of "acme/widget#7" 0 times
 
   @critical
   Scenario: niwa wake run clears a live worker's settled need dialog only once the host is armed

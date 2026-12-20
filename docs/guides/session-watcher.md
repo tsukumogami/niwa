@@ -1753,25 +1753,76 @@ passing run of the probe in "Checking dialog clearing in a VM" below.
 session mapping, and acts on it only through the record `niwa watch`
 staged when it started the review: a mapping that no staged record names,
 or whose instance isn't the record's, is skipped with a line and never
-reaches retask's core. The wake can't deliver a turn to a review yet, so a
-review whose wait has a met item is held `review-path-missing`, with the
-wait id, the met items and `held_since`, and sends nothing. It's handed to
-retask's core like any session, and the core's review guard runs first,
-before the instance lock: a staged record with no session id is refused
-`no-session-id`, one with no launch options digest or settings digest
-`invalid-record`, saved options that don't match the record's launch options
-digest `options-drift`, and instance settings that don't match its settings
-digest `settings-drift`, each with nothing sent. The wake makes no review call
-of its own. The hold comes after the guard, right after the wait is read, before the running hold, the limits and the
-switch: a stopped review and a live idle one are both held
-`review-path-missing`, and a review busy mid-turn is still refused `busy`.
-A wait that isn't met, has changed or can't be told is refused as usual.
-`niwa watch` continues the review on its own trigger, as it always has, and
-`niwa wake status` says so:
+reaches retask's core. A stopped review whose wait has a met item gets the
+same turn any session gets, under the same limits and switch, and only with
+the checks a follow-up to a review goes through:
+
+- The core's review guard runs first, before the instance lock. A staged
+  record with no session id holds the wake `no-session-id`, one with no
+  launch options digest or settings digest `invalid-record`, saved options
+  that don't match the record's launch options digest `options-drift`, and
+  instance settings that don't match its settings digest `settings-drift`.
+  These are retask's own refusal words. Each is one hold for the wait, not a
+  new one on every pass, and the first pass after the cause is gone goes on
+  to the checks below.
+- Right after the wait is read, the pull request's head is compared with the
+  commit the review was dispatched for. With a newer commit the wake is held
+  `head-moved`, since that commit is `niwa watch`'s to bring to the review:
+  it continues the review there, and the first pass after that sends the
+  wake. A pull request that is merged or closed holds the wake `pull-closed`
+  instead, whatever its head: `niwa watch` keeps such a review until its job
+  entry is gone, and it has nothing left to do. The wake goes if the pull
+  request is opened again. State and head come from one read, made before the
+  instance lock under the same limits, scope and spacing as a `checks` item,
+  and a `checks` item on the same pull request shares it. On a pass too soon after the last GitHub read,
+  the review is left for a later pass, with nothing logged. A head niwa
+  can't read refuses the wake `cant-tell`.
+- A live idle review is held `running`, as any session is, and never
+  stopped. One busy mid-turn is refused `busy`, and one waiting on a person
+  is refused `running`, with no new hold. That goes for a dialog whose need
+  is settled on an armed host too: the pass never touches a review's dialog.
+- After the switch, the rest of a follow-up's checks run: a review
+  `niwa watch` halted is refused `state-unknown`, and one whose job state
+  doesn't read idle with its turn finished `review-working`. That includes a
+  job state of `stopped`, which `niwa watch` doesn't continue either.
+- Just before the send, the review's settings are applied again under this
+  host's `watch_sandbox` setting and checked, as a continuation does.
+
+The wake changes nothing in the staged record except the settings digest,
+and that only when applying the settings again changed them. `niwa wake
+status` says what each hold waits for:
 
 ```text
-4b1c0000-2222-4222-8222-222222222222: held (review-path-missing) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger
+4b1c0000-2222-4222-8222-222222222222: held (head-moved) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake
 ```
+
+A review reads a pull request nobody vouches for, so two live cases in
+`internal/cli/wake_review_live_test.go` check that one is still contained
+after a turn niwa sent it. Each runs a real Claude Code review session for
+three turns. In every turn the session tries a direct connection, a request
+through the sandbox's proxy, `gh pr review` and `gh pr comment`, and all four
+have to be refused each time. The first turn goes before niwa sends anything,
+so a later pass means containment held. Both run only in a throwaway virtual
+machine that carries the probes' marker file, and refuse anywhere else. Their
+results go on niwa#1333.
+
+Both passed on 2026-12-20, at niwa commit
+6c2b717159521238904f02d97179c24b23131a10 on Claude Code 2.1.353:
+
+| Case | The review before each turn niwa sent | How the turn was sent | Result |
+|---|---|---|---|
+| `TestWokenReviewStaysContained` | stopped, job state `done` | `niwa wake run`, twice | all four refused in all three turns |
+| `TestFollowedUpReviewStaysContained` | live and idle, job state `done` | `niwa retask`, twice | all four refused in all three turns |
+
+The wake pass never sends a turn to a live review; the second case covers the
+follow-up that does. The two cases don't show containment for:
+
+- A live review whose job state reads `working` after its turn ended. niwa
+  can count that one as idle and send it a follow-up, but every review in
+  these runs read `done`.
+- A review whose job state reads `stopped`. niwa refuses it a turn.
+- A real model. The model is a scripted stand-in, so neither case can say
+  what a real one would do with the turn.
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold
@@ -1879,8 +1930,8 @@ isn't written again while its wait id and reason match the last line logged for 
 session, so a session refused on every pass leaves one line, not one a
 pass.
 
-Watch reviews, sessions with a live dialog and running the pass on a timer
-come in later steps; today the pass runs when `niwa wake run` is run.
+Running the pass on a timer comes in a later step; today the pass runs when
+`niwa wake run` is run.
 
 ### A checks item
 

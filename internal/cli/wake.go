@@ -83,13 +83,18 @@ host not armed the session is held, with reason not-armed, and while its
 wait holds a task item that hasn't ended it is held own-task, since the
 stop would end the task. Any other session waiting on a person, a
 permission prompt or a plan dialog among them, is refused and nothing is
-held.
+held, and so is a niwa watch review waiting on any dialog.
 
 The pass reads niwa watch reviews too, found through their watch mappings
-and the record niwa watch staged for each. The wake can't deliver to a
-review yet: one whose wait has a met item is held, with reason
-review-path-missing, and sent nothing; niwa watch continues it on its own
-trigger.
+and the record niwa watch staged for each. A stopped review whose wait has a
+met item gets its turn as a session does, once the checks of a review's
+follow-up pass. It is held head-moved when its pull request's head is past
+the commit it was dispatched for, since niwa watch continues it there,
+held pull-closed when its pull request is merged or closed, and held
+invalid-record, no-session-id, options-drift or settings-drift when it no
+longer matches what it was staged with; the hold goes on the first pass
+that finds it does. A pass that reads nothing from GitHub, because the last
+one did under 120 seconds ago, leaves a review for a later pass.
 
 The pass reads every session's wait first, then hands every due wake to
 retask's path, at most eight at the same time and never two at once for
@@ -269,14 +274,16 @@ go on, send the turn by hand with niwa retask, which stops the session and
 kills its background work, or end it with niwa stop); quiet-period gives
 the time the quiet period ends; stopped-on-purpose and wake-limit are
 released by a person's next turn in the session; for unit-over the
-removal takes the unit; and review-path-missing says the session is a
-niwa watch review, which the wake can't deliver to yet, and that niwa
-watch continues it on its own trigger; not-armed says the need the
-session's question dialog asks is settled, that the dialog can be answered
-or dismissed by hand, and that niwa observe arm lets the pass clear it;
-own-task names the task that keeps the hold and says the hold is released
-when that task ends. A spent outcome-lost line says niwa retask delivers
-the lost turn.
+removal takes the unit; not-armed says the need the session's question
+dialog asks is settled, that the dialog can be answered or dismissed by
+hand, and that niwa observe arm lets the pass clear it; own-task names the
+task that keeps the hold and says the hold is released when that task ends;
+head-moved says the session is a niwa watch review whose pull request has a
+new head, where niwa watch continues it; pull-closed says its pull request
+is merged or closed, so the review can be dismissed; and invalid-record,
+no-session-id, options-drift and settings-drift say a niwa watch review no
+longer matches what it was staged with, and what puts that right. A spent
+outcome-lost line says niwa retask delivers the lost turn.
 
 A running-overdue, wake-limit or outcome-lost line then says how its alert
 to a person stands: alert sent at a time; alert failed with the fault, and
@@ -399,8 +406,6 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return fmt.Sprintf("; woken %d times since a person last typed in it, and their next turn in the session releases it", wakeLimit)
 	case wakeReasonUnitOver:
 		return "; its unit is marked over, and the removal takes the unit"
-	case wakeReasonReviewPathMissing:
-		return "; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger"
 	case wakeReasonNotArmed:
 		return "; the need its question dialog asks is settled, and the dialog can be answered or dismissed by hand; niwa observe arm lets the pass clear it"
 	case wakeReasonOwnTask:
@@ -409,6 +414,18 @@ func wakeReleaseText(home, sessionID, reason string) string {
 			task = "task " + safeText(r.Task)
 		}
 		return "; its wait holds " + task + " that hasn't ended, which a stop would end; the hold is released when that task ends"
+	case wakeReasonHeadMoved:
+		return "; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake"
+	case wakeReasonPullClosed:
+		return "; a niwa watch review whose pull request is merged or closed; dismiss the review session, and the next niwa watch pass discards the review, or the wake is sent once the pull request is open again"
+	case retaskInvalidRecord:
+		return "; a niwa watch review whose staged record niwa can't check it against; a record staged before niwa kept a launch options digest gets one from the next niwa watch pass that finds the review idle, and any other is settled by dismissing the review session, so a later pass stages a fresh one"
+	case retaskNoSessionID:
+		return "; a niwa watch review whose staged record holds no session id, so there is no session to wake; dismiss the review session, and a later niwa watch pass stages a fresh one"
+	case retaskOptionsDrift:
+		return "; a niwa watch review whose saved launch options aren't the ones it was staged with; dismiss the review session, and a later niwa watch pass stages a fresh one"
+	case retaskSettingsDrift:
+		return "; a niwa watch review whose instance settings aren't the ones it was staged with; put them back, or dismiss the review session, and a later niwa watch pass stages a fresh one"
 	}
 	return ""
 }
@@ -492,16 +509,17 @@ type wakeCandidate struct {
 	Root      string
 	SessionID string
 	// Review is a niwa watch review, found through its watch mapping, and
-	// Instance the instance that mapping names. The wake holds a review with
-	// a met item review-path-missing and sends it nothing.
+	// Instance the instance that mapping names. Its wake also makes the
+	// checks a review's follow-up makes.
 	Review   bool
 	Instance string
 }
 
 // wakeCandidates are the dispatched sessions and niwa watch reviews of every
 // workspace the registry under home names: each root's session mappings
-// whose origin is dispatch or watch, ordered by root and session id. A registry that can't be read is an error;
-// a root whose store can't be read is skipped with a line on errOut.
+// whose origin is dispatch or watch, ordered by root and session id. A
+// registry that can't be read is an error; a root whose store can't be read
+// is skipped with a line on errOut.
 func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 	gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
 	if err != nil {
@@ -837,6 +855,12 @@ func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeCh
 		}
 		return dueWake{}, false
 	}
+	// A review's wake needs its pull request's head, read here since the hooks
+	// make no request. A failed read is the hooks' to refuse.
+	if c.Review && !checks.readHead(ctx, c.Root, *v.Staged) {
+		fmt.Fprintf(out, "%s: wait %s is met, but its pull request's head isn't read this pass; a later pass reads it\n", c.SessionID, a.WaitID)
+		return dueWake{}, false
+	}
 	return dueWake{c: c, v: v, a: a, metAt: earliestMetTime(a)}, true
 }
 
@@ -962,13 +986,33 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 		err      error
 		deadline time.Time
 		force    bool
+		plan     reviewPlan
 	)
+	if c.Review {
+		// Once per wake and outside the lock, as a follow-up resolves it.
+		if plan, err = reviewFollowupPlanFunc(ctx); err != nil {
+			fmt.Fprintf(out, "%s: not woken for wait %s: %s: the sandbox posture a review's settings are checked under can't be resolved\n", c.SessionID, a.WaitID, wakeReasonCantTell)
+			logRefusedWake(home, c, a.WaitID, wakeReasonCantTell)
+			return
+		}
+	}
 	for reruns := 0; ; reruns++ {
-		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.dispatchID(), WaitID: a.WaitID, Review: c.Review}, checks)
+		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.dispatchID(), WaitID: a.WaitID}, checks)
 		w.slots, w.slotIndex, w.slotForce = slots, d.index, force
+		if c.Review {
+			staged := *v.Staged
+			w.review = &reviewFollowup{root: c.Root, rec: staged, inst: v.InstancePath, target: c.SessionID, sandbox: plan.sandbox, stderr: os.Stderr}
+			w.head = func() headAnswer { return checks.cachedHead(staged) }
+		}
 		res, err = wakeRetaskCore(ctx, v, w.caller(a))
 		if !w.slotNotYet {
 			break
+		}
+		if w.review != nil {
+			// PreWake may have saved a new settings digest, which the re-run's
+			// guard compares the instance with.
+			staged := w.review.rec
+			v.Staged = &staged
 		}
 		if deadline.IsZero() {
 			deadline = time.Now().Add(wakeSlotWait)
@@ -990,11 +1034,17 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 	} else {
 		fmt.Fprintf(out, "%s: not woken for wait %s: %s\n", c.SessionID, a.WaitID, reason)
 	}
+	w.settleReviewRefusal(v, reason, err)
 	if w.logged == "" {
-		// The same refusal met again on a later pass isn't logged again.
-		if _, err := wake.AppendLogChanged(home, wake.Entry{Event: wake.EventRefused, WaitID: a.WaitID, SessionID: c.SessionID, Workspace: c.Root, Reason: reason}); err != nil {
-			fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
-		}
+		logRefusedWake(home, c, a.WaitID, reason)
+	}
+}
+
+// logRefusedWake logs a refusal the hooks didn't. The same refusal met again
+// on a later pass isn't logged again.
+func logRefusedWake(home string, c wakeCandidate, waitID, reason string) {
+	if _, err := wake.AppendLogChanged(home, wake.Entry{Event: wake.EventRefused, WaitID: waitID, SessionID: c.SessionID, Workspace: c.Root, Reason: reason}); err != nil {
+		fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
 	}
 }
 

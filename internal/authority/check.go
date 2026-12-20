@@ -362,6 +362,9 @@ type CheckRole struct {
 	Name     string   `json:"name"`
 	Source   string   `json:"source"`
 	Commands []string `json:"commands"`
+	// Writes are the role's writes entries the gate lets past gate-write,
+	// left out when it has none or is withheld.
+	Writes   []string `json:"writes,omitempty"`
 	Withheld bool     `json:"withheld,omitempty"`
 }
 
@@ -419,6 +422,9 @@ func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckR
 		if !withheld {
 			for _, c := range RoleCommandsFor(p, []string{name}, source) {
 				r.Commands = append(r.Commands, c.Text())
+			}
+			for _, w := range RoleWritesFor(p, []string{name}, source) {
+				r.Writes = append(r.Writes, w.Pattern)
 			}
 		}
 		out = append(out, r)

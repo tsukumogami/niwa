@@ -1,16 +1,23 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const dialogTestNeed = "n-7c1"
@@ -76,25 +83,166 @@ func TestWakeClearsASettledNeedsDialog(t *testing.T) {
 	}
 }
 
-// A niwa watch review's dialog is never cleared: with every clearing
-// condition met on an armed host, a waiting review is held as a review before
-// its dialog is read, and isn't let through to the stop.
+// A niwa watch review's dialog is never cleared. Each case is a whole pass
+// through the real retaskCore on an armed host with the switch on, over a
+// review that stands on a question dialog tagged with the settled need its
+// wait names, so everything but being a review would let the clearing go on.
+// The review is refused running: nothing is stopped or sent, the dialog still
+// stands, the process is the one it was, and its wake record is left as it
+// was, absent or held for an earlier reason.
 func TestWakeNeverClearsAReviewsDialog(t *testing.T) {
-	w, home := dialogTestRun(t)
-	w.target.Review = true
-	if got := hookReason(t, w.preStop(context.Background(), wakeTestSnapshot(liveWaiting))); got != wakeReasonReviewPathMissing {
-		t.Fatalf("a waiting review is refused %q, want %s", got, wakeReasonReviewPathMissing)
+	for _, tc := range []struct {
+		name  string
+		held  string // the hold an earlier pass recorded, empty for none
+		moved bool   // the head is still the new one when the dialog is met
+	}{
+		{name: "no earlier record"},
+		{name: "held head-moved earlier", held: wakeReasonHeadMoved},
+		{name: "held head-moved and still moved", held: wakeReasonHeadMoved, moved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withWakeArmed(t, true)
+			f := newReviewWakeFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
+				s.Session.Process = true
+			})
+			t.Cleanup(func() { _ = f.stub.SetAlive(watchCharShortID, false, "") })
+			f.turnOn(t)
+			// A launch record with no plugin directory, so no PermissionRequest
+			// hook owns the dialog.
+			if err := workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{
+				DispatchID:   showDispatchA,
+				SessionID:    watchCharSessionID,
+				Agent:        "claude",
+				InstanceName: filepath.Base(f.inst),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			doc := strings.Replace(waitsTestDoc(watchCharSessionID), `"kind":"time","at":"2026-12-18T10:05:00Z"`, `"kind":"need","needs":["`+dialogTestNeed+`"]`, 1)
+			if !strings.Contains(doc, dialogTestNeed) {
+				t.Fatalf("the wait names no need: %s", doc)
+			}
+			if err := os.WriteFile(filepath.Join(f.root, ".niwa", "answers", "waits.sh"), []byte("#!/bin/sh\ncat >/dev/null\necho '"+doc+"'\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			recordPath, err := wake.RecordPath(f.home, watchCharSessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var record []byte
+			var logged []string
+			if tc.held != "" {
+				f.setHead(watchCharHeadSHA)
+				f.pass(t)
+				f.assertHeld(t, tc.held)
+				if record, err = os.ReadFile(recordPath); err != nil {
+					t.Fatal(err)
+				}
+				logged = logEvents(t, f.home)
+				if !tc.moved {
+					f.setHead(watchCharOldSHA)
+				}
+			}
+
+			// The review's turn stands on the question.
+			call := askCall("toolu_q", "Which way? "+observe.NeedTag(dialogTestNeed))
+			transcript := sessionattach.TranscriptPath(f.home, f.inst, watchCharSessionID)
+			lines := tUserPrompt(watchContinueStagePrompt) + "\n" + tLine(map[string]any{
+				"type": "assistant",
+				"message": map[string]any{"model": guardModel, "stop_reason": "tool_use", "content": []any{
+					map[string]any{"type": "tool_use", "id": call.ID, "name": call.Name, "input": call.Input},
+				}},
+			}) + "\n"
+			writeTestFile(t, transcript, lines)
+			if err := f.stub.SetWaitingOn(watchCharShortID, "dialog open"); err != nil {
+				t.Fatal(err)
+			}
+			row := reviewDialogRow(t)
+			if row.PID == 0 || row.Status != "waiting" || syscall.Kill(row.PID, 0) != nil {
+				t.Fatalf("the review isn't live and waiting before the pass: %+v", row)
+			}
+
+			out := f.pass(t)
+
+			if !strings.Contains(out, "not woken for wait "+passWait+": "+wakeReasonRunning) {
+				t.Errorf("the pass doesn't say the review was left alone:\n%s", out)
+			}
+			// Nothing stopped and no turn sent.
+			f.assertNothingSent(t)
+			// The same process, still alive, its row still waiting.
+			if got := reviewDialogRow(t); got != row {
+				t.Errorf("the review's row = %+v, want %+v", got, row)
+			}
+			if err := syscall.Kill(row.PID, 0); err != nil {
+				t.Errorf("the review's process %d is gone: %v", row.PID, err)
+			}
+			// The dialog still open, with nothing added to the conversation.
+			calls, err := readPendingCallsFunc(transcript)
+			if err != nil || len(calls) != 1 || calls[0].ID != call.ID {
+				t.Errorf("pending calls = %+v, %v; want the question still open", calls, err)
+			}
+			if got, err := os.ReadFile(transcript); err != nil || string(got) != lines {
+				t.Errorf("the transcript changed (%v):\n%s", err, got)
+			}
+			// No hold written, and an earlier one byte for byte as it was.
+			got, err := os.ReadFile(recordPath)
+			if tc.held == "" && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a wake record was written (%v): %s", err, got)
+			}
+			if tc.held != "" && !bytes.Equal(got, record) {
+				t.Errorf("the earlier record changed (%v):\n before %s\n after  %s", err, record, got)
+			}
+			if got, want := logEvents(t, f.home), append(logged, "refused:"+wakeReasonRunning); !slices.Equal(got, want) {
+				t.Errorf("log = %v, want %v", got, want)
+			}
+		})
 	}
-	if w.clearing {
-		t.Error("a waiting review was let through to the stop")
-	}
-	rec, err := wake.ReadRecord(home, w.target.SessionID)
+}
+
+// reviewDialogRow is the listing's row for the fixture's review.
+func reviewDialogRow(t *testing.T) claudeSessionRow {
+	t.Helper()
+	rows, err := realListClaudeSessions(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != wake.StateHeld || rec.Reason != wakeReasonReviewPathMissing {
-		t.Errorf("record = %+v, want held %s", rec, wakeReasonReviewPathMissing)
+	row, ok := findSessionRow(rows, watchCharSessionID)
+	if !ok {
+		t.Fatal("the review isn't listed")
 	}
+	return row
+}
+
+// One waiting session with one settled need is let through to the stop when
+// it was dispatched, and refused before its wait is read when it is a review,
+// so clearing is never set for one.
+func TestWakePreStopRefusesAWaitingReviewFirst(t *testing.T) {
+	ctx := context.Background()
+	w, _ := dialogTestRun(t)
+	if err := w.preStop(ctx, wakeTestSnapshot(liveWaiting)); err != nil || !w.clearing {
+		t.Fatalf("a dispatched session: %v, clearing %v; want it let through", err, w.clearing)
+	}
+
+	w, home := dialogTestRun(t)
+	w.review = &reviewFollowup{}
+	w.asks = func(observe.Marker) wake.Answer {
+		t.Error("a waiting review's wait was read")
+		return settledNeedAnswer(dialogTestNeed)
+	}
+	w.head = func() headAnswer {
+		t.Error("a waiting review's head was read")
+		return headAnswer{}
+	}
+	if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(liveWaiting))); got != wakeReasonRunning {
+		t.Errorf("a waiting review is refused %q, want %s", got, wakeReasonRunning)
+	}
+	if w.clearing || w.tags != nil {
+		t.Errorf("a waiting review was let through: clearing %v, tags %q", w.clearing, w.tags)
+	}
+	if !w.reached {
+		t.Error("reached isn't set, which settleReviewRefusal reads")
+	}
+	assertNoRecord(t, home)
 }
 
 // Every live waiting session whose dialog isn't one the wake may clear is

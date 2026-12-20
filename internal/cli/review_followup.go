@@ -320,8 +320,9 @@ func reviewTarget(v workerView) (watch.StagedRecord, bool) {
 //   - instance settings that can't be digested, or whose digest differs from
 //     the record's settings digest at any path: settings-drift.
 //
-// The wake's own review hold (review-path-missing, in its PreStop) comes
-// after these, so a drifted review is refused for its drift first.
+// The wake pass records a refusal here as a hold on the review's wake, under
+// the refusal's word (settleReviewRefusal), so a drifted review is held for
+// its drift ahead of anything the wake's own hooks would find.
 //
 // A watch continuation is let through unchecked here. Its own hooks already
 // make these checks with watch's defer words (a capture miss never reaches

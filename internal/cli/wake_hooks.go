@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
@@ -54,10 +55,6 @@ const (
 	// wakeReasonRunningOverdue marks a running hold that has stood for the
 	// same wait for wakeRunningOverdue: a person is alerted.
 	wakeReasonRunningOverdue = "running-overdue"
-	// wakeReasonReviewPathMissing holds a niwa watch review with a met item:
-	// the wake has no path that delivers a turn to a review yet, so it names
-	// the review's wait and sends nothing.
-	wakeReasonReviewPathMissing = "review-path-missing"
 	// wakeReasonNotArmed holds a live session waiting on a question dialog
 	// whose need was settled, on a host no person armed: the wake clears such
 	// a dialog only on an armed host, and retaskCore refuses the stop without
@@ -65,7 +62,14 @@ const (
 	wakeReasonNotArmed = "not-armed"
 	// wakeReasonOwnTask holds a live waiting session whose wait holds a task
 	// item that hasn't ended: the stop would end the task.
-	wakeReasonOwnTask      = "own-task"
+	wakeReasonOwnTask = "own-task"
+	// wakeReasonHeadMoved holds a niwa watch review whose pull request's head
+	// is past the commit the review was dispatched for: niwa watch continues
+	// it at the new head.
+	wakeReasonHeadMoved = "head-moved"
+	// wakeReasonPullClosed holds a niwa watch review whose pull request is
+	// merged or closed, until it is open again.
+	wakeReasonPullClosed   = "pull-closed"
 	wakeReasonAlreadyWoken = "already-woken"
 	wakeReasonOutcomeLost  = "outcome-lost"
 	wakeReasonWaitChanged  = "wait-changed"
@@ -119,9 +123,6 @@ type wakeTarget struct {
 	SessionID  string // the launch session id, which keys the record
 	DispatchID string
 	WaitID     string
-	// Review is a niwa watch review: its met wait is held
-	// review-path-missing, since the wake can't deliver to a review yet.
-	Review bool
 }
 
 // wakeRun is one wake's hooks and what they did. logged is the log event
@@ -150,6 +151,14 @@ type wakeRun struct {
 	prior    *wake.Record // the record before the claim, nil when none
 	met      []string
 	logged   string
+	// review are the checks of a niwa watch review's own path, nil for a
+	// dispatched session, and head the pass's read of its pull request's
+	// state and head.
+	review *reviewFollowup
+	head   func() headAnswer
+	// reached says PreStop ran: a refusal without it came from retaskCore's
+	// own steps before the hook, the review guard among them.
+	reached bool
 	// count is the session's wake count as the last limit read saw it: the
 	// record's, started again at a person's turn newer than its start.
 	count count
@@ -202,7 +211,7 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 
 // caller is the retask caller for the wake, with the turn for answer.
 func (w *wakeRun) caller(answer wake.Answer) retaskCaller {
-	return retaskCaller{
+	c := retaskCaller{
 		Kind:       retaskCallerWake,
 		Prompt:     wake.TurnText(answer.WaitID, answer.MetItems()),
 		Target:     w.target.SessionID,
@@ -210,6 +219,12 @@ func (w *wakeRun) caller(answer wake.Answer) retaskCaller {
 		PreDeliver: w.preDeliver,
 		PostCommit: w.postCommit,
 	}
+	if w.review != nil {
+		// The review's settings are re-applied and checked from disk, as a
+		// follow-up's and a continuation's are, before anything is sent.
+		c.PreWake = w.review.preWake
+	}
+	return c
 }
 
 func wakeRefusal(reason, format string, args ...any) error {
@@ -439,9 +454,7 @@ func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor,
 }
 
 // preStop runs under the lock before any stop: the record, the session's
-// state, the wait, the limits and the switch, in that order. A niwa watch
-// review with a met item is held review-path-missing once its wait is read,
-// and nothing past that is read. A live idle
+// state, the wait, the limits and the switch, in that order. A live idle
 // session with a met item is held running, or running-overdue, after its
 // wait is read, and nothing past that is read; a live busy session is
 // refused running before its wait is read and holds nothing. A live waiting
@@ -450,7 +463,16 @@ func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor,
 // (own-task); it then reaches the limits and the switch as a stopped one
 // does, and last the arm (not-armed). So only a stopped session, or a live
 // waiting one PreStop lets through to the stop, reaches the claim.
-func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
+//
+// A niwa watch review's dialog is never cleared: a live waiting review is
+// refused running where a live busy session is, before its wait is read, and
+// holds nothing. Any other review goes the way a session does, with two more
+// checks: right after its wait is read, its pull request's head has to be the
+// commit it was dispatched for, and last, after the switch, the checks a
+// follow-up's own PreStop makes of its staged record, its idle state and its
+// settings.
+func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
+	w.reached = true
 	rec, err := w.readRecord()
 	if err != nil {
 		return err
@@ -464,7 +486,13 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
 	}
 	switch s.State {
-	case stoppedWithEntry, liveIdle, liveWaiting:
+	case stoppedWithEntry, liveIdle:
+	case liveWaiting:
+		// Refused here, where a waiting session is first let through, so no
+		// step below has to tell a review from a session.
+		if w.review != nil {
+			return wakeRefusal(wakeReasonRunning, "the session is a niwa watch review waiting on a person; the wake pass never stops a review")
+		}
 	default:
 		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)
 	}
@@ -472,11 +500,10 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	if err != nil {
 		return err
 	}
-	if w.target.Review {
-		// The hold names the review's wait and its met items, so status says
-		// why it isn't woken. retaskCore has no review guard yet, so this is
-		// the only check on a review; once that guard lands, it runs first.
-		return w.hold(s, rec, met, reviewPathMissingHold)
+	if w.review != nil {
+		if err := w.checkHead(s, rec, met); err != nil {
+			return err
+		}
 	}
 	if s.State == liveIdle {
 		// The count is read first, so the hold carries it.
@@ -509,6 +536,9 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 			return w.hold(s, rec, met, notArmedHold)
 		}
 		w.clearing = true
+	}
+	if w.review != nil {
+		return w.review.preStop(ctx, s)
 	}
 	return nil
 }
@@ -649,9 +679,103 @@ func appendNew(out []string, add ...string) []string {
 	return out
 }
 
-// reviewPathMissingHold is the hold a niwa watch review with a met item
-// gets: the wake has no path that delivers a turn to a review yet.
-var reviewPathMissingHold = heldFor{reason: wakeReasonReviewPathMissing, detail: "the session is a niwa watch review, and the wake can't deliver to a review yet"}
+// checkHead holds a review whose pull request is merged or closed, since a
+// review of it has nothing left to do, and one whose pull request's head has
+// moved past the commit it was dispatched for: the turn would go to a review
+// of an older head, and niwa watch continues it at the new one. niwa watch
+// keeps a closed pull request's review until its job entry is gone, so one
+// that stopped can still be due here. Both facts come from the one read the
+// pass made before it took the lock; a failed one refuses cant-tell.
+func (w *wakeRun) checkHead(s workerSnapshot, rec *wake.Record, met []string) error {
+	h := w.head()
+	if h.closed {
+		w.readCount(s, rec, w.now().UTC())
+		return w.hold(s, rec, met, heldFor{
+			reason: wakeReasonPullClosed,
+			detail: "the pull request is merged or closed, so its review has nothing left to do",
+		})
+	}
+	if h.sha == "" {
+		return wakeRefusal(wakeReasonCantTell, "the head of the review's pull request can't be read (%s)", h.reason)
+	}
+	if strings.EqualFold(h.sha, w.review.rec.DispatchedSHA) {
+		return nil
+	}
+	w.readCount(s, rec, w.now().UTC())
+	return w.hold(s, rec, met, heldFor{
+		reason: wakeReasonHeadMoved,
+		detail: fmt.Sprintf("the pull request's head is %s and the review was dispatched for %s; niwa watch continues it at the new head", shortSHA(h.sha), shortSHA(w.review.rec.DispatchedSHA)),
+	})
+}
+
+// wakeReviewDrift are the retask refusal words a review's drift and its
+// staged record give, each of which holds the review's wake under that word
+// until what it names is put right.
+var wakeReviewDrift = map[string]bool{
+	retaskNoSessionID:   true,
+	retaskInvalidRecord: true,
+	retaskOptionsDrift:  true,
+	retaskSettingsDrift: true,
+}
+
+// settleReviewRefusal records what a review's refused run says about its
+// wake, when the hooks recorded nothing. It runs after retaskCore has let the
+// instance lock go, or never took it (the review guard refuses before it), so
+// it takes the lock itself, and a lock someone holds leaves the record for a
+// later pass.
+//
+// A drift word holds the wake under it: one hold per wait and reason, as any
+// hold is. A staged record that changed while the hook read it is also
+// invalid-record, but says nothing lasting, so that word holds only a run
+// PreStop never saw. A review found live past the guard is held running when
+// its record still names a drift: the guard passed, so the drift is gone, and
+// the old reason would mislead.
+func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error) {
+	if w.review == nil || w.logged != "" || w.claimed {
+		return
+	}
+	var h heldFor
+	// A busy review is refused before PreStop and a waiting one in it, as
+	// running, with no hold either way.
+	live := reason == retaskBusy || reason == retaskAgentUnsupported || reason == wakeReasonRunning
+	switch {
+	case reason == retaskOptionsDrift || reason == retaskSettingsDrift,
+		wakeReviewDrift[reason] && !w.reached:
+		_, detail := refusalReasonAndDetail(refusal)
+		h = heldFor{reason: reason, detail: detail}
+	case live:
+		h = heldFor{reason: wakeReasonRunning, detail: "the review is live; the wake pass never stops it"}
+	default:
+		return
+	}
+	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	if err != nil {
+		return
+	}
+	if release != nil {
+		defer release()
+	}
+	s := workerSnapshot{View: v}
+	rec, err := w.readRecord()
+	if err != nil {
+		return
+	}
+	if rec != nil && rec.State == wake.StateClaimed {
+		// Under the lock a claim is a dead one, as PreStop has it.
+		_ = w.spend(s, *rec)
+		return
+	}
+	if live && (rec == nil || rec.State != wake.StateHeld || !wakeReviewDrift[rec.Reason]) {
+		return
+	}
+	met, err := w.checkWait(s)
+	if err != nil {
+		return
+	}
+	w.readCount(s, rec, w.now().UTC())
+	// hold's error is its refusal, which the run already has.
+	_ = w.hold(s, rec, met, h)
+}
 
 // switchOffHold is the hold the switch off gives.
 var switchOffHold = heldFor{reason: wakeReasonSwitchOff, detail: "the wake pass is off on this host"}
