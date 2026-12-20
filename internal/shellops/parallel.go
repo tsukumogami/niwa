@@ -1033,9 +1033,22 @@ func globJobs(src, sources int, literals map[int][]arg) []parallelJob {
 // where the string is, so an option attached to it (-t{}, --log-file={})
 // keeps its name; and, without -q, as the shell text parallel makes of the
 // words, where a quoted command is more than one word.
+//
+// A name in a directory the command gives (out/{/}) isn't the match (see
+// namedIn): a file it names is recorded as a write there.
 func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(parallelPart) []arg, sc *scope, depth int, via string) bool {
 	if len(cmd) == 0 {
 		return false
+	}
+	writes := func(walk func(sub *classifier)) bool {
+		if c.tripped {
+			return false
+		}
+		sub := c.probeMatch(walk)
+		return c.recordNamed(sub.writes) || sub.writesMatch()
+	}
+	argvWrites := func(argv []arg) bool {
+		return writes(func(sub *classifier) { sub.dispatch(argv, nil, sub.copy(sc), depth, via, nil) })
 	}
 	end := parallelPart{rep: true}
 	var probe []arg
@@ -1047,7 +1060,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 		if a.literal {
 			if split := p.split(a.val); hasRep(split) {
 				replaced = true
-				probe = append(probe, fillMatched(split, fill)...)
+				probe = append(probe, fillMatched(namedIn(split), fill)...)
 				continue
 			}
 		}
@@ -1056,7 +1069,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 	if !replaced {
 		probe = append(probe, fill(end)...)
 	}
-	if c.matchWritten(probe, sc, depth, via) {
+	if argvWrites(probe) {
 		return true
 	}
 	if own := p.dollarsAsWritten(cmd); own != nil {
@@ -1066,7 +1079,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 			if a.literal {
 				if split := own.split(a.val); hasRep(split) {
 					replaced = true
-					plain = append(plain, fillMatched(split, fill)...)
+					plain = append(plain, fillMatched(namedIn(split), fill)...)
 					continue
 				}
 			}
@@ -1075,7 +1088,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 		if !replaced {
 			plain = append(plain, fill(end)...)
 		}
-		return c.matchWritten(plain, sc, depth, via)
+		return argvWrites(plain)
 	}
 	if p.quoted || !literal {
 		return false
@@ -1084,7 +1097,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 	if !hasRep(parts) {
 		parts = append(parts, parallelPart{text: " "}, end)
 	}
-	text := joinParts(parts, func(t parallelPart) string {
+	text := joinParts(namedIn(parts), func(t parallelPart) string {
 		if t.number() {
 			return "1"
 		}
@@ -1098,9 +1111,67 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 		}
 		return strings.Join(out, " ")
 	})
-	return c.probeWrites(func(sub *classifier) {
+	return writes(func(sub *classifier) {
 		sub.shellTextArg(arg{val: text, literal: true}, sub.copy(sc), depth, ViaShellText)
 	})
+}
+
+// nameMatch stands, beside findMatch, for a name in a directory the command
+// gives, and bareMatch for one with no directory, which is the match too (see
+// namedIn).
+const (
+	nameMatch = "niwa-find-name-1d3f7a"
+	bareMatch = findMatch + "-name"
+)
+
+// dotDir matches a directory whose name starts with a dot (.niwa/) in a
+// word's text; ./ and ../ aren't ones.
+var dotDir = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])\.+[^./\s][^/\s]*/`)
+
+// namedIn fills {/} and {/.} with nameMatch where they come right after a /:
+// out/{/} is a file in out, whatever the input's own directory. Where the
+// directory may be a protected one (.claude/{/}) they stay the match, since
+// the name can be a protected file's. At the start of a word they are the
+// match and a name in the current directory (bareMatch).
+func namedIn(parts []parallelPart) []parallelPart {
+	out := slices.Clone(parts)
+	for i, t := range parts {
+		if !t.rep || t.form != "/" && t.form != "/." || i > 0 && parts[i-1].rep {
+			continue
+		}
+		word := ""
+		if i > 0 {
+			word = parts[i-1].text
+			word = word[strings.LastIndexAny(word, " \t\n")+1:]
+		}
+		switch {
+		case word == "":
+			out[i] = parallelPart{text: bareMatch}
+		case strings.HasSuffix(word, "/") && !dotDir.MatchString(word):
+			out[i] = parallelPart{text: nameMatch}
+		}
+	}
+	return out
+}
+
+// recordNamed records the writes a probe made to a name in a directory the
+// command gives, and reports whether one is in the match's own directory
+// after all (cd {//} && rm ./{/}).
+func (c *classifier) recordNamed(probed []WriteTarget) bool {
+	for _, w := range probed {
+		w.Path = strings.Replace(w.Path, bareMatch, nameMatch, 1)
+		if !strings.Contains(w.Path, nameMatch) {
+			continue
+		}
+		if !path.IsAbs(w.Path) && strings.Contains(w.Dir, findMatch) {
+			return true
+		}
+		if !c.step() || !c.grow(0, len(w.Path)+len(w.Dir)) {
+			return false
+		}
+		c.writes = append(c.writes, w)
+	}
+	return false
 }
 
 // fillMatched returns the words split becomes with its replace strings

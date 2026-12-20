@@ -488,8 +488,13 @@ A glob after `:::` is written when the command writes its input, so
 `parallel rm ::: <dir>/*` is read as `rm <dir>/*` is. So are the paths a
 `find` on the left of the pipe searches, and there the command is read as the
 shell text it is: `find <dir> | parallel 'test -f {} && { rm {}; }'` writes
-`<dir>`, as `find <dir> | xargs rm` does. A copy that builds its target from
-the input's name (`cp {} out/{/}`) counts as writing the input too.
+`<dir>`, as `find <dir> | xargs rm` does. In both, a target counts as the
+input when it's the input's path or keeps its directory (`{}`, `{}.bak`,
+`{.}`, `{//}/x`). `{/}` or `{/.}` right after a directory is a file in that
+directory, so `cp {} out/{/}` only reads the input. After a directory whose
+name starts with a dot (`.claude/{/}`), on its own, or after a prefix
+(`out/x-{/}`), it still counts as the input too, and so do `--plus`'s strings
+(`out/{/..}`): write `cp {} out/` or `> logs/{#}.log` there.
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
