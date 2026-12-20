@@ -141,6 +141,18 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 	}
 }
 
+// The authority guide quotes the warning; it has to quote what dispatch
+// prints.
+func TestUnlinkedWorkerWarningMatchesTheGuide(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "guides", "authority-grants.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(guide), "\n"+unlinkedWorkerWarning) {
+		t.Errorf("docs/guides/authority-grants.md doesn't quote the warning dispatch prints:\n%s", unlinkedWorkerWarning)
+	}
+}
+
 // unlinkedWarningLine is the stderr line holding the unlinked-worker
 // warning, "" when there is none.
 func unlinkedWarningLine(stderr string) string {

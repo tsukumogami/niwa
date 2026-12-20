@@ -1278,6 +1278,24 @@ once Claude Code has deleted the worker's transcript. From then on those
 sessions are in no subtree and a person removes them. It doesn't change the lineage
 entry, the worker's authority or the cap on what it may be granted.
 
+When a dispatch from an agent session ends with no link those commands
+follow, it says so. That happens for the managers above that niwa can't
+place (after `/clear`, or with the configuration outside `~/.claude`), and
+for a Claude Code session a person started, which niwa never dispatched.
+Once the worker's lineage entry, mapping and launch record are written,
+dispatch reads the links the way stop, cleanup and retire do, and when none
+places the worker under a dispatcher it prints:
+
+```text
+niwa dispatch: warning: no link niwa trusts ties this worker to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. A session niwa dispatch starts carries a caller key that links its workers to it, so dispatching the calling session again (or starting it with niwa dispatch, for a session a person started) lets it stop and clean up the workers it dispatches after that
+```
+
+`--parent-from` doesn't help here: the parent dispatch it hands is recorded
+beside a stripped parent session, and the subtree doesn't follow that link.
+A person at a terminal gets no warning, since a person can stop the worker,
+and neither does a caller whose only mark is that it has no terminal. If
+the links can't be read, dispatch says nothing.
+
 A worker such a manager dispatched from the root before `niwa dispatch`
 kept that link has no record of who dispatched it, so no session's subtree
 holds it. niwa doesn't match such a worker to its dispatcher by the process
