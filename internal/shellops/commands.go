@@ -5288,15 +5288,43 @@ var (
 )
 
 // Debugger options whose value is a command the debugger runs at start-up,
-// or a file of them, from lldb's and gdb's manuals (gdb's with one dash).
-// Such a command can give the program other arguments (lldb's run or
-// process launch, gdb's run or set args).
+// from lldb's and gdb's manuals (gdb's with one dash). Such a command can
+// give the program other arguments (setsProgramArgs). Files of commands
+// (lldb's -s, -S, -K and --source options, gdb's -x, -ix and -command)
+// aren't read.
 var (
-	lldbCommandOpts = opts("-o", "-O", "-k", "-K", "-s", "-S", "--one-line", "--one-line-before-file",
-		"--one-line-on-crash", "--source", "--source-before-file", "--source-on-crash")
-	gdbCommandOpts = opts("-ex", "-iex", "-eval-command", "-init-eval-command", "-x", "-ix", "-command",
-		"-init-command")
+	lldbCommandOpts = opts("-o", "-O", "-k", "--one-line", "--one-line-before-file", "--one-line-on-crash")
+	gdbCommandOpts  = opts("-ex", "-iex", "-eval-command", "-init-eval-command")
 )
+
+// setsProgramArgs reports whether a debugger command, as lldb or gdb reads
+// it at start-up, may set the arguments the program is started with: run,
+// r, start or starti with words after it, lldb's process launch with words
+// after it, lldb's settings on target.run-args other than show and list,
+// and gdb's set args. Leading and doubled spaces are skipped, and the
+// prefixes lldb accepts for process, launch and settings count. Other
+// commands, bare run among them, leave the arguments as given.
+func setsProgramArgs(cmd string) bool {
+	f := strings.Fields(cmd)
+	if len(f) < 2 {
+		return false
+	}
+	switch f[0] {
+	case "r", "ru", "run", "start", "starti":
+		return true
+	case "set":
+		if len(f[1]) >= 2 && strings.HasPrefix("args", f[1]) {
+			return true
+		}
+	}
+	if len(f[0]) >= 3 && strings.HasPrefix("process", f[0]) && strings.HasPrefix("launch", f[1]) {
+		return len(f) > 2
+	}
+	if len(f[0]) >= 3 && strings.HasPrefix("settings", f[0]) && !strings.HasPrefix("show", f[1]) && !strings.HasPrefix("list", f[1]) {
+		return strings.Contains(cmd, "run-args")
+	}
+	return false
+}
 
 // debuggerShellTextOpts are the options, as written, whose value execSlots
 // reads as shell text when it starts with shell, ! or platform shell.
@@ -5319,9 +5347,9 @@ func debuggerShellText(cmd string) (string, bool) {
 // takes a second as a core file or a process id).
 //
 // unknown says the program may get other arguments: a start-up command
-// that execSlots doesn't read as shell text, a file of commands, or a word
-// it can't read after the program. A word it can't read before the program
-// ends the search with no program.
+// that sets them (setsProgramArgs), judged by its value in any form its
+// option is written in, or a word it can't read after the program. A word
+// it can't read before the program ends the search with no program.
 func debugged(base string, rest []arg) (prog []arg, unknown bool) {
 	values, files, commands := lldbValueOpts, opts("-f", "--file"), lldbCommandOpts
 	if base == "gdb" {
@@ -5387,13 +5415,8 @@ func debugged(base string, rest []arg) (prog []arg, unknown bool) {
 				return found(), true
 			}
 		}
-		if commands[name] {
-			// Only the form execSlots reads, the option alone and its value
-			// as the next word, is shell text it has judged.
-			_, shell := debuggerShellText(val)
-			if eq || a.val != name || !debuggerShellTextOpts[name] || !shell {
-				unknown = true
-			}
+		if commands[name] && setsProgramArgs(val) {
+			unknown = true
 		}
 		if files[name] {
 			file = []arg{{val: val, literal: true}}
