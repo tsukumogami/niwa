@@ -128,7 +128,7 @@ func sessionsAtStake(root, instance string, sessions []claudeSessionRow) (named,
 // jobDirProblem is the job directory s would lose with its removal, as text to
 // print, and what is wrong with deleting it: the work the removal rule finds
 // there, or why niwa couldn't tell. Both are empty when there is no directory,
-// and problem alone is empty when it holds nothing the rule keeps.
+// and only problem is when the directory holds nothing the rule keeps.
 func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem string) {
 	const unknown = "niwa couldn't check it for unpushed work: "
 	jobsRoot, err := passJobsRoot()

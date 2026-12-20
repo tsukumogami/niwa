@@ -609,10 +609,10 @@ directory, so save what you want from it first; once the session is gone, the
 next pass removes the record.
 
 Another session running in the instance keeps the review too, as it does for
-`niwa destroy`, and discard names it. So does one niwa's session records map to
-the instance, wherever it runs, and one they map there that Claude Code still
-lists after it stopped, as it does for `niwa reap`. Once that session is
-removed, run discard again. A running session, or a session mapping, that may
+`niwa destroy`, and discard names it. niwa's session records can also map
+another session to the instance. That session keeps the review while it runs,
+in any directory, and while Claude Code still lists it after it stopped, as it
+does for `niwa reap`. Once it's removed, run discard again. A running session, or a session mapping, that may
 belong to the instance but whose path niwa can't resolve keeps it as well.
 Discard looks before it touches anything and again once the review's own
 session is gone.

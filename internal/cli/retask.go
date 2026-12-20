@@ -142,9 +142,9 @@ session id or its short id: retask then sends the review session your prompt
 as its next turn, a follow-up, byte for byte. A follow-up runs under the
 containment a review's continuation runs under: it checks the review's launch
 options and instance settings against the digests its staged record holds, and
-re-applies the review's settings. The only change to the staged record is its settings digest, when that re-apply rewrote
-.claude/settings.json, so the review's draft, drafted commit and dispatched
-head stay as they were. It refuses, sending nothing and leaving the review as
+re-applies the review's settings. The only change to the staged record is its
+settings digest, when that re-apply rewrote .claude/settings.json, so the
+review's draft, drafted commit and dispatched head stay as they were. It refuses, sending nothing and leaving the review as
 it was, a review instance another niwa command holds (review-locked), a review
 in the middle of a turn (review-working), a record with no session id
 (no-session-id) or no launch options digest (invalid-record, until a niwa
