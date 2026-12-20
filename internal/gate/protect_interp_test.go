@@ -42,7 +42,7 @@ func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 		}
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
-			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "cat or jq", "edit tools")
+			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "nothing lifts", "cat, jq or git config", "edit tools")
 			if v.Rule != RuleGateWrite {
 				t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
 			}
@@ -77,6 +77,82 @@ func TestInterpreterCodeNamingOrdinaryPaths(t *testing.T) {
 		if v.Verdict != VerdictNone {
 			t.Errorf("%s: verdict %q (rule %q, reason %q), want none", cmd, v.Verdict, v.Rule, v.Reason)
 		}
+	}
+}
+
+// interpFixture is protectFixture with a repository whose .git holds a
+// config, and a tests directory holding a .claude/settings.json, so both
+// directories hold protected files.
+func interpFixture(t *testing.T) (env PathEnv, inst, repo string) {
+	t.Helper()
+	env, inst = protectFixture(t)
+	repo = filepath.Join(inst, "repo")
+	writeFile(t, filepath.Join(repo, ".git", "config"), "[core]\n")
+	writeFile(t, filepath.Join(repo, "tests", ".claude", "settings.json"), "{}\n")
+	return env, inst, repo
+}
+
+// TestInterpreterCodeNamingADirectory: a word in interpreter code counts
+// only when it names a protected file or a path inside a protected
+// directory. A bare directory word (.git, .claude, tests/, a repository or
+// the instance) is no gate operation, even when the directory holds
+// protected files, unless the code also names a removal or rename call.
+func TestInterpreterCodeNamingADirectory(t *testing.T) {
+	env, inst, repo := interpFixture(t)
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, tc := range []struct{ cmd, dir string }{
+		{`python3 -c "import os; print(os.path.isdir('.git'))"`, repo},
+		{`python3 -c "print('.claude')"`, inst},
+		{`python3 -c "import subprocess; subprocess.run(['git','-C','../repo','status'])"`, repo},
+		{`python3 -c "import os; os.chdir('` + repo + `')"`, inst},
+		{`python3 -c "import sys; sys.path.insert(0, '` + inst + `')"`, inst},
+		{`python3 -c "import re; print(re.search(r'\.git/', 'a/.git/b'))"`, repo},
+		{`ruby -e "puts Dir.glob('.claude/**')"`, inst},
+		{`pytest tests/`, repo},
+		{`python3 -m pytest tests/`, repo},
+		{`python3 -c "import os; print(os.listdir('.claude/'))"`, inst},
+	} {
+		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) != 0 {
+			t.Errorf("%s: %d gate operation(s), want none", tc.cmd, len(ops))
+			continue
+		}
+		v := decideIn(tc.cmd, tc.dir, Floor(), holder, "default")
+		if v.Verdict != VerdictNone {
+			t.Errorf("%s: verdict %q (rule %q, reason %q), want none", tc.cmd, v.Verdict, v.Rule, v.Reason)
+		}
+	}
+}
+
+// TestInterpreterCodeStillRefused: a protected file, a path inside a
+// protected directory, and a bare directory word in code that names a
+// removal or rename call are each a protected write. Code attached to its
+// option (-c"...", -e"...") is read as code.
+func TestInterpreterCodeStillRefused(t *testing.T) {
+	env, inst, repo := interpFixture(t)
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, tc := range []struct{ cmd, dir string }{
+		{`python3 -c "open('.claude/settings.json','w')"`, inst},
+		{`python3 -c "import json; print(json.load(open('~/.claude/settings.json')))"`, inst},
+		{`python3 -c "import shutil; shutil.rmtree('.claude')"`, inst},
+		{`python3 -c "import shutil; shutil.rmtree('` + repo + `')"`, inst},
+		{`python3 -c "import os; os.rename('.git', 'g')"`, repo},
+		{`python3 -c "import shutil; shutil.move('tests/', '/tmp/t')"`, repo},
+		{`node -e "require('fs').rmSync('.claude', {recursive: true})"`, inst},
+		{`ruby -e "require 'fileutils'; FileUtils.rm_rf('.git')"`, repo},
+		{`python3 -c "import os; open(os.path.join('.claude/skills/x', 'SKILL.md'), 'w')"`, inst},
+		{`python3 -c"open('.claude/settings.json','w')"`, inst},
+		{`python3 -uc"open('.claude/settings.json','w')"`, inst},
+		{`perl -e"open(F, '>', '.claude/settings.json')"`, inst},
+		{`ruby -e"File.write('.claude/settings.json', '')"`, inst},
+		{`python3 -c"import shutil; shutil.rmtree('.claude')"`, inst},
+	} {
+		ops := gateWrites(tc.cmd, tc.dir, env)
+		if len(ops) == 0 {
+			t.Errorf("%s: no gate-write", tc.cmd)
+			continue
+		}
+		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
+		wantVerdict(t, tc.cmd, v, VerdictDeny, "interpreter")
 	}
 }
 
