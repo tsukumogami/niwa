@@ -935,8 +935,11 @@ until the owner has run the probe and its results are in the guide.
     closed as interrupted, and exactly one wake turn arrives;
   - after that turn, `cleared` makes no new question-tool call, and its
     result file holds the answer the probe planted;
-  - `cleared`'s session-state ledger gains exactly one entry, of kind
-    `retask`, the kind shirabe's question guard reads;
+  - `cleared`'s session-state ledger gains exactly two entries: one of kind
+    `retask`, the kind shirabe's question guard reads, and one of kind
+    `outside-resume`, which niwa's `SessionStart` hook records for every
+    resume, niwa's own included, dated within the 120 second claim window
+    after it. The result prints each new entry's kind and time;
   - `cleared`'s wake record reads `delivered` for the wait;
   - `untagged`, `unsettled` and `hook-owned` are still live and still on
     the same dialog, with no wake turn and no new ledger entry, and

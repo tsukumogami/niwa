@@ -51,12 +51,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const (
@@ -100,7 +102,7 @@ type dcWorker struct {
 	sessionID, short, instanceName, instancePath string
 
 	callID         string // its AskUserQuestion call at the settle
-	ledgerBefore   int
+	ledgerBefore   []workspace.LedgerEntry
 	heartbeatAt    []byte
 	closedAt       time.Duration // -1 until its call is closed
 	interrupted    bool
@@ -108,8 +110,7 @@ type dcWorker struct {
 	wakeAt         time.Duration // -1 until its first wake turn
 	newQuestions   int
 	result         string
-	ledgerAfter    int
-	retaskEntries  int
+	ledgerNew      []workspace.LedgerEntry // what it gained since the settle
 	recordState    string
 	recordReason   string
 	classAtEnd     string
@@ -181,11 +182,10 @@ func TestDialogClearOnArmedHost(t *testing.T) {
 
 	// Every worker stands on its dialog. Record what each holds, then settle.
 	for _, w := range workers {
-		n, _, err := p.ledger(w)
-		if err != nil {
+		var err error
+		if w.ledgerBefore, err = p.ledger(w); err != nil {
 			t.Fatalf("not observed: %s: %v", w.name, err)
 		}
-		w.ledgerBefore = n
 		if w.task != "" {
 			w.heartbeatAt, _ = os.ReadFile(filepath.Join(w.instancePath, "heartbeat"))
 		}
@@ -805,13 +805,14 @@ func (p *dcProbe) followCleared(w *dcWorker, settle time.Time) error {
 	return nil
 }
 
-// ledger counts the entries in w's session-state ledgers, under the id it
-// was dispatched with and the one it runs under now, and its retask entries.
-func (p *dcProbe) ledger(w *dcWorker) (total, retask int, err error) {
+// ledger reads the entries in w's session-state ledgers, under the id it
+// was dispatched with and the one it runs under now.
+func (p *dcProbe) ledger(w *dcWorker) ([]workspace.LedgerEntry, error) {
 	rows, err := p.list()
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
+	var entries []workspace.LedgerEntry
 	ids := []string{w.sessionID}
 	if r := p.running(w, rows); r != w.sessionID {
 		ids = append(ids, r)
@@ -822,24 +823,98 @@ func (p *dcProbe) ledger(w *dcWorker) (total, retask int, err error) {
 			continue
 		}
 		if err != nil {
-			return 0, 0, fmt.Errorf("its session-state file can't be read: %v", err)
+			return nil, fmt.Errorf("its session-state file can't be read: %v", err)
 		}
 		var st struct {
-			Ledger []struct {
-				Kind string `json:"kind"`
-			} `json:"ledger"`
+			Ledger []workspace.LedgerEntry `json:"ledger"`
 		}
 		if err := json.Unmarshal(data, &st); err != nil {
-			return 0, 0, fmt.Errorf("its session-state file doesn't parse: %v", err)
+			return nil, fmt.Errorf("its session-state file doesn't parse: %v", err)
 		}
-		for _, e := range st.Ledger {
-			total++
-			if e.Kind == "retask" {
-				retask++
-			}
+		entries = append(entries, st.Ledger...)
+	}
+	return entries, nil
+}
+
+// dcGained is the entries of after that before doesn't hold.
+func dcGained(before, after []workspace.LedgerEntry) []workspace.LedgerEntry {
+	left := slices.Clone(before)
+	var gained []workspace.LedgerEntry
+	for _, e := range after {
+		k := slices.IndexFunc(left, func(b workspace.LedgerEntry) bool { return b.Kind == e.Kind && b.At.Equal(e.At) })
+		if k >= 0 {
+			left = slices.Delete(left, k, k+1)
+			continue
+		}
+		gained = append(gained, e)
+	}
+	return gained
+}
+
+// dcOneWake checks that gained is what one wake leaves: one retask entry,
+// and the one outside-resume entry niwa's SessionStart hook records for every
+// resume, niwa's own included, inside the claim window after it.
+func dcOneWake(gained []workspace.LedgerEntry) error {
+	var retask, resumed []workspace.LedgerEntry
+	for _, e := range gained {
+		switch e.Kind {
+		case workspace.LedgerKindRetask:
+			retask = append(retask, e)
+		case workspace.LedgerKindOutsideResume:
+			resumed = append(resumed, e)
 		}
 	}
-	return total, retask, nil
+	if len(gained) != 2 || len(retask) != 1 || len(resumed) != 1 {
+		return errors.New("want exactly one retask entry and one outside-resume entry")
+	}
+	if after := resumed[0].At.Sub(retask[0].At); after < 0 || after > activity.ClaimWindow {
+		return fmt.Errorf("the outside-resume entry is %v after the retask entry, want 0 to %v", after, activity.ClaimWindow)
+	}
+	return nil
+}
+
+// The ledger check passes on one retask entry with one outside-resume entry
+// in the claim window after it, and on nothing else. It starts no session.
+func TestDialogClearLedgerCheck(t *testing.T) {
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	entry := func(kind string, after time.Duration) workspace.LedgerEntry {
+		return workspace.LedgerEntry{Kind: kind, At: at.Add(after)}
+	}
+	old := entry(workspace.LedgerKindRetask, -time.Hour)
+	retask := entry(workspace.LedgerKindRetask, 0)
+	resumed := entry(workspace.LedgerKindOutsideResume, 2*time.Second)
+	for _, tc := range []struct {
+		name  string
+		after []workspace.LedgerEntry
+		ok    bool
+	}{
+		{"one wake", []workspace.LedgerEntry{old, retask, resumed}, true},
+		{"nothing new", []workspace.LedgerEntry{old}, false},
+		{"retask alone", []workspace.LedgerEntry{old, retask}, false},
+		{"two retasks", []workspace.LedgerEntry{old, retask, entry(workspace.LedgerKindRetask, time.Second)}, false},
+		{"a third entry", []workspace.LedgerEntry{old, retask, resumed, entry(workspace.LedgerKindObserve, 3*time.Second)}, false},
+		{"resumed first", []workspace.LedgerEntry{old, entry(workspace.LedgerKindOutsideResume, -time.Second), retask}, false},
+		{"resumed past the window", []workspace.LedgerEntry{old, retask, entry(workspace.LedgerKindOutsideResume, activity.ClaimWindow+time.Second)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gained := dcGained([]workspace.LedgerEntry{old}, tc.after)
+			if err := dcOneWake(gained); (err == nil) != tc.ok {
+				t.Fatalf("gained %s: %v, want ok %t", dcEntries(gained), err, tc.ok)
+			}
+		})
+	}
+}
+
+// dcEntries prints each entry's kind and time.
+func dcEntries(entries []workspace.LedgerEntry) string {
+	if len(entries) == 0 {
+		return "none"
+	}
+	var parts []string
+	for _, e := range entries {
+		parts = append(parts, e.Kind+" at "+e.At.UTC().Format(time.RFC3339Nano))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // judge makes the final reads of every worker and checks each against what
@@ -857,9 +932,11 @@ func (p *dcProbe) judge(t *testing.T, workers []*dcWorker) {
 			t.Fatalf("not observed: %s: its transcript can't be read: %v", w.name, err)
 		}
 		w.wakeTurns, w.newQuestions = s.wakeTurns, s.asksAfterWake
-		if w.ledgerAfter, w.retaskEntries, err = p.ledger(w); err != nil {
+		after, err := p.ledger(w)
+		if err != nil {
 			t.Fatalf("not observed: %s: %v", w.name, err)
 		}
+		w.ledgerNew = dcGained(w.ledgerBefore, after)
 		switch r, err := wake.ReadRecord(p.home, w.sessionID); {
 		case err == nil:
 			w.recordState, w.recordReason = r.State, r.Reason
@@ -891,8 +968,8 @@ func (p *dcProbe) judge(t *testing.T, workers []*dcWorker) {
 			if w.result != dcAnswer {
 				w.fail("its result file holds %q, want the planted answer", w.result)
 			}
-			if w.ledgerAfter-w.ledgerBefore != 1 || w.retaskEntries != 1 {
-				w.fail("its ledger gained %d entries with %d of kind retask, want exactly one retask entry", w.ledgerAfter-w.ledgerBefore, w.retaskEntries)
+			if err := dcOneWake(w.ledgerNew); err != nil {
+				w.fail("its ledger gained %s: %v", dcEntries(w.ledgerNew), err)
 			}
 			if w.recordState != wake.StateDelivered {
 				w.fail("its wake record reads %q, want %q", w.recordState, wake.StateDelivered)
@@ -908,8 +985,8 @@ func (p *dcProbe) judge(t *testing.T, workers []*dcWorker) {
 		if w.wakeTurns != 0 {
 			w.fail("it got %d wake turn(s)", w.wakeTurns)
 		}
-		if w.ledgerAfter != w.ledgerBefore {
-			w.fail("its ledger gained %d entries", w.ledgerAfter-w.ledgerBefore)
+		if len(w.ledgerNew) != 0 {
+			w.fail("its ledger gained %s", dcEntries(w.ledgerNew))
 		}
 		for _, l := range w.passLines {
 			if strings.Contains(l, ": woken for wait") {
@@ -972,8 +1049,8 @@ func (w *dcWorker) line() string {
 	if reason == "" {
 		reason = "-"
 	}
-	return fmt.Sprintf("%s: %s; wake record %s (%s); class at end %s; ledger +%d; passes: %s",
-		w.name, outcome, w.recordState, reason, w.classAtEnd, w.ledgerAfter-w.ledgerBefore, passes)
+	return fmt.Sprintf("%s: %s; wake record %s (%s); class at end %s; new ledger entries: %s; passes: %s",
+		w.name, outcome, w.recordState, reason, w.classAtEnd, dcEntries(w.ledgerNew), passes)
 }
 
 // cleanupOn stops and removes every session the probe started, then checks
