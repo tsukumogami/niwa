@@ -69,9 +69,10 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 		// The wake pass delivers to a stopped worker. A live idle one is
 		// accepted only so the wake's PreStop sees it under the lock, holds
 		// it running and refuses it: the wake never stops an idle session.
-		// A live waiting one isn't accepted: clearing a settled need's
-		// dialog would stop it, which needs the armed observer.
-		return state == stoppedWithEntry || state == liveIdle
+		// A live waiting one is accepted so the wake can clear a settled
+		// need's dialog: its PreStop decides which, and the core stops one
+		// only on an armed host.
+		return state == stoppedWithEntry || state == liveIdle || state == liveWaiting
 	default:
 		return false
 	}

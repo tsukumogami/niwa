@@ -64,12 +64,26 @@ woken, and a later pass sends nothing more for it. A session whose
 instance lock another niwa command holds, and one whose wait can't be read,
 are left as they are; a later pass tries again.
 
-The pass never stops a live session. One live and idle with a met item is
-held, with reason running, and sent nothing; once its process ends the next
-pass wakes it as any stopped session. Held running for the same wait for
-six minutes, three of the pass's two-minute intervals, it is marked
-running-overdue, and a person is alerted. A session busy mid-turn or
-waiting on a person is refused and nothing is held.
+The pass never stops a live idle or busy session. One live and idle with a
+met item is held, with reason running, and sent nothing; once its process
+ends the next pass wakes it as any stopped session. Held running for the
+same wait for six minutes, three of the pass's two-minute intervals, it is
+marked running-overdue, and a person is alerted. A session busy mid-turn is
+refused and nothing is held.
+
+The one live session the pass stops is one waiting on a question dialog
+whose need was settled elsewhere, and only on a host a person armed with
+niwa observe arm. Every open call must be an AskUserQuestion carrying a
+[need <identity>] tag, the wait's met need items must name every need
+tagged, the workspace's needs read, when one is configured, must not list
+one of them as non-blocking, and no PermissionRequest hook in the session's
+plugin directories may own its dialogs. The pass then stops the session
+through retask's path and sends the same turn a stopped session gets. On a
+host not armed the session is held, with reason not-armed, and while its
+wait holds a task item that hasn't ended it is held own-task, since the
+stop would end the task. Any other session waiting on a person, a
+permission prompt or a plan dialog among them, is refused and nothing is
+held, and so is a niwa watch review waiting on any dialog.
 
 The pass reads niwa watch reviews too, found through their watch mappings
 and the record niwa watch staged for each. A stopped review whose wait has a
@@ -260,12 +274,16 @@ go on, send the turn by hand with niwa retask, which stops the session and
 kills its background work, or end it with niwa stop); quiet-period gives
 the time the quiet period ends; stopped-on-purpose and wake-limit are
 released by a person's next turn in the session; for unit-over the
-removal takes the unit; head-moved says the session is a niwa watch review
-whose pull request has a new head, where niwa watch continues it;
-pull-closed says its pull request is merged or closed, so the review can be
-dismissed; and invalid-record, no-session-id, options-drift and settings-drift say a niwa
-watch review no longer matches what it was staged with, and what puts that
-right. A spent outcome-lost line says niwa retask delivers the lost turn.
+removal takes the unit; not-armed says the need the session's question
+dialog asks is settled, that the dialog can be answered or dismissed by
+hand, and that niwa observe arm lets the pass clear it; own-task names the
+task that keeps the hold and says the hold is released when that task ends;
+head-moved says the session is a niwa watch review whose pull request has a
+new head, where niwa watch continues it; pull-closed says its pull request
+is merged or closed, so the review can be dismissed; and invalid-record,
+no-session-id, options-drift and settings-drift say a niwa watch review no
+longer matches what it was staged with, and what puts that right. A spent
+outcome-lost line says niwa retask delivers the lost turn.
 
 A running-overdue, wake-limit or outcome-lost line then says how its alert
 to a person stands: alert sent at a time; alert failed with the fault, and
@@ -388,6 +406,14 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return fmt.Sprintf("; woken %d times since a person last typed in it, and their next turn in the session releases it", wakeLimit)
 	case wakeReasonUnitOver:
 		return "; its unit is marked over, and the removal takes the unit"
+	case wakeReasonNotArmed:
+		return "; the need its question dialog asks is settled, and the dialog can be answered or dismissed by hand; niwa observe arm lets the pass clear it"
+	case wakeReasonOwnTask:
+		task := "a task"
+		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.Task != "" {
+			task = "task " + safeText(r.Task)
+		}
+		return "; its wait holds " + task + " that hasn't ended, which a stop would end; the hold is released when that task ends"
 	case wakeReasonHeadMoved:
 		return "; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake"
 	case wakeReasonPullClosed:

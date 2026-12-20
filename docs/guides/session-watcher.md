@@ -1505,8 +1505,9 @@ off. `niwa wake off`, open to every caller, removes it.
 
 **With the switch off.** A wake that's due for a stopped session isn't sent;
 it's held. A session still running never reaches the switch: a live idle
-one is held `running` (see "A session still running" below), and one
-mid-turn or waiting on a person is refused, with nothing held. Under the
+one is held `running` (see "A session still running" below), one
+mid-turn is refused, with nothing held, and one waiting on a person goes
+on only as "A session waiting on a settled need's dialog" below says. Under the
 instance's lock, the wake still reads the stopped session's wait, and when
 an item is met it writes the session's record as `held`, with the reason `switch-off`,
 the wait id, the met items and `held_since`, the time it was first held. The
@@ -1560,7 +1561,9 @@ have an `activity_hook` of `seen` (or `host` with `ended_by` `niwa`). A
 niwa takes koto's word for those. koto can't see CI, so it reads every
 `checks` item as `unknown`, and the pass decides those itself from GitHub
 (see [a checks item](#a-checks-item) below). niwa counts no other kind as
-met yet. A
+met yet. A `task` item never makes a wait met, but its label and koto's
+`met` are read: one whose `met` isn't `true` keeps a live session waiting on
+a settled need's dialog from being stopped, as `own-task` below. A
 failed run, a run past its time, an error object, a `v` other than 1, or a
 document that breaks any rule above can't be told, and is never read as no
 wait: the session is left alone and the wake log gets a `cant-tell` line. The
@@ -1575,8 +1578,10 @@ state, its wait, the limits (see [when a session is
 held](#when-a-session-is-held) below) and the switch before it stops or sends
 anything, and reads the record, the wait, two of the limits and the switch
 once more just before the send, and only then claims the wait in the
-session's record. It wakes only a stopped session: one still running is left
-alone and never stopped (a live idle one is held `running`, as below). A
+session's record. It wakes a stopped session; one still running is left
+alone and never stopped (a live idle one is held `running`, as below), with
+one exception, a session waiting on a settled need's question dialog on an
+armed host, which it stops and wakes as below. A
 session whose instance lock another niwa command holds is refused, with no
 record written, and a later pass tries again. The turn reads:
 
@@ -1674,8 +1679,8 @@ fails its strict read refuses the wake as `cant-tell`. A transcript that
 can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
 a turn that would release it.
 
-**A session still running.** The pass never stops a live session: a stop
-would kill whatever background work keeps it up. When the job listing shows
+**A session still running.** The pass never stops a live idle or busy
+session: a stop would kill whatever background work keeps it up. When the job listing shows
 a session live and idle and an item of its wait is met, the wake reads the
 wait under the instance's lock and holds the record `running`, with the
 wait id, the met items and `held_since`, and sends nothing. This comes where
@@ -1683,7 +1688,8 @@ the state check is, after the record and the wait and before the limits
 above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
 is still refused `busy`, and so is one Claude Code lists as busy because a
-background task is running. One waiting on a person is refused. Once the
+background task is running. One waiting on a person is refused unless its
+dialog is one the pass clears, below. Once the
 session's process ends and it reads as stopped, the next pass wakes it as
 any stopped session, under the same limits. A session with nothing running
 can stay up long after its turn: see [How long an idle background session
@@ -1703,6 +1709,50 @@ can look at the session and end what keeps it running, or let it go on;
 send the turn by hand with `niwa retask`, which stops the session and kills
 its background work; or end the session with `niwa stop`. The pass alerts a
 person once about it, as below.
+
+**A session waiting on a settled need's dialog.** The one live session the
+pass stops is one standing on a question dialog whose need was settled
+elsewhere, and only on a host a person armed with `niwa observe arm`. The
+answer exists, so the dialog is stale: the pass stops the session through
+retask's path and sends the same turn a stopped session gets, which says
+the need was settled. Under the instance's lock, before the stop, and again
+after it and before the claim, every one of these must hold:
+
+- every call the transcript leaves open is an `AskUserQuestion` whose
+  input carries a `[need <identity>]` tag;
+- a met `need` item of the wait names every need tagged, koto's word that
+  the need is settled;
+- the workspace's `[session.answers.needs]` read, when one is configured,
+  doesn't list any of those needs as non-blocking. koto lists open needs
+  only, so a settled need is usually gone from the list, and that is the
+  case that clears; a read that still lists a settled need may list it
+  blocking. A read listing a settled need as non-blocking would come from an
+  adapter that disagrees with koto, and then nothing is cleared;
+- no PermissionRequest hook in the session's `plugin_dirs` owns its
+  dialogs, read the way the watcher reads it.
+
+A permission prompt, `ExitPlanMode`, a dialog with no tag, one asking a need
+the wait doesn't show settled, and one beside any other open call are
+refused `running`, and nothing is held. A transcript, a dialog input, a
+needs read or a prompt-owner read that can't be used refuses `cant-tell`.
+Neither stops anything. A dialog that passes is then checked against the
+wait's `task` items: one that hasn't ended holds the record `own-task`,
+naming the task, since the stop would end it, and the hold is released on
+the first pass after the task ends. The limits and the switch come next, as
+for a stopped session. Last comes the arm: on a host not armed the record
+is held `not-armed`, and `niwa wake status` says the need is settled, that
+the dialog can be answered or dismissed by hand, and that `niwa observe arm`
+lets the pass clear it. Retask's core refuses to stop a live waiting session
+for the wake on a host not armed whatever the pass decided, and never stops
+a live idle or busy one for it. It also reads the session's open calls from
+the transcript itself, as the observer does, and refuses unless every one is
+an `AskUserQuestion`: a permission prompt or a plan approval is refused
+`running`, and a transcript it can't read `cant-tell`. The need tags, the
+met items and the needs read stay the pass's to check.
+
+Whether a stop closes the open call without the question being asked again
+is Claude Code behaviour nothing documents. The clearing ships only behind a
+passing run of the probe in "Checking dialog clearing in a VM" below.
 
 **A niwa watch review.** The pass finds a review through its `watch`
 session mapping, and acts on it only through the record `niwa watch`
@@ -1734,7 +1784,8 @@ the checks a follow-up to a review goes through:
   can't read refuses the wake `cant-tell`.
 - A live idle review is held `running`, as any session is, and never
   stopped. One busy mid-turn is refused `busy`, and one waiting on a person
-  is refused too: the pass never touches a review's dialog.
+  is refused `running`, with no new hold. That goes for a dialog whose need
+  is settled on an armed host too: the pass never touches a review's dialog.
 - After the switch, the rest of a follow-up's checks run: a review
   `niwa watch` halted is refused `state-unknown`, and one whose job state
   doesn't read idle with its turn finished `review-working`. That includes a
@@ -1821,6 +1872,8 @@ past:
 4b1c0000-6666-4666-8666-666666666666: held (running) for wait w-6a5b4c3d2e1f since 2026-12-18T10:06:12Z; still running; woken once its process ends
 4b1c0000-7777-4777-8777-777777777777: held (running-overdue) for wait w-7f6e5d4c3b2a since 2026-12-18T09:58:12Z; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session; alert to be tried again (1 of 3 tries, unreachable)
 4b1c0000-8888-4888-8888-888888888888: spent (outcome-lost) for wait w-8e7d6c5b4a39 since 2026-12-18T10:04:02Z; the wake was lost, and niwa retask delivers the lost turn; no alert sent: no alert route is set
+4b1c0000-9999-4999-8999-999999999999: held (not-armed) for wait w-2b3c4d5e6f7a since 2026-12-18T10:06:12Z; the need its question dialog asks is settled, and the dialog can be answered or dismissed by hand; niwa observe arm lets the pass clear it
+4b1c0000-aaaa-4aaa-8aaa-aaaaaaaaaaaa: held (own-task) for wait w-3c4d5e6f7a8b since 2026-12-18T10:06:12Z; its wait holds task heartbeat that hasn't ended, which a stop would end; the hold is released when that task ends
 ```
 
 Every reason word a record or a `held`, `refused` or `deferred` line can
@@ -1882,8 +1935,8 @@ isn't written again while its wait id and reason match the last line logged for 
 session, so a session refused on every pass leaves one line, not one a
 pass.
 
-Watch reviews, sessions with a live dialog and running the pass on a timer
-come in later steps; today the pass runs when `niwa wake run` is run.
+Running the pass on a timer comes in a later step; today the pass runs when
+`niwa wake run` is run.
 
 ### A checks item
 
@@ -2055,6 +2108,109 @@ The words, and what to do about each:
 
 [program-results.md](program-results.md#wake-unknown-reasons) lists the same
 words for programs.
+
+### Checking dialog clearing in a VM
+
+The pass clears one kind of live dialog: an `AskUserQuestion` dialog tagged
+with a need the wait shows settled, on a host where the switch is on and a
+person ran `niwa observe arm`. Clearing rests on a stop closing the open call
+as interrupted, and on the woken session not asking the question again.
+That's Claude Code behaviour nothing documents, so a probe checks the stop
+and the wake on a real Claude Code before the clearing ships, and again
+after every Claude Code version bump.
+
+The probe dispatches real workers, stops one and removes them all, so it
+runs only in a local VM built for it and thrown away after. There:
+
+```sh
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
+  -run TestDialogClearOnArmedHost -v ./internal/cli/
+```
+
+The workers are real Claude Code sessions, but a scripted stand-in answers
+for the model, so the VM needs no Claude Code login and no network. Claude
+Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end. **The stand-in can't show whether a real
+model would ask its question again after the wake**, because it never does:
+a passing run says the stop closes the call as interrupted and the woken
+session carries on, and leaves that question open. A tool the session never
+offers makes the run not observed.
+
+The pass clears a dialog only where the wake switch is on and the host is
+armed. On any real host a person does both, with `niwa wake on` and `niwa
+observe arm`, and neither command changes for the probe. Nobody is in the VM
+to do it, so the probe writes both markers itself, under its own temporary
+home. Each marker names `vm-probe-seed` as the user and gives as evidence
+that it was seeded for the VM probe and that no person did it, and the
+probe's log says the same. Arming also rests on the observer's own record of
+at least 200 stops, so the probe writes 200 made-up ones with the reason
+`seeded-for-vm-probe`. That makes the arm meaningless as a judgement of the
+host, which is acceptable only because the home is thrown away.
+
+The probe refuses, with nothing started or written, unless all of these
+hold: `NIWA_LIVE_DISPOSABLE=1` is set, the VM base image's marker file
+`/etc/niwa-probe-vm` is there with its text, and `systemd-detect-virt --vm`
+names a VM. The variable alone never arms a host. The seeding also refuses
+a home that isn't the probe's own or that already holds a `.niwa`.
+
+It also refuses on a Claude Code older than the oldest one retask acts on.
+It builds niwa from the checkout and makes a workspace in its
+temp directory from two local bare repositories, with `[claude]
+trust_instances = true` and `[claude.settings] permissions = "bypass"`. Its
+waits and needs commands are one stand-in script that prints, for each
+session, a document the probe writes. Like koto, it drops a need from the
+needs list once the need is settled. A `[session.answers.leave_standing]`
+command answers `leave` for every dialog, so the armed watcher never moves a
+probe worker itself; the wake pass doesn't ask it. The VM needs no koto.
+
+It dispatches five workers, each with a fixed prompt that ends its turn on
+one `AskUserQuestion`:
+
+| Worker | Its dialog and wait | Expected |
+|---|---|---|
+| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for every resume, within 120 seconds after it, record `delivered` |
+| `untagged` | no tag; its wait met | left, `running` |
+| `unsettled` | tagged with a blocking need whose wait stays unmet | left, nothing reported |
+| `hook-owned` | tagged and settled, with a PermissionRequest hook in its `plugin_dirs` | left |
+| `own-task` | tagged and settled, with a background shell touching a heartbeat file and an unmet `task` item | held `own-task`, heartbeat still advancing |
+
+Once every worker stands on its dialog, the probe settles the needs and
+runs `niwa wake run` at once and every 120 seconds, three times. It prints
+one line per worker with its outcome, the wake record's state and reason,
+the class read at the end, the kind and time of each new ledger entry and
+what each pass said, and nothing from a transcript. A run where a worker didn't reach its dialog, or where the
+listing, a transcript or a wake record couldn't be read, fails as not
+observed, which isn't a failed probe. A failed probe takes the clearing out
+of the release.
+
+The probe can't show the needs read's veto: with a stand-in that drops a
+settled need as koto does, no worker can be settled and still listed
+non-blocking. A needs read that lists a settled need as non-blocking would
+come from an adapter that disagrees with koto, and unit tests cover the
+veto that keeps such a dialog standing.
+
+`TestPermissionRequestForAskUserQuestion` only records. It dispatches one
+worker whose plugin directory installs a PermissionRequest hook that writes
+a marker, has it ask one `AskUserQuestion`, and prints whether the hook
+fired. With `NIWA_LIVE_ATTACH_WAIT=10m` it keeps the worker that long and
+prints the `claude attach` command, so a person can say whether the dialog
+stays answerable while the hook holds it.
+
+Results are pending. The probe has had one full run, on Claude Code 2.1.353
+on 2026-12-20, and it failed: `cleared`'s ledger gained two entries where the
+probe then expected one, and every other check passed. The probe now expects
+the `outside-resume` entry as well, and hasn't run since.
+
+| Worker | Outcome | Wake record | Class at end |
+|---|---|---|---|
+| `cleared` | pending | pending | pending |
+| `untagged` | pending | pending | pending |
+| `unsettled` | pending | pending | pending |
+| `hook-owned` | pending | pending | pending |
+| `own-task` | pending | pending | pending |
+
+PermissionRequest hook for `AskUserQuestion`: fires, on Claude Code 2.1.353
+on 2026-12-20. Dialog answerable while the hook holds it: pending.
 
 ### How long an idle background session stays up
 
