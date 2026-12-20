@@ -485,9 +485,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	// The child may hold no named authority its dispatcher doesn't and run at
 	// no wider level, refused here with the rest of (2e), before anything
 	// exists. With no --level it takes the dispatcher's when that is narrower.
-	if !cwdInInstance {
-		caller = caller.atRoot(workspaceRoot)
-	}
+	caller = caller.atRoot(workspaceRoot).attended(warn, "dispatch", workspaceRoot, dispatchUnattendedRoute)
 	auth.cap = callerCap(grantResolver{root: workspaceRoot, policy: policy}, caller, parent, cwdInstance, cwdInInstance)
 	if auth.resolved, err = authority.CapByDispatcher(resolved, req, auth.cap); err != nil {
 		return nil, authorityRefusal{err}
@@ -514,7 +512,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		callerID, callerStripped = caller.KeySession, false
 	}
 	unverified := !callerStripped && auth.cap != nil && auth.cap.Stripped != ""
-	if callerStripped {
+	if caller.Unattended {
+		fmt.Fprintf(warn, "niwa dispatch: warning: the dispatch holds no authority, and its parent session is recorded as stripped: %s\n", caller.RootReason)
+	} else if callerStripped {
 		fmt.Fprintf(warn, "niwa dispatch: warning: %s is set but no calling session resolves, so the parent session is recorded as stripped and the dispatch holds no named authority\n", caller.Marker)
 	} else if unverified {
 		fmt.Fprintf(warn, "niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: %s\n", auth.cap.Stripped)
@@ -720,7 +720,9 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // holds none when no key identifies one, so neither a variable nor a record
 // the caller wrote or aimed elsewhere chooses its cap. A plain terminal,
 // which sets no agent variable and has no agent above it, is the operator's
-// own dispatch and keeps the session variable's cap or none.
+// own dispatch and keeps the session variable's cap or none. A caller with
+// no terminal and nothing else to mark it holds none here and inside every
+// instance, unless attended found the machine config lists dispatch.
 //
 // Inside an instance the instance's record caps the dispatch, and a stripped
 // caller holds none: it runs in an agent session that can't be identified.
@@ -774,7 +776,7 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
 	}
 	none := holdsNone(reason)
-	if anchored == nil {
+	if anchored == nil && !placed.Unattended {
 		// In an instance no dispatch made, the session a person bound at
 		// its root holds the machine config's roles for it, and hands out
 		// only those; it still grants no authority.
@@ -906,10 +908,36 @@ func callerCapAt(grants grantResolver, caller callerSession, parent *authority.R
 	return dispatcherCap(grants, caller.Var, parent, cwdInstance, cwdInInstance)
 }
 
-// atRoot identifies a caller dispatching from outside every instance. It
-// decides whether the caller runs in an agent session (RootAgent): an agent
-// variable or a caller key is set, or, with neither, an ancestor process is
-// an agent or its ancestors can't be read. Such a caller is the session
+// dispatchUnattendedRoute is how a dispatch from a caller with no terminal
+// gets what a person's holds.
+const dispatchUnattendedRoute = "to let such a dispatch hold what a person's does, the machine's owner adds \"dispatch\" to " +
+	config.UnattendedPersonKey + " in the account's ~/.config/niwa/config.toml, or runs niwa dispatch from a terminal"
+
+// attended settles a caller whose only mark is that it has no controlling
+// terminal (Unattended). When the account's machine config lists command, the
+// caller is the person's, as it is for destroy and reset: unattendedPerson
+// logs the use and says so on stderr. Otherwise it still holds none, and
+// RootReason gains route, the way out. Any other caller comes back as it was.
+func (c callerSession) attended(stderr io.Writer, command, target, route string) callerSession {
+	if !c.Unattended {
+		return c
+	}
+	place := unattendedPerson(stderr, command, target, attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal})
+	if place.Kind == attribution.Person {
+		c.RootAgent, c.Unattended, c.RootReason = false, false, ""
+		return c
+	}
+	c.RootReason += "; " + route
+	return c
+}
+
+// atRoot identifies the caller of a dispatch, at the workspace root or inside
+// an instance. It decides whether the caller is held as an agent session
+// (RootAgent): an agent variable or a caller key is set, or, with neither, an
+// ancestor process is an agent, its ancestors can't be read, or it has no
+// controlling terminal. The last is what an agent's child looks like once it
+// has left the agent's process tree and cleared its environment, and what
+// cron looks like too, so it fails closed. Such a caller is the session
 // whose dispatch-written mapping records its caller key's hash
 // (KeySession), or, with no such session, holds none for RootReason.
 //
@@ -925,6 +953,18 @@ func (c callerSession) atRoot(root string) callerSession {
 		c.RootAgent = anc.Verdict != callerplace.AncestryNone
 	}
 	if !c.RootAgent {
+		if callerHasTerminal() {
+			return c
+		}
+		c.RootAgent = true
+		if c.Var != "" {
+			// The session variable is an agent's, so the machine config's
+			// setting doesn't cover this caller, as it doesn't for destroy.
+			c.RootReason = fmt.Sprintf("%s is set and this runs with no controlling terminal, so niwa counts it as an agent session, and no caller key is set; %s", c.varName, callerWayOut)
+			return c
+		}
+		c.Unattended = true
+		c.RootReason = "this runs with " + callerplace.EvidenceNoTerminal + ", so niwa can't tell a scheduled job or an app from a process an agent session detached"
 		return c
 	}
 	if c.Key != "" {

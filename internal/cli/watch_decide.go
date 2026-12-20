@@ -61,7 +61,10 @@ document checked out at that pull request's head commit, as niwa
 authority check binds it. The session that wrote the document can't decide;
 only its dispatcher can.
 decide refuses a process inside a staged session or its instance, and any
-other session a niwa launch started.
+other session a niwa launch started. It refuses a caller with no controlling
+terminal too, unless the account's ~/.config/niwa/config.toml lists "watch
+decide" in [global] unattended_person_commands, under the same rules as
+destroy: see niwa destroy --help.
 
 decide never runs git or an agent in the staged instance, and neither
 should you: publish the exported draft from your own clone.`,
@@ -552,9 +555,11 @@ func usableCoordinator(c *watch.EligibleCoordinator) bool {
 // check would. Inside an instance a caller with a session id is checked
 // against it; a plain terminal there belongs to no session. At the
 // workspace root the caller is read as dispatch reads it: no agent variable,
-// caller key or agent ancestor is a terminal; a caller key naming a dispatched
-// session is that session; and a session record with no key is looked up in
-// the session mappings. Anything niwa can't verify is an error.
+// caller key or agent ancestor, and a controlling terminal, is the
+// developer's; a caller key naming a dispatched session is that session; and
+// a session record with no key is looked up in the session mappings. A caller
+// marked only by having no terminal is the developer's when the account's
+// machine config lists watch decide. Anything niwa can't verify is an error.
 func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 	c := readCallerSession(callerLaunchSpec(claudeLaunchSpec(), os.Getenv), os.Getenv)
 	_, inInstance, err := workspace.FindInstance(cwd)
@@ -573,12 +578,11 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 			}
 			return ans, nil
 		}
-		if c.Marker == "" && c.Key == "" && callerplace.Ancestry().Verdict == callerplace.AncestryNone {
-			return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
-		}
+	}
+	c = c.atRoot(root).attended(os.Stderr, "watch decide", root, unattendedRoute("watch decide"))
+	if inInstance && c.RootAgent && !c.Unattended {
 		return decideCallerAnswer{}, errors.New("this runs in an agent session whose id niwa can't read")
 	}
-	c = c.atRoot(root)
 	switch {
 	case !c.RootAgent:
 		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
