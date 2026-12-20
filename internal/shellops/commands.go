@@ -3110,7 +3110,11 @@ func parallelOptions(rest []arg) parallelLine {
 		}
 		if opt == "--trim" && val != "n" {
 			// It may trim the columns' names; n, the default, doesn't.
-			p.foreign = true
+			p.foreign, p.trims = true, true
+			return
+		}
+		if cut := parallelCut(opt, val); cut != nil {
+			p.cuts = append(p.cuts, cut)
 			return
 		}
 		if _, ok := parallelReplace[opt]; !ok {
