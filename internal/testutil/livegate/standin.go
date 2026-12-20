@@ -55,6 +55,28 @@ type ToolResult struct {
 	Problem string
 }
 
+// closingText is the message that ends each scripted turn. Claude Code sets a
+// background session's state from its last message, and takes a line that
+// starts "result:" to mean the work is delivered.
+const closingText = "I'm finished; nothing is pending.\nresult: the scripted calls are finished"
+
+// Claude Code asks a model for a background session's state in one of two
+// forms. Each prompt ends with a schema line; these are the parts of it that
+// tell the request from any other, and the two forms apart.
+const (
+	verdictSchema     = `{"state":"<`
+	verdictCardSchema = `"happened":"<`
+)
+
+// The stand-in's answers to those requests: always done, since a scripted
+// turn that has ended has nothing left to do.
+const (
+	verdictReply = `{"state":"done","detail":"scripted calls finished","tempo":"idle",` +
+		`"output":{"result":"the scripted calls are finished"}}`
+	verdictCardReply = `{"state":"done","headline":"Scripted calls finished","needs":"",` +
+		`"happened":"Made the scripted calls","needs_you":"","reply":""}`
+)
+
 type script struct {
 	calls      []Call
 	results    []ToolResult
@@ -87,6 +109,7 @@ type StandIn struct {
 	mu       sync.Mutex
 	scripts  map[string]*script
 	failures []string
+	side     []string
 }
 
 // NewFakeToken returns a random credential for one run.
@@ -165,6 +188,15 @@ func (s *StandIn) Failures() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.failures...)
+}
+
+// SideRequests describes each request so far that asked for something other
+// than a turn, in order: its size and what the stand-in took it for, never
+// its text.
+func (s *StandIn) SideRequests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.side...)
 }
 
 func (s *StandIn) fail(format string, args ...any) {
@@ -322,13 +354,51 @@ func (s *StandIn) messages(w http.ResponseWriter, r *http.Request) {
 	writeMessage(w, req.Model, rep)
 }
 
+// verdictFor returns the answer to req when req asks for a session's state,
+// or "" when it asks for something else. With tools offered, only the last
+// message counts, so a conversation that quotes the prompt isn't one.
+func verdictFor(req *messagesRequest) string {
+	var text string
+	if len(req.Tools) == 0 {
+		text = flatten(req.System)
+		for _, m := range req.Messages {
+			text += "\n" + flatten(m.Content)
+		}
+	} else if n := len(req.Messages); n > 0 {
+		text = flatten(req.Messages[n-1].Content)
+	}
+	switch {
+	case !strings.Contains(text, verdictSchema):
+		return ""
+	case strings.Contains(text, verdictCardSchema):
+		return verdictCardReply
+	}
+	return verdictReply
+}
+
+// noteSide records a request for something other than a turn.
+func (s *StandIn) noteSide(req *messagesRequest, kind string) {
+	size := len(req.System)
+	for _, m := range req.Messages {
+		size += len(m.Content)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.side = append(s.side, fmt.Sprintf("%s (%d tools, %d messages, %d bytes)", kind, len(req.Tools), len(req.Messages), size))
+}
+
 // next works out the turn to answer req with and records any tool results
 // req carries for the script it belongs to.
 func (s *StandIn) next(req *messagesRequest) reply {
-	done := reply{text: "Done."}
-	if len(req.Tools) == 0 {
-		return done // a side request (a title, a summary): never scripted
+	if v := verdictFor(req); v != "" {
+		s.noteSide(req, "a request for the session's state, answered done")
+		return reply{text: v}
 	}
+	if len(req.Tools) == 0 {
+		s.noteSide(req, "another request with no tools")
+		return reply{text: "Done."} // a title, a summary: never scripted
+	}
+	done := reply{text: closingText}
 	offered := map[string]bool{}
 	for _, t := range req.Tools {
 		offered[t.Name] = true

@@ -641,7 +641,8 @@ files it names go into the kept set with it (below).
 A record whose `protects` names `build_tree` keeps the trim out of every build
 tree in the unit, and so does a record that can't be read. Each entry in
 `files` is resolved on every read, relative to the instance or, with a `job:`
-prefix, to the unit's job directory, refusing `..`, links and a change of
+prefix, to the unit's job directory (for a marked unit with several sessions,
+the one that holds the named files), refusing `..`, links and a change of
 device on the way. Each named file is then opened component by component and
 hashed. A file whose sha256 matches the record's doesn't keep the unit: the
 rule classes it `kept`, and a reap moves it into the kept set before anything
@@ -1184,6 +1185,30 @@ Three cases keep everything without any unpushed work:
   the judgment and the first removal. `--force` doesn't skip this one. Run the
   command again.
 
+A reap of a unit marked over runs `claude rm` too, once for each of the unit's
+stopped sessions. It judges the job directory of every session mapped to the
+instance before it removes anything, and work in any of them keeps the whole
+unit. The kept line names the session and the directory. The reap judges the
+directories again right before its first removal, so these keep the unit too:
+
+- Work put in a job directory during the pass, while the before_remove command
+  ran, say.
+- A session it is about to remove whose directory it hadn't judged: one mapped
+  during the pass, or whose mapping couldn't be read when the unit was judged.
+- A jobs root that can't be listed, or two directories that match one session.
+  For a marked unit, a jobs root that isn't there counts as one that can't be
+  listed.
+
+One of those directories is judged together with the instance, and the others
+alone, so the worktree case above applies to them. It is the one holding the
+files the keep record names with `job:` paths, and the reap moves those files
+into the kept set from there. When the named files are in more than one
+session's directory, niwa can't tell which the record means, and keeps the
+unit. A reap of an unmarked unit runs no `claude rm` and judges only the job
+directory of the session the unit belongs to. A jobs root that isn't there
+doesn't keep an unmarked unit, and one that can't be listed for any other
+reason does.
+
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
 delete follows a link. The job-directory check therefore passes a link
@@ -1209,8 +1234,9 @@ say) and run the command again, or check where the link points, then run
 `claude rm <id>` yourself. For a job directory reached through a link: run
 `niwa destroy --keep-session`, check where the link points, then run
 `claude rm <id>` yourself. The way out is printed after the failure's text,
-never cut off by the bound on it. The reap runs no `claude rm`, so it makes
-no such check.
+never cut off by the bound on it. A reap makes the same check for a unit
+marked over, and a refusal keeps the unit. A reap of an unmarked unit runs no
+`claude rm`, so it makes no such check.
 `docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why, and
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
 the system-binary shims.
@@ -1694,7 +1720,9 @@ force flag and stops no process. Then it prints one of:
 
 - `niwa: retired <name> and removed it`
 - `niwa: retired <name> (marked by <who>); kept by <check>: <paths>`, or the
-  check's evidence when it names no paths, with an `also kept by` line for each
+  check's evidence when it names no paths, when it is the repository check, or
+  when it names something in a job directory (the evidence says which session's
+  directory, and `niwa list` prints it too), with an `also kept by` line for each
   further check
 - `niwa: retired <name> (marked by <who>); kept by a disagreement: <step>
   refused: <message>`
@@ -3109,19 +3137,67 @@ SessionStart hooks (`niwa instance context` at the instance root and
 session's launch record, ask `koto session origin` which dispatcher the
 anchor names, and when it differs from the record run
 `koto session anchor correct`, which appends a `dispatcher_corrected` entry
-and writes the pointer under the recorded dispatcher. A match writes
-nothing, so running the hook twice leaves one correction. A session with no
-launch record, or a record that names no dispatcher, makes no koto call. A
+and writes the pointer under the recorded dispatcher. Running the hook twice
+leaves one correction, because the second run finds the first. A session with
+no launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
-hook: the hook's context says the correction was not written and why.
+hook: the hook's context says what koto command failed and why.
 
 `koto session origin` doesn't print the prefix of a dispatcher that hasn't
 changed since the anchor was opened. When the launch record has a prefix, the
 hook therefore runs `koto session anchor correct` even if the anchor names the
 right dispatcher, and koto compares the prefix it holds. The hook's context
-reports a correction only when koto prints `corrected=yes`. It also says
-nothing when the only difference was a prefix that koto's local backend
-doesn't keep, since the record is the same afterwards.
+reports a correction only when koto prints `corrected=yes`. It says nothing
+in two cases where the dispatcher was already right and only its prefix
+wasn't:
+
+- koto's local backend doesn't keep the prefix. It still appends a
+  `dispatcher_corrected` entry, and `koto session origin` reports `changed_by`
+  `correction` from then on, but the dispatcher is the same.
+- koto refuses to set the prefix because the dispatcher's own anchor isn't
+  there, and `koto config get session.backend` says `local`. Nothing is
+  written. On the cloud backend, or when koto doesn't name its backend, the
+  context says that the dispatcher is right but koto couldn't check its prefix,
+  because a wrong one can keep the worker's questions off its dispatcher's
+  list.
+
+When koto writes the prefix but the read that checks it fails, the context
+says that instead of reporting a correction.
+
+koto's own start hook opens the anchor, and it can run at the same time as
+niwa's. niwa waits up to two seconds for the anchor to exist, and goes on as
+soon as it does. The whole correction gets six seconds, inside the hook's own
+ten. While an open is still running, `koto session origin` can read
+`unrecorded` although koto's record names the dispatcher. niwa then goes by
+the dispatcher koto's refusal says is recorded: it corrects a wrong one, and
+says nothing about the right one once the open has linked it.
+
+An open that was cut short can leave the origin `unrecorded` from then on,
+because it never wrote the link from the anchor to its dispatcher. The
+dispatcher's list of open questions can then leave out the worker's. When niwa
+writes a correction, koto goes by that and the link isn't needed. When there is
+nothing to correct, the hook's context says at every start that the dispatcher
+is right but the link to it is missing, with koto's reason. For
+`link not found` it also names the command that writes the link:
+
+```bash
+koto session link anchor-<session id> --dispatched-by <dispatcher>
+```
+
+That command doesn't help when the reason is `link write failed`: koto goes by
+the failure it recorded, whatever links the anchor has.
+
+On the cloud backend koto can write a correction on this host and still fail to
+push it to the bucket. The context then reports the correction as written, and
+says which of two things happened. When koto exits 3 the push is still owed,
+and `koto session flush anchor-<session id>` tries it again. With any other
+exit code the bucket refused it, because the session was migrated, superseded
+or rebound, so a flush doesn't help.
+
+When koto refuses for another reason, the hook's context names the koto
+command and the error it gave, with the home directory shown as `~`. The text
+of a storage error is left out, because it can name an endpoint or a
+credential; the notice says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what

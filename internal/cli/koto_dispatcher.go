@@ -8,10 +8,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -39,6 +42,10 @@ const kotoBinary = "koto"
 // kotoCommandTimeout bounds every koto command niwa runs.
 const kotoCommandTimeout = 10 * time.Second
 
+// errKotoNoAnswer is what runKoto's error wraps when koto was stopped at its
+// time limit. The command may have done its work before that.
+var errKotoNoAnswer = errors.New("didn't answer in time")
+
 // lookKoto finds koto on PATH. A variable so tests can point it elsewhere.
 var lookKoto = func() (string, error) { return exec.LookPath(kotoBinary) }
 
@@ -51,20 +58,35 @@ var runKoto = func(ctx context.Context, bin, dir string, args ...string) (stdout
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
+	// A process koto left behind can hold the output open after koto has
+	// gone; don't wait for it.
+	cmd.WaitDelay = 500 * time.Millisecond
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	runErr := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
-	case runErr == nil:
+	case runErr == nil, errors.Is(runErr, exec.ErrWaitDelay):
 		return out.Bytes(), 0, nil
 	case ctx.Err() != nil:
-		return out.Bytes(), -1, fmt.Errorf("koto didn't answer within %s", kotoCommandTimeout)
+		return out.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoNoAnswer)
 	case errors.As(runErr, &exitErr):
 		return out.Bytes(), exitErr.ExitCode(), nil
 	default:
 		return out.Bytes(), -1, runErr
 	}
+}
+
+// kotoCommandName names the koto command args run, without its flags.
+func kotoCommandName(args []string) string {
+	name := kotoBinary
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+		name += " " + a
+	}
+	return name
 }
 
 // callerKotoDispatcher is the dispatcher a dispatch hands its worker: the
@@ -227,18 +249,127 @@ type kotoOrigin struct {
 		// was opened: "continues", "adopted" or "correction". It is empty
 		// when the one recorded at the opening stands.
 		ChangedBy string `json:"changed_by"`
+		// Reason is why an unrecorded origin isn't dispatched.
+		Reason string `json:"reason"`
 	} `json:"origin"`
 }
 
-// readKotoOrigin runs `koto session origin` for anchor in dir. why, when not
-// empty, says why there is no origin to read.
-func readKotoOrigin(ctx context.Context, bin, dir, anchor string) (origin kotoOrigin, why string) {
+// kotoCorrectionLimit bounds the whole correction, every koto command and the
+// wait for the anchor included. The instance root's SessionStart hook gets 10
+// seconds, and one that runs over loses the session's whole context, the
+// authority block included. A variable so tests can shorten it.
+var kotoCorrectionLimit = 6 * time.Second
+
+// kotoAnchorWait is how long the correction waits for koto to open the
+// session's anchor, and kotoAnchorPoll how often it looks. koto's own start
+// hook opens it, and the agent may run that hook beside niwa's. Variables so
+// tests can shorten them.
+var (
+	kotoAnchorWait = 2 * time.Second
+	kotoAnchorPoll = 100 * time.Millisecond
+)
+
+// kotoCallerError is the exit code koto refuses a command with. For `koto
+// session origin` on a well-formed name it means no session has that name.
+const kotoCallerError = 2
+
+// kotoInfrastructureError is the exit code for a command whose storage
+// failed.
+const kotoInfrastructureError = 3
+
+// kotoLinkNotFound is the reason `koto session origin` gives for an anchor
+// whose open never wrote its link. Writing the link repairs that one. It
+// doesn't repair an origin whose open recorded that writing it failed.
+const kotoLinkNotFound = "link not found"
+
+// kotoRefusal is the document koto prints when a command fails.
+type kotoRefusal struct {
+	Error string `json:"error"`
+	// Recorded is set when `koto session anchor correct` refuses an --old
+	// that isn't the dispatcher its record names. It holds that dispatcher,
+	// or null when the record names none.
+	Recorded json.RawMessage `json:"recorded"`
+}
+
+// recorded is the dispatcher koto's record names, "" for none. ok is false
+// when the refusal doesn't say.
+func (r kotoRefusal) recorded() (name string, ok bool) {
+	if len(r.Recorded) == 0 || json.Unmarshal(r.Recorded, &name) != nil {
+		return "", false
+	}
+	return name, true
+}
+
+// readKotoRefusal reads the document out holds; a koto that printed none
+// gives an empty one.
+func readKotoRefusal(out []byte) (r kotoRefusal) {
+	if json.Unmarshal(out, &r) != nil {
+		return kotoRefusal{}
+	}
+	return r
+}
+
+// kotoText is text koto printed, on one line and with the home directory
+// shown as ~. ok is false when there is none, or it isn't safe to print.
+func kotoText(s string) (text string, ok bool) {
+	text = strings.Join(strings.Fields(s), " ")
+	if home, err := os.UserHomeDir(); err == nil && len(home) > 1 {
+		for _, h := range []string{home, resolvedPath(home)} {
+			text = regexp.MustCompile(regexp.QuoteMeta(h)+`($|[^\pL\pN_-])`).ReplaceAllString(text, "~$1")
+		}
+	}
+	text, ok = clidoc.Clean(text)
+	return text, ok && text != ""
+}
+
+// kotoRunError says why koto couldn't be run. The system's error can name
+// koto's own path.
+func kotoRunError(err error) string {
+	if text, ok := kotoText(err.Error()); ok {
+		return text
+	}
+	return "koto couldn't be run"
+}
+
+// resolvedPath is p with its symlinks resolved, or p when that fails.
+func resolvedPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// kotoFailure says which koto command exited with code, and why. Only the text
+// of a refusal is shown. koto's storage errors can name an endpoint or a
+// credential, so for any other failure it says the text was left out.
+func kotoFailure(command string, code int, r kotoRefusal) string {
+	msg := fmt.Sprintf("%s exited %d", command, code)
+	if strings.TrimSpace(r.Error) == "" {
+		return msg + " and printed no error"
+	}
+	if code == kotoInfrastructureError {
+		return msg + "; koto's storage error is left out here, as it can name an endpoint or a credential"
+	}
+	if said, ok := kotoText(r.Error); ok && code == kotoCallerError {
+		return msg + ": " + said
+	}
+	return msg + "; koto's error is left out here, as it may not be safe to show"
+}
+
+// readKotoOrigin runs `koto session origin` for anchor in dir, and while no
+// such anchor exists runs it again for up to wait, stopping at the first read
+// that finds one. why, when not empty, says why there is no origin to read.
+func readKotoOrigin(ctx context.Context, bin, dir, anchor string, wait time.Duration) (origin kotoOrigin, why string) {
 	out, code, err := runKoto(ctx, bin, dir, "session", "origin", anchor)
+	for end := time.Now().Add(wait); err == nil && code == kotoCallerError && ctx.Err() == nil && time.Now().Before(end); {
+		time.Sleep(kotoAnchorPoll)
+		out, code, err = runKoto(ctx, bin, dir, "session", "origin", anchor)
+	}
 	if err != nil {
-		return kotoOrigin{}, err.Error()
+		return kotoOrigin{}, kotoRunError(err)
 	}
 	if code != 0 {
-		return kotoOrigin{}, fmt.Sprintf("koto session origin %s exited %d", anchor, code)
+		return kotoOrigin{}, kotoFailure("koto session origin "+anchor, code, readKotoRefusal(out))
 	}
 	if err := json.Unmarshal(out, &origin); err != nil {
 		return kotoOrigin{}, fmt.Sprintf("koto session origin %s printed no origin document", anchor)
@@ -261,6 +392,41 @@ func kotoCorrected(out []byte) (corrected, ok bool) {
 	return false, false
 }
 
+// kotoKeepsNoPrefix reports whether koto, run in dir, uses its local backend,
+// which keeps no workspace prefix. It is false when koto doesn't say. koto
+// answers from the config its other commands choose their backend by, without
+// opening a store or sending a request.
+func kotoKeepsNoPrefix(ctx context.Context, bin, dir string) bool {
+	out, code, err := runKoto(ctx, bin, dir, "config", "get", "session.backend")
+	return err == nil && code == 0 && strings.TrimSpace(string(out)) == "local"
+}
+
+// kotoUnlinked is the notice for an anchor whose dispatcher is the right one
+// but whose origin koto doesn't read as dispatched. Without the link, the
+// dispatcher's list of open questions can leave out the anchor's.
+func kotoUnlinked(anchor, dispatcher, reason string) string {
+	said, ok := kotoText(reason)
+	if !ok {
+		said = "no reason given"
+	}
+	notice := fmt.Sprintf("niwa: this session's koto dispatcher is %s, as its launch record names, but the link to it is missing (koto session origin %s: %s), so that dispatcher's list of open questions can leave out this session's.", dispatcher, anchor, said)
+	if reason == kotoLinkNotFound {
+		notice += fmt.Sprintf(" `koto session link %s --dispatched-by %s` writes the link.", anchor, dispatcher)
+	}
+	return notice
+}
+
+// joinNotices puts the notices that aren't empty on one line.
+func joinNotices(notices ...string) string {
+	var said []string
+	for _, n := range notices {
+		if n != "" {
+			said = append(said, n)
+		}
+	}
+	return strings.Join(said, " ")
+}
+
 // correctKotoDispatcher makes koto's dispatcher record for sessionID's anchor
 // name the dispatcher sessionID's launch record holds, at session start.
 //
@@ -276,6 +442,20 @@ func kotoCorrected(out []byte) (corrected, ok bool) {
 // wrong one there. The correction runs for both, koto compares the prefix it
 // holds, and its answer says whether it wrote anything.
 //
+// koto opens an anchor and links it to its dispatcher in two steps. While an
+// open is between them, or after one was cut short there, the origin reads
+// unrecorded although koto's record names the dispatcher, so the old value
+// above is wrong and koto refuses it. The refusal says which dispatcher is
+// recorded. The correction then reads the origin again, in case a takeover
+// changed the dispatcher meanwhile, and goes on with the recorded one.
+//
+// koto holds one lock for both steps of an open and takes it before it judges
+// a correction, so a refusal means no open is between them. If the origin
+// still isn't dispatched at that second read, its link is missing, and a later
+// open of the same anchor doesn't write it. Any correction koto writes makes
+// the origin dispatched again. When none is written, the notice says the link
+// is missing.
+//
 // The launch record only says who dispatched the session, so it settles only
 // what koto recorded when it opened the anchor. A dispatcher koto reports as
 // changed since is newer than the launch record and is left alone, whatever
@@ -286,8 +466,10 @@ func kotoCorrected(out []byte) (corrected, ok bool) {
 //
 // It never fails the hook: every way it can't finish, koto missing included,
 // comes back as a notice saying the correction wasn't written. A correction
-// koto says it wrote comes back as a notice too, unless it only added a
-// prefix that koto's local backend then dropped, which changed nothing.
+// koto says it wrote comes back as a notice too, unless it only set the prefix
+// of a dispatcher that was already right and koto's local backend dropped that
+// prefix. koto still appends an entry then, and reports changed_by correction
+// from there on, but the dispatcher is the same.
 func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir string) string {
 	if !workspace.ValidSessionID(sessionID) {
 		return ""
@@ -307,11 +489,21 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 		return fmt.Sprintf("niwa: this session's koto dispatcher correction was not written (%s); its launch record names dispatcher %s.", why, wantAnchor)
 	}
 
+	// A correction stopped at its time limit may have been written first.
+	correctFailed := func(err error) string {
+		if errors.Is(err, errKotoNoAnswer) {
+			return fmt.Sprintf("niwa: couldn't tell whether this session's koto dispatcher correction was written (%v); its launch record names dispatcher %s.", err, wantAnchor)
+		}
+		return notWritten(kotoRunError(err))
+	}
+
 	bin, err := lookKoto()
 	if err != nil {
 		return notWritten("koto isn't on PATH")
 	}
-	origin, why := readKotoOrigin(ctx, bin, dir, anchor)
+	ctx, cancel := context.WithTimeout(ctx, kotoCorrectionLimit)
+	defer cancel()
+	origin, why := readKotoOrigin(ctx, bin, dir, anchor, kotoAnchorWait)
 	if why != "" {
 		return notWritten(why)
 	}
@@ -325,38 +517,99 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	if current == wantAnchor && (wantPrefix == "" || origin.Origin.DispatcherPrefix == wantPrefix) {
 		return ""
 	}
-	args := []string{"session", "anchor", "correct", "--anchor", anchor, "--old=" + current, "--new", wantAnchor}
-	if wantPrefix != "" {
-		args = append(args, "--new-prefix", wantPrefix)
+	correct := func() ([]byte, int, error) {
+		args := []string{"session", "anchor", "correct", "--anchor", anchor, "--old=" + current, "--new", wantAnchor}
+		if wantPrefix != "" {
+			args = append(args, "--new-prefix", wantPrefix)
+		}
+		return runKoto(ctx, bin, dir, args...)
 	}
-	out, code, err := runKoto(ctx, bin, dir, args...)
+	out, code, err := correct()
 	if err != nil {
-		return notWritten(err.Error())
+		return correctFailed(err)
 	}
+	unlinked := ""
+	if recorded, ok := readKotoRefusal(out).recorded(); code != 0 && ok && recorded != current {
+		origin, why = readKotoOrigin(ctx, bin, dir, anchor, 0)
+		if why != "" && recorded == wantAnchor {
+			return fmt.Sprintf("niwa: this session's koto dispatcher is %s, as its launch record names, but niwa couldn't check that koto links the two (%s).", wantAnchor, why)
+		}
+		if why != "" {
+			return notWritten(why)
+		}
+		if origin.Origin.ChangedBy != "" {
+			return ""
+		}
+		current = recorded
+		if current == wantAnchor && origin.Origin.State != "dispatched" {
+			unlinked = kotoUnlinked(anchor, wantAnchor, origin.Origin.Reason)
+		}
+		if current == wantAnchor && wantPrefix == "" {
+			return unlinked
+		}
+		if out, code, err = correct(); err != nil {
+			return joinNotices(correctFailed(err), unlinked)
+		}
+	}
+	corrected, said := kotoCorrected(out)
+	if !said {
+		if code == 0 {
+			return joinNotices(notWritten("koto session anchor correct didn't say it wrote one"), unlinked)
+		}
+		refusal := readKotoRefusal(out)
+		why := kotoFailure("koto session anchor correct", code, refusal)
+		if _, mismatch := refusal.recorded(); code != kotoCallerError || current != wantAnchor || mismatch {
+			return joinNotices(notWritten(why), unlinked)
+		}
+		// koto already names the right dispatcher, and refused only to set
+		// its prefix: the dispatcher's own anchor is gone, or was never in
+		// this store. The local backend keeps no prefix, so nothing is wrong
+		// there. A wrong one on the cloud backend can keep the worker's
+		// questions off its dispatcher's list.
+		if kotoKeepsNoPrefix(ctx, bin, dir) {
+			return unlinked
+		}
+		return joinNotices(fmt.Sprintf("niwa: this session's koto dispatcher is %s, as its launch record names, but koto couldn't check its workspace prefix against the recorded %s (%s).", wantAnchor, wantPrefix, why), unlinked)
+	}
+
+	// koto prints corrected= once the record is settled on this host, and
+	// only then pushes it to the bucket its cloud backend keeps. An exit 3
+	// after that line means the push is still owed. Another code means the
+	// bucket refused it, because the session was migrated, superseded or
+	// rebound, and pushing again doesn't help.
+	unpushed := ""
 	if code != 0 {
-		return notWritten(fmt.Sprintf("koto session anchor correct exited %d", code))
+		unpushed = fmt.Sprintf("It is recorded on this host, but the push to koto's bucket was refused (koto session anchor correct exited %d).", code)
 	}
-	corrected, ok := kotoCorrected(out)
-	if !ok {
-		return notWritten("koto session anchor correct didn't say it wrote one")
+	if code == kotoInfrastructureError {
+		unpushed = fmt.Sprintf("It is recorded on this host, but koto still has to push it to its bucket (koto session anchor correct exited %d); `koto session flush %s` tries again.", code, anchor)
 	}
 	if !corrected {
-		return ""
+		if unpushed != "" {
+			unpushed = fmt.Sprintf("niwa: this session's koto dispatcher is %s, as its launch record names.", wantAnchor) + " " + unpushed
+		}
+		return joinNotices(unpushed, unlinked)
 	}
 	if current == wantAnchor {
 		// Only the prefix was corrected. A cloud record names it from here
-		// on. The local backend keeps no prefix, so its record still says
-		// what it said before and there is nothing to report.
-		if after, why := readKotoOrigin(ctx, bin, dir, anchor); why == "" && after.Origin.DispatcherPrefix == "" {
-			return ""
+		// on. The local backend appends the correction without the prefix, so
+		// the dispatcher is the same and there is nothing to report.
+		kept, why := readKotoOrigin(ctx, bin, dir, anchor, 0)
+		switch {
+		case why != "":
+			return joinNotices(fmt.Sprintf("niwa: koto wrote a correction of the workspace prefix of this session's koto dispatcher %s, but niwa couldn't check that it kept %s, the one its launch record names (%s).", wantAnchor, wantPrefix, why), unpushed)
+		case kept.Origin.DispatcherPrefix != "":
+			return joinNotices(fmt.Sprintf("niwa: corrected the workspace prefix of this session's koto dispatcher %s to %s, as its launch record names.", wantAnchor, wantPrefix), unpushed)
+		case unpushed != "":
+			return joinNotices(fmt.Sprintf("niwa: koto recorded this session's koto dispatcher %s again, without the workspace prefix its launch record names.", wantAnchor), unpushed)
 		}
-		return fmt.Sprintf("niwa: corrected the workspace prefix of this session's koto dispatcher %s to %s, as its launch record names.", wantAnchor, wantPrefix)
+		return ""
 	}
 	from := current
 	if from == "" {
 		from = "none"
 	}
-	return fmt.Sprintf("niwa: corrected this session's koto dispatcher from %s to %s, as its launch record names.", from, wantAnchor)
+	return joinNotices(fmt.Sprintf("niwa: corrected this session's koto dispatcher from %s to %s, as its launch record names.", from, wantAnchor), unpushed)
 }
 
 // kotoCorrectionContext is the background context the hooks run the

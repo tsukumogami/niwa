@@ -100,7 +100,7 @@ func EnclosingInstance(dir string) string {
 	}
 }
 
-// LinkedInstanceError returns an error when dir, an absolute path, reaches
+// LinkedInstanceError returns an error when dir, an absolute and clean path, reaches
 // an instance through a symlink in a way the walk of dir as spelled doesn't
 // see: its resolved path lies in an instance, and either dir as spelled lies
 // in none, or the instance it lies in, or that instance's workspace root,

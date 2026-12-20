@@ -2432,16 +2432,18 @@ same word for a session whose last log line is `unknown`.
 
 A wake record's `reason`, the `reason` of a `niwa sessions --json` row's
 `wake` object, and the `reason` of a `niwa wake log` line whose `event` is
-`held`, `refused` or `deferred` is one of these words, or, on a `refused`
-line only, one of retask's [reason words](#reason-words), carried from the
-retask path the wake runs through. They never appear in a
+`held`, `refused` or `deferred` is one of these words, or one of retask's
+[reason words](#reason-words), carried from the retask path the wake runs
+through: any of them on a `refused` line, and for a `niwa watch` review
+`no-session-id`, `invalid-record`, `options-drift` or `settings-drift` on its
+record and its `held` line too. The words in the table never appear in a
 `niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
 `switch-off`, `running`, `running-overdue`, `quiet-period`,
-`stopped-on-purpose`, `wake-limit`, `unit-over` and `review-path-missing`
-what releases the hold or what the owner can do; for a spent `outcome-lost` record, that `niwa
-retask` delivers the lost turn. For `running-overdue`, `wake-limit` and
-`outcome-lost` it also says how the alert to a person stands. [The session
-watcher guide](session-watcher.md) says more about each.
+`stopped-on-purpose`, `wake-limit`, `unit-over`, `head-moved`, `pull-closed`
+and those four what releases the hold or what the owner can do; for a spent
+`outcome-lost` record, that `niwa retask` delivers the lost turn. For `running-overdue`,
+`wake-limit` and `outcome-lost` it also says how the alert to a person
+stands. [The session watcher guide](session-watcher.md) says more about each.
 
 | Word | Meaning |
 |---|---|
@@ -2452,14 +2454,15 @@ watcher guide](session-watcher.md) says more about each.
 | `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
 | `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
 | `not-met` | Read again under the lock, no item of the wait is met |
-| `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, or when a person last typed in the session |
+| `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
 | `record-unreadable` | The session's wake record can't be read or written |
 | `stopped-on-purpose` | A person stopped the session with niwa stop; their next turn in it releases the hold |
 | `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold |
 | `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
-| `review-path-missing` | The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger |
+| `head-moved` | The session is a niwa watch review, and its pull request's head is past the commit the review was dispatched for; niwa watch continues the review at the new head |
+| `pull-closed` | The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again |
 
 ## Wake alerted lines
 

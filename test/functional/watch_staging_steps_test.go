@@ -110,6 +110,7 @@ func startReviewFakeGitHub(owner, repo, head, cloneURL string, prs []reviewFakeP
 				if p.Number == n {
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"title": p.Title,
+						"state": "open",
 						"head":  map[string]any{"sha": head, "repo": map[string]string{"clone_url": cloneURL}},
 					})
 					return
