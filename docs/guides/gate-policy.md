@@ -789,6 +789,45 @@ naming the command, when one has neither. Another test runs each safe dry run
 against a temporary home and workspace on cron, systemd and launchd, and
 fails when any file there changes or an install call is made.
 
+### The verdict-only reap
+
+One `niwa reap` line gets past a `niwa reap` deny rule:
+
+```sh
+niwa reap --verdict-only
+```
+
+It reads every instance's removal verdict and why each one is kept, and
+removes nothing, so a session can ask why instances are kept without being
+able to remove any. The verdict names the rule `reap-verdict-only`. It
+applies in every session, bound or not, under the floor's `niwa reap` rule
+and under a workspace's own `[gate.commands] deny` entry `niwa reap` alike.
+
+The line has to be exactly those three words, with single spaces, and
+nothing else on it. Each of these is still denied:
+
+- `niwa reap` alone, or with any other flag or argument: `--json`, an
+  instance name, `--no-progress`, `--help`;
+- `--verdict-only` given twice, or given a value (`--verdict-only=true`,
+  `--verdict-only=false`);
+- a word known only at run time or a glob (`niwa reap $F`, `niwa reap
+  --verdict-only *`), quoting, a comment or a line continuation;
+- a second command on the line, before or after it, a pipe or a
+  redirection (`niwa reap --verdict-only > out`);
+- a prefix assignment, a wrapper (`env`, `sudo`, `xargs`, `parallel`,
+  `bash -c`, `eval`) or a path to the binary (`./niwa`).
+
+Only a deny rule whose words are `niwa reap` is lifted. A workspace that
+denies `niwa` outright, or denies `niwa reap --verdict-only` itself, keeps
+the line denied, and an `ask` rule naming `niwa reap` or `niwa` still asks.
+
+A verdict-only reap does ask the workspace's own commands their questions:
+the `[session.before_remove]` command, under the `destroy` step a destroy's
+preflight uses, and the `[session.over]` command. Those are the workspace's
+own commands; niwa writes nothing on their answers and runs no
+`[session.on_reap]` command. A test runs the line against a workspace an
+acting reap clears and fails when anything there changes.
+
 ### Layers
 
 The base table, from `workspace.toml`, declares. An overlay's `[gate]` may
