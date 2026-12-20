@@ -289,8 +289,10 @@ The three commands that name an instance make the same reading by two routes:
 
 - Retire goes through the removal pass, whose `reapOneUnit` sets `byName`.
   The rule's verdict covers the liveness and the processes. Before the gate,
-  `actReap` also reads Claude Code's listing (`markedSessions`), so a session
-  running under an id no mapping holds is found.
+  `actReap` also reads Claude Code's listing (`markedSessions`) for a marked
+  unit, so a session running under an id no mapping holds is found. The rule
+  keeps a stopped unit with no mark, so no stopped unit reaches the gate
+  without that reading.
 - Cleanup and destroy call `readSessionsEnded`
   (`internal/cli/sessions_ended.go`), which takes `stoppedLivenessOf`, the
   reading retire selects by, and then the process listing. Both have already

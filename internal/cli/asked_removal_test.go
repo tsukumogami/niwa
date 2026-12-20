@@ -172,6 +172,43 @@ func TestAskedRemoval_TellsTheCommandTheSessionsEnded(t *testing.T) {
 	}
 }
 
+// niwa destroy --workspace names every instance in the workspace, so it makes
+// destroy's reading for each: a stopped session's instance goes with its run
+// untouched, and a record that can't be read keeps it and the workspace.
+func TestAskedRemoval_DestroyWorkspaceReadsEachInstance(t *testing.T) {
+	destroyAll := func(t *testing.T, f askedRemoval) (string, error) {
+		t.Helper()
+		chdirTo(t, f.root)
+		stderr := quietDestroyCmd()
+		setDestroyFlags(t, false, true, "test-ws")
+		err := runDestroy(destroyCmd, nil)
+		return askedOutput(stderr.String(), err), err
+	}
+	t.Run("stopped session", func(t *testing.T) {
+		f := newAskedRemoval(t)
+		out, err := destroyAll(t, f)
+		if err != nil || !f.removedFromDisk(t) {
+			t.Errorf("destroy --workspace kept the instance of a stopped session (error %v):\n%s", err, out)
+		}
+		if got := endedRuns(t, f.seen); len(got) != 1 || got[0] != "[1]" {
+			t.Errorf("the command saw %q; want one run with 1", got)
+		}
+		f.runUntouched(t)
+	})
+	t.Run("damaged record", func(t *testing.T) {
+		f := newAskedRemoval(t)
+		writeTestFile(t, f.recordPath(resumedRunID), `{"session_id":`)
+		out, err := destroyAll(t, f)
+		if err == nil || f.removedFromDisk(t) {
+			t.Errorf("destroy --workspace removed an instance while a session record can't be read (error %v):\n%s", err, out)
+		}
+		if got := endedRuns(t, f.seen); len(got) != 1 || got[0] != "[]" {
+			t.Errorf("the command saw %q; want one run with an empty value", got)
+		}
+		f.runUntouched(t)
+	})
+}
+
 // recordPath is where the workspace keeps the record of session id.
 func (f askedRemoval) recordPath(id string) string {
 	return filepath.Join(workspace.SessionsDir(f.root), id+".json")
