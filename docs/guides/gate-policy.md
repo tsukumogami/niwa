@@ -449,7 +449,8 @@ parallel's manual doesn't settle. Braces that are none of these are the
 command's own: `awk '{print}'`, the shell's ranges and lists (`{1..10}`,
 `{2,3}`), and, after a `$`, a name the line doesn't give a column
 (`"${OUT}/"`, `${1:-x}`). Under `-q`, where an input isn't quoted, a name
-after a `$` may be a column too when the gate can't read the names. Where
+after a `$` may be a column too when the gate can't read the names, so the
+command is read both ways: as a column, and as written. Where
 braces are unresolved only because of those unread names
 (`parallel --header : "awk '{print}' {a}" :::: list`), the hint also says
 to leave `--header` out or give the names on the line. The gate parses
@@ -478,10 +479,10 @@ copies out, or name the target directory with `cp -t`. The gate reads up to
 sources; a line with more is unresolved, with a hint to split it.
 
 An option that splits an input (`-C`, `--colsep`, `--csv`, `-d`,
-`--delimiter`) or trims it (`--trim`) has each piece, and the trimmed input,
-read as an input of its own, so `parallel -C , rm {2} ::: 'a,<path>'` writes
-`<path>`. Pieces count towards the 512. A path put together from two pieces
-isn't read.
+`--delimiter`) or trims it (`--trim`, and the first three unless `--trim n`
+is given) has each piece, and the trimmed input, read as an input of its
+own, so `parallel -C , rm {2} ::: 'a,<path>'` writes `<path>`. Pieces count
+towards the 512. A path put together from two pieces isn't read.
 
 A glob after `:::` is written when the command writes its input, so
 `parallel rm ::: <dir>/*` is read as `rm <dir>/*` is. So are the paths a
