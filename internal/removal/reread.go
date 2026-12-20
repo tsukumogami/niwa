@@ -29,7 +29,9 @@ import (
 // configuration check, git status, the index flags and a prunable
 // worktree's staged entries), compares that with what the rule read, and
 // records a snapshot of each repository's refs, HEADs and stashes and a hash
-// of every record under .niwa. After the flip it takes the same snapshot
+// of every record under .niwa. The records are compared too, with the hash
+// the pass took before the rule judged the unit (ReadRecords), so a keep
+// record written while the gate ran keeps the unit. After the flip it takes the same snapshot
 // again, with the marker's own change to instance.json left out of the hash,
 // and compares the two. Any difference keeps the unit and puts the marker
 // back, and nothing is removed before that check has passed. The on-reap
@@ -120,6 +122,43 @@ type Snapshot struct {
 // Failed returns the reads the snapshot couldn't make, each naming the
 // repository or record and the error.
 func (s Snapshot) Failed() []string { return append([]string(nil), s.failed...) }
+
+// Records is the records under .niwa as one read saw them, hashed as a
+// snapshot hashes them. The pass reads them under the instance's lock
+// before the rule judges the unit, so the re-read can tell a record written
+// or changed since the judgment, while the workspace's before_remove command
+// ran, say, from one that was already there.
+type Records struct {
+	hashes map[string]string
+	// failed names the read that didn't finish, empty when it did.
+	failed string
+}
+
+// ReadRecords hashes every record under .niwa in the instance at at.
+func ReadRecords(at string) Records {
+	hashes, err := hashRecords(at)
+	if err != nil {
+		return Records{failed: niwaDirName + ": " + errText(err)}
+	}
+	return Records{hashes: hashes}
+}
+
+// RecordDifferences compares the records the snapshot s hashed with the
+// earlier read before. It returns every record that is new, changed or
+// gone, named as the check after the flip names it, and, in unread, the
+// earlier read that didn't finish, which counts as a difference too. A
+// snapshot whose own read of the records failed has that failure in its
+// Failed list already, and nothing more is compared.
+func (s Snapshot) RecordDifferences(before Records) (diffs, unread []string) {
+	if before.failed != "" {
+		d := before.failed + " (before the rule judged the unit)"
+		return []string{d}, []string{d}
+	}
+	if s.records == nil {
+		return nil, nil
+	}
+	return mapDiffs("", "", before.hashes, s.records, nil), nil
+}
 
 // maxRecordHashBytes bounds how much of one record under .niwa is hashed. A
 // larger file is noted by its size and modification time instead.
