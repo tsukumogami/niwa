@@ -825,6 +825,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerKeepRecordSteps(ctx)
 	registerKeptSetSteps(ctx)
 	registerAskedRemovalSteps(ctx)
+	registerDiscardSteps(ctx)
 
 	// --- registry entries a destroy or config unset registry leaves ---
 	registerDestroyRegistrySteps(ctx)

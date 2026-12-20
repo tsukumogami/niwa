@@ -49,8 +49,8 @@ func RemovalAtTombstoneLock(instancePath string) {
 }
 
 // RemovalBeforeDelete runs the plant command when NIWA_TEST_REMOVAL_PLANT_AT
-// names StageBeforeDelete: only in the test build. Cleanup and destroy call it
-// right before they delete the instance's directory, so a scenario can make
+// names StageBeforeDelete: only in the test build. Cleanup, destroy and watch
+// discard call it right before they delete the instance's directory, so a scenario can make
 // that deletion fail partway, as a read-only directory would.
 func RemovalBeforeDelete(instancePath string) {
 	cmdText := os.Getenv(removalPlantCmdEnv)

@@ -182,6 +182,55 @@ func TestStandInScriptsAProbe(t *testing.T) {
 	}
 }
 
+// TestStandInAnswersAStateRequest checks that each form of Claude Code's
+// request for a session's state gets that form's answer, that nothing else
+// does, and that the record of such requests keeps none of their text.
+func TestStandInAnswersAStateRequest(t *testing.T) {
+	const (
+		status = `Answer with {"state":"<working|blocked|done|failed>","detail":"<one line>","tempo":"<active|idle|blocked>"}`
+		card   = `Answer with {"state":"<needs_reply|done>","headline":"<short>","happened":"<short>"}`
+	)
+	s, token := startStandIn(t)
+	probe := NewProbeToken()
+	s.Script(probe)
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"in the system prompt", map[string]any{"system": []map[string]any{{"type": "text", "text": status}}, "messages": []msg{{"user", "tail"}}}, verdictReply},
+		{"in the message", map[string]any{"messages": []msg{{"user", status}}}, verdictReply},
+		{"asked again", map[string]any{"messages": []msg{{"user", status}, {"assistant", "?"}, {"user", "not valid JSON"}}}, verdictReply},
+		{"as a card", map[string]any{"system": card, "messages": []msg{{"user", "tail"}}}, verdictCardReply},
+		{"with tools offered", map[string]any{"messages": []msg{{"user", "probe " + probe}, {"assistant", "ok"}, {"user", status}}, "tools": tools("Bash")}, verdictReply},
+		{"a title", map[string]any{"messages": []msg{{"user", "title for " + probe}}}, "Done."},
+		{"a turn that quotes it earlier", map[string]any{"messages": []msg{{"user", status}, {"assistant", "ok"}, {"user", "probe " + probe}}, "tools": tools("Bash")}, closingText},
+	} {
+		tc.body["model"], tc.body["stream"] = "m", true
+		_, out := post(t, s, bearer(token), "/v1/messages", tc.body)
+		if _, _, _, _, got, _ := streamedBlock(t, out); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	for _, v := range []string{verdictReply, verdictCardReply} {
+		var doc struct {
+			State string `json:"state"`
+		}
+		if err := json.Unmarshal([]byte(v), &doc); err != nil || doc.State != "done" {
+			t.Errorf("answer %s: state %q, %v", v, doc.State, err)
+		}
+	}
+	side := s.SideRequests()
+	if len(side) != 6 {
+		t.Fatalf("side requests = %q, want 6", side)
+	}
+	for _, line := range side {
+		if strings.Contains(line, "Answer with") || strings.Contains(line, probe) {
+			t.Errorf("a side request's record keeps its text: %q", line)
+		}
+	}
+}
+
 func TestStandInRecordsAToolNeverOffered(t *testing.T) {
 	s, token := startStandIn(t)
 	probe := NewProbeToken()

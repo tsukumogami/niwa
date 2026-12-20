@@ -171,6 +171,31 @@ func TestCleanupRule_IgnoresTheCallersSession(t *testing.T) {
 	}
 }
 
+// The cleanup judges a discard's job: path for the session its caller holds:
+// one through a link there keeps the unit, and one confirmed for another
+// session isn't looked for.
+func TestCleanupRule_ReadsADiscardForTheCallersSession(t *testing.T) {
+	for id, want := range map[string]bool{rbSessionB: true, rbSessionA: false} {
+		f := newRBFixture(t)
+		writeJobEntry(t, f.jobsDir, rbSessionB)
+		if err := os.Symlink("elsewhere", filepath.Join(jobDirFor(f.jobsDir, rbSessionB), "notes.md")); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		err := removal.WriteDiscard(removal.NewLedgerStore(userHomeDir(), f.root), f.inst, removal.DiscardRecord{
+			Paths: []removal.DiscardPath{{Path: "job:notes.md", Owner: "dana", WrittenAt: now.UTC(), SessionID: id}},
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		kept := keptByRule(&out, f.root, rollbackUnit{InstancePath: f.inst, Liveness: removal.LivenessGone, SessionID: rbSessionB})
+		if kept != want || strings.Contains(out.String(), "discard record") != want {
+			t.Errorf("a discard confirmed for %s: kept %v, want %v for the discard record:\n%s", id, kept, want, out.String())
+		}
+	}
+}
+
 // A failed dispatch's cleanup runs the same rule: a wait record a session
 // mapped to the instance holds keeps the instance and the error says so.
 func TestFailedDispatchRule_KeepsForAWaitRecord(t *testing.T) {

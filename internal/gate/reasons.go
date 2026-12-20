@@ -46,20 +46,41 @@ const (
 	// ReasonParallelConfig marks a gate-write whose target is protected
 	// only as GNU parallel's configuration, so its reason says that.
 	ReasonParallelConfig = "parallel-config"
+	// ReasonPathSpace marks an edit tool's gate-write whose path has space
+	// around it that a role could lift without it, so its reason says to
+	// remove the space.
+	ReasonPathSpace = "path-space"
 )
 
 // Fixed reasons.
 const (
-	reasonGateWrite = "gate-write: a write to the gate's own files"
-	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
+	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
+	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
 	// reasonParallelConfig covers a target that is parallel's configuration
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
 	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
-	// rather than being one. No workspace setting lifts gate-write, so the
-	// reason is all a session gets: it names the narrower target to use.
-	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no workspace setting lifts that; name the repository directory instead of . or a directory above it"
+	// rather than being one. No role lifts it, so the reason is all a
+	// session gets: it names the narrower target to use.
+	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no role lifts that; name the repository directory instead of . or a directory above it"
+	// reasonGateWriteStopped follows what stopped a role's lift of a write
+	// it could lift another way. With "gate-write: " and the longest stop it
+	// must fit MaxReason.
+	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, in the role's entries"
+	// reasonGateWriteSpace is for an edit tool's path with space around it
+	// that a role could lift without it.
+	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
+	// reasonGateWriteFullPath is for a file an entry names, reached by a path
+	// or from a directory with a .. in it or a link on the way.
+	reasonGateWriteFullPath = "gate-write: there is a .. or a symbolic link on the way to this file, in the path or the directory it starts from, and no role lifts that; write the file's full path, with no .. and no link on the way, and drop any cd with a .. in it"
+	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
+	// entry could lift: one protected only by a .niwa directory in a
+	// repository's checkout or its niwa worktree.
+	reasonGateWriteNiwa = "gate-write: a write under a repository's .niwa directory"
+	// reasonGateWriteLiftable is that reason when no declared entry names
+	// the target: it names the key that would.
+	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
 	reasonDispatchHarness   = "niwa dispatch with a harness other than claude, which runs no gate"
 	reasonUnlistedScript    = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )
@@ -94,6 +115,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonTilde:             "niwa can't expand this ~ prefix; write the path out",
 	shellops.ReasonSourced:           "a sourced file may change directory; use an absolute path, or list it in [gate] sourced_keeps_dir (a repo path such as .env) and source it first, running what precedes it as a separate Bash call; a separate command starts in the same directory",
 	shellops.ReasonMovedDir:          "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd not &&-joined to its moves may change directory; write the target as an absolute path or join them with &&; a separate command starts in the same directory",
+	shellops.ReasonMovedJoined:       "a cd -, cd +N, popd or pushd +N niwa can't follow may change directory; write the target as an absolute path, or write it in a separate Bash call; a separate command starts in the same directory",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",

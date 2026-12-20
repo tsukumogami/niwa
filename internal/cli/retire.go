@@ -547,9 +547,11 @@ func retireLines(name string, res retireResult) []string {
 		// A keep names its paths, or its evidence when it has none. A
 		// repository check's evidence comes first: it names the branches
 		// and how they stand (not pushed, or pushed but not matched by
-		// content), which its paths alone don't say.
+		// content), which its paths alone don't say. So does the evidence
+		// of a keep in a job directory: it names the session and the
+		// directory.
 		detail := func(k removal.UnitKeep) string {
-			if k.Check == removal.CheckRepository && k.Evidence != "" {
+			if (k.Check == removal.CheckRepository || jobPaths(k.Paths)) && k.Evidence != "" {
 				return k.Evidence
 			}
 			if len(k.Paths) > 0 {

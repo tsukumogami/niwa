@@ -519,6 +519,217 @@ dispatch reads them, even when the hook's `HOME` names somewhere else. See
 [authority-grants.md](authority-grants.md) for which sessions get nothing and
 what a resumed session keeps.
 
+### Letting a role write under a repository's `.niwa`
+
+A repository can keep a `.niwa/` directory of its own, as dot-niwa keeps the
+hooks and config it ships. Every `.niwa/` is a protected path, so a session
+editing that repository's checkout gets `gate-write` on each change. A role's
+`writes` list lets a session holding the role write there:
+
+```toml
+[authority.roles.config-edit]
+authorities = []
+writes      = ["public/dot-niwa/.niwa/hooks/**"]
+```
+
+A session dispatched with `--role config-edit` (or bound at an instance root
+with it through `[[instance_roles]]`) then writes
+`public/dot-niwa/.niwa/hooks/pre.sh` through Bash or the edit tools, and
+`niwa gate explain` reports the write as `none` with rule `role:config-edit`
+and a reason naming the entry. The hook logs it too, though it logs no other
+allowed call (see [The verdict log](#the-verdict-log)).
+
+An entry is a path relative to the instance root, `/`-separated. `*` stands
+for one whole component and `**`, as the last component only, for any
+number of them. Components compare without case, as the protected paths do.
+Each entry must name a `.niwa` component with a path under it, and every
+component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
+an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
+wildcard there would reach a `.niwa` in any repository the instance clones
+later. An entry that's empty, absolute, starts with `~`, names `.` or `..`,
+an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
+any name on the list below is refused at load with a warning naming the
+entry and why, and the rest of the role is kept. Only the base
+`workspace.toml` gives a role `writes`: an overlay role's list is dropped
+with a warning saying so, and older niwa versions (0.64.0 and before) refuse
+a config holding the key, which refuses dispatch rather than widening
+anything.
+
+An entry naming a repository's checkout also covers that repository's niwa
+worktrees under `.niwa/worktrees/`, matched through niwa's own worktree
+record (`.niwa/sessions/`, an active record whose repository is that
+checkout), never by the directory's name. So the entry above lifts
+`.niwa/worktrees/dot-niwa-<id>/.niwa/hooks/pre.sh` too, but not the same path
+in a worktree of another repository, nor in a directory dropped into
+`.niwa/worktrees/` by hand.
+
+A writes entry lifts only a write that is protected by being under a
+repository's `.niwa/` and by nothing else. These are never lifted, whatever
+an entry says, and their reason says no role lifts them:
+
+- anything an anchored protected path covers: the instance's and the
+  workspace root's own `.niwa/`, the home directory's trees, the settings
+  files, the niwa binaries on `PATH`;
+- any `.claude`, `.mcp.json`, `.git` (its config and hooks), `.niwa-launch`,
+  `.niwa-lineage` or `.niwa-lineage-authority` component, and a `.niwa`'s
+  `wake`, `sessions`, `attach.state` or `attach.lock`, at any depth;
+- any `.niwa` component after the first (a worktree's path mapped to its
+  checkout first): a `.niwa` nested inside the lifted one, such as
+  `public/dot-niwa/.niwa/hooks/d/.niwa/x`, is never lifted, and an entry that
+  names one is refused at load;
+- a file that is a hard link to a protected file. Under the instance's and
+  the workspace root's own `.niwa/`, only `authority.json` and
+  `workspace.toml` are compared, so a hard link to another file there isn't
+  noticed;
+- a directory holding any protected name, a symbolic link, or such a hard
+  link anywhere below it, or more than 10,000 entries;
+- a glob, since the shell expands it by its own rules when the line runs;
+- a path with a `..` in it or a symbolic link on its way (see below);
+- an edit tool's path that starts with `~` or has space around it (a
+  no-break space or a byte order mark included), wherever the session stands,
+  since the tool may write somewhere other than the path as given. Where the
+  path without the space is one a role could lift, the reason says to remove
+  the space, and `niwa gate explain` shows it as `path-space`;
+- a write the gate can't place below the instance root.
+
+A path is lifted only when it can mean one place. No part of it below the
+instance root may be a symbolic link, the last name included, and there may
+be no `..` in the path, in the directory the session stands in or in one a
+`cd` on the line names. The same goes for what `mv` moves and for each name a
+copy into a directory creates there. The instance root itself has to be
+written with its links followed. When `/home/me/ws` is a link to `/data/ws`,
+write `/data/ws/inst/public/dot-niwa/.niwa/hooks/pre.sh`: the same path under
+`/home/me/ws` is refused, and so is a relative path from a directory there.
+
+So `../pre.sh` is refused, and so is any path through a link, even where the
+file is one the role could write. The reason then says to write the file's
+full path, with no `..` and no link on the way. A link itself is never
+changed: after `ln -s pre.sh hooks/post.sh`, `rm hooks/post.sh` and a second
+`ln -sf` there are refused, so a person removes or repoints it.
+
+**Use the Write and Edit tools.** They name the one path they write, so a
+role lifts them wherever its entries allow. From Bash, only a short, closed
+list of forms is lifted, because the gate doesn't know every path that an
+arbitrary program, or an option it hasn't listed, can write. Every path
+the command writes has to be under the role's entries, even one nothing else
+protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
+
+| Command | Options | Operands |
+|---------|---------|----------|
+| `tee` | `-a` | paths |
+| `touch` | none | paths |
+| `mkdir` | `-p` | paths |
+| `rm` | `-f`, `-r`, `-R` | paths |
+| `rmdir` | none | paths |
+| `chmod` | `-R` | an octal mode, or a symbolic one starting with `u`, `g`, `o`, `a` or `+`; then paths |
+| `cp` | `-p`, `-f`, `-v`, `-r`, `-R`, `-a` | sources, then the destination |
+| `mv` | `-f`, `-v` | sources, under the entries too since they're removed; then the destination |
+| `install` | `-m MODE`, `-v` | sources, then the destination |
+| `ln` | `-s`, `-f`, `-v` | one source, then the destination |
+| a redirect (`>`, `>>` or `>\|`) | | one path, with no command, or from `echo`, `printf`, `cat`, `jq`, `head`, `tail`, `cut`, `tr` or `grep` |
+
+- The call is that one command. Only `cd <literal directory>` may come before
+  it, joined by `&&`. A second statement, a pipeline, `&`, a compound
+  command, a wrapper such as `env`, a substitution or an assignment means no
+  lift. Run `mkdir -p` as a call of its own first.
+- Options are single letters, separate or grouped, before the operands.
+  `install`'s mode is a word of its own.
+- A path is one fixed word: literal or quoted text with nothing for the shell
+  to expand, or that after a leading `~/`. A glob isn't lifted, as a target
+  or a source: name the files. Quote a name that ends in `~`.
+- The redirect is the command's only write, so `2> err.log` beside it isn't
+  lifted, nor is any output redirect on the commands above it in the table.
+  `2>&1`, `<` and here documents are fine.
+- A variable on the line is a plain `$X` or `${X}`. `printf`'s format is
+  literal text, in single or double quotes, whose only conversions are `%s`,
+  `%b`, `%q` and `%%`. A shell
+  may run code to work out any other form.
+- A copy with one source may name it as one quoted word, such as `"$SRC"`
+  (not for `mv`), when the destination is written as a file, not a directory.
+  A word that starts with a variable needs a `--` before it, since the
+  variable could hold an option. Several sources are each a fixed word, with
+  plain ASCII names, no two the same, and without `-r`, `-R` or `-a`.
+- A copy into an existing directory is judged on each path it creates there
+  (the directory, then the source's name), not on the directory itself, so
+  `hooks/**` covers a copy into `hooks`. A directory source written with a
+  trailing slash may put its contents straight there, so then the entries
+  have to name the directory too. The gate doesn't look at the names inside a
+  directory being copied, or at what `"$SRC"` holds.
+- A directory holding a symbolic link or a protected name isn't lifted as a
+  destination, and nor is a `.niwa` itself. After `ln -s pre.sh
+  hooks/post.sh`, `cp a.sh hooks/` is refused; name the destination file
+  instead, as in `cp a.sh hooks/a.sh`.
+
+With the role above, each of these is lifted as a call of its own:
+
+```bash
+echo 'exit 0' > public/dot-niwa/.niwa/hooks/pre.sh
+printf '%s\n' "$LINE" >> public/dot-niwa/.niwa/hooks/pre.sh
+printf "%s\n" "$X" > public/dot-niwa/.niwa/hooks/a
+jq . a.json > public/dot-niwa/.niwa/hooks/a.json
+tee public/dot-niwa/.niwa/hooks/a.sh < a.sh
+touch public/dot-niwa/.niwa/hooks/a.sh
+mkdir -p public/dot-niwa/.niwa/hooks/n
+cp a.sh public/dot-niwa/.niwa/hooks/
+cp a.sh b.sh public/dot-niwa/.niwa/hooks/
+cp a.sh public/dot-niwa/.niwa/hooks/n/a.sh
+cp -R tmpl public/dot-niwa/.niwa/hooks/new
+cp -- "$SRC" public/dot-niwa/.niwa/hooks/pre.sh
+install -m 755 a.sh public/dot-niwa/.niwa/hooks/a.sh
+ln -s pre.sh public/dot-niwa/.niwa/hooks/post.sh
+mv public/dot-niwa/.niwa/hooks/pre.sh public/dot-niwa/.niwa/hooks/old.sh
+chmod +x public/dot-niwa/.niwa/hooks/pre.sh
+rm public/dot-niwa/.niwa/hooks/pre.sh
+cd public/dot-niwa && cp ../../a.sh .niwa/hooks/
+cd public/dot-niwa/.niwa/hooks && cp ../../../../a.sh .
+```
+
+And each of these is refused:
+
+```bash
+# a glob, or mkdir on the same line
+rm public/dot-niwa/.niwa/hooks/*.sh
+chmod +x public/dot-niwa/.niwa/hooks/*.sh
+cp *.sh public/dot-niwa/.niwa/hooks/
+cp "$D"/*.sh public/dot-niwa/.niwa/hooks/
+mkdir -p public/dot-niwa/.niwa/hooks/n && cp a.sh public/dot-niwa/.niwa/hooks/n/
+# a variable source with no --, into a directory, or beside another
+cp "$SRC" public/dot-niwa/.niwa/hooks/pre.sh
+cp -- "$SRC" public/dot-niwa/.niwa/hooks/
+cp -- "$A" "$B" public/dot-niwa/.niwa/hooks/
+# a variable or printf format that isn't plain
+echo "${X:-y}" > public/dot-niwa/.niwa/hooks/a.sh
+printf '%d\n' "$N" > public/dot-niwa/.niwa/hooks/a.sh
+# a name ending in ~ without quotes, and output redirected more than one way
+rm public/dot-niwa/.niwa/hooks/pre.sh public/dot-niwa/.niwa/hooks/pre.sh~
+echo x &> public/dot-niwa/.niwa/hooks/a.sh
+echo x > public/dot-niwa/.niwa/hooks/a.sh 2> err.log
+# a program or option off the list, and a move from outside the entries
+python3 gen.py > public/dot-niwa/.niwa/hooks/a.sh
+sed -i 's/a/b/' public/dot-niwa/.niwa/hooks/pre.sh
+cp -t public/dot-niwa/.niwa/hooks/ a.sh
+mv a.sh public/dot-niwa/.niwa/hooks/
+```
+
+The refusal of any other Bash write names the option, program or form that
+stopped it and gives this list, the edit tools first. A write refused for
+its path names what would lift it: the declared role whose entry names it, or
+the base `[authority.roles.<name>] writes` key when no entry does, or that no
+role lifts it. A link one command makes doesn't exist yet when the gate
+decides, which is why each write is a call of its own: the gate then decides
+each one against what the earlier one left.
+
+A lifted write is a change to a working tree, not to a live config: since
+`niwa apply` binds the workspace root's config from its source, a hook a
+session edits in a checkout or worktree isn't installed until the change is
+merged and applied from the source. The exception is a config source that
+is a local path or a `file://` URL: `niwa apply` binds that checkout's
+`HEAD`, so a commit there reaches the live config with no review. Don't
+point a workspace's config source at a checkout a role can write. The role's entries are read from the
+current config on every call, as its commands are, and a session judged
+record-unusable gets no lift. A session `niwa authority change` has withheld
+an authority from keeps no writes, as it keeps no role commands.
+
 ### Help forms
 
 A command an `ask` rule or a `[gate.commands.authority]` rule would stop
@@ -655,8 +866,12 @@ and the like are unresolved operations, covered by the unresolved rule.
 ### Protected paths
 
 A write to the gate's own surface is `gate-write`, denied to every session,
-bound or not, with no binding read. The surface is matched by pattern, so no repo, worktree or
-instance is missed:
+bound or not, with one exception: a write under a repository's own `.niwa/`
+that a `writes` entry of a role the session holds names (see [Letting a role
+write under a repository's
+`.niwa`](#letting-a-role-write-under-a-repositorys-niwa)). The session's
+binding is read only for a write such an entry could lift. The surface is
+matched by pattern, so no repo, worktree or instance is missed:
 
 - any `.claude/settings*.json` and anything under a `.claude/hooks/`,
   `.claude/skills/`, `.claude/commands/` or `.claude/agents/` directory, under
@@ -770,8 +985,9 @@ prefix on one command changes only that command, as in the shell, except
 that `HOME=/x cd` with no directory leaves the directory unknown. A
 variable written where niwa doesn't follow the value leaves `HOME` and
 `PWD` unknown from then on: `eval` text, a trap handler, a sourced file
-(`source f`, `. f`), and a function body, which runs with the caller's
-`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+(`source f`, `. f`; one that only sets the environment, below, leaves `HOME`
+known), and a function body, which runs with the caller's `HOME`
+(`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
 first character, isn't expanded, as in the shell.
 
 A tilde niwa can't expand (`~name` for an account the user database doesn't
@@ -785,6 +1001,39 @@ the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
 look accounts up in `/etc/passwd` only, so an account known only to a
 directory service counts as unknown. Write the path out to get past either.
 
+A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
+
+- It's read as the hook's home only in a path on the line itself: a redirect
+  target, an operand a command writes, and the directory of a `cd` or
+  `pushd`. So `echo x > "$HOME/.claude/settings.json"` and `cd $HOME/.claude
+  && echo x > settings.json` are denied as their `~` spellings are. In text
+  a shell or another program runs (`eval`, `bash -c`, a pipe into a shell,
+  `GIT_SSH_COMMAND`, `EDITOR`, a trap handler, a function body, `ssh`), it
+  stays a variable niwa doesn't know.
+- Once the line may have changed `HOME`, in any way niwa sees, `$HOME` is
+  read as any other variable is, and a path with one is never refused for
+  it: `export HOME=$(mktemp -d) && cd "$HOME" && git init` gets no verdict.
+
+A write to a protected path that reaches `$HOME` any other way isn't seen.
+Some examples, not a full list:
+
+- a write after the line may have changed `HOME` to a value niwa doesn't
+  know, or under a `HOME=` prefix on the same command;
+- one inside text a shell runs;
+- one by a command another program starts (`sudo`, `env`, `find -exec`);
+- one through another variable set from `$HOME`;
+- one whose target is a variable, after a `cd` to a `$HOME` directory;
+- one to an item of a `for` loop;
+- one in an alias.
+
+The gate expands a glob a command writes through and checks each match, up to
+1,000 matches and 10,000 directory entries. A glob past that is refused, since
+a protected path may be among the rest. One that only `$HOME` places
+(`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
+the limit only when the directory its first glob character is in is a
+protected path, or is under one or above one. A glob written with `~` or in
+full is refused past the limit wherever it is.
+
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
@@ -794,8 +1043,9 @@ parts are `bin/activate` (a Python virtual environment's activate script),
 and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
 `~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
 only in the line's leading segment: every command before it on the line is
-a `cd`, `pushd` or `popd` whose words are all literal, or another such
-source, each a plain command with no assignment or redirection, joined by
+a `cd`, `pushd` or `popd` whose words are all literal, quoted or not, or
+another such source, each a plain command with no assignment or redirection,
+joined by
 `;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
 requirements.txt`, `cd x && . venv/bin/activate && make > log` and
 `. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
@@ -808,9 +1058,13 @@ unresolved, and the hint says to run what comes before the source as a
 separate Bash call. The same holds for a source in the text a command runs
 (`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
 since the part before it may be a link, and names compare case-folded, as
-on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
-later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
-no directory. The base config can list more:
+on a case-folding file system. Such a file sets the environment but not
+`HOME`, so `~` and `$HOME` stay known after it: `. ~/.cargo/env && .
+~/.nvm/nvm.sh && make > log` is checked as usual. Its name may start with a
+plain `$HOME` in place of `~` (`. "$HOME/.cargo/env"`), but a `cd "$HOME/x"`
+before it ends the leading segment, as any variable does. Any other sourced
+file may set `HOME`, and neither is known after one. The base config can
+list more:
 
 ```toml
 [gate]
@@ -823,7 +1077,10 @@ starting directory, such as `.env` or `scripts/env.sh`, written out with no
 glob, no variable and no `.` or `..` part. A sourced file matches an entry
 when its name, read from the line's directory when it's relative, is the
 same path, so with `.env` listed, `source .env; echo x > notes.txt` is
-checked as usual anywhere in the repository, and `sub/.env` doesn't match.
+checked as usual only where the line's directory is the repository's root;
+from `sub/`, `source ../.env` has a `..` part and `source .env` names
+`sub/.env`, and neither matches. A listed file is also trusted not to change
+`HOME`, so don't list one that does.
 A listed file keeps the directory only in the leading segment too, so `set
 -a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
 repository a relative entry matches nothing. An overlay can't set the key:
@@ -856,8 +1113,10 @@ starting directory, and
 ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
 the list runs (eval text, alias text, a trap) isn't part of the list.
 
-Anything else is unresolved, with `sourced` when a file was sourced earlier
-in the line and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+Anything else is unresolved, with `sourced` when a file that may move was
+sourced earlier in the line, `moved-joined` when the move (a `cd -`, `popd`,
+`cd +N` or `pushd +N`, say) is already joined by `&&` to an earlier one, and
+`moved-dir` otherwise: a `cd -` or `popd` whose move is
 outside its list (`cd /tmp; cd -; echo x > notes.txt`,
 `cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
 wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
@@ -865,9 +1124,11 @@ plain `cd`, a sourced file or other text that may move came since the
 `pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
 whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
 `pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
-go to a stack entry. Give the target as an absolute path, or join the moves
-and the `cd -` or `popd` with `&&`: a separate command doesn't help, since
-it starts in the same directory.
+go to a stack entry. Give the target as an absolute path, or, for
+`moved-dir`, join the moves and the `cd -` or `popd` with `&&`. For
+`moved-joined` that's already done (`pushd x && . venv/bin/activate && make
+&& popd && echo ok > status.txt`, where the sourced file may have changed
+the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
@@ -951,8 +1212,11 @@ command substitution has changed it (`$(basename "$1")`).
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
-No workspace setting lifts `gate-write`, so the reason says the path holds
-the gate's files and to name the repository directory instead.
+No role lifts a write to a directory holding the gate's files, so the reason
+says so and to name the repository directory instead. The one `gate-write` a
+role can lift is a write under a repository's own `.niwa/` (see [Letting a
+role write under a repository's
+`.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
 
 ## `niwa gate hook`
 
@@ -1024,7 +1288,7 @@ wants to know whether a step needs a person.
 | `results[].command` or `.tool` | What was decided |
 | `results[].operations[]` | `kind`, `resolved`, `could_be`, `via`, `argv` and, for an unresolved operation, its `reason` |
 | `results[].verdict` | `none`, `ask` or `deny` |
-| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `builtin:bind-root`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
+| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `builtin:bind-root`, `unresolved`, `marker` or `floor`; for a command a held role's `commands` entry let through, or a write its `writes` entry did, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
 | `results[].cause` | On a `policy` failure only, as in the hook document |
@@ -1432,8 +1696,10 @@ hook) and treat a missing or invalid answer like a failure document.
 ## The verdict log
 
 `niwa gate` appends one JSON line to `~/.niwa/gate.log` for every hook call
-whose verdict is ask or deny, failures included, and for every `explain`
-call. A `none` from the hook isn't logged.
+whose verdict is ask or deny, failures included, for every hook call a
+role's writes entry let through (its `rule` names the role and its `reason`
+the entry), and for every `explain` call. No other `none` from the hook is
+logged.
 
 ```json
 {"time":"2026-12-14T10:02:11Z","call":"hook","session":"4f1c...","instance":"tsuku-3","tool":"Bash","verdict":"deny","rule":"operation:pr-merge","reason":"holds none; needs merge-pr (pr-merge)","operations":["pr-merge"]}

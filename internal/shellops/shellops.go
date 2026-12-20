@@ -128,6 +128,11 @@ const (
 	// ReasonFindPathsFromFile marks a find that reads its search paths from
 	// a file (-files0-from) and writes what it matches.
 	ReasonFindPathsFromFile = "find-paths-from-file"
+	// ReasonMovedJoined marks a relative write target after a cd -, popd or
+	// other stack move the walker can't follow though it is already joined
+	// to its list by &&: a file sourced since the pushd may have changed
+	// the stack, say. Joining it, ReasonMovedDir's way out, wouldn't help.
+	ReasonMovedJoined = "moved-joined"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
@@ -158,6 +163,20 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// LiftStop, for Kind GateWrite, is set when a role could lift the write
+	// but for how its line is written: a few words naming what stopped it
+	// (LiftLine). The gate's write resolver sets it, and then leaves
+	// LiftPaths nil.
+	LiftStop string
+	// LiftPaths, for Kind GateWrite, are the instance-relative paths a
+	// role's writes entries must name for the write to be lifted: every path
+	// its command writes. Nil when no role can lift it. The classifier never
+	// sets it; the gate's write resolver does.
+	LiftPaths []string
+	// LiftFull, for Kind GateWrite, is what LiftPaths would be with each path
+	// written in full, when only a .. or a link on the way stops a lift. It
+	// decides the refusal's wording; no role lifts the write as it is.
+	LiftFull []string
 	// Argv is the command the operation came from, after wrappers were
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string
@@ -235,6 +254,10 @@ type WriteTarget struct {
 	Path string
 	Dir  string
 	Via  string
+	// HomeVar says the target is known only because a plain $HOME was read
+	// as the home directory (homevar.go). One the line also names without
+	// $HOME is recorded a second time, without it.
+	HomeVar bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may

@@ -544,7 +544,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// recorded settings digest and saved options the plan's posture accepts) --
 	// the Continue input. Reviews are keyed by PR identity (HandledIdentity) and
 	// documents by handle, so the two never collide; both count toward the cap.
-	live, continuableRecs, err := liveStagedSessions(root, plan.sandbox)
+	live, continuableRecs, err := liveStagedSessions(ctx, root, plan.sandbox)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: reading staged records: %w", err)
 	}
@@ -941,13 +941,14 @@ func recordPausedPass(out io.Writer, root string, review *reviewSource, reviewOK
 // saved options are checked against. It isn't read-only: a continuable record
 // with no launch options digest has one written to it
 // (backfillLaunchOptionsDigest).
-func liveStagedSessions(root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
+func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	jobsDir := defaultJobsDir()
 	now := timeNow()
+	rows := newSessionRows(ctx, root)
 	live = map[string]bool{}
 	continuable = map[string]watch.StagedRecord{}
 	ambiguous := map[string]bool{}
@@ -969,7 +970,7 @@ func liveStagedSessions(root string, sandbox bool) (live map[string]bool, contin
 			continue
 		}
 		live[id] = true
-		if !recordContinuable(jobsDir, rec, now, sandbox) {
+		if !recordContinuable(jobsDir, rec, now, sandbox, rows) {
 			continue
 		}
 		// A continuable record's saved options passed CheckReviewSavedOptions
@@ -999,16 +1000,22 @@ var timeNow = time.Now
 // context-preserving-resume: it must carry a valid captured resume id (a UUID)
 // AND a safe short id (needed to stop the prior process), pass the two-way
 // liveness cross-check (sessionLive on the id AND instanceHasLiveJob on the
-// instance), and classify as detached-idle. A stopped session whose job entry
-// is still listed reads detached-idle too (`claude stop` leaves the job state
-// alone), so a review a gate refusal left stopped is continued once the cause
-// is gone. The record must also not be halted, must carry the settings digest
+// instance), and classify as detached-idle. A stopped session whose job state
+// still reads done after `claude stop` reads detached-idle too, so a review a
+// gate refusal left stopped is continued once the cause is gone; one whose
+// state reads stopped isn't (niwa#1384). The record must also not be halted, must carry the settings digest
 // the gate compares against, and the options Claude Code saved with the job
 // must pass watch.CheckReviewSavedOptions for this pass's posture. Any failure
 // -> not continuable (Defer), and Defer stops nothing, so a cause that persists
 // doesn't stop the review on every pass. This is the fail-closed gate:
 // Continue fires only on positive confirmation across every axis.
-func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sandbox bool) bool {
+//
+// rows is the pass's session listing, read only for a job state that reads
+// working with the turn over (reviewSessionIdle); nil leaves such a review
+// deferred. No lock is held here, so a turn can start after this answer. It
+// only nominates the review: the continuation reads both again under the
+// instance's lock before it stops anything.
+func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sandbox bool, rows *sessionRows) bool {
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return false // no resume-usable id captured: can never Continue (stays Defer)
 	}
@@ -1030,7 +1037,7 @@ func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sa
 	if !instanceHasLiveJob(jobsDir, rec.InstancePath) {
 		return false
 	}
-	if watch.ClassifySessionActivity(recordJobActivity(jobsDir, rec)) != watch.ActivityDetachedIdle {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return rows.row(rec.SessionID) }) {
 		return false
 	}
 	// A read error is never "no options": it refuses like a bad option does.
@@ -1090,6 +1097,8 @@ func jobActivityFromState(js jobState) watch.JobActivity {
 		NonCronInFlight: nonCron,
 		CronOnly:        cronOnly,
 		AwaitingInput:   len(js.Block) > 0 || js.Needs != "",
+		Asked:           len(js.NeedsAsk) > 0 && string(js.NeedsAsk) != "null",
+		NothingInFlight: js.InFlight.Empty,
 	}
 }
 
@@ -1646,7 +1655,8 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 }
 
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
-// whose session is gone, once its record has been discarded.
+// whose session is gone, once its record has been discarded. A pass's discard
+// and niwa watch discard both run it last.
 //
 // A review's watch mapping is deleted with its staged record, before this
 // runs. A mapping another path wrote for the session (a SessionStart hook's,
@@ -1700,45 +1710,11 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	// A destroy that fails is left as it is here: the record still goes.
-	removed, _ := teardownStagedRecord(out, root, handle, rec, reason, stagedTeardown{})
-	return removed
-}
-
-// recordSessionIDs is the session ids the pre-removal command is told about
-// for rec: its session id when it holds a valid one, none otherwise.
-func recordSessionIDs(rec watch.StagedRecord) []string {
-	if workspace.ValidSessionID(rec.SessionID) {
-		return []string{rec.SessionID}
-	}
-	return nil
-}
-
-// stagedTeardown is what niwa watch discard asks of teardownStagedRecord
-// beyond what a pass does. The zero value is a pass's.
-type stagedTeardown struct {
-	// Discarded are the instance-relative paths of files a person asked to
-	// discard with the instance (removal.Unit.Discarded).
-	Discarded []string
-	// KeepOnDestroyError keeps the session mapping and the record when the
-	// instance can't be destroyed, and returns the error. Without it the
-	// error is dropped and both are deleted.
-	KeepOnDestroyError bool
-}
-
-// teardownStagedRecord is discardStagedRecord after the pre-removal command
-// allowed it: the removal rule, the instance's destroy and the record's
-// deletion. niwa watch discard asks the pre-removal command itself, before it
-// touches the Claude Code session, and then calls this, so the command runs
-// once per record. removed is discardStagedRecord's result. err is a failed
-// destroy that left the mapping and the record in place, which only
-// opts.KeepOnDestroyError asks for.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, opts stagedTeardown) (removed bool, err error) {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, Discarded: opts.Discarded}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -1755,19 +1731,24 @@ func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRe
 		fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n",
 			stagedLabel(rec), handle, reason)
 		if rec.InstancePath != "" {
-			err := destroyInstanceFunc(rec.InstancePath)
-			// An instance that is already gone is what the destroy was for,
-			// whatever the destroy says about it.
-			if _, statErr := os.Lstat(rec.InstancePath); err != nil && opts.KeepOnDestroyError && !errors.Is(statErr, fs.ErrNotExist) {
-				return false, err
-			}
+			// A destroy that fails is left as it is here: the record still goes.
+			_ = destroyInstanceFunc(rec.InstancePath)
 		}
 	}
 	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
-	return !kept, nil
+	return !kept
+}
+
+// recordSessionIDs is the session ids the pre-removal command is told about
+// for rec: its session id when it holds a valid one, none otherwise.
+func recordSessionIDs(rec watch.StagedRecord) []string {
+	if workspace.ValidSessionID(rec.SessionID) {
+		return []string{rec.SessionID}
+	}
+	return nil
 }
 
 // currentHeads fetches the current head SHA of every previously-handled, in-scope

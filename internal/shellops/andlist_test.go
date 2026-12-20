@@ -9,6 +9,11 @@ import (
 // TestLongAndListIsFast pins that a long list of commands joined by && is
 // walked in time that grows with its length, not its square: the walker
 // decides once per list which moves cd - and popd may follow back through.
+//
+// It compares the CPU time of a list with that of one a quarter as long,
+// not either with a fixed limit, so neither a slow host nor the race
+// detector trips it. When each && costs the same the long list takes about
+// 2 to 3 times the CPU; deciding again at every && takes it to 11 or more.
 func TestLongAndListIsFast(t *testing.T) {
 	const n = 8000
 	for _, tail := range []string{
@@ -16,22 +21,19 @@ func TestLongAndListIsFast(t *testing.T) {
 		"cd /tmp && popd && echo x > notes.txt",
 		"true || cd /tmp && cd - && echo x > notes.txt",
 	} {
-		line := strings.Repeat(":&&", n) + tail
-		best := time.Hour
+		short, long := strings.Repeat(":&&", n/4)+tail, strings.Repeat(":&&", n)+tail
+		bestShort, bestLong := time.Hour, time.Hour
 		var r Result
 		for k := 0; k < 3; k++ {
-			start := time.Now()
-			r = Classify(line, testOpts())
-			if d := time.Since(start); d < best {
-				best = d
-			}
+			_, cpu, _ := classifyCost(t, short, testOpts())
+			bestShort = min(bestShort, cpu)
+			r, cpu, _ = classifyCost(t, long, testOpts())
+			bestLong = min(bestLong, cpu)
 		}
-		// A third of the gate's 1.5 s watchdog. When each && costs the same
-		// a list this long takes about 10ms, and up to 225ms under the race
-		// detector on a hosted runner; a walk that is quadratic in the
-		// list's length takes over 900ms without it.
-		if best > 500*time.Millisecond {
-			t.Errorf("%d && joins then %q took %v, want under 500ms", n, tail, best)
+		ratio := float64(bestLong) / float64(bestShort)
+		t.Logf("%q: %v CPU after %d && joins, %v after %d, %.1f times", tail, bestShort, n/4, bestLong, n, ratio)
+		if ratio > 8 {
+			t.Errorf("%d && joins then %q took %.1f times the CPU of %d (%v to %v), want at most 8", n, tail, ratio, n/4, bestShort, bestLong)
 		}
 		// The write is recorded, or the walk stops at a limit and the line
 		// is unresolved; either is an answer the gate can act on.

@@ -77,7 +77,7 @@ func TestWatchContinueKeepsReviewModel(t *testing.T) {
 	t.Setenv("ANTHROPIC_MODEL", "caller-model")
 
 	before := p.loadRecord(t)
-	if !recordContinuable(defaultJobsDir(), before, timeNow(), p.plan.sandbox) {
+	if !recordContinuable(defaultJobsDir(), before, timeNow(), p.plan.sandbox, nil) {
 		t.Fatal("recordContinuable refused a review saved with --model")
 	}
 	out, err := p.pass(t)

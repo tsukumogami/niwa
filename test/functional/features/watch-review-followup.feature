@@ -120,6 +120,54 @@ Feature: niwa retask sends a follow-up turn to a staged review
     And the staged record of "acme/widget#7" is byte for byte what it was before the retask
 
   @critical
+  Scenario Outline: a review that refused a follow-up is still listed, and is discarded by name
+    Given I note the staged review of "acme/widget#7"
+    And <what changed>
+    When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."
+    Then the exit code is 1
+    And the JSON field "reason" is "<reason>"
+    When I run "niwa sessions" from the workspace root
+    Then the output contains "acme/widget#7"
+    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    Then the exit code is 0
+    And nothing is left of the noted review
+
+    Examples:
+      | reason         | what changed                                                                                |
+      | review-working | the staged review of "acme/widget#7" is still working on its turn                           |
+      | options-drift  | the options Claude Code saved for the staged review of "acme/widget#7" gain "--verbose" |
+      | settings-drift | the settings of the staged review of "acme/widget#7" are edited                             |
+
+  @critical
+  Scenario: a review refused for no session id is discarded once no session is listed in its instance
+    Given I note the staged review of "acme/widget#7"
+    And the staged record of "acme/widget#7" holds no session id
+    When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."
+    Then the exit code is 1
+    And the JSON field "reason" is "no-session-id"
+    When I run "niwa sessions" from the workspace root
+    Then the output contains "acme/widget#7"
+    When I discard the noted review by its handle
+    Then the exit code is 1
+    And the noted review is whole
+    Given the noted review's session was removed in claude agents
+    When I discard the noted review by its handle
+    Then the exit code is 0
+    And nothing is left of the noted review
+
+  @critical
+  Scenario: a review another command held is discarded once that command is done
+    Given I note the staged review of "acme/widget#7"
+    And the instance lock of the staged review of "acme/widget#7" is held by the test
+    When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."
+    Then the exit code is 1
+    And the JSON field "reason" is "review-locked"
+    Given the test releases its locks
+    When I discard the staged review of "acme/widget#7" by its handle with "--yes"
+    Then the exit code is 0
+    And nothing is left of the noted review
+
+  @critical
   Scenario: a record with no launch options digest refuses invalid-record until a pass records one
     Given the staged record of "acme/widget#7" holds no launch options digest
     When I retask the staged review of "acme/widget#7" by its handle with --json and "Hello."

@@ -401,11 +401,16 @@ func (l snapshotLabeler) label(p string) string {
 }
 
 // statusKeys and indexKeys turn the status and index reads into sorted
-// comparable lines.
+// comparable lines. A changed file with something staged reads as "staged",
+// since a discard releases a change only while it is in the work tree alone.
 func statusKeys(entries []statusEntry) []string {
 	out := make([]string, 0, len(entries))
 	for _, en := range entries {
-		out = append(out, en.Kind+" "+en.Path)
+		kind := en.Kind
+		if kind == "changed" && !strings.HasPrefix(en.XY, ".") {
+			kind = "staged"
+		}
+		out = append(out, kind+" "+en.Path)
 	}
 	sort.Strings(out)
 	return out

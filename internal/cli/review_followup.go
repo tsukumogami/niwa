@@ -208,7 +208,7 @@ func (fu *reviewFollowup) refuse(state, format string, args ...any) error {
 // one the guard checked, checks the session is detached and idle, and runs
 // the settings gate's read-only checks, as a continuation's preStop does.
 // Nothing is written or stopped.
-func (fu *reviewFollowup) preStop(_ context.Context, _ workerSnapshot) error {
+func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error {
 	cur, err := watch.LoadStagedRecord(fu.root, fu.rec.Handle)
 	if err != nil {
 		return fu.refuse(retaskInvalidRecord, "the review's staged record can't be read again under the instance lock")
@@ -226,7 +226,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, _ workerSnapshot) error {
 	if err != nil {
 		return fu.refuse(retaskStateUnknown, "the review session's job state can't be read again under the instance lock")
 	}
-	if watch.ClassifySessionActivity(jobActivityFromState(js)) != watch.ActivityDetachedIdle {
+	if !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
 		return fu.refuse(retaskReviewWorking, "the review session %s doesn't read as detached and idle; a follow-up is sent once the review is idle, and isn't queued", cur.SessionID)
 	}
 	opts, err := readSavedOptionsFunc(jobsDir, cur.SessionID)
@@ -320,8 +320,9 @@ func reviewTarget(v workerView) (watch.StagedRecord, bool) {
 //   - instance settings that can't be digested, or whose digest differs from
 //     the record's settings digest at any path: settings-drift.
 //
-// The wake's own review hold (review-path-missing, in its PreStop) comes
-// after these, so a drifted review is refused for its drift first.
+// The wake pass records a refusal here as a hold on the review's wake, under
+// the refusal's word (settleReviewRefusal), so a drifted review is held for
+// its drift ahead of anything the wake's own hooks would find.
 //
 // A watch continuation is let through unchecked here. Its own hooks already
 // make these checks with watch's defer words (a capture miss never reaches

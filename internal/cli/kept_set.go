@@ -63,26 +63,52 @@ func keptRestoreWindow() time.Duration {
 	return removal.RestoreWindow(claudeconfig.Dir(userHomeDir(), os.Getenv), 0)
 }
 
-// moveKept moves the files the unit's keep record names into the
-// workspace's kept set and returns the entry it made, "" when the record
-// names none. A refusal is a *removal.KeptRefusal, every source in place.
+// moveKept moves the files the unit's keep record names, and the ones its
+// discard record released, into the workspace's kept set and returns the
+// entry it made, "" when there is none to move. When a discard record counts
+// and its files are gone from the unit, an earlier pass moved them and its
+// removal didn't finish: the entry holding them is returned. A refusal is a
+// *removal.KeptRefusal, every source in place.
 func (a *passActor) moveKept(t passUnit, unit removal.Unit, v removal.Verdict, created time.Time) (string, error) {
-	k := v.Keep
-	if k.Err != nil || k.Record == nil || len(k.Record.Files) == 0 {
-		return "", nil
+	m := removal.KeptMove{
+		Base:      removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir},
+		Instance:  filepath.Base(t.InstancePath),
+		Created:   created,
+		Discarded: v.Discard.Files,
+		Now:       time.Now(),
+		Window:    keptRestoreWindow(),
+	}
+	if v.Discard.Record != nil {
+		m.Patch = v.Discard.Record.Patch
+	}
+	if k := v.Keep; k.Err == nil && k.Record != nil && len(k.Record.Files) > 0 {
+		m.Keep, m.Files, m.Review = k.Record, k.Record.Files, k.Review
 	}
 	ks := workspaceKeptSet(a.root, a.cfg, a.lockHolder)
+	if len(m.Files) == 0 && len(m.Discarded) == 0 {
+		if v.Discard.Record == nil {
+			return "", nil
+		}
+		// Only the entry's name is wanted here: there is nothing to move, so
+		// a kept set that can't be read stops nothing.
+		entry, _ := ks.HeldDiscard(m.Instance, created, func(f removal.KeptEntryFile) bool {
+			return v.Discard.Record.Covers(f.Path, unit.SessionID)
+		})
+		return entry, nil
+	}
 	ks.FloorBytes, ks.FloorFrom = keptDiskFloor(a.cfg)
-	return ks.Move(a.ctx, removal.KeptMove{
-		Base:     removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir},
-		Instance: filepath.Base(t.InstancePath),
-		Created:  created,
-		Keep:     k.Record,
-		Files:    k.Record.Files,
-		Review:   k.Review,
-		Now:      time.Now(),
-		Window:   keptRestoreWindow(),
-	})
+	return ks.Move(a.ctx, m)
+}
+
+// movedPaths are the paths moveKept takes from the unit.
+func movedPaths(v removal.Verdict) []string {
+	paths := append([]string(nil), v.Discard.Files...)
+	if v.Keep.Err == nil && v.Keep.Record != nil {
+		for _, f := range v.Keep.Record.Files {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths
 }
 
 // keptHoldsFor is the rule's read of what the workspace's kept set already

@@ -266,6 +266,9 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy.JobsRoot = a.jobsDir
 		a.policy.Now = a.now
 		a.policy.KeptHolds = keptHoldsFor(a.root, a.cfg)
+		// The pass moves discarded files into the kept set before it removes
+		// anything, so a person's discards count here.
+		a.policy.Discards = discardPolicy(a.root, a.cfg)
 		if a.cfg != nil {
 			// The rule names a kept unit's idle build trees, which the
 			// acting pass trims and the verdict-only mode shows.
@@ -435,8 +438,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	unit := removal.Unit{
 		Name:         name,
 		InstancePath: t.InstancePath,
-		JobDir:       jobDirFor(a.jobsDir, t.SessionID),
+		SessionID:    t.SessionID,
 	}
+	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.jobsDir, t.SessionID)
 	// The instance's releases, read once under the lock from niwa's host
 	// store and bound to the creation time its state records. One that
 	// can't be read is no release, so the rule keeps what it finds.
@@ -515,12 +519,17 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// for it.
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
+	dirs := a.placeJobDirs(t, &unit)
+	if !a.verdictOnly && dirs.own.dir != "" {
+		dirs.ownBefore = judgeJobDir(a.ctx, unit, a.policy, dirs.own).Checks
+	}
 	var verdict removal.Verdict
 	if a.verdictOnly {
 		verdict = a.askQuestion(t, unit)
 	} else {
 		verdict = evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
 	}
+	verdict = a.withJobDirs(verdict, unit, dirs)
 	if a.verdictOnly {
 		// A verdict-only pass runs no prelude and removes nothing: staged
 		// remains of an earlier removal keep the unit, as a check that
@@ -561,7 +570,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
-	return a.actReap(t, unit, verdict, steps, rec, out, created)
+	return a.actReap(t, unit, dirs, verdict, steps, rec, out, created)
 }
 
 // keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
@@ -594,7 +603,7 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // removed; a write that fails keeps the unit. A step after it that keeps the
 // unit with its repositories, and so the released branches, still in place
 // takes the record back, so the log shows no removal that didn't happen.
-func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
+func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
 	// the step gives: held, or could-not-check for a check that couldn't run.
@@ -725,7 +734,12 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// unit with nothing removed.
 	lastCheck := a.lastSessionCheck
 	if marked {
-		lastCheck = func(t passUnit) keepWhy { return a.lastMarkedSessionCheck(t, chosen) }
+		lastCheck = func(t passUnit) keepWhy {
+			if why := a.lastMarkedSessionCheck(t, chosen); why.Reason != "" {
+				return why
+			}
+			return a.recheckJobDirs(unit, dirs, chosen)
+		}
 	}
 	var postFlip keepWhy
 	restoreMarker, err := beginRemoval(t.InstancePath, func() error {
@@ -789,10 +803,12 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return reason
 	}
 
-	// The kept-set move: the files the keep record names go into the
-	// workspace's kept set before any worktree or the instance is removed.
-	// Each is opened and hashed again under the kept-set lock, so a file
-	// changed, swapped or deleted since the rule's read refuses the move.
+	// The kept-set move: the files the keep record names, and the ones a
+	// discard released, go into the workspace's kept set before any worktree
+	// or the instance is removed. Each is opened again under the kept-set
+	// lock and a keep record's file or a discard's patch hashed against its
+	// record, so one changed, swapped or deleted since the rule's read
+	// refuses the move.
 	// A refused or failed move moves nothing and keeps the unit with its
 	// marker restored. Once it is done, every moved path must be gone from
 	// the instance: anything found at one again changed during the pass
@@ -803,7 +819,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return keepAs(keptRefusalAnswer(err), takeBack(err.Error()))
 	}
 	if keptEntry != "" {
-		if back := removal.MovedPathsBack(removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir}, v.Keep.Record.Files); len(back) > 0 {
+		if back := removal.MovedPathsBack(removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir}, movedPaths(v)); len(back) > 0 {
 			restoreMarker()
 			return fail(takeBack("changed during the pass: " + strings.Join(back, ", ") + " is back after its move into " + keptEntry))
 		}

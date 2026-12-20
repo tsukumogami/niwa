@@ -88,6 +88,9 @@ more than one session is refused. The workspace is the one the working
 directory is in, or the one --workspace names by its root path or its
 registry name.
 
+A review niwa watch staged is refused, with nothing removed: niwa watch
+discard <handle> removes one, with its staged record.
+
 A person at a terminal may clean up any session. A dispatched session may
 clean up only a session in its own dispatch subtree: itself, one it
 dispatched, or one dispatched through those, even after the session
@@ -256,6 +259,9 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 
 	root, err := sessionWorkspaceRoot(verbCleanup, cleanupWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
+		return err
+	}
+	if err := cleanupReviewRefusal(root, target); err != nil {
 		return err
 	}
 	c, err := resolveSessionTarget(root, verbCleanup, target)

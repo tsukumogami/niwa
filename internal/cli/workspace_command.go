@@ -44,6 +44,13 @@ type configuredCommandRun struct {
 // a test can tell that nothing ran.
 var configuredCommandStarts atomic.Int64
 
+// killConfiguredCommand ends a run at its timeout by killing the shell's whole
+// process group, whose id is the shell's pid (Setpgid with Pgid 0). A variable
+// so a test can have the shell exit 0 while the kill is under way.
+var killConfiguredCommand = func(shellPid int) error {
+	return syscall.Kill(-shellPid, syscall.SIGKILL)
+}
+
 // runConfiguredCommand runs c once and reports how it ended.
 func runConfiguredCommand(c configuredCommand) configuredCommandRun {
 	ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
@@ -56,10 +63,7 @@ func runConfiguredCommand(c configuredCommand) configuredCommandRun {
 	cmd.Stdout = c.Stdout
 	cmd.Stderr = c.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		// The group id is the shell's pid (Setpgid with Pgid 0).
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
+	cmd.Cancel = func() error { return killConfiguredCommand(cmd.Process.Pid) }
 	cmd.WaitDelay = onReapWaitDelay
 
 	configuredCommandStarts.Add(1)

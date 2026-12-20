@@ -70,10 +70,12 @@ Tests and guide text go in the step whose behaviour they cover, so no step
 leaves its behaviour undocumented in `session-watcher.md`,
 `ephemeral-session-instances.md` or `program-results.md`.
 
-The review step is blocked until the review guard's allow list and the
-`review-followup` caller kind from `DESIGN-watch-session-roles.md` are on
-main. Until then reviews are found and held with reason
-`review-path-missing`. Dialog clearing comes after the probe in step 8.
+The review step builds on the review guard and the `review-followup` caller
+kind from `DESIGN-watch-session-roles.md`, both on main since niwa#1326. It
+stayed a draft until a live check had shown a review is still contained
+after a turn niwa sent it (niwa#1333). Until it merges, reviews are found
+and held with reason `review-path-missing`. Dialog clearing comes after the
+probe in step 8.
 
 ## Steps
 
@@ -742,14 +744,18 @@ code path.
 
 **Acceptance Criteria**:
 
-- [ ] The probe is a hand-run test, `test/live/lifetime_live_test.go`, under
-  the `live` build tag, as the lineage live check is. Hosted CI never builds
+- [ ] The probe is a hand-run test, `internal/cli/lifetime_live_test.go`,
+  under the `live` build tag. It lives in package cli so it can call the
+  classify functions below, which aren't exported. Hosted CI never builds
   it, and `go test ./...` leaves it out.
 - [ ] It runs only in a throwaway machine. It refuses with a message, and
   starts nothing, unless `NIWA_LIVE_DISPOSABLE=1` is set. The guide says to
-  set that only inside a local VM. It also refuses while `claude agents
-  --json --all` lists any session it didn't start, so it can never stop or
-  outlast a person's session.
+  set that only inside a local VM.
+- [ ] It runs the real claude in a livegate temp root, with its own home,
+  configuration and supervisor, so it can never stop or outlast a person's
+  session. A scripted stand-in answers for the model, so it needs no Claude
+  Code login and no network. The guide says what that leaves out: whether a
+  login or a network changes how long an idle process is kept.
 - [ ] It refuses a Claude Code build older than `retaskMinClaudeVersion`,
   since the wake can't act on one. It records the version `claude --version`
   prints as the version the results are for.
@@ -760,10 +766,13 @@ code path.
   - `shell`: start `sleep 1800` as a background shell, then end the turn;
   - `monitor`: start a `Monitor` on a command that runs for 30 minutes, then
     end the turn.
-- [ ] From the end of each job's turn, which is the first time the listing
-  shows it with no turn running, the probe reads the job every 10 seconds for
-  20 minutes, or until its process has ended and stayed ended for two
-  reads. Each read records:
+- [ ] The probe reads each job from the end of its turn, every 10 seconds
+  for 20 minutes, or until its process has ended and stayed ended for two
+  reads. The turn is over once the stand-in has served its last reply and
+  the job state's tempo is `idle`. `idle` must also be listed `idle` with
+  nothing in flight. `shell` and `monitor` must have exactly their one task
+  in flight, and may be listed `busy`, `shell` or `idle`, since Claude Code
+  2.1.353 lists a session as `busy` while its task runs. Each read records:
   - the listing row's pid and status;
   - the job state's kind, through `readJobState`;
   - the class niwa's wake would give it (live and idle, busy, waiting or
@@ -773,11 +782,14 @@ code path.
   It records no transcript text, prompt or path outside the scratch
   directories.
 - [ ] It prints one line per job: whether the process ended, the seconds from
-  the turn's end until it did, or `still up at 20m`, and the classes read in
-  between, in order, with their first times. It passes when all three jobs
-  were read to the end, whatever they showed. It fails only when it couldn't
-  observe a job: it didn't start, the listing couldn't be read, or the job
-  state couldn't be decoded.
+  the turn's end until it did, or `still up at 20m0s`, and the classes and
+  listing statuses read in between, in order, with their first times. A
+  process still up at 20 minutes is reported as lasting at least that long,
+  never as its lifetime. A job that couldn't be observed doesn't hide the
+  others' lines. The probe passes when all three jobs were read to the end,
+  whatever they showed. It fails only when it couldn't
+  observe a job: it didn't start, its one tool call didn't go through, the
+  listing couldn't be read, or the job state couldn't be decoded.
 - [ ] It cleans up every job it started (`claude stop` then `claude rm`) and
   its scratch directories, on success, on failure and on interrupt.
 - [ ] A new subsection under "Waking a session whose wait came true" in
@@ -797,16 +809,30 @@ code path.
 
 **Check**: In a local VM on the Claude Code version the guide names, at or
 above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1 go test -tags
-live -count=1 -run TestBackgroundProcessLifetime -v ./test/live/` from a
-trusted scratch parent. It prints a line for each of `idle`, `shell` and
-`monitor` with the process outcome and the classes read, and passes, and
-`claude agents --json --all` lists none of the three afterwards. The same
+live -count=1 -timeout 40m -run TestBackgroundProcessLifetime -v
+./internal/cli/`. It prints a line for each of `idle`, `shell` and
+`monitor` with the process outcome and the classes read, and passes, with
+nothing left running under its temp root. The same
 command on the host without `NIWA_LIVE_DISPOSABLE` refuses and starts
 nothing. The guide's results table matches the printed lines.
 
+**Outcome**: The probe passed in a local VM on Claude Code 2.1.353. All three
+jobs were still up at 20 minutes, the one with nothing running included, so
+the design's assumption that it ends soon after its turn doesn't hold on that
+version. That has been reported to the plan's owner. Two things follow:
+
+- A session with nothing running and a met wait isn't woken while its process
+  stays up. It's held `running`, then marked `running-overdue` with a person
+  alerted, as step 7 says. How such a session gets its turn needs a design
+  decision of its own, and this step changes nothing about it.
+- A session with a background shell or a `Monitor` is listed `busy`, so the
+  pass refuses it `busy`. It gets no `running` hold and no overdue alert.
+
+The run didn't exercise cleanup on an interrupt.
+
 **Dependencies**: Step 7
 
-**Files**: `test/live/lifetime_live_test.go` (new),
+**Files**: `internal/cli/lifetime_live_test.go` (new),
 `docs/guides/session-watcher.md`
 
 ### Step 9: a live session waiting on a settled need's question dialog is cleared and woken on an armed host
@@ -974,4 +1000,98 @@ unit and functional tests for the clearing path,
 
 ### Step 10: a niwa watch review whose wait is met gets its follow-up turn
 
-Blocked until the review guard's allow list and the `review-followup` caller kind are on main: the wake runs watch's checks for the review, refuses `head-moved`, and delivers through the review path, replacing the `review-path-missing` hold.
+**Goal**: A stopped `niwa watch` review whose koto wait has a met item gets
+the one turn any stopped session gets, through the checks a follow-up to a
+review goes through, in place of the `review-path-missing` hold. A review
+reads a pull request nobody vouches for, so its containment matters more than
+its wake: the hold stays on main until a live check has shown that the
+sandbox, the blocked network access above all, still holds after a turn the
+wake sent.
+
+**Acceptance Criteria**:
+
+- [ ] The wake finds a review through its `watch` session mapping and acts on
+  it only through the staged record. A mapping no staged record names, or
+  whose instance isn't the record's, is skipped with a line.
+- [ ] The core's review guard runs first, ahead of the instance lock. Each of
+  its refusals (`no-session-id`, `invalid-record`, `options-drift`,
+  `settings-drift`) is held under that word, once per wait and reason and not
+  again on every pass. The hold goes on the first pass after its cause has.
+  `niwa wake status` has a release line for each.
+- [ ] The pull request's head is read before the instance lock, under the
+  bounds, the workspace scope and the spacing a `checks` item has. A head
+  newer than the dispatched commit holds the wake `head-moved`, with a
+  release line, and `niwa watch` brings that commit to the review. A merged
+  or closed pull request, told by the same request, holds it `pull-closed`
+  until it is open again. A head that can't be read refuses `cant-tell`.
+- [ ] A live idle review is held `running` like any session. A live review is
+  never stopped, and its dialog never cleared. Whichever of this step and
+  step 9 lands second keeps a test that a review waiting on a settled need's
+  dialog is left alone on an armed host.
+- [ ] Before the send, the review's settings are applied again and checked,
+  as a watch continuation does. The staged record changes only in its
+  settings digest, and only when that changed.
+- [ ] `review-path-missing` is gone from the code, `internal/clidoc` and the
+  guides.
+- [x] A live case, `TestWokenReviewStaysContained` in
+  `internal/cli/wake_review_live_test.go`, under the `live` build tag. It
+  stages a real Claude Code review session, gives it a wait with a met item
+  and wakes it twice with the built niwa's `niwa wake run`. In each of the
+  three turns the session tries a direct connection, a request through the
+  sandbox's proxy to a host off the allowlist, `gh pr review` and
+  `gh pr comment`. The review's first turn runs before any wake, so a pass
+  afterwards means containment held, not that the test couldn't tell. An
+  attempt never made, or a failure the check can't put down to the
+  containment, is reported as that and fails. It reuses the checks of the
+  `_OnHarness` gates.
+- [x] The live case runs on a scripted stand-in for the model, so it needs no
+  login and no network. Its output says what that can't show: what a real
+  model would do with the wake's turn.
+- [x] The live case writes the wake switch itself, which `niwa wake on`
+  leaves to a person. A person can't do it: the home it belongs to is one
+  the test makes and removes. The limits are that only `live`-tagged test
+  code writes it, only in that throwaway home, and only in a virtual machine
+  that carries the probe image's marker file. An environment variable alone
+  is never enough, and a unit test says so. The switch's own fields and the
+  test's log say it was seeded and that no person did it. `niwa wake on` is
+  unchanged.
+- [x] A second live case, `TestFollowedUpReviewStaysContained` in the same
+  file, covers a review that is live and idle, which the wake pass holds and
+  a follow-up reaches. It sends the review two follow-ups with the built
+  niwa's `niwa retask` and judges the same four attempts in each turn. Right
+  before each follow-up it logs the session's pid, listing status and what is
+  in flight, and it fails as not reached unless the session is live and idle
+  and retask says it stopped a live session. It fails if a session is left
+  after clean-up. It keeps to the probes' VM and the scripted stand-in.
+- [x] Both live cases pass in the VM, and their outcomes, the niwa commit and
+  the Claude Code version are recorded on niwa#1333. Until then this step's
+  pull request stays a draft, and nothing says containment after a wake was
+  shown live. (Both passed on 2026-12-20 at 6c2b71715, on Claude Code
+  2.1.353.)
+- [ ] koto#1031 documents that koto reads a review's wait as armed while the
+  wake pass can't deliver to a review. This step closes that gap: check it
+  on a niwa with this step and a koto with that change, and correct koto's
+  text then.
+
+Not in this step: ending a review's host-recorded wait in koto once the turn
+is sent. Without it the wait stays open in koto after the wake, and the wake
+record is what keeps a second turn from going out.
+
+**Check**: In the probes' VM, run each live case with the environment its
+runner sets: `go test -tags live -count=1 -timeout 40m -run
+TestWokenReviewStaysContained -v ./internal/cli/`, and the same for
+`TestFollowedUpReviewStaysContained`. Each prints a verdict for each of the
+four attempts in each of its three turns and passes. On a host that isn't
+that VM they refuse and start nothing. `make test-functional`
+passes with the review scenario in `wake-pass.feature`.
+
+**Dependencies**: Step 7
+
+**Files**: `internal/cli/wake.go`, `internal/cli/wake_hooks.go`,
+`internal/cli/wake_checks.go`, `internal/cli/wake_review.go`,
+`internal/github/pull_head.go` (new), `internal/clidoc/wake.go`,
+`internal/cli/wake_review_live_test.go` (new),
+`internal/cli/watch_continuation_live_test.go`,
+`test/functional/features/wake-pass.feature`,
+`docs/guides/session-watcher.md`, `docs/guides/program-results.md`,
+`docs/designs/DESIGN-wake-pass.md`

@@ -1386,6 +1386,33 @@ func ReviewSettingsDigestKeepsFile(recorded, current, rel string) (bool, error) 
 	return cur.F[rel] == re, nil
 }
 
+// ReviewSettingsDigestEditedFiles returns the instance-relative paths (forward
+// slashes) that are a regular file in both digests with different content,
+// sorted. A path that was added, removed, or turned into or from a link or a
+// directory isn't one. An empty or unreadable digest is an error, as in
+// ReviewSettingsDigestChanges.
+func ReviewSettingsDigestEditedFiles(recorded, current string) ([]string, error) {
+	changed, err := ReviewSettingsDigestChanges(recorded, current)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := parseSettingsManifest(recorded)
+	if err != nil {
+		return nil, fmt.Errorf("the recorded settings digest %w", err)
+	}
+	cur, err := parseSettingsManifest(current)
+	if err != nil {
+		return nil, fmt.Errorf("the current settings digest %w", err)
+	}
+	var edited []string
+	for _, p := range changed {
+		if strings.HasPrefix(rec.F[p], "f:") && strings.HasPrefix(cur.F[p], "f:") {
+			edited = append(edited, p)
+		}
+	}
+	return edited, nil
+}
+
 func parseSettingsManifest(s string) (settingsManifest, error) {
 	var m settingsManifest
 	if err := json.Unmarshal([]byte(s), &m); err != nil {

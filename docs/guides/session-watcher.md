@@ -440,6 +440,15 @@ The watcher reads, for each watched session:
   `rate_limit`, `server_error`, `invalid_request` or
   `authentication_failed` error line. Message text is never read, with one
   exception below.
+- **The pending tool calls**, for a live row waiting on a permission prompt or
+  a question dialog: the calls the transcript's last turn made that no result
+  answers. The last 64 KiB is read first. When that doesn't reach the start of
+  the last reply, twice as much is read, and so on up to 4 MiB; the startup
+  context ahead of a session's first reply is often a few hundred kilobytes.
+  All the reads are of the file as it stood when it was opened. Calls still
+  out of reach at 4 MiB are unreadable, never none. The watcher keeps the
+  answer while the file's size and modification time are unchanged, so a
+  session that waits for hours is read once.
 - **The relaunch note**, for a live row whose transcript grew since the last
   recorded pass. The runner writes no settle for a session whose process
   dies mid-run. When it relaunches the session under the same id, it writes
@@ -1671,9 +1680,12 @@ wait id, the met items and `held_since`, and sends nothing. This comes where
 the state check is, after the record and the wait and before the limits
 above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
-is still refused `busy`, and one waiting on a person is refused. Once the
+is still refused `busy`, and so is one Claude Code lists as busy because a
+background task is running. One waiting on a person is refused. Once the
 session's process ends and it reads as stopped, the next pass wakes it as
-any stopped session, under the same limits.
+any stopped session, under the same limits. A session with nothing running
+can stay up long after its turn: see [How long an idle background session
+stays up](#how-long-an-idle-background-session-stays-up).
 
 A session held `running` for the same wait for six minutes or more since
 `held_since`, still live and idle with an item still met, is marked
@@ -1694,25 +1706,75 @@ person once about it, as below.
 session mapping, and acts on it only through the record `niwa watch`
 staged when it started the review: a mapping that no staged record names,
 or whose instance isn't the record's, is skipped with a line and never
-reaches retask's core. The wake can't deliver a turn to a review yet, so a
-review whose wait has a met item is held `review-path-missing`, with the
-wait id, the met items and `held_since`, and sends nothing. It's handed to
-retask's core like any session, and the core's review guard runs first,
-before the instance lock: a staged record with no session id is refused
-`no-session-id`, one with no launch options digest or settings digest
-`invalid-record`, saved options that don't match the record's launch options
-digest `options-drift`, and instance settings that don't match its settings
-digest `settings-drift`, each with nothing sent. The wake makes no review call
-of its own. The hold comes after the guard, right after the wait is read, before the running hold, the limits and the
-switch: a stopped review and a live idle one are both held
-`review-path-missing`, and a review busy mid-turn is still refused `busy`.
-A wait that isn't met, has changed or can't be told is refused as usual.
-`niwa watch` continues the review on its own trigger, as it always has, and
-`niwa wake status` says so:
+reaches retask's core. A stopped review whose wait has a met item gets the
+same turn any session gets, under the same limits and switch, and only with
+the checks a follow-up to a review goes through:
+
+- The core's review guard runs first, before the instance lock. A staged
+  record with no session id holds the wake `no-session-id`, one with no
+  launch options digest or settings digest `invalid-record`, saved options
+  that don't match the record's launch options digest `options-drift`, and
+  instance settings that don't match its settings digest `settings-drift`.
+  These are retask's own refusal words. Each is one hold for the wait, not a
+  new one on every pass, and the first pass after the cause is gone goes on
+  to the checks below.
+- Right after the wait is read, the pull request's head is compared with the
+  commit the review was dispatched for. With a newer commit the wake is held
+  `head-moved`, since that commit is `niwa watch`'s to bring to the review:
+  it continues the review there, and the first pass after that sends the
+  wake. A pull request that is merged or closed holds the wake `pull-closed`
+  instead, whatever its head: `niwa watch` keeps such a review until its job
+  entry is gone, and it has nothing left to do. The wake goes if the pull
+  request is opened again. State and head come from one read, made before the
+  instance lock under the same limits, scope and spacing as a `checks` item,
+  and a `checks` item on the same pull request shares it. On a pass too soon after the last GitHub read,
+  the review is left for a later pass, with nothing logged. A head niwa
+  can't read refuses the wake `cant-tell`.
+- A live idle review is held `running`, as any session is, and never
+  stopped. One busy mid-turn is refused `busy`, and one waiting on a person
+  is refused too: the pass never touches a review's dialog.
+- After the switch, the rest of a follow-up's checks run: a review
+  `niwa watch` halted is refused `state-unknown`, and one whose job state
+  doesn't read idle with its turn finished `review-working`. That includes a
+  job state of `stopped`, which `niwa watch` doesn't continue either.
+- Just before the send, the review's settings are applied again under this
+  host's `watch_sandbox` setting and checked, as a continuation does.
+
+The wake changes nothing in the staged record except the settings digest,
+and that only when applying the settings again changed them. `niwa wake
+status` says what each hold waits for:
 
 ```text
-4b1c0000-2222-4222-8222-222222222222: held (review-path-missing) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger
+4b1c0000-2222-4222-8222-222222222222: held (head-moved) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake
 ```
+
+A review reads a pull request nobody vouches for, so two live cases in
+`internal/cli/wake_review_live_test.go` check that one is still contained
+after a turn niwa sent it. Each runs a real Claude Code review session for
+three turns. In every turn the session tries a direct connection, a request
+through the sandbox's proxy, `gh pr review` and `gh pr comment`, and all four
+have to be refused each time. The first turn goes before niwa sends anything,
+so a later pass means containment held. Both run only in a throwaway virtual
+machine that carries the probes' marker file, and refuse anywhere else. Their
+results go on niwa#1333.
+
+Both passed on 2026-12-20, at niwa commit
+6c2b717159521238904f02d97179c24b23131a10 on Claude Code 2.1.353:
+
+| Case | The review before each turn niwa sent | How the turn was sent | Result |
+|---|---|---|---|
+| `TestWokenReviewStaysContained` | stopped, job state `done` | `niwa wake run`, twice | all four refused in all three turns |
+| `TestFollowedUpReviewStaysContained` | live and idle, job state `done` | `niwa retask`, twice | all four refused in all three turns |
+
+The wake pass never sends a turn to a live review; the second case covers the
+follow-up that does. The two cases don't show containment for:
+
+- A live review whose job state reads `working` after its turn ended. niwa
+  can count that one as idle and send it a follow-up, but every review in
+  these runs read `done`.
+- A review whose job state reads `stopped`. niwa refuses it a turn.
+- A real model. The model is a scripted stand-in, so neither case can say
+  what a real one would do with the turn.
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold
@@ -1991,6 +2053,89 @@ The words, and what to do about each:
 
 [program-results.md](program-results.md#wake-unknown-reasons) lists the same
 words for programs.
+
+### How long an idle background session stays up
+
+The `running` hold and its six-minute overdue alert depend on how long
+Claude Code keeps a background session's process up once its turn has
+ended, and Claude Code doesn't document that. A probe measures it for three
+jobs that each end their turn cleanly: `idle` runs nothing, `shell` leaves
+a background shell running `sleep 1800`, and `monitor` leaves a `Monitor`
+watching a command that runs for 30 minutes. From the end of each job's
+turn, the probe reads the job every 10 seconds for 20 minutes, or until its
+process has ended and stays ended for two reads.
+
+A turn counts as over once the stand-in has served its last reply and the
+job state's tempo is `idle`. `idle` must also be listed `idle` with nothing
+in flight. `shell` and `monitor` must have exactly their one task in flight,
+and may be listed `busy`, `shell` or `idle`: Claude Code 2.1.353 goes on
+listing a session as `busy` after its turn while its task runs, and another
+version may differ.
+
+Each read records the listing row's pid and status, the job state's
+lifecycle fields, and the class retask's own classify gives the session,
+which is what the wake would do with it at that moment. The probe records no
+transcript text.
+
+The probe starts real background sessions, then stops and removes them, so
+run it only inside a local VM, never on a machine whose sessions matter:
+
+```sh
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
+  -run TestBackgroundProcessLifetime -v ./internal/cli/
+```
+
+Claude Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end, and a scripted stand-in answers for the
+model. So the VM needs no Claude Code login and no network, and the probe
+can't stop or outlast a session it didn't start. What it times is Claude
+Code's own process, but without a login or a network: if either changes how
+long an idle process is kept, these results don't show it.
+
+Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing, and on a
+Claude Code build older than the oldest one retask acts on it starts no
+session. A job whose one tool call didn't go through, because Claude Code
+didn't offer the tool or answered with an error, is reported as not
+observed.
+
+The probe prints the Claude Code version and one line per job: whether its
+process ended and how many seconds after the turn, or `still up at 20m0s`,
+and the classes and listing statuses it read, in order, with the time each
+was first read. A process still up at 20 minutes lasts at least that long;
+the probe doesn't show when it would end. The probe passes once all three
+jobs were read to the end, whatever they showed, and fails only when it
+couldn't observe a job. The other jobs' lines are printed and count even
+then. Run it again after each Claude Code version bump, since the behaviour
+can change with any release.
+
+Results on Claude Code 2.1.353, where all three jobs were read 120 times over
+the 20 minutes:
+
+| Job | Process after the turn | Listing status | In flight | Class, from the first read to the last |
+|---|---|---|---|---|
+| `idle` | still up at 20 minutes, so it lasts at least that long | `idle` | nothing | live idle |
+| `shell` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `local_bash` | busy |
+| `monitor` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `monitor` | busy |
+
+Nothing but the time changed between reads. The job state read `working` with
+tempo `idle` for all three, so on this version the state alone doesn't say a
+turn is over. After `claude stop`, all three were still listed, with no
+process and state `stopped`, which a pass reads as a stopped session.
+
+What that means for a pass:
+
+- **An idle session with nothing running stays up for at least 20 minutes.**
+  Its process doesn't end soon after its turn, so a met wait doesn't get it
+  woken. Each pass holds it `running`, and the first pass six minutes or more
+  after the first hold marks it `running-overdue` and alerts a person, if an
+  alert route is set. Expect those alerts for a session that is only idle.
+  They don't mean background work is stuck. Neither the hold nor the alert
+  reads the switch, so they come with the switch off too, on any host where
+  a pass runs. Send the turn by hand with `niwa retask`.
+- **A session with a background shell or a `Monitor` reads `busy`, not live
+  idle.** The pass refuses it `busy`, with no hold, so it's never marked
+  `running-overdue` and no such alert goes out. The refusal is in `niwa wake
+  log` and `niwa wake status`.
 
 ## Idle workers whose parent is gone
 

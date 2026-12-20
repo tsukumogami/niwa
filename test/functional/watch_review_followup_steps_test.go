@@ -28,6 +28,80 @@ func registerReviewFollowupSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the settings of the staged review of "([^"]*)" are edited$`, theReviewSettingsAreEdited)
 	ctx.Step(`^the staged record of "([^"]*)" holds no launch options digest$`, theStagedRecordHoldsNoLaunchDigest)
 	ctx.Step(`^the staged record of "([^"]*)" holds a launch options digest$`, theStagedRecordHoldsALaunchDigest)
+	ctx.Step(`^the process of the staged review of "([^"]*)" has ended with its job entry kept$`, theReviewProcessHasEnded)
+	ctx.Step(`^the fake GitHub's pull requests have a new head$`, theFakeGitHubsHeadMoves)
+	ctx.Step(`^the fake GitHub's pull requests have their first head again$`, theFakeGitHubsHeadMovesBack)
+	ctx.Step(`^the transcript of the staged review of "([^"]*)" ends with the wake turn for wait "([^"]*)" met at "([^"]*)"$`, theReviewTranscriptEndsWithTheWakeTurn)
+	ctx.Step(`^the last wake run woke the staged review of "([^"]*)" (\d+) times?$`, theLastWakeRunWokeTheReview)
+}
+
+// theReviewProcessHasEnded takes the review session's process away and keeps
+// its job entry, as a background session whose turn is over ends.
+func theReviewProcessHasEnded(ctx context.Context, request string) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	rec, err := findStagedReview(s, request)
+	if err != nil {
+		return err
+	}
+	short, err := reviewName(rec, "short id")
+	if err != nil {
+		return err
+	}
+	return rs.stub.SetAlive(short, false, "")
+}
+
+func theFakeGitHubsHeadMoves(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil || s.reviewFake == nil {
+		return fmt.Errorf("no fake GitHub is serving")
+	}
+	s.reviewFake.moveHead(strings.Repeat("ab", 20))
+	return nil
+}
+
+func theFakeGitHubsHeadMovesBack(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil || s.reviewFake == nil {
+		return fmt.Errorf("no fake GitHub is serving")
+	}
+	first, _ := s.reviewFake.heads()
+	s.reviewFake.moveHead(first)
+	return nil
+}
+
+func theReviewTranscriptEndsWithTheWakeTurn(ctx context.Context, request, waitID, at string) error {
+	return theReviewTranscriptEndsWith(ctx, request, wakeTurn(waitID, at))
+}
+
+// theLastWakeRunWokeTheReview counts the resumes of the review's session the
+// last wake run made.
+func theLastWakeRunWokeTheReview(ctx context.Context, request string, want int) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	rec, err := findStagedReview(s, request)
+	if err != nil {
+		return err
+	}
+	calls, err := rs.stub.Calls()
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, c := range calls[rs.mark:] {
+		if claudestub.HasPrefix(c, "--bg", "--resume", rec.SessionID) {
+			n++
+		}
+	}
+	if n != want {
+		return fmt.Errorf("the last wake run resumed review session %s %d times, want %d\nstdout:\n%s\nstderr:\n%s\ncalls:\n%s",
+			rec.SessionID, n, want, s.stdout, s.stderr, claudestub.Quote(calls[rs.mark:]))
+	}
+	return nil
 }
 
 // followupSnapshots holds, per scenario, each staged record's bytes as the

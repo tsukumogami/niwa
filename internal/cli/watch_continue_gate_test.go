@@ -473,10 +473,10 @@ func TestContinueReview_MissingDigestDefers(t *testing.T) {
 	before := f.recordBytes(t)
 
 	// The sweep.
-	if recordContinuable(defaultJobsDir(), rec, timeNow(), f.plan.sandbox) {
+	if recordContinuable(defaultJobsDir(), rec, timeNow(), f.plan.sandbox, nil) {
 		t.Error("recordContinuable accepted a record with no settings digest")
 	}
-	live, continuable, err := liveStagedSessions(f.root, f.plan.sandbox)
+	live, continuable, err := liveStagedSessions(t.Context(), f.root, f.plan.sandbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestContinueReview_SavedOptionsRecheck(t *testing.T) {
 		f := newWatchContinueFixture(t, true, nil)
 		reads := 0
 		recheck(t, func() bool { reads++; return reads > 1 })
-		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox) {
+		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox, nil) {
 			t.Fatal("the sweep refused the record; the first read should pass")
 		}
 		before := f.recordBytes(t)
@@ -558,7 +558,7 @@ func TestContinueReview_SavedOptionsRecheck(t *testing.T) {
 	t.Run("changed_after_stop", func(t *testing.T) {
 		f := newWatchContinueFixture(t, true, nil)
 		recheck(t, func() bool { return claudestub.Count(f.calls(t), "stop") > 0 })
-		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox) {
+		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox, nil) {
 			t.Fatal("the sweep refused the record before any stop")
 		}
 		before := f.recordBytes(t)
