@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -91,6 +92,23 @@ const (
 	// wakeReasonPassFull defers a due wake past the pass's
 	// wakeDeliveriesPerPass to the next pass.
 	wakeReasonPassFull = "pass-full"
+	// wakeReasonWaitClearedUnsent spends a niwa watch review's wait whose
+	// koto wait was ended for a turn that wasn't sent: koto won't record a
+	// wait on a settled need again, so no wake comes. It isn't counted
+	// towards the wake limit, and a person is alerted.
+	wakeReasonWaitClearedUnsent = "wait-cleared-unsent"
+	// wakeReasonWaitClearUnknown spends a review's wait whose clear failed
+	// with koto unable to say whether the wait still stands.
+	wakeReasonWaitClearUnknown = "wait-clear-unknown"
+	// wakeReasonOwnWords holds a review whose only met need a person
+	// answered in their own words, which niwa doesn't pass on.
+	wakeReasonOwnWords = "own-words"
+	// wakeReasonAnswerMismatch holds a review whose only met need's question
+	// or option isn't in the form niwa raised it.
+	wakeReasonAnswerMismatch = "answer-mismatch"
+	// wakeReasonKotoUnreadable holds a review whose needs koto couldn't list
+	// when its wake was due: nothing is cleared or sent.
+	wakeReasonKotoUnreadable = "koto-unreadable"
 )
 
 // The limits, constants with no configuration key.
@@ -156,6 +174,13 @@ type wakeRun struct {
 	// state and head.
 	review *reviewFollowup
 	head   func() headAnswer
+	// answers is the pass's read of a review's needs for its turn, nil when
+	// the met items name none. cleared says PreDeliver ended the review's
+	// koto wait after the claim; clearAfter is what the read after a failed
+	// clear found (clearAfterSame, clearAfterOther or clearAfterUnknown).
+	answers    *reviewWakeAnswers
+	cleared    bool
+	clearAfter string
 	// reached says PreStop ran: a refusal without it came from retaskCore's
 	// own steps before the hook, the review guard among them.
 	reached bool
@@ -211,9 +236,14 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 
 // caller is the retask caller for the wake, with the turn for answer.
 func (w *wakeRun) caller(answer wake.Answer) retaskCaller {
+	prompt := wake.TurnText(answer.WaitID, answer.MetItems())
+	if w.review != nil {
+		// A review's turn says what niwa may pass on of each need.
+		prompt = reviewWakeText(answer.WaitID, answer.MetItems(), w.answers)
+	}
 	c := retaskCaller{
 		Kind:       retaskCallerWake,
-		Prompt:     wake.TurnText(answer.WaitID, answer.MetItems()),
+		Prompt:     prompt,
 		Target:     w.target.SessionID,
 		PreStop:    w.preStop,
 		PreDeliver: w.preDeliver,
@@ -538,8 +568,64 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 		w.clearing = true
 	}
 	if w.review != nil {
-		return w.review.preStop(ctx, s)
+		if err := w.review.preStop(ctx, s); err != nil {
+			return err
+		}
+		return w.reviewAnswersHold(s, rec, met)
 	}
+	return nil
+}
+
+// reviewAnswersHold is a review's last PreStop step, from the pass's read of
+// its needs: koto unreadable holds koto-unreadable, with nothing cleared or
+// claimed, and the next pass reads again; a met need koto lists open refuses
+// wait-changed. An answer niwa doesn't pass on is noted in the staged record,
+// which the alert and niwa sessions read, and holds the wake under its own
+// reason when nothing else in the turn would be passed on.
+func (w *wakeRun) reviewAnswersHold(s workerSnapshot, rec *wake.Record, met []string) error {
+	ra := w.answers
+	if ra == nil {
+		return nil
+	}
+	if ra.readErr != nil {
+		return w.hold(s, rec, met, heldFor{reason: wakeReasonKotoUnreadable,
+			detail: fmt.Sprintf("koto's list of the review's needs can't be read (%s), so nothing is cleared or sent; the next pass reads it again", safeText(watch.SanitizeErrorLine(ra.readErr.Error())))})
+	}
+	if ra.open {
+		return wakeRefusal(wakeReasonWaitChanged, "%s for wait %s, which reads met; the next pass reads both again", errKotoNeedOpen, w.target.WaitID)
+	}
+	ans, ok := ra.unpassed()
+	if !ok {
+		return nil
+	}
+	if err := w.noteAnswer(ans); err != nil {
+		return err
+	}
+	if ra.passed(ra.met) {
+		return nil
+	}
+	h := heldFor{reason: wakeReasonOwnWords, detail: "a person answered the review's need in their own words, which niwa doesn't pass on; a follow-up with niwa retask is the review's turn"}
+	if ans.Kind == watch.ReviewAnswerMismatch {
+		h = heldFor{reason: wakeReasonAnswerMismatch, detail: "the review's need's question or the answer's option isn't in the form niwa raised it, so niwa doesn't pass the answer on; a follow-up with niwa retask is the review's turn"}
+	}
+	return w.hold(s, rec, met, h)
+}
+
+// noteAnswer writes the answer note for ans into the review's staged record,
+// under the instance lock PreStop holds, unless the record already notes it
+// for this wait. A note that can't be saved refuses: the person would hear
+// nothing of an answer the review won't get.
+func (w *wakeRun) noteAnswer(ans watch.ReviewAnswer) error {
+	cur := w.review.rec.AnswerNote
+	if cur != nil && cur.Cause == ans.Kind && cur.WaitID == w.target.WaitID && cur.Need == ans.Identity {
+		return nil
+	}
+	nr := watch.CloneReviewNeedFields(w.review.rec)
+	nr.AnswerNote = &watch.NeedNote{Cause: ans.Kind, WaitID: w.target.WaitID, Need: ans.Identity, At: reviewNeedStamp()}
+	if err := saveStagedRecordFunc(w.review.root, nr); err != nil {
+		return wakeRefusal(wakeReasonCantTell, "the note that the review didn't get a person's answer couldn't be saved in its staged record, so nothing is sent")
+	}
+	w.review.rec = nr
 	return nil
 }
 
@@ -777,6 +863,110 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 	_ = w.hold(s, rec, met, h)
 }
 
+// settleClearedReviewWait is the pass's step for a niwa watch review whose
+// wait reads as no wait, or as another wait, before the pass decides it is
+// due. It runs outside retaskCore, so it takes the instance lock itself; a
+// lock someone holds leaves everything for a later pass.
+//
+// A claim found with no wait was left by a wake that died between its clear
+// and PostCommit: the wait is gone, so no hook would ever run for it, and the
+// claim is marked spent outcome-lost here, as PreStop marks any dead claim.
+//
+// A clear note a watch continuation wrote, whose wait is no longer the one in
+// effect, says the continuation ended the wait and wasn't sent. When the
+// review is idle and no pass can continue it, the wait is marked spent
+// wait-cleared-unsent, which makes its alert due, keyed by the cleared wait's
+// id. A record that already shows that wait woken (the wake's own spent
+// record among them) is left as it is, so the alert isn't raised twice, and a
+// claim is never replaced. A wait still in effect wins: nothing is written.
+func settleClearedReviewWait(ctx context.Context, home string, c wakeCandidate, v workerView, a wake.Answer) {
+	if v.Staged == nil {
+		return
+	}
+	rec, err := wake.ReadRecord(home, c.SessionID)
+	have := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	deadClaim := a.Kind == wake.NoWait && have && rec.State == wake.StateClaimed
+	note := v.Staged.NeedNote
+	unsent := note != nil && note.Cause == watch.NoteCauseClear && note.By == watch.NoteByWatch && note.WaitID != "" &&
+		(a.Kind == wake.NoWait || a.WaitID != note.WaitID) &&
+		!(have && rec.WaitID == note.WaitID && wake.Woken(rec.State))
+	if unsent && !reviewUncontinuable(ctx, *v.Staged) {
+		unsent = false
+	}
+	if !deadClaim && !unsent {
+		return
+	}
+	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	if err != nil {
+		return
+	}
+	if release != nil {
+		defer release()
+	}
+	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID}, nil)
+	s := workerSnapshot{View: v}
+	cur, err := w.readRecord()
+	if err != nil {
+		return
+	}
+	if cur != nil && cur.State == wake.StateClaimed {
+		// Under the lock a claim is a dead one. Only a read of no wait spends
+		// it here; any other read leaves it to PreStop.
+		if deadClaim {
+			w.target.WaitID = cur.WaitID
+			_ = w.spend(s, *cur)
+		}
+		return
+	}
+	if !unsent {
+		return
+	}
+	staged, err := watch.LoadStagedRecord(c.Root, v.Staged.Handle)
+	if err != nil || staged.NeedNote == nil || *staged.NeedNote != *note {
+		return
+	}
+	if cur != nil && cur.WaitID == note.WaitID && wake.Woken(cur.State) {
+		return
+	}
+	w.target.WaitID = note.WaitID
+	now := w.now().UTC()
+	w.readCount(s, cur, now)
+	spent := wake.Record{
+		SessionID:        c.SessionID,
+		WaitID:           note.WaitID,
+		RunningSessionID: v.running(),
+		Instance:         v.InstancePath,
+		State:            wake.StateSpent,
+		Reason:           wakeReasonWaitClearedUnsent,
+		SettledAt:        &now,
+		Wakes:            w.count.wakes,
+		WakesSince:       w.count.since,
+	}
+	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(v.InstancePath), spent); err != nil {
+		fmt.Fprintf(os.Stderr, "niwa wake: the review's ended wait couldn't be recorded (%v)\n", err)
+		return
+	}
+	w.logChanged(wake.Entry{At: now, Event: wake.EventRefused, Reason: wakeReasonWaitClearedUnsent, Outcome: wake.StateSpent})
+}
+
+// reviewUncontinuable reports whether rec's review reads idle and no watch
+// pass can continue it. Anything niwa can't read answers false: no alert is
+// raised on a guess.
+func reviewUncontinuable(ctx context.Context, rec watch.StagedRecord) bool {
+	plan, err := reviewFollowupPlanFunc(ctx)
+	if err != nil {
+		return false
+	}
+	jobsDir := defaultJobsDir()
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return claudeSessionRow{} }) {
+		return false
+	}
+	return !recordContinuable(jobsDir, rec, timeNow(), plan.sandbox, nil)
+}
+
 // switchOffHold is the hold the switch off gives.
 var switchOffHold = heldFor{reason: wakeReasonSwitchOff, detail: "the wake pass is off on this host"}
 
@@ -812,7 +1002,7 @@ func (w *wakeRun) runningHold(rec *wake.Record, now time.Time) heldFor {
 // slot left is refused pass-full, logs deferred and claims nothing; the
 // next pass sends it first. A run that finds an earlier wake unsettled is
 // refused errWakeSlotNotYet, writing nothing, and the delivery runs it again.
-func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
+func (w *wakeRun) preDeliver(ctx context.Context, s workerSnapshot) error {
 	rec, err := w.readRecord()
 	if err != nil {
 		return err
@@ -823,6 +1013,11 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 	met, err := w.checkWait(s)
 	if err != nil {
 		return err
+	}
+	if w.review != nil && !metNeedsCovered(w.target.WaitID, w.answer.MetItems(), w.answers) {
+		// A need settled since the pass read koto isn't in the turn, and the
+		// clear would end its wait unsaid: the next pass reads it.
+		return wakeRefusal(wakeReasonWaitChanged, "wait %s names a met need the pass's read of koto didn't, so the turn doesn't carry it; the next pass reads it", w.target.WaitID)
 	}
 	if w.clearing {
 		// The session was stopped to clear its dialog: every condition is
@@ -880,7 +1075,31 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 		return wakeRefusal(wakeReasonRecord, "the claim couldn't be written (%v)", err)
 	}
 	w.claimed, w.prior, w.met = true, rec, met
+	if w.review != nil {
+		return w.clearReview(ctx)
+	}
 	return nil
+}
+
+// wakeClearHook runs right after a review's wait is ended, before PreDeliver
+// returns: nil in production, a test's way to end the run there.
+var wakeClearHook func()
+
+// clearReview ends a review's koto wait right after the claim
+// (clearReviewWaitBeforeTurn), and refuses with its word when it can't, so
+// PostCommit settles the claim from what the clear did.
+func (w *wakeRun) clearReview(ctx context.Context) error {
+	rec, cleared, err := clearReviewWaitBeforeTurn(ctx, retaskCallerWake, w.review.root, w.review.rec)
+	w.review.rec, w.cleared = rec, cleared
+	if cleared && wakeClearHook != nil {
+		wakeClearHook()
+	}
+	var cr *reviewClearRefusal
+	if errors.As(err, &cr) {
+		w.clearAfter = cr.After
+		return wakeRefusal(cr.Word, "%s", cr.Detail)
+	}
+	return err
 }
 
 // postCommit settles this run's claim under the lock and logs the outcome. A
@@ -898,6 +1117,18 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 	case res.Outcome == retaskDelivered:
 		err = w.settle(lock, wake.StateDelivered, "", now)
 		entry.Event, entry.Outcome = wake.EventDelivered, wake.StateDelivered
+		w.dropReviewNote()
+	case !sent && w.review != nil && (w.cleared || w.clearAfter == clearAfterOther || w.clearAfter == clearAfterUnknown):
+		// The review's wait is gone, or niwa can't tell, and nothing was
+		// sent: koto won't record a wait on a settled need again, so no wake
+		// comes. Spent, not counted, and the slot goes back.
+		w.giveSlot()
+		reason := wakeReasonWaitClearedUnsent
+		if !w.cleared && w.clearAfter == clearAfterUnknown {
+			reason = wakeReasonWaitClearUnknown
+		}
+		err = w.spendUnsent(lock, reason, now)
+		entry.Event, entry.Reason, entry.Outcome = wake.EventRefused, reason, wake.StateSpent
 	case sent:
 		// A wake ran and niwa can't say it was taken: never send another
 		// for this wait.
@@ -929,6 +1160,35 @@ func (w *wakeRun) giveSlot() {
 		w.slots.give()
 		w.slotTaken = false
 	}
+}
+
+// spendUnsent marks the claim spent under reason, with nothing sent: the
+// wake isn't counted towards the limit.
+func (w *wakeRun) spendUnsent(lock wake.InstanceLock, reason string, now time.Time) error {
+	rec, err := wake.ReadRecord(w.home, w.target.SessionID)
+	if err != nil {
+		return fmt.Errorf("reading the wake record back to mark it spent: %w", err)
+	}
+	rec.State, rec.Reason, rec.SettledAt = wake.StateSpent, reason, &now
+	rec.Wakes, rec.WakesSince = w.count.wakes, w.count.since
+	return wake.WriteRecord(w.home, lock, rec)
+}
+
+// dropReviewNote removes a review's need note once its wake was delivered:
+// the turn told the review of each answer it carries. An answer note stays
+// until a follow-up is delivered, since the wake didn't carry that answer. A
+// failed write is said on stderr; the turn went out either way.
+func (w *wakeRun) dropReviewNote() {
+	if w.review == nil || w.review.rec.NeedNote == nil {
+		return
+	}
+	nr := watch.CloneReviewNeedFields(w.review.rec)
+	nr.NeedNote = nil
+	if err := saveStagedRecordFunc(w.review.root, nr); err != nil {
+		fmt.Fprintf(os.Stderr, "niwa wake: the review was woken, but its need note couldn't be removed from its staged record (%v)\n", err)
+		return
+	}
+	w.review.rec = nr
 }
 
 // settle writes the claim's outcome, counting the wake.

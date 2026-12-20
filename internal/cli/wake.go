@@ -347,6 +347,10 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 			line += wakeReleaseText(home, c.SessionID, f.Reason)
 		case f.State == wake.StateSpent && f.Reason == wakeReasonOutcomeLost:
 			line += "; the wake was lost, and niwa retask delivers the lost turn"
+		case f.State == wake.StateSpent && f.Reason == wakeReasonWaitClearedUnsent:
+			line += "; the review's koto wait was ended for a turn that wasn't sent, and niwa retask sends the turn by hand"
+		case f.State == wake.StateSpent && f.Reason == wakeReasonWaitClearUnknown:
+			line += "; niwa couldn't tell whether the review's koto wait ended for a turn that wasn't sent, and niwa retask sends the turn by hand"
 		}
 		if rec, err := wake.ReadRecord(home, c.SessionID); err == nil {
 			line += wakeAlertStatus(home, c.SessionID, rec)
@@ -418,6 +422,12 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake"
 	case wakeReasonPullClosed:
 		return "; a niwa watch review whose pull request is merged or closed; dismiss the review session, and the next niwa watch pass discards the review, or the wake is sent once the pull request is open again"
+	case wakeReasonOwnWords:
+		return "; a person answered the review's need in their own words, which niwa doesn't pass on; send them with niwa retask, and that follow-up is the review's turn"
+	case wakeReasonAnswerMismatch:
+		return "; the review's need was answered in a form niwa didn't raise it in, so niwa doesn't pass the answer on; tell the review with niwa retask, and that follow-up is the review's turn"
+	case wakeReasonKotoUnreadable:
+		return "; koto's list of the review's needs can't be read; the next pass tries again, and a person is alerted once it has stood for 6 minutes"
 	case retaskInvalidRecord:
 		return "; a niwa watch review whose staged record niwa can't check it against; a record staged before niwa kept a launch options digest gets one from the next niwa watch pass that finds the review idle, and any other is settled by dismissing the review session, so a later pass stages a fresh one"
 	case retaskNoSessionID:
@@ -827,6 +837,11 @@ func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeCh
 		Instance:      v.InstancePath,
 	}
 	a := gate.waits(m)
+	if c.Review && a.Kind != wake.CantTell {
+		// A review's wait ended for a turn that wasn't sent: the wake's own
+		// dead claim, or a continuation refused after its clear.
+		settleClearedReviewWait(ctx, home, c, v, a)
+	}
 	switch {
 	case a.Kind == wake.CantTell:
 		fmt.Fprintf(out, "%s: can't tell its wait: %s\n", c.SessionID, a.Reason)
@@ -996,6 +1011,13 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 			return
 		}
 	}
+	var answers *reviewWakeAnswers
+	if c.Review {
+		// The review's turn says what niwa may pass on of each met need, read
+		// from koto here, before anything is claimed; the hooks hold the wake
+		// when the read fails.
+		answers = readReviewWakeAnswers(ctx, c.Root, *v.Staged, a)
+	}
 	for reruns := 0; ; reruns++ {
 		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.dispatchID(), WaitID: a.WaitID}, checks)
 		w.slots, w.slotIndex, w.slotForce = slots, d.index, force
@@ -1003,6 +1025,7 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 			staged := *v.Staged
 			w.review = &reviewFollowup{root: c.Root, rec: staged, inst: v.InstancePath, target: c.SessionID, sandbox: plan.sandbox, stderr: os.Stderr}
 			w.head = func() headAnswer { return checks.cachedHead(staged) }
+			w.answers = answers
 		}
 		res, err = wakeRetaskCore(ctx, v, w.caller(a))
 		if !w.slotNotYet {

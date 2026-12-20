@@ -390,7 +390,7 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 		review.NeedReason = clidoc.ReviewNeedReasonUnknown
 	}
 	if review.NeedReason != clidoc.ReviewNeedReasonInvalidRecord {
-		review.Note = reviewNeedNoteText(rec)
+		review.Note = joinNoteTexts(reviewNeedNoteText(rec), reviewAnswerNoteText(rec))
 	}
 	if !validCommit(review.DraftedCommit) {
 		review.DraftedCommit = ""

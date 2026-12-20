@@ -24,6 +24,9 @@ const fakeKotoUUID = "5e5e5e5e-0000-4000-8000-000000000000"
 // fakeNeed is one need a fake koto holds.
 type fakeNeed struct {
 	id, question, state string
+	// option and meaning are a stand-in for a person's answer: what koto
+	// lists for a settled need, empty for an answer with no option.
+	option, meaning string
 }
 
 // fakeKoto is a stand-in for koto over one anchor: the verbs the need client
@@ -137,10 +140,12 @@ func (f *needKoto) run(_ context.Context, args ...string) ([]byte, int, error) {
 			Kind     string `json:"need_kind"`
 			Question string `json:"question"`
 			State    string `json:"state"`
+			Option   string `json:"option,omitempty"`
+			Meaning  string `json:"meaning,omitempty"`
 		}
 		list := []need{}
 		for _, n := range f.needs {
-			list = append(list, need{f.identity(n), f.anchor, n.id, "review", n.question, n.state})
+			list = append(list, need{f.identity(n), f.anchor, n.id, "review", n.question, n.state, n.option, n.meaning})
 		}
 		b, _ := json.Marshal(map[string]any{"v": 1, "session": f.anchor, "needs": list})
 		return b, 0, nil

@@ -471,6 +471,10 @@ type StagedRecord struct {
 	PendingRaise *PendingRaise      `json:"pending_raise,omitempty"`
 	LastAttempt  *NeedAttempt       `json:"last_attempt,omitempty"`
 	NeedNote     *NeedNote          `json:"need_note,omitempty"`
+	// AnswerNote is written by the wake when a person's answer to a need
+	// isn't one niwa passes to the review (AnswerCauseOwnWords or
+	// AnswerCauseMismatch); a delivered follow-up removes it.
+	AnswerNote *NeedNote `json:"answer_note,omitempty"`
 }
 
 // The words of a review's facts.

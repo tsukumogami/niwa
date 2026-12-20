@@ -51,7 +51,28 @@ type NeedNote struct {
 	WaitID string `json:"wait_id,omitempty"`
 	Need   string `json:"need"`
 	At     string `json:"at"`
+	// By is the turn kind whose clear wrote a clear note (wake,
+	// review-followup or watch), empty for a note a pass wrote.
+	By string `json:"by,omitempty"`
 }
+
+// The kinds of turn a clear note names in By.
+const (
+	NoteByWake           = "wake"
+	NoteByReviewFollowup = "review-followup"
+	NoteByWatch          = "watch"
+)
+
+// The causes of an answer note: a person's answer the wake doesn't pass to
+// the review. The words are the wake's hold reasons for the same case.
+const (
+	// AnswerCauseOwnWords: the need was answered in the person's own words,
+	// with no option.
+	AnswerCauseOwnWords = "own-words"
+	// AnswerCauseMismatch: the need's question, or its answer's option,
+	// isn't in the form niwa raised it.
+	AnswerCauseMismatch = "answer-mismatch"
+)
 
 // NeedOpen is the need word of a review with a review need open to a person.
 const NeedOpen = "open"
@@ -95,7 +116,7 @@ var waitIDForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 // and makes no koto call.
 func ValidateReviewNeedFields(rec StagedRecord) error {
 	if rec.KotoSession == "" && len(rec.Needs) == 0 && len(rec.WaitNames) == 0 && rec.WaitID == "" &&
-		rec.PendingRaise == nil && rec.LastAttempt == nil && rec.NeedNote == nil {
+		rec.PendingRaise == nil && rec.LastAttempt == nil && rec.NeedNote == nil && rec.AnswerNote == nil {
 		return nil
 	}
 	if !workspace.ValidSessionID(rec.SessionID) {
@@ -158,6 +179,20 @@ func ValidateReviewNeedFields(rec StagedRecord) error {
 		if !ValidNeedIdentity(n.Need) || (n.WaitID != "" && !waitIDForm.MatchString(n.WaitID)) || !timestampForm.MatchString(n.At) {
 			return errors.New("the record's need note isn't one niwa writes")
 		}
+		switch n.By {
+		case "", NoteByWake, NoteByReviewFollowup, NoteByWatch:
+		default:
+			return errors.New("the record's need note names a turn kind niwa doesn't know")
+		}
+	}
+	if n := rec.AnswerNote; n != nil {
+		if n.Cause != AnswerCauseOwnWords && n.Cause != AnswerCauseMismatch {
+			return errors.New("the record's answer note has a cause niwa doesn't know")
+		}
+		// A need whose identity didn't pass its check is noted with none.
+		if (n.Need != "" && !ValidNeedIdentity(n.Need)) || !waitIDForm.MatchString(n.WaitID) || !timestampForm.MatchString(n.At) || n.By != "" {
+			return errors.New("the record's answer note isn't one niwa writes")
+		}
 	}
 	return nil
 }
@@ -181,6 +216,10 @@ func CloneReviewNeedFields(rec StagedRecord) StagedRecord {
 	if rec.NeedNote != nil {
 		n := *rec.NeedNote
 		rec.NeedNote = &n
+	}
+	if rec.AnswerNote != nil {
+		n := *rec.AnswerNote
+		rec.AnswerNote = &n
 	}
 	return rec
 }

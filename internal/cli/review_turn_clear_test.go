@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -252,6 +255,62 @@ func TestReviewFollowup_RefusedClear(t *testing.T) {
 	}
 	if f.wait == nil {
 		t.Fatal("the wait is gone")
+	}
+}
+
+// A follow-up whose clear is refused leaves the review stopped with nothing
+// sent, since PreDeliver runs after the core's stop. The next pass's prune
+// still reads the session as live (its job entry stays after a stop), so it
+// keeps the review: the record, its needs, its wait and its instance, with no
+// withdrawal and no discard.
+func TestReviewFollowup_RefusedClearKeptByTheNextPass(t *testing.T) {
+	f := newFakeKoto(t)
+	var id string
+	fx := newFollowupFixture(t, false, func(_ *watchContinueFixture, s *watchContinueSetup) {
+		id = giveNeedFields(&s.Record, f, watch.KotoNeedOpen)
+	})
+	stubNeedKoto(t, f.run)
+	stubReviewKoto(t, true)
+	stubReviewListing(t, &removal.Listing{Err: os.ErrInvalid})
+	f.fail["wait clear"] = 1
+	if _, _, err := fx.followup(t, false, false); err == nil {
+		t.Fatal("the follow-up was sent")
+	}
+	if !slices.Contains(fx.eventLog(), "stop:"+watchCharShortID) || slices.Contains(fx.eventLog(), "wake") {
+		t.Fatalf("events %q; want the session stopped and not woken", fx.eventLog())
+	}
+	waitID := f.waitID
+
+	f.calls = nil
+	var out bytes.Buffer
+	requested := map[string]bool{watch.HandledIdentity("acme", "widget", 7): true}
+	pruneStagedRecords(context.Background(), &out, fx.root, fx.client, requested, nil)
+	if strings.Contains(out.String(), "no longer live") || strings.Contains(out.String(), "discard") {
+		t.Fatalf("the pass discarded the stopped review:\n%s", out.String())
+	}
+	rec, err := watch.LoadStagedRecord(fx.root, watchContinueHandle)
+	if err != nil {
+		t.Fatalf("the record is gone: %v\n%s", err, out.String())
+	}
+	if rec.KotoSession == "" || len(rec.Needs) != 1 || rec.Needs[0].Identity != id || rec.Needs[0].State != watch.KotoNeedOpen {
+		t.Fatalf("the need fields changed: %+v", rec)
+	}
+	if f.wait == nil || f.waitID != waitID || rec.WaitID != waitID {
+		t.Fatalf("koto wait %v (%s), record wait %q; want the wait %s kept", f.wait, f.waitID, rec.WaitID, waitID)
+	}
+	if f.count("decisions answer") != 0 || f.count("wait clear") != 0 {
+		t.Fatalf("the pass withdrew or cleared: %v", f.calls)
+	}
+	// The pass did read the stopped review's needs and wait, as an idle
+	// review's, and kept them, rather than skipping it.
+	if f.count("wait show") == 0 || rec.State != watch.StateFresh {
+		t.Fatalf("koto calls %v, state %q; want the wait read and the review kept fresh", f.calls, rec.State)
+	}
+	if _, err := os.Stat(fx.inst); err != nil {
+		t.Fatalf("the instance went: %v", err)
+	}
+	if d := fx.fakes.destroyed; d != nil && len(*d) != 0 {
+		t.Fatalf("destroyed %v", *d)
 	}
 }
 

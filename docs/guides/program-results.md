@@ -2534,13 +2534,20 @@ guide](session-watcher.md) says more about each.
 | `pull-closed` | The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again |
 | `not-armed` | A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then |
 | `own-task` | The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends |
+| `wait-cleared-unsent` | The session is a niwa watch review whose koto wait was ended for a turn that wasn't sent; the wait is spent, isn't counted towards the wake limit, and a person is alerted to send the turn by hand with niwa retask |
+| `wait-clear-unknown` | The session is a niwa watch review whose koto wait niwa tried to end for a turn that wasn't sent, and koto couldn't say whether it ended; the wait is spent, isn't counted towards the wake limit, and a person is alerted |
+| `own-words` | The session is a niwa watch review, and a person answered its need in their own words, which niwa doesn't pass on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn |
+| `answer-mismatch` | The session is a niwa watch review, and its need's question or the answer's option isn't in the form niwa raised it, so niwa doesn't pass the answer on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn |
+| `koto-unreadable` | The session is a niwa watch review, and koto's list of its needs can't be read when its wake is due; nothing is cleared or sent, the next pass tries again, and after 6 minutes a person is alerted |
 
 ## Wake alerted lines
 
 A line of `niwa wake log` whose `event` is `alerted` is one try of an alert
 the wake pass sent a person over the alert route. Its `reason` is the
 alert's kind, spelt as the hold reason it follows: `running-overdue`,
-`wake-limit` or `outcome-lost`. Its `wait_id` is the session's wait, and its
+`wake-limit`, `outcome-lost`, or for a niwa watch review
+`wait-cleared-unsent`, `wait-clear-unknown`, `own-words`, `answer-mismatch`
+or `koto-unreadable`. Its `wait_id` is the session's wait, and its
 `outcome` is one of these words. A line never names the route's URL or
 token. [The session watcher guide](session-watcher.md) says when each kind
 is sent and what to do about each fault.

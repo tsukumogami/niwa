@@ -240,17 +240,18 @@ func (fu *reviewFollowup) preDeliver(ctx context.Context, _ workerSnapshot) erro
 	return err
 }
 
-// postCommit removes the record's need note once the follow-up is delivered:
+// postCommit removes the record's need note and answer note once the
+// follow-up is delivered:
 // the review has had a turn, and the person's text is what told it of the
 // answer, if it was told. A refused follow-up keeps the note, and a turn that
 // may or may not have reached the review (a copy, an unconfirmed wake) keeps
 // it too. A failed write is said on stderr; the turn went out either way.
 func (fu *reviewFollowup) postCommit(_ context.Context, _ workerSnapshot, r retaskResult) error {
-	if r.Outcome != retaskDelivered || fu.rec.NeedNote == nil {
+	if r.Outcome != retaskDelivered || (fu.rec.NeedNote == nil && fu.rec.AnswerNote == nil) {
 		return nil
 	}
 	nr := watch.CloneReviewNeedFields(fu.rec)
-	nr.NeedNote = nil
+	nr.NeedNote, nr.AnswerNote = nil, nil
 	if err := saveStagedRecordFunc(fu.root, nr); err != nil {
 		fmt.Fprintf(fu.stderr, "niwa retask: the follow-up was delivered, but the review's need note couldn't be removed from its staged record (%v)\n", err)
 		return nil

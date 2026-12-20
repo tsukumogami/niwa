@@ -24,7 +24,18 @@ const reviewWaitClearFailed = clidoc.ReasonWaitClearFailed
 // Detail says why without quoting anything koto or the record holds.
 type reviewClearRefusal struct {
 	Word, Detail string
+	// After is what the read after a failed clear found: clearAfterSame when
+	// the same wait still stands, clearAfterOther when another wait does, and
+	// clearAfterUnknown when koto couldn't say. Empty for any other refusal.
+	After string
 }
+
+// What the read after a failed clear found, in reviewClearRefusal.After.
+const (
+	clearAfterSame    = "same"
+	clearAfterOther   = "other"
+	clearAfterUnknown = "unknown"
+)
 
 func (e *reviewClearRefusal) Error() string { return e.Word + ": " + e.Detail }
 
@@ -88,7 +99,7 @@ func clearReviewWaitBeforeTurn(ctx context.Context, kind, root string, rec watch
 	}
 	noted := false
 	if n := r.settledInWait(); n != "" {
-		r.rec.NeedNote = &watch.NeedNote{Cause: watch.NoteCauseClear, WaitID: r.wait.ID, Need: n, At: reviewNeedStamp()}
+		r.rec.NeedNote = &watch.NeedNote{Cause: watch.NoteCauseClear, WaitID: r.wait.ID, Need: n, At: reviewNeedStamp(), By: kind}
 		if err := r.save(); err != nil {
 			return rec, false, refuse("the note that the review's wait names an answered need couldn't be saved, so the wait wasn't ended")
 		}
@@ -108,11 +119,16 @@ func clearReviewWaitBeforeTurn(ctx context.Context, kind, root string, rec watch
 					back = rec
 				}
 			}
-			why := "koto still holds it"
-			if rerr != nil {
-				why = "and koto can't say whether it still holds it"
+			why, after := "koto still holds it", clearAfterSame
+			switch {
+			case rerr != nil:
+				why, after = "and koto can't say whether it still holds it", clearAfterUnknown
+			case w.ID != r.wait.ID:
+				why, after = "and koto now holds another wait", clearAfterOther
 			}
-			return back, false, refuse("ending the review's koto wait failed (%s), %s", watch.SanitizeErrorLine(err.Error()), why)
+			ref := refuse("ending the review's koto wait failed (%s), %s", watch.SanitizeErrorLine(err.Error()), why)
+			ref.(*reviewClearRefusal).After = after
+			return back, false, ref
 		}
 		// The clear went through, or something else ended the wait.
 	}

@@ -73,6 +73,14 @@ const (
 	WakeHoldPullClosed       = "pull-closed"
 	WakeHoldNotArmed         = "not-armed"
 	WakeHoldOwnTask          = "own-task"
+	// The words of a wake to a niwa watch review: its koto wait ended with no
+	// turn sent, or with niwa unable to tell; a person's answer niwa doesn't
+	// pass on; and koto's needs unreadable when the wake is due.
+	WakeHoldWaitClearedUnsent = "wait-cleared-unsent"
+	WakeHoldWaitClearUnknown  = "wait-clear-unknown"
+	WakeHoldOwnWords          = "own-words"
+	WakeHoldAnswerMismatch    = "answer-mismatch"
+	WakeHoldKotoUnreadable    = "koto-unreadable"
 )
 
 var wakeHoldReasons = []Reason{
@@ -94,6 +102,11 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldPullClosed, "The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again"},
 	{WakeHoldNotArmed, "A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then"},
 	{WakeHoldOwnTask, "The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends"},
+	{WakeHoldWaitClearedUnsent, "The session is a niwa watch review whose koto wait was ended for a turn that wasn't sent; the wait is spent, isn't counted towards the wake limit, and a person is alerted to send the turn by hand with niwa retask"},
+	{WakeHoldWaitClearUnknown, "The session is a niwa watch review whose koto wait niwa tried to end for a turn that wasn't sent, and koto couldn't say whether it ended; the wait is spent, isn't counted towards the wake limit, and a person is alerted"},
+	{WakeHoldOwnWords, "The session is a niwa watch review, and a person answered its need in their own words, which niwa doesn't pass on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn"},
+	{WakeHoldAnswerMismatch, "The session is a niwa watch review, and its need's question or the answer's option isn't in the form niwa raised it, so niwa doesn't pass the answer on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn"},
+	{WakeHoldKotoUnreadable, "The session is a niwa watch review, and koto's list of its needs can't be read when its wake is due; nothing is cleared or sent, the next pass tries again, and after 6 minutes a person is alerted"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in
