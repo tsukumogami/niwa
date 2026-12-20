@@ -560,6 +560,14 @@ func TestReviewOpenRefusesStagedCallers(t *testing.T) {
 	}
 }
 
+// TestReviewCallerWithAnUnresolvableDirectory: a working directory that can't
+// be resolved is refused, not taken for one outside every instance.
+func TestReviewCallerWithAnUnresolvableDirectory(t *testing.T) {
+	f := setupReviewOpen(t)
+	err := refuseStagedReviewCaller([]string{f.root}, filepath.Join(t.TempDir(), "gone"))
+	refused(t, err, clidoc.ReasonCallerInStagedInstance, "working directory can't be resolved")
+}
+
 // TestReviewOpenRefusesAReviewSessionOutsideItsInstance runs the real
 // authority check: a session whose mapping niwa watch wrote, calling from the
 // workspace root with none of the staged-session variables, is refused.

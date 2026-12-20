@@ -219,7 +219,9 @@ func watchReviewOpen(ctx context.Context, roots []string, name string, recapture
 	if err != nil {
 		return none, err
 	}
-	// The copy keeps the account a person last saw it under.
+	// The digest is for the account this open shows, so a host token that now
+	// belongs to another account rewrites the copy's account, and the digest
+	// changes with it.
 	if !present || c.Account != account {
 		c.Account = account
 		if err := reviewdraft.Save(home, m.Root, c); err != nil {

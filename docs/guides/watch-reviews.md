@@ -524,13 +524,16 @@ The first `open` makes the copy, in
 whatever the session does to its own file, and say when that file has changed
 since. `--recapture` replaces the copy with the file as it is now. The digest
 covers the pull request, the commit, the account, the verdict and every
-character of the text, so two copies with one digest are the same review.
+character of the text, so two copies with one digest are the same review. If
+the host's token belongs to another account by the next `open`, the copy takes
+that account and the digest changes.
 
 The pull request and commit come from niwa's record of the review, never from
 the draft. `open` refuses, and copies nothing, when:
 
 - the session may still be writing the draft: it's in the middle of a turn,
-  it's waiting on a person, or niwa can't tell;
+  it's waiting on a person, or niwa can't tell. Another session or process
+  still running in the instance counts too;
 - the review was continued at a newer commit, a continuation is pending, or
   an older niwa staged it, so the draft may be for another commit;
 - the file is a link, has a second hard link, isn't a regular file of yours
