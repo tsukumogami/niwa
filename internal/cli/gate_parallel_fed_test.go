@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -94,6 +95,40 @@ func TestGateParallelDollarColumn(t *testing.T) {
 		"parallel --header : -q echo '${HOME}' {file} :::: list",
 		"parallel --header : -q bash -c 'echo ${HOME}' ::: file a",
 	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
+// TestGateParallelNamesHint: braces that are a column only because the names
+// can't be read get a hint about the names, not one about the quotes.
+func TestGateParallelNamesHint(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for c, want := range map[string]string{
+		`parallel --header : "awk '{print}' {a}" :::: list`: "leave --header out",
+		`parallel --header : "echo '{}'" :::: list`:         "drop the quotes",
+		`parallel --header : "echo '{a}'" ::: a b`:          "drop the quotes",
+	} {
+		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+		if doc.Verdict != gate.VerdictDeny || !strings.Contains(doc.Reason, want) {
+			t.Errorf("%s: verdict %q reason %q, want a deny saying %q", c, doc.Verdict, doc.Reason, want)
+		}
+	}
+}
+
+// TestGateBraceRedirect: zsh writes to every word a brace list makes of a
+// redirect's target.
+func TestGateBraceRedirect(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	wantGateWrite(t, inst,
+		"echo x > {a,.niwa/x}",
+		"echo x >> {a,.niwa/x}",
+		"echo x &> {a,.niwa/x}",
+		"echo x > .niwa/{a,b}",
+		"parallel 'echo x > {a,{}}' ::: .niwa/x",
+	)
+	for _, c := range []string{"echo x > {a,b}", "echo x > out{1..3}", "parallel 'echo x > {a,{}}' ::: y"} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
 }

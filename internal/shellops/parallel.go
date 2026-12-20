@@ -5,6 +5,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,9 @@ type parallelLine struct {
 	plus   bool // --plus was given
 	// header: --header was given, so a column's {name} is a replace
 	// string. headerVal is its value, and foreign says an option takes the
-	// names from a file or splits them another way than at tabs. names are
+	// names from a file, splits them another way than at tabs or may change
+	// them (-d, whose use on ::: inputs the manual doesn't settle, and
+	// --trim). names are
 	// the names the line gives, when named says they were read (readNames).
 	header    bool
 	headerVal string
@@ -90,7 +93,9 @@ func (p *parallelLine) option(opt string) {
 		p.plus = true
 	case "--header":
 		p.header = true
-	case "-C", "--col-sep", "--colsep", "--csv", "-a", "--arg-file", "--argfile":
+	case "-C", "--col-sep", "--colsep", "--csv", "-a", "--arg-file", "--argfile",
+		"-d", "--delimiter":
+		// --trim does it too, for any value but n (parallelOptions).
 		p.foreign = true
 	}
 	if parallelSpread[opt] {
@@ -297,11 +302,14 @@ func uncomputedPart(text, format string) parallelPart {
 
 // columnAt returns the column s starts with under --header, and its length;
 // 0 when s starts with none. With the names read it is one of those; else
-// any name may be one, but not after a $.
+// any name may be one. After a $ such a name is taken for the shell's own
+// without -q, where the quotes parallel puts around an input keep it from
+// being read as code; under -q the input goes in bare ($ and a column that
+// holds (cmd) is a command substitution), so it may be a column there too.
 func (p *parallelLine) columnAt(s string, dollar bool) (parallelPart, int) {
 	if !p.named {
 		m := parallelColumn.FindString(s)
-		if m == "" || dollar {
+		if m == "" || dollar && !p.quoted {
 			return parallelPart{}, 0
 		}
 		format := ""
@@ -693,11 +701,17 @@ func (t parallelPart) value(in string) (string, bool) {
 // several inputs ends one word and starts the next. A word with a part
 // niwa can't read is runtimeArg.
 func fillWord(split []parallelPart, j parallelJob) []arg {
+	return joinWords(split, func(t parallelPart) []arg { return t.fill(j) })
+}
+
+// joinWords is fillWord with each replace string filled as fill says, nil
+// for one it can't read.
+func joinWords(split []parallelPart, fill func(parallelPart) []arg) []arg {
 	out := []arg{{literal: true}}
 	for _, t := range split {
 		vals := []arg{{val: t.text, literal: true}}
 		if t.rep {
-			if vals = t.fill(j); vals == nil {
+			if vals = fill(t); vals == nil {
 				vals = []arg{runtimeArg}
 			}
 		}
@@ -820,45 +834,189 @@ func unescapedMarkers(s string) int {
 const parallelInput = `"$__niwa_parallel_input"`
 
 // parallelWritesInput reports whether the command writes the names it gets
-// from standard input: its words, with the match where a replace string is,
-// or at the end without one (see matchWritten). The match goes where the
-// string is, so an option attached to it (-t{}, --log-file={}) keeps its
-// name. Inputs the line gives itself (::: and its kin) leave standard input
-// unread, and so does a line with no command.
+// from standard input (see matchWritten). Inputs the line gives itself (:::
+// and its kin) leave standard input unread, and so does a line with no
+// command.
 func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, sc *scope, depth int, via string) bool {
-	var probe []arg
-	replaced := false
 	for _, a := range words {
 		if a.literal && parallelSeparator(a.val) {
 			return false
 		}
+	}
+	p.readNames(words)
+	return c.parallelWritesMatch(words, p, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
+}
+
+// parallelGlobWrites records the glob inputs after ::: that the command
+// writes: parallel rm ::: .niwa/* removes what the glob matches. The command
+// is probed for each source that holds one, with the match as that source's
+// input (globJobs). A glob is a write target for the gate to expand, as a
+// for loop's is (forItemWrites).
+func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope, depth int, via string) {
+	cmd, sep, sources := words, "", 0
+	// spread: an input may be in any numbered string's place.
+	spread := p.spread
+	globs, literals := map[int][]arg{}, map[int][]arg{}
+	for i, a := range words {
+		switch {
+		case a.literal && parallelSeparator(a.val):
+			if sep == "" {
+				cmd = words[:i]
+			}
+			sep = a.val
+			if sep == ":::" || sep == ":::+" {
+				sources++
+			}
+		case sep == "":
+		case sep == "::::" || sep == "::::+":
+			// Each file is a source, and a glob may be several.
+			sources++
+			spread = spread || !a.literal
+		case a.literal:
+			literals[sources] = append(literals[sources], a)
+		case a.glob:
+			globs[sources] = append(globs[sources], a)
+		default:
+			spread = true
+		}
+	}
+	if len(globs) == 0 {
+		return
+	}
+	p.readNames(words)
+	for src := 1; src <= sources; src++ {
+		if len(globs[src]) == 0 {
+			continue
+		}
+		jobs := []parallelJob{{vals: []arg{matchArg}, any: true}}
+		if !spread {
+			jobs = globJobs(src, sources, literals)
+		}
+		for _, job := range jobs {
+			fill := func(t parallelPart) []arg {
+				if t.form == "?" {
+					return []arg{matchArg}
+				}
+				// Any part of the match's path counts as the match.
+				return parallelPart{rep: true, num: t.num}.fill(job)
+			}
+			if c.parallelWritesMatch(cmd, p, fill, sc, depth, via) {
+				for _, g := range globs[src] {
+					c.addWrite(g.val, sc, via)
+				}
+				break
+			}
+		}
+	}
+}
+
+// globJobLimit bounds how many combinations of the other sources' literal
+// inputs a glob input is probed with. A source past it is left unread,
+// which reads more lines as writing the glob, not fewer.
+const globJobLimit = 64
+
+// globJobs returns the jobs to probe source src's globs with: the match as
+// its input, and one literal input from each other source, or one not read
+// for a source with none.
+func globJobs(src, sources int, literals map[int][]arg) []parallelJob {
+	first := make([]arg, sources)
+	for i := range first {
+		first[i] = runtimeArg
+	}
+	first[src-1] = matchArg
+	jobs := []parallelJob{{vals: first}}
+	for other := 1; other <= sources; other++ {
+		lits := literals[other]
+		if other == src || len(lits) == 0 || len(jobs)*len(lits) > globJobLimit {
+			continue
+		}
+		var next []parallelJob
+		for _, j := range jobs {
+			for _, v := range lits {
+				vals := append([]arg(nil), j.vals...)
+				vals[other-1] = v
+				next = append(next, parallelJob{vals: vals})
+			}
+		}
+		jobs = next
+	}
+	return jobs
+}
+
+// parallelWritesMatch reports whether the command cmd writes the match,
+// with each replace string, or the end of a command with none, filled as
+// fill says and a number filled with 1. It is read word by word, the match
+// where the string is, so an option attached to it (-t{}, --log-file={})
+// keeps its name; and, without -q, as the shell text parallel makes of the
+// words, where a quoted command is more than one word.
+func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(parallelPart) []arg, sc *scope, depth int, via string) bool {
+	if len(cmd) == 0 {
+		return false
+	}
+	end := parallelPart{rep: true}
+	var probe []arg
+	var raw []string
+	replaced, literal := false, true
+	for _, a := range cmd {
+		literal = literal && a.literal
+		raw = append(raw, a.val)
 		if a.literal {
 			if split := p.split(a.val); hasRep(split) {
 				replaced = true
-				a = arg{val: joinParts(split, matchFill), literal: true}
-				if a.val == findMatch {
-					a = matchArg
-				}
+				probe = append(probe, fillMatched(split, fill)...)
+				continue
 			}
 		}
 		probe = append(probe, a)
 	}
-	if len(probe) == 0 {
+	if !replaced {
+		probe = append(probe, fill(end)...)
+	}
+	if c.matchWritten(probe, sc, depth, via) {
+		return true
+	}
+	if p.quoted || !literal {
 		return false
 	}
-	if !replaced {
-		probe = append(probe, matchArg)
+	parts := p.split(strings.Join(raw, " "))
+	if !hasRep(parts) {
+		parts = append(parts, parallelPart{text: " "}, end)
 	}
-	return c.matchWritten(probe, sc, depth, via)
+	text := joinParts(parts, func(t parallelPart) string {
+		if t.number() {
+			return "1"
+		}
+		var out []string
+		for _, v := range fill(t) {
+			if v.literal {
+				out = append(out, v.val)
+			} else {
+				out = append(out, parallelInput)
+			}
+		}
+		return strings.Join(out, " ")
+	})
+	return c.probeWrites(func(sub *classifier) {
+		sub.shellTextArg(arg{val: text, literal: true}, sub.copy(sc), depth, ViaShellText)
+	})
 }
 
-// matchFill fills a replace string with the matched file, or with 1 when it
-// is a number.
-func matchFill(t parallelPart) string {
-	if t.number() {
-		return "1"
+// fillMatched returns the words split becomes with its replace strings
+// filled as fill says, and a number with 1. A word that is the match alone
+// is matchArg.
+func fillMatched(split []parallelPart, fill func(parallelPart) []arg) []arg {
+	out := joinWords(split, func(t parallelPart) []arg {
+		if t.number() {
+			return []arg{{val: "1", literal: true}}
+		}
+		return fill(t)
+	})
+	for i, a := range out {
+		if a.literal && a.val == findMatch {
+			out[i] = matchArg
+		}
 	}
-	return findMatch
+	return out
 }
 
 // parallelShellText reads the command parallel runs without -q: its words
@@ -901,7 +1059,13 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 	if placed, parsed := parallelPlaced(marked, markers); !parsed {
 		c.unresolved(ReasonUnparseable, c.catalog(), argvW, sc, via)
 	} else if !placed {
-		c.unresolved(ReasonParallelQuoted, c.catalog(), argvW, sc, via)
+		why := ReasonParallelQuoted
+		if p.header && !p.named && slices.ContainsFunc(parts, func(t parallelPart) bool { return t.form == "?" && t.text != "" }) {
+			// awk '{print}': the quotes are the program's own, and only
+			// the names the gate can't read make its braces a column.
+			why = ReasonParallelNames
+		}
+		c.unresolved(why, c.catalog(), argvW, sc, via)
 	}
 	if opaque(parts) {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)

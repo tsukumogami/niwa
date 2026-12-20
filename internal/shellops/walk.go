@@ -1125,6 +1125,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.tildeUnresolved(sc, pickVia(via, info.via))
 				} else if info.literal && v != "" {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
+				} else if info.glob {
+					c.braceRedirect(r.Word, sc, via)
 				}
 			}
 			if r.Op == syntax.RdrInOut && stdinFd {
@@ -2738,6 +2740,21 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 		out = c.appendExpanded(out, v, active, info)
 	}
 	return out
+}
+
+// braceRedirect records the words a brace expansion makes of a redirect's
+// target: zsh writes to each of them (> {a,b}), where bash refuses the line.
+func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
+	if v, active, _ := c.wordParts(w, sc); !hasBraceExpansion(v, active) {
+		return
+	}
+	for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
+		if a.tilde {
+			c.tildeUnresolved(sc, pickVia(via, a.via))
+		} else if a.literal && a.val != "" {
+			c.addContentWrite(a.val, sc, pickVia(via, a.via))
+		}
+	}
 }
 
 // splitFields splits v at active blanks, as bash's word splitting does with

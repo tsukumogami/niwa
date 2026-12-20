@@ -143,6 +143,10 @@ const (
 	// a backslash, in the shell text parallel runs without -q: the input's
 	// own quoting then meets the template's.
 	ReasonParallelQuoted = "parallel-quoted-replace"
+	// ReasonParallelNames is ReasonParallelQuoted for braces that are only a
+	// replace string if a --header column has their text as its name, on a
+	// line whose names the walker can't read.
+	ReasonParallelNames = "parallel-header-names"
 	// ReasonParallelPath marks a replace string in a path parallel writes
 	// (--results, --joblog, --tmpdir), which each job fills differently.
 	ReasonParallelPath = "parallel-output-path"
@@ -164,7 +168,7 @@ func ParallelReason(reason string) bool {
 	switch reason {
 	case ReasonParallelOption, ReasonParallelCode, ReasonParallelReplace,
 		ReasonParallelArgSep, ReasonParallelQuoted, ReasonParallelPath,
-		ReasonParallelInputs, ReasonParallelWord:
+		ReasonParallelInputs, ReasonParallelWord, ReasonParallelNames:
 		return true
 	}
 	return false
