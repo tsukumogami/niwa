@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,12 +73,15 @@ func TestReadLivenessVerdict(t *testing.T) {
 		}
 	})
 
-	t.Run("an entry for another session under the prefix is not this one", func(t *testing.T) {
+	// Another session's entry under the prefix isn't this one, and it doesn't
+	// show this one was deleted either: the reading can't tell, so it keeps
+	// the instance (#1409).
+	t.Run("an entry for another session under the prefix is unreadable", func(t *testing.T) {
 		env, instance := livenessFixture(t)
 		writeJob(t, env.JobsDir, livenessSession[:8], `{"sessionId":"aaaaaaaa-9999-4999-8999-999999999999"}`)
 		r := ReadLiveness(ctx, env, LivenessUnit{Agent: "claude", SessionID: livenessSession, InstancePath: instance}, nil)
-		if r.Liveness != LivenessGone {
-			t.Fatalf("reading = %+v, want gone", r)
+		if r.Liveness != LivenessUnreadable || !strings.Contains(r.Reason, "another session") {
+			t.Fatalf("reading = %+v, want unreadable naming another session", r)
 		}
 	})
 
@@ -89,12 +93,12 @@ func TestReadLivenessVerdict(t *testing.T) {
 		}
 	})
 
-	t.Run("no jobs directory is gone, as the reap reads it", func(t *testing.T) {
+	t.Run("no jobs directory is unreadable, as the reap reads it", func(t *testing.T) {
 		env, instance := livenessFixture(t)
 		env.JobsDir = ""
 		r := ReadLiveness(ctx, env, LivenessUnit{Agent: "claude", SessionID: livenessSession, InstancePath: instance}, nil)
-		if r.Liveness != LivenessGone {
-			t.Fatalf("reading = %+v, want gone", r)
+		if r.Liveness != LivenessUnreadable || !strings.Contains(r.Reason, "niwa destroy <name>") {
+			t.Fatalf("reading = %+v, want unreadable with the way out", r)
 		}
 	})
 }
