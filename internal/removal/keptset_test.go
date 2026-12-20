@@ -252,7 +252,7 @@ func TestMovedPathsBack(t *testing.T) {
 	inst := keptInstance(t, map[string]string{"bench/results.csv": "a,b\n"})
 	job := keptInstance(t, map[string]string{"notes.md": "n\n"})
 	base := Base{Instance: inst, JobDir: job}
-	files := []KeepFile{{Path: "bench/results.csv"}, {Path: "job:notes.md"}, {Path: "gone/dir/x.txt"}}
+	files := []string{"bench/results.csv", "job:notes.md", "gone/dir/x.txt"}
 
 	if back := MovedPathsBack(base, files); len(back) != 2 || back[0] != "bench/results.csv" || back[1] != "job:notes.md" {
 		t.Fatalf("before the move: back %v, want the two files still there", back)

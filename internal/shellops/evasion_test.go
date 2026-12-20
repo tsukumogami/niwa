@@ -21,17 +21,17 @@ import (
 // make it do more work, doesn't trip it.
 const classifyCPUBound = 2 * time.Second
 
-// classifyCost runs Classify on cmd and returns its result, the CPU time the
-// process used meanwhile and the bytes it allocated. The CPU time counts
-// every thread, the garbage collector's included, so it reads a little over
-// the walk's own; no test in this package runs in parallel with another.
-func classifyCost(t *testing.T, cmd string) (Result, time.Duration, uint64) {
+// classifyCost runs Classify on cmd with opts and returns its result, the CPU
+// time the process used meanwhile and the bytes it allocated. The CPU time
+// counts every thread, the garbage collector's included, so it reads a little
+// over the walk's own; no test in this package runs in parallel with another.
+func classifyCost(t *testing.T, cmd string, opts Options) (Result, time.Duration, uint64) {
 	t.Helper()
 	runtime.GC()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	start := processCPU(t)
-	r := Classify(cmd, testOpts())
+	r := Classify(cmd, opts)
 	cpu := processCPU(t) - start
 	runtime.ReadMemStats(&after)
 	return r, cpu, after.TotalAlloc - before.TotalAlloc
@@ -124,7 +124,7 @@ func TestResolvedValueSizeCap(t *testing.T) {
 			if len(cmd) > MaxInput {
 				t.Fatalf("input is %d bytes, want at most MaxInput", len(cmd))
 			}
-			r, cpu, alloc := classifyCost(t, cmd)
+			r, cpu, alloc := classifyCost(t, cmd, testOpts())
 			t.Logf("%s: %d input bytes, %v CPU, %d KB allocated, %q", levels, len(cmd), cpu, alloc>>10, summary(r))
 			if !r.Unresolved() {
 				t.Errorf("Classify(%s) = %q, want an unresolved operation", levels, summary(r))
@@ -235,7 +235,7 @@ func TestWordListsStayLinear(t *testing.T) {
 			if len(tc.cmd) > MaxInput {
 				t.Fatalf("input is %d bytes, want at most MaxInput", len(tc.cmd))
 			}
-			r, cpu, alloc := classifyCost(t, tc.cmd)
+			r, cpu, alloc := classifyCost(t, tc.cmd, testOpts())
 			t.Logf("%s: %d input bytes, %v CPU, %d KB allocated, %q", tc.name, len(tc.cmd), cpu, alloc>>10, summary(r))
 			if cpu > classifyCPUBound {
 				t.Errorf("Classify(%s) took %v of CPU, want at most %v", tc.name, cpu, classifyCPUBound)
@@ -616,18 +616,18 @@ func scopeCopyInput(vars, units, shape int) string {
 }
 
 // TestUnmatchedBracesLinear covers a line of unmatched { up to MaxInput:
-// the brace scan must stay linear.
+// the brace scan must stay linear. A scan that looks for each {'s match on its
+// own takes over ten seconds of CPU on either line, without the race detector.
 func TestUnmatchedBracesLinear(t *testing.T) {
 	for _, cmd := range []string{
 		"echo " + strings.Repeat("{", MaxInput-5),
 		"echo " + strings.Repeat("{a,", (MaxInput-5)/3),
 	} {
-		start := time.Now()
-		r := Classify(cmd, testOpts())
-		if elapsed := time.Since(start); elapsed > time.Second {
-			t.Errorf("Classify(%d bytes of %q...) took %v, want well under a second", len(cmd), cmd[5:8], elapsed)
+		r, cpu, _ := classifyCost(t, cmd, testOpts())
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[5:8], cpu, classifyCPUBound)
 		}
-		t.Logf("%q...: %q", cmd[5:8], summary(r))
+		t.Logf("%q...: %v CPU, %q", cmd[5:8], cpu, summary(r))
 	}
 }
 

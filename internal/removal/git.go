@@ -1306,10 +1306,13 @@ func (e *Env) lsRemoteRefs(ctx context.Context, r repoDirs, dir, url string) ([]
 	return parseLsRemoteRefs(out)
 }
 
-// statusEntry is one git status --porcelain=v2 entry: its kind and path.
+// statusEntry is one git status --porcelain=v2 entry: its kind and path, and
+// for a "changed" one its two state letters, the index's then the work
+// tree's ("." for unchanged).
 type statusEntry struct {
-	Kind string // "changed", "renamed", "unmerged" or "untracked"
+	Kind string // "changed", "renamed", "unmerged", "untracked" or "ignored"
 	Path string
+	XY   string
 }
 
 // parseStatus reads git status --porcelain=v2 -z output. A record that
@@ -1348,7 +1351,11 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 		if len(parts) != fields+1 || parts[fields] == "" {
 			return nil, fmt.Errorf("status has a record that does not parse: %q", rec)
 		}
-		entries = append(entries, statusEntry{Kind: kind, Path: parts[fields]})
+		en := statusEntry{Kind: kind, Path: parts[fields]}
+		if kind == "changed" {
+			en.XY = parts[1]
+		}
+		entries = append(entries, en)
 		if rec[0] == '2' {
 			// A rename's original path is the next NUL-terminated field.
 			i++

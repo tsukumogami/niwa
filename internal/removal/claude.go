@@ -108,9 +108,22 @@ func JobDirFor(jobsRoot, id string) string {
 	return ""
 }
 
-// vetJobDirFor is JobDirFor for the vet alone: the one directory that is
-// named by the id or whose name is a leading slice of the id at least 8
-// characters long. The exact name and every leading slice are counted
+// FindJobDir is JobDirFor, with whether an empty result means the session's
+// job directory is gone: the jobs root was listed and nothing in it matches
+// the id. gone is false whenever niwa can't say that, as for an id JobDirFor
+// takes no directory for, an empty one included, a jobs root that can't be
+// listed, or a match that turned up between the two reads.
+func FindJobDir(jobsRoot, id string) (dir string, gone bool) {
+	if dir = JobDirFor(jobsRoot, id); dir != "" || jobsRoot == "" || !validJobID(id) {
+		return dir, false
+	}
+	found, err := vetJobDirFor(jobsRoot, id)
+	return "", err == nil && found == ""
+}
+
+// vetJobDirFor is JobDirFor for the vet, and for FindJobDir to tell a missing
+// directory from an unreadable root: the one directory that is named by the
+// id or whose name is a leading slice of the id at least 8 characters long. The exact name and every leading slice are counted
 // together. Claude Code writes the job directory under the short id and
 // claude rm removes that one, so a second directory, the full id's
 // included, means the vet can't tell that the directory it checks is the

@@ -195,11 +195,12 @@ func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
 	unit := removal.Unit{
 		Name:           u.Name,
 		InstancePath:   u.InstancePath,
-		JobDir:         jobDirFor(a.jobsDir, u.SessionID),
 		Liveness:       l,
 		LivenessReason: reason,
+		SessionID:      u.SessionID,
 		Sessions:       sessions,
 	}
+	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.jobsDir, u.SessionID)
 	unit.LaunchRecord, _ = unitLaunchRecord(a.root, u.InstancePath)
 	v := evaluateFunc(a.ctx, unit, a.unitPolicy(u.InstancePath))
 	if a.ctx.Err() != nil {

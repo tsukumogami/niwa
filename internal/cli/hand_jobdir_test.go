@@ -4,7 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 // The job directory of a session that cleanup or destroy passes to claude rm
@@ -80,6 +84,59 @@ func TestCleanupKeepsUnpushedWorkInTheJobDirectory(t *testing.T) {
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	assertJobDirWorkKept(t, clone, err)
 	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// discardJobPath writes a discard record of p for the cleanup fixture's
+// instance, as niwa discard would have for its session.
+func discardJobPath(t *testing.T, f *cleanupFixture, p string) {
+	t.Helper()
+	now := time.Now()
+	err := removal.WriteDiscard(removal.NewLedgerStore(userHomeDir(), f.root), f.inst, removal.DiscardRecord{
+		Paths: []removal.DiscardPath{{Path: p, Owner: "dana", WrittenAt: now.UTC(), SessionID: tgtAlpha.sessionID}},
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// cleanup never acts on a discard, so one naming a file in a job directory
+// that is gone doesn't stop it.
+func TestCleanupGoesAheadWithADiscardInAJobDirectoryThatIsGone(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	discardJobPath(t, f, "job:notes.md")
+	if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.sessionID[:8])); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, _, err := f.run(t, tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(f.inst); !os.IsNotExist(err) {
+		t.Errorf("the instance is still there: %v", err)
+	}
+}
+
+// With the job directory there, the discard releases nothing for cleanup: an
+// untracked file it names still refuses the command, for the file itself.
+func TestCleanupReleasesNothingForADiscardInTheJobDirectory(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	clone := jobDirRepo(t, f.root, filepath.Join(f.jobs, tgtAlpha.sessionID[:8]))
+	work := filepath.Join(clone, "work.txt")
+	writeTestFile(t, work, "work\n")
+	discardJobPath(t, f, "job:tmp/app/work.txt")
+	deletingClaudeRm(t, f.jobs)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if _, serr := os.Stat(work); serr != nil {
+		t.Fatalf("the file is gone: %v (cleanup returned %v)", serr, err)
+	}
+	wr, _ := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	if !strings.Contains(wr.Detail, "work.txt") || strings.Contains(wr.Detail, "discard record") {
+		t.Errorf("the refusal should name work.txt and not the discard record:\n%s", wr.Detail)
+	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
 
