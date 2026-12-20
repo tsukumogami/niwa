@@ -125,3 +125,44 @@ func readSteps(t *testing.T, path string) []string {
 	}
 	return strings.Fields(string(b))
 }
+
+// TestReapVerdictOnlyLineTrimsNothing is the trim half of the test above:
+// a kept unit with an idle build tree, which an acting reap trims, keeps
+// that tree under niwa reap --verdict-only, and the pre-removal command is
+// never asked under the trim step.
+func TestReapVerdictOnlyLineTrimsNothing(t *testing.T) {
+	f, target := newTrimFixture(t)
+	markers := canonicalTempDir(t)
+	steps := filepath.Join(markers, "steps")
+	f.appendConfig(t, "\n[session.before_remove]\ncommand = \"echo $NIWA_REMOVE_STEP >> "+steps+"\"\n")
+
+	text, errOut, err := runReapCommand(t, f.root, "--verdict-only")
+	if err != nil {
+		t.Fatalf("niwa reap --verdict-only: %v\n%s", err, errOut)
+	}
+	if !strings.Contains(text, "tools/app/target/") {
+		t.Fatalf("the verdict doesn't name the idle build tree, so the fixture tests nothing:\n%s", text)
+	}
+	for _, p := range []string{"CACHEDIR.TAG", filepath.Join("debug", "deps", "app.o")} {
+		if _, err := os.Lstat(filepath.Join(target, p)); err != nil {
+			t.Errorf("niwa reap --verdict-only removed target/%s: %v", p, err)
+		}
+	}
+	if len(*f.destroyed) != 0 {
+		t.Errorf("destroyed %v; niwa reap --verdict-only removes nothing", *f.destroyed)
+	}
+	if asked := readSteps(t, steps); slices.Contains(asked, removeStepTrim) {
+		t.Errorf("the pre-removal command was asked under the trim step: %v", asked)
+	}
+
+	// The same fixture under an acting reap trims the tree.
+	if _, errOut, err := runReapCommand(t, f.root); err != nil {
+		t.Fatalf("niwa reap: %v\n%s", err, errOut)
+	}
+	if _, err := os.Lstat(target); err == nil {
+		t.Errorf("the acting reap did not trim %s", target)
+	}
+	if !slices.Contains(readSteps(t, steps), removeStepTrim) {
+		t.Errorf("the acting reap never asked the trim step: %v", readSteps(t, steps))
+	}
+}

@@ -111,8 +111,11 @@ type Input struct {
 	// help form.
 	NiwaFlags FlagTable
 	// Text is the command line as the tool call gave it, before any
-	// parsing, which the bind-root word check reads (BindRootWord). Empty
-	// for a call that isn't a command line.
+	// parsing, which the bind-root word check reads (BindRootWord), and
+	// which the verdict-only reap check compares whole (ReapVerdictOnly).
+	// Empty for a call that isn't a command line; a caller that leaves it
+	// empty gets no verdict-only lift, so niwa reap --verdict-only stays
+	// denied there.
 	Text string
 }
 

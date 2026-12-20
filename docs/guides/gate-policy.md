@@ -804,7 +804,8 @@ applies in every session, bound or not, under the floor's `niwa reap` rule
 and under a workspace's own `[gate.commands] deny` entry `niwa reap` alike.
 
 The line has to be exactly those three words, with single spaces, and
-nothing else on it. Each of these is still denied:
+nothing else on it; only blank space before or after the line is ignored.
+Each of these is still denied:
 
 - `niwa reap` alone, or with any other flag or argument: `--json`, an
   instance name, `--no-progress`, `--help`;
@@ -824,11 +825,15 @@ the line denied, and an `ask` rule naming `niwa reap` or `niwa` still asks.
 A verdict-only reap does ask the workspace's own commands their questions:
 the `[session.before_remove]` command, under the `destroy` step a destroy's
 preflight uses, and the `[session.over]` command. Those are the workspace's
-own commands; niwa writes nothing on their answers and runs no
+own commands, so "removes nothing" is a promise about niwa, not about
+what a workspace's command does when asked. niwa itself writes nothing on
+their answers, deletes no instance, trims no build tree and runs no
 `[session.on_reap]` command. A test runs the line against a workspace an
 acting reap clears and fails when niwa removes or changes anything there;
 the only thing a verdict-only pass may leave behind is the empty working
-directory `~/.niwa/w-<key>/scratch` it judges in.
+directory `~/.niwa/w-<key>/scratch` it judges in. A second test runs it
+against a kept unit with an idle build tree an acting reap trims, and
+fails when the tree goes.
 
 ### Layers
 
