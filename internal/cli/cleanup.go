@@ -99,10 +99,14 @@ included, is refused before anything else is checked, and the refusal names
 the cleanup a person runs, from a terminal outside any agent session: a
 niwa cleanup typed after ! in an agent session runs as that session.
 
-Every check runs before anything is removed. A session that is still running
+Every check runs before anything is removed, and one run reports everything
+that blocks the cleanup, each with what clears it. A check that couldn't be
+made because an earlier one failed is named as not checked. Cleanup never
+stops a session or ends a process itself. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
 read, an instance another session uses or might, an instance a live process
-is using, and an instance the workspace's before-removal gate keeps. The gate
+is using (each is named by its pid, program and first argument), and an
+instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it. An instance holding work
 that isn't pushed is refused with the work listed, and the refusal names
 niwa cleanup --discard-unpushed <target> as what a session above it in
@@ -422,9 +426,9 @@ var cleanupPlace = func(root string) attribution.Attribution { return callerplac
 // and the look at the instance directory on disk run first, before the
 // instance's lock is taken. Under the lock it then reads the
 // session's state and the other sessions that name the instance, before
-// cleanupInstance asks the gate and removes anything. wsSet says cleanup was
-// given --workspace, so the stop command a running session's refusal suggests
-// names the workspace root too.
+// cleanupInstance makes the remaining checks and removes anything. wsSet says
+// cleanup was given --workspace, so the stop command a running session's
+// refusal suggests names the workspace root too.
 //
 // The checks under the lock report everything they find in one refusal
 // (cleanupBlockers). A refusal that comes before them names them all as not

@@ -607,10 +607,11 @@ func TestCleanupRecordFaultsUseStopsWords(t *testing.T) {
 	}
 }
 
-// The session's own state is read before anything else is asked: a running
-// session refuses session-running, pointing at niwa stop; a state that can't
-// be read refuses state-unknown; another session working in the instance
-// refuses instance-shared. Nothing is listed or removed.
+// The session's own state comes first in the refusal: a running session
+// refuses session-running, pointing at niwa stop; a state that can't be read
+// refuses state-unknown; another session working in the instance refuses
+// instance-shared. The gate is still asked and the processes still listed,
+// once each, and nothing is removed.
 func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -649,11 +650,12 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 				t.Errorf("detail %q carries the listing's own error", wr.Detail)
 			}
 			assertCleanupKeptAll(t, f, tgtAlpha)
-			if f.procCalls != 0 {
-				t.Errorf("processes listed %d times before the session's state was settled", f.procCalls)
+			if f.procCalls != 1 {
+				t.Errorf("processes listed %d times, want once", f.procCalls)
 			}
-			if got := readCleanupLog(t, gateLog); got != "" {
-				t.Errorf("the gate was asked: %q", got)
+			want := fmt.Sprintf("%s %s %s\n", removeStepDestroy, f.inst, tgtAlpha.sessionID)
+			if got := readCleanupLog(t, gateLog); got != want {
+				t.Errorf("gate log = %q, want %q", got, want)
 			}
 		})
 	}
@@ -771,8 +773,8 @@ func TestCleanupReadsAnActivityAgentThroughReapsRule(t *testing.T) {
 	out, _, err := f.run(t, "--json", tgtDelta.sessionID)
 	assertCleanupRefused(t, out, err, tgtDelta.sessionID, retaskStateUnknown)
 	assertCleanupKeptAll(t, f, tgtDelta)
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times", f.procCalls)
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times, want once", f.procCalls)
 	}
 }
 
@@ -836,8 +838,8 @@ func TestCleanupAsksTheGateWithTheDestroyStep(t *testing.T) {
 	if got := readCleanupLog(t, gateLog); got != want {
 		t.Errorf("gate log = %q, want %q", got, want)
 	}
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times after the gate refused", f.procCalls)
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times after the gate refused, want once", f.procCalls)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
@@ -2264,14 +2266,17 @@ func countCleanupAsideRenames(t *testing.T) *int {
 
 // assertCleanupRefusalMembers checks out's refusal document carries only the
 // members a cleanup-incomplete refusal carried before worktrees were moved
-// aside.
-func assertCleanupRefusalMembers(t *testing.T, out string) {
+// aside, and those in also.
+func assertCleanupRefusalMembers(t *testing.T, out string, also ...string) {
 	t.Helper()
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
 	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true, "removal_answer": true}
+	for _, k := range also {
+		allowed[k] = true
+	}
 	for k := range raw {
 		if !allowed[k] {
 			t.Errorf("refusal document carries member %q", k)
@@ -2862,7 +2867,8 @@ func TestCleanupRefusesAJournalPairItCantPutBack(t *testing.T) {
 
 			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
-			assertCleanupRefusalMembers(t, out)
+			// It comes before every check, so the document names them.
+			assertCleanupRefusalMembers(t, out, "blockers", "not_checked")
 			assertCleanupNothingAttempted(t, doc)
 			assertCleanupKeptAll(t, f, tgtAlpha)
 			if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0] != bad {

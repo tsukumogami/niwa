@@ -2142,9 +2142,12 @@ worktree is removed. `niwa destroy` asks it
 once per instance before any prompt, and lists its reason with every other one
 it found instead of printing the `niwa: kept` line; `--force` overrides it.
 `niwa cleanup` asks it with step `destroy`, as `niwa destroy` does, with the
-session's id and those of any other finished sessions mapped to the instance,
-after its own checks of the session's state and before the process listing,
-the unpushed-work scan and any removal. A refusal there refuses the cleanup
+session's id and those of every other session mapped to the instance, after
+its own checks of the session's state and before the process listing, the
+unpushed-work scan and any removal. It is asked even when the session is still
+running, so one refusal lists everything that blocks the cleanup; only a
+session record niwa can't read or pass on keeps it from being asked, and the
+refusal then says so. A refusal there refuses the cleanup
 with `removal-gate` and the gate's reason, and nothing is removed;
 `--discard-unpushed` doesn't override it.
 

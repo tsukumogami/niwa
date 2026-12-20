@@ -172,6 +172,7 @@ func TestCleanupReportsEverySessionSharingTheInstance(t *testing.T) {
 	f.seed(t, tgtAlpha)
 	for _, s := range []tgtSession{tgtBeta, tgtGamma} {
 		s.instanceName = tgtAlpha.instanceName
+		s.withMapping = true
 		tgtSeed(t, f.root, s)
 		f.job(t, s.sessionID, stopJob(s.sessionID, stopJobIdle))
 	}
