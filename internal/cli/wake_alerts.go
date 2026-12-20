@@ -57,17 +57,32 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 		return observe.WakeAlertWakeLimit, rec.WakesSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateSpent && rec.Reason == wakeReasonOutcomeLost:
 		return observe.WakeAlertOutcomeLost, rec.WaitID, true
+	case rec.StoppedLive && rec.State == wake.StateSentUnconfirmed && rec.Reason == retaskDirNotTrusted:
+		return observe.WakeAlertTurnSaved, rec.WaitID, true
+	case rec.StoppedLive && (rec.State == wake.StateSentUnconfirmed || rec.State == wake.StateHeld && rec.Reason == wakeReasonTurnUnconfirmed):
+		return observe.WakeAlertTurnUnconfirmed, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonTranscriptDirGone:
+		return observe.WakeAlertTranscriptDirGone, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonHooksMissing:
+		return observe.WakeAlertHooksMissing, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonDirNotTrusted:
+		return observe.WakeAlertDirNotTrusted, rec.WaitID, true
 	}
 	return "", "", false
 }
 
 // wakeAlertNeedsSwitch reports whether an alert of kind goes out only while
-// the wake switch is on. The overdue and wake-limit alerts tell a person a
-// wake is waiting on them, which means nothing on a host where nobody turned
-// the wake pass on. A lost wake was claimed while the switch was on, so its
-// alert goes out whatever the switch says now.
+// the wake switch is on. The overdue, wake-limit and held alerts tell a
+// person a wake is waiting on them, which means nothing on a host where
+// nobody turned the wake pass on. A lost wake was claimed, and a session
+// stopped live was stopped, while the switch was on, so their alerts go out
+// whatever the switch says now.
 func wakeAlertNeedsSwitch(kind string) bool {
-	return kind != observe.WakeAlertOutcomeLost
+	switch kind {
+	case observe.WakeAlertOutcomeLost, observe.WakeAlertTurnUnconfirmed, observe.WakeAlertTurnSaved:
+		return false
+	}
+	return true
 }
 
 // wakeSwitchOn reports whether the wake switch reads on, strictly.

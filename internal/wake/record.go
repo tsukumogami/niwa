@@ -74,6 +74,12 @@ type Record struct {
 	// being stopped (own-task), as the waits document printed it. Only such
 	// a hold sets it; it is display text from the workspace's command.
 	Task string `json:"task,omitempty"`
+	// StoppedLive says the wake stopped the session while it was live and
+	// idle, so a turn that wasn't confirmed left a session niwa stopped.
+	// CutShort says a message reached the session between the last read and
+	// the stop, so the stop cut that message's turn short.
+	StoppedLive bool `json:"stopped_live,omitempty"`
+	CutShort    bool `json:"cut_short,omitempty"`
 }
 
 // AddWake is the count after one more wake at now: Wakes plus one, and

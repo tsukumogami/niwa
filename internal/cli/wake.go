@@ -178,7 +178,13 @@ var wakeOnCmd = &cobra.Command{
 	Long: `Turn the wake pass on for this host.
 
 Turning it on is a person's decision: from then on niwa sends dispatched
-sessions a turn of its own when their koto wait comes true. on refuses,
+sessions a turn of its own when their koto wait comes true. A session that
+has ended is started again with its turn; one that is up but idle, with no
+dialog open, nothing in the background, no message queued and no person's
+turn in the last 15 minutes, is stopped and resumed with it, the way niwa
+retask does it. on shows these terms before it asks for the code, and the
+marker records which terms were accepted: a marker written under older
+terms still wakes ended sessions but stops no running one. on refuses,
 writing nothing, unless niwa places its caller as a person at a terminal,
 outside every agent session. It shows a code on the controlling terminal
 and goes on only once you type it, then writes ~/.niwa/wake/on, readable by
@@ -333,6 +339,11 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 			by += " (principal " + safeText(s.OnBy.Principal) + ")"
 		}
 		fmt.Fprintf(out, "switch: on, turned on by %s at %s\n", by, s.OnAt.UTC().Format(time.RFC3339))
+		if !s.StopsIdle() {
+			fmt.Fprintln(out, "switch: on under older terms, which don't let niwa stop an idle session; ended sessions are still woken; run niwa wake on again to accept the current terms")
+		} else if _, b := wake.StopsAllowed(home, s); b != nil {
+			fmt.Fprintln(out, stopsBlockedStatus(b))
+		}
 	case errors.Is(err, os.ErrNotExist):
 		fmt.Fprintln(out, "switch: off; nobody has turned the wake pass on for this host")
 	default:
@@ -364,6 +375,7 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 			line += "; the wake was lost, and niwa retask delivers the lost turn"
 		}
 		if rec, err := wake.ReadRecord(home, c.SessionID); err == nil {
+			line += stoppedLiveStatus(rec)
 			line += wakeAlertStatus(home, c.SessionID, rec)
 		}
 		fmt.Fprintln(out, line)
@@ -400,6 +412,42 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 	return nil
 }
 
+// stoppedLiveStatus says, for a record of a wake that stopped the session
+// while it was live and idle, what the stop did beyond the state word.
+func stoppedLiveStatus(rec wake.Record) string {
+	if !rec.StoppedLive {
+		return ""
+	}
+	s := ""
+	switch rec.State {
+	case wake.StateDelivered:
+		s = "; niwa stopped it while it was idle and resumed it with its turn"
+	case wake.StateSentUnconfirmed:
+		if rec.Reason == retaskDirNotTrusted {
+			s = "; niwa stopped it while it was idle, and Claude Code refused to start it again in a directory it doesn't trust; its turn is saved and arrives when the session next starts"
+		} else {
+			s = "; niwa stopped it while it was idle, and its turn wasn't confirmed"
+		}
+	}
+	if rec.CutShort {
+		s += "; a message reached it right before the stop, and the stop cut that turn short"
+	}
+	return s
+}
+
+// stopsBlockedStatus is the status line for a stops block: which session's
+// stop wasn't confirmed, and what lets stops go on.
+func stopsBlockedStatus(b *wake.StopsBlocked) string {
+	if b.SessionID == "" {
+		return "stops: blocked, the block can't be read (" + safeText(b.Reason) + "); niwa stops no running session until niwa wake on is run again; ended sessions are still woken"
+	}
+	what := "niwa stopped session " + b.SessionID + " and its turn wasn't confirmed"
+	if b.TurnSaved {
+		what = "niwa stopped session " + b.SessionID + ", and Claude Code refused to start it again in a directory it doesn't trust; its turn is saved and arrives when the session next starts"
+	}
+	return "stops: blocked since " + b.At.UTC().Format(time.RFC3339) + ": " + what + "; niwa stops no running session until niwa wake on is run again; ended sessions are still woken"
+}
+
 // wakeReleaseText is what releases a held wake, as the end of its status
 // line: empty for a reason no person's act releases.
 func wakeReleaseText(home, sessionID, reason string) string {
@@ -408,6 +456,19 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; sent once niwa wake on is run"
 	case wakeReasonRunning:
 		return "; still running; woken once its process ends"
+	case wakeReasonStopsBlocked:
+		return "; idle with nothing in flight, but niwa stops no running session on this host since a stop's turn wasn't confirmed; niwa wake on lets stops go on, or it is woken once its process ends"
+	case wakeReasonTurnUnconfirmed:
+		return "; niwa stopped it while it was idle, and its turn wasn't confirmed; look at the session, and a later pass wakes it as an ended session"
+	case wakeReasonTranscriptDirGone:
+		return "; its transcript directory is gone, so niwa can't wake it; niwa retask names what to do"
+	case wakeReasonHooksMissing:
+		return "; its instance's niwa hooks are missing, so niwa can't wake it; niwa apply in its instance puts them back"
+	case wakeReasonDirNotTrusted:
+		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.State == wake.StateSentUnconfirmed {
+			return ""
+		}
+		return "; Claude Code doesn't trust the directory it would start in, so niwa can't wake it; niwa retask names how to have it trusted"
 	case wakeReasonRunningOverdue:
 		return "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
 	case wakeReasonKeptUp:
@@ -502,9 +563,30 @@ func wakeOnRefusalFor(a attribution.Attribution) error {
 
 // confirmWakeOn asks the person at the controlling terminal to type the code
 // before the switch is written.
+// wakeOnTerms is what niwa wake on shows a person before they type the code:
+// the current terms, wake.CurrentTerms, which the switch file records.
+const wakeOnTerms = `This is for this host only, and nothing else needs it turned on to work.
+
+Turning the wake pass on lets niwa give a dispatched session a turn of
+its own when its koto wait comes true:
+  - A session that has ended is started again with that turn.
+  - A session that is still up but idle is stopped and resumed with
+    that turn, the way niwa retask does it, but only when no dialog is
+    open, nothing runs in the background, no message is queued, and
+    nobody has sent it anything in the last 15 minutes. Anyone watching
+    that session sees it stop and start again, and text typed into it
+    but not sent may be lost.
+  - A session with background work or an open dialog, and a niwa watch
+    review, is never stopped. niwa holds its turn and alerts a person
+    when an alert route is set.
+  - If niwa stops a session and can't confirm it started again, it
+    alerts a person and stops no more running sessions on this host
+    until you run niwa wake on again. Ended sessions are still woken.
+niwa wake off turns all of this off.
+`
+
 func confirmWakeOn() error {
-	show := "turning the wake pass on lets niwa send a dispatched session a turn of its own when its koto wait comes true."
-	switch err := confirmOnTerminal(show, "turn the wake pass on"); {
+	switch err := confirmOnTerminal(wakeOnTerms, "turn the wake pass on"); {
 	case err == nil:
 		return nil
 	case errors.Is(err, errNoTerminal):
@@ -1038,17 +1120,41 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 		}
 		force = !slots.wait(ctx, d.index, deadline) || reruns+1 >= wakeSlotReruns
 	}
+	if !w.claimed {
+		// A live idle session's run takes its slot before the stop; a run
+		// refused before its claim hands it back.
+		w.giveSlot()
+	}
 	switch {
 	case err == nil && res.Outcome == retaskDelivered:
 		refreshActivityCheckpointAs(ctx, v.Root, v.SessionID, v.running(), "wake", io.Discard)
-		fmt.Fprintf(out, "%s: woken for wait %s\n", c.SessionID, a.WaitID)
+		if res.CutShort {
+			fmt.Fprintf(out, "%s: stopped and woken for wait %s; a message reached it right before the stop, and the stop cut that turn short\n", c.SessionID, a.WaitID)
+		} else if w.stopIdle && res.Stopped {
+			fmt.Fprintf(out, "%s: stopped and woken for wait %s\n", c.SessionID, a.WaitID)
+		} else {
+			fmt.Fprintf(out, "%s: woken for wait %s\n", c.SessionID, a.WaitID)
+		}
 		return
 	}
 	reason := res.State
 	if reason == "" {
 		reason = refusalWord(err)
 	}
+	if w.stopIdle && res.Stopped {
+		// niwa stopped the session and its turn isn't confirmed: no more
+		// running sessions are stopped on this host until a person allows
+		// it, and the record makes the alert due on this pass.
+		if serr := w.stopUnconfirmed(v, res); serr != nil {
+			fmt.Fprintf(wakeStopsOut, "niwa wake: %v\n", serr)
+		}
+		fmt.Fprintf(out, "%s: stopped for wait %s, and its turn wasn't confirmed: %s; niwa stops no more running sessions on this host until niwa wake on is run again\n", c.SessionID, a.WaitID, reason)
+		return
+	}
 	if held := w.settleKeptUp(ctx, v, reason); held != "" {
+		reason = held
+	}
+	if held := w.settleStuck(v, reason, res); held != "" {
 		reason = held
 	}
 	if reason == wakeReasonPassFull {

@@ -10,7 +10,9 @@ package observe
 // Each goes out once; it has no repeats and no cleared message, and the wake
 // keeps its own marks of what it sent, never this package's alert store.
 
-// The kinds of wake alert, spelt as the wake hold reasons they follow.
+// The kinds of wake alert, spelt as the wake hold reasons they follow, but
+// for turn-saved, the turn-unconfirmed case whose turn is kept for the
+// session's next start.
 const (
 	// WakeAlertOutcomeLost is a wake a run claimed and never settled: the
 	// wait is spent and gets no wake, and niwa retask delivers one by hand.
@@ -25,6 +27,18 @@ const (
 	// three passes by a background shell or Monitor with a met item of its
 	// wait.
 	WakeAlertKeptUpOverdue = "kept-up-overdue"
+	// WakeAlertTurnUnconfirmed is a session the pass stopped while it was
+	// live and idle, whose turn it couldn't confirm: no more running
+	// sessions are stopped on the host until a person runs niwa wake on.
+	WakeAlertTurnUnconfirmed = "turn-unconfirmed"
+	// WakeAlertTurnSaved is the same stop when Claude Code refused to start
+	// the session in its directory afterwards: the turn is saved and arrives
+	// when the session next starts, and niwa doesn't send it again.
+	WakeAlertTurnSaved = "turn-saved"
+	// The refusals no later pass clears on its own, each held with its word.
+	WakeAlertTranscriptDirGone = "transcript-dir-gone"
+	WakeAlertHooksMissing      = "hooks-missing"
+	WakeAlertDirNotTrusted     = "dir-not-trusted"
 )
 
 // waitIDMax is how many characters of the wait id an alert keeps. A real
@@ -57,6 +71,21 @@ func WakeAlert(kind, sessionID, waitID, host string) (a Alert, ok bool) {
 	case WakeAlertKeptUpOverdue:
 		title = where + " is kept up by background work with a met wait"
 		body = where + " finished its turn, and a background shell or Monitor has kept it up past three passes with a met item of wait " + wait + ", so the pass hasn't woken it. Look at the session and end the background task if it is done, or let it go on; the session is woken once its process ends. niwa retask sends the turn by hand and stops the session and its background work; niwa stop ends it."
+	case WakeAlertTurnUnconfirmed:
+		title = where + " was stopped by niwa and its turn wasn't confirmed"
+		body = where + " was idle with nothing running when the wake pass stopped it to give it its turn for wait " + wait + ", and niwa couldn't confirm the session started again with that turn. niwa stops no more running sessions on this host until a person runs niwa wake on again; sessions that have ended are still woken. Look at the session: niwa retask or niwa resume starts it again."
+	case WakeAlertTurnSaved:
+		title = where + " was stopped by niwa; its turn arrives at its next start"
+		body = where + " was idle with nothing running when the wake pass stopped it to give it its turn for wait " + wait + ", and Claude Code then refused to start it in its directory, which it doesn't trust. The turn is saved and arrives when the session next starts; niwa doesn't send it again. niwa stops no more running sessions on this host until a person runs niwa wake on again."
+	case WakeAlertTranscriptDirGone:
+		title = where + " can't be woken: its directory is gone"
+		body = where + " has a met item of wait " + wait + ", but its transcript belongs to a directory that is gone, and Claude Code finds a session only from its own directory. The pass holds it; put that directory back and the next pass wakes it."
+	case WakeAlertHooksMissing:
+		title = where + " can't be woken where the workspace's hooks run"
+		body = where + " has a met item of wait " + wait + ", but it can only be continued in a directory where niwa can't tell the workspace's hooks would run, so the pass holds it."
+	case WakeAlertDirNotTrusted:
+		title = where + " can't be woken in an untrusted directory"
+		body = where + " has a met item of wait " + wait + ", but it can only be continued in a directory Claude Code doesn't trust, and niwa doesn't grant that trust by itself. The pass holds it until the directory is trusted."
 	default:
 		return Alert{}, false
 	}

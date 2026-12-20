@@ -48,9 +48,27 @@ import (
 const (
 	wakeReasonSwitchOff = "switch-off"
 	// wakeReasonRunning holds a session the listing shows live and idle with
-	// a met item: the pass never stops it, and wakes it once its process ends.
-	// A session in any other live state is refused with it, holding nothing.
+	// a met item that the pass won't stop (wake_stopidle.go): a review, one
+	// whose job state doesn't state both counts at 0, or any, on a host whose
+	// switch was turned on under older terms. It wakes it once its process
+	// ends. A session in any other live state is refused with it, holding
+	// nothing.
 	wakeReasonRunning = "running"
+	// wakeReasonStopsBlocked holds a live idle session the pass would have
+	// stopped, on a host where an earlier stop's turn wasn't confirmed: no
+	// running session is stopped until a person runs niwa wake on again.
+	wakeReasonStopsBlocked = "stops-blocked"
+	// wakeReasonTurnUnconfirmed records the wake of a session the pass
+	// stopped live whose turn it couldn't confirm before anything was sent:
+	// a person is alerted, and the session, now stopped, is woken as an
+	// ended one on a later pass.
+	wakeReasonTurnUnconfirmed = "turn-unconfirmed"
+	// The refusals retaskCore makes before any stop that no later pass
+	// clears on its own (wakeStuckReasons): the wake is held with retask's
+	// own word, and a person is alerted.
+	wakeReasonTranscriptDirGone = retaskTranscriptDirGone
+	wakeReasonHooksMissing      = retaskHooksMissing
+	wakeReasonDirNotTrusted     = retaskDirNotTrusted
 	// wakeReasonRunningOverdue marks a running hold that has stood for the
 	// same wait for wakeRunningOverdue: a person is alerted.
 	wakeReasonRunningOverdue = "running-overdue"
@@ -152,6 +170,10 @@ type wakeRun struct {
 	// the needs in tags; PreDeliver reads its conditions again.
 	answer   wake.Answer
 	clearing bool
+	// stopIdle says PreStop let a live idle session through to the stop:
+	// PreStopFinal reads its conditions again right before it, and a turn
+	// that isn't confirmed after it blocks further stops on the host.
+	stopIdle bool
 	tags     []string
 	claimed  bool
 	prior    *wake.Record // the record before the claim, nil when none
@@ -218,12 +240,13 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 // caller is the retask caller for the wake, with the turn for answer.
 func (w *wakeRun) caller(answer wake.Answer) retaskCaller {
 	c := retaskCaller{
-		Kind:       retaskCallerWake,
-		Prompt:     wake.TurnText(answer.WaitID, answer.MetItems()),
-		Target:     w.target.SessionID,
-		PreStop:    w.preStop,
-		PreDeliver: w.preDeliver,
-		PostCommit: w.postCommit,
+		Kind:         retaskCallerWake,
+		Prompt:       wake.TurnText(answer.WaitID, answer.MetItems()),
+		Target:       w.target.SessionID,
+		PreStop:      w.preStop,
+		PreStopFinal: w.preStopFinal,
+		PreDeliver:   w.preDeliver,
+		PostCommit:   w.postCommit,
 	}
 	if w.review != nil {
 		// The review's settings are re-applied and checked from disk, as a
@@ -512,10 +535,11 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 		}
 	}
 	if s.State == liveIdle {
-		// The count is read first, so the hold carries it.
-		now := w.now().UTC()
-		w.readCount(s, rec, now)
-		return w.hold(s, rec, met, w.runningHold(rec, now))
+		if h := w.idleStopHold(s, rec); h != nil {
+			// The count is read first, so the hold carries it.
+			w.readCount(s, rec, w.now().UTC())
+			return w.hold(s, rec, met, *h)
+		}
 	}
 	if s.State == liveWaiting {
 		tags, err := w.clearableDialog(s, nil)
@@ -542,6 +566,9 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 			return w.hold(s, rec, met, notArmedHold)
 		}
 		w.clearing = true
+	}
+	if s.State == liveIdle {
+		w.stopIdle = true
 	}
 	if w.review != nil {
 		return w.review.preStop(ctx, s)
@@ -917,31 +944,26 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 		}
 	}
 	now := w.now().UTC()
-	h, err := w.turnLimits(w.readCount(s, rec, now), now)
-	if err != nil {
-		return err
-	}
-	if h != nil {
-		return w.hold(s, rec, met, *h)
-	}
-	if !w.switchOn() {
-		return w.hold(s, rec, met, switchOffHold)
-	}
-	if w.slots != nil {
-		switch w.slots.tryTake(w.slotIndex, w.slotForce) {
-		case slotNotYet:
-			// Never a wait under the instance lock: the run ends here with
-			// no record and no log line, and the delivery waits outside the
-			// lock and runs the wake again.
-			w.slotNotYet = true
-			return errWakeSlotNotYet
-		case slotNone:
-			// Change-only, so a wake deferred pass after pass keeps its
-			// oldest line, the one the next pass's order reads.
-			w.logChanged(wake.Entry{At: now, Event: wake.EventDeferred, Reason: wakeReasonPassFull, Met: met})
-			return wakeRefusal(wakeReasonPassFull, "the %d sends of this pass all went to other wakes; the next pass sends this one first", wakeDeliveriesPerPass)
+	person := w.readCount(s, rec, now)
+	// A live idle session this run stopped is resumed whatever the limits
+	// and the switch read now: they were read right before the stop, and a
+	// message that reached it since, which would start a quiet period, is
+	// the turn the stop cut short, still in the transcript. Leaving it
+	// stopped would be the worse outcome.
+	if !w.stopIdle {
+		h, err := w.turnLimits(person, now)
+		if err != nil {
+			return err
 		}
-		w.slotTaken = true
+		if h != nil {
+			return w.hold(s, rec, met, *h)
+		}
+		if !w.switchOn() {
+			return w.hold(s, rec, met, switchOffHold)
+		}
+	}
+	if err := w.takeSlot(now, met); err != nil {
+		return err
 	}
 	claim := wake.Record{
 		SessionID:        w.target.SessionID,
@@ -970,18 +992,26 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 	}
 	lock := wake.HeldInstanceLock(s.View.InstancePath)
 	now := w.now().UTC()
-	entry := wake.Entry{At: now, Met: w.met}
+	stopped := w.stopIdle && res.Stopped
+	entry := wake.Entry{At: now, Met: w.met, StoppedLive: stopped, CutShort: res.CutShort}
 	sent := res.Outcome == retaskCopyRemoved || res.Outcome == retaskUnconfirmed || retaskWakeSent[res.State]
 	var err error
 	switch {
 	case res.Outcome == retaskDelivered:
-		err = w.settle(lock, wake.StateDelivered, "", now)
+		err = w.settle(lock, wake.StateDelivered, "", now, stopped, res.CutShort)
 		entry.Event, entry.Outcome = wake.EventDelivered, wake.StateDelivered
 	case sent:
 		// A wake ran and niwa can't say it was taken: never send another
 		// for this wait.
-		err = w.settle(lock, wake.StateSentUnconfirmed, res.State, now)
-		entry.Event, entry.Outcome, entry.Reason = wake.EventSentUnconfirmed, wake.StateSentUnconfirmed, res.State
+		reason := res.State
+		if res.TurnSaved && stopped {
+			// Claude Code refused to start the session this run stopped in
+			// a directory it doesn't trust: the turn is saved for its next
+			// start.
+			reason = retaskDirNotTrusted
+		}
+		err = w.settle(lock, wake.StateSentUnconfirmed, reason, now, stopped, res.CutShort)
+		entry.Event, entry.Outcome, entry.Reason = wake.EventSentUnconfirmed, wake.StateSentUnconfirmed, reason
 	default:
 		// Nothing was sent: the record goes back to what it was before the
 		// claim, so a later pass may try again, with the count as this run
@@ -1002,6 +1032,32 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 	return err
 }
 
+// takeSlot takes one of the pass's sends for this run, unless it took one
+// already (a live idle session's run takes it right before the stop, so a
+// full pass never leaves a session it stopped unresumed). A run that finds
+// no slot left is refused pass-full and logs deferred; one that finds an
+// earlier wake unsettled is refused errWakeSlotNotYet, writing nothing.
+func (w *wakeRun) takeSlot(now time.Time, met []string) error {
+	if w.slots == nil || w.slotTaken {
+		return nil
+	}
+	switch w.slots.tryTake(w.slotIndex, w.slotForce) {
+	case slotNotYet:
+		// Never a wait under the instance lock: the run ends here with no
+		// record and no log line, and the delivery waits outside the lock
+		// and runs the wake again.
+		w.slotNotYet = true
+		return errWakeSlotNotYet
+	case slotNone:
+		// Change-only, so a wake deferred pass after pass keeps its oldest
+		// line, the one the next pass's order reads.
+		w.logChanged(wake.Entry{At: now, Event: wake.EventDeferred, Reason: wakeReasonPassFull, Met: met})
+		return wakeRefusal(wakeReasonPassFull, "the %d sends of this pass all went to other wakes; the next pass sends this one first", wakeDeliveriesPerPass)
+	}
+	w.slotTaken = true
+	return nil
+}
+
 // giveSlot hands back the send slot this run took, if it took one.
 func (w *wakeRun) giveSlot() {
 	if w.slotTaken {
@@ -1010,15 +1066,78 @@ func (w *wakeRun) giveSlot() {
 	}
 }
 
-// settle writes the claim's outcome, counting the wake.
-func (w *wakeRun) settle(lock wake.InstanceLock, state, reason string, now time.Time) error {
+// settle writes the claim's outcome, counting the wake, and whether the run
+// stopped the session live and cut a turn short.
+func (w *wakeRun) settle(lock wake.InstanceLock, state, reason string, now time.Time, stoppedLive, cutShort bool) error {
 	rec, err := wake.ReadRecord(w.home, w.target.SessionID)
 	if err != nil {
 		return fmt.Errorf("reading the wake record back to settle it: %w", err)
 	}
 	rec.State, rec.Reason, rec.SettledAt = state, reason, &now
+	rec.StoppedLive, rec.CutShort = stoppedLive, cutShort
 	rec.AddWake(now)
 	return wake.WriteRecord(w.home, lock, rec)
+}
+
+// stopUnconfirmed is what deliverWake does after a run that stopped a live
+// idle session and didn't confirm its turn: it blocks further stops of live
+// sessions on the host, under the switch the stop ran under, and records
+// the session's wake held turn-unconfirmed unless PostCommit already settled
+// it, so the alert goes out on this pass. It takes the instance lock itself,
+// as settleKeptUp does; a lock it can't take leaves the record as it is,
+// and the block still stands.
+func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
+	sw, _ := w.readSw(w.home)
+	berr := wake.BlockStops(w.home, wake.StopsBlocked{
+		SessionID:  w.target.SessionID,
+		WaitID:     w.target.WaitID,
+		Reason:     res.State,
+		TurnSaved:  res.TurnSaved,
+		At:         w.now(),
+		SwitchOnAt: sw.OnAt,
+	})
+	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	if err != nil {
+		return errors.Join(berr, err)
+	}
+	if release != nil {
+		defer release()
+	}
+	rec, err := w.readRecord()
+	if err != nil {
+		return errors.Join(berr, err)
+	}
+	if rec != nil && rec.WaitID == w.target.WaitID && rec.State == wake.StateSentUnconfirmed {
+		// PostCommit settled it and marked it stopped live.
+		return berr
+	}
+	if rec != nil && rec.State == wake.StateClaimed {
+		return berr
+	}
+	now := w.now().UTC()
+	held := wake.Record{
+		SessionID:        w.target.SessionID,
+		WaitID:           w.target.WaitID,
+		RunningSessionID: v.running(),
+		Instance:         v.InstancePath,
+		State:            wake.StateHeld,
+		Reason:           wakeReasonTurnUnconfirmed,
+		Met:              w.met,
+		HeldSince:        &now,
+		StoppedLive:      true,
+		CutShort:         res.CutShort,
+	}
+	if rec != nil {
+		held.Wakes, held.WakesSince = rec.Wakes, rec.WakesSince
+		if held.Met == nil && rec.WaitID == w.target.WaitID {
+			held.Met = rec.Met
+		}
+	}
+	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(v.InstancePath), held); err != nil {
+		return errors.Join(berr, fmt.Errorf("the stopped session's wake couldn't be recorded: %w", err))
+	}
+	w.log(wake.Entry{At: now, Event: wake.EventHeld, Reason: wakeReasonTurnUnconfirmed, Met: held.Met})
+	return berr
 }
 
 // wakePersonTurnOf is the person's last turn in the session s names, at now,

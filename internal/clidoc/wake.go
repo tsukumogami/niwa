@@ -51,7 +51,11 @@ func WakeUnknownReasons() []Reason {
 // the wake pass held, refused or put off a session's wake. A refused line
 // may also carry a retask refusal word, from the retask path the wake runs
 // through, and a niwa watch review's record and held line may carry one of
-// four: no-session-id, invalid-record, options-drift and settings-drift.
+// four: no-session-id, invalid-record, options-drift and settings-drift. Any
+// session's record and held line may carry transcript-dir-gone, hooks-missing
+// or dir-not-trusted, retask's refusals that no later pass clears on its own,
+// and a sent-unconfirmed record of a session the wake stopped live may carry
+// dir-not-trusted when its turn is saved for its next start.
 // Adding a word here without adding it to the "Wake hold reasons" table of
 // docs/guides/program-results.md fails the page test.
 const (
@@ -75,11 +79,13 @@ const (
 	WakeHoldPullClosed       = "pull-closed"
 	WakeHoldNotArmed         = "not-armed"
 	WakeHoldOwnTask          = "own-task"
+	WakeHoldStopsBlocked     = "stops-blocked"
+	WakeHoldTurnUnconfirmed  = "turn-unconfirmed"
 )
 
 var wakeHoldReasons = []Reason{
 	{WakeHoldSwitchOff, "The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake"},
-	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing"},
+	{WakeHoldRunning, "The session is live and idle with a met item, and the wake pass won't stop it: it is a niwa watch review, its job state doesn't state both in-flight counts at 0, or the switch was turned on under older terms that don't allow the stop. It is woken once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing"},
 	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on"},
 	{WakeHoldKeptUp, "The session's turn is over and only a background shell or Monitor keeps its process up, so Claude Code lists it busy; the wake pass never stops it, since the stop would kill that task, and wakes it once its process ends"},
 	{WakeHoldKeptUpOverdue, "The session has been held kept-up for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on"},
@@ -98,6 +104,8 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldPullClosed, "The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again"},
 	{WakeHoldNotArmed, "A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then"},
 	{WakeHoldOwnTask, "The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends"},
+	{WakeHoldStopsBlocked, "The session is live and idle with nothing in flight, but an earlier stop on this host left a session whose turn wasn't confirmed, so the wake pass stops no more running sessions until a person runs niwa wake on again; sessions that have ended are still woken"},
+	{WakeHoldTurnUnconfirmed, "The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and a later pass wakes the now stopped session as an ended one"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in

@@ -1679,13 +1679,52 @@ fails its strict read refuses the wake as `cant-tell`. A transcript that
 can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
 a turn that would release it.
 
-**A session still running.** The pass never stops a live idle or busy
-session: a stop would kill whatever background work keeps it up. When the job listing shows
-a session live and idle and an item of its wait is met, the wake reads the
-wait under the instance's lock and holds the record `running`, with the
-wait id, the met items and `held_since`, and sends nothing. This comes where
-the state check is, after the record and the wait and before the limits
-above, so the switch isn't read for it. A wait that isn't met, has changed
+**A live idle session with nothing in flight.** Under the current terms of
+`niwa wake on`, the pass stops a live idle session whose wait is met and
+resumes it with its turn, the way `niwa retask` does, when all of these
+hold: Claude Code lists it idle; its job state states both in-flight
+counts, tasks and queued, and each is 0 (a missing count, a self-wake, which
+counts as a task, or a done session with no counts doesn't qualify); every
+limit above passes, the quiet period included; it isn't a niwa watch review;
+retask's checks of the transcript, the hooks and the trust pass; and all of
+it reads the same again under the instance lock right before the stop. A
+dispatch prompt isn't a person's turn, so it starts no quiet period. Anyone
+watching the session sees it stop and start again, and text typed into it
+but not sent may be lost.
+
+Once stopped, it's always resumed: the limits and the switch aren't read
+again. The transcript's last turn is read before and after the stop; a
+message that landed in between is still in the transcript, the session is
+resumed with its turn, and the record and the log line carry `cut_short`.
+Both also carry `stopped_live`. When the resume can't be confirmed, niwa
+writes `~/.niwa/wake/stops-blocked`, settles the record `sent-unconfirmed`
+(or holds it `turn-unconfirmed` when nothing was claimed yet), alerts a
+person whatever the switch says, and stops no more running sessions on the
+host until a person runs `niwa wake on` again; ended sessions are still
+woken, and `niwa wake status` prints the block. When Claude Code refuses to
+start the session again because it doesn't trust the directory, the turn
+isn't resent: it's saved and arrives when the session next starts, and the
+record carries `dir-not-trusted` and the alert is `turn-saved`. A refusal
+retask makes before any stop that no later pass can clear
+(`transcript-dir-gone`, `hooks-missing`, `dir-not-trusted`) is held with
+that word and alerted while the switch is on.
+
+A switch turned on by an older niwa carries no terms and reads as the older
+terms: the pass still wakes ended sessions but stops no running one, and
+`niwa wake status` says to run `niwa wake on` again to accept the current
+terms.
+
+**A session still running.** Any other live session is never stopped: a
+review, a session with something in flight, or one under the older terms.
+Claude Code's documentation says background shells and subagents carry over
+a `claude stop`, while a `Monitor` and a subagent's own shells stop; niwa
+hasn't shown that live and doesn't count on it. When the job listing shows
+a session live and idle and an item of its wait is met, but the stop above
+doesn't apply, the wake reads the wait under the instance's lock and holds
+the record `running`, with the wait id, the met items and `held_since`, and
+sends nothing. A stops block holds it `stops-blocked` instead. This comes
+where the state check is, after the record and the wait and before the
+limits above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
 is still refused `busy`. One Claude Code lists as busy because a background
 shell or `Monitor` is running after its turn is held `kept-up`, below. One
@@ -1739,6 +1778,13 @@ The owner can look at the session and end the background task if it is
 done, or let it go on; `niwa retask` sends the turn by hand, but it stops
 the session and kills the task; `niwa stop` ends the session. A niwa watch
 review kept up this way is refused `busy` as before and gets no hold.
+
+Two limits of the six-minute clock: a session that switches between
+`kept-up` and `running`, as when its `Monitor` ends while the process stays
+up, starts the clock again, so its alert can come up to about six minutes
+later; and a pass that reads the session busy mid-turn leaves the `kept-up`
+record and its clock alone, so a session that did a turn between two
+`kept-up` passes can be alerted sooner than six minutes after that turn.
 
 **A session waiting on a settled need's dialog.** The one live session the
 pass stops is one standing on a question dialog whose need was settled
