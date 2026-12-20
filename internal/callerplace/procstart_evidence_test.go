@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -24,6 +25,7 @@ func TestPlaceWithSessionRecordNamesAMissingProcStart(t *testing.T) {
 		{"no procStart field", fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/w","kind":"bg"}`, recordPID, recordSID), true},
 		{"procStart null", fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":null}`, recordPID, recordSID), true},
 		{"procStart empty", recordBodyStarted(recordPID, recordSID, ""), true},
+		{"procStart whitespace only", recordBodyStarted(recordPID, recordSID, " \t "), true},
 		// A record that has the field but names another start was left by
 		// an earlier process: that isn't a missing field.
 		{"another process's start", recordBodyStarted(recordPID, recordSID, formatProcStart(recordStart+60*procStartUnitsPerSecond)), false},
@@ -57,14 +59,27 @@ func TestPlaceWithSessionRecordNamesAMissingProcStart(t *testing.T) {
 // whatever the walk's own evidence was.
 func TestPlaceWithSessionRecordNoProcStartStaysBounded(t *testing.T) {
 	root := recordRoot(t, recordSID, "", recordSID)
-	long := "process 1 is claude " + strings.Repeat("x", attribution.MaxEvidenceBytes-25)
-	placeEnv(t, nil, verdict(AncestryAgent, long), false)
-	t.Cleanup(StubSessionRecord(recordPID, writeRecord(t, fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, recordPID, recordSID))))
-	got := PlaceWithSessionRecord(root)
-	if err := got.Check(workspace.ValidSessionID); err != nil {
-		t.Fatalf("placement %+v can't stand in a record: %v", got, err)
-	}
-	if !strings.Contains(got.Evidence, noProcStartNote) {
-		t.Errorf("evidence %q lacks %q", got.Evidence, noProcStartNote)
+	for _, tc := range []struct{ name, long string }{
+		{"ascii", "process 1 is claude " + strings.Repeat("x", attribution.MaxEvidenceBytes-25)},
+		// Two-byte runes past 200 bytes, so a cut that splits a rune shows.
+		{"multibyte", "process 1 is claude " + strings.Repeat("é", 120)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			placeEnv(t, nil, verdict(AncestryAgent, tc.long), false)
+			t.Cleanup(StubSessionRecord(recordPID, writeRecord(t, fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, recordPID, recordSID))))
+			got := PlaceWithSessionRecord(root)
+			if err := got.Check(workspace.ValidSessionID); err != nil {
+				t.Fatalf("placement %+v can't stand in a record: %v", got, err)
+			}
+			if !strings.Contains(got.Evidence, noProcStartNote) {
+				t.Errorf("evidence %q lacks %q", got.Evidence, noProcStartNote)
+			}
+			if !utf8.ValidString(got.Evidence) {
+				t.Errorf("evidence %q isn't valid UTF-8", got.Evidence)
+			}
+			if len(got.Evidence) > attribution.MaxEvidenceBytes {
+				t.Errorf("evidence holds %d bytes, more than %d", len(got.Evidence), attribution.MaxEvidenceBytes)
+			}
+		})
 	}
 }

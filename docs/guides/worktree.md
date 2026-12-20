@@ -715,6 +715,44 @@ parse, an internal error, a timeout, or a niwa too old to have the subcommand
 all let the call proceed, with any error on stderr. It blocks only by exiting 2,
 which Claude Code honors in every permission mode.
 
+### Claude Code's own isolation checks
+
+Once a session has moved into a worktree, Claude Code itself restricts where
+it may run git. A refusal that starts like this comes from Claude Code, not
+from niwa, whose refusals start with `niwa:`:
+
+```text
+This session is isolated in the worktree <worktree>, but this command runs git outside it, in the shared checkout or another worktree (<other checkout>). Refusing to run it
+```
+
+Claude Code's docs describe the check under
+[How Claude Code enforces isolation](https://code.claude.com/docs/en/worktrees#how-claude-code-enforces-isolation)
+and the message under
+[Command blocked by the worktree isolation checks](https://code.claude.com/docs/en/errors.md#command-blocked-by-the-worktree-isolation-checks).
+It applies to reads such as `git show` and `git log` as well as writes, and
+has been seen refusing git in another repo of the same instance (#1174). No
+niwa setting turns it off. To read another repo from such a session:
+
+- use `gh`, which needs no checkout: `gh pr diff <n> --repo <owner>/<repo>`, or
+  `gh api -H "Accept: application/vnd.github.raw" "repos/<owner>/<repo>/contents/<path>?ref=<ref>"`
+  for one file. Run it as a command of its own, since a refused git command
+  refuses the whole call it's in;
+- or read it from a session that isn't isolated in a worktree, such as one at
+  the instance root.
+
+To work in another repo, leave the current worktree first, with `ExitWorktree`
+and the action `keep`; `remove` deletes the worktree. Then:
+
+- to edit files, call `EnterWorktree` with the name `<repo>/<slug>`. That makes
+  a worktree of its own, so there's no need to run `niwa worktree create`;
+- to use a worktree `niwa worktree create` has already made, run commands in it
+  with `env -C <path> <command>`, or start another session there.
+
+Don't count on `EnterWorktree` with the path of a niwa worktree, the one just
+left included. From a session launched at an instance root, as every dispatched
+worker is, Claude Code refuses it because that directory isn't a git
+repository (#508).
+
 ### Session-start context
 
 A session at an instance root starts with three facts about where it is,
@@ -929,6 +967,11 @@ niwa worktree create                 # repo inferred from cwd, generic purpose
 On success niwa prints the created id and worktree path, lists the content
 files it wrote, and (with shell integration active) navigates your shell into
 the worktree.
+
+A Claude Code session that runs this from inside another worktree also gets a
+note on stderr, for the case where the session is isolated in that worktree:
+how to leave it, and how to use the new one. Stdout is the same either way. See
+[Claude Code's own isolation checks](#claude-codes-own-isolation-checks).
 
 If content installation fails after the worktree is created, niwa reports the
 error but leaves the worktree in place — you can re-sync it with

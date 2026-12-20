@@ -212,7 +212,9 @@ See [`niwa reap`](#niwa-reap) for the reclamation mechanics and the liveness rul
 the Claude Code background session that owns the instance, so the session doesn't
 stay in the Agent View pointing at a directory that no longer exists. The owner is
 the session the mapping store names for the instance. A session you started by
-hand inside an instance has no mapping, and destroy leaves it alone.
+hand inside an instance has no mapping, and destroy never removes it. While it
+runs it keeps an instance that has a mapped session, as described below; destroy
+doesn't look for one in an instance with no mapped session.
 
 - **Transcript.** destroy removes the session with `claude rm <id>`, which deletes
   the Agent View entry, the session's job entry and any worktree Claude Code
@@ -229,9 +231,15 @@ hand inside an instance has no mapping, and destroy leaves it alone.
 - **A running session stops the destroy.** Before any prompt, destroy reads
   `claude agents --json --all` once, and a mapped session whose process is still
   alive (the row carries a `pid` or `status`) keeps the instance, finished or
-  not. The workspace's pre-removal command is asked too (see
-  [The pre-removal command](#the-pre-removal-command)), and destroy lists every
-  reason it found, exits non-zero and removes nothing:
+  not. So does any other running session working inside an instance that has a
+  mapped one: Claude Code can resume a session under a new id, and the mapping
+  still names the old one. The reason names the session that is running, and
+  `niwa reap --verdict-only` gives the same one, however either path is
+  spelled (see [How paths are matched](#how-paths-are-matched)). A session
+  store or a listing that can't be read keeps the instance too, with the reason
+  under `was kept because a check couldn't run`. The workspace's pre-removal
+  command is asked too (see [The pre-removal command](#the-pre-removal-command)),
+  and destroy lists every reason it found, exits non-zero and removes nothing:
 
   ```
   niwa: my-ws+fix-0123abcd is still needed:
@@ -248,6 +256,9 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   ```
   kept Claude session 7a920b0c: it is still running; stop it with niwa stop 7a920b0c, then remove it with niwa cleanup 7a920b0c
   ```
+
+  That line is for the mapped session. One running under a new id is left in
+  place too, and only the overridden reason names it.
 
   The workspace's on-reap command never runs for a session that is still
   running, so destroy doesn't run it for a kept one. When the workspace declares
@@ -1024,7 +1035,8 @@ guard that both the primary sweep and the name+TTL backstop consult:
 `instanceHasLiveJob`. A dispatched worker launches rooted in its instance
 (`cmd.Dir == <instance>`), so its Claude Code job-state records that directory as
 its `cwd`. Before destroying any instance, the reaper scans the jobs dir and
-spares any instance a present job's `cwd` resolves inside. This closes a
+spares any instance a present job's `cwd` resolves inside, whichever spelling of
+the path it recorded. This closes a
 data-loss class the mapping-keyed rule alone could not: an **unmapped**
 dispatch-named instance (a lost or not-yet-written mapping) whose worker is still
 alive was previously reclaimable by the backstop on name and age alone — and a
@@ -1063,6 +1075,33 @@ the instance is gone, then the session record is deleted. A reap that stops
 part way leaves a half-removed instance a later pass or `niwa destroy`
 finishes ([half-made and half-removed
 instances](half-made-and-half-removed.md)).
+
+**Work in a job directory.** `niwa destroy` and `niwa cleanup` ask Claude
+Code to remove a session, and Claude Code deletes the session's job directory
+with it. So before they remove anything, both judge the job directory of every
+session they will pass to `claude rm`, by the rule the reap judges a unit by
+and with the workspace's own `job_scratch` setting: a job directory that holds
+only scratch, or doesn't exist, keeps nothing, and one that holds work or can't
+be read keeps the session, its job directory, the instance and its records. The
+refusal names the session and the directory. Push the work or copy it out, then
+run the command again. `niwa destroy --force` and `niwa cleanup
+--discard-unpushed` remove it anyway, and list that work in their output, their
+`--json` document and the removal record. `niwa destroy --keep-session` leaves
+the session and its job directory alone, so it doesn't judge the directory.
+
+Three cases keep everything without any unpushed work:
+
+- A linked worktree whose clone is in another of the directories being removed
+  (a worktree in one session's job directory of a clone in the instance, say).
+  With several sessions, each further job directory is judged alone, so niwa
+  can't read that pair together. Remove the worktree with `git worktree remove`
+  first.
+- A file the instance's keep record names with a `job:` path. These two
+  commands save no copy of a named file. Copy it somewhere else, then use the
+  flag above.
+- For `niwa destroy`, a session, a mapping or a listing that changed between
+  the judgment and the first removal. `--force` doesn't skip this one. Run the
+  command again.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -1131,6 +1170,25 @@ warnings.
 > accepts. If this ever bites you, re-run the session's work in a fresh dispatch; a
 > longer-lived safety-net TTL for genuinely abandoned instances is a possible future
 > addition.
+
+### How paths are matched
+
+Whether a session, a job or a process sits in an instance is a comparison of
+two paths, and the two were often written at different times by different
+programs. niwa compares the directories, not the text: it resolves symlinks and,
+on macOS, the letter case on disk, so `/tmp/ws` and `/private/tmp/ws`, a
+workspace reached through a link, and `~/Dev` typed for `~/dev` are the same
+place. That holds for the path a command is run from, `--workspace`, the
+instance path a session mapping records and the directory Claude Code lists for
+a session.
+
+A recorded path that can't be resolved (a directory on the way can't be read, or
+a link loops) may name any instance with the same directory name, so niwa keeps
+that instance, says which path it couldn't resolve and counts the keep as a
+check that couldn't run. A path that no longer exists names nothing and keeps
+nothing. When the directory a command runs from can't be resolved,
+`niwa destroy` and `niwa reap` remove nothing, and `niwa reap --verdict-only`
+exits 3 with no document.
 
 ### What to deny the agent writes to
 
@@ -2841,6 +2899,44 @@ nothing, so running the hook twice leaves one correction. A session with no
 launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
 hook: the hook's context says the correction was not written and why.
+
+The correction stands aside once koto has changed the dispatcher itself. The
+launch record only says who dispatched the session, so it settles only what
+koto recorded when it opened the anchor. When `koto session origin` reports a
+`changed_by`, the dispatcher was changed after that, and the hook writes
+nothing, whichever value it holds:
+
+- `continues`: the session took over another session's run, and koto moved it
+  under that session's dispatcher.
+- `adopted`: another session adopted it.
+- `correction`: someone ran `koto session anchor correct`. niwa's own
+  corrections read this way too, and they already name the launch record's
+  dispatcher.
+
+A koto that doesn't report `changed_by` gets the correction as before.
+
+niwa 0.63.0 and earlier didn't make this check, so starting a session again
+after it took over a run put its dispatcher back to the session it replaced,
+and it stopped listing the questions of the workers it took over. niwa doesn't
+repair those records: an overwritten one names the launch record's dispatcher
+with `changed_by` `correction`, the same as a correction niwa was right to
+make. Put it right by hand, from the session's instance, once niwa is
+upgraded (an older niwa undoes the repair at the next session start):
+
+```bash
+koto session origin anchor-<session id>
+koto session anchor correct --anchor anchor-<session id> \
+  --old <dispatcher it names now> --new <dispatcher it should have> \
+  --new-prefix <that dispatcher's workspace prefix>
+```
+
+The dispatcher it should have is the one the replaced session has, which
+`koto session origin anchor-<replaced session id>` prints. Pass
+`--new-prefix` when that dispatcher lives in another instance and koto uses
+its cloud backend; without it koto looks for the dispatcher in the session's
+own workspace. The prefix is the value `KOTO_DISPATCHER_PREFIX` has in the
+shells of the dispatcher's own session, where koto's start hook sets it. The
+local backend keeps no prefixes, so leave the flag out there.
 
 ### The koto wake watcher
 

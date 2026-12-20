@@ -484,6 +484,57 @@ func theSessionHasAnInnerRegularFile(ctx context.Context, sessionID string) (con
 	})
 }
 
+// theJobDirectoryHoldsAnUnpushedCommit clones repo's origin into the
+// session's job directory and commits there on a branch it never pushes.
+func theJobDirectoryHoldsAnUnpushedCommit(ctx context.Context, sessionID, repo, branch string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	from, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	origin, err := proofGit(from, "remote", "get-url", "origin")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(jobDirOf(s, sessionID), "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return err
+	}
+	clone := filepath.Join(tmp, "app")
+	if _, err := proofGit(tmp, "clone", "-q", origin, clone); err != nil {
+		return err
+	}
+	// A file, not an empty commit: one that adds nothing to the default
+	// branch is no work to the rule.
+	if err := os.WriteFile(filepath.Join(clone, "work.txt"), []byte("work\n"), 0o600); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"-C", clone, "checkout", "-q", "-b", branch},
+		{"-C", clone, "add", "work.txt"},
+		{"-C", clone, "commit", "-q", "-m", "work"},
+	} {
+		if _, err := proofGit(tmp, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// theJobDirectoryStillHoldsTheBranch reads the branch from the clone the step
+// above made.
+func theJobDirectoryStillHoldsTheBranch(ctx context.Context, sessionID, branch string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	_, err := proofGit(filepath.Join(jobDirOf(s, sessionID), "tmp", "app"), "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+	return err
+}
+
 // aCopyTheWakeStartsHoldsALinkOutside has the copy-rule stub start a copy
 // on every wake and the wrapper plant a link to the outside directory in
 // the copy's job directory.
@@ -670,6 +721,8 @@ func registerSessionVetSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session "([^"]*)" has an inner link to the outside directory$`, theSessionHasAnInnerLinkOutside)
 	ctx.Step(`^the session "([^"]*)" has an inner named pipe$`, theSessionHasAnInnerNamedPipe)
 	ctx.Step(`^the session "([^"]*)" has an inner regular file$`, theSessionHasAnInnerRegularFile)
+	ctx.Step(`^the job directory of session "([^"]*)" holds a clone of repo "([^"]*)" with an unpushed commit on branch "([^"]*)"$`, theJobDirectoryHoldsAnUnpushedCommit)
+	ctx.Step(`^the job directory of session "([^"]*)" still holds branch "([^"]*)"$`, theJobDirectoryStillHoldsTheBranch)
 	ctx.Step(`^a copy the wake starts holds a link to the outside directory$`, aCopyTheWakeStartsHoldsALinkOutside)
 	ctx.Step(`^the outside directory is unchanged$`, theOutsideDirectoryIsUnchanged)
 	ctx.Step(`^no claude call carries an override flag or runs in the workspace$`, noClaudeCallCarriesAnOverrideFlagOrRunsInTheWorkspace)

@@ -80,6 +80,7 @@ the `~/.niwa/` protection below.
 | `[gate.release] workflows` | The workflows, by file name or display name, that count as release workflows |
 | `[gate.branches] protected` | Branches a push to which is `protected-push` |
 | `[gate.tools]` | Tool-server entries by operation, plus `forge_servers` and `read` |
+| `[gate] sourced_keeps_dir` | Files that only set the environment, so sourcing one keeps the directory a relative write is checked in (base config only) |
 
 How the entries match:
 
@@ -436,11 +437,12 @@ dispatch started. A run that could only be a script file (`sh f`,
 `sh "$F"`, `. "$F"`) is denied the same way only when another command of the
 line writes text naming `authority` where the line could run it: the words
 of an `echo`, `print` or `printf` (after any `command`, `builtin`, `exec`,
-`nocorrect` or `noglob` in front of it), or a here-document or here-string any command reads when
-that command has an output redirect or an operand (`cat > "$F" <<EOF`,
-`tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with that output going to
-a file, another descriptor, a pipe or a substitution (`printf ... > f; sh
-f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`).
+`nocorrect` or `noglob` in front of it), or a here-document or here-string
+any command reads when that command has an output redirect or an operand
+(`cat > "$F" <<EOF`, `tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with
+that output going to a file, another descriptor, a pipe or a substitution
+(`printf ... > f; sh f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`,
+`echo ... >&3 3>"$F"`).
 Standard error is another descriptor, so `>&2` counts: `echo "authority
 check failed" >&2; sh "$SCRIPT"` is denied, and so is a message naming
 `authority` sent with `>&2` on a line whose command word is a variable. The
@@ -585,7 +587,9 @@ overlay value that would widen is dropped with a warning and the lower
 layer's value stands. The overlay's `[gate.tools] read` list is dropped with
 a warning too, since a read entry lets a call through, and so is any
 `[gate.commands.authority]` entry the base doesn't already map the same way,
-since it would let a grant decide a command an `ask` rule holds.
+since it would let a grant decide a command an `ask` rule holds. An
+overlay's `sourced_keeps_dir` is dropped with a warning for the same reason:
+the base config alone may set it (see [Protected paths](#protected-paths)).
 
 The machine config, `~/.config/niwa/config.toml`, carries one gate key, the
 exemption described below.
@@ -679,7 +683,33 @@ instance is missed:
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
   shell snapshots, Claude Code's per-process session records
   (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files.
+  `.claude/`, which niwa places a caller by) and the shell startup files;
+- GNU parallel's configuration, since parallel puts the words there that
+  aren't options before the command it runs, and an `-I` or `--rpl` there
+  rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the
+  profiles `-J` names), `~/.parallelrc` and `~/.config/parallel/`, each
+  under the hook's `HOME` and the account home, `$XDG_CONFIG_HOME/parallel/`,
+  `/parallel/` (where parallel looks when `XDG_CONFIG_HOME` is unset), and,
+  when the hook's environment sets them, `$PARALLEL_HOME/` and each
+  `$XDG_CONFIG_DIRS` entry's `parallel/`. The `will-cite` marker directly
+  inside one of these directories isn't protected, and neither are
+  `~/.parallel/tmp/` and `~/.parallel/semaphores/` with all they hold, where
+  parallel keeps its own working files; a link or a `..` that leads out of
+  them is judged by where it leads. A repo's own `.parallel/`,
+  `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
+  read it; those names are protected only in a relative path whose directory
+  the gate can't tell, which could be the home directory.
+
+GNU parallel's configuration is a person's to change, from a terminal outside
+any agent session; no workspace setting or role lifts it today. The refusal
+says so instead of naming the gate's own files, and says to write the full
+path of a target that isn't parallel's configuration, since a relative path
+the gate can't place is matched by name. `niwa gate explain` shows the
+operation's reason as `parallel-config`. A way for a role to lift these
+writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+`XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
+with, which is the session's. A value that a later command sets for itself and the hook
+never sees names a directory this list doesn't hold.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
@@ -701,15 +731,21 @@ Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
-`dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir` and
-`ln` and `link`, and of a `cp` that makes hard links (`-l` or `l` among
+`dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir`,
+`ln`, `link`, `touch` and `shred`, of `gofmt -w`, and of `git rm` unless it
+has `--cached` or `-n` (`--dry-run`), which leave the work tree alone; a word
+of `gofmt`'s known only at run time may be `-w`, so its literal operands
+count then. The same goes for a `cp` that makes hard links (`-l` or `l` among
 combined short options such as `-al`, anywhere before a `--`, `--link` or
 an abbreviation of it, or any non-literal argument before a `--`, which may
 expand to `-l`), since its sources then share an inode with the new name.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
-`cp` and `ln`. Paths are compared after resolving `..` and every symlink,
-and an existing file with more than one link also by device and inode
-against the protected files that exist: the settings files, the instance's
+`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`..` after a link is read both ways, taken off by name and going up from
+where the link leads, and either one reaching a protected path is enough.
+After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
+only. An existing file with more than one link is also compared by device and
+inode against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
 directory, up to 2,000 files; and, on a budget of their own (100,000
@@ -721,15 +757,197 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+A target that starts with an unquoted `~` or `~name` is expanded the way the
+shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
+that account's home from the user database, up to the first `/`. The same
+goes for a `cd` target, and a bare `cd` moves to `HOME`, so
+`cd ~/.claude && echo x > settings.json` is checked as a write to
+`~/.claude/settings.json`. `HOME` is the hook's until the command line
+assigns, exports, reads, loops over or unsets `HOME`; from then on `~` and
+a bare `cd` use the value the line gave it. `PWD` is the directory niwa
+follows through the line's `cd`s until the line writes `PWD`. A `HOME=`
+prefix on one command changes only that command, as in the shell, except
+that `HOME=/x cd` with no directory leaves the directory unknown. A
+variable written where niwa doesn't follow the value leaves `HOME` and
+`PWD` unknown from then on: `eval` text, a trap handler, a sourced file
+(`source f`, `. f`), and a function body, which runs with the caller's
+`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+first character, isn't expanded, as in the shell.
+
+A tilde niwa can't expand (`~name` for an account the user database doesn't
+know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
+after the line wrote `PWD` or lost track of its directory) makes a
+write target, a write operand or a `cd` target unresolved, with the reason
+`tilde`, except that a `cd ~-` goes back as `cd -` does (below); the same
+word anywhere else (`ls ~-`, `cat ~name/x`) is read as
+written. So is a write operand with a `~` after `NAME=` or after a `:` in
+the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
+look accounts up in `/etc/passwd` only, so an account known only to a
+directory service counts as unknown. Write the path out to get past either.
+
+A sourced file (`source f`, `. f`, standard input included) runs in the
+same shell and may change directory, so after one a relative write target
+or write operand is unresolved, with the reason `sourced`:
+`source ./setup.sh && cmd > out` is unresolved. A few files only set the
+environment, and sourcing one keeps the directory: a path whose last two
+parts are `bin/activate` (a Python virtual environment's activate script),
+and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
+`~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
+only in the line's leading segment: every command before it on the line is
+a `cd`, `pushd` or `popd` whose words are all literal, or another such
+source, each a plain command with no assignment or redirection, joined by
+`;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
+requirements.txt`, `cd x && . venv/bin/activate && make > log` and
+`. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
+else before it (a command that writes, a redirection, an assignment, a
+function definition or call, another program, or a compound command such
+as `if`, `{ }`, a loop or a pipeline) leaves the source unresolved, since
+the gate doesn't follow what that command may have written to the file: `rm
+-rf venv && python3 -m venv venv && . venv/bin/activate && make > log` is
+unresolved, and the hint says to run what comes before the source as a
+separate Bash call. The same holds for a source in the text a command runs
+(`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
+since the part before it may be a link, and names compare case-folded, as
+on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
+later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
+no directory. The base config can list more:
+
+```toml
+[gate]
+sourced_keeps_dir = ["/opt/tools/env.sh", "~/.config/dev-env.sh"]
+```
+
+Each entry is an absolute path, a `~/` path under the hook's home, or a
+path relative to the root of the git repository holding the command's
+starting directory, such as `.env` or `scripts/env.sh`, written out with no
+glob, no variable and no `.` or `..` part. A sourced file matches an entry
+when its name, read from the line's directory when it's relative, is the
+same path, so with `.env` listed, `source .env; echo x > notes.txt` is
+checked as usual anywhere in the repository, and `sub/.env` doesn't match.
+A listed file keeps the directory only in the leading segment too, so `set
+-a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
+repository a relative entry matches nothing. An overlay can't set the key:
+its list is ignored with a warning, since it only ever lifts.
+
+Eval text, a trap handler, alias text, a pipeline's last command (zsh runs
+it in the current shell) and a call to a function the line defines also
+run in the same shell. When that text changes directory, the later
+relative write target is unresolved with the reason `moved-dir`, and when
+it sources a file, with `sourced`. A function counts through every
+function the line defines that its body calls, at any depth, wherever on
+the line they are defined. A `cd` to an absolute directory or a known home
+clears either state.
+
+The gate follows the previous directory and the directory stack the line
+itself builds, through moves known to have succeeded. A `cd` that fails
+leaves `OLDPWD` and the stack as they were, so `cd -`, `cd ~-` and `popd`
+are followed only within one list of plain commands joined by `&&` alone:
+the move they go back to and every move after it sit on their left in that
+list, which has no `||`, no pipe, no group or subshell, no negated command
+and isn't itself in a condition (an `if` or `while` condition, the left of
+`&&` or `||`, a `!`). Each command there runs only once the one before it
+succeeded. `cd -` and `cd ~-` then go back to the directory the list's last
+`cd`, `pushd` or `popd` left, and `popd` to the one the list's own `pushd`
+left, so `cd build && make && cd - && echo ok > status.txt` and
+`pushd x && make && popd && echo done > status.txt` are checked in the
+starting directory, and
+`cd ~/.claude && cd /tmp && cd - && echo x > settings.json` is a
+`gate-write`. `set -e` doesn't count: `set -e; cd build; make; cd -; echo
+ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
+the list runs (eval text, alias text, a trap) isn't part of the list.
+
+Anything else is unresolved, with `sourced` when a file was sourced earlier
+in the line and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+outside its list (`cd /tmp; cd -; echo x > notes.txt`,
+`cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
+wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
+plain `cd`, a sourced file or other text that may move came since the
+`pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
+whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
+`pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
+go to a stack entry. Give the target as an absolute path, or join the moves
+and the `cd -` or `popd` with `&&`: a separate command doesn't help, since
+it starts in the same directory.
+
+An edit tool's path starting with `~` is expanded the same way, and checked
+both expanded and as given against the working directory. One whose tilde
+can't be expanded is a gate write.
+
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
 files `--log-file`, `--write-batch` and `--only-write-batch` name, and the
 `--backup-dir`, `--partial-dir` and `--temp-dir` directories, both as given
-and under the destination. `find` writes the paths it searches when its
-expression holds `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir`
-whose command writes the file it's given, through a wrapper or a shell's
-`-c` text too, and when it feeds `xargs` running such a command; `-fprint`,
-`-fprint0`, `-fprintf` and `-fls` write the file they name.
+and under the destination. Its remote shell (`-e`, `--rsh`) and
+`--rsync-path` are read as shell text, however `-e` is written: `-e cmd`,
+`-ecmd`, or in a group of short options (`-ave cmd`).
+
+`cp`, `mv`, `install` and `ln` write the directory their target option names:
+`-t DIR` or `-tDIR`, alone or at the end of a group of short options
+(`cp -rt DIR a`, `mv -ftDIR a`), and `--target-directory` or an abbreviation
+of it (`--target=DIR`). With that option, `cp` and `install` don't count
+their last operand as the destination. When `-t` or an abbreviation comes after an operand
+(`cp a -tDIR`), both its directory and the last operand count, since not
+every version of these commands reads options there.
+
+`find` (and `gfind`) writes the paths it searches when its expression holds
+`-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir` whose command writes
+the file it's given, through a wrapper or a shell's `-c` text too, and when
+it feeds `xargs`, `parallel` or a loop (`while read f; do ...; done`) that
+writes the names it reads, through filter stages between them (`sort`,
+`uniq`, `grep`, `head`, `tail`, `tee`, `cat`, `sed`, `cut`, `tr` and the
+like); `-fprint`, `-fprint0`, `-fprintf` and `-fls` write the file they
+name. A command given a match counts as writing it when it writes a name
+that holds the match: the word `{}` became, a variable `read` filled, a
+variable assigned a copy of any of these (`g=$f`, `f="$1"`), which stays
+the match after a `read` or `shift` until a literal value without the
+match replaces it in the same shell and scope, on a plain command that
+surely runs (one in a subshell, a pipeline, a `$( )`, a condition, an `&&`
+or `||` list, a `case` arm, a loop or a function body doesn't end the copy,
+nor does a value known only at run time), a positional parameter the gate can't follow
+(`$2` when `find` passes several names, or any of them after a `shift`
+whose count isn't a literal number), and an expansion of any of them
+such as `${1%.x}`. A write to any other name known only at run time
+(`> "$OUT"`) isn't a write of the match. A word of the expression known only at run
+time, other than the value of a primary such as `-name`, may be `-delete`,
+so the literal paths count as written then (`find .niwa $X`); so does a
+run-time word among the paths after a literal one. A path `find` searches
+that is known only at run time (`find "$D" -delete`) isn't a write target,
+as `rm "$f"`'s operand isn't. When `find` writes and reads its paths from a
+file (`-files0-from`), the command is unresolved, with the reason
+`find-paths-from-file`; write the search path on the line instead.
+
+A `for` loop whose body writes the loop variable writes its items: a
+literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
+rm "$f"; done`). A loop with no `in` list writes each positional parameter
+a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
+Every literal word after the text is bound, past `$9` too (`${10}`), and
+`${!#}` is the last of them. A word known only at run time that is one
+word whatever it holds (`"$X"`) leaves a gap the loop skips. One that may
+make any number of words, or none (`$X`, `"$@"`, `"${a[@]}"`, `$(cmd)`),
+leaves it and every later word without a known place, and `$#` unknown; so
+does a glob. Text that only reads a parameter without a known place gets no
+verdict (`xargs sh -c 'gofmt -l "$@"' _`). Text that writes one, through
+`$@` or a loop with no `in` list too, may write any of the words, so each
+literal or glob word after `$0` is checked in its place, so this is a
+`gate-write`: `sh -c 'rm "$2"' _ $X notes.txt .niwa/x`. A glob joined to such
+a parameter, or run in a directory it names, is read the same way and then
+expanded: `rm "$2"/*`, `cd "$2" && rm *`. `${!#}` with `$#`
+unknown is unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
+the words. A `shift` by a literal count within the parameters moves them
+down, gaps included; a count past `$#` leaves them as they are, as bash
+does. `builtin shift` and `command shift` move them the same way. These
+leave the parameters the gate had bound without a known place: a `shift`
+whose count isn't a literal number, one under a condition or in an `&&` or
+`||` list, and every `shift` on a line that defines a function named
+`shift` anywhere, in a subshell or another shell's text included, before or
+after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
+nothing binds `$@`, a loop with no `in` list writes the match.
+
+The gate doesn't follow a `shift` in a loop or in a pipeline: after one, it
+no longer knows the parameters, and a write of one isn't checked against
+the words the shell was given. Nor is a write of a parameter without a known
+place once a loop's body has copied it to another variable (`g=$f`) or a
+command substitution has changed it (`$(basename "$1")`).
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.

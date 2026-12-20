@@ -336,9 +336,9 @@ func reapArgs(_ *cobra.Command, args []string) error {
 }
 
 func runReap(cmd *cobra.Command, args []string) error {
-	cwd, err := os.Getwd()
+	cwd, err := resolvedCwd()
 	if err != nil {
-		return reapNoDocument(fmt.Errorf("getting working directory: %w", err))
+		return reapNoDocument(err)
 	}
 
 	class, err := workspace.ClassifyCwd(cwd)
@@ -702,6 +702,10 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		if !ok {
 			continue
 		}
+		if why := unplacedMapping(mappings, rec.Path); why != "" {
+			unreadable = append(unreadable, sparedInstance{Name: filepath.Base(rec.Path), Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+			continue
+		}
 
 		// Which liveness rule applies is the launching agent's own
 		// declaration, and the mapping records which agent that was. An agent
@@ -783,6 +787,18 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 	}
 
 	return targets, unreadable, nil
+}
+
+// unplacedMapping is why instancePath can't be called unmapped, or judged by
+// the sessions mapped to it alone: a mapping whose recorded path can't be
+// resolved might name it. It is "" when there is none.
+func unplacedMapping(mappings []workspace.SessionMapping, instancePath string) string {
+	for _, m := range mappings {
+		if m.MayName(filepath.Base(instancePath)) {
+			return fmt.Sprintf("session mapping %s may name it, but the instance path it records can't be resolved (%s)", m.SessionID, m.PathUnread)
+		}
+	}
+	return ""
 }
 
 // mappingsByInstance groups mappings by the cleaned instance path each names,
@@ -1083,6 +1099,12 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 		if mappedPaths[rec.Path] {
 			continue
 		}
+		// Nor one a mapping might name whose path can't be resolved: such an
+		// instance isn't known to be unmapped.
+		if why := unplacedMapping(mappings, rec.Path); why != "" {
+			spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+			continue
+		}
 
 		// An instance marked to be kept (.niwa/dispatch-retain) is a
 		// candidate like any other: the removal rule's hold check keeps it,
@@ -1113,13 +1135,8 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 		// working directory destroyed underneath it.
 		//
 		// The two overlap for the agent whose declared store IS the jobs
-		// directory, but they are not interchangeable: instanceHasLiveJob
-		// compares cleaned paths and instanceHasRecordedSession resolves
-		// symlinks first, so an instance reachable only through a symlinked
-		// path -- one whose recorded cwd and whose instance path are the same
-		// directory under two spellings -- is matched by the second and missed
-		// by the first, for BOTH agents. If these ever collapse into one call,
-		// it has to be into the resolving one.
+		// directory. Both compare canonical paths, so a cwd recorded under
+		// another spelling of the instance counts for either.
 		if instanceHasLiveJob(jobsDir, rec.Path) {
 			continue
 		}

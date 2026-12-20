@@ -284,7 +284,8 @@ func SessionListed(jobsDir, sessionID string) bool {
 // still be alive (a long-lived worker, or one whose mapping is absent). A
 // dispatched worker launches with its instance as its working directory, so
 // its job-state cwd records exactly that path; this scans every job entry and
-// returns true when any job's cwd equals instancePath or is nested under it.
+// returns true when any job's cwd equals instancePath or is nested under it,
+// both canonical, so a cwd recorded under another spelling still counts.
 //
 // An empty jobsDir (HOME unresolved) or an unreadable jobs tree yields false:
 // with no evidence of a live job the guard does not spare, so the caller falls
@@ -294,7 +295,7 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 	if jobsDir == "" || instancePath == "" {
 		return false
 	}
-	instance := filepath.Clean(instancePath)
+	instance := NormalizePath(instancePath)
 
 	entries, err := os.ReadDir(jobsDir)
 	if err != nil {
@@ -308,7 +309,7 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 		if !ok || js.Cwd == "" {
 			continue
 		}
-		if PathWithin(filepath.Clean(js.Cwd), instance) {
+		if PathWithin(NormalizePath(js.Cwd), instance) {
 			return true
 		}
 	}
@@ -330,7 +331,7 @@ func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool 
 	if jobsDir == "" || instancePath == "" {
 		return false
 	}
-	instance := filepath.Clean(instancePath)
+	instance := NormalizePath(instancePath)
 	entries, err := os.ReadDir(jobsDir)
 	if err != nil {
 		return false
@@ -340,7 +341,7 @@ func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool 
 			continue
 		}
 		js, ok := jobstate.Decode(filepath.Join(jobsDir, e.Name(), "state.json"))
-		if !ok || js.Cwd == "" || !PathWithin(filepath.Clean(js.Cwd), instance) {
+		if !ok || js.Cwd == "" || !PathWithin(NormalizePath(js.Cwd), instance) {
 			continue
 		}
 		if !jobOfAny(e.Name(), js.SessionID, stopped) {

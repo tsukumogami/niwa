@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -338,19 +339,35 @@ func (s *evalState) keepNamesFiles(u Unit) bool {
 	return k.Err == nil && k.Record != nil && len(k.Files) > 0
 }
 
-// namedFile returns the test for a path, relative to the instance (or
-// "job:"-prefixed), that the unit's keep record names. A record that can't
-// be read names nothing: the records check keeps the unit for it.
-func (s *evalState) namedFile(u Unit) func(string) bool {
+// namedFiles is the paths a unit's keep record names, as the record writes
+// them. A walked path is asked about by where the walk found it, never by
+// its text alone: a file in the instance can be called "job:x", and the
+// record's "job:x" is the job directory's x, not that file.
+type namedFiles map[string]bool
+
+// inInstance reports whether the record names the file at p, relative to the
+// instance. A path that starts with "job:" is never named: the record has no
+// way to write it.
+func (n namedFiles) inInstance(p string) bool {
+	return !strings.HasPrefix(p, jobPrefix) && n[p]
+}
+
+// inJobDir reports whether the record names the file at p, relative to the
+// unit's job directory.
+func (n namedFiles) inJobDir(p string) bool { return n[jobPrefix+p] }
+
+// namedFiles returns the paths the unit's keep record names. A record that
+// can't be read names nothing: the records check keeps the unit for it.
+func (s *evalState) namedFiles(u Unit) namedFiles {
 	k := s.keepRead(u)
-	if k.Err != nil || len(k.Files) == 0 {
-		return func(string) bool { return false }
+	if k.Err != nil {
+		return nil
 	}
-	set := make(map[string]bool, len(k.Files))
+	n := make(namedFiles, len(k.Files))
 	for _, f := range k.Files {
-		set[f.Path] = true
+		n[f.Path] = true
 	}
-	return func(p string) bool { return set[p] }
+	return n
 }
 
 // checkNamedFiles judges the files a unit's keep record names. Each one is
