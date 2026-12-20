@@ -84,12 +84,14 @@ var parallelForm = map[string]string{
 
 // parallelSpread are the options that change which input a numbered
 // replace string is: they give a job several inputs, split one into
-// columns, or add an input source ahead of the ::: ones.
+// columns, or add an input source ahead of the ::: ones. -s and
+// --max-chars imply -X unless -m or --xargs is given, and those spread too.
 var parallelSpread = map[string]bool{
 	"-N": true, "--max-replace-args": true, "--maxreplaceargs": true,
 	"-n": true, "--max-args": true, "--maxargs": true,
 	"-L": true, "-l": true, "--max-lines": true, "--maxlines": true,
 	"-X": true, "-m": true, "--xargs": true,
+	"-s": true, "--max-chars": true, "--maxchars": true,
 	"-C": true, "--col-sep": true, "--colsep": true, "--csv": true,
 	"-a": true, "--arg-file": true, "--argfile": true,
 }
@@ -1084,6 +1086,84 @@ func ownCopyOption(o string) bool {
 	return strings.Trim(o[1:], "rRapfnviLPHdux") == ""
 }
 
+// copyDeclarers are the builtins that can define or export a function by
+// name: bash's export -f, declare -f and typeset -f, and zsh's functions.
+var copyDeclarers = map[string]bool{
+	"export": true, "declare": true, "typeset": true, "local": true, "readonly": true,
+	"functions": true,
+}
+
+// redefinesCopy reports whether f defines a function named cp or gcp, by any
+// path, or runs a builtin that may define or export one: export, declare,
+// typeset, local or readonly given an option holding f, or zsh's functions,
+// naming cp or gcp or a word that isn't literal. A cp then may be the
+// function, so it isn't taken for the copy ownCopy describes. It reads the
+// whole text, wherever the definition is.
+func redefinesCopy(f *syntax.File) bool {
+	isCopy := func(s string) bool {
+		b := path.Base(s)
+		return b == "cp" || b == "gcp"
+	}
+	// names reads a declarer's words: options, then names, each literal or
+	// not. It reports whether one names a copy, once an option holds f or
+	// the builtin is functions.
+	names := func(builtin string, words []*syntax.Word) bool {
+		fn := builtin == "functions"
+		var named []*syntax.Word
+		for _, w := range words {
+			if v := w.Lit(); len(v) > 1 && (v[0] == '-' || v[0] == '+') {
+				fn = fn || strings.Contains(v[1:], "f")
+				continue
+			}
+			named = append(named, w)
+		}
+		if !fn {
+			return false
+		}
+		for _, w := range named {
+			v := w.Lit()
+			if v == "" || isCopy(strings.SplitN(v, "=", 2)[0]) {
+				return true
+			}
+		}
+		return false
+	}
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.FuncDecl:
+			if n.Name != nil && isCopy(n.Name.Value) {
+				found = true
+			}
+			for _, name := range n.Names {
+				found = found || isCopy(name.Value)
+			}
+		case *syntax.DeclClause:
+			if n.Variant == nil {
+				break
+			}
+			var words []*syntax.Word
+			for _, a := range n.Args {
+				switch {
+				case a.Name != nil:
+					words = append(words, &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: a.Name.Value}}})
+				case a.Value != nil:
+					words = append(words, a.Value)
+				}
+			}
+			found = found || names(n.Variant.Value, words)
+		case *syntax.CallExpr:
+			if len(n.Args) > 0 {
+				if b := n.Args[0].Lit(); copyDeclarers[b] {
+					found = found || names(b, n.Args[1:])
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
 // parallelSource is where the inputs a command is probed for come from: the
 // globs after a :::, or, with found, the paths a find on the left of the pipe
 // starts at, under any depth of which they may be. many says a job may get
@@ -1143,7 +1223,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, in parallel
 	if len(cmd) == 0 {
 		return out
 	}
-	own := !in.many && !parallelEnvSet(sc) && p.ownCopy(cmd)
+	own := !in.many && !parallelEnvSet(sc) && !c.copyRedefined && p.ownCopy(cmd)
 	probeFor := func(unless bool, walk func(sub *classifier)) {
 		if c.tripped {
 			return

@@ -518,9 +518,12 @@ recursion, preserving, dereferencing, overwrite and verbosity options (`-r`,
 source, and a destination of plain text ending in `/{/}`, with no other
 replace string in it. One quoted word in that form counts too. The line's
 options must leave each input whole: no `-d`, `-C`, `--colsep`, `--csv`,
-`--trim`, `-N` or other spread of inputs, no option that sets its own replace
-string, no `--header`, no option that moves the jobs, no `PARALLEL` variable,
-and one input source. So `cp {} out/{/}`, `cp -a {} out/{/}` and
+`--trim`, `-N`, `-X`, `-s` or other spread of inputs (`-s` and `--max-chars`
+imply `-X`), no option that sets its own replace string, no `--header`, no
+option that moves the jobs, no `PARALLEL` variable, and one input source.
+Nothing on the line may define or export a function named `cp` or `gcp`
+(`cp() { ...; }`, `export -f cp`, `declare -fx cp`), since `cp` then may be
+the function. So `cp {} out/{/}`, `cp -a {} out/{/}` and
 `'cp -r {} out/{/}'` get no verdict, while `cp {.} out/{/}`, `cp --parents
 {} out/{/}`, `cp -S .x {} out/{/}`, `nice cp {} out/{/}`, `mkdir -p out && cp
 {} out/{/}` and `cp {} out/{/}/copy` count as the input. The refusal says to

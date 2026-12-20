@@ -544,12 +544,14 @@ func (c *classifier) inherit(from *classifier) {
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
 	c.shiftFunc = from.shiftFunc
+	c.copyRedefined = from.copyRedefined
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
 	c.shiftDefined = c.shiftDefined || sub.shiftDefined
+	c.copyRedefined = c.copyRedefined || sub.copyRedefined
 	if sub.tripped {
 		c.tripped = true
 	}

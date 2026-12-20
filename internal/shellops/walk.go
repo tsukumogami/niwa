@@ -36,6 +36,10 @@ type classifier struct {
 	// a probe's cp records its destination, says this cp is that copy.
 	ownCopy bool
 	ownName bool
+	// copyRedefined: text on the line defines or exports a function named
+	// cp or gcp (redefinesCopy), so no command parallel runs is taken for
+	// that copy.
+	copyRedefined bool
 	// probeRead are the names read filled in a probe, or that copy the
 	// match, each with the scope it was filled in. probeHold counts the
 	// statements being walked that may not run, or not in that scope
@@ -994,6 +998,9 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 				c.firstCalls[call] = true
 			}
 		}
+		// Read before the walk, so a definition anywhere in the text counts,
+		// before or after the parallel line, as it may in a loop.
+		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
 		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
