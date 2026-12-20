@@ -572,12 +572,11 @@ an entry says, and their reason says no role lifts them:
   files, the niwa binaries on `PATH`;
 - any `.claude`, `.mcp.json`, `.git` (its config and hooks), `.niwa-launch`,
   `.niwa-lineage` or `.niwa-lineage-authority` component, and a `.niwa`'s
-  `wake`, `sessions`, `attach.state` or `attach.lock`, at any depth, in the
-  path as written or resolved;
-- any `.niwa` component after the first, in the path as written or resolved
-  (a worktree's path mapped to its checkout first): a `.niwa` nested inside
-  the lifted one, such as `public/dot-niwa/.niwa/hooks/d/.niwa/x`, is never
-  lifted, and an entry that names one is refused at load;
+  `wake`, `sessions`, `attach.state` or `attach.lock`, at any depth;
+- any `.niwa` component after the first (a worktree's path mapped to its
+  checkout first): a `.niwa` nested inside the lifted one, such as
+  `public/dot-niwa/.niwa/hooks/d/.niwa/x`, is never lifted, and an entry that
+  names one is refused at load;
 - a file that is a hard link to a protected file. Under the instance's and
   the workspace root's own `.niwa/`, only `authority.json` and
   `workspace.toml` are compared, so a hard link to another file there isn't
@@ -585,28 +584,26 @@ an entry says, and their reason says no role lifts them:
 - a directory holding any protected name, a symbolic link, or such a hard
   link anywhere below it, or more than 10,000 entries;
 - a glob, since the shell expands it by its own rules when the line runs;
-- a path with a `..` after a name, since what it names depends on whether
-  that name is a link;
+- a path with a `..` in it or a symbolic link on its way (see below);
 - an edit tool's path that starts with `~` or has space around it (a
   no-break space or a byte order mark included), wherever the session stands,
   since the tool may write somewhere other than the path as given. Where the
   path without the space is one a role could lift, the reason says to remove
   the space, and `niwa gate explain` shows it as `path-space`;
-- a write the gate can't place against the instance root.
+- a write the gate can't place below the instance root.
 
-The path is checked both as written and with every symlink resolved, and
-both must be named by the session's entries, so a symlink already in the
-checkout can't carry a lifted write somewhere else. Where a `..` follows a
-link, in the link's own target, in the path, in the directory the session
-stands in or in one the line moves to, it can be taken off by name or go up
-from where the link leads. Each `..` is read both ways on its own, the links
-of whatever it names are followed too, and the entries must name every place
-the path can then mean. More than 64 such places, and no role lifts the write.
+A path is lifted only when it can mean one place. No part of it below the
+instance root may be a symbolic link, the last name included, and there may
+be no `..` in the path, in the directory the session stands in or in one a
+`cd` on the line names. The same goes for what `mv` moves and for each name a
+copy into a directory creates there. Links above the instance root don't
+matter: the root may be written by its own name or with its links followed.
 
-So a relative path such as `../pre.sh`, from a directory reached through a
-link, can be refused though the file itself is one the role could write. The
-reason then says to write the full path, with no `..` in it, which means one
-place only; `niwa gate explain` shows it as `path-dot-dot`.
+So `../pre.sh` is refused, and so is any path through a link, even where the
+file is one the role could write. The reason then says to write the file's
+full path, with no `..` and no link on the way. A link itself is never
+changed: after `ln -s pre.sh hooks/post.sh`, `rm hooks/post.sh` and a second
+`ln -sf` there are refused, so a person removes or repoints it.
 
 **Use the Write and Edit tools.** They name the one path they write, so a
 role lifts them wherever its entries allow. From Bash, only a short, closed

@@ -99,8 +99,8 @@ func TestRoleWritesLinkItself(t *testing.T) {
 	// An edit tool's path has no line to read.
 	for _, h := range []string{hooksRel, wtHooksRel} {
 		for _, p := range []string{"own/t", "out/t", "same", "gone", "near", "near/a.sh"} {
-			if got := LiftPaths(filepath.Join(inst, filepath.FromSlash(h), filepath.FromSlash(p)), env); got != nil {
-				t.Errorf("LiftPaths(%s/%s) = %q, want nil", h, p, got)
+			if got := LiftPath(filepath.Join(inst, filepath.FromSlash(h), filepath.FromSlash(p)), env); got != "" {
+				t.Errorf("LiftPath(%s/%s) = %q, want none", h, p, got)
 			}
 		}
 	}

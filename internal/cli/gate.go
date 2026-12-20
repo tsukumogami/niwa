@@ -974,13 +974,18 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				if strings.HasPrefix(q, "~") {
 					break
 				}
-				if lifts := gate.LiftPaths(q, env); q == p {
-					op.LiftPaths = lifts
-					if lifts == nil && gate.DotDotStops(q, env) {
-						op.Reason = gate.ReasonPathDotDot
+				lift := gate.LiftPath(q, env)
+				switch {
+				case q != p:
+					if lift != "" {
+						op.Reason = gate.ReasonPathSpace
 					}
-				} else if lifts != nil {
-					op.Reason = gate.ReasonPathSpace
+				case lift != "":
+					op.LiftPaths = []string{lift}
+				default:
+					if full := gate.FullLiftPath(q, env, false); full != "" {
+						op.LiftFull = []string{full}
+					}
 				}
 			}
 			in.Operations = []shellops.Operation{op}

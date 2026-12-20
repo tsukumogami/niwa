@@ -773,8 +773,8 @@ func TestRoleWritesDotDotBothReadings(t *testing.T) {
 	} {
 		e := env
 		e.Cwd = tc.cwd
-		if got := LiftPaths(tc.path, e); got != nil {
-			t.Errorf("LiftPaths(%s) in %s = %q, want nil", tc.path, tc.cwd, got)
+		if got := LiftPath(tc.path, e); got != "" {
+			t.Errorf("LiftPath(%s) in %s = %q, want none", tc.path, tc.cwd, got)
 		}
 	}
 
@@ -828,7 +828,7 @@ func TestRoleWritesDotDotEachReading(t *testing.T) {
 			t.Errorf("%s: verdict %q (rule %q), want deny", cmd, v.Verdict, v.Rule)
 		}
 	}
-	for who, held := range map[string]Binding{"the role": b, "no role": holding("upkeep", nil)} {
+	for who, held := range map[string]Binding{"the role": b, "no role": holding("other", nil, b.DeclaredWrites...)} {
 		for _, cmd := range []string{"echo x > ../through", "cd ../y && cd .. && echo x > t"} {
 			wantVerdict(t, cmd+" with "+who, decideWrite(t, cmd, x, env, held), VerdictDeny, "no role lifts", wantFullPath)
 		}

@@ -1,9 +1,10 @@
 package gate
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -16,147 +17,146 @@ var (
 	fAttachLk = foldKey("attach.lock")
 )
 
-// maxDotReadings bounds the directories a path's .. components can lead to
-// before no role lifts it.
-const maxDotReadings = 64
-
-// dotReadings returns what the absolute path p can resolve to when each .. in
-// it is read on its own, taken off by name or going up from where the links
-// before it lead. A path may be cleaned first and its links followed after,
-// and a shell's cd may read one .. one way and the next the other, so the two
-// answers pathReadings gives aren't all of them. A .. in a link's own target
-// always goes up from where the links before it lead. ok is false past
-// maxDotReadings.
-func dotReadings(p string) (out []string, ok bool) {
-	at := []string{filepath.VolumeName(p) + string(filepath.Separator)}
-	for _, c := range strings.Split(p[len(filepath.VolumeName(p)):], string(filepath.Separator)) {
-		switch c {
-		case "", ".":
-		case "..":
-			var up []string
-			for _, d := range at {
-				real, _ := resolveLinks(d, false)
-				up = addNew(addNew(up, filepath.Dir(d)), filepath.Dir(real))
-			}
-			if len(up) > maxDotReadings {
-				return nil, false
-			}
-			at = up
-		default:
-			for i, d := range at {
-				at[i] = filepath.Join(d, c)
-			}
-		}
-	}
-	for _, d := range at {
-		real, _ := resolveLinks(d, false)
-		out = addNew(out, real)
-	}
-	return out, true
+// place is the one place in the instance a path a role may lift can mean.
+type place struct {
+	// at is the path, real the same path with the links above the instance
+	// root followed, and rel its components below the root.
+	at, real string
+	rel      []string
 }
 
-func addNew(list []string, s string) []string {
-	if slices.Contains(list, s) {
-		return list
+// placeOf returns where p writes, when p can mean one place only: neither p
+// nor env.Cwd has a .. in it; p, made absolute from env.Cwd, is below the
+// instance root, under the root's own name or with its links followed; and no
+// component below the root, the last included, is a symbolic link or one niwa
+// can't look at. Past a component that doesn't exist there can be no link.
+// Links above the root lead to the root whichever way they're read.
+func placeOf(p string, env PathEnv) (place, bool) {
+	if p == "" || !filepath.IsAbs(env.Instance) || hasDotDot(p) || hasDotDot(env.Cwd) {
+		return place{}, false
 	}
-	return append(list, s)
-}
-
-// liftReadings is pathReadings with every answer of dotReadings among the
-// resolved paths.
-func liftReadings(p, cwd string) (written string, resolved []string, ok bool) {
-	written, resolved, ok = pathReadings(p, cwd)
-	if !ok {
-		return "", nil, false
-	}
-	if !filepath.IsAbs(p) {
-		p = joinRaw(cwd, p)
-	}
-	if !hasDotDot(p) {
-		return written, resolved, true
-	}
-	more, ok := dotReadings(p)
-	for _, r := range more {
-		resolved = addNew(resolved, r)
-	}
-	return written, resolved, ok
-}
-
-// DotDotStops reports whether p, a path no role can lift, has a .. in it or
-// in the directory it's under, and is one a role could lift under one of its
-// readings. Writing that file's full path then names it alone.
-func DotDotStops(p string, env PathEnv) bool {
 	if !filepath.IsAbs(p) {
 		if !filepath.IsAbs(env.Cwd) {
-			return false
+			return place{}, false
 		}
 		p = joinRaw(env.Cwd, p)
 	}
-	if !hasDotDot(p) {
-		return false
-	}
-	reads, _ := dotReadings(p)
-	for _, r := range append(reads, filepath.Clean(p)) {
-		if LiftPaths(r, env) != nil {
-			return true
+	// With no .. in it, only a . and a repeated or last slash come off.
+	p = filepath.Clean(p)
+	root := filepath.Clean(env.Instance)
+	real, _ := resolveLinks(root, false)
+	sep := string(filepath.Separator)
+	for _, base := range []string{root, real} {
+		below, ok := strings.CutPrefix(p, strings.TrimSuffix(base, sep)+sep)
+		if !ok {
+			continue
 		}
+		rel := strings.Split(below, sep)
+		if !noLinkBelow(base, rel) {
+			return place{}, false
+		}
+		return place{at: p, real: filepath.Join(real, below), rel: rel}, true
 	}
-	return false
+	return place{}, false
 }
 
-// LiftPaths returns the instance-relative paths a role's writes entry must
-// name for a write to p, a path ProtectedWrite protects, to be lifted: p as
-// written and with every symlink resolved, each .. after a link read both
-// ways (see liftReadings), each with a path in a niwa worktree mapped to the
-// checkout of the repository niwa's worktree record names
-// (env.WorktreeRepo). It returns nil when no role can lift the write:
-// p can't be placed against the instance root; it has a .. after a name, or
-// more .. readings than maxDotReadings; an anchor covers it; it names
-// a component on the never-list (any .claude, .mcp.json, .git, .niwa-launch,
-// .niwa-lineage or .niwa-lineage-authority, or a .niwa's wake, sessions,
-// attach.state or attach.lock); it is a hard link to a protected file; it is
-// a directory holding a protected name, a symbolic link or such a hard link
-// anywhere below it, or more entries than MaxGlobEntries; or its .niwa
-// component is the instance's own, one no worktree record maps, or has
-// nothing after it; or, mapped, as written or resolved, it has a second .niwa
-// component.
+// noLinkBelow reports whether niwa can look at each component of rel below
+// base, up to the first that doesn't exist, and none is a symbolic link.
+func noLinkBelow(base string, rel []string) bool {
+	at := base
+	for _, c := range rel {
+		at = filepath.Join(at, c)
+		info, err := os.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// LiftPath returns the instance-relative path a role's writes entry must name
+// for a write to p, a path ProtectedWrite protects, to be lifted, a path in a
+// niwa worktree mapped to the checkout of the repository niwa's worktree
+// record names (env.WorktreeRepo). It returns "" when no role can lift the
+// write: p has a .. in it or a link on its way, or isn't below the instance
+// root (see placeOf); an anchor covers it; it names a component on the
+// never-list (any .claude, .mcp.json, .git, .niwa-launch, .niwa-lineage or
+// .niwa-lineage-authority, or a .niwa's wake, sessions, attach.state or
+// attach.lock); it is a hard link to a protected file; it is a directory
+// holding a protected name, a symbolic link or such a hard link anywhere
+// below it, or more entries than MaxGlobEntries; its .niwa component is the
+// instance's own, one no worktree record maps, or has nothing after it; or,
+// mapped, it has a second .niwa component.
 // What is left is a write protected only by a .niwa directory below the
 // instance root.
-func LiftPaths(p string, env PathEnv) []string {
-	if p == "" || env.Instance == "" || !filepath.IsAbs(env.Instance) || climbs(p) {
-		return nil
-	}
-	written, resolved, ok := liftReadings(p, env.Cwd)
+func LiftPath(p string, env PathEnv) string {
+	pl, ok := placeOf(p, env)
 	if !ok {
-		return nil
+		return ""
 	}
 	a := newAnchors(env)
-	var out []string
-	for _, q := range append([]string{written}, resolved...) {
+	for _, q := range []string{pl.at, pl.real} {
 		if a.covers(q) || neverLift(splitFold(q)) {
-			return nil
-		}
-		rel, ok := instanceRel(q, env.Instance)
-		if !ok {
-			return nil
-		}
-		if rel, ok = mapWorktree(rel, env); !ok || neverLift(foldAll(rel)) || !niwaBelow(foldAll(rel)) || nestedNiwa(foldAll(rel)) {
-			return nil
-		}
-		out = append(out, strings.Join(rel, "/"))
-	}
-	for _, r := range resolved {
-		if holdsProtected(r) || a.sameFile(r) || !cleanTree(r, a) {
-			return nil
+			return ""
 		}
 	}
-	return out
+	rel, ok := mapWorktree(pl.rel, env)
+	if !ok {
+		return ""
+	}
+	if cs := foldAll(rel); neverLift(cs) || !niwaBelow(cs) || nestedNiwa(cs) {
+		return ""
+	}
+	if holdsProtected(pl.at) || a.sameFile(pl.at) || !cleanTree(pl.at, a) {
+		return ""
+	}
+	return strings.Join(rel, "/")
+}
+
+// FullLiftPath is LiftPath for p written in full, with each link on its way
+// followed and each .. taken as the system takes it. With entry the last name
+// is kept, for a command that changes the name and doesn't follow a link
+// there. It is only for a refusal's wording: it names a path the role could
+// write, and lifts nothing.
+func FullLiftPath(p string, env PathEnv, entry bool) string {
+	full := fullPath(p, env, entry)
+	env.Cwd = ""
+	return LiftPath(full, env)
+}
+
+// fullPath is the path FullLiftPath reads, "" when p can't be placed.
+func fullPath(p string, env PathEnv, entry bool) string {
+	if !filepath.IsAbs(p) {
+		if p == "" || !filepath.IsAbs(env.Cwd) {
+			return ""
+		}
+		p = joinRaw(env.Cwd, p)
+	}
+	if entry {
+		dir, name := filepath.Split(strings.TrimRight(p, string(filepath.Separator)))
+		if name != "" && name != "." && name != ".." {
+			real, _ := resolveLinks(dir, false)
+			return filepath.Join(real, name)
+		}
+	}
+	real, _ := resolveLinks(p, false)
+	return real
+}
+
+func isLink(p string) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 const (
 	stopOutside = "a path outside the role's entries"
 	stopUnnamed = "a source not spelled out (write the destination file in full)"
-	stopDotDot  = "a .. that may follow a link (write the full path)"
+	// stopLink is for a command that would remove or replace a link, where
+	// writing the path in full would name the file it leads to instead.
+	stopLink = "a symbolic link, which no role changes,"
 	// stopInto is for a copy into a directory no role lifts, whose files a
 	// role could lift by name: one holding a link or a protected name, or a
 	// .niwa itself.
@@ -177,7 +177,10 @@ type lineLift struct {
 	// role lifts though one could lift a file named there. It is set beside
 	// stop only for stopUnnamed.
 	held map[string]bool
-	// stop is what stops the lift, paths being nil then.
+	// full: a .. or a link on the way stops the lift, paths being what they
+	// would be with each path written in full.
+	full bool
+	// stop is what else stops the lift, paths being nil then.
 	stop string
 }
 
@@ -194,20 +197,19 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 		if !ok {
 			return lineLift{stop: stopOutside}
 		}
-		// Where a .. can be read more than one way, a destination that is a
-		// directory in only some of them may be written itself too.
-		some, all := dirReadings(p, e)
-		into := len(t.Names) > 0 && some
+		into := len(t.Names) > 0 && isDir(p, e)
 		var writes []string
-		if !into || !all || t.Contents {
+		if !into || t.Contents {
 			writes = append(writes, p)
 		}
 		if into {
-			ds := LiftPaths(p, e)
-			for _, d := range ds {
-				out.dirs[d] = true
+			d := LiftPath(p, e)
+			if d == "" {
+				d = FullLiftPath(p, e, false)
 			}
-			if ds == nil && LiftPaths(strings.TrimSuffix(p, "/")+"/new-file", e) != nil {
+			if d != "" {
+				out.dirs[d] = true
+			} else if n := strings.TrimSuffix(p, "/") + "/new-file"; LiftPath(n, e) != "" || FullLiftPath(n, e, false) != "" {
 				out.held[absIn(p, e)] = true
 			}
 		}
@@ -220,21 +222,25 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 			}
 		}
 		for _, w := range writes {
-			lp := LiftPaths(w, e)
-			if lp == nil && DotDotStops(w, e) {
-				return lineLift{stop: stopDotDot}
+			lp := LiftPath(w, e)
+			if lp == "" || t.Up {
+				out.full = true
+				lp = FullLiftPath(w, e, t.Entry)
 			}
-			if lp == nil {
+			if lp == "" && t.Entry && isLink(fullPath(w, e, true)) {
+				return lineLift{stop: stopLink}
+			}
+			if lp == "" {
 				return lineLift{stop: stopOutside}
 			}
-			out.paths = append(out.paths, lp...)
+			out.paths = append(out.paths, lp)
 		}
 	}
 	return out
 }
 
 // liftEnv returns t's path with ~ expanded, and env with the directory t is
-// under, its .. components kept for LiftPaths to read. It is false when that
+// under, its .. components kept for LiftPath to refuse. It is false when that
 // directory, or the home, isn't known.
 func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
 	p := t.Path
@@ -252,25 +258,6 @@ func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
 	return p, env, filepath.IsAbs(env.Cwd)
 }
 
-// dirReadings reports whether p is an existing directory under some, and
-// under all, of the readings of its .. components. Past maxDotReadings it is
-// neither, and LiftPaths refuses p itself.
-func dirReadings(p string, env PathEnv) (some, all bool) {
-	if !filepath.IsAbs(p) {
-		p = joinRaw(env.Cwd, p)
-	}
-	reads, ok := dotReadings(p)
-	all = ok
-	for _, r := range reads {
-		if isDir(r, env) {
-			some = true
-		} else {
-			all = false
-		}
-	}
-	return some, all
-}
-
 func isDir(p string, env PathEnv) bool {
 	if !filepath.IsAbs(p) {
 		p = env.Cwd + "/" + p
@@ -285,24 +272,6 @@ func absIn(p string, env PathEnv) string {
 		p = env.Cwd + "/" + p
 	}
 	return filepath.Clean(p)
-}
-
-// climbs reports whether p has a .. after a name. What that names depends on
-// whether the name is a link, which cleaning the path can't tell.
-func climbs(p string) bool {
-	named := false
-	for _, c := range strings.Split(filepath.ToSlash(p), "/") {
-		switch c {
-		case "", ".":
-		case "..":
-			if named {
-				return true
-			}
-		default:
-			named = true
-		}
-	}
-	return false
 }
 
 // neverLift reports whether the folded path cs names a component no role
@@ -345,20 +314,6 @@ func nestedNiwa(cs []string) bool {
 		}
 	}
 	return n > 1
-}
-
-// instanceRel returns q's components below the instance root, as written,
-// with the root compared as given and with its symlinks resolved, case
-// folded.
-func instanceRel(q, instance string) ([]string, bool) {
-	qs := components(q)
-	for _, base := range []string{filepath.Clean(instance), resolvePath(filepath.Clean(instance))} {
-		bs := components(base)
-		if len(qs) > len(bs) && within(foldAll(qs), foldAll(bs)) {
-			return qs[len(bs):], true
-		}
-	}
-	return nil, false
 }
 
 // mapWorktree maps a path under the instance's .niwa/worktrees/<name>/ to
@@ -495,6 +450,20 @@ func gateWriteDecide(it *item, op *shellops.Operation) func(Binding, session, bo
 		}
 		if e, ok := roleWriteFor(op.LiftPaths, b.DeclaredWrites); ok {
 			return sevDeny, RuleGateWrite, liftedByReason(e)
+		}
+		return sevDeny, RuleGateWrite, reasonGateWriteLiftable
+	}
+}
+
+// fullPathDecide denies a gate-write a role could lift with each path written
+// in full. The reason says to write it so when an entry names every file;
+// otherwise the missing entry is the reason, as for a full path.
+func fullPathDecide(op *shellops.Operation) func(Binding, session, bool) (severity, string, string) {
+	return func(b Binding, _ session, _ bool) (severity, string, string) {
+		for _, entries := range [][]authority.RoleWrite{b.RoleWrites, b.DeclaredWrites} {
+			if _, ok := roleWriteFor(op.LiftFull, entries); ok {
+				return sevDeny, RuleGateWrite, reasonGateWriteFullPath
+			}
 		}
 		return sevDeny, RuleGateWrite, reasonGateWriteLiftable
 	}

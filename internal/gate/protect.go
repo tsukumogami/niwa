@@ -182,10 +182,11 @@ func inWakeTree(cs []string) bool {
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
 // Dir is unknown is matched by pattern only. line reads the line ws came from
 // for a role's lift (shellops.LiftLine); it is asked at most once, and only
-// when a role could lift one of ws, or one is an existing directory, whose
-// refusal may say to name the file instead. An operation a role can lift then carries
-// the lift paths of every path the line's command writes, not only its own.
-// No role lifts a glob.
+// when a role could lift one of ws, as given or written in full, or one is an
+// existing directory, whose refusal may say to name the file instead. An
+// operation a role can lift then carries the lift paths of every path the
+// line's command writes, not only its own, and one only a .. or a link on the
+// way keeps from a lift carries them as LiftFull. No role lifts a glob.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
 	all := sync.OnceValue(func() lineLift {
@@ -211,8 +212,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			e.Cwd = ""
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
-		var lifts []string
-		stop, dotDot := "", false
+		var lifts, full []string
+		stop := ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -223,7 +224,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				hit = ProtectedWrite(m, e)
 				wakeHit = hit && WakeWrite(m, e)
 				parallelHit = hit && ParallelConfigWrite(m, e)
-				if hit && !wakeHit && !parallelHit && LiftPaths(m, e) != nil {
+				if hit && !wakeHit && !parallelHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
 			}
@@ -233,40 +234,44 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			parallelHit = hit && ParallelConfigWrite(w.Path, e)
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
 			if hit && !wakeHit && !parallelHit && !encloses {
-				lifts = LiftPaths(w.Path, e)
-				if lifts == nil && isDir(w.Path, e) {
+				own := LiftPath(w.Path, e)
+				asGiven := own != ""
+				if !asGiven && isDir(w.Path, e) {
 					if l := all(); l.held[absIn(w.Path, e)] {
 						if stop = l.stop; stop == "" {
 							stop = stopInto
 						}
 					}
 				}
-				dotDot = lifts == nil && stop == "" && DotDotStops(w.Path, e)
-			}
-		}
-		if lifts != nil {
-			l := all()
-			stop = l.stop
-			own := lifts
-			lifts = nil
-			if stop == "" {
-				for _, p := range own {
-					if !l.dirs[p] {
-						lifts = append(lifts, p)
+				if !asGiven && stop == "" {
+					own = FullLiftPath(w.Path, e, false)
+				}
+				if own != "" {
+					l := all()
+					if stop = l.stop; stop == "" {
+						var paths []string
+						if !l.dirs[own] {
+							paths = append(paths, own)
+						}
+						paths = append(paths, l.paths...)
+						// own as given must lift too, not only the line's
+						// own reading of it.
+						if asGiven && !l.full {
+							lifts = paths
+						} else {
+							full = paths
+						}
 					}
 				}
-				lifts = append(lifts, l.paths...)
 			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts, LiftFull: full}
 			switch {
 			case wakeHit:
 				op.Reason = ReasonWakeFiles
 			case parallelHit:
 				op.Reason = ReasonParallelConfig
-			case dotDot:
-				op.Reason = ReasonPathDotDot
 			}
 			out = append(out, op)
 		}

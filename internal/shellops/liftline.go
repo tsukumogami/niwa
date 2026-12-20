@@ -4,6 +4,7 @@ import (
 	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -26,6 +27,12 @@ type LiftTarget struct {
 	// Contents: a source ends in a slash, so a copy into the directory Path
 	// may put what the source holds straight there.
 	Contents bool
+	// Entry: the command changes the name itself, so a link there is removed
+	// or replaced and not followed.
+	Entry bool
+	// Up: a cd before the command has a .. in it, even where a later one, or
+	// Path, starts from the root.
+	Up bool
 }
 
 // LiftLine reads text as a line a role may lift a write on: one simple
@@ -97,8 +104,12 @@ const (
 
 // liftLine reads one parse of a line.
 type liftLine struct {
-	// dir is the directory the next command runs in.
-	dir     string
+	// dir is the directory the next command runs in, and up says a cd there
+	// has a .. in it.
+	dir string
+	up  bool
+	// entry is the command's own (see liftCommand).
+	entry   bool
 	targets []LiftTarget
 }
 
@@ -152,13 +163,14 @@ func (l *liftLine) leads(s *syntax.Stmt) bool {
 			return false
 		}
 		l.dir = under(l.dir, dir)
+		l.up = l.up || slices.Contains(strings.Split(dir, "/"), "..")
 		return true
 	}
 	return false
 }
 
-// under is p read from dir. It isn't cleaned: a .. after a link is for the
-// caller to read, which can look at the file system.
+// under is p read from dir. It isn't cleaned, so a .. in it stays there for
+// the caller to see.
 func under(dir, p string) string {
 	if path.IsAbs(p) {
 		return p
@@ -236,6 +248,9 @@ type liftCommand struct {
 	// mode: the first operand is a mode (chmod). copies: the last operand is
 	// the destination of the others.
 	mode, copies bool
+	// entry: it removes or replaces the name it's given, so a link there isn't
+	// followed.
+	entry bool
 	// recursive are the flags that copy directories or keep links, so they
 	// are for one source only. value is a flag that takes the next word.
 	recursive, value string
@@ -247,13 +262,13 @@ var liftCommands = map[string]liftCommand{
 	"tee":     {flags: "a"},
 	"touch":   {},
 	"mkdir":   {flags: "p"},
-	"rm":      {flags: "frR"},
-	"rmdir":   {},
+	"rm":      {flags: "frR", entry: true},
+	"rmdir":   {entry: true},
 	"chmod":   {flags: "R", mode: true},
 	"cp":      {flags: "pfvrRa", copies: true, recursive: "rRa"},
-	"mv":      {flags: "fv", copies: true},
-	"install": {flags: "vm", copies: true, value: "m"},
-	"ln":      {flags: "sfv", copies: true},
+	"mv":      {flags: "fv", copies: true, entry: true},
+	"install": {flags: "vm", copies: true, entry: true, value: "m"},
+	"ln":      {flags: "sfv", copies: true, entry: true},
 }
 
 // liftRedirects are the programs, writing no file themselves, whose output a
@@ -303,6 +318,7 @@ func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 			return stopForm
 		}
 	}
+	l.entry = c.entry
 	operands, seen, ended, stop := c.options(args[1:])
 	if stop != "" {
 		return stop
@@ -435,7 +451,7 @@ func (l *liftLine) copy(name string, c liftCommand, operands []*syntax.Word, see
 }
 
 func (l *liftLine) target(s liftWord) LiftTarget {
-	return LiftTarget{Path: s.text, Dir: l.dir, Home: s.home}
+	return LiftTarget{Path: s.text, Dir: l.dir, Home: s.home, Entry: l.entry, Up: l.up}
 }
 
 // redirect reads the redirects of a command that writes nothing itself: just

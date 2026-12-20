@@ -50,10 +50,6 @@ const (
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
 	ReasonPathSpace = "path-space"
-	// ReasonPathDotDot marks a gate-write whose path, or the directory it's
-	// under, goes up with a .. that can mean more than one place, one of
-	// them liftable, so its reason says to write the full path.
-	ReasonPathDotDot = "path-dot-dot"
 )
 
 // Fixed reasons.
@@ -75,9 +71,9 @@ const (
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
-	// reasonGateWriteDotDot is for a path with a .. in it, or under a
-	// directory reached by one, that a role could lift written in full.
-	reasonGateWriteDotDot = "gate-write: the path or its directory goes up with a .., which can mean more than one place where a link is on the way, and no role lifts that; write the file's full path, with no .. in it"
+	// reasonGateWriteFullPath is for a file an entry names, reached by a path
+	// or from a directory with a .. in it or a link on the way.
+	reasonGateWriteFullPath = "gate-write: there is a .. or a symbolic link on the way to this file, in the path or the directory it starts from, and no role lifts that; write the file's full path, with no .. and no link on the way"
 	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
 	// entry could lift: one protected only by a .niwa directory in a
 	// repository's checkout or its niwa worktree.
