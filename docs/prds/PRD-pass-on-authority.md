@@ -46,9 +46,9 @@ merging down; the operator giving the right to a coordinator already running;
 the operator taking it away and seeing the workers lose it; a session trying
 to widen the right, by passing it further or giving it to a child, and being
 refused; and a reviewer or an older niwa reading the record and seeing nothing
-held. The boundary holds out peer dispatch, giving a running session a caller
-key, a session giving the right, passing on the level, roles and the root
-share carrying the right, and changes to the workflow skills.
+held. The boundary holds out parentless dispatch, giving a running session a
+caller key, a session giving the right, passing on the level, roles and the
+root share carrying the right, and changes to the workflow skills.
 
 ## Problem Statement
 
@@ -377,10 +377,10 @@ Refusals:
 - [ ] **Unplaced caller (R6).** From a shell with agent variables set and no
   caller key, adding the right for `merge-pr` to any session is refused with
   `caller-unplaced`; unchanged.
-- [ ] **Root share bounds a parentless carrier (R10).** In a workspace whose
-  root share holds `close-issue` only, a person dispatching a session from a
-  terminal with the right for `merge-pr` is refused with `past-dispatcher`,
-  and no session is launched.
+- [ ] **Root share bounds a carrier with no dispatcher (R10).** In a workspace
+  whose root share holds `close-issue` only, a person dispatching a session
+  from a terminal with the right for `merge-pr` is refused with
+  `past-dispatcher`, and no session is launched.
 - [ ] **Past the carrier's dispatcher (R10).** A person dispatches session A
   with no grant; A dispatches session B. A person then adds the right for
   `merge-pr` to B: refused with `past-dispatcher`; B unchanged.
@@ -446,10 +446,10 @@ Records and readers:
 
 ## Out of Scope
 
-- **Parentless dispatch.** How a parentless session's authority is bounded
-  belongs to that feature. There, this right counts toward what the launcher
-  may give at launch, and an authority given from it stays when the right is
-  removed.
+- **Parentless dispatch.** How a session started with `niwa dispatch
+  --no-parent` is bounded belongs to that feature. There, this right counts
+  toward what the launcher may give at launch, and an authority given from it
+  stays when the right is removed.
 - **Giving a running session a caller key.** A session started without one
   still can't dispatch with authority from the workspace root; this right
   doesn't fix that.
@@ -504,8 +504,8 @@ Records and readers:
   remove. The right already lets it give the same authority at dispatch.
 - **No role and no root share for now (R22).** A dispatcher session can pass
   `--role`, so a role carrying the right would let a session give it, and the
-  root share would hand it to every review and every parentless dispatch. Both
-  break "only a person gives it" unless the design adds a guard.
+  root share would hand it to every review and every dispatch run from no
+  session. Both break "only a person gives it" unless the design adds a guard.
 - **No notice to affected children (R18).** Finding and retasking every child
   at removal time would make removal depend on reaching sessions that may be
   busy or gone; the live read already gives the narrowing effect.

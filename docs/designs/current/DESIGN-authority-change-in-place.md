@@ -62,9 +62,9 @@ The requirements (`docs/prds/PRD-authority-change-in-place.md`) lift the
 fixed-for-life rule. A person at a terminal, or the session that dispatched a
 target, adds or removes named authorities and moves the level; every change
 is bounded by the ceiling, by what a dispatcher changer holds, and by what the
-target's own dispatcher holds; no session changes itself, and a peer's
-launcher is not its dispatcher. Each change appends a history entry (when,
-who, how the caller was placed, what was added or removed, the level before
+target's own dispatcher holds; no session changes itself, and a parentless
+session's launcher is not its dispatcher. Each change appends a history entry
+(when, who, how the caller was placed, what was added or removed, the level before
 and after, an optional one-line reason), kept to 32 entries with a dropped
 count. The change takes effect on every reader's next call, a removal holds
 against every source including a role, and the session is retasked so its
@@ -97,8 +97,9 @@ That turns into five technical problems:
 3. **Placing the caller and deciding the bounds.** `niwa mode set` already
    places a caller (person, identified session through its caller key,
    unidentified agent, undecided) and checks the target is in the caller's
-   subtree. A change needs the narrower rule (direct child only, never a peer,
-   never itself) and three bounds read at the time of the change.
+   subtree. A change needs the narrower rule (direct child only, never a
+   parentless session, never itself) and three bounds read at the time of the
+   change.
 4. **Telling the session.** `niwa retask` refuses a busy session and doesn't
    queue; a hold (`niwa wait set`) blocks it until cleared; nothing in niwa
    holds a message for a later wake. The session-state ledger records who woke
@@ -242,8 +243,8 @@ Resolved inline.
 `niwa mode set` already places a caller as a person, an identified session
 (its caller key names a session), an unidentified agent or undecided. The
 change command needs a narrower target rule than mode set's subtree check
-(direct children only, never a peer, never itself) and three bounds read at
-the time of the change.
+(direct children only, never a parentless session, never itself) and three
+bounds read at the time of the change.
 
 Key assumptions:
 
@@ -669,8 +670,8 @@ person is a process with a controlling terminal and no agent variable,
 ancestor or caller key; an agent session can't pass as one without dropping
 its own markers, which is the same residual mode set already documents. A
 session is identified only by the caller key niwa minted for it, compared by
-its hash; a session without one can change nothing. Self-change and peer
-launchers are refused before any bound is read.
+its hash; a session without one can change nothing. Self-change and a
+parentless session's launcher are refused before any bound is read.
 
 **Retask stays unchecked.** The change command decides its caller before it
 writes; the retask that follows only carries a notice. A session able to

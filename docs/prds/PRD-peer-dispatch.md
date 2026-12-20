@@ -176,7 +176,9 @@ give sessions a way to start work with more than they may give.
   never from the session's own instance. When those records disagree, or one
   is missing or can't be read, the session reads as a child. The check in R4
   reads what the launcher may give from the root too, never from the record in
-  the launcher's own instance, since no later read repeats the check.
+  the launcher's own instance, since no later read repeats the check. An edit
+  to that instance record can't point the check at another session's root
+  record either.
 
 ### The readers that mean "reports to" leave it alone
 
@@ -185,12 +187,13 @@ give sessions a way to start work with more than they may give.
   reserved steps go to. Every point answer that would name decider
   `dispatcher` for a child names `person` instead, with a source carrying the
   same no-dispatcher wording niwa already appends for a session nobody
-  dispatched. The answer uses only the state, decider and author-exclusion
-  words the workspace gate and shirabe accept today; the launcher is reported
-  under a separate, new key that no existing reader treats as the dispatcher.
+  dispatched. `niwa authority decide` answers the same way. The answer uses
+  only the state, decider and author-exclusion words the workspace gate and
+  shirabe accept today; the launcher is reported under a separate, new key
+  that no existing reader treats as the dispatcher.
 - **R8. The launcher can't direct it.** Run by the launcher or by any session
-  above it, `niwa mode set`, `niwa wait`, `niwa stop`, `niwa retire`,
-  `niwa destroy`, `niwa reset` and `niwa authority change` refuse a
+  above it, `niwa mode set`, `niwa wait`, `niwa stop`, `niwa retire`, `niwa
+  cleanup`, `niwa destroy`, `niwa reset` and `niwa authority change` refuse a
   parentless session, with the reason word each gives today for a session that
   isn't the caller's to act on. Where the refusal says who can act, it says a
   person. The same commands on a child of the same launcher succeed as today.
@@ -345,13 +348,18 @@ Launch, and after it:
   refused, as for a session a person dispatched (R5a).
 - [ ] No combination of `--no-parent` with `--parent-from` or any other
   dispatch option, run inside a session, produces a session holding a grant the
-  launcher may not give, or one whose records name no launching session. A
-  `--no-parent` dispatch from an agent session niwa can't place records its
-  launcher as unverified and holds no named authority (R6).
+  launcher may not give, or one whose records name no launching session, with
+  one exception: a `--no-parent` dispatch from an agent session niwa can't
+  place records its launcher link as `stripped`, with no session id, and holds
+  no named authority (R6).
 - [ ] A launcher that edits the authority record in its own instance to add
   `cut-release`, a role or a wider level can't give any of them to a
-  parentless session: the dispatch is refused as it would be without the edit
-  (R6a, R4).
+  parentless session: the dispatch is refused as it would be without the edit.
+  So is one from a launcher that edits that record to name the dispatch of a
+  session holding `cut-release` (R6a, R4).
+- [ ] When a person takes `merge-pr` from the launcher while a `--no-parent
+  --grant merge-pr` dispatch is provisioning, the dispatch is refused and its
+  instance removed (R4).
 - [ ] A child that writes the mark into the authority record in its own
   instance is still read as a child: its check names its dispatcher, its
   launcher can still retire it, and it loses `merge-pr` when the launcher does
@@ -368,12 +376,14 @@ The readers that mean "reports to":
   session names no dispatcher, every point names decider `person`, and every
   state, decider and author-exclusion value is one the workspace gate and
   shirabe's posture reader accept today; a child of the same launcher names
-  decider `dispatcher` (R7).
+  decider `dispatcher`. `niwa authority decide` for a point the level
+  reserves names `person` in the first and `dispatcher` in the second (R7).
 - [ ] From the launcher, and from the session that dispatched the launcher,
-  `niwa mode set`, `niwa wait`, `niwa stop`, `niwa retire`, `niwa destroy`
-  and `niwa reset` on the parentless session are each refused with reason
-  `session-context`; each succeeds on a child the launcher dispatches beside
-  it; a person at a terminal succeeds on the parentless session (R8).
+  `niwa mode set`, `niwa wait`, `niwa stop`, `niwa retire`, `niwa cleanup`,
+  `niwa destroy` and `niwa reset` on the parentless session are each refused
+  with reason `session-context`; each succeeds on a child the launcher
+  dispatches beside it; a person at a terminal succeeds on the parentless
+  session (R8).
 - [ ] From the launcher, `niwa authority change` on the parentless session is
   refused with reason `not-dispatcher` and changes neither copy of its record;
   the same change on a child beside it succeeds (R8, R16).
@@ -451,7 +461,8 @@ Text and docs:
   launcher bounds it at launch only, what bounds it afterwards, that taking a
   grant from the launcher leaves it on parentless sessions already started and
   a person changes those directly, which commands the launcher can't run on
-  it, where its questions go, and how an older niwa reads one; the lineage
+  it, where its questions go, and how an older niwa reads one, and no longer
+  calls a dispatch run from no session "parentless"; the lineage
   guide says how `niwa lineage show` marks one (R24).
 
 ## Out of Scope

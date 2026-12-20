@@ -49,8 +49,8 @@ reviewer tracing how a session came to hold what it holds; and someone
 refused a change that isn't theirs to make, leaving the session untouched.
 The boundary holds out passing on an authority the changer doesn't hold,
 keying a running session, a coordinator re-reading its authority mid-step,
-a peer's launcher, stronger enforcement, and the permission mode, which
-already has its own after-launch change.
+a parentless session's launcher, stronger enforcement, and the permission
+mode, which already has its own after-launch change.
 
 ## Problem Statement
 
@@ -223,7 +223,7 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   no wider than that dispatcher's level. Otherwise niwa would write a grant it
   then doesn't honour. A request past that is refused with reason
   `past-dispatcher`. A target with no dispatcher is bounded only by R9 and,
-  where one applies, the root share, as a parentless dispatch is.
+  where one applies, the root share, as a dispatch run from no session is.
 - **R12. Refusals leave nothing.** A refusal under R3, R7, R8, R8a, R9, R10,
   R11, R16 or R17a, and a usage error under R4 or R19, exits non-zero, writes
   nothing to either copy of the record, adds no history entry and doesn't
