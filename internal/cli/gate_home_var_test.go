@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +123,93 @@ func TestGateHookHomeVariableDotDotAfterALink(t *testing.T) {
 	} {
 		for _, c := range []string{line, strings.ReplaceAll(line, "~/", "$HOME/"), strings.ReplaceAll(line, "~/", `"${HOME}"/`)} {
 			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), want)
+		}
+	}
+}
+
+// TestGateHookHomeVariableLargeGlob pins that a glob under a $HOME directory
+// with more matches than the gate reads is refused only where a protected
+// path may be among them: the directory the glob is in is under one, or above
+// one. Its ~ spelling is refused wherever it is.
+func TestGateHookHomeVariableLargeGlob(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	h := os.Getenv("HOME")
+	for _, d := range []string{"cache", ".claude/skills/big", "above"} {
+		dir := filepath.Join(h, filepath.FromSlash(d))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for i := range gate.MaxGlobMatches + 1 {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.o", i)), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(h, "above", ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(h, ".claude", "skills", "big"), filepath.Join(h, "link")); err != nil {
+		t.Fatal(err)
+	}
+	spell := func(line string) []string {
+		return []string{strings.ReplaceAll(line, "~/", "$HOME/"), strings.ReplaceAll(line, "~/", `"$HOME"/`), strings.ReplaceAll(line, "~/", `"${HOME}/"`)}
+	}
+	for _, line := range []string{
+		"rm -rf ~/cache/*",
+		"rm -f ~/cache/*.o",
+		"cd ~/cache && rm -f *.o",
+		"mv ~/cache/* /tmp/x/",
+		"mv ~/cache/*.o /tmp/x/",
+	} {
+		for _, c := range spell(line) {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+		}
+		wantVerdict(t, line, bash(t, inst, showSessionA, line, "default"), gate.VerdictDeny, "gate-write")
+	}
+	// One target written both ways keeps the refusal its ~ form gets.
+	c := "rm -f ~/cache/*.o $HOME/cache/*.o"
+	wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
+	for _, line := range []string{
+		"rm -rf ~/.claude/skills/big/*",
+		"cd ~/.claude/skills/big && rm -f *.o",
+		"rm -f ~/above/*",
+		"rm -f ~/above/f*",
+		"rm -f ~/link/*.o",
+		"mv ~/.claude/skills/big/*.o /tmp/x/",
+	} {
+		for _, c := range append(spell(line), line) {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
+		}
+	}
+}
+
+// TestGateHookUnplacedWriteAfterAJoinedMove pins that a write through a
+// shell's positional parameters, with no known place for its words, is
+// unresolved after a move the gate can't follow, joined by && to the moves
+// before it or not.
+func TestGateHookUnplacedWriteAfterAJoinedMove(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, moves := range []string{
+		`cd "$D" && cd /tmp && cd -`,
+		`cd "$D"; cd /tmp; cd -`,
+		`pushd ~/.claude && pushd /tmp && pushd +1`,
+		`pushd ~/.claude && pushd /tmp && cd +1`,
+		`pushd ~/.claude && pushd /tmp && pushd`,
+		`pushd ~/.claude && pushd /tmp && popd +1`,
+		`pushd ~/.claude && pushd /tmp && popd -n`,
+	} {
+		for _, write := range []string{`rm "$@"`, `rm "$1"`, `sed -i s/a/b/ "$1"`, `echo x > "$1"`} {
+			join := " && "
+			if strings.Contains(moves, ";") {
+				join = "; "
+			}
+			c := "bash -c '" + moves + join + write + "' a $Y settings.json"
+			doc := bash(t, inst, showSessionA, c, "default")
+			if doc.Verdict == gate.VerdictNone || !strings.Contains(doc.Reason, "may change directory") {
+				t.Errorf("%s: %s %q, want unresolved for a move that may change directory", c, doc.Verdict, doc.Reason)
+			}
 		}
 	}
 }
