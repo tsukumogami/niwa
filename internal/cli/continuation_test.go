@@ -109,23 +109,23 @@ func TestRecordContinuable(t *testing.T) {
 
 	t.Run("detached-idle with valid ids is continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(testRespawn))
-		if !recordContinuable(jobsDir, rec, now, false) {
+		if !recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a live detached-idle record with valid ids must be continuable")
 		}
 	})
 
-	// `claude stop` leaves the job state alone, so a review a gate refusal left
-	// stopped reads exactly like this, and is continued once the cause is gone.
+	// A review a gate refusal left stopped reads exactly like this when its job
+	// state still reads done, and is continued once the cause is gone.
 	t.Run("stopped with its job entry is continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "done", "tempo": "idle"})
-		if !recordContinuable(jobsDir, rec, now, false) {
+		if !recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a stopped review whose job entry is still listed must be continuable")
 		}
 	})
 
 	t.Run("sandboxed with --strict-mcp-config saved is continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(testSandboxedRespawn))
-		if !recordContinuable(jobsDir, rec, now, true) {
+		if !recordContinuable(jobsDir, rec, now, true, nil) {
 			t.Fatal("a sandboxed review saved with --strict-mcp-config must be continuable")
 		}
 	})
@@ -134,14 +134,14 @@ func TestRecordContinuable(t *testing.T) {
 	// would let Claude Code ask about a host off the allowlist.
 	t.Run("sandboxed without strictAllowlist saved is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(append([]any{"--strict-mcp-config"}, testRespawn...)))
-		if recordContinuable(jobsDir, rec, now, true) {
+		if recordContinuable(jobsDir, rec, now, true, nil) {
 			t.Fatal("a sandboxed review whose saved settings lack strictAllowlist must not be continuable")
 		}
 	})
 
 	t.Run("sandboxed without --strict-mcp-config saved is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(testRespawn))
-		if recordContinuable(jobsDir, rec, now, true) {
+		if recordContinuable(jobsDir, rec, now, true, nil) {
 			t.Fatal("a sandboxed review whose saved options lack --strict-mcp-config must not be continuable")
 		}
 	})
@@ -149,7 +149,7 @@ func TestRecordContinuable(t *testing.T) {
 	t.Run("halted record is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(testRespawn))
 		rec.ContinuationHalted = "0123456789abcdef0123456789abcdef01234567"
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a record carrying continuation_halted must not be continuable")
 		}
 	})
@@ -157,35 +157,35 @@ func TestRecordContinuable(t *testing.T) {
 	t.Run("empty settings digest is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(testRespawn))
 		rec.SettingsDigest = ""
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a record without a settings digest must not be continuable")
 		}
 	})
 
 	t.Run("refused saved option is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, idleJob(append([]any{"--permission-mode", "bypassPermissions"}, testRespawn...)))
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a review whose saved options carry --permission-mode must not be continuable")
 		}
 	})
 
 	t.Run("unreadable saved options are not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "done", "tempo": "idle", "respawnFlags": nil})
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a review whose saved options can't be read must not be continuable")
 		}
 	})
 
 	t.Run("busy session is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "working", "tempo": "active", "inFlight": map[string]any{"tasks": 5}})
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a busy session must not be continuable")
 		}
 	})
 
 	t.Run("attached (awaiting answer) session is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "done", "tempo": "idle", "needs": "answer: ?"})
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("an attached/awaiting session must not be continuable")
 		}
 	})
@@ -193,7 +193,7 @@ func TestRecordContinuable(t *testing.T) {
 	t.Run("missing short id is not continuable (cannot stop)", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "done", "tempo": "idle"})
 		rec.ShortID = ""
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a record without a safe short id must not be continuable")
 		}
 	})
@@ -201,7 +201,7 @@ func TestRecordContinuable(t *testing.T) {
 	t.Run("invalid session id is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "done", "tempo": "idle"})
 		rec.SessionID = "not-a-uuid"
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a record without a valid resume id must not be continuable")
 		}
 	})
@@ -209,7 +209,7 @@ func TestRecordContinuable(t *testing.T) {
 	t.Run("no live job in instance is not continuable", func(t *testing.T) {
 		jobsDir, rec := newSetup(t, map[string]any{"state": "done", "tempo": "idle"})
 		rec.InstancePath = t.TempDir() // different dir: no job rooted here
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a record whose instance has no live job must not be continuable")
 		}
 	})
@@ -217,7 +217,7 @@ func TestRecordContinuable(t *testing.T) {
 	t.Run("dead session (no job entry) is not continuable", func(t *testing.T) {
 		jobsDir := t.TempDir() // empty jobs dir
 		rec := watch.StagedRecord{SessionID: testConvID, ShortID: "aaaaaaaa", InstancePath: t.TempDir(), SettingsDigest: testRecordDigest}
-		if recordContinuable(jobsDir, rec, now, false) {
+		if recordContinuable(jobsDir, rec, now, false, nil) {
 			t.Fatal("a dead session must not be continuable")
 		}
 	})
@@ -259,10 +259,10 @@ func TestLiveStagedSessions_ContinuableAmbiguity(t *testing.T) {
 	id := watch.HandledIdentity("acme", "api", 42)
 	// A record alone is continuable, so the refusal below is the ambiguity's
 	// and not a gate's.
-	if !recordContinuable(realJobs, watch.StagedRecord{SessionID: "11111111-aaaa-bbbb-cccc-dddddddddddd", ShortID: "11111111", InstancePath: inst1, SettingsDigest: testRecordDigest}, time.Now(), false) {
+	if !recordContinuable(realJobs, watch.StagedRecord{SessionID: "11111111-aaaa-bbbb-cccc-dddddddddddd", ShortID: "11111111", InstancePath: inst1, SettingsDigest: testRecordDigest}, time.Now(), false, nil) {
 		t.Fatal("precondition: each record must be continuable on its own")
 	}
-	live, continuable, err := liveStagedSessions(root, false)
+	live, continuable, err := liveStagedSessions(t.Context(), root, false)
 	if err != nil {
 		t.Fatal(err)
 	}

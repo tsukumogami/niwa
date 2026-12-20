@@ -552,6 +552,9 @@ type workerSnapshot struct {
 	Row      claudeSessionRow
 	Activity watch.JobActivity
 	Options  []string // the job's saved options
+	// Proc is the process behind Row's pid, with its start time, and zero when
+	// there is none.
+	Proc workerProcess
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
@@ -903,9 +906,11 @@ type retaskRun struct {
 //     session, then ask the deliverer whether it accepts the state;
 //  4. check the saved options and the permission policy (the CLI), run
 //     PreStop (watch), or both in that order (the observer);
-//  5. for a live worker, stop it by its short id after matching the row's
-//     full session id, and wait for the stop to settle, noting its time and
-//     the transcript's last turn id;
+//  5. for a live worker, list and classify it again unless it is busy under
+//     --interrupt (recheckBeforeStop), and refuse when a turn started or
+//     anything else changed since step 3; stop it by its short id after
+//     matching the row's full session id, and wait for the stop to settle,
+//     noting its time and the transcript's last turn id;
 //     then, for every worker, read the transcript again: the calls it still
 //     holds open are what the wake declines, labelled and composed into the
 //     task ahead of the caller's prompt;
@@ -1040,6 +1045,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		if c.Kind == retaskCallerWake {
 			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
 		}
+		fresh, res, err := r.recheckBeforeStop(rows, &snap)
+		if err != nil {
+			return res, err
+		}
+		rows = fresh
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.running(), v.ShortID)
@@ -1399,6 +1409,7 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return fail(retaskStateUnknown, "Claude Code lists session %s under a short id other than the mapped %s", v.SessionID, v.ShortID)
 	}
 	snap.Row, snap.Activity = obs.Row, obs.JobActivity
+	snap.Proc = observeWorkerProcessFunc(obs.Row.PID)
 
 	// A job Claude Code recorded stopped, with no live process, is a worker
 	// stopped in place: niwa stop's, a copy-started refusal's, or one
@@ -1440,7 +1451,12 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 			return fail(retaskStateUnknown, "the job state of session %s doesn't read as idle", v.SessionID)
 		}
 	}
-	busy := obs.Activity == activityBusy && !stopped
+
+	// A job state that still reads working is idle only when nothing says
+	// otherwise, and a call with no result in the transcript does: the worker
+	// may be running it. A call that waits on a person was counted above.
+	openCall := obs.EndedWorking && len(r.pending) > 0 && !waiting
+	busy := (obs.Activity == activityBusy || openCall) && !stopped
 	switch {
 	case waiting && obs.LiveProcess:
 		snap.State = liveWaiting
@@ -1473,6 +1489,36 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	// prompt; it is reported, never its text.
 	r.res.OpenAsk = sources.ReadAsk(r.jobsDir, v.SessionID) == sources.AskAsked
 	return snap, r.res, nil
+}
+
+// recheckBeforeStop lists and classifies the worker again right before the
+// core stops it, since step 4 can take a while and a turn may have started
+// since step 3. It refuses a worker that now reads busy, as classify does,
+// and one whose state or process changed. It returns the fresh listing and
+// brings snap up to date. A worker already busy under --interrupt is stopped
+// whatever it is doing, so it keeps the first reading.
+//
+// The session takes no niwa lock, so a turn can still start between this read
+// and the stop.
+func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnapshot) ([]claudeSessionRow, retaskResult, error) {
+	if snap.State == liveBusy {
+		return rows, r.res, nil
+	}
+	fresh, err := listClaudeSessionsFunc(r.ctx)
+	if err != nil {
+		res, err := r.refuse(retaskStateUnknown, "could not list Claude Code's sessions again before the stop (%v), so retask didn't stop session %s", err, r.v.SessionID)
+		return nil, res, err
+	}
+	now, res, err := r.classify(fresh)
+	if err != nil {
+		return nil, res, err
+	}
+	if now.State != snap.State || now.Row.PID != snap.Row.PID || now.Proc != snap.Proc {
+		res, err := r.refuse(retaskStateUnknown, "session %s changed while retask was checking it, from %s to %s or to another process, so retask didn't stop it; run it again", r.v.SessionID, snap.State, now.State)
+		return nil, res, err
+	}
+	snap.Row, snap.Activity = now.Row, now.Activity
+	return fresh, r.res, nil
 }
 
 // checkSavedModel refuses a worker whose saved options carry a --model the

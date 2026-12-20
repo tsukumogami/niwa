@@ -287,7 +287,9 @@ credentials it finds under your `HOME`.
 ### When the PR moves
 
 When the PR gets a new head and its review session is still live and idle,
-the pass continues the review in that same session. It reads the PR's
+the pass continues the review in that same session. Idle is retask's rule: a
+review whose job state still reads `working` after its turn counts when Claude
+Code's listing agrees that it's idle and nothing is in flight. It reads the PR's
 refreshed metadata and diff from GitHub first, so a GitHub failure leaves
 the session running and the pass tries again later. Then it stops the
 session, fetches the new head into `pr-clone/`, replaces `pr-context/`
