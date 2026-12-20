@@ -95,7 +95,7 @@ printf '{"interactive":%s,"because":"hand","record":{"mode":"%s","set_at":"%s"},
 type mfSession struct {
 	name, mode string
 
-	sessionID, short, instanceName, token string
+	sessionID, short, token string
 }
 
 // opposite is the mode the stand-in koto answers for the session.
@@ -478,17 +478,16 @@ func (p *mfProbe) dispatch(s *mfSession) error {
 	var doc struct {
 		Schema  string `json:"schema"`
 		Session struct {
-			SessionID    string `json:"session_id"`
-			ShortID      string `json:"short_id"`
-			InstanceName string `json:"instance_name"`
+			SessionID string `json:"session_id"`
+			ShortID   string `json:"short_id"`
 		} `json:"session"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil || doc.Schema != "niwa.dispatch/v1" {
 		return fmt.Errorf("niwa dispatch printed no niwa.dispatch/v1 document (%v)", err)
 	}
-	s.sessionID, s.short, s.instanceName = doc.Session.SessionID, doc.Session.ShortID, doc.Session.InstanceName
-	if s.sessionID == "" || s.short == "" || s.instanceName == "" {
-		return errors.New("the dispatch document names no session, handle or instance")
+	s.sessionID, s.short = doc.Session.SessionID, doc.Session.ShortID
+	if s.sessionID == "" || s.short == "" {
+		return errors.New("the dispatch document names no session or handle")
 	}
 	return nil
 }
@@ -574,18 +573,18 @@ func (p *mfProbe) facts(s *mfSession) (mfFacts, string, error) {
 	return f, mode.String(), nil
 }
 
-// cleanup removes the sessions and their instances. livegate's own teardown
-// comes after it, stops every process under the temp root, the watcher among
-// them, and removes the root.
+// cleanup stops the sessions and takes them off the listing. It doesn't run
+// niwa destroy: the probe is neither a person at a terminal nor a dispatched
+// session, so destroy refuses it, as it should. Nothing is left behind.
+// livegate's own teardown comes after this one, stops every process under the
+// temp root, the watcher among them, and removes the root, which holds the
+// workspace, both instances and niwa's state. It fails the test when a process
+// survives or the root can't be removed.
 func (p *mfProbe) cleanup(t *testing.T, sessions []*mfSession) {
 	for _, s := range sessions {
-		if s.instanceName == "" {
+		if s.short == "" {
 			continue
 		}
-		if out, err := p.niwaCmd("destroy", s.instanceName, "--force").CombinedOutput(); err != nil {
-			t.Logf("%s: niwa destroy reported %v\n%s", s.name, err, out)
-		}
-		// destroy may already have taken the session off the listing.
 		for _, verb := range []string{"stop", "rm"} {
 			if out, err := p.claudeCmd(verb, s.short).CombinedOutput(); err != nil {
 				t.Logf("%s: claude %s reported %v (tolerated)\n%s", s.name, verb, err, out)
