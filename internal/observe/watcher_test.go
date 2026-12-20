@@ -341,11 +341,7 @@ func TestPassRefusesARecordOthersCanReach(t *testing.T) {
 func TestRunPassesUntilCancelled(t *testing.T) {
 	home := testHome(t, sessA)
 	r := &fakeReader{listing: runner.Listing{Rows: []runner.Row{busy(sessA, "aaaaaaaa")}}}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		done <- Run(ctx, Config{Home: home, Reader: r, PID: 1, Interval: 20 * time.Millisecond, LockWait: 100 * time.Millisecond})
-	}()
+	done, cancel := runUntil(t, Config{Home: home, Reader: r, PID: 1, Interval: 20 * time.Millisecond, LockWait: 100 * time.Millisecond})
 	deadline := time.Now().Add(10 * time.Second)
 	for r.listCalls() < 3 {
 		if time.Now().After(deadline) {
