@@ -314,6 +314,13 @@ type StagedRecord struct {
 	// staged review stale. It is platform-vouched hex from GetPullHead, never
 	// author-controlled free text.
 	DispatchedSHA string `json:"dispatched_sha"`
+	// DraftEpochSHA is the head the draft in the instance was asked for.
+	// Staging sets it to DispatchedSHA in the same write. A continuation
+	// moves DispatchedSHA and leaves this alone, so while the two differ the
+	// file in the instance may hold text for the older head, and niwa won't
+	// copy it out as a draft for the new one. Empty in a record written
+	// before the field existed, which no draft is copied out under either.
+	DraftEpochSHA string `json:"draft_epoch_sha,omitempty"`
 	// SessionID is the review session's full Claude Code conversation UUID,
 	// captured best-effort at stage time by the jobs-dir cwd-correlation
 	// (captureSessionID). It is the id `claude --resume <SessionID>` accepts (the

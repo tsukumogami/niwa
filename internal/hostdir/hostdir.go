@@ -85,6 +85,19 @@ func ReviewHeadsDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewHeadsDirName)
 }
 
+// ReviewDraftsDirName is the directory under a workspace key directory that
+// holds one captured draft per staged review: the text niwa copied out of the
+// review's instance for a person to read. It lives in niwa's host store,
+// outside the instance, so the session that wrote the draft can't change the
+// copy through the instance.
+const ReviewDraftsDirName = "review-drafts"
+
+// ReviewDraftsDir is the workspace's captured-draft directory,
+// ~/.niwa/w-<key>/review-drafts.
+func ReviewDraftsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewDraftsDirName)
+}
+
 // KeptFilesDirName is the directory under a workspace key directory that
 // holds the kept set: the files a reaped unit's keep record named, moved out
 // of the instance before it went, one entry per move. Unlike kept/, which
@@ -152,6 +165,14 @@ func WorkspaceDir(home, workspaceRoot string) string {
 func OwnedByUser(info os.FileInfo) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && int(st.Uid) == os.Getuid()
+}
+
+// SingleLink reports whether info is a file with exactly one hard link, so
+// no other name reaches the same contents. A file whose link count can't be
+// read isn't one.
+func SingleLink(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && uint64(st.Nlink) == 1
 }
 
 // EnsurePrivateDir makes dir a real directory the user owns with mode exactly

@@ -98,6 +98,9 @@ const (
 	// KindWatchDraft is one review's draft, as niwa watch draft --json
 	// prints it.
 	KindWatchDraft = "niwa.watch.draft/v1"
+	// KindWatchReview is a review's captured draft with its target and
+	// digest, as niwa watch review open --json prints it.
+	KindWatchReview = "niwa.watch.review/v1"
 	// KindWatchDiscard is what niwa watch discard --json did with each
 	// review it was given.
 	KindWatchDiscard = "niwa.watch.discard/v1"
@@ -138,6 +141,7 @@ func Kinds() []string {
 		KindAuthorityChange,
 		KindKeptClear,
 		KindWatchDraft,
+		KindWatchReview,
 		KindWatchDiscard,
 	}
 }
@@ -238,6 +242,87 @@ type WatchDraft struct {
 	// only its first part.
 	Cut bool `json:"cut,omitempty"`
 }
+
+// WatchReview is the niwa.watch.review/v1 document: the draft niwa captured
+// from one review, with everything the digest covers and what niwa knows
+// about posting it. Body and the comments are the captured text as it is,
+// since the digest covers those bytes: untrusted text that a reader must
+// make safe before showing it.
+type WatchReview struct {
+	Schema           string          `json:"schema"`
+	Handle           string          `json:"handle"`
+	Owner            string          `json:"owner"`
+	Repository       string          `json:"repository"`
+	Number           int             `json:"number"`
+	URL              string          `json:"url"`
+	Title            string          `json:"title"`
+	Commit           string          `json:"commit"`
+	Account          string          `json:"account"`
+	Verdict          string          `json:"verdict"`
+	SuggestedVerdict string          `json:"suggested_verdict"`
+	Body             string          `json:"body"`
+	Comments         []ReviewComment `json:"comments"`
+	Digest           string          `json:"digest"`
+	CapturedAt       string          `json:"captured_at"`
+	// InstanceDraft is one of the InstanceDraft words.
+	InstanceDraft string        `json:"instance_draft"`
+	ReviewNeed    ReviewNeed    `json:"review_need"`
+	Posting       ReviewPosting `json:"posting"`
+}
+
+// ReviewComment is one line comment of a captured draft. StartLine and
+// StartSide are null when the draft gave none.
+type ReviewComment struct {
+	Path      string  `json:"path"`
+	Line      int     `json:"line"`
+	Side      string  `json:"side"`
+	StartLine *int    `json:"start_line"`
+	StartSide *string `json:"start_side"`
+	Body      string  `json:"body"`
+}
+
+// ReviewNeed is the state of the need the review raised.
+type ReviewNeed struct {
+	State string `json:"state"`
+}
+
+// ReviewPosting says whether niwa could post the review, and what stands in
+// the way when it can't.
+type ReviewPosting struct {
+	State     string           `json:"state"`
+	Exposures []ReviewExposure `json:"exposures"`
+}
+
+// ReviewExposure is one GitHub credential a review session could reach, or a
+// check that hasn't shown it can't. Where is a path or a variable's name,
+// never a value.
+type ReviewExposure struct {
+	Route  string `json:"route"`
+	Launch string `json:"launch,omitempty"`
+	Where  string `json:"where,omitempty"`
+	Fix    string `json:"fix,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// The words of a niwa.watch.review/v1 document.
+const (
+	// ReviewNeedUnknown: niwa has no way to read the need's state yet.
+	ReviewNeedUnknown = "unknown"
+
+	ReviewPostingUnavailable = "unavailable"
+
+	// ExposureProbe is the route of a check that hasn't run, or that failed.
+	ExposureProbe = "probe"
+
+	// InstanceDraftCaptured: the file in the instance is the one captured.
+	InstanceDraftCaptured = "captured"
+	// InstanceDraftNewer: the file in the instance changed after the capture.
+	InstanceDraftNewer = "newer"
+	// InstanceDraftGone: there is no draft file in the instance now.
+	InstanceDraftGone = "gone"
+	// InstanceDraftUnreadable: niwa can't tell what is in the instance now.
+	InstanceDraftUnreadable = "unreadable"
+)
 
 // ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role
 // accepts: director, manager or worker. DispatchRoleNone is not one: it is
