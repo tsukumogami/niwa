@@ -90,6 +90,15 @@ func TestGateParallelDollarColumn(t *testing.T) {
 			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
 		}
 	}
+	// It may be the command's own too, so the word is also read as written,
+	// with the input at the end.
+	wantGateWrite(t, inst,
+		"parallel -q --header : cp x '.niwa/${HOME}' :::: list",
+		"parallel -q --header : -C , rm '${OUT}' ::: a .niwa/workspace.toml",
+		"parallel -q --header : -C , cp x 'out/${a}' ::: a ::: .niwa/workspace.toml",
+		"find .niwa | parallel -q --header : cp x 'out/${a}'",
+		"parallel -q --header : -C , cp x 'out/${a}' ::: .niwa/*",
+	)
 	for _, c := range []string{
 		"parallel --header : -C , 'echo ${HOME} {file}' :::: list",
 		"parallel --header : -q echo '${HOME}' {file} :::: list",
