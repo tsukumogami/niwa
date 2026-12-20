@@ -420,13 +420,18 @@ A Claude Code session is **live** as long as its job entry at
 set; [What to deny the agent writes to](#what-to-deny-the-agent-writes-to) says
 where) exists and records that session's `sessionId`. It is **dead** only when
 the jobs directory is one niwa trusts (a real directory you own that nobody
-else can write; group write is allowed when its group is your own primary
-group, as a umask of 002 makes it) and holds no entry for the session. Anything else says nothing
+else can write) and holds no entry for the session. A group-write bit, as a
+umask of 002 sets, is allowed only for your own private group, and never on
+macOS: the group must be your account's primary group with an id of 1000 or
+more, `/etc/nsswitch.conf` must name only `files` for passwd and group, and no
+other account may be a member or have it as its primary group. That is the
+rule the check before `claude rm` uses, so a shared group such as macOS's
+`staff` or a Linux host's `users` doesn't pass. Anything else says nothing
 about whether you deleted the session, so it reads as unreadable and keeps the
 instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
-group other than yours, including one
+group that isn't your private one (or whose members can't be read), including one
 someone deleted by hand. The kept line names the directory and what is wrong
 with it; fix it (for a mode fault the line ends with the `chmod go-w` or
 `chmod g-w` that clears it) or set `CLAUDE_CONFIG_DIR` to the directory Claude
