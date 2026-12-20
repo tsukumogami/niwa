@@ -471,42 +471,24 @@ func (d *decideRun) decideStopped(q openQuestion, decided string) (*watch.Docume
 // that isn't the coordinator. It fails closed: the developer is only a
 // caller niwa authority check positively finds belongs to no session.
 func decideCallerCheck(root, cwd string, coord *watch.EligibleCoordinator) (decideCaller, error) {
-	if os.Getenv(config.StagedSessionEnv) != "" {
-		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a staged session (%s is set); only the developer or the eligible coordinator decides", config.StagedSessionEnv)
-	}
-	if anc := decideStagedAncestry(); anc.Verdict != callerplace.AncestryNone {
-		detail := anc.Detail
-		if anc.Verdict == callerplace.AncestryAgent {
-			return decideCaller{}, refuseDecide(decideNotEligible, "an ancestor of this process is a staged session (%s); only the developer or the eligible coordinator decides", detail)
-		}
-		return decideCaller{}, refuseDecide(decideNotEligible, "niwa can't read this process's ancestors to rule out a staged session (%s)", detail)
-	}
-	real, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
-		return decideCaller{}, refuseDecide(decideNotEligible, "the working directory can't be resolved (%v)", err)
-	}
-	handles, err := watch.ListStagedHandles(root)
-	if err != nil {
-		return decideCaller{}, refuseDecide(decideNotEligible, "the staged records can't be listed to rule out a staged instance (%v)", err)
-	}
-	for _, h := range handles {
-		rec, err := watch.LoadStagedRecord(root, h)
-		if err != nil {
-			return decideCaller{}, refuseDecide(decideNotEligible, "the staged record %s can't be read to rule out its instance (%v)", h, err)
-		}
-		if rec.InstancePath == "" {
-			continue
-		}
-		inst := rec.InstancePath
-		if r, err := filepath.EvalSymlinks(inst); err == nil {
-			inst = r
-		}
-		if removal.PathWithin(real, inst) || removal.PathWithin(cwd, rec.InstancePath) {
-			return decideCaller{}, refuseDecide(decideNotEligible, "the working directory is inside the staged instance %s; run decide from a terminal outside it", rec.InstancePath)
-		}
+	if f := stagedCaller(root, cwd); f != nil {
+		return decideCaller{}, refuseDecide(decideNotEligible, "%s", decideStagedCallerDetail(f))
 	}
 	ans, err := decideCallerAuthority(root, cwd)
 	return classifyDecideCaller(ans, err, coord)
+}
+
+// decideStagedCallerDetail words a staged caller the way decide always has.
+func decideStagedCallerDetail(f *stagedCallerFinding) string {
+	switch f.part {
+	case stagedCallerMarked:
+		return fmt.Sprintf("this runs in a staged session (%s is set); only the developer or the eligible coordinator decides", config.StagedSessionEnv)
+	case stagedCallerAncestor:
+		return fmt.Sprintf("an ancestor of this process is a staged session (%s); only the developer or the eligible coordinator decides", f.detail)
+	case stagedCallerInInstance:
+		return fmt.Sprintf("the working directory is inside the staged instance %s; run decide from a terminal outside it", f.detail)
+	}
+	return f.detail
 }
 
 // classifyDecideCaller lets through a caller that belongs to no session

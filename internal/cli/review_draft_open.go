@@ -133,24 +133,47 @@ func openReviewDraftFile(rec watch.StagedRecord) (*os.File, os.FileInfo, error) 
 	if err != nil {
 		return nil, nil, nil
 	}
-	dirfd, err := unix.Open(instance, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	f, fi, err := openInstanceFile(instance, rel)
+	if errors.Is(err, errDraftUnreadable) {
+		return nil, nil, err
+	}
 	if err != nil {
 		return nil, nil, nil
+	}
+	if !fi.Mode().IsRegular() || fi.Size() == 0 {
+		f.Close()
+		return nil, nil, nil
+	}
+	return f, fi, nil
+}
+
+// errInstanceDir is wrapped by openInstanceFile when the instance directory
+// itself can't be opened, so its missing directory is never read as a missing
+// file in it.
+var errInstanceDir = errors.New("the review's instance can't be opened")
+
+// openInstanceFile opens rel beneath instance with no link followed at the
+// instance or at any component of rel, non-blocking, and returns the handle
+// with what fstat said of it. Unlike openReviewDraftFile it keeps the cause
+// of a failure and judges nothing about the file it opened: a FIFO or a
+// directory is returned as it is. A failure to open the instance wraps
+// errInstanceDir, and an fstat that fails wraps errDraftUnreadable. The
+// caller closes the handle.
+func openInstanceFile(instance, rel string) (*os.File, os.FileInfo, error) {
+	dirfd, err := unix.Open(instance, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", errInstanceDir, err)
 	}
 	defer unix.Close(dirfd)
 	fd, err := openDraftBeneath(dirfd, rel)
 	if err != nil {
-		return nil, nil, nil
+		return nil, nil, err
 	}
 	f := os.NewFile(uintptr(fd), filepath.Join(instance, rel))
 	fi, err := f.Stat()
 	if err != nil {
 		f.Close()
 		return nil, nil, fmt.Errorf("%w: %w", errDraftUnreadable, err)
-	}
-	if !fi.Mode().IsRegular() || fi.Size() == 0 {
-		f.Close()
-		return nil, nil, nil
 	}
 	return f, fi, nil
 }

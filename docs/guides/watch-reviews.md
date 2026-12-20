@@ -494,6 +494,54 @@ document; see [program results](program-results.md#niwawatchdraftv1).
 `niwa sessions <handle>` shows the review's mode and when a person last
 typed in it, and `niwa sessions <handle> --last-message` its last reply.
 
+## Keeping a copy of a draft the session can't change
+
+`niwa watch review open` copies a review's JSON draft out of its instance
+and shows the copy with the pull request, commit and account it's for:
+
+```
+$ niwa watch review open watch_acme_widgets_45
+pull request: acme/widgets#45
+title: Retry failed fetches
+commit: 1f3c9a0e...
+account: you
+verdict: COMMENT (the draft suggests REQUEST_CHANGES)
+digest: d82064c3...
+body:
+| The retry loop in fetch.go never backs off...
+comment on fetch.go, line 88 RIGHT:
+| This sleeps for zero seconds.
+```
+
+It reads `watch-review-draft.json`, not the `watch-review-draft.md` that
+`niwa watch draft` shows. The review prompt asks only for the `.md` file
+today, so `open` answers `draft-missing` unless the review session was asked
+to write the JSON one. niwa doesn't send a review to GitHub; `open` makes one
+request there, to read which account the host's token belongs to.
+
+The first `open` makes the copy, in
+`~/.niwa/w-<key>/review-drafts/<handle>.json`. Later ones show that copy
+whatever the session does to its own file, and say when that file has changed
+since. `--recapture` replaces the copy with the file as it is now. The digest
+covers the pull request, the commit, the account, the verdict and every
+character of the text, so two copies with one digest are the same review.
+
+The pull request and commit come from niwa's record of the review, never from
+the draft. `open` refuses, and copies nothing, when:
+
+- the session may still be writing the draft: it's in the middle of a turn,
+  it's waiting on a person, or niwa can't tell;
+- the review was continued at a newer commit, a continuation is pending, or
+  an older niwa staged it, so the draft may be for another commit;
+- the file is a link, has a second hard link, isn't a regular file of yours
+  inside the instance, or is larger than 1 MiB;
+- the file isn't a valid draft for the commit under review;
+- the command runs in a staged review's session or instance.
+
+`--json` prints one `niwa.watch.review/v1` document; see
+[program results](program-results.md#niwawatchreviewv1), which lists the
+reason word for each refusal.
+
 ## Pausing staging
 
 `niwa watch pause` stops new staging in the workspace until

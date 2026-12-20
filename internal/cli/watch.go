@@ -2049,6 +2049,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		DraftPath:      filepath.Join(instancePath, watch.DefaultDraftRelPath),
 		InstancePath:   instancePath,
 		DispatchedSHA:  head.SHA,
+		DraftEpochSHA:  head.SHA,
 		SessionID:      sessionID,
 		ShortID:        shortID,
 		ReapKey:        reapKey,

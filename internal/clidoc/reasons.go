@@ -34,9 +34,19 @@ const (
 	ReasonSessionContext = "session-context"
 )
 
-// ReasonDraftUnreadable is the reason niwa watch draft gives for a review
-// whose draft file is there but can't be read.
+// ReasonDraftUnreadable is the reason niwa watch draft and niwa watch review
+// open give for a review whose draft file is there but can't be read.
 const ReasonDraftUnreadable = "draft-unreadable"
+
+// The reasons niwa watch review gives for a draft it won't copy out of a
+// review's instance, and for a caller that may be the review's own session.
+const (
+	ReasonDraftMissing           = "draft-missing"
+	ReasonDraftUnsafePath        = "draft-unsafe-path"
+	ReasonDraftInvalid           = "draft-invalid"
+	ReasonDraftNotCurrent        = "draft-not-current"
+	ReasonCallerInStagedInstance = "caller-in-staged-instance"
+)
 
 // ReasonNotDispatched is the reason niwa sessions <target> and niwa mode set
 // give for a session niwa dispatch didn't start.
@@ -320,6 +330,11 @@ var reasons = []Reason{
 
 	// niwa watch draft's word for a draft it found but can't read.
 	{ReasonDraftUnreadable, "The review's draft file is there but can't be read; nothing of it is printed, and the command exits 8."},
+	{ReasonDraftMissing, "The review's instance holds no watch-review-draft.json yet."},
+	{ReasonDraftUnsafePath, "The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; nothing was written."},
+	{ReasonDraftInvalid, "The draft isn't a niwa.review-draft/v1 document for the commit under review; the detail names the field, and nothing was written."},
+	{ReasonDraftNotCurrent, "The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, or the review session is still working or niwa can't tell; the detail says which and what to do."},
+	{ReasonCallerInStagedInstance, "The command runs in a staged session, in or under a staged instance, or in a niwa watch review's own session, or niwa can't rule that out."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page
