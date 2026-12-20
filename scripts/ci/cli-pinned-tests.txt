@@ -7,20 +7,36 @@
 # halves. A name that no longer exists warns and is skipped.
 #
 # The list is the tests over about 15 s on macOS CI in the slowest-25 report
-# of either run below, placed largest first, each into the half with less
-# pinned time so far. The comment gives the higher of the two runs' times.
-#   run 50676180068 (085af15d), run 50679583788 (c8dabe2e)
+# of these runs, placed largest first, each into the half with less pinned
+# time so far. The comment gives the highest time seen.
+#   run 50676180068 (085af15d), run 50679583788 (c8dabe2e),
+#   run 50687019536 (a4e1d518)
 # The next test down, TestSourceInspect_GzipBombRejected at 14.0 s, fell
 # under the cut and is left to modulo 2.
-# Pinned time: half 0 125.2 s, half 1 123.5 s. To change the list, re-read
+#
+# One unit is placed as a whole: every test that calls pipelineFileSet in
+# internal/cli/apply_pipeline_test.go and apply_pipeline_probe_test.go. They
+# share pipelineTypes, whose sync.Once source importer type-checks the standard
+# library, cobra and internal/workspace once per test process, and the first of
+# them to run pays for it. Split across halves, both processes pay. Keep these
+# five in the same half; a new test that calls pipelineFileSet belongs with
+# them. The unit counts as 76.9 s: TestPipelineWalkProbes paying the import
+# (24.85 s, it runs first because its file sorts first) plus Reachers and Sinks
+# without it (17.61 s, 34.48 s). The two probes are small. Those figures and
+# the import cost they imply, about 17 to 24 s, are inferred from the runs'
+# times in each role, not measured on their own.
+#
+# Pinned time: half 0 105.3 s, half 1 119.1 s. To change the list, re-read
 # both halves' slowest-25 reports from recent runs and place again the same
-# way.
+# way, keeping the unit whole.
 
-0 TestApplyPipelineReachersAreAnnotated                          # 41.87 s, run 50679583788
+0 TestPipelineWalkProbes                                         # unit; 24.85 s paying the import, run 50679583788
+0 TestApplyPipelineReachersAreAnnotated                          # unit; 17.61 s without it, run 50687019536
+0 TestApplyPipelineSinksCalledOnlyFromCLI                        # unit; 34.48 s without it, run 50679583788
+0 TestSinkUsesProbe                                              # unit; small, imports internal/workspace
+0 TestWorkspaceReachersProbe                                     # unit; small
 1 TestResumeNeedsTheGateWhereItStarts                            # 36.48 s, run 50676180068
-1 TestApplyPipelineSinksCalledOnlyFromCLI                        # 34.48 s, run 50679583788
-0 TestRemovalGate_BackstopBudget                                 # 30.10 s, both runs
-1 TestReap_StepBudget                                            # 30.06 s, run 50679583788
+1 TestRemovalGate_BackstopBudget                                 # 30.10 s, all three runs
+1 TestReap_StepBudget                                            # 30.06 s, runs 50679583788 and 50687019536
 0 TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing  # 28.37 s, run 50679583788
-0 TestPipelineWalkProbes                                         # 24.85 s, run 50679583788
 1 TestAskedRemoval_WhatStillKeepsTheInstance                     # 22.45 s, run 50679583788
