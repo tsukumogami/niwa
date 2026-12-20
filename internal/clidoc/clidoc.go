@@ -454,8 +454,45 @@ type Refusal struct {
 	// the answer (held or could-not-check) and the checks that couldn't run.
 	RemovalAnswer string        `json:"removal_answer,omitempty"`
 	Checks        []FailedCheck `json:"checks,omitempty"`
-	Root          string        `json:"root,omitempty"`
-	Session       *Session      `json:"session,omitempty"`
+
+	// Blockers and NotChecked are set on cleanup's refusals that come before
+	// it removes anything: everything found that blocks the cleanup, the
+	// first one's reason being the document's, and the checks it didn't make.
+	Blockers   []Blocker    `json:"blockers,omitempty"`
+	NotChecked []NotChecked `json:"not_checked,omitempty"`
+
+	Root    string   `json:"root,omitempty"`
+	Session *Session `json:"session,omitempty"`
+}
+
+// Blocker is one thing that blocks a cleanup: the refusal that check alone
+// would give.
+type Blocker struct {
+	// Reason is one of the refusal reason words.
+	Reason string `json:"reason"`
+
+	// Detail says what was found and what clears it, on one line.
+	Detail string `json:"detail"`
+
+	// Processes is set on an instance-in-use blocker.
+	Processes []BlockingProcess `json:"processes,omitempty"`
+}
+
+// BlockingProcess is one live process in an instance.
+type BlockingProcess struct {
+	PID int `json:"pid"`
+
+	// Command is the program's name and its first argument, scrubbed and cut
+	// short, since a command line can hold a secret: nothing after the
+	// argument's first space, colon or = is in it, though a bare argument is.
+	// It is left out when it can't be read.
+	Command string `json:"command,omitempty"`
+}
+
+// NotChecked is one check a refused cleanup didn't make, and why.
+type NotChecked struct {
+	Check  string `json:"check"`
+	Reason string `json:"reason"`
 }
 
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's

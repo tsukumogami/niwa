@@ -671,14 +671,49 @@ cleanup was given `--workspace`.
 
 Every check runs before the first removal. After the session's state and the
 other sessions that share the instance, cleanup asks the workspace's
-before-removal gate, lists the processes, scans for unpushed work, reads the
-linked worktrees again (their configuration and a fresh status) and lists the
-processes a second time. When Claude Code still lists the session, so that
-`claude rm` is to remove its entry, cleanup last checks the session's job
-directory the way `niwa destroy` does before its first removal. A process in
-the instance at either listing refuses with `instance-in-use`; a listing that
-can't be read, a worktree that changed or can't be read again, and a job
-directory that fails its check refuse with `state-unknown`. Any of these
+before-removal gate, checks the session's job directory the way `niwa destroy`
+does when Claude Code still lists the session (so that `claude rm` is to
+remove its entry), lists the processes and scans for unpushed work. A process
+in the instance refuses with `instance-in-use`; a listing that can't be read
+and a job directory that fails its check refuse with `state-unknown`. One that
+finds something doesn't stop the others: the refusal lists everything that
+blocks the cleanup, each with what clears it, in `blockers`, and `reason` is
+the first one's word. With nothing found, cleanup reads the linked worktrees
+again (their configuration and a fresh status) and lists the processes a
+second time, and a worktree that changed or can't be read again refuses with
+`state-unknown`.
+
+A check that couldn't run because another one failed is named in
+`not_checked`, and in `detail` after `not checked:`. With the session listing
+unread, for example, niwa can't tell which job directory is the session's. The
+before-removal gate is asked only when nothing about the instance's sessions
+blocks the cleanup (the session has stopped, its entry can be removed by its
+short id, and every other session of the instance is gone); otherwise a gate
+the workspace declares is named there too. A refusal from before the checks (a
+session record that fails one, a caller who may not clean up the session, the
+instance's lock held, or an earlier run's worktrees that can't be put back)
+names every check there, the gate among them only when the workspace declares
+one.
+
+Cleanup never stops a session or ends a process: each blocker names the
+command a person runs. An `instance-in-use` one lists each process with its
+pid, the program's name and its first argument, never the whole command line or
+the environment, since those can hold secrets. Anything shaped like a
+credential is removed from the argument, and so is everything after its first
+space, `:` or `=`, or after a single-letter option such as `-p`. An argument
+with none of those is shown as it is, so a program started with a bare secret
+as its first argument has that secret in the refusal. A process of a session
+another blocker names is left out, since ending that session ends it. A
+process `niwa cleanup` itself runs under, such as the shell it was typed in, is
+listed but left out of the suggested `kill` command: the detail says to leave
+the instance's directory there instead.
+
+A refused cleanup of a running session holds the instance's lock through every
+check, the unpushed-work scan and its remote calls included. A `niwa stop` run
+in that time refuses with `concurrency`; run it again once the cleanup has
+answered.
+
+Any of these
 refusals removes nothing. Only then does the removal run: the agent's entry
 through `claude rm`, then the linked worktrees and the instance directory, then
 the session record. A removal step that fails stops
@@ -1741,6 +1776,8 @@ match (`not-confirmed`). A lock another command holds past the wait is
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run |
 | `checks` | `unpushed-work` and `check-failed`: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
+| `blockers` | Every refusal `niwa cleanup` gives before it removes anything: one entry for each thing that blocks the cleanup, in the order found, also when there is only one. Each has `reason` (a word from the closed set; the first entry's is the document's `reason`), `detail` (human text: what was found and what clears it) and, for `instance-in-use`, `processes`: one entry per process with `pid` and `command`, the program's name and its first argument up to a space, `:` or `=` (a bare argument is shown whole), left out when niwa can't read it. `losses`, `checks` and `removal_answer` cover all the entries together, so a `session-running` document can carry the `losses` of an `unpushed-work` entry |
+| `not_checked` | The same refusals: one entry for each check cleanup couldn't make, with `check` (what it would have checked) and `reason` (what kept it from being made), both human text. Left out when every check was made. Clearing every blocker doesn't promise that a check named here will pass |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
 | `session` | `session-unknown`: what niwa knows of the worker it launched, in the session object's shape: `dispatch_id`, `instance_name` and `instance_path`, each left out when it fails its check (see [niwa.dispatch/v1](#niwadispatchv1)) |
 
@@ -1822,6 +1859,11 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A `removal-gate` refusal from cleanup quotes the reason the workspace's
   before-removal gate stated, with escape sequences, control characters and
   anything shaped like a credential removed, cut at 300 bytes.
+- An `instance-in-use` refusal from cleanup names each process by its
+  program's name and first argument, which whoever started it chose, with
+  invisible characters and anything shaped like a credential removed, the
+  argument ended at its first space, `:` or `=`, and each cut short. A bare
+  argument is shown whole up to 60 characters.
 - A `state-unknown` refusal from cleanup whose check of the session's job
   directory failed quotes that check's message, which can name paths inside
   Claude Code's job directory, with escape sequences, control characters and

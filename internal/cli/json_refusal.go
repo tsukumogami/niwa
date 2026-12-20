@@ -38,6 +38,15 @@ type refusalAnswerer interface {
 	RefusalChecks() []clidoc.FailedCheck
 }
 
+// refusalBlocker is an error that adds the blockers and not_checked members
+// to its niwa.refusal/v1 document: cleanup lists everything that blocks it and
+// the checks it didn't make.
+type refusalBlocker interface {
+	error
+	RefusalBlockers() []clidoc.Blocker
+	RefusalNotChecked() []clidoc.NotChecked
+}
+
 // refusalRooter is an error that adds the root member to its niwa.refusal/v1
 // document: workspace check's not-workspace-root refusal names the root of
 // the workspace the folder is inside. An error that doesn't implement it, or
@@ -63,6 +72,7 @@ type refusalSessioner interface {
 // State, or the word an error implementing refusalReasoner names, or failed
 // for any other error, and always a word from the closed set. An error that
 // implements refusalExtras also supplies the losses and records members, one
+// that implements refusalBlocker the blockers and not_checked members, one
 // that implements refusalRooter the root member, and one that implements
 // refusalSessioner the session member.
 // command is the verb and request what the caller asked for (for example
@@ -88,20 +98,15 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 		doc.Losses = ex.RefusalLosses()
 		doc.Records = ex.RefusalRecords()
 	}
+	doc.RemovalAnswer = removalAnswerOf(command, reason, err)
 	var an refusalAnswerer
 	if errors.As(err, &an) {
-		doc.RemovalAnswer = an.RefusalAnswer()
 		doc.Checks = an.RefusalChecks()
-	} else if answer, decided := clidoc.AnswerOfReason(reason); removalCommand(command) {
-		// A refusal that keeps the instance for one of the reasons the table
-		// maps says so in the same member. A reason whose answer the caller
-		// supplies, left unanswered, is a state niwa couldn't read.
-		switch {
-		case decided:
-			doc.RemovalAnswer = answer
-		case answer == clidoc.AnswerByCaller:
-			doc.RemovalAnswer = clidoc.AnswerCouldNotCheck
-		}
+	}
+	var bl refusalBlocker
+	if errors.As(err, &bl) {
+		doc.Blockers = bl.RefusalBlockers()
+		doc.NotChecked = bl.RefusalNotChecked()
 	}
 	var rt refusalRooter
 	if errors.As(err, &rt) {
@@ -117,6 +122,25 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 	// refusal the caller returns.
 	_ = clidoc.Encode(w, doc)
 	return err
+}
+
+// removalAnswerOf is the removal_answer of command's refusal err, whose reason
+// word is reason: the one err carries, or else the one the table maps the
+// reason to when command removes an instance. A reason whose answer the caller
+// supplies, left unanswered, is a state niwa couldn't read.
+func removalAnswerOf(command, reason string, err error) string {
+	var an refusalAnswerer
+	if errors.As(err, &an) {
+		return an.RefusalAnswer()
+	}
+	if !removalCommand(command) {
+		return ""
+	}
+	answer, _ := clidoc.AnswerOfReason(reason)
+	if answer == clidoc.AnswerByCaller {
+		return clidoc.AnswerCouldNotCheck
+	}
+	return answer
 }
 
 // usageFlagError is the flag error func of a command whose usage errors exit
