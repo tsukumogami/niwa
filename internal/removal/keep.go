@@ -151,7 +151,8 @@ func (r *KeepRecord) HoldEnded(sessions []SessionFacts) bool {
 // through the shared reader: opened O_NOFOLLOW|O_NONBLOCK, fstat'ed as a
 // regular file the user owns, at most maxKeepBytes, decoded strictly with
 // KeepSchema. Every path the record names is resolved with ResolveRecorded
-// on this read. It reads only local files.
+// on this read, and one the kept-set move would refuse (checkMovable) carries
+// that as its error. It reads only local files.
 func ReadKeep(base Base) KeepRead {
 	d := openNiwaDir(base.Instance)
 	defer d.close()
@@ -186,9 +187,13 @@ func readKeepAt(d *niwaDir, base Base) KeepRead {
 		return KeepRead{Present: true, Err: err}
 	}
 	out := KeepRead{Present: true, Record: &r, Review: review}
+	names := dirNames{}
 	for _, f := range r.Files {
 		fr := KeepFileRead{KeepFile: f}
 		fr.Resolved, fr.Err = ResolveRecorded(base, f.Path)
+		if err := names.checkMovable(base, f.Path); err != nil {
+			fr.Resolved, fr.Err = "", err
+		}
 		out.Files = append(out.Files, fr)
 	}
 	return out
@@ -311,10 +316,24 @@ func keepRecordChecks(k *KeepRead) []Check {
 		if f.Err == nil || f.Missing() {
 			continue
 		}
-		keeps = append(keeps, Check{Paths: []string{f.Path}, Class: KeepCouldNotCheck,
-			Evidence: "keep record path could not be read: " + f.Err.Error()})
+		ev, class := keepPathEvidence(f.Err)
+		keeps = append(keeps, Check{Paths: []string{f.Path}, Class: class, Evidence: ev})
 	}
 	return keeps
+}
+
+// keepPathEvidence is what a keep says of a path the keep record names, for
+// err, and its class. For a file that can't be moved it says what to do: a
+// person or the unit's own workflow writes the record, so it's corrected by
+// hand. A record left with no files and no protects would hold the whole
+// unit, so one with nothing else in it is deleted instead.
+func keepPathEvidence(err error) (string, KeepClass) {
+	var own *ownFileError
+	if errors.As(err, &own) {
+		return "the keep record names a file that can't be moved: " + err.Error() +
+			"; take its entry out of " + KeepRecordPath + ", or delete that record if it names no other file", KeepHeld
+	}
+	return "keep record path could not be read: " + err.Error(), KeepCouldNotCheck
 }
 
 // keepHoldChecks is the hold check's keep for the keep record: a record
