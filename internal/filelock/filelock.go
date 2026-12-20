@@ -8,6 +8,7 @@ package filelock
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 )
 
@@ -22,28 +23,55 @@ var ErrLockHeld = errors.New("lock is held")
 // nothing is substituted for the lock.
 var ErrLockUnsupported = errors.New("file locking is not supported on this platform")
 
-// CanonicalPath returns p made absolute, cleaned and with every symlink along
-// it resolved. A path that no longer exists (an instance already removed) is
-// resolved as far as its nearest existing ancestor, with the rest rejoined, so
-// the answer for a path stays the same after the path is deleted.
+// CanonicalPath returns p made absolute, cleaned, with every symlink along it
+// resolved and in the letter case the file system stores, where the file
+// system finds a name in any case. So every spelling of one directory has one
+// canonical path, and two paths name one directory when theirs are equal. A
+// path that no longer exists (an instance already removed) is resolved as far
+// as its nearest existing ancestor, with the rest rejoined as given, so the
+// answer for a path stays the same after the path is deleted.
+//
+// It never fails: a part it can't read stays as it was given. A caller that
+// must not act on such a path uses ResolvePath.
 func CanonicalPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs
 	}
-	return filepath.Clean(resolveExistingPrefix(filepath.Clean(p)))
+	p = filepath.Clean(p)
+	for d, rest := p, ""; ; {
+		if resolved, err := filepath.EvalSymlinks(d); err == nil {
+			if named, err := caseOnDisk(resolved); err == nil {
+				resolved = named
+			}
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+		d = parent
+	}
 }
 
-// resolveExistingPrefix resolves the symlinks of the longest existing prefix
-// of p and rejoins the rest. internal/workspace has its own copy for its
-// containment checks; this one is CanonicalPath's, so the leaf imports nothing.
-func resolveExistingPrefix(p string) string {
-	resolved, err := filepath.EvalSymlinks(p)
-	if err == nil {
-		return resolved
+// ResolvePath is CanonicalPath for a path that must exist and resolve whole:
+// any part that is missing or can't be read is an error, never a path left as
+// it was given.
+func ResolvePath(p string) (string, error) {
+	if p == "" {
+		return "", errors.New("the path is empty")
 	}
-	dir := filepath.Dir(p)
-	if dir == p {
-		return p
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(resolveExistingPrefix(dir), filepath.Base(p))
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	named, err := caseOnDisk(resolved)
+	if err != nil {
+		return "", fmt.Errorf("reading how the file system names %s: %w", resolved, err)
+	}
+	return named, nil
 }

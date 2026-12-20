@@ -43,12 +43,19 @@ const (
 	// ReasonWakeFiles marks a gate-write whose target is in the wake
 	// pass's tree, ~/.niwa/wake, so its reason names those files.
 	ReasonWakeFiles = "wake-files"
+	// ReasonParallelConfig marks a gate-write whose target is protected
+	// only as GNU parallel's configuration, so its reason says that.
+	ReasonParallelConfig = "parallel-config"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files"
 	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
+	// reasonParallelConfig covers a target that is parallel's configuration
+	// and one that holds it. A relative path the gate can't place is matched
+	// by name, so the full path is what lets an unrelated file through.
+	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No workspace setting lifts gate-write, so the
 	// reason is all a session gets: it names the narrower target to use.
@@ -60,32 +67,37 @@ const (
 // rewriteHints says what to write instead of an unresolved operation, by its
 // reason. Every hint is fixed text.
 var rewriteHints = map[string]string{
-	shellops.ReasonUnparseable:      "rewrite the line so bash and zsh both parse it",
-	shellops.ReasonLimit:            "split the line into shorter commands",
-	shellops.ReasonDepth:            "run the inner command directly",
-	shellops.ReasonNonLiteralWord:   "write the command name literally",
-	shellops.ReasonGlobWord:         "write the command name without glob characters",
-	shellops.ReasonRunTime:          "run the listed script by its path",
-	shellops.ReasonNonLiteralText:   "pass the shell literal text, or run the command directly",
-	shellops.ReasonForeignShell:     "run the command in bash or zsh",
-	shellops.ReasonParseOption:      "drop the shell option change",
-	shellops.ReasonEvalSink:         "run the listed script by its path",
-	shellops.ReasonCatchAll:         "run gh directly, not through an unlisted wrapper",
-	shellops.ReasonRemote:           "run the command locally",
-	shellops.ReasonInterpreter:      "run gh or git directly, not from an interpreter",
-	shellops.ReasonGhExtension:      "use a built-in gh command",
-	shellops.ReasonGhSubcommand:     "use a gh subcommand the gate knows",
-	shellops.ReasonGitSubcommand:    "use a built-in git command, not an alias",
-	shellops.ReasonUnlistedWorkflow: "name the workflow file, or the run by its id and a literal --repo",
-	shellops.ReasonGraphQLInput:     "put the query inline in -f query=",
-	shellops.ReasonAPIFields:        "pass gh api fields as literal -f values",
-	shellops.ReasonRefspec:          "write the refspec literally",
-	shellops.ReasonDialect:          "use syntax bash and zsh both parse",
-	shellops.ReasonSedExec:          "drop sed's e command",
-	shellops.ReasonParallelOption:   "write parallel's options in full, with no PARALLEL variable or profile, or run the command without parallel",
-	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
-	ReasonForgeTool:                 "use a tool the gate lists",
-	ReasonRunLookup:                 "retry once gh can read the workflow from GitHub",
+	shellops.ReasonUnparseable:       "rewrite the line so bash and zsh both parse it",
+	shellops.ReasonLimit:             "split the line into shorter commands",
+	shellops.ReasonDepth:             "run the inner command directly",
+	shellops.ReasonNonLiteralWord:    "write the command name literally",
+	shellops.ReasonGlobWord:          "write the command name without glob characters",
+	shellops.ReasonRunTime:           "run the listed script by its path",
+	shellops.ReasonNonLiteralText:    "pass the shell literal text, or run the command directly",
+	shellops.ReasonForeignShell:      "run the command in bash or zsh",
+	shellops.ReasonParseOption:       "drop the shell option change",
+	shellops.ReasonEvalSink:          "run the listed script by its path",
+	shellops.ReasonCatchAll:          "run gh directly, not through an unlisted wrapper",
+	shellops.ReasonRemote:            "run the command locally",
+	shellops.ReasonInterpreter:       "run gh or git directly, not from an interpreter",
+	shellops.ReasonGhExtension:       "use a built-in gh command",
+	shellops.ReasonGhSubcommand:      "use a gh subcommand the gate knows",
+	shellops.ReasonGitSubcommand:     "use a built-in git command, not an alias",
+	shellops.ReasonUnlistedWorkflow:  "name the workflow file, or the run by its id and a literal --repo",
+	shellops.ReasonGraphQLInput:      "put the query inline in -f query=",
+	shellops.ReasonAPIFields:         "pass gh api fields as literal -f values",
+	shellops.ReasonRefspec:           "write the refspec literally",
+	shellops.ReasonDialect:           "use syntax bash and zsh both parse",
+	shellops.ReasonSedExec:           "drop sed's e command",
+	shellops.ReasonFindPathsFromFile: "write the search path literally, not in a -files0-from file",
+	shellops.ReasonParallelOption:    "write parallel's options in full, with no PARALLEL variable or profile, or run the command without parallel",
+	shellops.ReasonTilde:             "niwa can't expand this ~ prefix; write the path out",
+	shellops.ReasonSourced:           "a sourced file may change directory; use an absolute path, or list it in [gate] sourced_keeps_dir (a repo path such as .env) and source it first, running what precedes it as a separate Bash call; a separate command starts in the same directory",
+	shellops.ReasonMovedDir:          "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd not &&-joined to its moves may change directory; write the target as an absolute path or join them with &&; a separate command starts in the same directory",
+	shellops.ReasonMovedJoined:       "a cd -, cd +N, popd or pushd +N niwa can't follow may change directory; write the target as an absolute path, or write it in a separate Bash call; a separate command starts in the same directory",
+	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
+	ReasonForgeTool:                  "use a tool the gate lists",
+	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is

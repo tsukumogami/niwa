@@ -55,7 +55,6 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
 		unique:        p.Unique,
 		generated:     gen,
-		named:         s.namedFile(u),
 		proof:         proof,
 	}
 
@@ -75,6 +74,18 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	// instance by: a clone's own path, and for a linked worktree the path of
 	// the clone whose common directory it shares.
 	inInstance := func(r foundRepo) bool { return r.Base == f.roots[0].given || r.Base == f.roots[0].real }
+	// Both an instance directory called "job:repo" and the job directory's
+	// repo give "job:repo" as Rel, so where the repository was found decides
+	// which of the records' names its files are asked about.
+	discards := s.discards(u, p)
+	named := s.namedFiles(u)
+	rp.named = func(r foundRepo, rel string) bool {
+		if inInstance(r) {
+			return named.inInstance(rel)
+		}
+		rel, ok := strings.CutPrefix(rel, jobPrefix)
+		return ok && named.inJobDir(rel)
+	}
 	cloneRel := map[string]string{}
 	for _, r := range f.repos {
 		if inInstance(r) && !r.Linked && r.Common != "" {
@@ -105,6 +116,10 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			gitInfo:    r.gitInfo,
 			walk:       &f,
 			repo:       r,
+			discards:   discards.inJobDir(),
+		}
+		if inInstance(r) {
+			t.discards = discards.inInstance()
 		}
 		if inInstance(r) && u.Releases.Len() > 0 {
 			t.releaseRepo, t.releases = cloneRel[filepath.Clean(r.Common)], u.Releases
@@ -261,6 +276,10 @@ type repoTarget struct {
 	// a review instance's clone: a commit one of them contains holds. Empty
 	// for every other repository.
 	reviewHeads []string
+	// discards releases the unique paths the unit's discard record covers in
+	// this repository, by where it was found. The zero value, for a
+	// repository judged apart from a walk, releases nothing.
+	discards discardsIn
 }
 
 // reviewHeadsFor is the recorded heads whose repository is rel, the
@@ -338,9 +357,10 @@ type repoPolicy struct {
 	// generated reports whether a path, relative to the instance, is a
 	// file niwa wrote and still holds what niwa wrote.
 	generated func(rel string) bool
-	// named reports whether a path, relative to the instance, is a file the
-	// unit's keep record names.
-	named func(rel string) bool
+	// named reports whether the unit's keep record names the file at rel in
+	// repository r. rel is r.Rel joined with the file's path in r: relative
+	// to the instance, or "job:"-prefixed when r is in the job directory.
+	named func(r foundRepo, rel string) bool
 	// proof decides which of the repository's remotes are proof remotes.
 	proof proofPolicy
 	// worktree narrows the read to one linked worktree of the repository;
@@ -706,7 +726,8 @@ type workTreeResult struct {
 	index  []indexEntry
 	read   bool
 	// prints are the fingerprints of the untracked and git-ignored paths
-	// counted as unique, keyed by the path status printed.
+	// counted as unique or released by a discard, keyed by the path status
+	// printed.
 	prints map[string]string
 }
 
@@ -752,13 +773,17 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	w.read = statusErr == nil && warn == "" && indexErr == nil
 
 	modified := map[string]bool{}
-	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths []string
+	var modShown, modPaths, untrackedShown, untrackedPaths, ignoredShown, ignoredPaths, discarded []string
 	for _, en := range entries {
 		p := strings.TrimSuffix(en.Path, "/")
 		isDir := strings.HasSuffix(en.Path, "/")
 		switch en.Kind {
 		case "changed", "renamed", "unmerged":
 			modified[p] = true
+			if t.discards.tracked(inst(p), en) {
+				w.classes = append(w.classes, PathClass{Path: inst(p), Class: ClassDiscarded})
+				continue
+			}
 			modShown = append(modShown, p)
 			modPaths = append(modPaths, inst(p))
 			w.classes = append(w.classes, PathClass{Path: inst(p), Class: ClassUnique})
@@ -770,6 +795,10 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 			}
 			ignored := en.Kind == "ignored"
 			class, notice, at := t.classifyLoose(p, isDir, ignored, rp)
+			if class == ClassUnique && t.discards.loose(inst(p), isDir) {
+				class = ClassDiscarded
+				discarded = append(discarded, en.Path)
+			}
 			w.classes = append(w.classes, PathClass{Path: inst(at), Class: class, Notice: notice})
 			if class != ClassUnique {
 				continue
@@ -818,7 +847,10 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		keepAt(&w.untracked, "git-ignored files counted as unique: "+nameSome(ignoredShown), ignoredPaths)
 	}
 	if w.read {
-		w.prints = fingerprintLoose(t.Dirs.WorkTree, append(append([]string(nil), untrackedShown...), ignoredShown...))
+		// A released path is compared too: the move takes the files the rule
+		// saw, so one added to a released directory since must keep the unit.
+		loose := append(append([]string(nil), untrackedShown...), ignoredShown...)
+		w.prints = fingerprintLoose(t.Dirs.WorkTree, append(loose, discarded...))
 		for _, fp := range w.prints {
 			if fingerprintIsUnread(fp) {
 				// The re-read can't be compared with a read that
@@ -856,7 +888,7 @@ func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) 
 		if r := filepath.ToSlash(t.Rel); r != "." && r != "" {
 			instRel = r + "/" + p
 		}
-		if rp.named(instRel) {
+		if rp.named(t.repo, instRel) {
 			return ClassKept, "", at
 		}
 	}

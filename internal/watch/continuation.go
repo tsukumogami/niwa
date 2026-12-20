@@ -70,6 +70,29 @@ type JobActivity struct {
 	// AwaitingInput is true when the session has a pending block or needs an
 	// answer (the `block` / `needs` fields) -- a human is being awaited.
 	AwaitingInput bool
+	// Asked is true when the job state holds a question the session asked in
+	// prose as its turn ended (needsAsk). Only EndedWorking reads it: a session
+	// that reads done with one is idle, as it always was.
+	Asked bool
+	// NothingInFlight is true only when the job state says so: inFlight is
+	// there with tasks 0 and queued 0. InFlightTasks 0 alone also covers a job
+	// state with no inFlight at all.
+	NothingInFlight bool
+}
+
+// EndedWorking reports whether a job state whose State still reads "working"
+// otherwise reads as a turn that is over: tempo idle, nothing in flight or
+// queued, and nothing asked of a person. State is Claude Code's verdict on the
+// session's last message, not a sign that a turn is running, so some sessions
+// keep "working" for good after their turn ends (niwa#1136).
+//
+// It is half an answer. ClassifySessionActivity still reads such a job state
+// as busy, because the file can lag the process. The session is idle only when
+// Claude Code's own listing agrees, which activityOf in internal/cli checks.
+func (a JobActivity) EndedWorking() bool {
+	return a.Readable && a.State == "working" && a.Tempo == "idle" &&
+		a.NothingInFlight && a.InFlightTasks == 0 && a.NonCronInFlight == 0 &&
+		!a.AwaitingInput && !a.Asked
 }
 
 // ClassifySessionActivity is the pure, fail-closed classifier. It returns
@@ -90,6 +113,10 @@ type JobActivity struct {
 // JobActivity.CronOnly).
 //
 // Watch review sessions are never armed, so no watch decision changes.
+//
+// A "working" job state with nothing in flight is busy here whatever its
+// tempo. This function sees the job state alone, and telling a turn that is
+// over from a job state that lags takes the listing too (EndedWorking).
 //
 // Claude Code 2.1.314's state.json reads tempo "active" for a session in the
 // middle of a turn with a session_cron task in flight, so an armed worker

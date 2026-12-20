@@ -29,6 +29,10 @@ const (
 	// once its hash matches the record's; the reap then moves it into the
 	// kept set before the instance goes.
 	ClassKept Class = "kept"
+	// ClassDiscarded is a path niwa discard released that would be unique
+	// without it. It keeps nothing, and the reap moves it into the kept set
+	// before the instance goes.
+	ClassDiscarded Class = "discarded"
 	// ClassUnique is anything else. It keeps the unit.
 	ClassUnique Class = "unique"
 )
@@ -45,8 +49,9 @@ const (
 	NoticeJobScratch Notice = "job scratch"
 )
 
-// jobPrefix starts the path of anything in the unit's job directory, so it
-// can't be mistaken for a path in the instance.
+// jobPrefix starts the path of anything in the unit's job directory. The
+// instance can hold a file whose own name starts the same way, so a walked
+// path's text alone doesn't say which of the two it is in.
 const jobPrefix = "job:"
 
 // PathClass is one path and its class. Path is relative to the instance, or

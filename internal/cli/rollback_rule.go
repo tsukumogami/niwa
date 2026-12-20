@@ -64,17 +64,38 @@ type rollbackUnit struct {
 // that runs because its command was interrupted still gets a verdict rather
 // than a keep from a walk the cancellation stopped.
 func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
-	name := u.Name
-	if name == "" {
-		name = filepath.Base(u.InstancePath)
-	}
-	keep := func(reason string) bool {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: reason})
+	name := u.name()
+	verdict, unasked := judgeByRule(workspaceRoot, u)
+	if unasked != "" {
+		reportKeptUnit(w, keptUnit{Name: name, Reason: unasked})
 		return true
 	}
+	if verdict.Kind == removal.Reap {
+		return false
+	}
+	for _, k := range keptUnitLines(name, verdict) {
+		reportKeptUnit(w, k)
+	}
+	return true
+}
+
+// name is the unit's name for the kept line.
+func (u rollbackUnit) name() string {
+	if u.Name != "" {
+		return u.Name
+	}
+	return filepath.Base(u.InstancePath)
+}
+
+// judgeByRule is the question keptByRule asks, without its lines: the rule's
+// verdict on u, or in unasked why the rule couldn't be asked, which keeps. An
+// instance that isn't on disk reads as Reap with no check. It writes and
+// removes nothing, so a caller can ask it before its first step.
+func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict, unasked string) {
+	keep := func(reason string) (removal.Verdict, string) { return removal.Verdict{}, reason }
 
 	if _, err := os.Lstat(u.InstancePath); errors.Is(err, fs.ErrNotExist) {
-		return false
+		return removal.Verdict{Kind: removal.Reap}, ""
 	} else if err != nil {
 		return keep("its instance can't be read: " + err.Error())
 	}
@@ -121,11 +142,12 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
 
 	unit := removal.Unit{
-		Name:           name,
+		Name:           u.name(),
 		InstancePath:   u.InstancePath,
 		Liveness:       u.Liveness,
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
+		SessionID:      u.SessionID,
 		Sessions:       sessions,
 		Discarded:      u.Discarded,
 	}
@@ -135,14 +157,7 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	// review with no record keeps on its clone, the refused and setup-failed
 	// launch rollbacks included.
 	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(workspaceRoot, u.InstancePath)
-	verdict := removal.Evaluate(ctx, unit, policy)
-	if verdict.Kind == removal.Reap {
-		return false
-	}
-	for _, k := range keptUnitLines(name, verdict) {
-		reportKeptUnit(w, k)
-	}
-	return true
+	return removal.Evaluate(ctx, unit, policy), ""
 }
 
 // withdrawKeptReviewTrust withdraws the Claude trust grants a review

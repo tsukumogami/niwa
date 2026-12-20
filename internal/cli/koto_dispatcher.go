@@ -24,8 +24,9 @@ import (
 // dispatcher from KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX in the
 // session's environment. niwa sets both on every dispatch, keeps them in the
 // launch record, restores them on resume and retask, and, when a session
-// starts with a launch record whose dispatcher koto doesn't have, writes
-// koto's correction.
+// starts and koto recorded another dispatcher than its launch record's as it
+// opened the anchor, writes koto's correction. A dispatcher koto changed
+// after that, as when the session takes over another's run, is left alone.
 
 // requiredKotoVersion is the first koto release that keeps a session's
 // dispatcher through launch, restart and the start hook. A dispatch onto a
@@ -215,25 +216,78 @@ func launchRecordForSession(workspaceRoot, sessionID string) (workspace.LaunchRe
 // reads.
 type kotoOrigin struct {
 	Origin struct {
-		State            string `json:"state"`
-		Dispatcher       string `json:"dispatcher"`
+		State      string `json:"state"`
+		Dispatcher string `json:"dispatcher"`
+		// DispatcherPrefix is the dispatcher's workspace prefix. koto names
+		// it only for a dispatcher that changed after the anchor was opened:
+		// for any other record it is empty whatever prefix the record holds,
+		// and the local backend keeps none at all.
 		DispatcherPrefix string `json:"dispatcher_prefix"`
+		// ChangedBy is what last changed the dispatcher after the anchor
+		// was opened: "continues", "adopted" or "correction". It is empty
+		// when the one recorded at the opening stands.
+		ChangedBy string `json:"changed_by"`
 	} `json:"origin"`
+}
+
+// readKotoOrigin runs `koto session origin` for anchor in dir. why, when not
+// empty, says why there is no origin to read.
+func readKotoOrigin(ctx context.Context, bin, dir, anchor string) (origin kotoOrigin, why string) {
+	out, code, err := runKoto(ctx, bin, dir, "session", "origin", anchor)
+	if err != nil {
+		return kotoOrigin{}, err.Error()
+	}
+	if code != 0 {
+		return kotoOrigin{}, fmt.Sprintf("koto session origin %s exited %d", anchor, code)
+	}
+	if err := json.Unmarshal(out, &origin); err != nil {
+		return kotoOrigin{}, fmt.Sprintf("koto session origin %s printed no origin document", anchor)
+	}
+	return origin, ""
+}
+
+// kotoCorrected reads the corrected=yes|no line `koto session anchor correct`
+// prints: whether it wrote a correction, or found the record already right.
+// ok is false when out has neither.
+func kotoCorrected(out []byte) (corrected, ok bool) {
+	for _, line := range strings.Split(string(out), "\n") {
+		switch strings.TrimSpace(line) {
+		case "corrected=yes":
+			return true, true
+		case "corrected=no":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 // correctKotoDispatcher makes koto's dispatcher record for sessionID's anchor
 // name the dispatcher sessionID's launch record holds, at session start.
 //
 // With no launch record for the session, or one that names no dispatcher,
-// it runs nothing and returns "". When koto already records that dispatcher
+// it runs nothing and returns "". When koto reports that dispatcher already
 // (with the recorded prefix, when the launch record has one) it writes
 // nothing. Otherwise it runs koto's correction with the dispatcher koto has
 // now as the old value, so a second run finds nothing to change. dir is the
 // session's working directory, where koto resolves the anchor's workspace.
 //
+// koto's origin document leaves out the prefix of a dispatcher that hasn't
+// changed since the anchor was opened, so it can't tell a right prefix from a
+// wrong one there. The correction runs for both, koto compares the prefix it
+// holds, and its answer says whether it wrote anything.
+//
+// The launch record only says who dispatched the session, so it settles only
+// what koto recorded when it opened the anchor. A dispatcher koto reports as
+// changed since is newer than the launch record and is left alone, whatever
+// changed it: the session took over a run whose dispatcher it now has
+// (continues), another session adopted it (adopted), or someone corrected it
+// (correction). niwa's own correction always names the launch record's
+// dispatcher, so a correction to any other one is not niwa's to undo.
+//
 // It never fails the hook: every way it can't finish, koto missing included,
 // comes back as a notice saying the correction wasn't written. A correction
-// that was written comes back as a notice too.
+// koto says it wrote comes back as a notice too, unless it only added a
+// prefix that koto's local backend then dropped, which changed nothing.
 func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir string) string {
 	if !workspace.ValidSessionID(sessionID) {
 		return ""
@@ -257,16 +311,12 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	if err != nil {
 		return notWritten("koto isn't on PATH")
 	}
-	out, code, err := runKoto(ctx, bin, dir, "session", "origin", anchor)
-	if err != nil {
-		return notWritten(err.Error())
+	origin, why := readKotoOrigin(ctx, bin, dir, anchor)
+	if why != "" {
+		return notWritten(why)
 	}
-	if code != 0 {
-		return notWritten(fmt.Sprintf("koto session origin %s exited %d", anchor, code))
-	}
-	var origin kotoOrigin
-	if err := json.Unmarshal(out, &origin); err != nil {
-		return notWritten(fmt.Sprintf("koto session origin %s printed no origin document", anchor))
+	if origin.Origin.ChangedBy != "" {
+		return ""
 	}
 	current := ""
 	if origin.Origin.State == "dispatched" {
@@ -279,11 +329,28 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	if wantPrefix != "" {
 		args = append(args, "--new-prefix", wantPrefix)
 	}
-	if _, code, err = runKoto(ctx, bin, dir, args...); err != nil {
+	out, code, err := runKoto(ctx, bin, dir, args...)
+	if err != nil {
 		return notWritten(err.Error())
 	}
 	if code != 0 {
 		return notWritten(fmt.Sprintf("koto session anchor correct exited %d", code))
+	}
+	corrected, ok := kotoCorrected(out)
+	if !ok {
+		return notWritten("koto session anchor correct didn't say it wrote one")
+	}
+	if !corrected {
+		return ""
+	}
+	if current == wantAnchor {
+		// Only the prefix was corrected. A cloud record names it from here
+		// on. The local backend keeps no prefix, so its record still says
+		// what it said before and there is nothing to report.
+		if after, why := readKotoOrigin(ctx, bin, dir, anchor); why == "" && after.Origin.DispatcherPrefix == "" {
+			return ""
+		}
+		return fmt.Sprintf("niwa: corrected the workspace prefix of this session's koto dispatcher %s to %s, as its launch record names.", wantAnchor, wantPrefix)
 	}
 	from := current
 	if from == "" {

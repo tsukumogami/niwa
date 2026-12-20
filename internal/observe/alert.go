@@ -260,6 +260,7 @@ func (w *Watcher) sendAlerts(ctx context.Context, entries []passEntry, readings 
 			if i, ok := byID[d.session]; ok {
 				e = entries[i]
 			}
+			e.pending = &w.pending
 			a := alertText(d, e, w.cfg.Host, withhold)
 			sendCtx, cancelSend := context.WithTimeout(ctx, each)
 			fault := w.cfg.Send(sendCtx, a)

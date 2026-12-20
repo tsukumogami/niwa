@@ -74,11 +74,20 @@ func readReviewKeeps(root string, mappings []workspace.SessionMapping) reviewKee
 			}
 			continue
 		}
+		// The record's path as its readers list the instance. One that can't
+		// be resolved might name any of them, so it fails closed the same way.
+		path, err := workspace.PathUnderRoot(root, rec.InstancePath)
+		if err != nil {
+			if k.unreadable == "" {
+				k.unreadable = fmt.Sprintf("the instance path staged review record %s names can't be resolved, so niwa can't tell which review instance it names; niwa watch discard removes a review (%v)", h, err)
+			}
+			continue
+		}
 		recorded[h] = true
 		if workspace.ValidSessionID(rec.SessionID) {
 			recorded[rec.SessionID] = true
 		}
-		k.byPath[filepath.Clean(rec.InstancePath)] = reviewKeep{
+		k.byPath[filepath.Clean(path)] = reviewKeep{
 			Reason: fmt.Sprintf("it is the staged review for %s (handle %s); niwa watch discard %s removes it", stagedReviewLabel(rec), rec.Handle, rec.Handle),
 			Answer: clidoc.AnswerHeld,
 		}

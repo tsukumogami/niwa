@@ -40,8 +40,9 @@ type preflightItem struct {
 
 // destroyPreflight finds the instances among instanceDirs that something
 // still needs, before destroy prompts or removes anything. Two things keep an
-// instance: a Claude session mapped to it that Claude Code lists as running,
-// and the workspace's [session.before_remove] command, asked once per
+// instance. One is a session Claude Code lists as running: the Claude session
+// mapped to it and, when it has one, any other session working inside it. The
+// other is the workspace's [session.before_remove] command, asked once per
 // instance under step. Every reason is collected, not only the first, so a
 // refusal can say everything that stands in the way at once.
 //
@@ -49,7 +50,9 @@ type preflightItem struct {
 // has a mapped Claude session: an instance nobody mapped a session to has no
 // owner the listing could report. A listing that fails is itself a reason for
 // each instance that has a mapped session, since niwa can't then tell whether
-// that session is running.
+// that session is running. So is a mapping, or a running session's directory,
+// whose path can't be resolved and might be the instance's: an unplaced path
+// never reads as no session.
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
@@ -97,7 +100,18 @@ func preflightKept(r preflightRun) []destroyKept {
 	}
 
 	if r.list != nil {
-		owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
+		mappings, err := workspace.ListSessionMappings(workspaceRoot)
+		for _, d := range instanceDirs {
+			dir := filepath.Clean(d)
+			why := unplacedMapping(mappings, dir)
+			if err != nil {
+				why = fmt.Sprintf("could not read the session store to check whether a session runs in it (%v)", err)
+			}
+			if why != "" {
+				items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+			}
+		}
+		owners := claudeOwners(mappings, instanceDirs)
 		if len(owners) > 0 {
 			rows, err := r.list(context.Background())
 			if err != nil {
@@ -115,19 +129,18 @@ func preflightKept(r preflightRun) []destroyKept {
 					})
 				}
 			} else {
-				byID := make(map[string]claudeSessionRow, len(rows))
-				for _, row := range rows {
-					if row.SessionID != "" {
-						byID[row.SessionID] = row
-					}
-				}
+				byDir := map[string][]workspace.SessionMapping{}
 				for _, m := range owners {
-					row, listed := byID[m.SessionID]
-					if !listed || !row.running() {
-						continue
-					}
 					dir := filepath.Clean(m.InstancePath)
-					items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(row, m), Answer: clidoc.AnswerHeld, Sessions: validSessions(m.SessionID)})
+					byDir[dir] = append(byDir[dir], m)
+				}
+				for dir, mapped := range byDir {
+					for _, r := range runningSessionsIn(rows, dir, mapped) {
+						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(r.Row, r.Mapping), Answer: clidoc.AnswerHeld, Sessions: validSessions(r.Mapping.SessionID)})
+					}
+					if why := unplacedRunningSession(rows, dir); why != "" {
+						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+					}
 				}
 			}
 		}
@@ -170,7 +183,10 @@ func runningSessionReason(row claudeSessionRow, m workspace.SessionMapping) stri
 	id := row.ID
 	if !watch.IsSafeHandle(id) {
 		// The id comes from another program's output; fall back to a prefix
-		// of the mapped id rather than print something unusable.
+		// of the session id rather than print something unusable.
+		if len(validSessions(m.SessionID)) == 0 {
+			return "a Claude session with no usable id is still running"
+		}
 		id = m.SessionID
 		if len(id) > 8 {
 			id = id[:8]

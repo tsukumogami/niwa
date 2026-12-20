@@ -196,6 +196,9 @@ type Verdict struct {
 	// decoded record, each named file's resolved path, recorded hash and
 	// size, and its review day. The kept-set move works from it.
 	Keep KeepRead
+	// Discard is what the unit's discard record released. The kept-set move
+	// takes its files.
+	Discard DiscardRelease
 }
 
 // First returns the first keeping check, the one that decided the verdict.
@@ -258,6 +261,14 @@ type Unit struct {
 	// JobDir is the unit's job directory, empty when it has none. The rule
 	// judges what is in it as it judges the instance.
 	JobDir string
+	// JobDirGone says JobDir is empty because the job directory no longer
+	// exists, as FindJobDir reads it: a file a discard names there is then
+	// missing. False keeps a unit whose discard names one.
+	JobDirGone bool
+	// SessionID is the session whose job directory JobDir is or was. A
+	// discard's job: path counts only when it was confirmed for this session;
+	// empty releases none.
+	SessionID string
 	// Sessions is what the caller read about each session mapped to the
 	// unit, the way it reads Liveness: the rule reads no session record
 	// itself. Only the hold check decides from it. A unit with no mapped
@@ -387,6 +398,10 @@ type Policy struct {
 	// missing from the unit and held there keeps nothing, so a later pass
 	// can finish the removal. Nil holds none, and a missing file keeps.
 	KeptHolds func(u Unit, files []KeepFile) map[string]bool
+	// Discards lets the unit's discard record release the paths it names.
+	// Only a caller that moves them into the kept set before it removes
+	// anything sets it; nil releases nothing.
+	Discards *DiscardPolicy
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,
@@ -402,6 +417,10 @@ type evalState struct {
 	released []release.Release
 	// keep is the one read of the unit's keep record, made on first use.
 	keep *KeepRead
+	// discard is the one read of the unit's discard record, made on first
+	// use, and releaser what it releases, nil when the record doesn't count.
+	discard  *DiscardRead
+	releaser *discardReleaser
 	// briefCandidates are the files the outside check counted as unique,
 	// which the brief's freshness test dates.
 	briefCandidates []string
@@ -512,6 +531,7 @@ func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (
 		}
 	}
 	v.Keep = *s.keepRead(u)
+	v.Discard = s.discards(u, p).release()
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
 	v.Released = s.released

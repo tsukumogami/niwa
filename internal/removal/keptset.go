@@ -175,12 +175,27 @@ type KeptMove struct {
 	Files []KeepFile
 	// Review is the record's review day, zero when it gives none.
 	Review time.Time
-	// Discarded is the released paths a discard record names, placed under
-	// discarded/. The discard issue fills it; the reap leaves it empty.
+	// Discarded are the files the unit's discard record released
+	// (DiscardRelease.Files), placed under discarded/. One Files names too
+	// goes to files/ alone.
 	Discarded []string
-	Now       time.Time
+	// Patch is the patch the discard record names, which must still have
+	// the hash recorded for it. Nil when it names none.
+	Patch *DiscardPatch
+	Now   time.Time
 	// Window is the restore window (RestoreWindow).
 	Window time.Duration
+}
+
+// namedBy says, in a size or disk refusal, whose files the move takes.
+func (m KeptMove) namedBy() string {
+	switch {
+	case len(m.Discarded) == 0:
+		return "the keep record names"
+	case len(m.Files) == 0:
+		return "the discard record names"
+	}
+	return "the keep and discard records name"
 }
 
 // FilesDue is when an entry's files/ is due: the review day when the keep
@@ -211,8 +226,10 @@ func DiscardedDue(moved time.Time, window time.Duration) time.Time {
 }
 
 // keptRel is where a named path goes under an entry part: the in-unit
-// path, with a "job:" path under a "job:" directory, which no instance path
-// can start with.
+// path, with a "job:" path under a "job:" directory. A file in the instance
+// can have a name that starts with "job:", but no record can name it: a
+// recorded "job:" path is always the job directory's, so nothing else goes
+// under that directory.
 func keptRel(p string) string {
 	if r, ok := strings.CutPrefix(p, jobPrefix); ok {
 		return jobPrefix + "/" + r
@@ -254,6 +271,9 @@ type keptSource struct {
 // that was copied but not deleted, so the unit is kept and nothing in the
 // instance is lost. A move with nothing to move makes no entry and returns "".
 func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
+	// Done here rather than by the caller: a file taken twice would fail the
+	// move, its source gone after the first.
+	m.Discarded = withoutNamed(m.Discarded, m.Files)
 	if len(m.Files) == 0 && len(m.Discarded) == 0 {
 		return "", nil
 	}
@@ -310,11 +330,11 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 	}
 	if limit := k.MaxBytes; limit > 0 && size+add > limit {
 		return "", &KeptRefusal{Evidence: fmt.Sprintf(
-			"the kept set holds %s of its %s limit, and the %s the keep record names would pass it, so nothing was moved: raise [session.removal] kept_set_max_gib, or clear entries that are due (niwa kept clear --due)",
-			FormatBytes(size), FormatBytes(limit), FormatBytes(add))}
+			"the kept set holds %s of its %s limit, and the %s %s would pass it, so nothing was moved: raise [session.removal] kept_set_max_gib, or clear entries that are due (niwa kept clear --due)",
+			FormatBytes(size), FormatBytes(limit), FormatBytes(add), m.namedBy())}
 	}
 
-	if r := k.checkFloor(add); r != nil {
+	if r := k.checkFloor(add, m.namedBy()); r != nil {
 		return "", r
 	}
 
@@ -421,8 +441,9 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 // checkFloor refuses a move of add bytes that would leave the kept set's
 // volume under the free-disk floor. The free space is read on the store, or
 // on the nearest directory above it that exists. A reading that fails
-// refuses the move too: the unit is kept rather than risk the disk.
-func (k KeptSet) checkFloor(add int64) *KeptRefusal {
+// refuses the move too: the unit is kept rather than risk the disk. namedBy
+// says whose files they are.
+func (k KeptSet) checkFloor(add int64, namedBy string) *KeptRefusal {
 	if k.FloorBytes <= 0 {
 		return nil
 	}
@@ -445,18 +466,33 @@ func (k KeptSet) checkFloor(add int64) *KeptRefusal {
 		from = ", " + k.FloorFrom
 	}
 	return &KeptRefusal{Evidence: fmt.Sprintf(
-		"the kept set's volume has %s free, and the %s the keep record names would leave it under the %s free-disk floor (launch admission's%s), so nothing was moved: free disk on that volume, or clear entries that are due (niwa kept clear --due)",
-		FormatBytes(int64(free)), FormatBytes(add), FormatBytes(k.FloorBytes), from)}
+		"the kept set's volume has %s free, and the %s %s would leave it under the %s free-disk floor (launch admission's%s), so nothing was moved: free disk on that volume, or clear entries that are due (niwa kept clear --due)",
+		FormatBytes(int64(free)), FormatBytes(add), namedBy, FormatBytes(k.FloorBytes), from)}
 }
 
-// MovedPathsBack returns each path in files that is in the unit again after
+// withoutNamed is paths without the ones files names.
+func withoutNamed(paths []string, files []KeepFile) []string {
+	named := make(map[string]bool, len(files))
+	for _, f := range files {
+		named[f.Path] = true
+	}
+	var out []string
+	for _, p := range paths {
+		if !named[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// MovedPathsBack returns each path in paths that is in the unit again after
 // its move: a path that resolves, or one refused for anything but a missing
 // component. A moved path is expected to be gone.
-func MovedPathsBack(base Base, files []KeepFile) []string {
+func MovedPathsBack(base Base, paths []string) []string {
 	var back []string
-	for _, f := range files {
-		if _, err := ResolveRecorded(base, f.Path); err == nil || !errors.Is(err, fs.ErrNotExist) {
-			back = append(back, f.Path)
+	for _, p := range paths {
+		if _, err := ResolveRecorded(base, p); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			back = append(back, p)
 		}
 	}
 	return back
@@ -509,6 +545,42 @@ func (k KeptSet) Holds(instance string, created time.Time, files []KeepFile) (ma
 	return held, err
 }
 
+// HeldDiscard returns the entry of this instance, matched by name and
+// creation time as Holds matches it, whose discarded/ holds a file match
+// accepts with the SHA-256 entry.json gives it, and "" when none does.
+func (k KeptSet) HeldDiscard(instance string, created time.Time, match func(KeptEntryFile) bool) (string, error) {
+	if created.IsZero() {
+		return "", nil
+	}
+	found := ""
+	err := k.enumerate(func(v keptVisit) error {
+		if found != "" || v.instance != instance {
+			return nil
+		}
+		rec, err := readKeptEntry(v.entryFd)
+		if err != nil || rec.Instance != instance || rec.Created.IsZero() || !rec.Created.Equal(created) {
+			return nil
+		}
+		entryPath := filepath.Join(k.Dir, v.instance, v.name)
+		partPath := filepath.Join(entryPath, keptDiscardedPart)
+		base := Base{Instance: partPath, JobDir: filepath.Join(partPath, strings.TrimSuffix(jobPrefix, "/"))}
+		for _, f := range rec.Discarded {
+			if !match(f) {
+				continue
+			}
+			n, err := verifyNamed(base, f.Path, f.SHA256)
+			if err != nil {
+				continue
+			}
+			n.close()
+			found = entryPath
+			return nil
+		}
+		return nil
+	})
+	return found, err
+}
+
 // openKeptSources opens every file m names and checks it, holding each
 // open. Any file that can't be taken refuses the whole move, with the files
 // named by what is wrong with them.
@@ -516,8 +588,8 @@ func openKeptSources(m KeptMove) ([]*keptSource, *KeptRefusal) {
 	var srcs []*keptSource
 	var order []string
 	byEvidence := map[string][]string{}
-	fail := func(p string, err error) {
-		ev := namedEvidence(err)
+	fail := func(by, p string, err error) {
+		ev := namedEvidence(by, err)
 		if _, ok := byEvidence[ev]; !ok {
 			order = append(order, ev)
 		}
@@ -526,7 +598,7 @@ func openKeptSources(m KeptMove) ([]*keptSource, *KeptRefusal) {
 	for _, f := range m.Files {
 		n, err := verifyNamed(m.Base, f.Path, f.SHA256)
 		if err != nil {
-			fail(f.Path, err)
+			fail(byKeepRecord, f.Path, err)
 			continue
 		}
 		srcs = append(srcs, &keptSource{n: n, part: keptFilesPart, sha: strings.ToLower(strings.TrimSpace(f.SHA256)), bytes: n.size(), dstFd: -1})
@@ -534,13 +606,18 @@ func openKeptSources(m KeptMove) ([]*keptSource, *KeptRefusal) {
 	for _, p := range m.Discarded {
 		n, err := openNamed(m.Base, p)
 		if err != nil {
-			fail(p, err)
+			fail(byDiscardRecord, p, err)
 			continue
 		}
 		sum, _, err := n.hash()
 		if err != nil {
 			n.close()
-			fail(p, &namedRefusal{what: "it can't be read: " + err.Error()})
+			fail(byDiscardRecord, p, &namedRefusal{what: "it can't be read: " + err.Error()})
+			continue
+		}
+		if m.Patch != nil && p == m.Patch.Path && !sameHash(sum, m.Patch.SHA256) {
+			n.close()
+			fail(byDiscardPatch, p, errNamedChanged)
 			continue
 		}
 		srcs = append(srcs, &keptSource{n: n, part: keptDiscardedPart, sha: sum, bytes: n.size(), dstFd: -1})

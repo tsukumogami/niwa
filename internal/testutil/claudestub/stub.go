@@ -166,6 +166,9 @@ type Session struct {
 	// names each kind once however many tasks of it are in flight, so a worker
 	// with three self-wakes armed reads tasks 3 and kinds ["session_cron"].
 	Tasks int
+	// NothingInFlight writes an inFlight that says so, tasks 0 and queued 0,
+	// as Claude Code does. InFlight empty without it writes no inFlight at all.
+	NothingInFlight bool
 	// Respawn is the job's saved options (respawnFlags).
 	Respawn []string
 	// Process gives the session a real worker process, as the PROCESS knob
@@ -199,6 +202,9 @@ func (s *Stub) AddSession(sess Session) error {
 		respawn = []byte("[]")
 	}
 	extra := ""
+	if sess.NothingInFlight {
+		extra = `"inFlight":{"tasks":0,"queued":0,"kinds":[]}`
+	}
 	if len(sess.InFlight) > 0 {
 		kinds, _ := json.Marshal(sess.InFlight)
 		extra = fmt.Sprintf(`"inFlight":{"tasks":%d,"kinds":%s}`, sess.taskCount(), kinds)
@@ -246,6 +252,9 @@ func (s *Stub) AddSession(sess Session) error {
 	}
 	if sess.StartedAs != "" {
 		doc["resumeSessionId"] = sess.SessionID
+	}
+	if sess.NothingInFlight {
+		doc["inFlight"] = map[string]any{"tasks": 0, "queued": 0, "kinds": []string{}}
 	}
 	if len(sess.InFlight) > 0 {
 		doc["inFlight"] = map[string]any{"tasks": sess.taskCount(), "kinds": sess.InFlight}
