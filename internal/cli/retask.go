@@ -1445,6 +1445,26 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 	return r.res, nil
 }
 
+// turnOf reads whether a worker is waiting on a person and whether it is in
+// the middle of a turn, from its observation and the calls its transcript
+// leaves open.
+func turnOf(obs workerObservation, pending []sources.PendingCall) (waiting, busy bool) {
+	// A worker waiting on a person is one the job state or the listing reads
+	// as waiting, or whose transcript ends on a call that waits on a person.
+	waiting = obs.Activity == activityAwaitingInput || obs.Activity == activityAttached
+	for _, c := range pending {
+		if isPersonPromptTool(c.Name) {
+			waiting = true
+		}
+	}
+	// A job state that still reads working is idle only when nothing says
+	// otherwise, and a call with no result in the transcript does: the worker
+	// may be running it. A call that waits on a person was counted above.
+	openCall := obs.EndedWorking && len(pending) > 0 && !waiting
+	stopped := obs.JobStopped && !obs.LiveProcess
+	return waiting, (obs.Activity == activityBusy || openCall) && !stopped
+}
+
 // classify is step 3: the worker's row and job state, observed, then
 // retask's policy over the observation: a state or a refusal, then the stray
 // check.
@@ -1502,17 +1522,10 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		r.pending = pending
 	}
 
-	// A worker waiting on a person is one the job state or the listing reads
-	// as waiting, or whose transcript ends on a call that waits on a person.
-	waiting := obs.Activity == activityAwaitingInput || obs.Activity == activityAttached
+	waiting, busy := turnOf(obs, r.pending)
 	r.waitingPrior = stopPriorAwaitingInput
 	if obs.Activity == activityAttached {
 		r.waitingPrior = stopPriorAttached
-	}
-	for _, c := range r.pending {
-		if isPersonPromptTool(c.Name) {
-			waiting = true
-		}
 	}
 
 	// The row's own status counts on its own: a worker Claude Code reports
@@ -1527,11 +1540,6 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		}
 	}
 
-	// A job state that still reads working is idle only when nothing says
-	// otherwise, and a call with no result in the transcript does: the worker
-	// may be running it. A call that waits on a person was counted above.
-	openCall := obs.EndedWorking && len(r.pending) > 0 && !waiting
-	busy := (obs.Activity == activityBusy || openCall) && !stopped
 	switch {
 	case waiting && obs.LiveProcess:
 		snap.State = liveWaiting

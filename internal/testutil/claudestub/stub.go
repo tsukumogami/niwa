@@ -419,6 +419,27 @@ func (s *Stub) Cwd(short string) (string, error) {
 	return string(data), err
 }
 
+// SetCwd changes the working directory the session short is listed in and its
+// job state names. Claude Code 2.1.353 lists a live session that entered a
+// worktree in that worktree, and lists it at the directory it was started in
+// again once it is stopped.
+func (s *Stub) SetCwd(short, cwd string) error {
+	if err := os.WriteFile(filepath.Join(s.State, "sessions", short, "cwd"), []byte(cwd), 0o644); err != nil {
+		return err
+	}
+	// Under the fixture home, as in WriteJobState.
+	data, err := os.ReadFile(filepath.Join(s.Home, ".claude", "jobs", short, "state.json"))
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	doc["cwd"] = cwd
+	return s.WriteJobState(short, doc)
+}
+
 // LastWakeDir returns the working directory the last wake ran in.
 func (s *Stub) LastWakeDir() (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.State, "last-wake-cwd"))

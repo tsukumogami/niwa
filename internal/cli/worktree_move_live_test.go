@@ -32,8 +32,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
-	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const (
@@ -328,7 +329,9 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 
 // claudeRm records what claude rm alone does to a stopped session whose
 // worktree exists, holding uncommitted and unpushed work or none. It judges
-// nothing: what Claude Code does here is not niwa's to pass or fail.
+// nothing: what Claude Code does here is not niwa's to pass or fail. It may
+// keep every worktree niwa's hook made, whatever is in it, and exit with an
+// error, which is a result to record like any other.
 func (p *wmProbe) claudeRm(t *testing.T, work bool) {
 	name := "rm-clean"
 	if work {
@@ -355,16 +358,24 @@ func (p *wmProbe) claudeRm(t *testing.T, work bool) {
 	}
 
 	out, err := p.claudeCmd("rm", s.short).CombinedOutput()
-	t.Logf("claude rm printed (%v):\n%s", err, out)
-	p.report(t, "%s: claude rm exited with error: %t; entry still listed: %t; worktree still there: %t; transcript at %v",
-		name, err != nil, p.listed(t, s), wmExists(s.worktree), p.transcripts(t, s))
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("not observed: claude rm didn't run: %v", err)
+	}
+	status := 0
+	if exit != nil {
+		status = exit.ExitCode()
+	}
+	p.report(t, "%s: claude rm exit status: %d; job entry left: %t; listed: %t; worktree left: %t; transcript at %v; it printed: %s",
+		name, status, p.jobs(t, s) > 0, p.listed(t, s), wmExists(s.worktree), p.transcripts(t, s), strings.Join(strings.Fields(string(out)), " "))
 	if work {
 		cmd := exec.Command(filepath.Join(p.run.Root.Bin(), "git"), "branch", "--contains", commit, "--format=%(refname:short)")
 		cmd.Dir, cmd.Env = clone, p.env
 		holders, gitErr := cmd.Output()
 		kept := gitErr == nil && slices.Contains(strings.Fields(string(holders)), branch)
-		p.report(t, "%s: uncommitted file still there: %t; a branch still holds the unpushed commit: %t",
-			name, wmExists(filepath.Join(s.worktree, "uncommitted.txt")), kept)
+		uncommitted := wmExists(filepath.Join(s.worktree, "uncommitted.txt"))
+		p.report(t, "%s: the unsaved work survived: %t (uncommitted file still there: %t; a branch still holds the unpushed commit: %t)",
+			name, uncommitted && kept, uncommitted, kept)
 	}
 
 	// With the worktree gone and the transcript whole, the refusal says so.
@@ -427,9 +438,67 @@ func wmExists(path string) bool {
 	return err == nil
 }
 
+// wmTurn is one look at a session: what Claude Code's listing, its job state
+// and its transcript say, read the way niwa retask reads them.
+type wmTurn struct {
+	obs           workerObservation
+	open          string // how many calls the transcript leaves open
+	waiting, busy bool
+	err           error
+}
+
+// turn looks at s once. It decides through retask's own observeWorker,
+// readPendingCallsFunc and turnOf, so the probe counts a turn as over exactly
+// when retask would take the worker as idle.
+func (p *wmProbe) turn(t *testing.T, s *wmSession) wmTurn {
+	t.Helper()
+	look := wmTurn{open: "not read"}
+	rows, err := p.list()
+	if err != nil {
+		look.err = err
+		return look
+	}
+	js, err := readJobStateChecked(p.jobsDir, s.sessionID)
+	look.obs = observeWorker(rows, jobStateRead{State: js, Err: err},
+		workspace.SessionMapping{SessionID: s.sessionID, Handle: s.short, InstancePath: s.instance})
+	look.err = err
+	files := p.transcripts(t, s)
+	if len(files) != 1 {
+		look.err = errors.Join(look.err, fmt.Errorf("the session has %d transcripts", len(files)))
+		look.waiting, look.busy = turnOf(look.obs, nil)
+		return look
+	}
+	pending, err := readPendingCallsFunc(files[0])
+	if err == nil {
+		look.open = fmt.Sprint(len(pending))
+	}
+	look.err = errors.Join(look.err, err)
+	look.waiting, look.busy = turnOf(look.obs, pending)
+	return look
+}
+
+// ended reports whether the turn is over.
+func (l wmTurn) ended() bool {
+	return l.err == nil && l.obs.LiveProcess && l.obs.Activity == activityIdle && !l.waiting && !l.busy
+}
+
+// String is what a failed wait prints. It names a dialog only when the
+// listing, the job state or an open question says the session waits on one.
+func (l wmTurn) String() string {
+	out := fmt.Sprintf("the job reads state %q, tempo %q; the listing reads status %q, live process %t; open calls in the transcript: %s",
+		l.obs.JobActivity.State, l.obs.JobActivity.Tempo, l.obs.Row.Status, l.obs.LiveProcess, l.open)
+	if l.waiting {
+		out += "; the session is waiting on a person, so a trust dialog or another prompt may be up"
+	}
+	if l.err != nil {
+		out += fmt.Sprintf("; not all of it could be read: %v", l.err)
+	}
+	return out
+}
+
 // awaitTurn waits until every call of s's current script was answered and the
-// session reads idle. It returns the project folders the transcript was seen
-// in on the way, in order.
+// session's turn is over. It returns the project folders the transcript was
+// seen in on the way, in order.
 func (p *wmProbe) awaitTurn(t *testing.T, s *wmSession) []string {
 	t.Helper()
 	var seen []string
@@ -449,19 +518,24 @@ func (p *wmProbe) awaitTurn(t *testing.T, s *wmSession) []string {
 				arrived++
 			}
 		}
-		js, err := readJobStateChecked(p.jobsDir, s.sessionID)
-		if arrived == len(calls) && err == nil && watch.ClassifySessionActivity(jobActivityFromState(js)) == watch.ActivityDetachedIdle {
+		late := time.Now().After(deadline)
+		if arrived < len(calls) && !late {
+			continue
+		}
+		look := p.turn(t, s)
+		if arrived == len(calls) && look.ended() {
+			p.report(t, "%s: turn over: %s", s.name, look)
 			return seen
 		}
-		if time.Now().After(deadline) {
+		if late {
 			p.report(t, "%s: no turn finished; trusted: %s; listing: %s", s.name, p.trusted(t), p.rows(t))
-			t.Fatalf("%s: %d of %d scripted calls were answered within %s and the job reads state %q, tempo %q (%v); a trust dialog or another prompt may be up",
-				s.name, arrived, len(calls), wmTurnBudget, js.State, js.Tempo, err)
+			t.Fatalf("%s: %d of %d scripted calls were answered within %s; %s", s.name, arrived, len(calls), wmTurnBudget, look)
 		}
 	}
 }
 
-// awaitStopped waits until Claude Code lists s without a process.
+// awaitStopped waits until Claude Code lists s without a process, and records
+// the directories its listing and job state name for s then.
 func (p *wmProbe) awaitStopped(t *testing.T, s *wmSession) {
 	t.Helper()
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
@@ -469,13 +543,29 @@ func (p *wmProbe) awaitStopped(t *testing.T, s *wmSession) {
 		if err != nil {
 			t.Fatalf("not observed: %v", err)
 		}
-		if !slices.ContainsFunc(rows, func(r claudeSessionRow) bool { return r.SessionID == s.sessionID && r.running() }) {
+		row, listed := findSessionRow(rows, s.sessionID)
+		if !listed || !row.running() {
+			p.report(t, "%s: after the stop: listed: %t, in %q; %s; transcript at %v",
+				s.name, listed, row.Cwd, p.jobDirs(s), p.transcripts(t, s))
 			return
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("not observed: session %s still runs a minute after claude stop", s.sessionID)
 		}
 	}
+}
+
+// jobDirs is where s's job state says it works, for a report.
+func (p *wmProbe) jobDirs(s *wmSession) string {
+	entry, err := jobstate.ReadChecked(p.jobsDir, s.sessionID, os.Getuid())
+	var doc map[string]any
+	if err == nil {
+		err = json.Unmarshal(entry.Data, &doc)
+	}
+	if err != nil {
+		return fmt.Sprintf("its job state can't be read: %v", err)
+	}
+	return fmt.Sprintf("its job state's cwd is %v, worktreePath %v, linkScanPath %v", doc["cwd"], doc["worktreePath"], doc["linkScanPath"])
 }
 
 // sessionIDs is the sorted session ids of Claude Code's listing, one per row.

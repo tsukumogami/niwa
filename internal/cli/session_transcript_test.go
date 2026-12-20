@@ -116,6 +116,103 @@ func TestRetaskWakesInTranscriptsDirectory(t *testing.T) {
 	})
 }
 
+// TestContinueWhenListedAtTheRootAgain: Claude Code lists a live worker in the
+// worktree it entered, and at the instance root again once it is stopped, with
+// its transcript still in the worktree's folder. Neither the listing nor a job
+// state that went back with it decides where the worker is continued: retask
+// and resume both follow the transcript.
+func TestContinueWhenListedAtTheRootAgain(t *testing.T) {
+	// inWorktree is a live worker in a worktree, whose stop sends its listing
+	// and its job state back to the instance root.
+	inWorktree := func(t *testing.T) (*retaskFixture, string) {
+		rf := newRetaskFixture(t, endedWorkingWorker)
+		wt := rf.addWorktree(t, "abcd1234", worktree.SessionStatusActive)
+		moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID,
+			withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+		if err := rf.stub.SetCwd(retaskTestShort, wt); err != nil {
+			t.Fatal(err)
+		}
+		inner := stopSessionFunc
+		t.Cleanup(func() { stopSessionFunc = inner })
+		stopSessionFunc = func(ctx context.Context, short string) error {
+			if err := inner(ctx, short); err != nil {
+				return err
+			}
+			return rf.stub.SetCwd(short, rf.instancePath())
+		}
+		return rf, wt
+	}
+	// assertAtRoot checks that the listing and the job state name the root.
+	assertAtRoot := func(t *testing.T, rf *retaskFixture) {
+		t.Helper()
+		rows, err := listClaudeSessionsFunc(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row, ok := findSessionRow(rows, resumeTestSessionID); !ok || row.Cwd != rf.instancePath() {
+			t.Fatalf("the stopped worker is listed (%t) in %q, want the instance root", ok, row.Cwd)
+		}
+		rf.editJobState(t, func(doc map[string]any) {
+			if doc["cwd"] != rf.instancePath() {
+				t.Fatalf("the job state names %v, want the instance root", doc["cwd"])
+			}
+		})
+	}
+
+	// stopped stops the worker before niwa looks at it, with no listing left
+	// that still shows its process.
+	stopped := func(t *testing.T, rf *retaskFixture) {
+		t.Helper()
+		if err := rf.stub.SetKnob("SETTLE_LISTINGS", "0"); err != nil {
+			t.Fatal(err)
+		}
+		if err := stopSessionFunc(context.Background(), retaskTestShort); err != nil {
+			t.Fatal(err)
+		}
+		assertAtRoot(t, rf)
+	}
+
+	t.Run("retask stops it", func(t *testing.T) {
+		rf, wt := inWorktree(t)
+		if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+			t.Fatalf("retask: %v\n%s", err, stderr)
+		}
+		assertAtRoot(t, rf)
+		rf.assertWokeIn(t, wt)
+	})
+	t.Run("retask finds it stopped", func(t *testing.T) {
+		rf, wt := inWorktree(t)
+		stopped(t, rf)
+		if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+			t.Fatalf("retask: %v\n%s", err, stderr)
+		}
+		rf.assertWokeIn(t, wt)
+	})
+	// Resume takes a worker Claude Code no longer lists. A job state left
+	// behind still names the root.
+	t.Run("resume", func(t *testing.T) {
+		rf, wt := inWorktree(t)
+		stopped(t, rf)
+		// The stub's own state, so the row goes and the job state stays.
+		if err := os.RemoveAll(filepath.Join(rf.stub.State, "sessions", retaskTestShort)); err != nil {
+			t.Fatal(err)
+		}
+		_, stderr, err := runResumeCmd(t, resumeTestInstance, retaskTestPrompt)
+		if err != nil {
+			t.Fatalf("resume: %v\n%s", err, stderr)
+		}
+		if got, err := rf.stub.LastWakeDir(); err != nil || got != wt {
+			t.Errorf("resume launched in %q (%v), want %q", got, err, wt)
+		}
+		if strings.Contains(stderr, "could not confirm the resumed session's id") {
+			t.Errorf("resume didn't capture the session it launched:\n%s", stderr)
+		}
+		if ids, err := rf.stub.JobEntries(); err != nil || len(ids) != 1 || ids[0] != retaskTestShort {
+			t.Errorf("job entries %q (%v), want the same session's alone", ids, err)
+		}
+	})
+}
+
 // TestRetaskRecheckFollowsAMovedTranscript: the check right before the stop
 // reads the transcript where it is by then. A worker that entered a worktree
 // since the first check and has a call open there is busy, though its listing
