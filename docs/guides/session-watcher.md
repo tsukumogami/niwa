@@ -2196,21 +2196,24 @@ fired. With `NIWA_LIVE_ATTACH_WAIT=10m` it keeps the worker that long and
 prints the `claude attach` command, so a person can say whether the dialog
 stays answerable while the hook holds it.
 
-Results are pending. The probe has had one full run, on Claude Code 2.1.353
-on 2026-12-20, and it failed: `cleared`'s ledger gained two entries where the
-probe then expected one, and every other check passed. The probe now expects
-the `outside-resume` entry as well, and hasn't run since.
+The probe passed on Claude Code 2.1.353 on 2026-12-20, with the scripted
+stand-in answering for the model. So the run doesn't show whether a real
+model would ask its question again after the wake.
 
 | Worker | Outcome | Wake record | Class at end |
 |---|---|---|---|
-| `cleared` | pending | pending | pending |
-| `untagged` | pending | pending | pending |
-| `unsettled` | pending | pending | pending |
-| `hook-owned` | pending | pending | pending |
-| `own-task` | pending | pending | pending |
+| `cleared` | stopped, its call closed as interrupted 6 seconds after its need was settled; one wake turn, no new question, the planted answer in its result file, one `retask` and one `outside-resume` ledger entry | `delivered` | live idle |
+| `untagged` | left, `running` in all three passes | none | live waiting |
+| `unsettled` | left, nothing reported | none | live waiting |
+| `hook-owned` | left, `running` in all three passes | none | live waiting |
+| `own-task` | left, `own-task` in all three passes, its heartbeat still advancing | held, `own-task` | live waiting |
+
+An earlier full run the same day failed on one check: `cleared`'s ledger
+gained two entries where the probe then expected only the `retask` one.
 
 PermissionRequest hook for `AskUserQuestion`: fires, on Claude Code 2.1.353
-on 2026-12-20. Dialog answerable while the hook holds it: pending.
+on 2026-12-20. Whether the dialog stays answerable while the hook holds it
+hasn't been checked.
 
 ### How long an idle background session stays up
 
