@@ -74,6 +74,11 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
 		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
+	// No process is above niwa, so a listed pid never happens to be one of the
+	// test run's own ancestors.
+	savedParent := helperParentPID
+	t.Cleanup(func() { helperParentPID = savedParent })
+	helperParentPID = func() int { return 1 }
 	// A person at a terminal unless a test places the caller otherwise.
 	cleanupPlace = func(string) attribution.Attribution { return testPerson }
 	userHomeDir = func() string { return home }
@@ -633,6 +638,12 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 		{"another session working in the instance", func(t *testing.T, f *cleanupFixture) {
 			f.rows = append(f.rows, claudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
 		}, cleanupInstanceShared},
+		{"a short id another session has too", func(t *testing.T, f *cleanupFixture) {
+			f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: "eeeeeeee-0000-4000-8000-000000000005"})
+		}, stopShortIDShared},
+		{"a session listed under another short id", func(t *testing.T, f *cleanupFixture) {
+			f.rows = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
+		}, retaskStateUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

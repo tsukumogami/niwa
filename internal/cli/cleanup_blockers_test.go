@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -144,11 +146,12 @@ func TestCleanupReportsEveryBlockerInOneRun(t *testing.T) {
 
 // assertGateNotAsked checks that the before-removal command didn't run and
 // that the refusal names it as a check that wasn't made. The command may
-// change things, so it runs only once every session of the instance is gone.
+// change things, so it runs only when nothing about the instance's sessions
+// blocks the cleanup.
 func assertGateNotAsked(t *testing.T, got blockersRead, gateLog string) {
 	t.Helper()
 	if gate := readCleanupLog(t, gateLog); gate != "" {
-		t.Errorf("the before-removal command ran with a session not known to be gone: %q", gate)
+		t.Errorf("the before-removal command ran with a session blocking the cleanup: %q", gate)
 	}
 	if !got.notChecked("gate") {
 		t.Errorf("the gate isn't named as not asked: %+v", got.NotChecked)
@@ -173,6 +176,118 @@ func TestCleanupNamesEveryProcessInTheInstance(t *testing.T) {
 		}
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
+}
+
+// A process niwa cleanup itself runs under, such as the shell it was typed
+// in, is named like any other but never in the kill command: its way out is
+// to leave the directory.
+func TestCleanupNeverSuggestsEndingItsOwnCaller(t *testing.T) {
+	// niwa's parent is 4343, a shell in the instance, under 4040.
+	parents := map[int]int{4343: 4040, 4040: 1}
+	for _, tc := range []struct {
+		name string
+		pids []int
+		kill string
+	}{
+		{"with another process", []int{4242, 4343}, "kill 4242 once"},
+		{"on its own", []int{4343}, ""},
+		{"with one further up", []int{4343, 4040}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			saved := helperReadParent
+			t.Cleanup(func() { helperReadParent = saved })
+			helperParentPID = func() int { return 4343 }
+			helperReadParent = func(pid int) (int, error) { return parents[pid], nil }
+			f.procs = procsIn(f.inst, tc.pids...)
+			stubProcessCommands(t, map[int]string{4343: "zsh", 4040: "sh run.sh", 4242: "node server.js"})
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupInstanceInUse)
+			if got := readBlockers(t, out).Blockers[0].Processes; len(got) != len(tc.pids) {
+				t.Errorf("processes = %+v, want all of %v", got, tc.pids)
+			}
+			if !strings.Contains(doc.Detail, "4343 (zsh)") || !strings.Contains(doc.Detail, "leave the instance's directory") {
+				t.Errorf("detail %q doesn't name the caller's shell and say to leave the directory", doc.Detail)
+			}
+			if tc.kill == "" && strings.Contains(doc.Detail, "kill") {
+				t.Errorf("detail %q suggests ending niwa's own caller", doc.Detail)
+			}
+			if !strings.Contains(doc.Detail, tc.kill) {
+				t.Errorf("detail %q doesn't hold %q", doc.Detail, tc.kill)
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
+}
+
+// A refusal for a check niwa couldn't make, or one that failed, names what
+// clears it like any other.
+func TestCleanupNamesAWayOutOfEveryFailedCheck(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(t *testing.T, f *cleanupFixture)
+		want string
+	}{
+		{"the agent's home variable isn't absolute", func(t *testing.T, f *cleanupFixture) {
+			t.Setenv("CLAUDE_CONFIG_DIR", "relative")
+		}, "set CLAUDE_CONFIG_DIR to the absolute path of the agent's directory, then run niwa cleanup again"},
+		{"the home directory can't be resolved", func(t *testing.T, f *cleanupFixture) {
+			userHomeDir = func() string { return "" }
+		}, "set HOME, then run niwa cleanup again"},
+		{"the job directory's check couldn't finish", func(t *testing.T, f *cleanupFixture) {
+			f.vetErr = &jobsRootUnlistedError{err: errors.New("the jobs root can't be listed")}
+		}, "run niwa cleanup again, and if this stays, a person looks at the session in Claude Code"},
+		{"the job directory's check found something", func(t *testing.T, f *cleanupFixture) {
+			f.vetErr = errors.New("the job directory holds a socket")
+		}, "a person settles that in the session's job directory, then run niwa cleanup again"},
+		{"the session record's instance path isn't the derived one", func(t *testing.T, f *cleanupFixture) {
+			m, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.InstancePath = filepath.Join(f.root, "elsewhere")
+			if err := workspace.WriteSessionMapping(f.root, m); err != nil {
+				t.Fatal(err)
+			}
+		}, "a person looks at the session's record in " + filepath.Join(".niwa", "sessions")},
+		{"the instance path is a file", func(t *testing.T, f *cleanupFixture) {
+			if err := os.Rename(f.inst, f.inst+"-kept"); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, f.inst, "not a directory\n")
+		}, "a person looks at what is there, then run niwa cleanup again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			tc.set(t, f)
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			if err == nil {
+				t.Fatal("cleanup went ahead")
+			}
+			got := readBlockers(t, out)
+			if len(got.Blockers) != 1 || !strings.Contains(got.Blockers[0].Detail, tc.want) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("blockers = %+v, want one whose way out is %q\n%v", got.Blockers, tc.want, err)
+			}
+		})
+	}
+}
+
+// An agent that declares no way to tell whether its session runs leaves the
+// instance to a person, and the refusal says so.
+func TestCleanupNamesAWayOutWithNoLivenessDeclared(t *testing.T) {
+	b := newCleanupBlockers("target", "ws+one")
+	c := sessionCandidate{SessionID: tgtAlpha.sessionID, InstanceName: "ws+one"}
+	spec := agentplan.LaunchSpec{}
+	spec.Records.Liveness = agentplan.LivenessNone
+	cleanupReadEntry(context.Background(), c, spec, cleanupSharing{}, &cleanupPlan{}, b)
+	err := b.refusal()
+	if err == nil || !strings.Contains(err.Error(), "once nobody needs the session, a person runs niwa destroy ws+one") {
+		t.Errorf("refusal = %v, want it to say a person runs niwa destroy", err)
+	}
 }
 
 // Every session record that names the instance and isn't gone is reported,
@@ -211,11 +326,13 @@ func TestCleanupReportsEverySessionSharingTheInstance(t *testing.T) {
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
 
-// The before-removal command runs only once every session of the instance is
-// gone: one that is live or can't be read, the session itself or another one
-// recorded for the instance or listed in it, keeps it from running. Anything
-// else that blocks the cleanup doesn't.
-func TestCleanupAsksTheGateOnlyOnceEverySessionIsGone(t *testing.T) {
+// The before-removal command runs only when nothing about the instance's
+// sessions blocks the cleanup: not with the session itself or another one
+// recorded for the instance or listed in it live or unread, nor with a short
+// id niwa can't remove the session's entry by. Anything else that blocks the
+// cleanup doesn't keep it from running, and neither does the session being
+// listed still once it has stopped.
+func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 	sharing := func(t *testing.T, f *cleanupFixture, job string) {
 		s := tgtBeta
 		s.instanceName = tgtAlpha.instanceName
@@ -226,22 +343,40 @@ func TestCleanupAsksTheGateOnlyOnceEverySessionIsGone(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name  string
-		set   func(t *testing.T, f *cleanupFixture)
-		asked bool
+		name string
+		set  func(t *testing.T, f *cleanupFixture)
+		// asked is the sessions the command is told about, none when it isn't
+		// to be asked.
+		asked []string
 	}{
 		{"the session is running", func(t *testing.T, f *cleanupFixture) {
 			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-		}, false},
+		}, nil},
 		{"the session listing can't be read", func(t *testing.T, f *cleanupFixture) {
 			f.listErr = errors.New("unparseable row")
-		}, false},
+		}, nil},
 		{"the session's job record can't be read", func(t *testing.T, f *cleanupFixture) {
 			f.job(t, tgtAlpha.sessionID, "{not json")
-		}, false},
+		}, nil},
+		{"the session's short id is another session's too", func(t *testing.T, f *cleanupFixture) {
+			f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID})
+		}, nil},
+		{"the session's record holds no short id", func(t *testing.T, f *cleanupFixture) {
+			m, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Handle = ""
+			if err := workspace.WriteSessionMapping(f.root, m); err != nil {
+				t.Fatal(err)
+			}
+		}, nil},
+		{"the session is listed under another short id", func(t *testing.T, f *cleanupFixture) {
+			f.rows = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
+		}, nil},
 		{"another recorded session isn't gone", func(t *testing.T, f *cleanupFixture) {
 			sharing(t, f, stopJob(tgtBeta.sessionID, stopJobIdle))
-		}, false},
+		}, nil},
 		{"another recorded session can't be read", func(t *testing.T, f *cleanupFixture) {
 			// niwa knows no such agent, so it can't read the session's state.
 			writeRawMapping(t, f.root, tgtBeta.sessionID, workspace.SessionMapping{
@@ -250,17 +385,20 @@ func TestCleanupAsksTheGateOnlyOnceEverySessionIsGone(t *testing.T) {
 				InstancePath: f.inst,
 				Agent:        "no-such-agent",
 			})
-		}, false},
+		}, nil},
 		{"an unlisted session's job record is still there", func(t *testing.T, f *cleanupFixture) {
 			f.rows = nil
-		}, false},
+		}, nil},
 		{"another session is listed in the instance", func(t *testing.T, f *cleanupFixture) {
 			f.rows = append(f.rows, claudeSessionRow{ID: tgtBeta.handle, SessionID: tgtBeta.sessionID, Cwd: f.inst})
-		}, false},
+		}, nil},
+		{"the session has stopped and is still listed, and a process is in the instance", func(t *testing.T, f *cleanupFixture) {
+			f.procs = procsIn(f.inst, 4242)
+		}, []string{tgtAlpha.sessionID}},
 		{"another recorded session is gone, and a process is in the instance", func(t *testing.T, f *cleanupFixture) {
 			sharing(t, f, "")
 			f.procs = procsIn(f.inst, 4242)
-		}, true},
+		}, []string{tgtAlpha.sessionID, tgtBeta.sessionID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCleanupFixture(t)
@@ -273,12 +411,12 @@ func TestCleanupAsksTheGateOnlyOnceEverySessionIsGone(t *testing.T) {
 				t.Fatal("cleanup went ahead")
 			}
 			got := readBlockers(t, out)
-			if !tc.asked {
+			if tc.asked == nil {
 				assertGateNotAsked(t, got, gateLog)
 			} else {
-				gate := readCleanupLog(t, gateLog)
-				if strings.Count(gate, "\n") != 1 || !strings.Contains(gate, tgtAlpha.sessionID) || !strings.Contains(gate, tgtBeta.sessionID) {
-					t.Errorf("gate log = %q, want one ask naming both sessions", gate)
+				want := fmt.Sprintf("%s %s %s\n", removeStepDestroy, f.inst, strings.Join(tc.asked, " "))
+				if gate := readCleanupLog(t, gateLog); gate != want {
+					t.Errorf("gate log = %q, want the one ask %q", gate, want)
 				}
 				if got.notChecked("gate") {
 					t.Errorf("the gate was asked and is named as not asked: %+v", got.NotChecked)
@@ -346,9 +484,31 @@ func TestCleanupNamesTheChecksItDidNotMake(t *testing.T) {
 		assertCleanupKeptAll(t, f, tgtAlpha)
 	})
 
+	// A workspace that declares no before-removal command has no such check,
+	// so a refusal before the checks doesn't name one either.
+	t.Run("the instance lock is held and no command is declared", func(t *testing.T) {
+		f := newCleanupFixture(t)
+		f.seed(t, tgtAlpha)
+		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, errors.New("held") }
+
+		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+		if err == nil {
+			t.Fatal("cleanup went ahead")
+		}
+		got := readBlockers(t, out)
+		if got.notChecked("gate") || strings.Contains(err.Error(), "gate") {
+			t.Errorf("the refusal names a gate the workspace doesn't declare: %+v\n%v", got.NotChecked, err)
+		}
+		if !got.notChecked("processes") {
+			t.Errorf("the other checks aren't named: %+v", got.NotChecked)
+		}
+		assertCleanupKeptAll(t, f, tgtAlpha)
+	})
+
 	t.Run("the instance lock is held", func(t *testing.T) {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
+		cleanupGate(t, f.root, "")
 		tryInstanceLockFunc = func(string, string) (func(), error) { return nil, errors.New("held") }
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)

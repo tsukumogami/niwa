@@ -243,6 +243,9 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 			if ref.State != retaskStateUnknown || !strings.Contains(ref.Detail, "CLAUDE_CONFIG_DIR") {
 				t.Fatalf("refusal = %+v, want state-unknown naming CLAUDE_CONFIG_DIR", ref)
 			}
+			if want := "set CLAUDE_CONFIG_DIR to the absolute path of the agent's directory, then run niwa cleanup again"; !strings.Contains(ref.Detail, want) {
+				t.Errorf("detail %q names no way out, want %q", ref.Detail, want)
+			}
 		})
 	}
 	t.Run("no home", func(t *testing.T) {
@@ -252,6 +255,9 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 		var ref *workerRefusal
 		if !errors.As(err, &ref) || ref.State != retaskStateUnknown {
 			t.Fatalf("err = %v, want a state-unknown refusal", err)
+		}
+		if want := "set HOME, then run niwa cleanup again"; !strings.Contains(ref.Detail, want) {
+			t.Errorf("detail %q names no way out, want %q", ref.Detail, want)
 		}
 	})
 }

@@ -2,6 +2,9 @@ package removal
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,11 +30,21 @@ func TestCommandLabelShowsTheProgramAndItsFirstArgumentOnly(t *testing.T) {
 		{"a login shell's dash", "", []string{"-zsh"}, "zsh"},
 		{"a value after =", "/usr/bin/tool", []string{"tool", "--password=hunter2"}, "tool --password=..."},
 		{"a value joined to a short flag", "/usr/bin/tool", []string{"tool", "-phunter2"}, "tool -p..."},
+		{"a value after a space", "/usr/bin/tool", []string{"tool", "--token hunter2"}, "tool --token ..."},
+		{"a value after a colon", "/usr/bin/tool", []string{"tool", "--password:hunter2"}, "tool --password:..."},
+		{"a value after a slash flag's colon", "/usr/bin/tool", []string{"tool", "/p:hunter2"}, "tool /p:..."},
+		{"a name and a value after a colon", "/usr/bin/tool", []string{"tool", "me:hunter2"}, "tool me:..."},
+		{"a short flag behind a zero-width character", "/usr/bin/tool", []string{"tool", "\u200b-phunter2"}, "tool -p..."},
+		{"a short flag with a zero-width character in it", "/usr/bin/tool", []string{"tool", "-\u2060phunter2"}, "tool -p..."},
+		{"a short flag behind a byte that isn't text", "/usr/bin/tool", []string{"tool", "\xff-phunter2"}, "tool -p..."},
+		{"a short flag behind a filler that shows as blank", "/usr/bin/tool", []string{"tool", "\u3164-phunter2"}, "tool -p..."},
+		{"an empty program word", "/usr/bin/tool", []string{"", "hunter2"}, "tool"},
+		{"a bare argument is shown", "/usr/bin/tool", []string{"tool", "hunter2"}, "tool hunter2"},
 		{"a credential", "/usr/bin/tool", []string{"tool", token}, "tool [redacted]"},
-		{"a URL's credential", "/usr/bin/curl", []string{"curl", "https://me:hunter2@example.com/x"}, "curl https://example.com/x"},
+		{"a URL's credential", "/usr/bin/curl", []string{"curl", "https://me:hunter2@example.com/x"}, "curl https:..."},
 		{"a long argument", "/usr/bin/tool", []string{"tool", long}, "tool " + strings.Repeat("a", maxCommandWord-3) + "..."},
 		{"a long program name", "/usr/bin/" + long, []string{"x"}, strings.Repeat("a", maxCommandWord-3) + "..."},
-		{"control characters", "/usr/bin/tool", []string{"tool", "a\x1b[31mb\nc"}, "tool ab c"},
+		{"control characters", "/usr/bin/tool", []string{"tool", "a\x1b[31mb\nc"}, "tool ab ..."},
 		{"an empty first argument", "/usr/bin/tool", []string{"tool", ""}, "tool"},
 		{"nothing read", "", nil, ""},
 	}
@@ -47,7 +60,8 @@ func TestCommandLabelShowsTheProgramAndItsFirstArgumentOnly(t *testing.T) {
 // Only the program and the first two words come out of the buffer: the rest
 // of the command line and the environment never do.
 func TestParseProcArgs2CommandStopsBeforeTheRest(t *testing.T) {
-	buf := procArgs2("/opt/bin/tool", []string{"tool", "run", "--secret", "hunter2"}, []string{"TOKEN=hunter3"}, 5)
+	// The kernel pads the path's 14 bytes to 16.
+	buf := procArgs2("/opt/bin/tool", []string{"tool", "run", "--secret", "hunter2"}, []string{"TOKEN=hunter3"}, 2)
 	exe, argv, err := parseProcArgs2Command(buf)
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +76,18 @@ func TestParseProcArgs2CommandStopsBeforeTheRest(t *testing.T) {
 	}
 	if exe != "/opt/bin/tool" || !reflect.DeepEqual(argv, []string{"tool"}) {
 		t.Errorf("one word: exe %q, argv %q; want the environment left out", exe, argv)
+	}
+
+	// An empty program word: what follows it is an argument or a variable,
+	// and neither may be read as the program word or shown.
+	for _, args := range [][]string{{""}, {"", "hunter2"}, {"", "hunter2", "run"}, {"", "", "hunter2"}} {
+		exe, argv, err = parseProcArgs2Command(procArgs2("/opt/bin/tool", args, []string{"TOKEN=hunter3"}, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := commandLabel(exe, argv); got != "tool" {
+			t.Errorf("arguments %q: label = %q, want the program alone", args, got)
+		}
 	}
 
 	for name, bad := range map[string][]byte{"empty": nil, "short": {1, 0}, "no program path": {1, 0, 0, 0, 'a'}} {
@@ -79,10 +105,47 @@ func TestParseCmdlineKeepsTheFirstTwoWords(t *testing.T) {
 		{"tool\x00run\x00--secret\x00hunter2\x00", []string{"tool", "run"}},
 		{"tool\x00", []string{"tool"}},
 		{"tool", []string{"tool"}},
+		{"\x00hunter2\x00", []string{"", "hunter2"}},
 		{"", nil},
 	} {
 		if got := parseCmdline([]byte(tc.in)); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("parseCmdline(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// The label of real processes, as this operating system lays their arguments
+// out: the first argument is shown, and left out when the program word is
+// empty. The program's path has every length modulo 8, since macOS pads the
+// path before the words.
+func TestProcessCommandReadsARealProcess(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for i := 1; i <= 8; i++ {
+		path := filepath.Join(dir, strings.Repeat("p", i))
+		if err := os.Symlink(self, path); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			args  []string
+			shown bool
+		}{
+			{[]string{"tool", "shown"}, true},
+			{[]string{"", "shown"}, false},
+		} {
+			cmd := &exec.Cmd{Path: path, Args: tc.args, Env: []string{sleeperVar + "=1"}}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			got := ProcessCommand(cmd.Process.Pid)
+			cmd.Process.Kill()
+			cmd.Wait()
+			if got == "" || strings.Contains(got, sleeperVar) || strings.HasSuffix(got, " shown") != tc.shown {
+				t.Errorf("path of %d characters, words %q: label = %q, want the argument shown: %v", len(path), tc.args, got, tc.shown)
+			}
 		}
 	}
 }
