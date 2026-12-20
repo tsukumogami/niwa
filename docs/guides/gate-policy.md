@@ -826,7 +826,9 @@ the `[session.before_remove]` command, under the `destroy` step a destroy's
 preflight uses, and the `[session.over]` command. Those are the workspace's
 own commands; niwa writes nothing on their answers and runs no
 `[session.on_reap]` command. A test runs the line against a workspace an
-acting reap clears and fails when anything there changes.
+acting reap clears and fails when niwa removes or changes anything there;
+the only thing a verdict-only pass may leave behind is the empty working
+directory `~/.niwa/w-<key>/scratch` it judges in.
 
 ### Layers
 

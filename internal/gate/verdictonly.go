@@ -35,6 +35,18 @@ const reasonReapVerdictOnly = "niwa reap --verdict-only reads the removal verdic
 // Any other flag, an instance argument, --json, --verdict-only given twice
 // or with a value, and any niwa reap whose words the gate can't read
 // literally all fail it, and the deny rule stands.
+//
+// The text check and the command checks each catch what the other can't.
+// The classifier's argv drops what the shell strips before the command
+// runs: quotes, a trailing comment, a line continuation, a redirection's
+// operator. So `niwa reap '--verdict-only'` or `niwa reap --verdict-only
+// # x` would give the same three words. The text alone can't tell a bare
+// command word from one a function, an alias or a wrapper stands in for,
+// which the command checks read.
+//
+// This is a check of its own rather than a help form (HelpForm): a help
+// form lifts only an ask or authority rule, never a deny rule, and
+// widening it to deny rules would lift curl --help under a curl deny too.
 func ReapVerdictOnly(cmd shellops.Command, line []shellops.Command, text string) bool {
 	if strings.TrimSpace(text) != reapVerdictOnlyLine {
 		return false

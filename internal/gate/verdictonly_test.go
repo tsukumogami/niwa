@@ -6,6 +6,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 )
 
+// The verdict-only line has no row in dotniwa_compare_test.go: that table
+// pins the verdicts of a hook copied at one past commit, which denies every
+// niwa reap, so a row would only add an exception there. The line and its
+// near misses are decided here instead.
+
 // workspaceReapTable is a [gate] table whose own deny list names niwa reap
 // beside other entries, with niwa subcommands on its ask list, the shape of
 // a workspace that declares its command rules rather than taking the
