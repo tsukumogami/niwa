@@ -400,6 +400,14 @@ jobs:
   # 2 is its own, so a test added later lands in exactly one shard without
   # touching this file. The third shard runs `go list ./...` minus
   # internal/cli. Each shard prints what it ran out of the total.
+  #
+  # The two internal/cli shards run go test with -json into $RUNNER_TEMP and
+  # then print it through scripts/ci/go-test-report.sh: the output of failed
+  # and unfinished tests, the package and build lines, and the 25 slowest
+  # top-level tests, so each shard's cost can be read from its log. The step
+  # still exits with go test's own status. The report prints once go test
+  # exits, as plain go test prints a package's output once the package ends;
+  # a job cancelled before then shows neither.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
@@ -452,7 +460,26 @@ jobs:
               echo "::error::this shard picked no internal/cli tests"
               exit 1
             fi
-            go test -race -timeout 20m -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli
+            # The report's own harness; a failure here warns and never
+            # changes the step's result.
+            if ! scripts/ci/go-test-report_test.sh > "$RUNNER_TEMP/report-test.txt" 2>&1; then
+              grep '^FAIL' "$RUNNER_TEMP/report-test.txt" || true
+              echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
+            fi
+            # 30m, not the 20m every other package gets, is headroom while
+            # the split is measured, not a fix: half 1 hit 20m on main in
+            # https://github.com/tsukumogami/niwa/actions/runs/50672737925
+            # after taking 845 s and 926 s on the two runs before it.
+            status=0
+            go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
+            report=0
+            scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || report=$?
+            case "$report" in
+              0) ;;
+              1) echo "::warning::the go test report fell back to printing the raw -json stream" ;;
+              *) echo "::warning::the go test report could not run (exit $report)" ;;
+            esac
+            exit "$status"
           else
             go list ./... > "$RUNNER_TEMP/pkgs-all.txt"
             grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-mine.txt"
