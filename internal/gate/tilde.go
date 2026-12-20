@@ -43,7 +43,7 @@ func ExpandTilde(p string, env PathEnv) (string, bool) {
 	if !filepath.IsAbs(home) {
 		return "", false
 	}
-	if hasDotDot(rest) {
+	if HasDotDot(rest) {
 		// Kept as written: a .. after a link goes up from where it leads.
 		return joinRaw(home, rest), true
 	}

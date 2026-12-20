@@ -163,6 +163,20 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// LiftStop, for Kind GateWrite, is set when a role could lift the write
+	// but for how its line is written: a few words naming what stopped it
+	// (LiftLine). The gate's write resolver sets it, and then leaves
+	// LiftPaths nil.
+	LiftStop string
+	// LiftPaths, for Kind GateWrite, are the instance-relative paths a
+	// role's writes entries must name for the write to be lifted: every path
+	// its command writes. Nil when no role can lift it. The classifier never
+	// sets it; the gate's write resolver does.
+	LiftPaths []string
+	// LiftFull, for Kind GateWrite, is what LiftPaths would be with each path
+	// written in full, when only a .. or a link on the way stops a lift. It
+	// decides the refusal's wording; no role lifts the write as it is.
+	LiftFull []string
 	// Argv is the command the operation came from, after wrappers were
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string
