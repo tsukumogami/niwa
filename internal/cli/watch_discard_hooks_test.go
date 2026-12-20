@@ -24,7 +24,7 @@ func setHookWait(t *testing.T, wait time.Duration) {
 func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *testing.T) {
 	setHookWait(t, 300*time.Millisecond)
 	d, rec := stagedReview(t)
-	pid := hookIn(t, rec.InstancePath, "60", removal.SessionEnvVar+"="+rec.SessionID)
+	pid := hookIn(t, rec.InstancePath, time.Minute, removal.SessionEnvVar+"="+rec.SessionID)
 
 	out, err := runDiscard(t, "github", true, "")
 	if err != nil {
@@ -58,7 +58,7 @@ func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *t
 		t.Run(name, func(t *testing.T) {
 			setHookWait(t, 30*time.Second)
 			d, rec := stagedReview(t)
-			pid := hookIn(t, rec.InstancePath, "60", env...)
+			pid := hookIn(t, rec.InstancePath, time.Minute, env...)
 
 			began := time.Now()
 			out, err := runDiscard(t, "github", true, "")
@@ -92,7 +92,7 @@ func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing
 	}
 	t.Cleanup(func() { sessionOwnsProcessFunc = prev })
 	d, rec := stagedReview(t)
-	pid := hookIn(t, rec.InstancePath, "60", removal.SessionEnvVar+"="+rec.SessionID)
+	pid := hookIn(t, rec.InstancePath, time.Minute, removal.SessionEnvVar+"="+rec.SessionID)
 
 	began := time.Now()
 	out, err := runDiscard(t, "github", true, "")
