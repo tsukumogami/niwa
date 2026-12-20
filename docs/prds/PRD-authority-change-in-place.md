@@ -193,13 +193,15 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   and narrowing alike. A caller placed as an unidentified agent or undecided
   is refused with reason `caller-unplaced`, since it can't show it is a person
   or the target's dispatcher.
-- **R8a. A peer's launcher has no say.** When the target was dispatched as a
-  peer (the relation the peer dispatch design records), the session that
-  launched it is not its dispatcher for R7 and is refused with reason
-  `not-dispatcher`. A person may still change a peer. No session is
-  dispatched as a peer until the peer dispatch build lands, so this rule
-  lands with that build, on top of this feature's rewrite helper; this
-  build adds no peer check.
+- **R8a. A parentless session's launcher has no say.** When a session started
+  the target without a parent (`relation: "parentless"`, which the parentless
+  dispatch design records), the session that launched it is not its
+  dispatcher for R7 or R11. The launcher is refused with reason
+  `not-dispatcher`. A person may still change the target, and may add an
+  authority its launcher doesn't hold, inside R9 and, where one applies, the
+  root share. No session can start another this way until the parentless
+  dispatch build lands, so this rule lands with that build, on top of this
+  feature's rewrite helper; this build adds no check for it.
 
 **Bounds every change stays inside**
 

@@ -446,8 +446,10 @@ Records and readers:
 
 ## Out of Scope
 
-- **Peer dispatch.** How a peer's authority is capped belongs to that feature;
-  this right doesn't change it.
+- **Parentless dispatch.** How a parentless session's authority is bounded
+  belongs to that feature. There, this right counts toward what the launcher
+  may give at launch, and an authority given from it stays when the right is
+  removed.
 - **Giving a running session a caller key.** A session started without one
   still can't dispatch with authority from the workspace root; this right
   doesn't fix that.

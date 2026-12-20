@@ -117,7 +117,7 @@ That turns into five technical problems:
   inside a grant entry.
 - **One writer.** Every write goes through the rewrite helper the peer
   dispatch design specifies, so members owned by other features (tool
-  servers, the root share, and later the peer relation) survive byte for byte and two
+  servers, the root share, and later the parentless mark) survive byte for byte and two
   writers serialize on one lock.
 - **Decide before writing.** Every refusal is decided from reads taken before
   the lock's write step; a refusal leaves both copies, the history and the
@@ -248,8 +248,9 @@ the time of the change.
 Key assumptions:
 
 - A dispatched caller's launch record names its dispatch id.
-- No session is a peer until the peer dispatch build lands; that build adds
-  the peer check on top of this command.
+- Every session that another session starts is its child until the parentless
+  dispatch build lands; that build adds the check for a parentless session on
+  top of this command.
 
 #### Chosen: mode set's placement, a parent-id match, and every record check inside the rewrite
 
@@ -772,4 +773,8 @@ retask's own are involved.
 
 **Open items**
 
-- The peer dispatch build adds, on top of this feature's `RewriteAuthorityRecord`, the rule that a session which launched a peer can't change that peer's authority (`not-dispatcher`); until then no session is a peer.
+- The parentless dispatch build adds, on top of this feature's
+  `RewriteAuthorityRecord`, the rule that a session which started another
+  without a parent can't change that session's authority (`not-dispatcher`),
+  and stops reading the launcher as a bound on a change a person makes to it.
+  Until then every session that another session starts is its child.
