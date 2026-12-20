@@ -632,6 +632,7 @@ var reasonsThatKeepNothing = map[string]bool{
 	// A wake that can't start.
 	"transcript-dir-gone": true,
 	"hooks-missing":       true,
+	"dir-not-trusted":     true,
 	// A folder or workspace the command couldn't start in.
 	ReasonFolderMissing:    true,
 	ReasonMidRefresh:       true,

@@ -2459,11 +2459,11 @@ Claude Code keeps a transcript at
 `~/.claude/projects/<encoded directory>/<session id>.jsonl`, in a folder named
 after a directory of the session's. For a worker that is the instance root it
 starts at, and the transcript usually stays there while the worker uses
-worktrees. Claude Code can also move it to a worktree's folder. So niwa looks in the instance root's folder, in the folders
-Claude Code's job state names for the session, and in any other project folder
-whose name begins as the instance's does. The session watcher, which asks
-about every session on every pass, and the resumed-turn hook look only in the
-first two.
+worktrees. Claude Code can also move it to a worktree's folder. So niwa looks
+in the instance root's folder, in the folders Claude Code's job state names for
+the session, and in any other project folder whose name begins as the
+instance's does. The session watcher, which asks about every session on every
+pass, and the resumed-turn hook look only in the first two.
 
 The encoding turns every character but a letter or digit into `-`, so a
 folder's name doesn't say which directory it stands for. Outside the instance
@@ -2544,6 +2544,39 @@ that isn't needed, since the clone gets those hooks and `niwa worktree apply`
 doesn't install them; the same command clears it. The check looks at the
 directory once: it can't stop a session that is running from editing its
 settings afterwards.
+
+#### The trust a start in a worktree needs
+
+Claude Code starts a worker at an instance root when the workspace root above
+it is trusted. It doesn't start one in a worktree on that alone: the repository
+has to be trusted too. So before retask stops a worker or resume launches one
+anywhere but the instance root, niwa reads Claude Code's user configuration,
+and refuses as `dir-not-trusted` when none of these has a trust entry of its
+own:
+
+- the directory the session would start in, and the top of its checkout;
+- the repository's clone in the instance, `<instance>/<group>/<repo>`.
+
+For a directory in no repository, a trusted directory above it is enough.
+
+niwa doesn't grant the trust itself. The refusal names the directory and two
+ways to grant it:
+
+- Open Claude Code once in that directory and accept its trust prompt.
+- Set `[claude] trust_instances = true` in the workspace configuration and run
+  `niwa apply` in the instance, which trusts the clones of an instance that
+  already exists ([instance trust](instance-trust.md)). The refusal leaves this
+  one out where it wouldn't help: a repo with Claude turned off, a checkout of
+  something that isn't one of the workspace's repos, or a workspace that sets
+  `leave_user_config`.
+
+Then run the same command again. Retask makes this check too each time it looks
+for the transcript. If the configuration can't be read, niwa can't tell and
+goes on. Claude Code may then refuse the session itself, with "Workspace not
+trusted". After retask's stop that's `wake-unconfirmed`, and the error says the
+worker is stopped. When Claude Code also says it saved the message, the error
+says so: look for the task once the session has started before you send it
+again.
 
 A `niwa watch` review's own settings are only at its instance root, so a review
 whose transcript belongs anywhere else is refused as `state-unknown`.
@@ -3015,6 +3048,7 @@ so a script can act on them.
 | `transcript-gone` | No transcript of the session exists that retask accepts as this worker's ([where the transcript is](#where-the-transcript-is)). The error names the folders it looked in, and any file it didn't accept. | Nothing to continue; dispatch again. |
 | `transcript-dir-gone` | The transcript is there, but the directory it belongs to, a worktree since removed, is gone. The error names both. Claude Code finds a session only from its own directory, so a wake from anywhere else would start another one. | Put the worktree back and retask again, or dispatch again. An empty directory at that path is enough only where your configuration declares no PreToolUse hooks. |
 | `hooks-missing` | The wake would start in a directory where the PreToolUse hooks your configuration declares aren't all in force, or where its settings can't be read to tell ([the hooks that have to be there](#the-hooks-that-have-to-be-there)). The error names the directory and what is missing. | Run the command the error gives, which for a worktree niwa made is `cd <instance> && niwa worktree apply <id>`, then retask again. Where the error gives none, dispatch again. |
+| `dir-not-trusted` | The wake would start in a directory, such as a worktree, that Claude Code's user configuration doesn't trust, so Claude Code wouldn't start it ([the trust a start in a worktree needs](#the-trust-a-start-in-a-worktree-needs)). The error names the directory. | Open Claude Code once in that directory and accept its trust prompt, or turn on `trust_instances` and run `niwa apply` in the instance where the error offers it, then retask again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. | Check `niwa sessions <target>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |

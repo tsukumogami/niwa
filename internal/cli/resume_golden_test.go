@@ -50,6 +50,7 @@ var resumeRefusalWords = []string{
 	retaskTranscriptGone,
 	retaskTranscriptDirGone,
 	retaskHooksMissing,
+	retaskDirNotTrusted,
 	retaskStateUnknown,
 	retaskPolicyTightened,
 	retaskAgentUnsupported,
@@ -183,6 +184,16 @@ func resumeGoldenCases() []resumeGoldenCase {
 			before: func(t *testing.T, f *resumeFixture) {
 				declareStartDirGate(t, f.root)
 				wt := addGitWorktree(t, f.instancePath(), filepath.Join(f.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+				moveTranscript(t, f.home, f.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
+			// The transcript is a worktree's whose repository Claude Code
+			// doesn't trust.
+			name: "dir-not-trusted", word: retaskDirNotTrusted, present: true,
+			before: func(t *testing.T, f *resumeFixture) {
+				wt := addGitWorktree(t, f.instancePath(), filepath.Join(f.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+				untrust(t, f.root)
 				moveTranscript(t, f.home, f.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 			},
 		},

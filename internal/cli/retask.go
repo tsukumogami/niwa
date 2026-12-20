@@ -264,7 +264,11 @@ const (
 	// retaskHooksMissing is a session that can only be continued in a
 	// directory where the hooks the workspace configuration declares, a tool
 	// gate among them, aren't all in force (checkStartDirHooks).
-	retaskHooksMissing     = "hooks-missing"
+	retaskHooksMissing = "hooks-missing"
+	// retaskDirNotTrusted is a session that can only be continued in a
+	// directory Claude Code won't start in, because its user configuration
+	// trusts neither it nor its repository (checkStartDirTrust).
+	retaskDirNotTrusted    = "dir-not-trusted"
 	retaskJobEntryGone     = "job-entry-gone"
 	retaskStateUnknown     = "state-unknown"
 	retaskHeldForPerson    = "held-for-person"
@@ -304,6 +308,7 @@ var retaskStateWords = []string{
 	retaskTranscriptGone,
 	retaskTranscriptDirGone,
 	retaskHooksMissing,
+	retaskDirNotTrusted,
 	retaskJobEntryGone,
 	retaskStateUnknown,
 	retaskHeldForPerson,
@@ -1779,6 +1784,10 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 		return r.handleCopies(copies, before)
 	default:
 		r.res.Outcome = retaskUnconfirmed
+		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
+			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
+				v.SessionID, r.wakeDir, r.savedTaskNote(), startDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
+		}
 		why := "Claude Code didn't show it running"
 		if deliverErr != nil {
 			why = fmt.Sprintf("the wake reported %v", deliverErr)
@@ -2066,6 +2075,15 @@ func (r *retaskRun) sayCallsUnread(err error) {
 	if wr.DocDetail != "" {
 		wr.DocDetail = strings.TrimSuffix(wr.DocDetail, ".") + ". " + callsUnreadNote
 	}
+}
+
+// savedTaskNote is what a run whose wake Claude Code refused says about the
+// task when Claude Code printed that it saved it, else "".
+func (r *retaskRun) savedTaskNote() string {
+	if !strings.Contains(r.wakeOut.String(), claudeSavedTask) {
+		return ""
+	}
+	return "Claude Code reported saving the task to deliver when the session next starts, so sending it again could deliver it twice. "
 }
 
 // actedNote is what a run whose wake ran says about the prompt.

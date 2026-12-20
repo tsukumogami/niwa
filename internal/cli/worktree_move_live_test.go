@@ -64,7 +64,8 @@ type wmTrust struct {
 	name string
 	// instances sets trust_instances, so niwa trusts the instance root and its
 	// repos. Without it the probe trusts the workspace root, the instance's
-	// parent, as a person would.
+	// parent, as a person would. Claude Code starts a worker at the instance
+	// root then, but not in a worktree.
 	instances bool
 }
 
@@ -111,8 +112,14 @@ func (s *wmSession) worktrees() []string {
 //
 // A case whose transcript isn't where it needs it fails as not reached. The
 // moved case runs once with only what trust_instances trusts and once with a
-// trusted parent directory. The test also records what claude rm does to the
-// worktrees, with and without work in them.
+// trusted parent directory. With only the parent trusted, niwa has to refuse
+// and leave the worker as it was. The same command has to pass once the
+// repository's clone is trusted too, and once trust_instances is turned on and
+// the instance applied.
+//
+// The test also records two things it doesn't judge: what claude rm does to
+// the worktrees, with and without work in them, and what becomes of a task
+// Claude Code says it saved when it refuses a wake.
 func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
 	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
 		t.Skip(reason)
@@ -137,6 +144,9 @@ func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
 			t.Run("moved_retask", func(t *testing.T) { p.retask(t, true) })
 			t.Run("moved_resume", func(t *testing.T) { p.resume(t, true) })
 			if !trust.instances {
+				t.Run("saved_task", p.savedTask)
+				// Last, since it turns trust_instances on for the workspace.
+				t.Run("moved_retask_after_apply", p.retaskAfterApply)
 				return
 			}
 			t.Run("stayed_retask", func(t *testing.T) { p.retask(t, false) })
@@ -148,7 +158,8 @@ func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
 	}
 	wmReport(t, "not_shown: what a real model would do, since the calls were scripted; macOS; any other Claude Code version; "+
 		"an interactive session a person starts in a worktree; a clear or a compaction after the wake; "+
-		"a respawned session that carries on by itself, since niwa retask stops and wakes it for its next turn")
+		"a respawned session that carries on by itself, since niwa retask stops and wakes it for its next turn; "+
+		"a person accepting the trust prompt in a worktree, and which directory's entry that writes, since the probe writes the clone's entry itself")
 }
 
 func wmReport(t *testing.T, format string, args ...any) {
@@ -227,7 +238,216 @@ scripts = ["hooks/pre_tool_use/gate.sh"]
 // retask hands a worker whose turn is over a second task.
 func (p *wmProbe) retask(t *testing.T, moved bool) {
 	s := p.start(t, "retask", moved)
-	p.continued(t, s, "retask", "niwa.retask/v1")
+	task := p.secondTask()
+	if moved && !p.trust.instances {
+		p.refusedUntrusted(t, s, "retask", task)
+		p.trustClone(t, s)
+	}
+	p.continued(t, s, "retask", "niwa.retask/v1", task)
+}
+
+// retaskAfterApply is the moved case with the other way out the refusal names.
+func (p *wmProbe) retaskAfterApply(t *testing.T) {
+	s := p.startMoved(t, "moved_apply")
+	task := p.secondTask()
+	p.refusedUntrusted(t, s, "retask", task)
+
+	work := filepath.Join(p.repos, "config-work")
+	on := p.trust
+	on.instances = true
+	cfg := wmWorkspaceConfig(on, "file://"+filepath.Join(p.repos, "app.git"))
+	if err := os.WriteFile(filepath.Join(work, ".niwa", "workspace.toml"), []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.git(t, work, "-c", "user.name=probe", "-c", "user.email=probe@localhost", "-c", "commit.gpgsign=false", "commit", "-am", "turn trust_instances on")
+	p.git(t, work, "push", "file://"+filepath.Join(p.repos, "config.git"), "HEAD:refs/heads/main")
+	apply := p.niwaCmd("apply")
+	apply.Dir = s.instance
+	out, err := apply.CombinedOutput()
+	p.report(t, "%s: niwa apply in the instance printed: %s; trusted after it: %s", s.name, strings.Join(strings.Fields(string(out)), " "), p.trusted(t))
+	if err != nil {
+		t.Fatalf("niwa apply: %v", err)
+	}
+	p.continued(t, s, "retask", "niwa.retask/v1", task)
+}
+
+// trustClone adds the trust entry of s's repository, which no case had: the
+// workspace root's is there already.
+func (p *wmProbe) trustClone(t *testing.T, s *wmSession) {
+	t.Helper()
+	clone := filepath.Join(s.instance, "tools", "app")
+	if out := claudetrust.Ensure(claudetrust.EnvFor(p.home), clone, nil, claudetrust.SourceWorkspace); !out.Trusted {
+		t.Fatalf("the clone couldn't be trusted: %s", out.Warning)
+	}
+	p.report(t, "%s: trusted once the clone's entry is added: %s", s.name, p.trusted(t))
+}
+
+// refusedUntrusted runs niwa retask or niwa resume on a worker whose worktree
+// Claude Code doesn't trust. niwa has to refuse, name the worktree and both
+// ways out, deliver nothing and leave the worker's listing as it was.
+func (p *wmProbe) refusedUntrusted(t *testing.T, s *wmSession, verb string, task wmTask) {
+	t.Helper()
+	row := func() claudeSessionRow {
+		rows, err := p.list()
+		if err != nil {
+			t.Fatalf("not observed: %v", err)
+		}
+		found, _ := findSessionRow(rows, s.sessionID)
+		return found
+	}
+	before := row()
+	if verb == "retask" && !before.running() {
+		t.Fatalf("not observed: the worker isn't running before the %s", verb)
+	}
+	reason, detail := p.refusal(t, verb, s, task.prompt)
+	p.report(t, "%s: with only a parent trusted, niwa %s answered %q: %s", s.name, verb, reason, detail)
+	if reason != retaskDirNotTrusted {
+		t.Fatalf("niwa %s answered %q, want %s", verb, reason, retaskDirNotTrusted)
+	}
+	for _, want := range []string{s.worktree, "accept its trust prompt", "trust_instances = true", "cd " + shellToken(s.instance) + " && niwa apply"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("the refusal doesn't hold %q", want)
+		}
+	}
+	if after := row(); after.PID != before.PID || after.SessionID != before.SessionID || after.running() != before.running() {
+		t.Errorf("the refused %s changed the worker's listing from %+v to %+v", verb, before, after)
+	}
+	if _, ok := p.run.StandIn.FirstRequest(task.token); ok || len(p.delivered(t, s, task.token)) != 0 {
+		t.Errorf("the refused %s delivered the task", verb)
+	}
+}
+
+// refusal runs a niwa command that should refuse, and returns the reason and
+// the detail of the document it prints, "" for a command that didn't refuse.
+func (p *wmProbe) refusal(t *testing.T, verb string, s *wmSession, prompt string) (reason, detail string) {
+	t.Helper()
+	out, err := p.niwaCmd(verb, "--json", s.sessionID, prompt).Output()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("not observed: niwa %s didn't run: %v", verb, err)
+	}
+	var doc struct {
+		Schema string `json:"schema"`
+		Reason string `json:"reason"`
+		Detail string `json:"detail"`
+	}
+	if err == nil || json.Unmarshal(out, &doc) != nil || doc.Schema != "niwa.refusal/v1" {
+		return "", string(out)
+	}
+	return doc.Reason, doc.Detail
+}
+
+// savedTask records what becomes of a task Claude Code says it saved. niwa
+// refuses before that can happen, so the wake is the command niwa runs, run
+// with Claude Code itself. Then the repository is trusted and niwa hands the
+// worker another task. Nothing here passes or fails on what Claude Code does,
+// and a step that can't be reached is reported as that.
+func (p *wmProbe) savedTask(t *testing.T) {
+	if len(p.routes) == 0 {
+		p.report(t, "saved_task: not reached: no route moved a transcript")
+		return
+	}
+	s, err := p.move(t, "saved_task", p.routes[0])
+	if err != nil {
+		p.report(t, "saved_task: not reached: the transcript didn't move: %v", err)
+		return
+	}
+	p.stop(t, s)
+	first, second := p.savedTaskPrompt("first"), p.savedTaskPrompt("second")
+
+	wake := p.claudeCmd("--bg", "--resume", s.sessionID, "--", first.prompt)
+	wake.Dir = s.worktree
+	out, err := wake.CombinedOutput()
+	printed := strings.Join(strings.Fields(string(out)), " ")
+	p.report(t, "saved_task: the first task's wake, run from the worktree: %v; it printed: %s", err, printed)
+	if err == nil || !strings.Contains(printed, claudeNotTrusted) {
+		p.report(t, "saved_task: not reached: Claude Code didn't refuse the wake over trust")
+		return
+	}
+	p.report(t, "saved_task: after the refused wake: the task is called saved: %t; %s", strings.Contains(printed, claudeSavedTask), p.where(t, s))
+
+	p.trustClone(t, s)
+	if _, err := p.niwaOut("retask", "--json", s.sessionID, second.prompt); err != nil {
+		p.report(t, "saved_task: not reached: niwa retask with the second task failed: %v", err)
+		return
+	}
+	// The second task's turn ends, and then the first has half a minute to
+	// turn up.
+	ended := time.Time{}
+	for deadline := time.Now().Add(wmTurnBudget); time.Now().Before(deadline); time.Sleep(time.Second) {
+		_, _, asked := p.run.StandIn.Results(second.token)
+		if ended.IsZero() && !asked.IsZero() && p.turn(t, s).ended() {
+			ended = time.Now()
+		}
+		if !ended.IsZero() && time.Since(ended) > 30*time.Second {
+			break
+		}
+	}
+	at := func(task wmTask) string {
+		if _, _, asked := p.run.StandIn.Results(task.token); !asked.IsZero() {
+			return asked.Format(time.RFC3339Nano)
+		}
+		return "never"
+	}
+	firstAt, secondAt := p.delivered(t, s, first.token), p.delivered(t, s, second.token)
+	p.report(t, "saved_task: result: the first task's prompt is in the transcript %d times, at lines %v, and the second's %d times, at lines %v; "+
+		"the model was first asked to work on the first at %s and on the second at %s; %s",
+		len(firstAt), firstAt, len(secondAt), secondAt, at(first), at(second), p.turn(t, s))
+}
+
+func (p *wmProbe) savedTaskPrompt(which string) wmTask {
+	prompt, token := p.script("This is the "+which+" task of a test of a tool flow. Print the working directory.", wmBash("pwd -P"))
+	return wmTask{prompt, token}
+}
+
+// delivered is the lines of s's transcript that are prompts carrying token.
+func (p *wmProbe) delivered(t *testing.T, s *wmSession, token string) []int {
+	t.Helper()
+	var at []int
+	for _, path := range p.transcripts(t, s) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("not observed: %v", err)
+		}
+		at = append(at, wmPrompts(string(data), token)...)
+	}
+	return at
+}
+
+// wmPrompts is the numbers of the transcript's lines that are a user's turn
+// with text carrying token. A tool's result isn't one.
+func wmPrompts(transcript, token string) []int {
+	var at []int
+	for i, raw := range strings.Split(transcript, "\n") {
+		var entry struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(raw), &entry) != nil || entry.Type != "user" {
+			continue
+		}
+		var text string
+		if json.Unmarshal(entry.Message.Content, &text) != nil {
+			var blocks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+				continue
+			}
+			for _, b := range blocks {
+				if b.Type == "text" {
+					text += b.Text + "\n"
+				}
+			}
+		}
+		if strings.Contains(text, token) {
+			at = append(at, i+1)
+		}
+	}
+	return at
 }
 
 // resume does the same for niwa resume, which owns a worker whose job entry is
@@ -254,7 +474,12 @@ func (p *wmProbe) resume(t *testing.T, moved bool) {
 	if got := p.transcripts(t, s); len(got) != 1 || got[0] != s.transcript {
 		t.Fatalf("not observed: after claude rm the transcripts are %v, want only %s", got, s.transcript)
 	}
-	p.continued(t, s, "resume", "niwa.resume/v1")
+	task := p.secondTask()
+	if moved && !p.trust.instances {
+		p.refusedUntrusted(t, s, "resume", task)
+		p.trustClone(t, s)
+	}
+	p.continued(t, s, "resume", "niwa.resume/v1", task)
 }
 
 // start dispatches a worker and returns it once its turn is over, with its
@@ -530,16 +755,25 @@ func wmEnter(slug string) livegate.Call {
 	return livegate.Call{Tool: "EnterWorktree", Input: map[string]any{"name": "app/" + slug}}
 }
 
-// continued runs niwa retask or niwa resume on s and checks that the same
-// session goes on, with its conversation and the gate. A moved session has to
-// start in its worktree. One whose transcript stayed starts at the instance
-// root, unless Claude Code puts it back in the worktree itself.
-func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
-	t.Helper()
-	before := p.sessionIDs(t)
+// wmTask is a prompt and the token it carries.
+type wmTask struct{ prompt, token string }
+
+// secondTask is the task a worker is continued with.
+func (p *wmProbe) secondTask() wmTask {
 	prompt, token := p.script("This is a second test of a tool flow. Print the working directory, then the two words.",
 		wmBash("pwd -P"), wmBash("printf '%s' "+wmAllowed), wmBash("printf '%s' "+wmDenied))
-	out, err := p.niwaOut(verb, "--json", s.sessionID, prompt)
+	return wmTask{prompt, token}
+}
+
+// continued runs niwa retask or niwa resume on s with task and checks that the
+// same session goes on, with its conversation and the gate, and has the task
+// once. A moved session has to start in its worktree. One whose transcript
+// stayed starts at the instance root, unless Claude Code puts it back in the
+// worktree itself.
+func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string, task wmTask) {
+	t.Helper()
+	before, token := p.sessionIDs(t), task.token
+	out, err := p.niwaOut(verb, "--json", s.sessionID, task.prompt)
 	if err != nil {
 		p.report(t, "%s: trusted at the failure: %s; listing: %s", s.name, p.trusted(t), p.rows(t))
 		t.Fatalf("niwa %s didn't continue the worker: %v", verb, err)
@@ -598,6 +832,9 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 	} else if want := wmWith(before, s.sessionID); !slices.Equal(got, want) {
 		t.Errorf("the sessions listed are %v, want %v", got, want)
 	}
+	if at := p.delivered(t, s, token); len(at) != 1 {
+		t.Errorf("the task's prompt is in the transcript %d times, at lines %v, want once", len(at), at)
+	}
 	if n := p.jobs(t, s); n != 1 {
 		t.Errorf("%d job directories hold a state for session %s, want 1", n, s.sessionID)
 	}
@@ -606,7 +843,7 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 		t.Errorf("after the %s the transcripts are %v, want only %s", verb, got, s.transcript)
 	}
 	if !t.Failed() {
-		p.report(t, "%s: pass: same session, one entry, one transcript, earlier conversation there, allowed command ran, gate refused the denied one", s.name)
+		p.report(t, "%s: pass: same session, one entry, one transcript, the task delivered once, earlier conversation there, allowed command ran, gate refused the denied one", s.name)
 		p.report(t, "%s: no trust dialog stopped the session; trusted after it: %s", s.name, p.trusted(t))
 	}
 }
@@ -667,11 +904,11 @@ func (p *wmProbe) claudeRm(t *testing.T, moved, work bool) {
 	// With the transcript's worktree gone and the transcript whole, the
 	// refusal says so.
 	if s.moved && !wmExists(s.worktree) && !p.listed(t, s) && len(p.transcripts(t, s)) == 1 {
-		_, err := p.niwaOut("resume", "--json", s.sessionID, "Continue.")
-		if err == nil || !strings.Contains(err.Error(), retaskTranscriptDirGone) {
-			t.Errorf("with the worktree gone, niwa resume gave %v, want %s", err, retaskTranscriptDirGone)
+		reason, detail := p.refusal(t, "resume", s, "Continue.")
+		if reason != retaskTranscriptDirGone {
+			t.Errorf("with the worktree gone, niwa resume answered %q, want %s", reason, retaskTranscriptDirGone)
 		}
-		p.report(t, "%s: niwa resume refused: %v", s.name, err)
+		p.report(t, "%s: niwa resume answered %q: %s", s.name, reason, detail)
 	}
 }
 
@@ -992,6 +1229,22 @@ func TestWorktreeMoveProbeDirectories(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("directory entries %q, want %q", got, want)
+	}
+}
+
+// TestWorktreeMoveProbePrompts checks which transcript lines count as a task's
+// delivery.
+func TestWorktreeMoveProbePrompts(t *testing.T) {
+	got := wmPrompts(strings.Join([]string{
+		`{"type":"user","message":{"role":"user","content":"do it, tok1"}}`,
+		`{"type":"last-prompt","lastPrompt":"do it, tok1"}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"tok1"}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"text","text":"again, tok1"}]}}`,
+		`{"type":"user","message":{"role":"user","content":"another, tok2"}}`,
+		`{"type":"us`,
+	}, "\n"), "tok1")
+	if !slices.Equal(got, []int{1, 4}) {
+		t.Errorf("prompts at lines %v, want 1 and 4", got)
 	}
 }
 

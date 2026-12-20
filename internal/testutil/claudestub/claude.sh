@@ -290,6 +290,12 @@ wake() {
     return 0
   fi
 
+  if [ "$(knob WAKE)" = untrusted ]; then
+    # What Claude Code 2.1.353 prints where it doesn't trust the directory.
+    printf 'Workspace not trusted. Run `claude` in %s once and accept the trust prompt, then retry. Your message is saved and will be delivered when session %s next starts.\n' "$(pwd -P)" "$wk_short" >&2
+    exit 1
+  fi
+
   # The continued session's transcript is in the folder of the directory the
   # wake ran from, which is the only one Claude Code looks in.
   transcript "$(pwd -P)" "$wk_sid" "$wk_prompt"

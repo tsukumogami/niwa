@@ -11,6 +11,7 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -260,6 +261,20 @@ func theWorkersTranscriptMovesToAWorktree(ctx context.Context) (context.Context,
 		return ctx, err
 	}
 	return ctx, os.Remove(from)
+}
+
+// claudeCodeTrustsTheWorkersInstance adds the instance's trust entry, as a
+// person who accepts the trust prompt there does. The worktree these scenarios
+// make is a plain directory, which a trusted parent covers.
+func claudeCodeTrustsTheWorkersInstance(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if o := claudetrust.Ensure(claudetrust.Env{Home: s.homeDir}, rs.instancePath, nil, claudetrust.SourceWorkspace); !o.Trusted {
+		return ctx, fmt.Errorf("%s isn't trusted: %s", rs.instancePath, o.Warning)
+	}
+	return ctx, nil
 }
 
 // theWorkerWokeInThatWorktree wants the last wake to have run in the worktree
@@ -570,6 +585,7 @@ func registerRetaskSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the worker is still one session under its dispatch handle$`, theWorkerIsStillOneSessionUnderItsDispatchHandle)
 	ctx.Step(`^the worker's session_cron task is still listed$`, theWorkersSessionCronTaskIsStillListed)
 	ctx.Step(`^the worker's transcript moves to a worktree of its instance$`, theWorkersTranscriptMovesToAWorktree)
+	ctx.Step(`^Claude Code trusts the worker's instance$`, claudeCodeTrustsTheWorkersInstance)
 	ctx.Step(`^the worker woke in that worktree$`, theWorkerWokeInThatWorktree)
 	ctx.Step(`^that worktree is removed$`, thatWorktreeIsRemoved)
 }

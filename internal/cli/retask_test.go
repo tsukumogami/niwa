@@ -566,7 +566,7 @@ func writeRawMapping(t *testing.T, root, sessionID string, m workspace.SessionMa
 func TestRetaskStateWordsAreStable(t *testing.T) {
 	want := []string{
 		"unknown-target", "ambiguous-target", "invalid-record", "instance-gone",
-		"instance-occupied", "transcript-gone", "transcript-dir-gone", "hooks-missing", "job-entry-gone", "state-unknown",
+		"instance-occupied", "transcript-gone", "transcript-dir-gone", "hooks-missing", "dir-not-trusted", "job-entry-gone", "state-unknown",
 		"held-for-person", "hold-unreadable", "busy", "policy-tightened", "options-drift",
 		"stray-session", "concurrency", "agent-unsupported", "build-forks",
 		"stop-failed", "settle-timeout", "copy-started", "copy-left",

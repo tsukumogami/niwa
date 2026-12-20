@@ -812,6 +812,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
+		if launchDir != filepath.Clean(instancePath) && strings.Contains(err.Error(), claudeNotTrusted) {
+			trust := fmt.Sprintf("Claude Code doesn't trust %s, the directory the session has to start in; to have it trusted, %s", launchDir, startDirTrustRemedy(instancePath, launchDir))
+			return refuse(&documentedError{
+				err:    fmt.Errorf("niwa: error: launching the resumed worker: %w\n%s", err, trust),
+				detail: "launching the resumed worker failed: " + trust,
+			})
+		}
 		return refuse(&documentedError{
 			err:    fmt.Errorf("niwa: error: launching the resumed worker: %w", err),
 			detail: "launching the resumed worker failed; the agent's own message is on standard error",

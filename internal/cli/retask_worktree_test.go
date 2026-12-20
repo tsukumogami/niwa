@@ -28,7 +28,8 @@ func withCwd(t *testing.T, line, cwd string) string {
 }
 
 // addWorktree makes a worktree directory under the instance and the
-// lifecycle record niwa keeps for it, with status, and returns its path.
+// lifecycle record niwa keeps for it, with status, and returns its path. It
+// is a plain directory, so trusting the instance lets a session start there.
 func (rf *retaskFixture) addWorktree(t *testing.T, id, status string) string {
 	t.Helper()
 	inst := rf.instancePath()
@@ -36,6 +37,7 @@ func (rf *retaskFixture) addWorktree(t *testing.T, id, status string) string {
 	if err := os.MkdirAll(filepath.Join(wt, "internal"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	trustDir(t, inst)
 	sessions := filepath.Join(inst, ".niwa", "sessions")
 	if err := os.MkdirAll(sessions, 0o700); err != nil {
 		t.Fatal(err)

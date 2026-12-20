@@ -42,7 +42,8 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker is still one session under its dispatch handle
 
   # Claude Code can move a session's transcript to a worktree's project folder,
-  # and then finds the session only from that worktree.
+  # and then finds the session only from that worktree. It starts no session in
+  # a directory it doesn't trust, so niwa refuses until it does.
   @critical
   Scenario: niwa retask wakes a worker in the worktree its transcript moved to
     Given a clean niwa environment
@@ -58,6 +59,10 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
     And the retask worker is stopped with its job entry kept
     And the worker's transcript moves to a worktree of its instance
+    And I retask the worker by instance name with "FOLLOW-UP-ONE"
+    Then the exit code is 1
+    And the error output contains "dir-not-trusted"
+    When Claude Code trusts the worker's instance
     And I retask the worker by instance name with "FOLLOW-UP-ONE"
     Then the exit code is 0
     And the worker woke in that worktree

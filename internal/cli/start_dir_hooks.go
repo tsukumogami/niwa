@@ -114,12 +114,11 @@ func startDirRepos(instancePath, dir string) []string {
 		}
 	}
 	for d := at; withinDir(instance, d) && d != instance; d = filepath.Dir(d) {
-		data, err := readBoundedRegularFile(filepath.Join(d, ".git"), 64<<10)
-		if err != nil {
+		clone, ok := worktreeClone(d)
+		if !ok {
 			continue
 		}
-		pointer := filepath.ToSlash(strings.TrimSpace(strings.TrimPrefix(string(data), "gitdir:")))
-		if clone, _, ok := strings.Cut(pointer, "/.git/worktrees/"); ok {
+		if clone != "" {
 			add(filepath.Base(clone))
 		}
 		break
@@ -139,14 +138,10 @@ func startDirRepos(instancePath, dir string) []string {
 // changed script isn't told apart, only one that is missing, empty or not
 // executable. The gate denies a session's writes to those files.
 func installedHooks(instancePath, repo string) []workspace.DeclaredHook {
-	if repo == "" {
+	clone := instanceClone(instancePath, repo)
+	if clone == "" {
 		return nil
 	}
-	group, err := workspace.FindRepoGroup(instancePath, repo)
-	if err != nil {
-		return nil
-	}
-	clone := filepath.Join(instancePath, group, repo)
 	entries, err := preToolUseEntries(clone)
 	if err != nil {
 		return nil

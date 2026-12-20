@@ -42,12 +42,14 @@ func declareStartDirGate(t *testing.T, root string) {
 	}
 }
 
-// startDirClone makes the fixture's repo under the instance and returns it.
+// startDirClone makes the fixture's repo under the instance and returns it. It
+// is trusted in Claude Code, so a worktree of it can be started in.
 func startDirClone(t *testing.T, inst string) string {
 	t.Helper()
 	clone := filepath.Join(inst, "tools", "app")
 	if _, err := os.Stat(clone); err != nil {
 		scanInitGitRepoForCLITest(t, clone)
+		trustDir(t, clone)
 	}
 	return clone
 }

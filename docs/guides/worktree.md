@@ -830,6 +830,13 @@ instance root and its repos trusted (see [Instance trust](instance-trust.md)),
 which covers sessions launched at an instance root but not the workspace root
 itself.
 
+Neither the root's trust nor this warning says anything about a session that
+starts in a worktree, as `niwa retask` and `niwa resume` do when a worker's
+transcript has moved to one. That needs the repository trusted, which
+`trust_instances = true` does and a trusted workspace root doesn't; see [the
+trust a start in a worktree
+needs](ephemeral-session-instances.md#the-trust-a-start-in-a-worktree-needs).
+
 ### Native checkouts from earlier sessions
 
 Before niwa wrote hooks at the roots, a root session's settings had no

@@ -52,7 +52,8 @@
 // (1 copies every wake), STOP_KEEPS_STATE (1 leaves the job state alone on a
 // stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
-// it from the listing), WAKE_RESPAWN (a JSON array of strings that replaces
+// it from the listing, "untrusted" refuses to start the session in a directory
+// Claude Code doesn't trust and exits 1), WAKE_RESPAWN (a JSON array of strings that replaces
 // the session's saved options when a wake continues it in place, the way
 // Claude Code writes the model a session resolved at startup into its own
 // respawnFlags), ARMED (1 makes a new session an armed keep-alive worker:

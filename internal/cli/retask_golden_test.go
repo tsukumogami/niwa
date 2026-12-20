@@ -176,6 +176,16 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			// The transcript is a worktree's whose repository Claude Code
+			// doesn't trust.
+			name: "dir-not-trusted", word: retaskDirNotTrusted,
+			before: func(t *testing.T, rf *retaskFixture) {
+				wt := addGitWorktree(t, rf.instancePath(), filepath.Join(rf.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+				untrust(t, rf.root)
+				moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
 			name: "job-entry-gone", word: retaskJobEntryGone,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) { s.Session = nil },
 		},

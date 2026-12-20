@@ -45,9 +45,10 @@ func transcriptPathFor(q sessiontranscript.Query) string {
 // transcript-gone only when no acceptable transcript exists, state-unknown
 // when one is there and can't be used, transcript-dir-gone when the transcript
 // is whole and its directory was removed, since a session started anywhere
-// else wouldn't be found and Claude Code would start another, and
-// hooks-missing when that directory is there without the hooks the workspace
-// configuration declares (checkStartDirHooks).
+// else wouldn't be found and Claude Code would start another, hooks-missing
+// when that directory is there without the hooks the workspace configuration
+// declares (checkStartDirHooks), and dir-not-trusted when Claude Code won't
+// start in it (checkStartDirTrust).
 func findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID string) (sessiontranscript.Found, error) {
 	found, err := sessiontranscript.Find(sessiontranscript.Query{
 		ClaudeDir: claudeconfig.Dir(home, os.Getenv),
@@ -76,6 +77,11 @@ func findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID string
 		if err := checkStartDirHooks(instancePath, found.Dir); err != nil {
 			return found, workerRefuse(verb, arg, retaskHooksMissing,
 				"session %s can only be continued in %s, and niwa can't tell that the hooks the workspace configuration declares would run there: %v",
+				sessionID, found.Dir, err)
+		}
+		if err := checkStartDirTrust(home, instancePath, found.Dir); err != nil {
+			return found, workerRefuse(verb, arg, retaskDirNotTrusted,
+				"session %s can only be continued in %s, and Claude Code won't start there, since its user configuration trusts neither that directory nor the repository it belongs to. niwa doesn't grant that trust by itself: %v",
 				sessionID, found.Dir, err)
 		}
 	}

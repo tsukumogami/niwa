@@ -336,6 +336,7 @@ func TestResumeLaunchesInTranscriptsDirectory(t *testing.T) {
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	trustDir(t, f.instancePath())
 	moveTranscript(t, f.home, f.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 	var dir string
 	prev := resumeLaunchFunc
@@ -477,6 +478,7 @@ func moveToWorktree(t *testing.T, rf *retaskFixture) {
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	trustDir(t, rf.instancePath())
 	moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 }
 
@@ -527,6 +529,7 @@ func TestContinueReview_MovedTranscriptDefers(t *testing.T) {
 	if err := os.MkdirAll(wt, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	trustDir(t, f.inst)
 	moveTranscript(t, f.home, f.inst, wt, watchCharSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 	before := f.recordBytes(t)
 	out, _, err := f.run(t)
