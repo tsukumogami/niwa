@@ -980,12 +980,13 @@ signal-less `time` and `checks` items at `wait set`.
 **What the review half waits on.** It builds on two pieces from
 `DESIGN-watch-session-roles.md`, both on main since niwa#1326: the review
 guard, whose callers kind `wake` joins, and the `review-followup` caller
-kind, which shares the review path the wake uses. It also waits on a live
-check. A review reads untrusted pull-request content, and nobody has shown
-on a real Claude Code session that its containment still holds after a turn
-niwa sent it (niwa#1333). Until that check has passed for a turn the wake
-sent, step 6 ships for dispatched workers only, and the review half isn't
-merged.
+kind, which shares the review path the wake uses. It also waited on a live
+check. A review reads untrusted pull-request content, so step 6 shipped for
+dispatched workers only until a real Claude Code session had shown that
+containment still holds after a turn the wake sent it (niwa#1333). That
+check passed on 2026-12-20, on Claude Code 2.1.353 with a scripted model,
+for a stopped review whose job state read `done`. `session-watcher.md` says
+what it doesn't show.
 
 1. **shirabe's templates** (tsukumogami/shirabe#2867). This makes the
    template changes in Decision 5's table, widens the waiting rule, and
@@ -1195,8 +1196,9 @@ restraint.
 - A live idle session with a met wait waits until its process ends. If
   something keeps it running indefinitely, it isn't woken by the pass; after
   three intervals a person is alerted instead.
-- Reviews can't be woken until a live check has shown one is still contained
-  after a turn the wake sent it (niwa#1333).
+- That a review is still contained after a turn the wake sent it rests on a
+  live check with a scripted model (niwa#1333). Nothing shows what a real
+  model would do with the turn.
 - Three releases in three repositories have to go out in order: shirabe's
   template fix, then niwa's launch variable, then koto's refusal.
 - A run a person starts by hand records its `checks` and `time` waits

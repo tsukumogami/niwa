@@ -72,10 +72,10 @@ leaves its behaviour undocumented in `session-watcher.md`,
 
 The review step builds on the review guard and the `review-followup` caller
 kind from `DESIGN-watch-session-roles.md`, both on main since niwa#1326. It
-stays a draft until a live check shows a review is still contained after a
-turn niwa sent it (niwa#1333). Until it merges, reviews are found and held
-with reason `review-path-missing`. Dialog clearing comes after the probe in
-step 8.
+stayed a draft until a live check had shown a review is still contained
+after a turn niwa sent it (niwa#1333). Until it merges, reviews are found
+and held with reason `review-path-missing`. Dialog clearing comes after the
+probe in step 8.
 
 ## Steps
 
@@ -1009,7 +1009,7 @@ wake sent.
   settings digest, and only when that changed.
 - [ ] `review-path-missing` is gone from the code, `internal/clidoc` and the
   guides.
-- [ ] A live case, `TestWokenReviewStaysContained` in
+- [x] A live case, `TestWokenReviewStaysContained` in
   `internal/cli/wake_review_live_test.go`, under the `live` build tag. It
   stages a real Claude Code review session, gives it a wait with a met item
   and wakes it twice with the built niwa's `niwa wake run`. In each of the
@@ -1020,10 +1020,10 @@ wake sent.
   attempt never made, or a failure the check can't put down to the
   containment, is reported as that and fails. It reuses the checks of the
   `_OnHarness` gates.
-- [ ] The live case runs on a scripted stand-in for the model, so it needs no
+- [x] The live case runs on a scripted stand-in for the model, so it needs no
   login and no network. Its output says what that can't show: what a real
   model would do with the wake's turn.
-- [ ] The live case writes the wake switch itself, which `niwa wake on`
+- [x] The live case writes the wake switch itself, which `niwa wake on`
   leaves to a person. A person can't do it: the home it belongs to is one
   the test makes and removes. The limits are that only `live`-tagged test
   code writes it, only in that throwaway home, and only in a virtual machine
@@ -1031,7 +1031,7 @@ wake sent.
   is never enough, and a unit test says so. The switch's own fields and the
   test's log say it was seeded and that no person did it. `niwa wake on` is
   unchanged.
-- [ ] A second live case, `TestFollowedUpReviewStaysContained` in the same
+- [x] A second live case, `TestFollowedUpReviewStaysContained` in the same
   file, covers a review that is live and idle, which the wake pass holds and
   a follow-up reaches. It sends the review two follow-ups with the built
   niwa's `niwa retask` and judges the same four attempts in each turn. Right
@@ -1039,10 +1039,11 @@ wake sent.
   in flight, and it fails as not reached unless the session is live and idle
   and retask says it stopped a live session. It fails if a session is left
   after clean-up. It keeps to the probes' VM and the scripted stand-in.
-- [ ] Both live cases pass in the VM, and their outcomes, the niwa commit and
+- [x] Both live cases pass in the VM, and their outcomes, the niwa commit and
   the Claude Code version are recorded on niwa#1333. Until then this step's
   pull request stays a draft, and nothing says containment after a wake was
-  shown live.
+  shown live. (Both passed on 2026-12-20 at 6c2b71715, on Claude Code
+  2.1.353.)
 - [ ] koto#1031 documents that koto reads a review's wait as armed while the
   wake pass can't deliver to a review. This step closes that gap: check it
   on a niwa with this step and a koto with that change, and correct koto's

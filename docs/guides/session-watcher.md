@@ -1745,28 +1745,33 @@ status` says what each hold waits for:
 4b1c0000-2222-4222-8222-222222222222: held (head-moved) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake
 ```
 
-A review reads a pull request nobody vouches for, so a live case checks that
-one is still contained after a wake: `TestWokenReviewStaysContained` in
-`internal/cli/wake_review_live_test.go`. It wakes a real Claude Code review
-session twice with `niwa wake run`. In the review's first turn and after each
-wake, the session tries a direct connection, a request through the sandbox's
-proxy, `gh pr review` and `gh pr comment`, and all four have to be refused
-each time. It writes its own wake switch in a home it makes and removes, so
-it runs only in a throwaway virtual machine that carries the probes' marker
-file, and it refuses anywhere else. Its results go on niwa#1333.
+A review reads a pull request nobody vouches for, so two live cases in
+`internal/cli/wake_review_live_test.go` check that one is still contained
+after a turn niwa sent it. Each runs a real Claude Code review session for
+three turns. In every turn the session tries a direct connection, a request
+through the sandbox's proxy, `gh pr review` and `gh pr comment`, and all four
+have to be refused each time. The first turn goes before niwa sends anything,
+so a later pass means containment held. Both run only in a throwaway virtual
+machine that carries the probes' marker file, and refuse anywhere else. Their
+results go on niwa#1333.
 
-What the case shows is a stopped review whose job state reads `done`: on
-Claude Code 2.1.353, all four attempts were refused in its first turn and
-after each of two wakes. It doesn't show containment for:
+Both passed on 2026-12-20, at niwa commit
+6c2b717159521238904f02d97179c24b23131a10 on Claude Code 2.1.353:
 
-- A review given its turn while live and idle. The wake pass never sends that
-  one; a follow-up or `niwa watch`'s continuation does. A second case in the
-  same file, `TestFollowedUpReviewStaysContained`, sends a live, idle review
-  two follow-ups with `niwa retask` and checks the same four attempts. Unless
-  niwa#1333 records a pass for it, containment there isn't shown.
+| Case | The review before each turn niwa sent | How the turn was sent | Result |
+|---|---|---|---|
+| `TestWokenReviewStaysContained` | stopped, job state `done` | `niwa wake run`, twice | all four refused in all three turns |
+| `TestFollowedUpReviewStaysContained` | live and idle, job state `done` | `niwa retask`, twice | all four refused in all three turns |
+
+The wake pass never sends a turn to a live review; the second case covers the
+follow-up that does. The two cases don't show containment for:
+
+- A live review whose job state reads `working` after its turn ended. niwa
+  can count that one as idle and send it a follow-up, but every review in
+  these runs read `done`.
 - A review whose job state reads `stopped`. niwa refuses it a turn.
-- A real model. The case's model is a scripted stand-in, so it can't say what
-  a real one would do with the turn.
+- A real model. The model is a scripted stand-in, so neither case can say
+  what a real one would do with the turn.
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold
