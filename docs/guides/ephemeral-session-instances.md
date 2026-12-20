@@ -2105,17 +2105,28 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   it has one; the line then names the worktree directory);
 - `NIWA_SESSION_IDS`, the session ids niwa maps to that instance,
   space-separated, empty when there are none;
-- `NIWA_REMOVE_SESSIONS_ENDED`, `1` when every session mapped to the path has
-  ended, and empty otherwise. Only `reap` and `retire` ever set it, and only
-  from their own liveness read: at least one session is mapped to the path,
-  whatever made the mapping (dispatch or the SessionStart hook), and each one
-  reads gone on all three facts the removal rule reads. A unit `retire` lets go
-  on its mark gets an empty value, since its sessions are stopped rather than
-  gone, and so does every other step. A live session, or one whose state can't
-  be read, keeps the instance before the command runs at all. niwa sets the
-  value before any name from `env`, so the same name in niwa's own environment
-  never reaches the command, and `env` can't list it. A command that reads it
-  should treat anything other than exactly `1` as "not known to have ended";
+- `NIWA_REMOVE_SESSIONS_ENDED`, `1` when the sessions mapped to the path have
+  ended, and empty otherwise. What counts depends on who asked:
+  - The automatic reap sets it only when every mapped session is gone. A unit
+    it takes on its mark, whose session is stopped and could be resumed, gets
+    an empty value.
+  - `niwa retire`, `niwa cleanup` and `niwa destroy` name what to remove, so
+    they set it when every mapped session is stopped or gone and no process is
+    left in the instance. A shell sitting in the directory counts as a
+    process. `niwa reap --verdict-only` asks as `niwa destroy` does, so it can
+    answer removable for a stopped unit on its mark that the automatic reap
+    still keeps.
+  - Every other step leaves it empty, and so does a path no session is mapped
+    to, whatever made the mapping (dispatch or the SessionStart hook).
+
+  When a fact can't be read, the value is empty. For the three commands that
+  includes any session record in the workspace niwa can't read or parse, since
+  it may name any instance: repair or remove the file the refusal names. If
+  the command then refuses, niwa adds why it wasn't told the sessions ended to
+  the command's reason. niwa sets the value before any name from `env`, so the
+  same name in niwa's own environment never reaches the command, and `env`
+  can't list it. A command that reads it should treat anything other than
+  exactly `1` as "not known to have ended";
 - each name in `env` that is set in niwa's environment;
 - each name in `secrets` that resolves (see "Secrets for the removal commands"
   below).
