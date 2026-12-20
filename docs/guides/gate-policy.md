@@ -539,6 +539,12 @@ with it through `[[instance_roles]]`) then writes
 and a reason naming the entry. The hook logs it too, though it logs no other
 allowed call (see [The verdict log](#the-verdict-log)).
 
+The workspace's own configuration repository, cloned in the instance, is the
+usual case: with `writes = ["public/dot-niwa/.niwa/**"]` a session edits that
+clone's `.niwa/workspace.toml` and adds files beside it, which changes nothing
+niwa reads until the change is merged and a person runs `niwa apply`, while
+the instance's and the workspace root's own `workspace.toml` stay gate-write.
+
 An entry is a path relative to the instance root, `/`-separated. `*` stands
 for one whole component and `**`, as the last component only, for any
 number of them. Components compare without case, as the protected paths do.
@@ -1031,8 +1037,11 @@ The gate expands a glob a command writes through and checks each match, up to
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
-protected path, or is under one or above one. A glob written with `~` or in
-full is refused past the limit wherever it is.
+protected path, is under one, directly holds one, or is above one of the
+gate's own fixed paths. Past the limit the gate stops expanding, so a
+protected name after the glob (`rm -rf "$HOME/cache/"*/.git`) doesn't count
+there. A glob written with `~` or in full is refused past the limit wherever
+it is.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
