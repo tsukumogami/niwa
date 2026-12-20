@@ -104,15 +104,16 @@ func (f *createFlowFixture) runCreate(t *testing.T, fromDir string, args []strin
 	}
 	defer func() { _ = os.Chdir(prev) }()
 
-	var buf bytes.Buffer
-	sessionCreateCmd.SetOut(&buf)
-	sessionCreateCmd.SetErr(&buf)
+	var out, errOut bytes.Buffer
+	sessionCreateCmd.SetOut(&out)
+	sessionCreateCmd.SetErr(&errOut)
 	defer func() {
 		sessionCreateCmd.SetOut(os.Stdout)
 		sessionCreateCmd.SetErr(os.Stderr)
 	}()
 	runErr := runSessionCreate(sessionCreateCmd, args)
-	return buf.String(), runErr
+	logStderr(t, &errOut)
+	return out.String(), runErr
 }
 
 // TestRunSessionCreate_JSONOutputShape verifies `--json` emits a single valid

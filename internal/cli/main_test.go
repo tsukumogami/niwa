@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -286,4 +287,13 @@ func launchedAgentBinaries() []string {
 		}
 	}
 	return names
+}
+
+// logStderr puts what a command wrote to standard error in the test log, for
+// a helper that returns standard output alone because its callers parse it.
+func logStderr(t *testing.T, errOut *bytes.Buffer) {
+	t.Helper()
+	if errOut.Len() > 0 {
+		t.Logf("standard error:\n%s", errOut)
+	}
 }

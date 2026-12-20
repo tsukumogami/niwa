@@ -716,17 +716,19 @@ func newReleaseGuardFixture(t *testing.T) releaseGuardFixture {
 	return f
 }
 
-// run runs niwa release with args against the fixture's workspace.
+// run runs niwa release with args against the fixture's workspace and returns
+// its standard output.
 func (f releaseGuardFixture) run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	cmd := newReleaseCmd()
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd.SetErr(&errOut)
 	cmd.SilenceErrors = true
 	cmd.SilenceUsage = true
 	cmd.SetArgs(append(args, "--workspace", f.root))
 	err := cmd.Execute()
+	logStderr(t, &errOut)
 	return out.String(), err
 }
 
