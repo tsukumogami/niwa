@@ -167,6 +167,10 @@ func TestGateHookHomeVariableInText(t *testing.T) {
 		`bash -c 'echo x > "$HOME/.claude/settings.json"'`,
 		`f() { echo x > "$HOME/.claude/settings.json"; }; f`,
 		`ssh h 'rm -rf $HOME/.claude'`,
+		// A writer another program starts isn't read either.
+		`sudo tee "$HOME/.claude/settings.json" < x`,
+		`env cp x "$HOME/.claude/settings.json"`,
+		`find "$HOME/.claude" -exec rm {} \;`,
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}

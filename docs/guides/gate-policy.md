@@ -770,8 +770,9 @@ prefix on one command changes only that command, as in the shell, except
 that `HOME=/x cd` with no directory leaves the directory unknown. A
 variable written where niwa doesn't follow the value leaves `HOME` and
 `PWD` unknown from then on: `eval` text, a trap handler, a sourced file
-(`source f`, `. f`), and a function body, which runs with the caller's
-`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+(`source f`, `. f`; one that only sets the environment, below, leaves `HOME`
+known), and a function body, which runs with the caller's `HOME`
+(`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
 first character, isn't expanded, as in the shell.
 
 A tilde niwa can't expand (`~name` for an account the user database doesn't
@@ -784,6 +785,24 @@ written. So is a write operand with a `~` after `NAME=` or after a `:` in
 the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
 look accounts up in `/etc/passwd` only, so an account known only to a
 directory service counts as unknown. Write the path out to get past either.
+
+A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
+
+- It's read as the hook's home only in a path on the line itself: a redirect
+  target, an operand a command writes, and the directory of a `cd` or
+  `pushd`. So `echo x > "$HOME/.claude/settings.json"` and `cd $HOME/.claude
+  && echo x > settings.json` are denied as their `~` spellings are. In text
+  a shell or another program runs (`eval`, `bash -c`, a pipe into a shell,
+  `GIT_SSH_COMMAND`, `EDITOR`, a trap handler, a function body, `ssh`), it
+  stays a variable niwa doesn't know.
+- Once the line may have changed `HOME`, in any way niwa sees, `$HOME` is
+  read as any other variable is, and a path with one is never refused for
+  it: `export HOME=$(mktemp -d) && cd "$HOME" && git init` gets no verdict.
+
+So three kinds of write to a protected path spelled with `$HOME` aren't seen:
+one after the line may have changed `HOME` to a value niwa doesn't know, or
+under a `HOME=` prefix on the same command; one inside text a shell runs; and
+one by a command another program starts (`sudo`, `env`, `find -exec`).
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
@@ -809,9 +828,13 @@ unresolved, and the hint says to run what comes before the source as a
 separate Bash call. The same holds for a source in the text a command runs
 (`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
 since the part before it may be a link, and names compare case-folded, as
-on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
-later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
-no directory. The base config can list more:
+on a case-folding file system. Such a file sets the environment but not
+`HOME`, so `~` and `$HOME` stay known after it: `. ~/.cargo/env && .
+~/.nvm/nvm.sh && make > log` is checked as usual. Its name may start with a
+plain `$HOME` in place of `~` (`. "$HOME/.cargo/env"`), but a `cd "$HOME/x"`
+before it ends the leading segment, as any variable does. Any other sourced
+file may set `HOME`, and neither is known after one. The base config can
+list more:
 
 ```toml
 [gate]
