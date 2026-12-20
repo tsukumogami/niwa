@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -159,6 +160,23 @@ func observerSpawnsFor(home string) int {
 // the real claude into its run's PATH, and finds it on this one.
 var preStubPath string
 
+// preStubEnv is the process environment as runWithAgentStubs found it, before
+// it put throwaway directories in HOME, XDG_CONFIG_HOME and XDG_STATE_HOME and
+// its stubs first on PATH. Only the live probes read it: they build niwa with
+// it, so the build uses the cache the suite's own HOME hides, and tell the
+// person's home apart from their own by it.
+var preStubEnv []string
+
+// preStubGetenv reads one variable from preStubEnv.
+func preStubGetenv(key string) string {
+	for _, kv := range preStubEnv {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
 // runWithAgentStubs runs the package's tests with the agent binaries stubbed
 // and fails the run if any stub was invoked. It also points XDG_STATE_HOME
 // into its temp directory, so no test writes the real secret store.
@@ -175,6 +193,7 @@ var preStubPath string
 // -- are unaffected: t.Setenv replaces the value set here for that test only.
 func runWithAgentStubs(m *testing.M) int {
 	preStubPath = os.Getenv("PATH")
+	preStubEnv = os.Environ()
 	dir, err := os.MkdirTemp("", "niwa-cli-agent-stubs-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "creating the agent stub directory: %v\n", err)
