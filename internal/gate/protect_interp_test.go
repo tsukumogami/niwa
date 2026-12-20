@@ -13,9 +13,8 @@ import (
 // target there (#1144). Code handed to an interpreter (-c, -e, -, a heredoc
 // or piped text) and the arguments after it are read for path names, and one
 // that names a protected path, folded and resolved as ProtectedWrite does, is
-// a protected write: denied in a dispatched session and asked in a session no
-// dispatch started. The gate doesn't tell a read from a write in the code, so
-// the reason names the rewrites.
+// a protected write, denied as any other gate-write is. The gate doesn't tell
+// a read from a write in the code, so the reason names the rewrites.
 func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 	env, inst := protectFixture(t)
 	settings := filepath.Join(env.Home, ".claude", "settings.json")
@@ -40,13 +39,13 @@ func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 			t.Errorf("%s: no gate-write", cmd)
 			continue
 		}
-		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
-		wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "cat or jq", "edit tools")
-		if v.Rule != RuleGateWrite {
-			t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
+		for _, b := range []Binding{holder, notDispatched(false)} {
+			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
+			wantVerdict(t, cmd, v, VerdictDeny, "interpreter", "cat or jq", "edit tools")
+			if v.Rule != RuleGateWrite {
+				t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
+			}
 		}
-		v = Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(notDispatched(false)), "default")
-		wantVerdict(t, cmd+" (not dispatched)", v, VerdictAsk, "interpreter")
 	}
 }
 
