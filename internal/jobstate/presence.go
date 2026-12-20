@@ -26,10 +26,12 @@ const (
 
 // RootError is a jobs root CheckPresence wouldn't read: Dir is the root and
 // Why says what is wrong with it, in words that follow the path ("doesn't
-// exist", "is writable by others").
+// exist", "is writable by everyone (mode 0777)"). Fix, when set, is the
+// command that clears a mode fault, without its path ("chmod go-w").
 type RootError struct {
 	Dir string
 	Why string
+	Fix string
 }
 
 func (e *RootError) Error() string { return e.Dir + " " + e.Why }
@@ -62,8 +64,8 @@ func CheckPresence(jobsDir, sessionID string, ownerUID, ownerGID int) (Presence,
 		}
 		return PresenceUnknown, &RootError{Dir: jobsDir, Why: "can't be read"}
 	}
-	if why := rootFault(info, ownerUID, ownerGID); why != "" {
-		return PresenceUnknown, &RootError{Dir: jobsDir, Why: why}
+	if why, fix := rootFault(info, ownerUID, ownerGID); why != "" {
+		return PresenceUnknown, &RootError{Dir: jobsDir, Why: why, Fix: fix}
 	}
 	switch _, err := ReadChecked(jobsDir, sessionID, ownerUID); {
 	case err == nil:
@@ -80,22 +82,23 @@ func CheckPresence(jobsDir, sessionID string, ownerUID, ownerGID int) (Presence,
 	}
 }
 
-// rootFault says what keeps a jobs root from being trusted, or "".
-func rootFault(info fs.FileInfo, ownerUID, ownerGID int) string {
+// rootFault says what keeps a jobs root from being trusted, or "", and for a
+// mode fault the chmod that clears it.
+func rootFault(info fs.FileInfo, ownerUID, ownerGID int) (why, fix string) {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
-		return "is a symlink"
+		return "is a symlink", ""
 	case !info.IsDir():
-		return "isn't a directory"
+		return "isn't a directory", ""
 	case info.Mode().Perm()&0o002 != 0:
-		return fmt.Sprintf("is writable by everyone (mode %04o)", info.Mode().Perm())
+		return fmt.Sprintf("is writable by everyone (mode %04o)", info.Mode().Perm()), "chmod go-w"
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(st.Uid) != ownerUID {
-		return "isn't owned by the current user"
+		return "isn't owned by the current user", ""
 	}
 	if info.Mode().Perm()&0o020 != 0 && int(st.Gid) != ownerGID {
-		return fmt.Sprintf("is writable by its group %d", st.Gid)
+		return fmt.Sprintf("is writable by its group %d", st.Gid), "chmod g-w"
 	}
-	return ""
+	return "", ""
 }

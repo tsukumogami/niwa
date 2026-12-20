@@ -768,12 +768,18 @@ func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupS
 				}
 			}
 		}
-		switch verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
+		switch verdict, reason := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
 		case sessionIsGone:
 			ids = append(ids, m.SessionID)
 		case sessionIsUnreadable:
 			// Nothing was found: the other session's state couldn't be read.
-			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, cleanupRunAgainPerson)
+			// The reading's reason says why, a bad jobs root included, and
+			// goes last: it ends with the directory it names.
+			why := cleanupRunAgainPerson
+			if reason != "" {
+				why = cleanupRunAgainPerson + "; " + reason
+			}
+			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, why)
 		default:
 			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
 		}

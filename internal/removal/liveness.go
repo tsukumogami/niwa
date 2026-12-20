@@ -245,12 +245,18 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 // session, under jobstate.CheckPresence's rules. The reason for an unreadable
 // answer names what failed: the entry and why, or the root, what is wrong with
 // it and the way out, which is to fix the root or the variable that moves it,
-// or to destroy an instance the person knows is finished. The way out comes
-// before the path, so a reader that cuts the reason short keeps it.
+// or to destroy an instance the person knows is finished. A mode fault names
+// its chmod. The path goes last, so a reader that cuts the reason short keeps
+// what is wrong and the way out.
 func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent.Agent, sessionID string) (SessionVerdict, string) {
-	wayOut := "run niwa destroy <name> if the instance is finished"
+	destroy := "run niwa destroy <name> if the instance is finished"
+	setVar := ""
 	if records.HomeEnv != "" {
-		wayOut = "fix it or set " + records.HomeEnv + ", or " + wayOut
+		setVar = "set " + records.HomeEnv + " to the directory Claude Code uses"
+	}
+	wayOut := destroy
+	if setVar != "" {
+		wayOut = "fix it or " + setVar + ", or " + destroy
 	}
 	if env.JobsDir == "" {
 		why := "the home directory can't be resolved"
@@ -268,7 +274,16 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	}
 	var root *jobstate.RootError
 	if errors.As(err, &root) {
-		return SessionUnreadable, fmt.Sprintf("Claude Code's jobs directory %s, so niwa can't tell whether the %s session was deleted; %s: %s", root.Why, ag, wayOut, root.Dir)
+		lead := fmt.Sprintf("Claude Code's jobs directory %s, so niwa can't tell whether the %s session was deleted; ", root.Why, ag)
+		if root.Fix != "" {
+			// The command ends the line with the path, ready to copy.
+			alt := destroy
+			if setVar != "" {
+				alt = setVar + " or " + destroy
+			}
+			return SessionUnreadable, lead + alt + ", or fix it with: " + root.Fix + " " + root.Dir
+		}
+		return SessionUnreadable, lead + wayOut + ": " + root.Dir
 	}
 	why := "it can't be read"
 	if err != nil {
