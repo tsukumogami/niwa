@@ -212,6 +212,24 @@ func decodeJobState(path string) (jobState, bool) {
 	return jobstate.Decode(path)
 }
 
+// jobDirsOfInstance is every job directory whose session ran in the instance
+// or below it, for niwa watch discard. An entry whose state can't be read
+// names no directory and is passed over.
+func jobDirsOfInstance(jobsRoot, instance string) []string {
+	entries, err := os.ReadDir(jobsRoot)
+	if err != nil {
+		return nil
+	}
+	var dirs []string
+	for _, e := range entries {
+		dir := filepath.Join(jobsRoot, e.Name())
+		if js, ok := decodeJobState(filepath.Join(dir, "state.json")); ok && rootedAt(js.Cwd, instance) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 // jobTaskKinds is inFlight.kinds; see jobstate.TaskKinds.
 type jobTaskKinds = jobstate.TaskKinds
 

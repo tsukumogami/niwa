@@ -863,6 +863,40 @@ func TestReviewSettingsDigestChanges(t *testing.T) {
 	}
 }
 
+// TestReviewSettingsDigestEditedFiles: only a path that is a regular file in
+// both digests, with other content, is an edited file.
+func TestReviewSettingsDigestEditedFiles(t *testing.T) {
+	inst, _ := newDigestInstance(t)
+	for _, f := range []string{"same", "edited", "removed", "linked"} {
+		putFile(t, inst, ".claude/"+f, "before")
+	}
+	recorded := mustDigest(t, inst)
+	putFile(t, inst, ".claude/edited", "after")
+	putFile(t, inst, ".claude/added", "after")
+	for _, f := range []string{"removed", "linked"} {
+		if err := os.Remove(filepath.Join(inst, ".claude", f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("edited", filepath.Join(inst, ".claude", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	current := mustDigest(t, inst)
+
+	got, err := ReviewSettingsDigestEditedFiles(recorded, current)
+	if err != nil || len(got) != 1 || got[0] != ".claude/edited" {
+		t.Errorf("got %v, %v; want only .claude/edited", got, err)
+	}
+	for _, bad := range []string{"", "{", `{"v":99,"f":{}}`} {
+		if got, err := ReviewSettingsDigestEditedFiles(bad, current); err == nil || got != nil {
+			t.Errorf("recorded %q: got %v, %v; want an error", bad, got, err)
+		}
+		if got, err := ReviewSettingsDigestEditedFiles(recorded, bad); err == nil || got != nil {
+			t.Errorf("current %q: got %v, %v; want an error", bad, got, err)
+		}
+	}
+}
+
 // TestReviewSettingsDigestKeepsFile: a file passes only when both digests hold
 // it as the same regular file.
 func TestReviewSettingsDigestKeepsFile(t *testing.T) {

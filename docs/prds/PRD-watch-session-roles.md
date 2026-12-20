@@ -382,7 +382,8 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   Each refusal exits non-zero and names its case, in text and in
   `--json`. A follow-up that fails leaves the draft, the
   staged record and the need as they were and says so, and the review stays
-  listed and discardable.
+  listed and discardable; one whose session id isn't known can be discarded
+  once no session is listed in its instance (R22).
 
 ### Discard
 
@@ -421,6 +422,11 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   instance, mapping and record in place, named with the reason, and the
   command exits 1; a need withdrawn before that one stays withdrawn, and a
   rerun withdraws the rest.
+
+  A review with no known session id is discarded once no session is listed
+  in its instance; until then, or while the sessions can't be listed,
+  discard keeps it whole, names the sessions and exits 1, because niwa can't
+  prove which session is the review's.
 
   The existing per-source form, `niwa watch discard --source <source>`,
   withdraws the need of each review it discards, and exits 1 when it keeps
@@ -805,8 +811,11 @@ same for the needs read, and returns what the test gives it.
   a file in the instance's containment settings has been changed since
   staging.
   After each refusal the draft, the staged record and the need are
-  unchanged, and the review is still listed by `niwa sessions` and is
-  discarded by `niwa watch discard <handle> --yes`.
+  unchanged, and the review is still listed by `niwa sessions`. In each case
+  but the unknown session id, it is discarded by `niwa watch discard
+  <handle> --yes`. A review with no known session id is discarded once no
+  session is listed in its instance; until then discard keeps it and names
+  the sessions, because niwa can't prove which session is the review's.
 
 ### Discard
 

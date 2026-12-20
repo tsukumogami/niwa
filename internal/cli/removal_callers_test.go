@@ -34,11 +34,11 @@ var removalCallers = map[string]removalCaller{
 	"pass_act.go:finishLeftover": {false,
 		"the reap finishes a half-removed directory holding only an empty .niwa/ (the marker and every entry already gone), under its lock; nothing is judged, nothing a person made is there to remove"},
 	"watch.go:discardStagedRecord": {true,
-		"a pass's discard of a staged review asks with step watch-discard before teardownStagedRecord; a kept review keeps its instance and its record"},
+		"a pass's discard of a staged review asks with step watch-discard before it destroys the instance; a kept review keeps its instance and its record"},
 	"watch.go:discardDecidedDraft": {true,
 		"niwa watch's discard of a draft its decider discarded asks with step watch-discard; a kept draft keeps its instance and its record"},
 	"watch_discard.go:discardWhy": {true,
-		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or calls teardownStagedRecord; the removal rule is asked after the gate and before removeSession too; a review or document session kept before removeSession keeps its session, instance and record; a document session kept after it (a recorded or unreadable decision) keeps its instance, record and koto store, its session already stopped and removed"},
+		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or destroys the instance; the removal rule is asked after the gate and before removeSession too; a review or document session kept before removeSession keeps its session, instance and record; one kept after it (by the rule asked again, or a document's recorded or unreadable decision) keeps its instance and record, its session already stopped and removed"},
 	"destroy.go:runDestroyInstance": {true,
 		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
 	"destroy.go:runDestroyWorkspace": {true,
@@ -72,8 +72,6 @@ var removalCallers = map[string]removalCaller{
 		"the rollback after a failed hook worktree create, under the same dirty guard"},
 	"instance_from_hook.go:destroyInstanceWarningTo": {false,
 		"the production body of destroyInstanceFunc; whether to ask is its callers' decision, each listed here"},
-	"watch.go:teardownStagedRecord": {false,
-		"the staged review teardown both discards share; isRemovalCall counts it as a removal, so each caller is listed here and held to asking first"},
 }
 
 // TestRemovalCallers_EveryCallerIsAccountedFor fails when a non-test function
@@ -196,12 +194,10 @@ func isGateCall(fun ast.Expr) bool {
 // removeInstanceFunc (the reap's in-place removal of a unit),
 // worktree.DestroySession, or one of the workspace removals they and niwa
 // destroy reach: workspace.DestroyInstance and workspace.DestroyWorkspace.
-// teardownStagedRecord counts too: it destroys a staged review's instance
-// without asking, so each of its callers is held to asking first.
 func isRemovalCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "destroyInstanceFunc" || f.Name == "removeInstanceFunc" || f.Name == "teardownStagedRecord"
+		return f.Name == "destroyInstanceFunc" || f.Name == "removeInstanceFunc"
 	case *ast.SelectorExpr:
 		pkg, ok := f.X.(*ast.Ident)
 		if !ok {
