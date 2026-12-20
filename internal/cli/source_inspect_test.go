@@ -69,8 +69,11 @@ func makeTarball(t *testing.T, entries map[string]string) []byte {
 }
 
 // runInspect installs a fake fetcher and exit handler, then runs
-// the source inspect command with the given args. Returns stdout,
-// captured exit code (0 if no exit), and any RunE error.
+// the source inspect command with the given args. Returns stdout
+// alone, captured exit code (0 if no exit), and any RunE error.
+// Stderr goes to the test log: any niwa command can say there that it
+// started the session watcher, so joined to stdout it would break a
+// test that parses the JSON (niwa#1387).
 func runInspect(t *testing.T, tarball []byte, args ...string) (string, int, error) {
 	t.Helper()
 	origFetcher := newInspectFetcher
@@ -87,12 +90,13 @@ func runInspect(t *testing.T, tarball []byte, args ...string) (string, int, erro
 	exitCode := 0
 	inspectExit = func(c int) { exitCode = c }
 
-	var buf bytes.Buffer
-	rootCmd.SetOut(&buf)
-	rootCmd.SetErr(&buf)
+	var out, errOut bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errOut)
 	rootCmd.SetArgs(append([]string{"source", "inspect"}, args...))
 	err := rootCmd.Execute()
-	return buf.String(), exitCode, err
+	logStderr(t, &errOut)
+	return out.String(), exitCode, err
 }
 
 func TestSourceInspect_SlugParseFailure(t *testing.T) {
