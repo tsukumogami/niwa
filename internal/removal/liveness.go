@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -205,11 +206,11 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 	switch spec.Records.Liveness {
 	case agentplan.LivenessRecordPresence:
 		// The record is removed when the session is deleted, so its presence
-		// is the answer and nothing else has to be read.
-		if SessionListed(env.JobsDir, sessionID) {
-			return SessionLive, ""
-		}
-		return SessionGone, ""
+		// is the answer and nothing else has to be read. Only a missing entry
+		// under a root niwa trusts is gone: an entry that can't be read, or a
+		// root that is missing or can't be trusted, says nothing about this
+		// session (#1409).
+		return presenceVerdict(env, spec.Records, ag, sessionID)
 
 	case agentplan.LivenessRecordActivity:
 		// The record outlives the session, so presence says nothing. What
@@ -240,11 +241,48 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 	}
 }
 
+// presenceVerdict reads a session of an agent whose records go with the
+// session, under jobstate.CheckPresence's rules. The reason for an unreadable
+// answer names what failed: the entry and why, or the root, what is wrong with
+// it and the way out, which is to fix the root or the variable that moves it,
+// or to destroy an instance the person knows is finished. The way out comes
+// before the path, so a reader that cuts the reason short keeps it.
+func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent.Agent, sessionID string) (SessionVerdict, string) {
+	wayOut := "run niwa destroy <name> if the instance is finished"
+	if records.HomeEnv != "" {
+		wayOut = "fix it or set " + records.HomeEnv + ", or " + wayOut
+	}
+	if env.JobsDir == "" {
+		why := "the home directory can't be resolved"
+		if env.LookupEnv != nil && HomeOverrideRefused(records, env.LookupEnv) {
+			why = records.HomeEnv + " is set to a path that isn't absolute"
+		}
+		return SessionUnreadable, fmt.Sprintf("niwa can't find Claude Code's jobs directory (%s), so it can't tell whether the %s session was deleted; %s", why, ag, wayOut)
+	}
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid())
+	switch p {
+	case jobstate.PresencePresent:
+		return SessionLive, ""
+	case jobstate.PresenceAbsent:
+		return SessionGone, ""
+	}
+	var root *jobstate.RootError
+	if errors.As(err, &root) {
+		return SessionUnreadable, fmt.Sprintf("Claude Code's jobs directory %s, so niwa can't tell whether the %s session was deleted; %s: %s", root.Why, ag, wayOut, root.Dir)
+	}
+	why := "it can't be read"
+	if err != nil {
+		why = err.Error()
+	}
+	return SessionUnreadable, fmt.Sprintf("the %s session's job record exists and can't be read (%s), so niwa can't tell whether the session was deleted", ag, why)
+}
+
 // SessionListed reports whether the session identified by sessionID still
-// exists as a Claude Code background session. This is the reaper's liveness
-// rule for an agent whose records are removed with the session: a session is
-// live exactly while its job ENTRY at <jobsDir>/<session-id>/state.json is
-// present, and dead only once that entry is gone.
+// exists as a Claude Code background session: a session is live exactly while
+// its job ENTRY at <jobsDir>/<session-id>/state.json is present and decodes.
+// It is the lenient read for callers that only want a yes; a caller deciding a
+// removal uses SessionState, whose presence read tells a deleted session from
+// an entry or a jobs root it can't trust (#1409).
 //
 // Entry-present is a faithful proxy for "the session still exists in the Agent
 // View" -- it covers both a running session and an idle-but-resumable one (it

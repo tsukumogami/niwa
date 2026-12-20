@@ -544,8 +544,8 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 
 	plan := cleanupPlan{onDisk: onDisk, discard: discard}
 	others := readCleanupSharing(c)
-	cleanupReadEntry(ctx, c, spec, others, &plan, b)
-	plan.sessionIDs = cleanupSharedCheck(c, others, b)
+	listing := cleanupReadEntry(ctx, c, spec, others, &plan, b)
+	plan.sessionIDs = cleanupSharedCheck(ctx, c, others, listing, b)
 	return cleanupInstance(ctx, cc, c, target, plan, b, errOut)
 }
 
@@ -599,8 +599,10 @@ func (s cleanupSharing) names(session string) bool {
 // state that can't be read is state-unknown, and a short id Claude Code lists
 // for another session too is short-id-shared, as for stop. The job directory
 // is checked only for an entry claude rm could be given, running or not, and
-// named as not checked otherwise.
-func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) {
+// named as not checked otherwise. It returns the session listing it read, so
+// the check of the other sessions recorded for the instance looks them up in
+// the same one; nil when it read none.
+func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
 	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	running := func(row claudeSessionRow) {
 		b.running = true
@@ -611,10 +613,11 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 	switch spec.Records.Liveness {
 	case agentplan.LivenessRecordPresence:
 		rows, err := listClaudeSessionsFunc(ctx)
+		listing = &cleanupListing{rows: rows, err: err}
 		if err != nil {
 			b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running; %s", c.SessionID, cleanupRunAgain)
 			b.skip("Claude Code's session listing couldn't be read", cleanupCheckListed, cleanupCheckJobDir)
-			return
+			return listing
 		}
 		plan.unplaced = unplacedRunningSession(rows, c.InstancePath)
 		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
@@ -685,6 +688,25 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 	default:
 		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellToken(c.InstanceName))
 	}
+	return listing
+}
+
+// cleanupListing is one read of Claude Code's session listing: its rows, or
+// the error that kept it from being read.
+type cleanupListing struct {
+	rows []claudeSessionRow
+	err  error
+}
+
+// lists reports whether the listing holds a row for the session with the
+// full id sessionID.
+func (l *cleanupListing) lists(sessionID string) bool {
+	for _, r := range l.rows {
+		if r.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // cleanupSharedCheck adds to b each other session whose record names the
@@ -694,7 +716,13 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 // returns the session ids the gate is told map to the instance, the session's
 // own and every other one that is gone. With one that isn't, the gate isn't
 // asked.
-func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlockers) []string {
+//
+// A session of an agent whose records go with the session is looked up by
+// its full id in Claude Code's session listing first, as reap looks each
+// recorded session up: listed, it exists, so it is instance-shared whatever
+// directory the listing shows for it. The listing is the one cleanupReadEntry
+// read, or is read here once when it read none.
+func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupSharing, listing *cleanupListing, b *cleanupBlockers) []string {
 	if others.err != nil {
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
@@ -708,6 +736,24 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 		jobsDir := ""
 		if ag, err := agent.ParseAgent(m.Agent); err == nil {
 			if spec, ok := dispatchLaunchSpec(ag); ok {
+				if spec.Records.Liveness == agentplan.LivenessRecordPresence {
+					if listing == nil {
+						rows, err := listClaudeSessionsFunc(ctx)
+						listing = &cleanupListing{rows: rows, err: err}
+						if err != nil {
+							b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether another session uses instance %s; %s", c.InstanceName, cleanupRunAgain)
+						}
+					}
+					if listing.err != nil {
+						// Refused already, for this session or the first other
+						// one the listing was read for.
+						continue
+					}
+					if listing.lists(m.SessionID) {
+						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+						continue
+					}
+				}
 				jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 				if jobsDir == "" {
 					// An empty root is a store niwa can't find, not an empty

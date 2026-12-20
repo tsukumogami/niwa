@@ -11,6 +11,19 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
+// homeWithEmptyJobs returns a fresh home directory holding Claude Code's
+// default jobs root with no entry in it: every session a test maps reads as
+// deleted. Without the root, a session reads as unreadable and its instance
+// is kept (#1409).
+func homeWithEmptyJobs(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
 // writeDamagedJobEntry writes a job state for sessionID under jobsDir that
 // exists and doesn't decode, as a half-written state.json would.
 func writeDamagedJobEntry(t *testing.T, jobsDir, sessionID string) {

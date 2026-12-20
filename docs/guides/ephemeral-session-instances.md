@@ -7,8 +7,8 @@ from the Agent View. The model is one-to-one: **1 Claude Code background session
 suspended keeps its instance — it is still listed and resumable, so you can re-open
 it into the same clone — and for a Claude Code session only an explicit delete
 tears the instance down, with the exceptions [`niwa reap`](#niwa-reap) lists: a
-reap through another mapping of the instance that reads gone, or a session job
-entry niwa can't decode, takes the instance and the session; a Codex session's
+reap through another mapping of the instance that reads gone takes the
+instance and the session; a Codex session's
 instance goes after the idle grace; and the backstop takes an unmapped dispatch
 instance past its TTL. When
 you dispatch workers with `claude agents` from the workspace
@@ -31,8 +31,7 @@ by the reaper once you delete the session. For a Claude Code session, teardown
 is delete-only: the reaper keys on the session's Claude Code job entry
 disappearing (the proxy for deletion), so completed, idle, and suspended
 sessions keep their instances and stay resumable, unless another mapping of the
-instance reads gone or niwa can't decode the session's own job entry, either of
-which lets a reap take the instance and the session. A Codex session's instance
+instance reads gone, which lets a reap take the instance and the session. A Codex session's instance
 is reclaimed after the idle grace instead, and the backstop takes an unmapped
 dispatch instance past its TTL.
 
@@ -74,8 +73,8 @@ on demand and opportunistically when `niwa dispatch`, `niwa create` or
 `niwa watch` runs. Until you delete the session, its instance survives — a
 completed-but-resumable session can be re-opened into the same clone. The
 exceptions are in [`niwa reap`](#niwa-reap): a reap through another mapping of
-the instance that reads gone, or a session job entry niwa can't decode, takes
-the instance and the session; a Codex session's instance is reclaimed after the
+the instance that reads gone takes the instance and the session; a Codex
+session's instance is reclaimed after the
 idle grace; and the backstop takes an unmapped dispatch instance past its TTL.
 
 ## The session hooks
@@ -186,8 +185,7 @@ session from the Agent View (Ctrl+X twice in `claude agents`), which removes the
 session's `~/.claude/jobs/<id>/` entry — the signal the reaper keys on. A
 session that finishes its task, goes idle, or is suspended keeps its instance
 and stays resumable, unless a reap of its instance through another mapping
-that reads gone removes it, or niwa can't decode the session's own job entry,
-which reads as gone (see [`niwa reap`](#niwa-reap)); either way the reap
+that reads gone removes it (see [`niwa reap`](#niwa-reap)), and then the reap
 removes the session too. Two removals don't wait for a
 delete: a Codex session's instance goes once nobody has worked in it for the
 idle grace and no writer holds its lock, and the backstop takes an unmapped
@@ -420,9 +418,17 @@ configuration and hooks.
 A Claude Code session is **live** as long as its job entry at
 `~/.claude/jobs/<session-id>/state.json` (under `CLAUDE_CONFIG_DIR` when that's
 set; [What to deny the agent writes to](#what-to-deny-the-agent-writes-to) says
-where) exists, decodes, and records that session's `sessionId` when it records
-one. It is **dead** when that entry is gone, and an entry that won't decode or
-names another session reads the same way.
+where) exists and records that session's `sessionId`. It is **dead** only when
+the jobs directory is one niwa trusts (a real directory you own that nobody
+else can write) and holds no entry for the session. Anything else says nothing
+about whether you deleted the session, so it reads as unreadable and keeps the
+instance: an entry that can't be opened, won't decode, records no `sessionId`
+or names another session, and a jobs directory that is missing, isn't a
+directory, is a symlink, isn't yours or is writable by others, including one
+someone deleted by hand. The kept line names the directory and what is wrong
+with it; fix it or point `CLAUDE_CONFIG_DIR` at the one Claude Code uses, or
+run `niwa destroy <name>` for an instance you know is finished, which doesn't
+wait on this reading.
 
 This is the whole rule: **entry present = live, entry gone = deleted.** Job-entry
 presence is a faithful proxy for "the session still exists in the Agent View,"
@@ -1137,8 +1143,8 @@ stops `niwa dispatch` (which reaps opportunistically before provisioning) from
 deleting the instance it is running inside.
 
 `reap` reclaims a mapped Claude Code instance only after the judged session
-reads gone (its job entry is gone, won't decode, or names another session; a
-Codex mapping goes by activity instead), and it spares any instance a job is
+reads gone (a jobs directory niwa trusts holds no entry for it; a Codex
+mapping goes by activity instead), and it spares any instance a job is
 still rooted in.
 
 **A session Claude Code still lists keeps its instance.** An instance that
@@ -1214,8 +1220,9 @@ into the kept set from there. When the named files are in more than one
 session's directory, niwa can't tell which the record means, and keeps the
 unit. A reap of an unmarked unit runs no `claude rm` and judges only the job
 directory of the session the unit belongs to. A jobs root that isn't there
-doesn't keep an unmarked unit, and one that can't be listed for any other
-reason does.
+leaves it no directory to judge, but the session's liveness then reads as
+unreadable (see [The liveness rule](#the-liveness-rule)), so the unit is kept
+either way.
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -1267,8 +1274,8 @@ that worktree goes with the instance directory.
 
 So a finished session you haven't looked at yet keeps its Agent View entry and
 its instance until you delete it. Another mapping naming the same instance
-doesn't change that, and neither does a job entry the reap can't decode:
-while Claude Code lists the session, the instance stays.
+doesn't change that: while Claude Code lists the session, the instance stays.
+A job entry the reap can't read keeps the instance too, listed or not.
 
 `reap` runs on demand and is also invoked opportunistically at the start of
 `niwa create`, and by `niwa dispatch` and `niwa watch`, so session fan-out
@@ -1483,10 +1490,10 @@ Bash gets past it.
 - **Claude Code's jobs root**, `jobs/` in Claude Code's config directory.
   A Claude Code session is live exactly while its job entry there is present
   and records that session, so an agent that deletes another session's job
-  entry, or rewrites it so it no longer decodes or names a different
-  `sessionId`, makes that session read as gone, and its instance becomes
-  reapable while the session is still resumable, unless Claude Code's own
-  listing still holds it. The entries' `cwd`
+  entry makes that session read as gone, and its instance becomes reapable
+  while the session is still resumable, unless Claude Code's own listing
+  still holds it. An entry rewritten so it no longer decodes, or names a
+  different `sessionId`, reads as unreadable and keeps the instance. The entries' `cwd`
   fields are also the rooted-worker guard: a reap spares any instance a present
   job's `cwd` is at or under. For an unmapped instance the backstop could
   take, that guard and the Codex records below are the only liveness it
@@ -3513,11 +3520,15 @@ root, and the root config installs again.
   `cwd` resolving inside the instance, sparing an instance a live session is
   rooted in even when it has no usable mapping (the backstop's case). `state.json`
   is an undocumented Claude Code file, so absent fields decode to zero. Not
-  every reader fails toward keeping on a miss. `sessionLive` reads a missing
-  entry, one that won't decode and one that names another session alike as
-  gone, and `instanceHasLiveJob` skips an entry that won't decode, so it
-  spares nothing on that entry's account; the removal rule's own checks still
-  run after both. `jobEntryGone`, the worktree sweep's read, does fail toward
+  every reader fails toward keeping on a miss. The removal's liveness verdict
+  (`removal.SessionState`) reads through `jobstate.CheckPresence` and fails
+  toward keeping: only a missing entry under a jobs directory it trusts is
+  gone. `sessionLive` (`removal.SessionListed`), which `niwa list`,
+  `niwa watch`, the over command's choice of units to ask about and the
+  SessionStart hook use, still reads a missing entry, one that won't decode and one that
+  names another session alike as not live, and `instanceHasLiveJob` skips an
+  entry that won't decode, so it spares nothing on that entry's account; the
+  removal rule's own checks still run after it. `jobEntryGone`, the worktree sweep's read, does fail toward
   keeping: an unset or unreadable jobs directory, or an entry that won't
   decode, is never gone.
 - `niwa reap` doesn't remove through `niwa destroy --force`: each unit goes

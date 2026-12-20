@@ -1219,7 +1219,7 @@ func TestDispatch_OnReapInItsReap(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			root := setupDispatchWorkspace(t)
 			chdir(t, root)
-			t.Setenv("HOME", t.TempDir()) // an empty jobs dir: the mapped session is gone
+			t.Setenv("HOME", homeWithEmptyJobs(t)) // an empty jobs dir: the mapped session is gone
 			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"1s\"", command))
 			inst := makeReapInstance(t, root, "test-ws-dead")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
@@ -1275,7 +1275,7 @@ func TestDispatch_RollbackRunsNoOnReap(t *testing.T) {
 // command prints one warning line and the step goes on.
 func TestReapOpportunistically_OnReapFailureWarnsOnce(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	t.Setenv("HOME", t.TempDir())
+	t.Setenv("HOME", homeWithEmptyJobs(t))
 	appendOnReapConfig(t, root, `command = "exit 1"`)
 	inst := makeReapInstance(t, root, "test-ws-dead")
 	mapEphemeral(t, root, reapDeadSessionID, inst, true)

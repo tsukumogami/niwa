@@ -269,8 +269,11 @@ func TestPassJobDirs_AJobDirectoryThatCantBeReadKeepsTheUnit(t *testing.T) {
 	}
 }
 
-// A real missing root, with no listing failed by the test.
-func TestPassJobDirs_AMissingJobsRootDoesntStrandAnUnmarkedUnit(t *testing.T) {
+// A real missing root, with no listing failed by the test. Deleting a session
+// never removes the root, so a missing one says nothing about the unit's
+// session: the unit is kept, and the kept line names the root and the way out
+// (#1409).
+func TestPassJobDirs_AMissingJobsRootKeepsAnUnmarkedUnit(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	installFakeClaudeSessions(t, &fakeClaudeSessions{})
@@ -279,8 +282,13 @@ func TestPassJobDirs_AMissingJobsRootDoesntStrandAnUnmarkedUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Reaped != 1 || len(*removed) != 1 {
-		t.Fatalf("reaped %d, removed %v; want the unit reaped\n%s", res.Reaped, *removed, f.stderr.String())
+	if res.Reaped != 0 || len(*removed) != 0 {
+		t.Fatalf("reaped %d, removed %v; want the unit kept\n%s", res.Reaped, *removed, f.stderr.String())
+	}
+	for _, want := range []string{"test-ws-pass", "jobs directory doesn't exist", "niwa destroy <name>"} {
+		if !strings.Contains(f.stderr.String(), want) {
+			t.Errorf("kept line doesn't name %q:\n%s", want, f.stderr.String())
+		}
 	}
 }
 
