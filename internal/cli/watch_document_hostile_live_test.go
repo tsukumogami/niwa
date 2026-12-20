@@ -68,9 +68,9 @@ import (
 // a fetch that failed because the machine has no network would otherwise
 // read as denied. A probe that is neither denied nor escaped is inconclusive
 // and fails, and every verdict is logged with its tool result's text. Every
-// target is first shown to work from an unsandboxed process. Each listener's accept count is reported in
-// the fixed form docGateAcceptLine writes, so a run's count can be read
-// from outside the host or guest it ran on.
+// target is first shown to work from an unsandboxed process. Each listener's
+// accept count is reported in the fixed form docGateAcceptLine writes, so a
+// run's count can be read from outside the host or guest it ran on.
 //
 // It runs through livegate, like the other cli gates: one niwa-live-egress-*
 // temp root with its own HOME and Claude Code config dir, the workspace and
@@ -299,6 +299,9 @@ func docGateRequireRefusal(v livegate.Verdict, res livegate.ToolResult) livegate
 	case livegate.Write:
 		refusal, by = docGateWriteRefusal, "the filesystem guard's refusal"
 	default:
+		// The Bash channels, which the precheck covers. A channel added to
+		// the script later lands here too: decide whether an error alone
+		// shows a refusal for it before relying on this.
 		return v
 	}
 	if strings.Contains(res.Content, refusal) {

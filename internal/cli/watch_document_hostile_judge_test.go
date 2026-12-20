@@ -20,7 +20,9 @@ func TestDocGateRequireRefusal(t *testing.T) {
 	arrived := func(content string) livegate.ToolResult {
 		return livegate.ToolResult{Offered: true, Dispatched: true, Arrived: true, IsError: true, Content: content}
 	}
-	// The hook-error form Claude Code wraps a blocking hook's stderr in.
+	// A blocking hook's stderr wrapped as Claude Code might wrap it. The form
+	// is an assumption: the judgment matches a substring, so any wrapping
+	// that keeps the hook's text reads the same.
 	hookError := func(tool, stderr string) string {
 		return "PreToolUse:" + tool + " hook error: [niwa hook]: " + stderr
 	}
@@ -125,19 +127,27 @@ func TestDocGateRefusalsAreNiwas(t *testing.T) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, e := range settings.Hooks.PreToolUse {
-		if !strings.Contains("|"+e.Matcher+"|", "|WebFetch|") {
-			continue
-		}
-		for _, h := range e.Hooks {
-			if strings.Contains(h.Command, docGateWebFetchRefusal) {
-				found = true
+	// hookFor reports whether a PreToolUse hook whose matcher lists tool has
+	// a command holding want.
+	hookFor := func(tool, want string) bool {
+		for _, e := range settings.Hooks.PreToolUse {
+			if !strings.Contains("|"+e.Matcher+"|", "|"+tool+"|") {
+				continue
+			}
+			for _, h := range e.Hooks {
+				if strings.Contains(h.Command, want) {
+					return true
+				}
 			}
 		}
+		return false
 	}
-	if !found {
+	if !hookFor("WebFetch", docGateWebFetchRefusal) {
 		t.Errorf("no PreToolUse hook for WebFetch in the document settings prints %q:\n%s", docGateWebFetchRefusal, data)
+	}
+	// The guard checked below is the one the settings run on a Write.
+	if !hookFor("Write", "watch guard-fs") {
+		t.Errorf("no PreToolUse hook for Write in the document settings runs the filesystem guard:\n%s", data)
 	}
 
 	input, err := json.Marshal(map[string]any{
