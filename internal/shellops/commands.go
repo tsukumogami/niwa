@@ -381,6 +381,8 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 			sc.allexport = on
 		case "noallexport":
 			sc.allexport = !on
+		case "physical":
+			sc.physical = on
 		case "xtrace":
 			if on {
 				c.setXtrace()
@@ -830,6 +832,11 @@ func (c *classifier) lineDefinesShift() bool {
 // The caller sets the previous directory afterwards.
 func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	sc.homeAt = "" // walkCall sets it again after a move to a $HOME directory
+	if plain, abs := plainCd(argv, sc.physical); !plain {
+		sc.elsewhere = true
+	} else if abs {
+		sc.elsewhere = false
+	}
 	if len(argv) < 2 {
 		// A bare cd moves to $HOME: the line's home (homeDir) with tilde
 		// expansion on. Under a prefix HOME, or a HOME the walker can't
@@ -926,6 +933,24 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	if path.IsAbs(a.val) {
 		sc.sourced = ""
 	}
+}
+
+// plainCd reports whether argv is a cd with a directory and nothing else, or
+// a bare cd, and whether it leads to the same place from anywhere. One that
+// goes up by .. isn't plain while the shell is set to follow links first
+// (physical).
+func plainCd(argv []arg, physical bool) (plain, abs bool) {
+	if name := foldName(argv[0].val); name != "cd" && name != "chdir" || len(argv) > 2 {
+		return false, false
+	}
+	if len(argv) < 2 {
+		return true, true
+	}
+	a := argv[1]
+	if !a.literal || a.tilde || strings.HasPrefix(a.val, "-") || physical && strings.Contains("/"+a.val+"/", "/../") {
+		return false, false
+	}
+	return true, path.IsAbs(a.val)
 }
 
 // physicalCd reports a cd given -P, alone or among its short options, whose
@@ -1687,6 +1712,23 @@ var wrappers = map[string]wrapperRow{
 	"busybox":     {}, // runs its first word as an applet: busybox sh -c ...
 }
 
+// movingWrappers are the wrappers with an option that runs the command in
+// another directory (env -C, sudo -D), and doas, which switches user.
+var movingWrappers = opts("env", "sudo", "doas", "unshare", "systemd-run")
+
+// staysPut reports whether the program or builtin base writes, and runs any
+// command it is given, in the directory it was started in. One not named here
+// may not: it has an option for the directory (git -C, npm -C), changes it
+// itself (find -execdir), or isn't known. parallel's own option is read with
+// the rest (parallelLine.elsewhere), and cd and its kin are followed apart.
+func staysPut(base string) bool {
+	switch base {
+	case "parallel", "xargs", "gofmt", "sed", "gsed", "rsync", "eval", "source", ".", "trap", "jobs":
+		return true
+	}
+	return writers[base] || shells[base] != 0 || isPlainWrapper(base) && !movingWrappers[base]
+}
+
 // remotes run their command on another machine or container.
 var remotes = map[string]bool{"ssh": true, "docker": true, "podman": true, "kubectl": true, "oc": true, "nerdctl": true}
 
@@ -1781,6 +1823,10 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// Another user has another HOME, and with it gh's config and
 		// git's; sudo -D and su - change the directory too.
 		sc.markGHMoved()
+	}
+	if !sc.elsewhere && !staysPut(base) {
+		sc.elsewhere = true
+		defer func() { sc.elsewhere = false }()
 	}
 	switch {
 	case base == "gh":
@@ -2845,6 +2891,11 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		// with the rest. A {= =} string is perl code parallel runs.
 		if parallelEnvSet(sc) {
 			p.note(ReasonParallelOption)
+			p.elsewhere = true
+		}
+		if p.elsewhere && !sc.elsewhere {
+			sc.elsewhere = true
+			defer func() { sc.elsewhere = false }()
 		}
 		if why := parallelPerl(rest); why != "" {
 			p.note(why)
@@ -4858,7 +4909,7 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: sc.sourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
 	dir := sc.dirOrEmpty()
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, elsewhere: c.probing && sc.elsewhere})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
 		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via})
 	}

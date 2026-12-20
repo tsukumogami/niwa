@@ -499,9 +499,22 @@ input unless the directory is harmless: spelled out (no glob and no variable
 the gate can't read), in a place the gate knows, and not a protected path or
 a directory that holds one, with links followed. So `cp {} out/{/}` only reads
 the input, while `./{/}` and `../{/}` count as the input at an instance root,
-and so does a directory that is a link to a protected one. The names a glob
-gives are known, so each is read in the directory as it is:
-`parallel cp {} out/{/} ::: *` writes `out/` and nothing else.
+and so does a directory that is a link to a protected one. A file whose own
+name is protected (`.mcp.json`) is written under that name in `out/`, and that
+gets no verdict, as `cp <file> out/` gets none.
+
+The gate knows the place of an absolute directory, and of a relative one only
+while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
+`popd` or `cd -`, with an option of parallel's that may move the jobs (`--wd`
+and its other names, `-S`, `--profile`), or behind a program that may run its
+command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
+and any program the gate doesn't know), the name counts as the input. Write the
+directory as an absolute path there. It counts as the input too when the path
+after the name goes back up (`out/{/}/../x`).
+
+The names a glob gives are known, so each is read in the directory as it is,
+a relative one from where the line's `cd`s lead: `parallel cp {} out/{/} ::: *`
+writes `out/` and nothing else.
 
 After a `cd` into the input (`cd {} && make > ../logs/{/}.log`, or `cd {//}`),
 the directory is worked out from the one that holds the input and judged the

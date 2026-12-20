@@ -607,6 +607,15 @@ type scope struct {
 	// inherited exported name stays exported). Set up the chain like
 	// ghMoved.
 	parallelSet bool
+	// elsewhere: something other than a plain cd may have moved what runs
+	// here: a cd -P, pushd or popd, parallel's --wd, or a program that can
+	// run its command in another directory (staysPut). dir is then only
+	// where the line's plain cds lead, which addWrite notes for namedWrites.
+	// A plain cd to an absolute directory clears it.
+	elsewhere bool
+	// physical: the line set the shell's physical option, so a cd goes up
+	// from where a link leads without -P too.
+	physical bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -731,6 +740,7 @@ func (s *scope) here() dirState {
 
 func (s *scope) goTo(d dirState) {
 	s.dir, s.dirKnown, s.sourced = d.dir, d.known, d.sourced
+	s.elsewhere = true
 }
 
 // goBack is a cd -, cd ~- or popd to d, a directory the line was in. One
@@ -871,6 +881,8 @@ func (s *scope) clone() *scope {
 		stackWritten: s.stackWritten,
 		posFrom:      s.posFrom,
 		parallelSet:  s.parallelSet,
+		elsewhere:    s.elsewhere,
+		physical:     s.physical,
 		up:           s,
 	}
 	for k := range s.exported {

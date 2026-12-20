@@ -308,6 +308,9 @@ type WriteTarget struct {
 	// {/.}'s.
 	NameIn string
 	Name   string
+	// elsewhere, set only in a probe, says a relative Path may not be one in
+	// Dir (scope.elsewhere).
+	elsewhere bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may

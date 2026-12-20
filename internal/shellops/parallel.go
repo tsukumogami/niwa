@@ -51,6 +51,10 @@ type parallelLine struct {
 	moved map[string]bool
 	// writes are the files the options have parallel write.
 	writes []arg
+	// elsewhere: the jobs may run in another directory than parallel does,
+	// since an option names one or a machine, or reads more options from a
+	// file (parallelMoves).
+	elsewhere bool
 }
 
 // parallelRep is a replace string and what fills it (see parallelForm).
@@ -90,8 +94,14 @@ var parallelSpread = map[string]bool{
 	"-a": true, "--arg-file": true, "--argfile": true,
 }
 
+// parallelMoves are the options that may have the jobs run in another
+// directory (see parallelLine.elsewhere).
+var parallelMoves = opts("--work-dir", "--workdir", "--wd", "-W",
+	"-S", "--sshlogin", "--sshloginfile", "--slf", "-J", "--profile")
+
 // option records what giving opt changes besides its value.
 func (p *parallelLine) option(opt string) {
+	p.elsewhere = p.elsewhere || parallelMoves[opt]
 	switch opt {
 	case "-q", "--quote":
 		p.quoted = true
@@ -1193,8 +1203,8 @@ func namedIn(parts []parallelPart, fill func(parallelPart) []arg) []parallelPart
 // finds the directory harmless it is more: rm repo/{/} removes a protected
 // path when that is what the input is called. The names a glob gives are
 // known there, and those a find prints aren't, so it is then the input.
-// Where the directory isn't one the gate can look at, unless says whether the
-// target counts as the input.
+// Where the directory isn't one the gate can look at, or the target may not be
+// in it, unless says whether it counts as the input.
 func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless bool, sc *scope) inputWrites {
 	var out inputWrites
 	for _, w := range probed {
@@ -1225,7 +1235,10 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 			out.nameIn = append(out.nameIn, got.nameIn...)
 			continue
 		}
-		w.Path = p
+		// moved: the file may not be one in dir, which the command is run
+		// somewhere else than the line's plain cds lead, or goes up from.
+		moved := w.elsewhere && !path.IsAbs(dir) || strings.Contains(rest+"/", "/../")
+		w.Path, w.elsewhere = p, false
 		if !c.recordName(w) {
 			return out
 		}
@@ -1239,6 +1252,8 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 		switch {
 		case in.found && dir == "":
 			// On its own a name counts as the input wherever it is.
+			out.always = true
+		case moved && unless:
 			out.always = true
 		case !plainDir(dir) || sc.dirOrEmpty() == "" || w.Dir == "" && !path.IsAbs(dir):
 			out.always = out.always || unless

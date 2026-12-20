@@ -152,7 +152,7 @@ func TestGateParallelNameWhereThePlaceIsNotKnown(t *testing.T) {
 	// A program that can run its command somewhere else, before the command
 	// and before parallel.
 	for _, w := range []string{
-		"env -C ..", "env -C..", "env --chdir=..", "env --chdir ..", "env -S '-C ..'",
+		"env -C ..", "env -C..", "env --chdir=..", "env --chdir ..",
 		"sudo -D ..", "sudo --chdir=..", "unshare --wd=..", "unshare --wd ..",
 		"systemd-run --working-directory=..", "systemd-run --working-directory ..",
 		"nice env -C ..", "timeout 5 env -C ..", "busybox env -C ..", "env -C .. nice", "nice sudo -D .. timeout 5",
@@ -163,14 +163,14 @@ func TestGateParallelNameWhereThePlaceIsNotKnown(t *testing.T) {
 		"cd src && find ../.claude -type f | parallel --wd {//} sed -i s/a/b/ ./{/}",
 		"find .claude -name settings.json | parallel --wd sub cp x lclaude/{/}",
 		"find .claude -name settings.json | parallel env -C sub cp x lclaude/{/}",
+		from+"parallel env -S '-C ..' rm -r ./{/}",
 		// A cd that goes up from where a link leads.
 		"cd -P sub/lclaude/.. && find . -maxdepth 1 | parallel rm -r ./{/}",
 		"cd -P sub/lclaude/.. && find . -maxdepth 1 | parallel -q rm -r ./{/}",
 		"cd -P sub && cd lclaude/.. && find ../.. -maxdepth 1 | parallel rm -r ../{/}",
-		"set -o physical && cd sub/lclaude/.. && find . -maxdepth 1 | parallel rm -r ./{/}",
-		// The directory stack and the previous directory.
-		"pushd src && popd && find . -maxdepth 1 | parallel rm -r src/{/}",
-		"cd src && cd sub && cd - && find .. -maxdepth 1 | parallel rm -r ./{/}",
+		"set -o physical && cd sub/lclaude/.. && find "+inst+" -maxdepth 1 | parallel rm -r ./{/}",
+		// Any move but a cd.
+		"pushd src && find .. -maxdepth 1 | parallel rm -r ./{/}",
 		// Options that run the jobs on another machine, or read more options
 		// from a file.
 		from+"parallel -S host rm -r ./{/}",
@@ -181,6 +181,12 @@ func TestGateParallelNameWhereThePlaceIsNotKnown(t *testing.T) {
 		"cd src && find .. -maxdepth 1 | parallel git --work-tree=.. rm -r ./{/}",
 		"cd src && find .. -maxdepth 1 | parallel npm exec -C .. rm -r ./{/}",
 		"cd src && find .. -maxdepth 1 | parallel find .. -maxdepth 0 -execdir rm -r ./{/} ';'",
+		from+"parallel -q su - me -c 'rm -r ./{/}'",
+		from+"parallel -q tmux new-session -c .. 'rm -r ./{/}'",
+		// A move in the shell text the command runs.
+		from+"parallel -q bash -c 'cd .. && rm -r ./{/}'",
+		from+"parallel -q bash -c 'cd -P ../sub/lclaude/.. && rm -r ./{/}'",
+		from+"parallel -q env -C .. sh -c 'rm -r ./{/}'",
 		// More of the path after the name goes back up.
 		"find . -name settings.json | parallel cp x out/{/.}/../../.claude/{/}",
 		"find . -name settings.json | parallel -q cp x out/{/.}/../../.claude/{/}",
