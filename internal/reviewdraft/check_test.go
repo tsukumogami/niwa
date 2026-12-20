@@ -33,6 +33,37 @@ func TestCheckTextLinks(t *testing.T) {
 	}
 }
 
+// TestCheckTextLinksABrowserReadsOffSite covers destinations that look
+// relative or truncated but that a browser follows to another host.
+func TestCheckTextLinksABrowserReadsOffSite(t *testing.T) {
+	body := "[a](/\\evil.example/x) [b](\\\\evil2.example) [c](https:/\\evil3.example)\n" +
+		"<a href=\"https://ev\til4.example/x\">t</a> [![i](https://img.example/p.png)](https://outer.example/)\n" +
+		"[d](<https://angle.example/a b>) [e](http:evil5.example)"
+	got := CheckText(body, nil).Links
+	want := []CheckLink{
+		linkAt("body", 1, LinkKindLink, "evil.example"),
+		linkAt("body", 1, LinkKindLink, "evil2.example"),
+		linkAt("body", 1, LinkKindLink, "evil3.example"),
+		linkAt("body", 2, LinkKindImage, "img.example"),
+		linkAt("body", 2, LinkKindLink, "outer.example"),
+		linkAt("body", 2, LinkKindLink, "evil4.example"),
+		linkAt("body", 3, LinkKindLink, "angle.example"),
+		linkAt("body", 3, LinkKindLink, "evil5.example"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("links:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestCheckTextSuggestionFences(t *testing.T) {
+	body := "````suggestion\nx\n````\n- item\n  ```suggestion\n  y\n  ```\n> ~~~~ Suggestion\n```go\n```"
+	got := CheckText(body, nil).Suggestions
+	want := []CheckPlace{{Where: "body", Line: 1}, {Where: "body", Line: 5}, {Where: "body", Line: 8}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("suggestions = %+v, want %+v", got, want)
+	}
+}
+
 func TestCheckTextNamesAndBlocks(t *testing.T) {
 	body := "Thanks @alice and @acme/reviewers, not a@b.example.\n" +
 		"Fixes #12, GH-13 and acme/widget#14.\n" +

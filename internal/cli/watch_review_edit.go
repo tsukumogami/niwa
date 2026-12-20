@@ -23,7 +23,7 @@ const verbWatchReviewEdit = "watch review edit"
 
 func init() {
 	watchReviewEditCmd.Flags().Bool("json", false, "print the edited draft as one niwa.watch.review/v1 JSON document")
-	watchReviewEditCmd.Flags().String("verdict", "", "set the verdict that would be sent: APPROVE, REQUEST_CHANGES or COMMENT")
+	watchReviewEditCmd.Flags().String("verdict", "", "set the verdict that would be sent: APPROVE, REQUEST_CHANGES or COMMENT; without --editor it reads no text, so a document on stdin is ignored")
 	watchReviewEditCmd.Flags().Bool("editor", false, "edit the text in $EDITOR even when standard input isn't a terminal")
 	watchReviewEditCmd.SetFlagErrorFunc(usageFlagError(verbWatchReviewEdit, "json"))
 	watchReviewCmd.AddCommand(watchReviewEditCmd)

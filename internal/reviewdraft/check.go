@@ -100,10 +100,13 @@ const (
 )
 
 var (
-	// A markdown link or image destination: [text](dest) or ![alt](dest).
-	mdDestPattern = regexp.MustCompile(`(!?)\[[^\]\n]*\]\(\s*<?([^\s)>]*)`)
-	// An HTML attribute that names a URL.
-	htmlAttrPattern = regexp.MustCompile(`(?i)\b(src|srcset|poster|background|data|href|action|formaction|cite)\s*=\s*["']?([^"'\s>]+)`)
+	// A markdown link or image destination: the "](dest" of [text](dest) or
+	// ![alt](dest), with dest either in angle brackets or bare. Matching on
+	// "](" alone keeps the outer link of a nested [![alt](img)](dest).
+	mdDestPattern = regexp.MustCompile(`\]\(\s*(?:<([^>\n]*)>|([^\s)]*))`)
+	// An HTML attribute that names a URL, its value quoted or bare. A quoted
+	// value runs to its closing quote, tabs and spaces included.
+	htmlAttrPattern = regexp.MustCompile(`(?i)\b(src|srcset|poster|background|data|href|action|formaction|cite)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^"'\s>]+))`)
 	// A link reference definition: [label]: dest.
 	linkDefPattern = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)`)
 	// A URL GitHub links on its own: any scheme://, or www.
@@ -114,10 +117,12 @@ var (
 	repoRefPattern  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/.-])([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})#([0-9]{1,10})\b`)
 	shortRefPattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_/&#])(#|(?i:gh)-)([0-9]{1,10})\b`)
 	slashPattern    = regexp.MustCompile(`^\s*/([A-Za-z][A-Za-z0-9_-]{0,63})(?:\s|$)`)
-	suggestPattern  = regexp.MustCompile("^ {0,3}(?:```|~~~)\\s*(?i:suggestion)\\b")
-	commentPattern  = regexp.MustCompile(`<!--`)
-	detailsPattern  = regexp.MustCompile(`(?i)<\s*details\b`)
-	entropyPattern  = regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/=_-]{%d,}`, minEntropyRun))
+	// A suggestion fence: three or more backticks or tildes, at any indent
+	// or behind block quote markers, so a fence inside a list item counts.
+	suggestPattern = regexp.MustCompile("^[\\s>]*(?:`{3,}|~{3,})\\s*(?i:suggestion)\\b")
+	commentPattern = regexp.MustCompile(`<!--`)
+	detailsPattern = regexp.MustCompile(`(?i)<\s*details\b`)
+	entropyPattern = regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/=_-]{%d,}`, minEntropyRun))
 )
 
 // CheckText builds the check block of a body and its comments.
@@ -174,10 +179,11 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 	}
 	for _, m := range mdDestPattern.FindAllStringSubmatchIndex(line, -1) {
 		kind := LinkKindLink
-		if m[3] > m[2] {
+		if open := openingBracket(line, m[0]); open > 0 && line[open-1] == '!' {
 			kind = LinkKindImage
 		}
-		take(kind, line[m[4]:m[5]], m[4], m[5])
+		s, e := firstGroup(m, 1, 2)
+		take(kind, line[s:e], s, e)
 	}
 	for _, m := range htmlAttrPattern.FindAllStringSubmatchIndex(line, -1) {
 		kind := LinkKindImage
@@ -185,7 +191,8 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 		case "href", "action", "formaction", "cite":
 			kind = LinkKindLink
 		}
-		take(kind, line[m[4]:m[5]], m[4], m[5])
+		s, e := firstGroup(m, 2, 3, 4)
+		take(kind, line[s:e], s, e)
 	}
 	if m := linkDefPattern.FindStringSubmatchIndex(line); m != nil {
 		take(LinkKindLink, line[m[2]:m[3]], m[2], m[3])
@@ -204,27 +211,74 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 	}
 }
 
+// openingBracket is the index of the "[" that the "]" at close ends,
+// counting nested brackets, or -1 when the line has none.
+func openingBracket(line string, close int) int {
+	depth := 0
+	for i := close - 1; i >= 0; i-- {
+		switch line[i] {
+		case ']':
+			depth++
+		case '[':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
+}
+
+// firstGroup is the span of the first of the numbered groups that took
+// part in match m.
+func firstGroup(m []int, groups ...int) (int, int) {
+	for _, g := range groups {
+		if m[2*g] >= 0 {
+			return m[2*g], m[2*g+1]
+		}
+	}
+	return m[1], m[1]
+}
+
+// specialSchemes are the schemes a browser parses with an authority even
+// without "//", and in which it reads "\" as "/".
+var specialSchemes = map[string]bool{"http": true, "https": true, "ws": true, "wss": true, "ftp": true}
+
 // linkHost is the host a destination points at, as CheckLink.Host says, or
-// "-" for an empty destination, which links nowhere.
+// "-" for an empty destination, which links nowhere. It reads the
+// destination as a browser would, erring toward naming a host: tabs and
+// newlines are dropped, "\" counts as "/" where a browser counts it, and
+// a destination starting with two slashes of either kind is off-site.
 func linkHost(dest string) string {
-	dest = strings.TrimSpace(dest)
+	dest = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(dest))
 	if dest == "" {
 		return "-"
 	}
-	rest := dest
+	var authority string
 	if m := schemePattern.FindStringSubmatch(dest); m != nil {
-		rest = dest[len(m[0]):]
-		if !strings.HasPrefix(rest, "//") {
-			return strings.ToLower(m[1]) + ":"
+		scheme := strings.ToLower(m[1])
+		rest := dest[len(m[0]):]
+		switch {
+		case specialSchemes[scheme]:
+			authority = strings.TrimLeft(rest, `/\`)
+		case strings.HasPrefix(rest, "//"):
+			authority = rest[2:]
+		default:
+			return scheme + ":"
 		}
 	} else if strings.HasPrefix(strings.ToLower(dest), "www.") {
-		rest = "//" + dest
-	}
-	if !strings.HasPrefix(rest, "//") {
+		authority = dest
+	} else if len(dest) >= 2 && strings.ContainsRune(`/\`, rune(dest[0])) && strings.ContainsRune(`/\`, rune(dest[1])) {
+		authority = strings.TrimLeft(dest, `/\`)
+	} else {
 		// A relative link: GitHub resolves it on its own site.
 		return "github.com"
 	}
-	authority := rest[2:]
 	if i := strings.IndexAny(authority, "/?#\\"); i >= 0 {
 		authority = authority[:i]
 	}

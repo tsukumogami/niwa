@@ -231,7 +231,7 @@ func findReview(roots []string, verb, name string) (draftReview, error) {
 	}
 	instance := reviewCandidate(m).InstancePath
 	if instance == "" {
-		return draftReview{}, refuseReview(clidoc.ReasonDraftUnsafePath, "the staged record of %s names no instance directly under its workspace; nothing was captured", m.Record.Handle)
+		return draftReview{}, refuseReview(clidoc.ReasonDraftUnsafePath, "the staged record of %s names no instance directly under its workspace; the review was left as it was", m.Record.Handle)
 	}
 	return draftReview{match: m, home: home, instance: instance}, nil
 }
@@ -251,10 +251,10 @@ func (t draftReview) lock(verb, name string) (lockedReview, error) {
 	m := t.match
 	release, err := takeInstanceLock(t.instance, verb)
 	if errors.Is(err, workspace.ErrLockHeld) {
-		return lockedReview{}, refuseReview(clidoc.ReasonInstanceLocked, "cannot open %s: %s; try again once it finishes", m.Record.Handle, instanceLockReason(err))
+		return lockedReview{}, refuseReview(clidoc.ReasonInstanceLocked, "the instance of %s is busy: %s; try again once it finishes", m.Record.Handle, instanceLockReason(err))
 	}
 	if err != nil {
-		return lockedReview{}, fmt.Errorf("niwa: error: cannot open %s: %s", m.Record.Handle, instanceLockReason(err))
+		return lockedReview{}, fmt.Errorf("niwa: error: cannot lock the instance of %s: %s", m.Record.Handle, instanceLockReason(err))
 	}
 	fail := func(err error) (lockedReview, error) {
 		release()

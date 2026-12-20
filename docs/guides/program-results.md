@@ -1601,7 +1601,7 @@ when nothing was found:
 
 | Path | Entries |
 |---|---|
-| `check.links` | Every link and image: `kind` is `link` or `image`, and `host` the host it points at, lower case, with a non-ASCII label in its `xn--` punycode form. A relative link is `github.com`; a link with no `//` gives its scheme, as `mailto:`; a host niwa can't read is an empty string |
+| `check.links` | Every link and image: `kind` is `link` or `image`, and `host` the host it points at, lower case, with a non-ASCII label in its `xn--` punycode form. A relative link is `github.com`; a link with no `//` gives its scheme, as `mailto:`; a host niwa can't read is an empty string. The host is read as a browser reads it: tabs and newlines are dropped, a `\` counts as `/` in an `http`, `https`, `ws`, `wss` or `ftp` link or at the start of a destination, so `/\host` and `https:host` name `host` |
 | `check.mentions` | Every `@` mention as `name`, with `team` true for `@org/team` |
 | `check.references` | Every cross-reference as `name`: `#12`, `GH-12` and `owner/repo#12` |
 | `check.hidden` | Every block GitHub doesn't show: `kind` is `html-comment`, `details` (a collapsed `<details>` block) or `link-definition` |
