@@ -32,10 +32,17 @@ session's parent from niwa's recorded parent link and states the parent's
 authority over it; the coordinate skill records the parent's later word over
 brief rows and reports direction that isn't the parent's.
 
-Two choices belong to the owner and stay open: where a grant's reason is
-written, and how a reason reaches a successor session. niwa#1028 and shirabe#2792 carry
-the work for each route and wait on those answers. Everything else is planned
-to land without them.
+Two choices belonged to the owner: where a grant's reason is written, and how
+a reason reaches a successor session. The owner made both on 2026-12-16, as
+the PRD records. niwa#1028 carried the first and has landed; shirabe#2792
+carries the second.
+
+A session can also start another session that has no parent (`niwa dispatch
+--no-parent`). Everything here that names a parent, an escalation target or
+a dispatcher applies to a child; a parentless session's block names the
+person running the sessions as its parent and escalation target, names its
+launcher only as the session that started it, and takes no session's message
+as its parent's word.
 
 ## Decomposition Strategy
 
@@ -82,13 +89,13 @@ has merged, so it no longer appears below; the two owner-decision gates do.
 | _Add `reason` and `reason_source` to each grant entry of the authority record and check answer, behind a reason seam that returns `none`, and show them in `niwa authority show` and `niwa authority check`._ | | |
 | ^_Repo: tsukumogami/niwa \| Group: niwa-block_ | | |
 | [#1025: feat(authority): render the authority block and put it in the launch prompt](https://github.com/tsukumogami/niwa/issues/1025) | [#1024](https://github.com/tsukumogami/niwa/issues/1024) | critical |
-| _Render the sanitised authority block from the check answer and permission mode, with the `Parent:` line in its four forms and the nine rule statements, and deliver it in the launch prompt for Claude and Codex._ | | |
+| _Render the sanitised authority block from the check answer and permission mode, with the `Parent:` line in its four forms and the nine rule statements, and deliver it in the launch prompt for Claude and Codex. The line's fifth form, for a session started with no parent, comes with parentless dispatch (`niwa dispatch --no-parent`) from the same renderer._ | | |
 | ^_Repo: tsukumogami/niwa \| Group: niwa-block_ | | |
 | [#1026: feat(instance): print the authority block on resume, clear and compact](https://github.com/tsukumogami/niwa/issues/1026) | [#1025](https://github.com/tsukumogami/niwa/issues/1025) | testable |
-| _Make `niwa instance context` print the block, `Parent:` line included, after its existing context on resume, clear and compact, never on startup._ | | |
+| _Make `niwa instance context` print the block, `Parent:` line included, after its existing context on resume, clear and compact, never on startup. The re-delivered block takes the `Parent:` line's fifth form, for a session started with no parent, from the same renderer once parentless dispatch lands._ | | |
 | ^_Repo: tsukumogami/niwa \| Group: niwa-block_ | | |
 | [#1027: docs(guides): document the authority block and grant reasons](https://github.com/tsukumogami/niwa/issues/1027) | [#1024](https://github.com/tsukumogami/niwa/issues/1024), [#1025](https://github.com/tsukumogami/niwa/issues/1025), [#1026](https://github.com/tsukumogami/niwa/issues/1026) | simple |
-| _Describe the block, its `Parent:` line and parent-authority statements, the reason fields and their sources, where the owner choices plug in, and that reasons must never hold credentials._ | | |
+| _Describe the block, its `Parent:` line and parent-authority statements, the reason fields and their sources, where the owner choices plug in, and that reasons must never hold credentials. The guide takes the `Parent:` line's fifth form, for a session started with no parent, when parentless dispatch lands._ | | |
 | ^_Repo: tsukumogami/niwa \| Group: niwa-block_ | | |
 | [#2787: feat(coordinate): record narrowing brief lines as their own rows](https://github.com/tsukumogami/shirabe/issues/2787) | None | testable |
 | _Add a `narrowing` row type and row kinds in `state-schema.jq`, fix the citation splitter and cap, and let the start report confirm, change or retire inferred rows._ | | |
@@ -97,10 +104,10 @@ has merged, so it no longer appears below; the two owner-decision gates do.
 | _Cover what the merged session-id pull request leaves of the grant-first posture read: hook text unread for a bound step, decider routing, the skipped-lookup note, unsealing, the own-worker teardown rule and a start-report notice._ | | |
 | ^_Repo: tsukumogami/shirabe \| Group: shirabe-coordinate_ | | |
 | [#2790: feat(coordinate): route steps a session can't take to its escalation target](https://github.com/tsukumogami/shirabe/issues/2790) | [#2789](https://github.com/tsukumogami/shirabe/issues/2789) | testable |
-| _Fix need routing, teardown sealing, force-push routing, the progress table and report classification so held steps go to the escalation target, and state the manager's standing procedure._ | | |
+| _Fix need routing, teardown sealing, force-push routing, the progress table and report classification so held steps go to the escalation target, and state the manager's standing procedure. A session started with no parent takes a person as its escalation target._ | | |
 | ^_Repo: tsukumogami/shirabe \| Group: shirabe-coordinate_ | | |
 | [#2791: feat(coordinate): take the parent's word over brief rows and report other direction](https://github.com/tsukumogami/shirabe/issues/2791) | [#2787](https://github.com/tsukumogami/shirabe/issues/2787), [#2790](https://github.com/tsukumogami/shirabe/issues/2790) | critical |
-| _Record a parent's message that changes a brief line as a `parent-word` row, honour and revoke a parent's naming of who directs in its place, report other direction to the parent, and report gate refusals of parent-directed steps._ | | |
+| _Record a parent's message that changes a brief line as a `parent-word` row, honour and revoke a parent's naming of who directs in its place, report other direction to the parent, and report gate refusals of parent-directed steps. A session started with no parent takes a person as its target and treats no session's message as its parent's word: its launcher's messages are reported as other direction, and its questions go to the person._ | | |
 | ^_Repo: tsukumogami/shirabe \| Group: shirabe-coordinate_ | | |
 | [#2788: docs(coordinate): amend the settled-steps PRD to the grant-first rule](https://github.com/tsukumogami/shirabe/issues/2788) | None | simple |
 | _Amend shirabe's coordinator authority-settled-steps PRD in its three conflicting rules: record rows that hold, a skipped lookup that holds, and teardown under settings silence._ | | |
@@ -115,10 +122,19 @@ has merged, so it no longer appears below; the two owner-decision gates do.
 | ^_Gate: owner-successor-route \| After: pr-niwa-niwa-reason-route \| Before: pr-shirabe-shirabe-successor_ | | |
 
 The `owner-reason-route` gate is met once the owner has chosen where a
-grant's reason is written and the choice is recorded on the PRD's first open
+grant's reason is written and the choice is recorded on the PRD's first
 decision. The `owner-successor-route` gate is met once the owner has chosen
 how a reason reaches a successor session and the choice is recorded on the
-PRD's second open decision.
+PRD's second decision. Both are met: the owner chose on 2026-12-16 (the
+role's declaration, live for a successor, and a dispatch flag passed at each
+dispatch for direct grants, a reason optional on both), and the PRD records
+it as D1 and D2.
+
+### Progress
+
+niwa#1024, #1025, #1026, #1027 and #1028 are closed, their work merged to
+niwa's main branch. shirabe#2787, #2789 and #2790 are closed, their work
+merged to shirabe's main branch. shirabe#2788, #2791 and #2792 remain.
 
 ## Dependency Graph
 
@@ -153,9 +169,8 @@ graph TD
     classDef blocked fill:#fff9c4
     classDef needsDecision fill:#d1c4e9
 
-    class I1024,I2787,I2788 ready
-    class I1025,I1026,I1027,I2789,I2790,I2791 blocked
-    class I1028,I2792 needsDecision
+    class I1024,I1025,I1026,I1027,I1028,I2787,I2789,I2790 done
+    class I2788,I2791,I2792 ready
 ```
 
 **Legend**: Green = done, Blue = ready, Yellow = blocked, Purple = needsDecision
@@ -167,11 +182,13 @@ A `needsDecision` issue waits on an owner decision.
 **Critical path:** niwa#1024, #1025, #1026, #1027 in niwa. In shirabe the
 longest chain is shirabe#2787, #2789, #2790, #2791; the session-id pull request it waited on has merged.
 
-**Start now, in parallel:** niwa#1024, shirabe#2787 and shirabe#2788.
+**Done:** niwa#1024 to #1028, shirabe#2787, #2789 and #2790.
+
+**Start now, in parallel:** shirabe#2788, shirabe#2791 and shirabe#2792.
 
 **After shirabe#2787 (the session-id pull request has merged):** shirabe#2789, then shirabe#2790, then shirabe#2791.
 
-**After each owner choice:** niwa#1028 once the owner picks where a reason is
-written, then shirabe#2792 once the owner picks how a reason reaches a successor.
-If the role route is picked for the second choice, shirabe#2792 closes after a
-check with no change.
+**After each owner choice:** both are made. niwa#1028 has landed the role key
+and the `--grant-reason` flag. shirabe#2792 passes a direct grant's reason at
+the successor's dispatch and checks that a role grant's reason resolves live,
+passing nothing for it.

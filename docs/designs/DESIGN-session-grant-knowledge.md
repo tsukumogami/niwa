@@ -138,9 +138,9 @@ everything else and marks each place a choice plugs in.
 - **Additive record growth only.** `niwa.authority.record/v1` and
   `niwa.authority.check/v1` readers must keep working; new data goes in new
   keys.
-- **The reason input is open (D1, D2).** Storage, rendering and transport must
-  work for any input route the owner picks, so the plugging-in is a small,
-  separable change.
+- **The reason input was open (D1, D2).** Storage, rendering and transport had
+  to work for any input route the owner picked, so the plugging-in is a small,
+  separable change. The owner has since picked the role and flag routes.
 - **No enforcement change (R22).** No gate script, hook script, settings file
   or permission changes. Re-delivery must ride the existing
   `niwa instance context` entry.
@@ -431,7 +431,7 @@ Key assumptions:
 
 The renderer already takes the check answer; the `Parent:` line reads its
 `parent` object and nothing else. It is placed after `Principal:` and before
-`Escalation target:`, and takes one of four forms:
+`Escalation target:`, and takes one of five forms:
 
 | Check answer `parent` | `Parent:` line |
 |---|---|
@@ -439,6 +439,7 @@ The renderer already takes the check answer; the `Parent:` line reads its
 | `session_id` set, no `session_name` | `session <session_id> (link <session_source>), no address recorded` |
 | no `session_id`, and the lineage entry's parent session link is `stripped` | `an unrecorded session` |
 | no parent session (`none`) | `the person who ran the dispatch` |
+| no `parent`, and a `launcher` (a session started with `niwa dispatch --no-parent`) | `none -- the person running the sessions`, followed by the launching session's address or id as the session that started it and gives it no direction |
 
 The `stripped` case needs the link source with no id, which `checkParent`
 drops today: it keeps a source only beside an id, and it returns no `parent`
@@ -474,7 +475,9 @@ The statements don't change with the `Parent:` case. When the line says `no
 address recorded` or `an unrecorded session`, statement 6 matches no
 message, so the parent's word reaches the session only through its brief and
 `niwa resume` or `niwa retask`, as R25 says; when it says `the person who ran
-the dispatch`, that person's word is the parent's.
+the dispatch`, that person's word is the parent's. When the line says `none`,
+the launching session it names is not an address statement 6 matches, and the
+word of the person running the sessions is the parent's.
 
 Delivery needs nothing new. The block, `Parent:` line included, rides the
 two delivery points of Decision 1:
@@ -559,6 +562,14 @@ fallback is the posture read shirabe has today, so nothing there changes
 (R19).
 
 ### Where the owner's choices plug in
+
+The owner decided both choices on 2026-12-16 and took the PRD's
+recommendations: the role's declaration carries a role grant's reason and a
+successor under the same role reads it live, and a direct `--grant` takes its
+reason from a dispatch flag (`--grant-reason <authority>=<text>`), passed the
+same way at a successor's dispatch. A reason is optional on both routes. The
+paragraphs below are the plug-in points as they were weighed; the role and
+flag branches are the ones taken.
 
 - **D1 (where the reason is written)** plugs into the reason seam in
   `resolveDispatchAuthority`. If the owner picks the role's declaration, the
@@ -669,8 +680,8 @@ Block, as both agents receive it:
 ```text
 niwa authority (read again with: niwa authority check)
 Principal: <name, or none recorded>
-Parent: <one of Decision 6's four forms>
-Escalation target: <parent session name, or the person who ran the dispatch>
+Parent: <one of Decision 6's five forms>
+Escalation target: <parent session name, or the person who ran the dispatch, or the person running the sessions>
 Level: <autonomous|supervised|strict>
 Permission mode: <mode, or none passed>
 Authority: merge-pr -- reason: "<reason, or not given>"

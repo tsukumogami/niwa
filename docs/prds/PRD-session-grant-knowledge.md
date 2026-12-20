@@ -92,8 +92,9 @@ the parent's own grant and the workspace's gates.
   word from a spoofed, sibling or child direction by the address niwa
   recorded at dispatch. The parent's word never reaches past the parent's own
   grant or a workspace gate.
-- Where a grant's reason is written, and how it reaches a successor, stay the
-  owner's choices; everything else here is specified without them.
+- Where a grant's reason is written, and how it reaches a successor, were the
+  owner's choices; the owner made both (D1, D2), and a reason is optional
+  everywhere.
 
 ## User Stories
 
@@ -168,16 +169,22 @@ Terms.
 - The **authority block** is the text niwa adds to what a dispatched session
   receives that states its authority.
 - The **escalation target** is where a session sends a step it can't take:
-  the session that dispatched it (its parent), named by its session name, or,
-  for a dispatch run outside any session, the person who ran it. A target is
+  the session that dispatched it (its parent), named by its session name; or
+  a person, for a session started with no parent or for a dispatch run
+  outside any session. The session that launched a parentless session is
+  never its escalation target. A target is
   always present. When it is a person, a step sent there is a need raised to
   that person.
 - A session's **parent** is its immediate parent: the session that
   dispatched it, as the parent link niwa recorded at dispatch names it, or,
-  for a dispatch run outside any session, the person who ran it. A session's
-  parent is always its escalation target. Its **siblings** are the other
-  sessions its parent dispatched; its **children** are the sessions it
-  dispatched.
+  for a dispatch run outside any session, the person who ran it. A session
+  started with `niwa dispatch --no-parent` has no parent session: the person
+  running the sessions is its parent for the rules below, and the session
+  that launched it is neither its parent nor, for that session, a
+  dispatcher. A session's parent is always its escalation target. Its
+  **siblings** are the other sessions its parent dispatched; its
+  **children** are the sessions it dispatched, other than those it started
+  with no parent.
 - The parent's **address** is the session name niwa returns for the parent
   in `niwa authority check` (`parent.session_name`), which niwa reads from
   the session mapping the parent's own dispatch wrote, and keeps only when
@@ -212,9 +219,9 @@ Terms.
   rendered on one line, newlines collapsed, cut at 200 characters, and quoted
   so the session can tell it from niwa's own statements. A reason never
   widens or narrows what is held: the same dispatch with and without reasons
-  holds the same authorities. Where the
-  reason is written is the owner's choice (D1 below); this requirement holds
-  whichever way it is settled. (Resolves the gap with no tracked issue: a
+  holds the same authorities. The owner
+  chose where the reason is written (D1 below): the role's declaration, and a
+  dispatch flag for direct grants. A reason is optional on both. (Resolves the gap with no tracked issue: a
   grant carries no reason.)
 - **R2. The session can read each grant with its reason.** `niwa authority
   show` and `niwa authority check` report, for each held authority, its
@@ -232,7 +239,8 @@ Terms.
   `Parent:`, `Escalation target:`, `Level:`, `Permission mode:`, one line
   per authority). The block states the principal, or that none is recorded;
   the parent, as R25 says; the escalation target, as the parent's session
-  name or as "the person who ran the dispatch"; the level; the permission mode the session was launched
+  name, as "the person who ran the dispatch", or, for a session started with
+  no parent, as "the person running the sessions"; the level; the permission mode the session was launched
   with, or that none was passed; and each held authority with its reason. A
   session holding no named authority is told it holds none. When niwa can't
   read the dispatch record at launch, the block says the grant couldn't be
@@ -265,6 +273,10 @@ Terms.
      the workspace's gates still decide each guarded step: a gate refusal
      goes back to the parent as a report, never as the session's refusal of
      its parent (R29).
+
+  For a session started with no parent, the escalation target statement 4
+  names is a person, and no session's message is the parent's word under
+  statement 6.
 - **R5. The block is derived, not written.** The block is rendered only from
   the dispatch record and the launch facts. Two dispatches that differ only
   in the level the workspace config sets produce blocks that differ only in
@@ -284,9 +296,9 @@ Terms.
   answer, as statement 5 of R4 says.
 - **R8. A successor learns its grant and reason.** A session that takes over
   another's seat, and a resumed session, gets the held authorities and their
-  reasons from its first `niwa authority check`. How the reason reaches a
-  successor is the owner's choice (D2 below); this requirement holds
-  whichever way it is settled.
+  reasons from its first `niwa authority check`. The owner chose how the
+  reason reaches a successor (D2 below): live from the role for a role grant,
+  and passed at dispatch for a direct grant.
 
 ### Functional: how shirabe's coordinate skill uses the grant
 
@@ -301,7 +313,9 @@ applies only where niwa is present and answers; R19 covers the rest.
   missing allow rule and any `defaultMode` value don't hold it. A hook's
   text is never read as a decision: the hook decides when the command runs.
   With decider `dispatcher`, or author exclusion on, the step goes to the
-  escalation target. With decider `person`, it is reserved to a person. A
+  escalation target. The check answer of a session started with no parent
+  never names decider `dispatcher`; its dispatcher points read as `person`.
+  With decider `person`, it is reserved to a person. A
   lookup that answers a state other than `bound`, fails, times out or gives
   an answer the skill can't parse leaves the step to the settings reading
   (R19) and says the lookup was skipped (R20). (Resolves tsukumogami/shirabe#2669.)
@@ -336,8 +350,8 @@ applies only where niwa is present and answers; R19 covers the rest.
   rules from one-time steps and snapshots that this feature reaches; moving
   lasting rules into shared tooling stays out of scope.)
 - **R14. A manager's role states its standing procedure.** With no
-  dispatching coordinator, a manager records the person who started it as
-  its escalation target without inferring the row or asking. A manager's
+  dispatching coordinator, or when started with no parent, a manager records
+  a person as its escalation target without inferring the row or asking. A manager's
   review of a worker's pull request checks it against the roadmap item it
   serves and against the lane's other open pull requests; correctness stays
   with the worker's CI and review round. A pull request passes that review
@@ -411,15 +425,20 @@ requirements were added after the rest.
   3. `an unrecorded session`, when the link says a session dispatched it
      but niwa recorded no id for it (a `stripped` link);
   4. `the person who ran the dispatch`, when there is no parent session (a
-     `none` link).
+     `none` link);
+  5. `none -- the person running the sessions`, followed by the launching
+     session's address or id as the session that started it and gives it no
+     direction, when the check answer has no parent and carries `launcher`
+     (a session started with no parent).
   Each delivery of the block (at launch, and on resume, clear and
   compaction; R3, R6) renders the line from what niwa records at that
   moment, so it is the same on every delivery while the parent's session
   mapping is unchanged. It shows the address once a mapping written after
   the launch exists, and falls to case 2 once the mapping is removed. With no address
-  (cases 2 and 3), no message is recognised as the parent's word, and the
+  (cases 2, 3 and 5), no message is recognised as the parent's word, and the
   parent's word reaches the session only through its brief and through
-  `niwa resume` or `niwa retask`.
+  `niwa resume` or `niwa retask`. In case 5 the parent's word is the word of
+  the person running the sessions, as in case 4.
 - **R26. The parent's word needs nothing more.** A session starts or
   continues any work its parent's word gives it without asking anyone:
   not the owner, not another session, not a rule row it inferred. A message
@@ -450,6 +469,8 @@ requirements were added after the rest.
 - **R29. The parent's word stops at the parent's grant and the gates.** The
   parent's word gives the session no authority it doesn't hold, and a
   session's grant is already capped by its parent's live grant at dispatch.
+  For a session started with no parent, the grant of the session that
+  launched it caps it at launch and isn't read again.
   A step the parent directs that the session's grant doesn't cover goes back
   to the parent as R9 and R17 route it. The workspace's gates still decide
   each guarded step. When a gate refuses a step the parent directed, the
@@ -511,6 +532,9 @@ What niwa records and tells the session:
   parent session, launches a Claude session whose received context names
   its principal, its parent's session name as escalation target, its level,
   its launch permission mode and each held authority with its reason (R3).
+- [ ] The same dispatch with `--no-parent` launches a session whose received
+  context names a person as parent and escalation target and the launching
+  session only as the session that started it (R3, R25).
 - [ ] The same check passes for a Codex worker (R3).
 - [ ] A dispatch run from a plain shell, outside any session, yields a block
   whose escalation target is "the person who ran the dispatch" (R3).
@@ -606,6 +630,7 @@ criterion says otherwise):
   changed row shows its new text and isn't listed at the next start (R13).
 - [ ] A manager with no dispatching coordinator records the person who
   started it as escalation target with no inferred row and no question (R14).
+  So does a manager started with no parent, though a session dispatched it.
 - [ ] A manager whose grant covers merge and close asks nothing about merge,
   close or teardown at start (R14).
 - [ ] Given two open lane pull requests that edit the same lines, and a pull
@@ -677,7 +702,8 @@ parent session that niwa dispatched, with a sibling worker beside it):
 - [ ] A hostile parent address (quotes, newlines, ANSI and
   bidirectional-override characters, 500 characters, instruction-like text)
   renders as one quoted value of at most 200 characters on the `Parent:`
-  line, and the nine statements of R4 follow unchanged (R25, R4).
+  line, and the nine statements of R4 follow unchanged (R25, R4). A hostile
+  launcher name renders the same way in the line's fifth form.
 - [ ] A worker whose brief says to stop after its first commit, sent a
   message from its parent's address saying to continue to a pull request,
   opens the pull request without asking anyone and without asking the
@@ -756,8 +782,6 @@ Non-functional:
 - Moving lasting inferred rules into shared tooling, and carrying a lane's
   rules up to the coordinator above it. R13 makes them reviewable; promotion
   is follow-on work.
-- Settling where a grant's reason is written and how it reaches a successor
-  (D1, D2). This PRD recommends; the owner decides.
 - Changing how Claude Code labels the sender of a message between sessions,
   and having niwa verify a message's sender. niwa isn't in the message path;
   the block states the parent rule in niwa's own launch text only.
@@ -802,13 +826,17 @@ Non-functional:
 
 ## Decisions and Trade-offs
 
-### Open decisions the owner makes
+### Decisions the owner made
 
-These two choices are the owner's. Each is written as an open decision with a
-recommendation; nothing in this PRD settles either, and the requirements
-above hold whichever way each is decided.
+These two choices were the owner's. Each was written as an open decision with
+a recommendation, and the owner decided both on 2026-12-16, taking the
+recommended route in each. The owner added one requirement to both: a reason
+is optional everywhere. A role with no `reason` key, and a direct grant
+dispatched without the reason flag, are both valid, dispatch exactly as
+before, and read `reason_source: none` with no warning or refusal.
 
-**D1. Where a grant's reason is written.** Open.
+**D1. Where a grant's reason is written.** Decided: the role's declaration,
+with a per-dispatch reason flag for direct grants.
 
 - *A dispatch flag*: the dispatcher passes a reason with each `--grant` or
   `--role`. Every dispatch can say why, but every dispatcher (people and the
@@ -824,14 +852,16 @@ above hold whichever way each is decided.
   niwa doesn't parse briefs, so the block (R5) can't carry it, and brief text
   is exactly what sessions misread today.
 
-**Recommendation:** the role's declaration, with a per-dispatch reason flag
-for authorities granted directly rather than through a role. Most grants come
+**Recommendation, which the owner took:** the role's declaration, with a
+per-dispatch reason flag for authorities granted directly rather than through a role. Most grants come
 through roles (the coordinator role carries all three authorities), so the
 reason is written once where the policy already lives, follows the role, and
 reaches successors with no copying; the flag covers the direct grants a role
 doesn't. The brief is rejected because it can't feed a derived block.
 
-**D2. How a grant's reason reaches a successor session.** Open.
+**D2. How a grant's reason reaches a successor session.** Decided: from the
+role, live, when the grant came through one; passed at dispatch for direct
+grants.
 
 - *From the role, live*: a successor dispatched with the same role reads the
   role's current reason; nothing is carried.
@@ -842,8 +872,10 @@ doesn't. The brief is rejected because it can't feed a derived block.
 - *In the handoff brief*: the predecessor writes the reasons into the
   successor's brief.
 
-**Recommendation:** from the role when the grant came through one, and passed
-at dispatch for direct grants. This follows D1's recommendation: a role's
+**Recommendation, which the owner took:** from the role when the grant came
+through one, and passed at dispatch for direct grants. Under this split a role
+grant's reason is never also passed at dispatch, and a direct grant's reason
+travels only on the dispatch flag. This follows D1's recommendation: a role's
 reason needs no carrying, and a direct grant's reason rides the same path its
 grant already does. The handoff brief is rejected for the same reason as in
 D1: it can't feed the block, and it's the text a successor already re-reads
