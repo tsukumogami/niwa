@@ -597,8 +597,16 @@ an entry says, and their reason says no role lifts them:
 The path is checked both as written and with every symlink resolved, and
 both must be named by the session's entries, so a symlink already in the
 checkout can't carry a lifted write somewhere else. Where a `..` follows a
-link, in the link's own target or in a directory the line moves to, the
-entries must name both places it can mean.
+link, in the link's own target, in the path, in the directory the session
+stands in or in one the line moves to, it can be taken off by name or go up
+from where the link leads. Each `..` is read both ways on its own, the links
+of whatever it names are followed too, and the entries must name every place
+the path can then mean. More than 64 such places, and no role lifts the write.
+
+So a relative path such as `../pre.sh`, from a directory reached through a
+link, can be refused though the file itself is one the role could write. The
+reason then says to write the full path, with no `..` in it, which means one
+place only; `niwa gate explain` shows it as `path-dot-dot`.
 
 **Use the Write and Edit tools.** They name the one path they write, so a
 role lifts them wherever its entries allow. From Bash, only a short, closed

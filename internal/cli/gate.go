@@ -976,6 +976,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				}
 				if lifts := gate.LiftPaths(q, env); q == p {
 					op.LiftPaths = lifts
+					if lifts == nil && gate.DotDotStops(q, env) {
+						op.Reason = gate.ReasonPathDotDot
+					}
 				} else if lifts != nil {
 					op.Reason = gate.ReasonPathSpace
 				}

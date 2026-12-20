@@ -829,9 +829,11 @@ func TestRoleWritesDotDotEachReading(t *testing.T) {
 			t.Errorf("%s: verdict %q (rule %q), want deny", cmd, v.Verdict, v.Rule)
 		}
 	}
-	for _, cmd := range []string{"echo x > ../through", "cd .. && echo x > through"} {
-		wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictDeny, "no role lifts", "full path")
-		wantVerdict(t, cmd+" with no role", decideWrite(t, cmd, x, env, holding("upkeep", nil)), VerdictDeny, "no role lifts", "full path")
+	for who, held := range map[string]Binding{"the role": b, "no role": holding("upkeep", nil)} {
+		cmd := "echo x > ../through"
+		wantVerdict(t, cmd+" with "+who, decideWrite(t, cmd, x, env, held), VerdictDeny, "no role lifts", "full path")
+		cmd = "cd ../y && cd .. && echo x > t"
+		wantVerdict(t, cmd+" with "+who, decideWrite(t, cmd, x, env, held), VerdictDeny, "stops the lift", "full path")
 	}
 	for _, cmd := range []string{
 		"echo x > " + hooks + "/n/through",
@@ -856,6 +858,35 @@ func TestRoleWritesDotDotEachReading(t *testing.T) {
 	}
 	b = holding("upkeep", []string{hooksRel + "/**"})
 	wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictNone)
+}
+
+// The readings of a path's .. components are bounded: each can double them.
+func TestDotReadingsBound(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// l/.. is the directory itself by name and its c to the system, and both
+	// hold an m to go on from.
+	var build func(dir string, depth int)
+	build = func(dir string, depth int) {
+		if depth == 0 {
+			return
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "c", "t"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkTo(t, "c/t", filepath.Join(dir, "l"))
+		build(filepath.Join(dir, "m"), depth-1)
+		build(filepath.Join(dir, "c", "m"), depth-1)
+	}
+	build(root, 7)
+	if got, ok := dotReadings(root + strings.Repeat("/l/../m", 6)); !ok || len(got) != maxDotReadings {
+		t.Errorf("six .. after links gave %d readings (ok %v), want %d", len(got), ok, maxDotReadings)
+	}
+	if got, ok := dotReadings(root + strings.Repeat("/l/../m", 7)); ok {
+		t.Errorf("seven .. after links gave %d readings, want none past the bound", len(got))
+	}
 }
 
 // One simple command is lifted, alone or after a literal cd, in the checkout

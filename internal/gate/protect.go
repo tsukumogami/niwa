@@ -212,7 +212,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts []string
-		stop := ""
+		stop, dotDot := "", false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -241,6 +241,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 						}
 					}
 				}
+				dotDot = lifts == nil && stop == "" && DotDotStops(w.Path, e)
 			}
 		}
 		if lifts != nil {
@@ -264,6 +265,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				op.Reason = ReasonWakeFiles
 			case parallelHit:
 				op.Reason = ReasonParallelConfig
+			case dotDot:
+				op.Reason = ReasonPathDotDot
 			}
 			out = append(out, op)
 		}

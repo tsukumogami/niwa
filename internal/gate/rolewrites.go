@@ -3,6 +3,7 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -15,14 +16,102 @@ var (
 	fAttachLk = foldKey("attach.lock")
 )
 
+// maxDotReadings bounds the directories a path's .. components can lead to
+// before no role lifts it.
+const maxDotReadings = 64
+
+// dotReadings returns what the absolute path p can resolve to when each .. in
+// it is read on its own, taken off by name or going up from where the links
+// before it lead. A path may be cleaned first and its links followed after,
+// and a shell's cd may read one .. one way and the next the other, so the two
+// answers pathReadings gives aren't all of them. A .. in a link's own target
+// always goes up from where the links before it lead. ok is false past
+// maxDotReadings.
+func dotReadings(p string) (out []string, ok bool) {
+	at := []string{filepath.VolumeName(p) + string(filepath.Separator)}
+	for _, c := range strings.Split(p[len(filepath.VolumeName(p)):], string(filepath.Separator)) {
+		switch c {
+		case "", ".":
+		case "..":
+			var up []string
+			for _, d := range at {
+				real, _ := resolveLinks(d, false)
+				up = addNew(addNew(up, filepath.Dir(d)), filepath.Dir(real))
+			}
+			if len(up) > maxDotReadings {
+				return nil, false
+			}
+			at = up
+		default:
+			for i, d := range at {
+				at[i] = filepath.Join(d, c)
+			}
+		}
+	}
+	for _, d := range at {
+		real, _ := resolveLinks(d, false)
+		out = addNew(out, real)
+	}
+	return out, true
+}
+
+func addNew(list []string, s string) []string {
+	if slices.Contains(list, s) {
+		return list
+	}
+	return append(list, s)
+}
+
+// liftReadings is pathReadings with every answer of dotReadings among the
+// resolved paths.
+func liftReadings(p, cwd string) (written string, resolved []string, ok bool) {
+	written, resolved, ok = pathReadings(p, cwd)
+	if !ok {
+		return "", nil, false
+	}
+	if !filepath.IsAbs(p) {
+		p = joinRaw(cwd, p)
+	}
+	if !hasDotDot(p) {
+		return written, resolved, true
+	}
+	more, ok := dotReadings(p)
+	for _, r := range more {
+		resolved = addNew(resolved, r)
+	}
+	return written, resolved, ok
+}
+
+// DotDotStops reports whether p, a path no role can lift, has a .. in it or
+// in the directory it's under, and is one a role could lift under one of its
+// readings. Writing that file's full path then names it alone.
+func DotDotStops(p string, env PathEnv) bool {
+	if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(env.Cwd) {
+			return false
+		}
+		p = joinRaw(env.Cwd, p)
+	}
+	if !hasDotDot(p) {
+		return false
+	}
+	reads, _ := dotReadings(p)
+	for _, r := range append(reads, filepath.Clean(p)) {
+		if LiftPaths(r, env) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // LiftPaths returns the instance-relative paths a role's writes entry must
 // name for a write to p, a path ProtectedWrite protects, to be lifted: p as
-// written and with every symlink resolved, a .. after a link read both ways
-// (see pathReadings), each with a path in a niwa worktree mapped to the
+// written and with every symlink resolved, each .. after a link read both
+// ways (see liftReadings), each with a path in a niwa worktree mapped to the
 // checkout of the repository niwa's worktree record names
 // (env.WorktreeRepo). It returns nil when no role can lift the write:
-// p can't be placed against the instance root; it has a .. after a name; an
-// anchor covers it; it names
+// p can't be placed against the instance root; it has a .. after a name, or
+// more .. readings than maxDotReadings; an anchor covers it; it names
 // a component on the never-list (any .claude, .mcp.json, .git, .niwa-launch,
 // .niwa-lineage or .niwa-lineage-authority, or a .niwa's wake, sessions,
 // attach.state or attach.lock); it is a hard link to a protected file; it is
@@ -37,7 +126,7 @@ func LiftPaths(p string, env PathEnv) []string {
 	if p == "" || env.Instance == "" || !filepath.IsAbs(env.Instance) || climbs(p) {
 		return nil
 	}
-	written, resolved, ok := pathReadings(p, env.Cwd)
+	written, resolved, ok := liftReadings(p, env.Cwd)
 	if !ok {
 		return nil
 	}
@@ -67,6 +156,7 @@ func LiftPaths(p string, env PathEnv) []string {
 const (
 	stopOutside = "a path outside the role's entries"
 	stopUnnamed = "a source not spelled out (write the destination file in full)"
+	stopDotDot  = "a .. that may follow a link (write the full path)"
 	// stopInto is for a copy into a directory no role lifts, whose files a
 	// role could lift by name: one holding a link or a protected name, or a
 	// .niwa itself.
@@ -104,14 +194,12 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 		if !ok {
 			return lineLift{stop: stopOutside}
 		}
-		// Where the directory's own .. can be read two ways, a destination
-		// that is a directory in only one of them may be written itself too.
-		byName := e
-		byName.Cwd = filepath.Clean(e.Cwd)
-		raw, clean := isDir(p, e), isDir(p, byName)
-		into := len(t.Names) > 0 && (raw || clean)
+		// Where a .. can be read more than one way, a destination that is a
+		// directory in only some of them may be written itself too.
+		some, all := dirReadings(p, e)
+		into := len(t.Names) > 0 && some
 		var writes []string
-		if !into || raw != clean || t.Contents {
+		if !into || !all || t.Contents {
 			writes = append(writes, p)
 		}
 		if into {
@@ -133,6 +221,9 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 		}
 		for _, w := range writes {
 			lp := LiftPaths(w, e)
+			if lp == nil && DotDotStops(w, e) {
+				return lineLift{stop: stopDotDot}
+			}
 			if lp == nil {
 				return lineLift{stop: stopOutside}
 			}
@@ -159,6 +250,25 @@ func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
 		env.Cwd = joinRaw(env.Cwd, t.Dir)
 	}
 	return p, env, filepath.IsAbs(env.Cwd)
+}
+
+// dirReadings reports whether p is an existing directory under some, and
+// under all, of the readings of its .. components. Past maxDotReadings it is
+// neither, and LiftPaths refuses p itself.
+func dirReadings(p string, env PathEnv) (some, all bool) {
+	if !filepath.IsAbs(p) {
+		p = joinRaw(env.Cwd, p)
+	}
+	reads, ok := dotReadings(p)
+	all = ok
+	for _, r := range reads {
+		if isDir(r, env) {
+			some = true
+		} else {
+			all = false
+		}
+	}
+	return some, all
 }
 
 func isDir(p string, env PathEnv) bool {
