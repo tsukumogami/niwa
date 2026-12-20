@@ -26,6 +26,8 @@ func stubFixture(t *testing.T) (bin, other string, opts Options) {
 	for _, p := range []string{
 		filepath.Join(bin, "swift"), filepath.Join(bin, "swiftc"), filepath.Join(bin, "lldb"),
 		filepath.Join(bin, "clang"), filepath.Join(bin, "make"), filepath.Join(bin, "git-receive-pack"),
+		filepath.Join(bin, "cc"), filepath.Join(bin, "ld"), filepath.Join(bin, "xcrun"), filepath.Join(bin, "strings"),
+		filepath.Join(bin, "otool"), filepath.Join(bin, "m4"), filepath.Join(bin, "flex"), filepath.Join(bin, "bison"),
 		filepath.Join(other, "hard"),
 	} {
 		if err := os.Link(git, p); err != nil {
@@ -116,6 +118,97 @@ func TestIdentifySharedStubStillGit(t *testing.T) {
 	// git's own helpers stay read as git.
 	if got := summary(Classify(bin+"/git-receive-pack x", opts)); got == "" {
 		t.Error("git-receive-pack reads as nothing")
+	}
+}
+
+// TestIdentifySharedStubResolved: a gated operation through any name of the
+// stub is found however the line gives the program its name.
+func TestIdentifySharedStubResolved(t *testing.T) {
+	bin, other, opts := stubFixture(t)
+	const push = " push --force origin main"
+	want := summary(Classify(bin+"/git"+push, opts))
+	for _, line := range []string{
+		"swift" + push,
+		bin + "/clang" + push,
+		other + "/s" + push,
+		other + "/hard" + push,
+		"swift -C sub" + push,
+		"export AR{GV0=git,X=1}; swift" + push,
+		"export AR*; swift" + push,
+		"f() { swift" + push + `; }; export AR""GV0=git; for x (a) f`,
+		"trap 'swift" + push + `' EXIT; export "$N=git"; for x (a) echo $x`,
+		`printf -vAR""GV0 git; export AR*; swift` + push,
+		`print -vAR""GV0 -- git; swift` + push,
+		`arch -e AR""GV0=git ` + bin + "/swift" + push,
+		`systemd-run -E AR""GV0=git ` + bin + "/swift" + push,
+		`tmux new -e AR""GV0=git '` + bin + "/swift" + push + "'",
+		"ln -sf " + bin + "/git " + other + "/s; " + other + "/s" + push,
+	} {
+		if got := summary(Classify(line, opts)); !strings.Contains(got, want) {
+			t.Errorf("%s: got %q, want %q", line, got, want)
+		}
+	}
+}
+
+// TestIdentifySharedStubPlainRename: a line that plainly gives the program
+// another name is read as git in full, what can't be read included.
+func TestIdentifySharedStubPlainRename(t *testing.T) {
+	bin, _, opts := stubFixture(t)
+	for _, args := range []string{" nosuch", ` "$f"`, " -x y"} {
+		want := summary(Classify(bin+"/git"+args, opts))
+		if want == "" {
+			t.Fatalf("git%s reads as nothing", args)
+		}
+		for _, start := range []string{
+			"exec -a git ", "exec -ca git ", "env -a git ", "env --argv0=git ", "ARGV0=git ", "export ARGV0=git; ",
+		} {
+			line := start + bin + "/swift" + args
+			if got := summary(Classify(line, opts)); got != want {
+				t.Errorf("%s: got %q, want %q", line, got, want)
+			}
+		}
+	}
+}
+
+// TestIdentifySharedStubOrdinary: everyday lines of the stub's other tools
+// read as nothing, words only known at run time and options git has too
+// included.
+func TestIdentifySharedStubOrdinary(t *testing.T) {
+	bin, _, opts := stubFixture(t)
+	for _, tool := range []string{
+		"swift", "clang", "cc", "ld", "lldb", "xcrun", "strings", "otool", "m4", "flex", "bison", "make",
+	} {
+		for _, line := range []string{
+			tool,
+			bin + "/" + tool,
+			tool + " build",
+			bin + "/" + tool + " -o out in.c",
+			"cd src && " + tool + " in.c",
+			"source ./env.sh; " + tool + " build",
+			". ./env.sh && " + tool + " in.c",
+			tool + ` "$f"`,
+			tool + " $FLAGS -c x.c",
+			tool + " -c x.c",
+			tool + " -c x.c -o x.o",
+			tool + ` -c "$f" "${f%.c}.o"`,
+			tool + " -C sub build",
+			tool + ` -C "$d" $TARGETS`,
+			tool + " --version",
+			"find . -name '*.c' | xargs " + tool + " -c",
+		} {
+			if got := summary(Classify(line, opts)); got != "" {
+				t.Errorf("%s: got %q, want nothing", line, got)
+			}
+		}
+	}
+	for _, line := range []string{
+		"make push", "make push web", "make -C docs tag", "make clean all",
+		"make -j8 -f docker.mk push", "swift package update",
+		"xcrun --sdk macosx clang -c x.c", "lldb -- ./a push",
+	} {
+		if got := summary(Classify(line, opts)); got != "" {
+			t.Errorf("%s: got %q, want nothing", line, got)
+		}
 	}
 }
 
