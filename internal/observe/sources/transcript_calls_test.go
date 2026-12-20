@@ -1,12 +1,14 @@
 package sources
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func cl(v map[string]any) string {
@@ -155,13 +157,216 @@ func TestReadPendingCalls_KeepsInput(t *testing.T) {
 	}
 }
 
-// TestReadPendingCallsCutTail: when the part read doesn't reach back to the
-// last turn's calls, the answer is unknown, never "nothing pending"; a cut
-// tail that does reach them is read as usual.
-func TestReadPendingCallsCutTail(t *testing.T) {
-	big := strings.Repeat("x", TailBytes+1024)
+// recordingFile is an open transcript that notes the lowest offset and the
+// bytes read from it, and calls onRead before each read.
+type recordingFile struct {
+	data   []byte
+	lowest int64
+	bytes  int
+	onRead func(f *recordingFile)
+}
+
+func (f *recordingFile) ReadAt(p []byte, off int64) (int, error) {
+	if f.onRead != nil {
+		f.onRead(f)
+	}
+	f.lowest = min(f.lowest, off)
+	n, err := bytes.NewReader(f.data).ReadAt(p, off)
+	f.bytes += n
+	return n, err
+}
+
+func recording(lines ...string) (*recordingFile, int64) {
+	data := []byte(strings.Join(lines, "\n") + "\n")
+	return &recordingFile{data: data, lowest: int64(len(data))}, int64(len(data))
+}
+
+// startup is what Claude Code writes ahead of a session's first reply: one
+// line of n bytes that isn't a turn line of its own.
+func startup(n int) string {
+	return cl(map[string]any{"type": "attachment", "content": strings.Repeat("s", n)})
+}
+
+func pendingIDsOf(calls []PendingCall) string {
+	var ids []string
+	for _, c := range calls {
+		ids = append(ids, c.ID)
+	}
+	return strings.Join(ids, ",")
+}
+
+// TestReadPendingCallsReadsFurtherBack: an answer the last TailBytes don't
+// settle is found further back, up to PendingMaxBytes.
+func TestReadPendingCallsReadsFurtherBack(t *testing.T) {
 	half := strings.Repeat("y", TailBytes*2/3)
-	filler := cPrompt(strings.Repeat("z", TailBytes))
+	question := cReply("msg_1", "q1", "AskUserQuestion", map[string]any{"questions": []any{map[string]any{"question": "Which one?"}}})
+	cases := []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"a question in the first reply behind a large startup", []string{cPrompt("go"), startup(5 * TailBytes), question}, "q1"},
+		{"a reply's calls on both sides of the first read", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", map[string]any{"command": half}), cReply("msg_1", "t2", "Read", map[string]any{"path": half})}, "t1,t2"},
+		{"a large result between two calls of one reply", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Read", nil), cResult("t1", false, strings.Repeat("r", 2*TailBytes)), cReply("msg_1", "t2", "Bash", nil)}, "t2"},
+		{"a last line longer than the first read", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Write", map[string]any{"content": strings.Repeat("x", TailBytes+1024)})}, "t1"},
+		{"a call just inside the limit", []string{cPrompt("go"),
+			cReply("msg_1", "t1", "Bash", nil), startup(PendingMaxBytes - 2*TailBytes)}, "t1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ReadPendingCalls(writeLines(t, tc.lines...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ids := pendingIDsOf(got); ids != tc.want {
+				t.Errorf("pending = %q, want %q", ids, tc.want)
+			}
+		})
+	}
+}
+
+// TestReadPendingCallsReadsOnce: a transcript whose last TailBytes settle the
+// answer is read once and no further back.
+func TestReadPendingCallsReadsOnce(t *testing.T) {
+	f, size := recording(startup(4*TailBytes), cPrompt("go"), cReply("msg_1", "t1", "Bash", nil))
+	got, err := pendingFrom(f, size)
+	if err != nil || pendingIDsOf(got) != "t1" {
+		t.Fatalf("pending = %v, %v; want t1", got, err)
+	}
+	if f.lowest != size-TailBytes || f.bytes != TailBytes {
+		t.Errorf("read %d bytes from offset %d of %d, want one read of the last %d", f.bytes, f.lowest, size, TailBytes)
+	}
+}
+
+// TestReadPendingCallsFileGrows: a line written after the first read, here the
+// answer to the open call, doesn't change the answer.
+func TestReadPendingCallsFileGrows(t *testing.T) {
+	f, size := recording(cPrompt("go"), startup(3*TailBytes), cReply("msg_1", "t1", "Bash", nil))
+	grown := 0
+	f.onRead = func(f *recordingFile) {
+		// Before the first read past the first TailBytes.
+		if f.bytes == TailBytes && grown == 0 {
+			f.data = append(f.data, cResult("t1", false, strings.Repeat("a", TailBytes))+"\n"...)
+			grown++
+		}
+	}
+	got, err := pendingFrom(f, size)
+	if err != nil || pendingIDsOf(got) != "t1" {
+		t.Errorf("pending = %v, %v; want t1 as the file stood when it was opened", got, err)
+	}
+	if grown != 1 {
+		t.Fatalf("the file grew %d times, want once", grown)
+	}
+}
+
+// TestPendingReaderRemembers: an unchanged transcript is answered from the
+// last read, whatever the answer was, and a changed one is read again.
+func TestPendingReaderRemembers(t *testing.T) {
+	var r PendingReader
+	p := writeLines(t, cPrompt("go"), cReply("msg_1", "t1", "Bash", nil), startup(PendingMaxBytes))
+	if _, err := r.Read(p); !errors.Is(err, ErrPendingUnknown) {
+		t.Fatalf("err = %v, want ErrPendingUnknown", err)
+	}
+	first := r.seen[p]
+	if _, err := r.Read(p); !errors.Is(err, ErrPendingUnknown) {
+		t.Errorf("remembered err = %v, want ErrPendingUnknown", err)
+	}
+	if r.seen[p] != first {
+		t.Error("an unchanged transcript was read again")
+	}
+
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(cPrompt("next") + "\n" + cReply("msg_2", "t2", "Bash", nil) + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Read(p); err != nil || pendingIDsOf(got) != "t2" {
+		t.Errorf("after it grew, pending = %v, %v; want t2", got, err)
+	}
+
+	// The same size with another time is read again too.
+	second := r.seen[p]
+	if err := os.Chtimes(p, time.Now(), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(p); err != nil || r.seen[p] == second {
+		t.Errorf("a transcript with a new modification time wasn't read again (err %v)", err)
+	}
+
+	r.Sweep()
+	if r.seen[p] == nil {
+		t.Error("a transcript read since the last sweep was forgotten")
+	}
+	r.Sweep()
+	if r.seen[p] != nil {
+		t.Error("a transcript no longer read is still remembered")
+	}
+
+	// A read that failed is never remembered.
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(p); err == nil || errors.Is(err, ErrPendingUnknown) || len(r.seen) != 0 {
+		t.Errorf("a missing transcript gave err %v and is remembered as %v", err, r.seen)
+	}
+}
+
+// BenchmarkReadPendingCalls is what one read costs: settled in the first
+// TailBytes, not settled within PendingMaxBytes, and the second one answered
+// from memory.
+func BenchmarkReadPendingCalls(b *testing.B) {
+	write := func(lines ...string) string {
+		p := filepath.Join(b.TempDir(), "t.jsonl")
+		if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		return p
+	}
+	var small []string
+	for i := 0; i < PendingMaxBytes/4096+64; i++ {
+		small = append(small, cResult("other", false, strings.Repeat("r", 4096)))
+	}
+	near := write(append(small, cPrompt("go"), cReply("msg_1", "t1", "Bash", nil))...)
+	far := write(append([]string{cReply("msg_1", "t1", "Bash", nil)}, small...)...)
+	b.Run("settled in the first read", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := ReadPendingCalls(near); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("unknown at the limit", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if _, err := ReadPendingCalls(far); !errors.Is(err, ErrPendingUnknown) {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("unknown at the limit, unchanged", func(b *testing.B) {
+		var r PendingReader
+		for i := 0; i < b.N; i++ {
+			if _, err := r.Read(far); !errors.Is(err, ErrPendingUnknown) {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
+// TestReadPendingCallsCutTail: when the last PendingMaxBytes don't reach back
+// to the last turn's calls, the answer is unknown, never "nothing pending"; a
+// cut tail that does reach them is read as usual.
+func TestReadPendingCallsCutTail(t *testing.T) {
+	big := strings.Repeat("x", PendingMaxBytes+1024)
+	half := strings.Repeat("y", PendingMaxBytes*2/3)
+	filler := cPrompt(strings.Repeat("z", PendingMaxBytes))
 	unknown := []struct {
 		name  string
 		lines []string
