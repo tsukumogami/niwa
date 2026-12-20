@@ -216,10 +216,15 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 		}
 		return sessionCandidate{SessionID: activitySessionID, InstanceName: filepath.Base(inst), InstancePath: inst, WorkspaceRoot: root}
 	}
+	check := func(c sessionCandidate) ([]string, error) {
+		b := newCleanupBlockers("target", c.InstanceName)
+		ids := cleanupSharedCheck(c, readCleanupSharing(c), b)
+		return ids, b.refusal()
+	}
 
 	t.Run("CLAUDE_CONFIG_DIR absolute", func(t *testing.T) {
 		c := setup(t, t.TempDir())
-		ids, err := cleanupSharedCheck(c, "target")
+		ids, err := check(c)
 		if err != nil {
 			t.Fatalf("refused: %v", err)
 		}
@@ -230,7 +235,7 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	for _, v := range []string{"rel-claude", "~/claude"} {
 		t.Run("CLAUDE_CONFIG_DIR="+v, func(t *testing.T) {
 			c := setup(t, v)
-			_, err := cleanupSharedCheck(c, "target")
+			_, err := check(c)
 			var ref *workerRefusal
 			if !errors.As(err, &ref) {
 				t.Fatalf("err = %v, want a refusal", err)
@@ -243,7 +248,7 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	t.Run("no home", func(t *testing.T) {
 		c := setup(t, "")
 		userHomeDir = func() string { return "" }
-		_, err := cleanupSharedCheck(c, "target")
+		_, err := check(c)
 		var ref *workerRefusal
 		if !errors.As(err, &ref) || ref.State != retaskStateUnknown {
 			t.Fatalf("err = %v, want a state-unknown refusal", err)
