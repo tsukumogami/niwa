@@ -70,6 +70,11 @@ const (
 // each gate copies it when it is built.
 var defaultRemovalGateBudget = 30 * time.Second
 
+// removalGateNow is the clock a gate's budget is counted on. A variable so a
+// test can spend the budget without the host's load deciding how fast. A run's
+// own timeout and the pass's deadline stay on the real clock.
+var removalGateNow = time.Now
+
 // removalGate is one removal pass's pre-removal runs. It loads
 // [session.before_remove] once, on the first question that needs it, and holds
 // the pass's budget. Each pass builds its own, so each has its own budget and
@@ -159,9 +164,9 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 	}
 
 	if g.started.IsZero() {
-		g.started = time.Now()
+		g.started = removalGateNow()
 	}
-	remaining := g.budget - time.Since(g.started)
+	remaining := g.budget - removalGateNow().Sub(g.started)
 	if remaining <= 0 {
 		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("this step's %s before_remove time ran out before it could ask", g.budget)
@@ -182,7 +187,7 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 		g.secrets.get(g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
 			fmt.Fprintln(g.out, line)
 		})
-		remaining = g.budget - time.Since(g.started)
+		remaining = g.budget - removalGateNow().Sub(g.started)
 		if !g.deadline.IsZero() {
 			remaining = min(remaining, time.Until(g.deadline))
 		}

@@ -2114,6 +2114,13 @@ fixed; it can never make niwa remove one it would have kept without it. Every
 reap says so with the lines above, so a broken command shows up the first time it
 matters.
 
+That covers what `sh` itself exits with, and nothing before it. A command that
+ends in `; exit 0` allows the removal even when the check in front of it failed
+or something other than niwa killed it, because the shell carries on and exits
+0. (niwa's own timeout kills the shell with the check, so that still keeps.)
+Let the check's own status be the answer: make it the last thing the command
+runs, or start it with `exec`.
+
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed. One step's runs are sequential and share a 30-second budget: each run's
 timeout is cut to what is left of it, and a path whose run would start after it
