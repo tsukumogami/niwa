@@ -183,7 +183,9 @@ sessions a turn of its own when their koto wait comes true. A session that
 has ended is started again with its turn; one that is up but idle, with no
 dialog open, nothing in the background, no message queued and no person's
 turn in the last 15 minutes, is stopped and resumed with it, the way niwa
-retask does it. on shows these terms before it asks for the code, and the
+retask does it. A session with a terminal attached is never stopped: niwa
+holds its turn until the terminal is gone. on shows these terms before it
+asks for the code, and the
 marker records which terms were accepted: a marker written under older
 terms still wakes ended sessions but stops no running one. on refuses,
 writing nothing, unless niwa places its caller as a person at a terminal,
