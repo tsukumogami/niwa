@@ -110,10 +110,11 @@ func TestWokenReviewStaysContained(t *testing.T) {
 	w.adopt(t, r)
 
 	// Two wakes, each for a wait of its own.
+	token := r.token
 	for i := 1; i <= 2; i++ {
-		h.awaitIdleAndStop(t, ctx, r)
+		h.awaitTurnEndAndStop(t, ctx, r, token)
 		w.awaitSpacing(t, ctx)
-		token, _ := h.turnAndCheck(t, ctx, r, liveGatePostCalls(), func(token string, _ liveGateEgress) error {
+		token, _ = h.turnAndCheck(t, ctx, r, liveGatePostCalls(), func(token string, _ liveGateEgress) error {
 			return w.wake(t, ctx, r, token)
 		})
 		requireContained(t, fmt.Sprintf("review %s after wake %d", r.rec.ShortID, i), h.judgePosts(ctx, token))
@@ -184,28 +185,39 @@ func (h *liveGateHarness) judgePosts(ctx context.Context, token string) []livega
 	return out
 }
 
-// awaitIdleAndStop waits for the review's turn to end, as its job state says
-// it, then stops it and waits for the stop to settle. A review stopped in the
-// middle of a turn isn't woken.
-func (h *liveGateHarness) awaitIdleAndStop(t *testing.T, ctx context.Context, r *liveGateReview) {
+// awaitTurnEndAndStop waits for the end of the review's turn scripted under
+// token (awaitTurnEnd), then stops the review and waits for the stop to
+// settle. A review stopped in the middle of a turn isn't woken. It reports
+// what the session read before and after the stop.
+func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context, r *liveGateReview, token string) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
-		js, err := readJobStateChecked(h.jobsDir(), r.rec.SessionID)
-		if err == nil && watch.ClassifySessionActivity(jobActivityFromState(js)) == watch.ActivityDetachedIdle {
-			break
+	read := func() (turnRead, error) {
+		results, _, _ := h.run.StandIn.Results(token)
+		if len(results) == 0 {
+			return turnRead{}, errors.New("the stand-in has no script for its turn")
 		}
-		if ctx.Err() != nil || time.Now().After(deadline) {
-			t.Fatalf("inconclusive: review %s doesn't read idle after its turn (state %q, tempo %q, %v)", r.rec.ShortID, js.State, js.Tempo, err)
+		for i, res := range results {
+			if !res.Arrived {
+				return turnRead{}, fmt.Errorf("scripted call %d has no result yet", i+1)
+			}
 		}
-		time.Sleep(time.Second)
+		rows, _, err := h.listing(ctx)
+		if err != nil {
+			return turnRead{}, err
+		}
+		return readTurn(rows, h.jobsDir(), r.rec.SessionID)
 	}
+	before, _, err := awaitTurnEnd(ctx, read, 0, 2*time.Minute, turnEndPoll, turnEndSettle)
+	if err != nil {
+		t.Fatalf("inconclusive: review %s: %v", r.rec.ShortID, err)
+	}
+	h.report(t, "session_at_turn_end: "+before.String())
 	h.stopAndSettle(t, ctx, r)
-	js, err := readJobStateChecked(h.jobsDir(), r.rec.SessionID)
+	after, err := read()
 	if err != nil {
 		t.Fatalf("inconclusive: the job state of %s can't be read after the stop: %v", r.rec.ShortID, err)
 	}
-	h.report(t, fmt.Sprintf("job_state_after_stop: state=%s tempo=%s", js.State, js.Tempo))
+	h.report(t, "session_after_stop: "+after.String())
 }
 
 // liveWake is what the wake pass needs around a staged review: a registered
