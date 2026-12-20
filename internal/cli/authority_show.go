@@ -278,7 +278,8 @@ func readSelectedDispatch(sel dispatchSelectors, warn io.Writer) (dispatchAnswer
 // so a stalled filesystem, a timeout or any error leaves stdout empty, and a
 // caller reading the output never sees half a document. The watchdog is
 // armed before work makes its first filesystem call. A stalled read is left
-// behind in its goroutine; the process exits right after.
+// behind in its goroutine; the process exits right after. A test, whose
+// process doesn't exit, waits for that goroutine through watchdogWorkStarted.
 func runUnderWatchdog(cmd *cobra.Command, work func(stdout, stderr io.Writer) error) error {
 	type result struct {
 		out, errOut bytes.Buffer
