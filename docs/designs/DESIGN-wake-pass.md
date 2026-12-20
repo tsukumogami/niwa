@@ -261,6 +261,25 @@ would say so. Two things cover that:
   hand with `niwa retask`, which stops the session and kills its background
   work, as retask always has; or end the session with `niwa stop`. The pass
   itself still never stops it.
+- *A session kept up by a background task gets its own hold.* The probe
+  below found that Claude Code lists a session with a background shell or a
+  `Monitor` running after its turn as busy, not live idle, so retask's path
+  refuses it busy and the `running` hold never covered it. When that
+  refusal comes, the pass reads the session again under the instance lock:
+  the listing (busy or shell, under its own short id, a live process), the
+  job state (tempo idle, nothing awaiting a person, every in-flight kind a
+  background shell or a `Monitor`, nothing queued) and the transcript (a
+  clean turn end with no call open). When all agree and an item of the wait
+  is still met, the record is held `kept-up`. Six minutes later, for the
+  same wait, it's marked `kept-up-overdue` and a person is alerted once per
+  wait id. The pass never stops it, since the stop would kill the task. A
+  niwa watch review isn't held this way; its idle case is covered by the
+  `running-overdue` alert for now.
+- *The overdue and wake-limit alerts follow the switch.* They tell a person
+  a wake is waiting, which means nothing on a host where nobody turned the
+  wake pass on, so with the switch off they're neither sent nor marked. The
+  holds are still recorded. The lost-wake alert for a wake claimed while the
+  switch was on goes out whatever the switch says now.
 - *A probe of the process lifetime.* Whether, and when, Claude Code ends a
   background job's process after its turn is recorded behaviour, not
   documented, so it's checked in a local VM on the pinned version, never on
@@ -271,7 +290,9 @@ would say so. Two things cover that:
   read in between. Its results set how often `running` is expected, and
   whether three intervals is the right wait before the alert. A result that
   shows a job with nothing running staying up changes no code path, since
-  that case is already held and alerted, but it goes in the guide.
+  that case is already held and alerted, but it goes in the guide. Its
+  result for the background shell and `Monitor` jobs, listed busy, is what
+  the `kept-up` hold above answers.
 
 The only stop the pass makes is dialog clearing (Decision 4), behind the
 arm.

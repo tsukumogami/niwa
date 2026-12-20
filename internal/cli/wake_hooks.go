@@ -54,6 +54,13 @@ const (
 	// wakeReasonRunningOverdue marks a running hold that has stood for the
 	// same wait for wakeRunningOverdue: a person is alerted.
 	wakeReasonRunningOverdue = "running-overdue"
+	// wakeReasonKeptUp holds a dispatched session whose turn is over and
+	// that only a background shell or a Monitor keeps up (wake_keptup.go):
+	// the pass never stops it, since the stop would kill that task.
+	wakeReasonKeptUp = "kept-up"
+	// wakeReasonKeptUpOverdue marks a kept-up hold that has stood for the
+	// same wait for wakeRunningOverdue: a person is alerted.
+	wakeReasonKeptUpOverdue = "kept-up-overdue"
 	// wakeReasonNotArmed holds a live session waiting on a question dialog
 	// whose need was settled, on a host no person armed: the wake clears such
 	// a dialog only on an armed host, and retaskCore refuses the stop without
@@ -774,6 +781,79 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 	w.readCount(s, rec, w.now().UTC())
 	// hold's error is its refusal, which the run already has.
 	_ = w.hold(s, rec, met, h)
+}
+
+// settleKeptUp records the kept-up hold for a dispatched session retaskCore
+// refused busy, or state-unknown, before any hook ran, when the session's
+// turn is over and only a background shell or a Monitor keeps it up. As
+// settleReviewRefusal does, it takes the instance lock itself, reads the
+// record and the wait again, and holds. It stops and sends nothing, and
+// does nothing when the lock is taken, a read can't tell, or the session
+// isn't kept up that way: the run's refusal stands and is logged as before.
+// It returns the reason the hold recorded, or "" when it recorded none.
+func (w *wakeRun) settleKeptUp(ctx context.Context, v workerView, reason string) string {
+	if w.review != nil || w.logged != "" || w.claimed || w.reached {
+		return ""
+	}
+	if reason != retaskBusy && reason != retaskStateUnknown {
+		return ""
+	}
+	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	if err != nil {
+		return ""
+	}
+	if release != nil {
+		defer release()
+	}
+	if !wakeKeptUpRead(ctx, v) {
+		return ""
+	}
+	s := workerSnapshot{View: v}
+	rec, err := w.readRecord()
+	if err != nil {
+		return ""
+	}
+	if rec != nil && rec.State == wake.StateClaimed {
+		// Under the lock a claim is a dead one, as PreStop has it.
+		_ = w.spend(s, *rec)
+		return ""
+	}
+	met, err := w.checkWait(s)
+	if err != nil {
+		return ""
+	}
+	now := w.now().UTC()
+	w.readCount(s, rec, now)
+	h := w.keptUpHold(rec, now)
+	var hr *retaskHookRefusal
+	if err := w.hold(s, rec, met, h); errors.As(err, &hr) && hr.Reason == h.reason {
+		return h.reason
+	}
+	return ""
+}
+
+// keptUpHold is runningHold for a kept-up session: kept-up, marked
+// kept-up-overdue once wakeRunningOverdue has passed since a kept-up hold
+// for the same wait began, keeping that time.
+func (w *wakeRun) keptUpHold(rec *wake.Record, now time.Time) heldFor {
+	kept := heldFor{reason: wakeReasonKeptUp, detail: "the session's turn is over and a background shell or Monitor keeps it up; the wake pass never stops it, and wakes it once its process ends"}
+	if rec == nil || rec.State != wake.StateHeld || rec.WaitID != w.target.WaitID || rec.HeldSince == nil {
+		return kept
+	}
+	switch rec.Reason {
+	case wakeReasonKeptUpOverdue:
+	case wakeReasonKeptUp:
+		if now.Sub(*rec.HeldSince) < wakeRunningOverdue {
+			return kept
+		}
+	default:
+		return kept
+	}
+	return heldFor{
+		reason: wakeReasonKeptUpOverdue,
+		detail: fmt.Sprintf("a background shell or Monitor has kept the session up past three passes with a met item of wait %s; the pass alerts a person over the alert route, when one is set", w.target.WaitID),
+		since:  rec.HeldSince,
+	}
 }
 
 // switchOffHold is the hold the switch off gives.

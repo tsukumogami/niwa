@@ -32,9 +32,13 @@ const (
 // session with no launch record), and passCore in retaskCore's place.
 type wakePassFixture struct {
 	*answerFixture
-	cores   []string   // the session ids handed to retaskCore
-	sent    int        // turns passCore would have sent
-	refusal error      // when set, passCore refuses with it and runs no hook
+	cores   []string // the session ids handed to retaskCore
+	sent    int      // turns passCore would have sent
+	refusal error    // when set, passCore refuses with it and runs no hook
+	// refusalState is the refusal's state word, concurrency when empty.
+	refusalState string
+	// keptUp is what the kept-up read answers.
+	keptUp  bool
 	mu      sync.Mutex // guards cores, sent and prompts: the pass delivers at once
 	prompts []string   // the turn each sent wake carried
 	// state is the worker state passCore hands the hooks: stopped unless a
@@ -52,8 +56,14 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 	writeFillInMapping(t, f.root, passWatchSession, f.inst, "watch")
 	writeFillInMapping(t, f.root, passNoRecordSession, f.inst, workspace.MappingOriginDispatch)
 
-	oldResolve, oldCore := wakeResolve, wakeRetaskCore
-	t.Cleanup(func() { wakeResolve, wakeRetaskCore = oldResolve, oldCore })
+	oldResolve, oldCore, oldKeptUp := wakeResolve, wakeRetaskCore, wakeKeptUpRead
+	t.Cleanup(func() { wakeResolve, wakeRetaskCore, wakeKeptUpRead = oldResolve, oldCore, oldKeptUp })
+	// No session reads kept up unless a test says so.
+	wakeKeptUpRead = func(context.Context, workerView) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.keptUp
+	}
 	// No limit applies unless a test sets one: nobody has typed in the
 	// session, its unit isn't marked over and nobody stopped it.
 	oldPerson, oldOver, oldPurpose := wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose
@@ -73,7 +83,11 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 		f.cores = append(f.cores, v.SessionID)
 		f.mu.Unlock()
 		if f.refusal != nil {
-			return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, f.refusal
+			state := f.refusalState
+			if state == "" {
+				state = retaskConcurrency
+			}
+			return retaskResult{Outcome: retaskRefused, State: state}, f.refusal
 		}
 		f.mu.Lock()
 		state := f.state

@@ -48,7 +48,10 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 		{wakeReasonUnitOver, nil, "; its unit is marked over, and the removal takes the unit"},
 		{wakeReasonRunning, nil, "; still running; woken once its process ends"},
 		{wakeReasonRunningOverdue, nil, "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session" +
-			"; no alert sent: no alert route is set"},
+			"; no alert sent: the wake pass is off on this host"},
+		{wakeReasonKeptUp, nil, "; its turn is over and a background shell or Monitor keeps it up; woken once its process ends"},
+		{wakeReasonKeptUpOverdue, nil, "; a background shell or Monitor has kept it up past three passes with a met wait: look at the session and end the background task if it is done, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session" +
+			"; no alert sent: the wake pass is off on this host"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.reason, func(t *testing.T) {

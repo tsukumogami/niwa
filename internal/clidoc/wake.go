@@ -58,6 +58,8 @@ const (
 	WakeHoldSwitchOff        = "switch-off"
 	WakeHoldRunning          = "running"
 	WakeHoldRunningOverdue   = "running-overdue"
+	WakeHoldKeptUp           = "kept-up"
+	WakeHoldKeptUpOverdue    = "kept-up-overdue"
 	WakeHoldAlreadyWoken     = "already-woken"
 	WakeHoldOutcomeLost      = "outcome-lost"
 	WakeHoldWaitChanged      = "wait-changed"
@@ -78,7 +80,9 @@ const (
 var wakeHoldReasons = []Reason{
 	{WakeHoldSwitchOff, "The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake"},
 	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing"},
-	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route"},
+	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on"},
+	{WakeHoldKeptUp, "The session's turn is over and only a background shell or Monitor keeps its process up, so Claude Code lists it busy; the wake pass never stops it, since the stop would kill that task, and wakes it once its process ends"},
+	{WakeHoldKeptUpOverdue, "The session has been held kept-up for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on"},
 	{WakeHoldAlreadyWoken, "The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent"},
 	{WakeHoldOutcomeLost, "A run claimed the wait and ended before it settled; the wait is spent and gets no wake"},
 	{WakeHoldWaitChanged, "Read again under the lock, the session's wait is no longer the one the pass read"},
@@ -86,7 +90,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldCantTell, "niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under"},
 	{WakeHoldRecordUnreadable, "The session's wake record can't be read or written"},
 	{WakeHoldStoppedOnPurpose, "A person stopped the session with niwa stop; their next turn in it releases the hold"},
-	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold"},
+	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on"},
 	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
