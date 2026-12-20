@@ -304,6 +304,22 @@ func TestReviewEditRefusesStagedCallers(t *testing.T) {
 				t.Fatal("the store changed")
 			}
 		})
+		// The editor is a program the caller's environment names; a caller
+		// edit refuses never gets it run.
+		t.Run(tc.name+" with --editor", func(t *testing.T) {
+			f, before := setupReviewEdit(t)
+			tc.setup(t, f)
+			mark := filepath.Join(t.TempDir(), "mark")
+			t.Setenv("EDITOR", writeStubEditor(t, mark, "true"))
+			_, err := f.edit(reviewEdit{Editor: true, Verdict: reviewdraft.VerdictApprove})
+			refused(t, err, clidoc.ReasonCallerInStagedInstance, tc.says)
+			if _, err := os.Lstat(mark); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the editor ran for a refused caller (%v)", err)
+			}
+			if f.load(t).Approval().Digest() != before.Digest {
+				t.Fatal("the store changed")
+			}
+		})
 	}
 }
 
@@ -356,6 +372,14 @@ func TestPrintWatchReviewCheckBlock(t *testing.T) {
 	var out bytes.Buffer
 	if err := printWatchReview(&out, doc); err != nil {
 		t.Fatal(err)
+	}
+	idn := reviewdraft.CheckText("[x](https://\uff45xample.com/)", nil)
+	var idnOut bytes.Buffer
+	if err := printWatchReview(&idnOut, clidoc.WatchReview{Body: "x", Check: reviewCheckDoc(idn)}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(idnOut.String(), "  link to xn--xample-hy68a.com (body, line 1), a non-ASCII host shown in punycode\n") {
+		t.Fatalf("a full-width host isn't shown in punycode and named:\n%s", idnOut.String())
 	}
 	want := "body:\n| check before sending:\n|   nothing to check\n| <!-- x --> @bob ![i](https://img.example/a.png)\n| /lgtm\n" +
 		"check before sending:\n" +

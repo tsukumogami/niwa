@@ -1612,7 +1612,10 @@ when nothing was found:
 
 The text form prints the same entries in a `check before sending:` block
 after the text, with no margin, or `nothing to check` when every array is
-empty.
+empty. A link whose host has a punycode label also says it's a non-ASCII
+host shown in punycode. Hosts aren't mapped first, so a full-width or
+other look-alike host shows as `xn--`, never as the ASCII host it
+imitates.
 
 `niwa watch review edit <name>` replaces the captured copy's text, its
 verdict, or both. It never captures and never reads the review's instance:

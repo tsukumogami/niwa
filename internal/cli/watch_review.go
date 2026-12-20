@@ -372,7 +372,13 @@ func writeReviewCheck(b *strings.Builder, c clidoc.ReviewCheck) {
 		if l.Kind == reviewdraft.LinkKindImage {
 			verb = "image from"
 		}
-		fmt.Fprintf(b, "  %s %s %s\n", verb, host, at(l.ReviewCheckPlace))
+		// A host with a punycode label is internationalized: said in words,
+		// so a look-alike of a familiar host can't pass unnoticed.
+		idn := ""
+		if strings.HasPrefix(host, "xn--") || strings.Contains(host, ".xn--") {
+			idn = ", a non-ASCII host shown in punycode"
+		}
+		fmt.Fprintf(b, "  %s %s %s%s\n", verb, host, at(l.ReviewCheckPlace), idn)
 	}
 	for _, m := range c.Mentions {
 		what := "mention"

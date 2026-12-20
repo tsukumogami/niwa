@@ -166,9 +166,12 @@ func TestASCIIHost(t *testing.T) {
 		"\u0430pple.com":      "xn--pple-43d.com",
 		"b\u00fccher.example": "xn--bcher-kva.example",
 		"[::1]":               "[::1]",
-		"%65vil.com":          "",
-		"a b.com":             "",
-		"":                    "",
+		// Full-width letters aren't mapped to ASCII: the host shows as
+		// punycode, never as the example.com it looks like.
+		"\uff45xample.com": "xn--xample-hy68a.com",
+		"%65vil.com":       "",
+		"a b.com":          "",
+		"":                 "",
 	} {
 		got, ok := asciiHost(in)
 		if got != want || ok != (want != "") {
