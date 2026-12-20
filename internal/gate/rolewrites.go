@@ -26,13 +26,15 @@ type place struct {
 }
 
 // placeOf returns where p writes, when p can mean one place only: neither p
-// nor env.Cwd has a .. in it; p, made absolute from env.Cwd, is below the
-// instance root, under the root's own name or with its links followed; and no
-// component below the root, the last included, is a symbolic link or one niwa
-// can't look at. Past a component that doesn't exist there can be no link.
-// Links above the root lead to the root whichever way they're read.
+// nor the session's directory nor env.Cwd has a .. in it; p, made absolute
+// from env.Cwd, is below the instance root, as env.Instance names it or with
+// the root's links followed; and no component below the root, the last
+// included, is a symbolic link or one niwa can't look at. Past a component
+// that doesn't exist there can be no link. niwa gate gives env.Instance with
+// its links followed, so there a path through a link above the root isn't
+// below it.
 func placeOf(p string, env PathEnv) (place, bool) {
-	if p == "" || !filepath.IsAbs(env.Instance) || hasDotDot(p) || hasDotDot(env.Cwd) {
+	if p == "" || !filepath.IsAbs(env.Instance) || env.CwdUp || HasDotDot(p) || HasDotDot(env.Cwd) {
 		return place{}, false
 	}
 	if !filepath.IsAbs(p) {
@@ -123,7 +125,7 @@ func LiftPath(p string, env PathEnv) string {
 // write, and lifts nothing.
 func FullLiftPath(p string, env PathEnv, entry bool) string {
 	full := fullPath(p, env, entry)
-	env.Cwd = ""
+	env.Cwd, env.CwdUp = "", false
 	return LiftPath(full, env)
 }
 

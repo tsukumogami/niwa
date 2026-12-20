@@ -73,7 +73,7 @@ const (
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
 	// reasonGateWriteFullPath is for a file an entry names, reached by a path
 	// or from a directory with a .. in it or a link on the way.
-	reasonGateWriteFullPath = "gate-write: there is a .. or a symbolic link on the way to this file, in the path or the directory it starts from, and no role lifts that; write the file's full path, with no .. and no link on the way"
+	reasonGateWriteFullPath = "gate-write: there is a .. or a symbolic link on the way to this file, in the path or the directory it starts from, and no role lifts that; write the file's full path, with no .. and no link on the way, and drop any cd with a .. in it"
 	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
 	// entry could lift: one protected only by a .niwa directory in a
 	// repository's checkout or its niwa worktree.

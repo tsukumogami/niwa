@@ -493,6 +493,7 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 	if filepath.IsAbs(p.Cwd) {
 		cwd = filepath.Clean(p.Cwd)
 	}
+	g.cwdUp = gate.HasDotDot(p.Cwd)
 	entry := gate.LogEntry{Call: gate.LogCallHook, Session: p.SessionID, Instance: g.instanceName(), Tool: p.ToolName}
 	r := g.route(p.ToolName, input, cwd)
 	if r.failure != "" {
@@ -516,6 +517,7 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 // diagnostics of the policy it decided on.
 func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry, []authority.RoleDiagnostic) {
 	g := newGateContext(dir, sessionID)
+	g.cwdUp = gate.HasDotDot(dir)
 	doc := gate.NewExplainDoc(sessionID)
 	entry := gate.LogEntry{Call: gate.LogCallExplain, Session: sessionID, Instance: g.instanceName(), Tool: tool, Verdict: gate.VerdictNone}
 	kinds := map[shellops.Kind]bool{}
@@ -577,6 +579,8 @@ type gateContext struct {
 	found     workspace.FoundInstance
 	inInst    bool
 	root      string
+	// cwdUp: the call's directory was given with a .. in it.
+	cwdUp bool
 
 	policy    gate.Policy
 	policyErr error
@@ -838,6 +842,7 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 		PATH:               filepath.SplitList(os.Getenv("PATH")),
 		NiwaBin:            niwaBin,
 		Cwd:                cwd,
+		CwdUp:              g.cwdUp,
 		WorktreeRepo:       gateWorktreeRepo(g.found.Instance),
 	}
 }

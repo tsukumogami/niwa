@@ -24,6 +24,10 @@ type PathEnv struct {
 	PATH            []string
 	NiwaBin         string
 	Cwd             string
+	// CwdUp: the session's directory was given with a .. in it, which Cwd may
+	// no longer show. Past a link, Cwd may then be another directory than the
+	// session's, so no role lifts a write, one to an absolute path included.
+	CwdUp bool
 	// NiwaConfigDir is the directory niwa reads its machine config from,
 	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
 	// tree beside ~/.config/niwa, which stays protected either way.
@@ -956,7 +960,7 @@ func resolvePath(p string) string {
 // so without one p is resolved once.
 func resolveReadings(p string) (byName, exact string) {
 	byName, dots := resolveLinks(filepath.Clean(p), true)
-	if !dots && !hasDotDot(p) {
+	if !dots && !HasDotDot(p) {
 		return byName, byName
 	}
 	exact, _ = resolveLinks(p, false)
@@ -996,7 +1000,7 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 		if err != nil || hops > maxLinkHops {
 			return filepath.Join(append([]string{next}, rest[i+1:]...)...), dots
 		}
-		dots = dots || hasDotDot(target)
+		dots = dots || HasDotDot(target)
 		if !filepath.IsAbs(target) {
 			target = joinRaw(cur, target)
 		}
@@ -1026,15 +1030,15 @@ func expandGlob(pattern, cwd string) (matches []string, over bool) {
 	}
 	clean := filepath.Clean(pattern)
 	matches, over = expandGlobPath(clean)
-	if over || !hasDotDot(pattern) {
+	if over || !HasDotDot(pattern) {
 		return matches, over
 	}
 	raw, over := expandGlobPath(pattern)
 	return append(matches, raw...), over
 }
 
-// hasDotDot reports a .. component in p.
-func hasDotDot(p string) bool {
+// HasDotDot reports a .. component in p.
+func HasDotDot(p string) bool {
 	for _, c := range strings.Split(p, string(filepath.Separator)) {
 		if c == ".." {
 			return true

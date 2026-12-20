@@ -136,7 +136,7 @@ func TestRoleWritesFullPathReason(t *testing.T) {
 	}
 	inHooks(lines, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantFullPath, "no role lifts")
-		wantVerdict(t, cmd+" with no role", decideWrite(t, cmd, inst, env, elsewhere), VerdictDeny, wantFullPath)
+		wantVerdict(t, cmd+" with no role", decideWrite(t, cmd, inst, env, elsewhere), VerdictDeny, wantFullPath, "drop any cd with a .. in it")
 	})
 }
 
@@ -178,8 +178,11 @@ func TestRoleWritesOtherReasonsFirst(t *testing.T) {
 	}
 }
 
-// Links above the instance root don't matter: a path below the root as niwa
-// has it, or below the root with its links resolved, is lifted in both.
+// The hook finds the instance root with its links followed, so under a linked
+// parent directory a path is lifted written that way, and one through the
+// link, or relative to a directory reached through it, is refused. The reason
+// says to write it with no link on the way. TestGateHookRoleWritesUnderALinkedParent
+// runs the hook.
 func TestRoleWritesUnderALinkedParent(t *testing.T) {
 	env, real := roleWritesFixture(t)
 	real, err := filepath.EvalSymlinks(real)
@@ -206,21 +209,24 @@ func TestRoleWritesUnderALinkedParent(t *testing.T) {
 			"ln -s a.sh H/b.sh",
 		}
 	}
-	for _, tc := range []struct{ root, dir string }{{linked, linked}, {linked, real}, {real, real}} {
-		e := env
-		e.Instance, e.WorkspaceRoot = tc.root, filepath.Dir(tc.root)
-		inHooks(lines(tc.dir), func(cmd string) {
-			v := decideWrite(t, cmd, tc.dir, e, b)
-			wantVerdict(t, cmd+" in "+tc.dir, v, VerdictNone)
-			if v.Rule != "role:upkeep" {
-				t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
-			}
-		})
-	}
-	// Neither spelling: the root is known by its own name only.
 	e := env
 	e.Instance, e.WorkspaceRoot = real, filepath.Dir(real)
-	wantVerdict(t, "another spelling of the root", decideWrite(t, "echo x > "+hooksRel+"/a.sh", linked, e, b), VerdictDeny, wantFullPath)
+	inHooks(lines(real), func(cmd string) {
+		v := decideWrite(t, cmd, real, e, b)
+		wantVerdict(t, cmd, v, VerdictNone)
+		if v.Rule != "role:upkeep" {
+			t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
+		}
+	})
+	inHooks([]string{"echo x > " + real + "/H/a.sh", "cd '" + real + "' && cd H && rm pre.sh"}, func(cmd string) {
+		wantVerdict(t, cmd+" from the linked root", decideWrite(t, cmd, linked, e, b), VerdictNone)
+	})
+	inHooks(lines(linked), func(cmd string) {
+		wantVerdict(t, cmd+" from the linked root", decideWrite(t, cmd, linked, e, b), VerdictDeny, wantFullPath)
+	})
+	inHooks([]string{"echo x > " + linked + "/H/a.sh", "cd '" + linked + "' && cd H && rm pre.sh"}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, real, e, b), VerdictDeny, wantFullPath)
+	})
 }
 
 // A component niwa can't look at means no lift, whatever is below it.

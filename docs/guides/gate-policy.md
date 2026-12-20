@@ -596,8 +596,10 @@ A path is lifted only when it can mean one place. No part of it below the
 instance root may be a symbolic link, the last name included, and there may
 be no `..` in the path, in the directory the session stands in or in one a
 `cd` on the line names. The same goes for what `mv` moves and for each name a
-copy into a directory creates there. Links above the instance root don't
-matter: the root may be written by its own name or with its links followed.
+copy into a directory creates there. The instance root itself has to be
+written with its links followed. When `/home/me/ws` is a link to `/data/ws`,
+write `/data/ws/inst/public/dot-niwa/.niwa/hooks/pre.sh`: the same path under
+`/home/me/ws` is refused, and so is a relative path from a directory there.
 
 So `../pre.sh` is refused, and so is any path through a link, even where the
 file is one the role could write. The reason then says to write the file's
