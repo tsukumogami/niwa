@@ -1,6 +1,7 @@
 package removal
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,11 +27,15 @@ func writePresenceEntry(t *testing.T, jobsDir, body string) string {
 	return path
 }
 
-// rootWithMode returns a fresh jobs root set to mode, so a row doesn't depend
-// on the runner's umask.
+// rootWithMode returns a fresh jobs root set to mode, with the user's own
+// primary group, so a row doesn't depend on the runner's umask or on the
+// group a temporary directory inherits.
 func rootWithMode(t *testing.T, mode os.FileMode) string {
 	t.Helper()
 	jobs := t.TempDir()
+	if err := os.Chown(jobs, -1, os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(jobs, mode); err != nil {
 		t.Fatal(err)
 	}
@@ -59,14 +64,6 @@ func TestSessionStatePresence(t *testing.T) {
 			return jobs
 		}, SessionLive, nil},
 		{"no entry at all", func(t *testing.T) string { return rootWithMode(t, 0o700) }, SessionGone, nil},
-		// Under umask 002 the root is group-writable, with the user's own
-		// group: trusted, so the session reads as usual.
-		{"no entry under a root its own group can write", func(t *testing.T) string { return rootWithMode(t, 0o775) }, SessionGone, nil},
-		{"an entry under a root its own group can write", func(t *testing.T) string {
-			jobs := rootWithMode(t, 0o775)
-			writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
-			return jobs
-		}, SessionLive, nil},
 		{"an entry that doesn't decode", func(t *testing.T) string {
 			jobs := rootWithMode(t, 0o700)
 			writePresenceEntry(t, jobs, `{"sessionId":`)
@@ -140,6 +137,54 @@ func TestSessionStatePresence(t *testing.T) {
 			}
 			if tc.want == SessionUnreadable && !strings.Contains(strings.ToLower(reason), "claude") {
 				t.Errorf("reason %q doesn't name the agent", reason)
+			}
+		})
+	}
+}
+
+// Under umask 002 a jobs root is group-writable. With the user's private
+// group it is trusted, so the session reads as usual. The user's primary
+// group shared with other accounts (macOS's staff, a Linux host's users)
+// isn't, with chmod g-w as the way out, and nor is a group whose members
+// can't be read. Each root's group is the user's primary group, the group the
+// old same-gid rule trusted.
+func TestSessionStateGroupWritableRoot(t *testing.T) {
+	rootWayOut := []string{"Claude Code's jobs directory", "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", "niwa destroy <name>"}
+	privateGroup := func(uint32) (bool, error) { return true, nil }
+	sharedGroup := func(uint32) (bool, error) { return false, nil }
+	unreadableGroup := func(uint32) (bool, error) { return false, errors.New("/etc/group can't be read") }
+	for _, tc := range []struct {
+		name   string
+		entry  bool
+		group  func(uint32) (bool, error)
+		want   SessionVerdict
+		reason []string
+	}{
+		{"no entry, a private group", false, privateGroup, SessionGone, nil},
+		{"an entry, a private group", true, privateGroup, SessionLive, nil},
+		{"no entry, a shared group", false, sharedGroup, SessionUnreadable,
+			append([]string{"writable by its group", "isn't the user's private group", "chmod g-w "}, rootWayOut...)},
+		{"an entry, a shared group", true, sharedGroup, SessionUnreadable,
+			append([]string{"writable by its group", "chmod g-w "}, rootWayOut...)},
+		{"a group whose members can't be read", false, unreadableGroup, SessionUnreadable,
+			append([]string{"writable by its group", "can't be read", "chmod g-w "}, rootWayOut...)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jobs := rootWithMode(t, 0o775)
+			if tc.entry {
+				writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
+			}
+			got, reason := SessionState(LivenessEnv{JobsDir: jobs, GroupIsPrivate: tc.group}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+			if got != tc.want {
+				t.Fatalf("verdict = %v (%q), want %v", got, reason, tc.want)
+			}
+			for _, want := range tc.reason {
+				if !strings.Contains(reason, want) {
+					t.Errorf("reason %q doesn't name %q", reason, want)
+				}
+			}
+			if tc.want == SessionUnreadable && !strings.HasSuffix(reason, jobs) {
+				t.Errorf("reason %q doesn't end with the jobs directory %s", reason, jobs)
 			}
 		})
 	}

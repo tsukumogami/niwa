@@ -38,6 +38,10 @@ type LivenessEnv struct {
 	IdleGrace time.Duration
 	// Now is the time the reading is as of.
 	Now time.Time
+	// GroupIsPrivate reports whether a group-writable jobs root's group is
+	// one no account but the person's own can use; nil reads this host's
+	// account files (GroupIsPrivate), the rule the vet before claude rm uses.
+	GroupIsPrivate func(gid uint32) (bool, error)
 }
 
 // LivenessUnit is the session a reading is about and the instance it ran in.
@@ -265,7 +269,11 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 		}
 		return SessionUnreadable, fmt.Sprintf("niwa can't find Claude Code's jobs directory (%s), so it can't tell whether the %s session was deleted; %s", why, ag, wayOut)
 	}
-	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), GroupIsPrivate)
+	groupPrivate := env.GroupIsPrivate
+	if groupPrivate == nil {
+		groupPrivate = GroupIsPrivate
+	}
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), groupPrivate)
 	switch p {
 	case jobstate.PresencePresent:
 		return SessionLive, ""
