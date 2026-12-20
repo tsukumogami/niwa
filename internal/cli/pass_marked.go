@@ -134,6 +134,20 @@ func mergeReach(a, b reach) reach {
 	return reachCut
 }
 
+// workingAgainReason is what the reap says of a session that works though it
+// was selected as stopped. A command that names the instance never saw it
+// stopped, so namedReason drops the "again" there.
+const workingAgainReason = "its session started working again"
+
+// namedReason is a stoppedLivenessOf reason as a command that names the
+// instance says it.
+func namedReason(reason string) string {
+	if reason == workingAgainReason {
+		return "its session is working"
+	}
+	return reason
+}
+
 // stoppedLiveness is a stopped unit's liveness, read under its instance's
 // lock. Every session mapped to the instance must be gone or a Claude
 // session that is listed and not working (its state isn't "working" and its
@@ -170,7 +184,7 @@ func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.
 		}
 		js, ok := jobstate.Find(jobsDir, m.SessionID)
 		if !ok || js.State == "working" || js.Tempo == "active" {
-			return removal.LivenessLive, "its session started working again"
+			return removal.LivenessLive, workingAgainReason
 		}
 		stopped = append(stopped, m.SessionID)
 	}
@@ -293,28 +307,40 @@ type markedVetRefusal struct {
 	Answer       string
 }
 
-// markedRemovals is a marked unit's session step: the unit's mapped Claude
-// sessions the pass's listing holds, which the reap will pass to claude rm,
-// each with its job directory vetted. It returns the sessions, or a keep
-// reason, or, when the vet fails, the refusal to record against the mark.
-func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, keepWhy, *markedVetRefusal) {
+// markedSessions is the unit's mapped Claude sessions the pass's listing
+// holds, none of them running, or the reason the unit keeps: a store or
+// listing that can't be read, or a session running in the instance under a
+// mapped id or any other.
+func (a *passActor) markedSessions(t passUnit) ([]claudeSessionRow, keepWhy) {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return nil, failedWhy("the session store can't be read, so its sessions can't be told: " + err.Error()), nil
+		return nil, failedWhy("the session store can't be read, so its sessions can't be told: " + err.Error())
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return nil, keepWhy{}, nil
+		return nil, keepWhy{}
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return nil, failedWhy("Claude Code's sessions could not be listed: " + err.Error()), nil
+		return nil, failedWhy("Claude Code's sessions could not be listed: " + err.Error())
 	}
 	remove, refused := listedRemovals(owners, rows)
 	if len(refused) > 0 {
-		return nil, heldWhy(refused[0]), nil
+		return nil, heldWhy(refused[0])
 	}
 	if why := runningHereWhy(rows, t.InstancePath, owners); why.Reason != "" {
+		return nil, why
+	}
+	return remove, keepWhy{}
+}
+
+// markedRemovals is a marked unit's session step: its markedSessions, which
+// the reap will pass to claude rm, each with its job directory vetted. It
+// returns the sessions, or a keep reason, or, when the vet fails, the refusal
+// to record against the mark.
+func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, keepWhy, *markedVetRefusal) {
+	remove, why := a.markedSessions(t)
+	if why.Reason != "" {
 		return nil, why, nil
 	}
 	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
@@ -471,7 +497,7 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 	defer a.close()
 	a.setup(ctx, []string{instancePath})
 	gate := newRemovalGate(workspaceRoot, step, reapStderr)
-	steps := unitSteps{gate: gate, onReap: newOnReapStep(workspaceRoot, reapStderr), tellsEnded: true}
+	steps := unitSteps{gate: gate, onReap: newOnReapStep(workspaceRoot, reapStderr), tellsEnded: true, byName: true}
 	if gate.active() {
 		steps.sessionIDs = sessionIDsByInstance(workspaceRoot)
 	}

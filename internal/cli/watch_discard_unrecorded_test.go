@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -242,7 +243,7 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
 				d.dismissSession(t)
 				realProcessListing(t)
-				hookIn(t, rec.InstancePath, "60")
+				hookIn(t, rec.InstancePath, time.Minute)
 			},
 			kept: []string{"liveness check"}, answer: clidoc.AnswerHeld,
 		},

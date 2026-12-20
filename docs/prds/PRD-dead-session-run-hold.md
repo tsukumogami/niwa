@@ -10,8 +10,11 @@ problem: |
 goals: |
   An instance whose session niwa has found ended, by the facts it already
   reads, is no longer kept only because a koto run under it never finished.
-  The run stays readable in koto, a live or resumable session still keeps its
-  instance, and a koto that can't be read still keeps it too.
+  Neither is an instance somebody names to cleanup, retire or destroy once its
+  sessions are stopped and no process is left in it. The run stays readable in
+  koto, a live session still keeps its instance, a stopped one that can be
+  resumed still keeps it from the automatic reap, and a koto that can't be
+  read still keeps it too.
 absorbed:
   - docs/briefs/BRIEF-dead-session-run-hold.md
 motivating_context: |
@@ -51,7 +54,9 @@ coordinator's teardown of a finished unit stops needing force. Nothing the
 worker did is lost, because the run stays listed with its log. And the
 protections the gate exists for stay exactly as they are: a live or
 resumable session keeps its instance, and so does a koto that can't be
-read.
+read. niwa#1344 later narrowed the third of these for one case: a stopped,
+resumable session no longer keeps its run's instance from a removal somebody
+asks for by name.
 
 The boundary was drawn at framing time. The feature adds no liveness fact
 and changes no reading of the existing ones, which is why the resumed-copy
@@ -97,9 +102,12 @@ gate and these refusals will grow with it.
   doesn't stop removal.
 - Nothing about the run is lost: after its instance is removed, koto still
   lists it and returns its log.
-- The protections the gate exists for are unchanged: a live session, a
-  session that is only quiet and can still be resumed, and a koto that can't
-  be read all keep the instance as they do today.
+- A person or a coordinator who names the instance to remove gets it removed
+  once its sessions are stopped or gone and nothing runs in it, without first
+  cancelling a run they've decided to leave behind.
+- The protections the gate exists for hold: a live session and a koto that
+  can't be read keep the instance from every removal, and a session that is
+  only quiet and can still be resumed keeps it from the automatic reap.
 
 ## User Stories
 
@@ -109,9 +117,14 @@ gate and these refusals will grow with it.
   directories by hand.
 - As a coordinator tearing down a unit I dispatched with retire, I want the
   teardown to remove the unit without forcing when its worker's session
-  has ended mid-workflow (a stopped session still listed as resumable
-  isn't ended; see Decisions and Trade-offs), so
-  that I don't report a stuck unit that is really finished.
+  has stopped or ended mid-workflow, so that I don't report a stuck unit
+  that is really finished.
+- As a person who stopped a worker and wants its instance gone, I want
+  cleanup, retire or destroy to remove it when I name it, so that I don't
+  have to find and cancel the worker's run first.
+- As a workspace owner, I want the automatic reap to leave a stopped worker's
+  instance alone while its run is unfinished, so that I can still resume a
+  worker nobody asked to remove.
 - As a workspace owner who points cleanup at a worker that is still running,
   I want the removal refused with the running session named, so that I can't
   delete live work by mistake.
@@ -124,16 +137,26 @@ gate and these refusals will grow with it.
 
 ## Requirements
 
-Three terms carry through the requirements:
+Five terms carry through the requirements:
 
 - **Ended.** niwa reads a session as ended when its removal rule's three
   existing liveness facts all say gone: the agent's own record of the
   session says it's finished with, no worker is rooted in the instance, and
   no process has its working directory there.
+- **Stopped.** A session the agent's own record still lists, so it can be
+  resumed, but that isn't working, in an instance where no other worker is
+  rooted. niwa reads this from the same facts; whether a process is left is
+  read beside it.
+- **Asked for by name.** A removal by `niwa cleanup`, `niwa retire` or `niwa
+  destroy`, where a person or a coordinator names what to remove. `niwa
+  destroy --workspace` is one for every instance it covers. The automatic
+  reap isn't one.
 - **Unfinished run.** A koto workflow run, anchored in the instance, whose
   log doesn't end in a terminal or cancelled state.
-- **The finding.** niwa's statement, made for one gate run, that every
-  session mapped to the path is ended. It is a single input niwa hands the
+- **The finding.** niwa's statement, made for one gate run, that the
+  sessions mapped to the path are over: every one is ended or, when the
+  removal was asked for by name, stopped or ended with no process left in the
+  path. It is a single input niwa hands the
   workspace's before-removal gate alongside the path and session ids it
   already hands it, and the gate passes it on to koto. Its exact name and
   form are the design's to fix; it has exactly one valid value, and any
@@ -141,7 +164,8 @@ Three terms carry through the requirements:
 
 ### Functional
 
-- **R1. An ended session's unfinished run doesn't keep its instance.** When
+- **R1. An unfinished run doesn't keep an instance whose sessions are
+  over.** When
   a removal step gives the finding, an unfinished run anchored in the path
   doesn't, on that ground alone, stop the removal. Every other reason koto
   or niwa has to keep the path still applies.
@@ -157,14 +181,21 @@ Three terms carry through the requirements:
   is ignored, and listing the name in the pass-through list fails the
   configuration at load. A finding that is missing, empty, or anything but its one
   valid value reads as no finding, and koto's answer is today's.
-- **R4. The finding needs every mapped session ended.** A step gives the
+- **R4. The finding needs every mapped session read.** A step gives the
   finding only when the path has at least one mapped session and every
-  mapped session is ended. A path with no mapped session, or with any
-  mapped session live, resumable or unreadable, gets no finding.
-- **R5. A quiet but resumable session still keeps its run.** A session
-  that is stopped but still resumable is one whose agent record still
-  lists it, so the first of niwa's three facts reads it live. It keeps its
-  instance and its run as it does today.
+  mapped session is ended. For a removal asked for by name, a stopped
+  session counts as well. A path with no mapped session, or with any mapped
+  session live or unreadable, gets no finding from any step, and one with a
+  stopped, resumable session gets none from the automatic reap. For a removal
+  asked for by name, a session record that exists and can't be read or parsed
+  withholds the finding for every path in the workspace, since niwa can't
+  tell which path it names.
+- **R5. A stopped, resumable session keeps its run from the automatic reap,
+  not from a removal by name.** A session that is stopped but still resumable
+  is one whose agent record still lists it. The automatic reap gives no
+  finding for it, so it keeps its instance and its run there. When somebody
+  names the instance to remove, the stopped session doesn't make an
+  unfinished run hold it.
 - **R6. A live session still refuses removal by name.** While a session
   mapped to the instance is alive, removal is refused and the refusal names
   that session, exactly as today.
@@ -175,17 +206,24 @@ Three terms carry through the requirements:
   can't be checked, or koto doesn't answer before the
   gate's timeout. The kept line carries koto's own reason, the same with
   and without the finding.
-- **R8. Which steps give the finding.** The reap and a person's retire of
-  one unit give the finding when, for that removal, their evaluation has
-  read the three facts and found every mapped session ended. A
-  coordinator's teardown that runs retire gets the same treatment. A step
-  that doesn't read all three facts before it asks the gate gives no
-  finding: cleanup and destroy ask the gate before their own process
-  listing, and the worktree sweep and the discard of a staged review read
-  none of them. Each of those answers as today. A unit let go because its session is stopped on a
-  mark, rather than ended, gives no finding either: its gate answers as
-  today. The age backstop gives none: it only takes an instance no session
-  mapping names, so there is no mapped session to read as ended.
+- **R8. Which steps give the finding.** Each step gives it from a reading
+  it makes for that removal, before it asks the gate:
+  - The automatic reap, when its evaluation has read the three facts and found
+    every mapped session ended. A unit it lets go because its session is
+    stopped on a mark gets no finding.
+  - Retire, cleanup and destroy, when every mapped session is stopped or
+    ended and no process is left in the instance. A session running there
+    under another id, or reached through another spelling of the path, counts
+    as running. A coordinator's teardown that runs one of them gets the same
+    treatment.
+  - No other step. The worktree sweep and the discard of a staged review read
+    none of the facts, and the age backstop only takes an instance no session
+    mapping names.
+
+  When one of the three steps asked for by name withholds the finding and the
+  gate then refuses, the refusal says why the finding was withheld, beside the
+  gate's own reason. Retire, which keeps a live or unreadable unit before it
+  asks the gate, gives that reason instead.
 - **R9. The run survives its instance.** Removing the instance doesn't
   cancel, finish, close or delete the run. Afterwards koto lists the run
   with the same state it had before the removal and returns the same log.
@@ -203,9 +241,13 @@ Three terms carry through the requirements:
 
 ### Non-functional
 
-- **R12. One input, no new reads.** Giving the finding adds one input to
-  the gate run and nothing else: no extra process listing, session read or
-  network call beyond those the removal step already makes.
+- **R12. One input, and no new kind of read.** Giving the finding adds one
+  input to the gate run. The automatic reap makes no extra process listing,
+  session read or network call for it. Retire, cleanup and destroy may read
+  the session records and Claude Code's listing again right before the gate,
+  and destroy takes one process listing, only when the workspace declares a
+  gate command and the instance has a mapped session. None of them makes a
+  network call for it.
 - **R13. The same answer every time.** For a fixed state of the instance,
   its sessions and koto's store, repeated removal passes reach the same
   verdict with the same kept reason.
@@ -221,12 +263,22 @@ on disk after the step.
   Afterwards `koto session list --state` shows the run with the state it
   had before the reap, and the run's log reads the same as before.
 - [ ] The same setup is removed by a person's retire of that unit.
-- [ ] The same setup is kept by cleanup and by destroy, with koto's
-  unfinished-run line as the reason, as before the change.
+- [ ] The same setup is removed by cleanup and by destroy.
+- [ ] The same setup with its session stopped, still listed and resumable is
+  removed by cleanup, by retire and by destroy, and koto lists the run
+  afterwards with the state and the log it had before.
 - [ ] The same setup with its mapped session still running is not removed
-  by cleanup, and the refusal names the running session.
+  by cleanup, retire or destroy, and each names the running session. The same
+  holds when the session runs under a new id, or is listed under another
+  spelling of the instance's path.
 - [ ] The same setup with its session stopped but still listed as
-  resumable (niwa reads it live) is kept by a reap and refused by cleanup.
+  resumable is kept by an automatic reap.
+- [ ] With a stopped session and a fact that can't be read (Claude Code's
+  listing, the process listing, another mapped session's state, or a session
+  record that can't be parsed), cleanup, retire and destroy keep an instance
+  holding an unfinished run, and each says what couldn't be read.
+- [ ] With a stopped session, no process left and unpushed work in the
+  instance, cleanup, retire and destroy keep it for the unpushed work.
 - [ ] The same setup with a process whose working directory is in the
   instance is kept.
 - [ ] An instance with two mapped sessions, one ended and one live, is
@@ -244,7 +296,8 @@ on disk after the step.
   finding.
 - [ ] A value of the finding's name and its valid value, placed in the
   environment niwa runs in or in a file inside the instance, doesn't remove
-  an instance whose session niwa reads as live, resumable or unreadable;
+  an instance whose session niwa reads as live or unreadable, nor let the
+  automatic reap remove one whose session is stopped and resumable;
   listing the name in the workspace's gate pass-through list fails the
   configuration at load, and the value never reaches the gate.
 - [ ] Handed to koto with no finding, an empty value, a value in the wrong
@@ -265,7 +318,7 @@ on disk after the step.
 - [ ] koto's line for a path kept by an unfinished run, with no finding,
   contains "unfinished" or "non-terminal", doesn't contain "is running",
   and names a koto command that releases the run.
-- [ ] An instance holding an unfinished run is kept when, in turn, its
+- [ ] An instance holding an unfinished run is kept by a reap when, in turn, its
   session's own record still reads live, a worker is rooted in it, or a
   process is in it, and is removed when all three read gone. The liveness
   step's unit tests assert that it consults exactly these three facts.
@@ -297,16 +350,30 @@ on disk after the step.
 
 ## Decisions and Trade-offs
 
-- **A retire of a stopped, still-listed worker still keeps an unfinished
-  run's instance.** Such a session is resumable, so it isn't ended under
-  the three facts and gets no finding. Teardowns stop needing force only
-  once the session reads gone.
-- **Cleanup and destroy keep their current answer.** Each asks the gate
-  before it has read all three facts, and giving them the finding would
-  need a new read or a reordering that changes which refusal they print.
-  A teardown that should benefit runs retire, which already reads all
-  three.
-
+- **Naming the instance is what lets a stopped session's run go.** Nothing
+  in the facts tells a stopped worker somebody will resume from one nobody
+  will. A person or a coordinator who names the instance has answered that;
+  the automatic reap hasn't, so it keeps R5's hold. The first version of this
+  PRD gave the finding for an ended session alone, and cancelling the run by
+  hand was then the only way to remove a stopped worker's instance without
+  force (niwa#1344).
+- **Cleanup and destroy read before they ask.** The first version left both
+  with koto's plain answer, because each asked the gate before it had read
+  all the facts. Both now read the sessions and the processes first. The cost
+  is one process listing for destroy. Cleanup takes its first listing before
+  the gate instead of after it, and still reports what it finds after the
+  gate's answer.
+- **A process left in the instance withholds the finding, whatever it is.**
+  That includes a shell somebody left sitting in the directory. niwa can't
+  tell which process matters, and leaving the directory is cheap.
+- **A record niwa can't parse withholds the finding everywhere.** The file
+  may name any instance, so every removal by name in that workspace answers
+  as if the sessions hadn't ended until the file is repaired or removed. It
+  holds nothing by itself, only an instance the gate refuses.
+- **The removal question answers as destroy does.** `niwa reap
+  --verdict-only` asks the gate with destroy's reading, so it can answer
+  removable for a stopped unit on its mark that the automatic reap then keeps
+  for its unfinished run.
 - **niwa's finding is what lets the run go, not koto's own reading.** koto
   could instead learn which agent session owns each run and decide for
   itself. It was set aside at this level because most runs carry no such

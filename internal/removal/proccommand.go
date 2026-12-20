@@ -88,46 +88,93 @@ func parseCmdline(data []byte) []string {
 // commandLabel is the label ProcessCommand gives: the base name of the
 // program file, or of the word the process was started as when the file isn't
 // known, and the first argument. Each is scrubbed of credentials, escapes and
-// control characters and cut to maxCommandWord characters. Of the argument
-// nothing after its first space, colon or = is shown, nor what follows a
-// single dash and one letter (-pVALUE), since either can be a value no
-// scrubbing recognises. Characters that don't show are dropped first, so none
-// can hide the dash. An argument with none of those marks is shown as it is
-// (a file name, a subcommand), a bare secret among them. No argument is shown
-// after an empty program word.
+// control characters and cut to maxCommandWord characters. Of the argument,
+// and of the word the process was started as, nothing after the first space,
+// colon, = or comma is shown, since what follows can be a value no scrubbing
+// recognises, and a process can set that word to a title holding anything.
+// Nor is what follows a single dash and one letter (-pVALUE) of the argument,
+// any Unicode dash counting as the dash. Characters that don't show are
+// dropped first, so none can hide the dash. An argument with none of those
+// marks is shown as it is (a file name, a subcommand), a bare secret among
+// them. No argument is shown after an empty program word. The program file's
+// own name is shown whole, since it names a file on disk, not a value.
 func commandLabel(exe string, argv []string) string {
-	program := exe
-	if program == "" && len(argv) > 0 {
-		program = strings.TrimPrefix(argv[0], "-")
+	var label string
+	switch {
+	case exe != "":
+		label = ScrubEvidence(filepath.Base(exe), maxCommandWord)
+	case len(argv) > 0:
+		label = programWord(argv[0])
 	}
-	if program == "" {
+	if label == "" {
 		return ""
 	}
-	label := ScrubEvidence(filepath.Base(program), maxCommandWord)
 	if len(argv) < 2 || argv[0] == "" {
 		return label
 	}
 	// Scrubbed whole and only once: a cut could split a credential so that no
 	// pattern sees it, and a second scrub would mask the name before the =.
 	arg := ScrubEvidence(dropInvisible(argv[1]), math.MaxInt)
-	if r := []rune(arg); len(r) > 2 && r[0] == '-' && r[1] != '-' {
+	if r := []rune(arg); len(r) > 2 && isDash(r[0]) && !isDash(r[1]) {
 		arg = string(r[:2]) + "..."
-	} else if i := strings.IndexAny(arg, " :="); i >= 0 {
-		arg = arg[:i+1] + "..."
+	} else {
+		arg = cutAtValue(arg)
 	}
-	if r := []rune(arg); len(r) > maxCommandWord {
-		arg = string(r[:maxCommandWord-len("...")]) + "..."
+	return strings.TrimSpace(label + " " + capWord(arg))
+}
+
+// programWord is the label's program word when the program file isn't known:
+// the word the process was started as, less a login shell's leading dash,
+// ended at its first space, colon, = or comma, and then its base name. The
+// cut comes before the base name, so a path inside a title can't choose it.
+func programWord(word string) string {
+	word = ScrubEvidence(dropInvisible(word), math.MaxInt)
+	word = strings.TrimPrefix(strings.TrimSpace(word), "-")
+	cut := ""
+	if i := strings.IndexAny(word, valueMarks); i >= 0 {
+		word, cut = word[:i], word[i:i+1]+"..."
 	}
-	return strings.TrimSpace(label + " " + arg)
+	if word == "" {
+		return ""
+	}
+	return capWord(filepath.Base(word) + cut)
+}
+
+// valueMarks are the characters after which a word may hold a value.
+const valueMarks = " :=,"
+
+// cutAtValue ends s after its first value mark, with "..." for what is cut.
+func cutAtValue(s string) string {
+	if i := strings.IndexAny(s, valueMarks); i >= 0 {
+		return s[:i+1] + "..."
+	}
+	return s
+}
+
+// capWord cuts s to maxCommandWord characters.
+func capWord(s string) string {
+	if r := []rune(s); len(r) > maxCommandWord {
+		return string(r[:maxCommandWord-len("...")]) + "..."
+	}
+	return s
+}
+
+// isDash reports whether r can stand for an option's dash: the hyphen-minus,
+// any dash punctuation (the non-breaking hyphen, the en and em dashes, the
+// full-width hyphen-minus among them) and the minus signs.
+func isDash(r rune) bool {
+	return r == '-' || unicode.Is(unicode.Pd, r) || r == '\u2212' || r == '\u207b' || r == '\u208b' || r == '\ufe63' || r == '\uff0d'
 }
 
 // dropInvisible removes from s what a terminal shows nothing for: bytes that
 // aren't UTF-8, format characters (zero-width and bidirectional ones among
-// them), variation selectors and the blank fillers Unicode marks as ignorable.
-// Control characters and white space are ScrubEvidence's to turn into spaces.
+// them), variation selectors, the blank fillers Unicode marks as ignorable,
+// and the braille blank (U+2800), which Unicode doesn't mark but which shows
+// as nothing. Control characters and white space are ScrubEvidence's to turn
+// into spaces.
 func dropInvisible(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		if r == '\u2800' || unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 			return -1
 		}
 		return r

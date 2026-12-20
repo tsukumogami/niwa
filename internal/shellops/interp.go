@@ -65,6 +65,36 @@ var interpTable = map[string]interpOpts{
 	"tcl":       {code: opts("-c"), value: opts("-encoding"), stdinDash: true},
 	"osascript": {code: opts("-e"), value: opts("-l", "-s"), stdinDash: true},
 	"awk":       {code: opts("-e", "--source"), value: opts("-v", "-F", "-f", "--file", "-i", "--include", "-l", "--load", "--assign", "--field-separator")},
+	// swift isn't a family interpreterFamily names: swift build, swift test
+	// and swift <file> are a build tool and a script, and on macOS swift may
+	// be another name of git's file (see Options.Identify). Only swiftCode's
+	// lines are read here.
+	"swift": {code: opts("-e"), value: swiftValueOpts, stdinDash: true},
+}
+
+// swiftValueOpts are the swift driver options that take the next word.
+var swiftValueOpts = opts("-I", "-L", "-F", "-D", "-sdk", "-target", "-module-name", "-swift-version",
+	"-Xcc", "-Xlinker", "-Xfrontend", "-Xclang-linker", "-framework", "-module-cache-path",
+	"-enable-upcoming-feature", "-enable-experimental-feature", "-toolchain-stdlib-rpath", "-resource-dir")
+
+// swiftCode reports whether swift's words run code given on the line or on
+// standard input: a -e before the first operand, or - as that operand.
+// swift build, swift test and swift <file> don't.
+func swiftCode(rest []arg) bool {
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		switch {
+		case !a.literal:
+			return false
+		case a.val == "-e" || a.val == "-":
+			return true
+		case !strings.HasPrefix(a.val, "-"):
+			return false
+		case swiftValueOpts[a.val]:
+			i++
+		}
+	}
+	return false
 }
 
 // interpreter reads an interpreter command.
@@ -163,7 +193,8 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			return
 		}
 		// Short clusters: perl -pe, -lane, -pi.bak, ruby -ne, python -uc.
-		if len(v) > 2 && v[1] != '-' {
+		// swift's one-dash words are long options, not clusters.
+		if len(v) > 2 && v[1] != '-' && family != "swift" {
 			cluster := v[1:]
 			if clusterInPlace(family, cluster) {
 				inPlace = true
@@ -396,6 +427,8 @@ var reachOut = map[string]map[string]bool{
 	"osascript": opts("shell", "doShellScript", "NSTask", "ObjC", "Terminal", "keystroke", "run",
 		"script", "load", "System"),
 	"awk": opts("system", "getline"),
+	"swift": opts("system", "Process", "NSTask", "popen", "posix_spawn", "posix_spawnp", "execv", "execve",
+		"execvp", "execl", "execlp", "fork", "dlopen", "dlsym", "URLSession", "NSAppleScript", "NSUserUnixTask"),
 }
 
 // jsModules are module names whose string mention is a reach-out in a
@@ -472,6 +505,7 @@ var lexSpecs = map[string]lexSpec{
 	"tcl":       {line: []string{"#"}, codeQuote: `"`},
 	"osascript": {line: []string{"--", "#"}, blockOpen: []string{"(*"}, blockClose: []string{"*)"}, quotes: `"`},
 	"awk":       {line: []string{"#"}, quotes: `"`},
+	"swift":     {line: []string{"//"}, blockOpen: []string{"/*"}, blockClose: []string{"*/"}, quotes: `"`, triple: true},
 }
 
 func scanCode(family, code string) codeScan {

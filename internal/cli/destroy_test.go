@@ -361,33 +361,18 @@ func TestRunDestroy_PerInstanceForceSkipsScan(t *testing.T) {
 	}
 }
 
-// scanInitGitRepoForCLITest is a local copy of the workspace package's
-// scanInitGitRepo — duplicated here because the cli package can't import
-// internal test helpers from another package. Initializes a git repo
-// with one committed file pushed to a bare remote.
-func scanInitGitRepoForCLITest(t *testing.T, dir string) {
+// scanInitGitRepoForCLITest gives the test a git repo at dir with one
+// committed file, README.md, pushed to a bare remote at dir+".bare", and
+// returns the commit. The repo is a writable copy of one built once per test
+// binary (copyGitTemplate), so every test's repo holds the same commit.
+// dir and dir+".bare" must not exist yet, or must be empty: os.CopyFS won't
+// overwrite a file.
+func scanInitGitRepoForCLITest(t *testing.T, dir string) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	bare := dir + ".bare"
-	if err := os.MkdirAll(bare, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := exec.Command("git", "init", "--bare", "--initial-branch=main", bare).Run(); err != nil {
-		t.Fatalf("init bare: %v", err)
-	}
-	gitRunForCLITest(t, dir, "init", "--initial-branch=main")
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitRunForCLITest(t, dir, "add", "README.md")
-	gitRunForCLITest(t, dir, "commit", "-m", "initial")
-	gitRunForCLITest(t, dir, "remote", "add", "origin", bare)
-	gitRunForCLITest(t, dir, "push", "-u", "origin", "main")
+	return copyGitTemplate(t, dir)
 }
 
 func gitRunForCLITest(t *testing.T, dir string, args ...string) {

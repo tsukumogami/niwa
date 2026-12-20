@@ -26,10 +26,11 @@ var refCouldBe = []shellops.Kind{shellops.ProtectedPush, shellops.TagPush}
 // under refs/tags/ is tag-push; a name only under refs/heads/ is a branch
 // push and gives nothing; HEAD is a branch push; a name found in neither, a
 // name that isn't a valid ref name, or a repository that can't be found or
-// read is unresolved, could be tag-push or protected-push. The repository is
-// the one holding the target's working directory (through a .git directory,
-// or a gitdir: file and its commondir); loose refs and packed-refs are read,
-// git is never run.
+// read is unresolved, could be tag-push or protected-push, or nothing for a
+// target that counts only when resolved (RefTarget.ResolvedOnly). The
+// repository is the one holding the target's working directory (through a
+// .git directory, or a gitdir: file and its commondir); loose refs and
+// packed-refs are read, git is never run.
 func ResolveRefs(refs []shellops.RefTarget) []shellops.Operation {
 	var out []shellops.Operation
 	for _, r := range refs {
@@ -39,6 +40,9 @@ func ResolveRefs(refs []shellops.RefTarget) []shellops.Operation {
 		op := shellops.Operation{Dir: r.Dir, Via: r.Via, Argv: []string{"git", "push"}}
 		switch isTag, isBranch, ok := lookupRef(r.Dir, r.Name); {
 		case !ok || !isTag && !isBranch:
+			if r.ResolvedOnly {
+				continue
+			}
 			op.Kind, op.CouldBe, op.Reason = shellops.Unresolved, append([]shellops.Kind(nil), refCouldBe...), ReasonRef
 		case isTag:
 			// A name that is both a tag and a branch is read as the tag:
