@@ -19,7 +19,9 @@ const liveKotoBinEnv = "NIWA_LIVE_KOTO_BIN"
 // a real koto in a scratch KOTO_HOME: a worker whose anchor names the wrong
 // dispatcher is corrected to the one its launch record names, koto reports
 // the recorded dispatcher afterwards, and a second run writes nothing. An
-// adoption or a correction by hand made after that is left alone.
+// adoption or a correction by hand made after that is left alone. A worker
+// whose anchor already names the recorded dispatcher gets no notice, with or
+// without the launch record's prefix in its anchor.
 //
 // Run it with NIWA_LIVE_KOTO_BIN=<path to koto> go test ./internal/cli -run
 // TestLiveKotoDispatcherCorrection.
@@ -111,5 +113,29 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 	koto("session", "anchor", "correct", "--anchor", worker, "--old", "anchor-"+wrongSID, "--new", "anchor-"+otherSID)
 	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+otherSID {
 		t.Errorf("after a correction by hand: notice %q, koto reports %+v; want that dispatcher kept", notice, origin(worker))
+	}
+
+	// A worker whose anchor opened under the dispatcher its launch record
+	// names, when that record has a prefix too.
+	for name, c := range map[string]struct {
+		sid  string
+		open []string
+	}{
+		"anchor opened with the prefix":    {"22222222-2222-4333-8444-555555555555", []string{"--dispatcher-prefix", testDispatcherPrefix}},
+		"anchor opened without the prefix": {"33333333-2222-4333-8444-555555555555", nil},
+	} {
+		open(c.sid, append([]string{"--dispatched-by", "anchor-" + dispatcherSID}, c.open...)...)
+		root := t.TempDir()
+		if err := workspace.WriteLaunchRecord(root, workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: c.sid, Env: map[string]string{
+			config.KotoDispatcherAnchorEnv: "anchor-" + dispatcherSID,
+			config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, start := range []string{"first", "second"} {
+			if notice := correctKotoDispatcher(ctx, root, c.sid, dir); notice != "" || origin("anchor-"+c.sid).Dispatcher != "anchor-"+dispatcherSID {
+				t.Errorf("%s, %s start: notice %q, koto reports %+v; want no notice and the same dispatcher", name, start, notice, origin("anchor-"+c.sid))
+			}
+		}
 	}
 }

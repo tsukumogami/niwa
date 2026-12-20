@@ -266,6 +266,9 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy.JobsRoot = a.jobsDir
 		a.policy.Now = a.now
 		a.policy.KeptHolds = keptHoldsFor(a.root, a.cfg)
+		// The pass moves discarded files into the kept set before it removes
+		// anything, so a person's discards count here.
+		a.policy.Discards = discardPolicy(a.root, a.cfg)
 		if a.cfg != nil {
 			// The rule names a kept unit's idle build trees, which the
 			// acting pass trims and the verdict-only mode shows.
@@ -410,8 +413,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	unit := removal.Unit{
 		Name:         name,
 		InstancePath: t.InstancePath,
-		JobDir:       jobDirFor(a.jobsDir, t.SessionID),
+		SessionID:    t.SessionID,
 	}
+	unit.JobDir, unit.JobDirGone = removal.FindJobDir(a.jobsDir, t.SessionID)
 	// The instance's releases, read once under the lock from niwa's host
 	// store and bound to the creation time its state records. One that
 	// can't be read is no release, so the rule keeps what it finds.
@@ -745,10 +749,12 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return reason
 	}
 
-	// The kept-set move: the files the keep record names go into the
-	// workspace's kept set before any worktree or the instance is removed.
-	// Each is opened and hashed again under the kept-set lock, so a file
-	// changed, swapped or deleted since the rule's read refuses the move.
+	// The kept-set move: the files the keep record names, and the ones a
+	// discard released, go into the workspace's kept set before any worktree
+	// or the instance is removed. Each is opened again under the kept-set
+	// lock and a keep record's file or a discard's patch hashed against its
+	// record, so one changed, swapped or deleted since the rule's read
+	// refuses the move.
 	// A refused or failed move moves nothing and keeps the unit with its
 	// marker restored. Once it is done, every moved path must be gone from
 	// the instance: anything found at one again changed during the pass
@@ -759,7 +765,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return keepAs(keptRefusalAnswer(err), takeBack(err.Error()))
 	}
 	if keptEntry != "" {
-		if back := removal.MovedPathsBack(removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir}, v.Keep.Record.Files); len(back) > 0 {
+		if back := removal.MovedPathsBack(removal.Base{Instance: t.InstancePath, JobDir: unit.JobDir}, movedPaths(v)); len(back) > 0 {
 			restoreMarker()
 			return fail(takeBack("changed during the pass: " + strings.Join(back, ", ") + " is back after its move into " + keptEntry))
 		}

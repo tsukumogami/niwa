@@ -1742,11 +1742,19 @@ one is still contained after a wake: `TestWokenReviewStaysContained` in
 session twice with `niwa wake run`. In the review's first turn and after each
 wake, the session tries a direct connection, a request through the sandbox's
 proxy, `gh pr review` and `gh pr comment`, and all four have to be refused
-each time. The model is a scripted stand-in, so the case can't say what a
-real model would do with the turn. It writes its own wake switch in a home it
-makes and removes, so it runs only in a throwaway virtual machine that
-carries the probes' marker file, and it refuses anywhere else. It hasn't been
-run yet, and its results go on niwa#1333.
+each time. It writes its own wake switch in a home it makes and removes, so
+it runs only in a throwaway virtual machine that carries the probes' marker
+file, and it refuses anywhere else. Its results go on niwa#1333.
+
+What the case shows is a stopped review whose job state reads `done`: on
+Claude Code 2.1.353, all four attempts were refused in its first turn and
+after each of two wakes. It doesn't show containment for:
+
+- A review given its turn while live and idle. The wake pass never sends that
+  one; a follow-up or `niwa watch`'s continuation does.
+- A review whose job state reads `stopped`. niwa refuses it a turn.
+- A real model. The case's model is a scripted stand-in, so it can't say what
+  a real one would do with the turn.
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold

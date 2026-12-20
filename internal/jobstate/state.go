@@ -63,15 +63,52 @@ type State struct {
 	// "local_bash", ...). It is lenient: any shape other than an array of
 	// strings decodes as empty instead of failing the whole decode, so a
 	// change in this field can never break the liveness reading.
-	InFlight struct {
-		Tasks int       `json:"tasks"`
-		Kinds TaskKinds `json:"kinds"`
-	} `json:"inFlight"`
+	InFlight InFlight `json:"inFlight"`
 	// Block is present (non-nil) when the session is blocked on a pending
 	// question; Needs is non-empty when it needs a human answer. Either marks
 	// the session as awaiting a human (the "attached" proxy).
 	Block json.RawMessage `json:"block"`
 	Needs string          `json:"needs"`
+	// NeedsAsk is the question the session asked in prose as its turn ended,
+	// when the job state holds one. Only whether it is there is read.
+	NeedsAsk json.RawMessage `json:"needsAsk"`
+}
+
+// InFlight is inFlight: what the session still has running or queued.
+type InFlight struct {
+	Tasks int
+	Kinds TaskKinds
+	// Empty is true only when the job state states both counts, tasks and
+	// queued, and each is 0. A missing or null inFlight, a missing count or a
+	// queued that isn't a number leaves it false: nothing says the session has
+	// nothing to do. A queued message counts because its turn is about to
+	// start.
+	Empty bool
+}
+
+// UnmarshalJSON decodes inFlight and works out Empty. Only a shape that
+// failed the decode before (inFlight that isn't an object, tasks that isn't a
+// number) fails it now. An odd queued only leaves Empty false, so it can
+// never break the liveness reading.
+func (f *InFlight) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Tasks  *int            `json:"tasks"`
+		Queued json.RawMessage `json:"queued"`
+		Kinds  TaskKinds       `json:"kinds"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*f = InFlight{Kinds: raw.Kinds}
+	if raw.Tasks == nil {
+		return nil
+	}
+	f.Tasks = *raw.Tasks
+	var queued *int
+	if json.Unmarshal(raw.Queued, &queued) == nil && queued != nil {
+		f.Empty = f.Tasks == 0 && *queued == 0
+	}
+	return nil
 }
 
 // TaskKinds is inFlight.kinds. Its decoder never fails: a value that is not
