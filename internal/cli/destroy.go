@@ -248,9 +248,9 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 // destroyCommand is niwa destroy's body; runDestroy prints the refusal
 // document for the error it returns under --json.
 func destroyCommand(cmd *cobra.Command, args []string) error {
-	cwd, err := os.Getwd()
+	cwd, err := resolvedCwd()
 	if err != nil {
-		return fmt.Errorf("getting working directory: %w", err)
+		return withAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	var nameArg string

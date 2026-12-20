@@ -923,7 +923,10 @@ func (a *passActor) lastSessionCheck(t passUnit) keepWhy {
 	if err != nil {
 		return failedWhy("Claude Code's sessions could not be listed again before the first removal: " + err.Error())
 	}
-	return heldWhy(listedSessionReason(owners, rows))
+	if why := heldWhy(listedSessionReason(owners, rows)); why.Reason != "" {
+		return why
+	}
+	return runningHereWhy(rows, t.InstancePath, owners)
 }
 
 // worktreeConfigReason is the keep reason for a configuration read that
@@ -1062,7 +1065,25 @@ func (a *passActor) sessionStep(t passUnit) keepWhy {
 	if err != nil {
 		return failedWhy("Claude Code's sessions could not be listed: " + err.Error())
 	}
-	return heldWhy(listedSessionReason(owners, rows))
+	if why := heldWhy(listedSessionReason(owners, rows)); why.Reason != "" {
+		return why
+	}
+	return runningHereWhy(rows, t.InstancePath, owners)
+}
+
+// runningHereWhy is the keep reason for a session running in the instance
+// under an id no mapping records, as one Claude Code resumed under a new id
+// does, or for a running session whose directory can't be resolved and may be
+// there. It is the reading destroy and the question make of the same listing
+// (preflightKept), so the pass never removes what they answer is held.
+func runningHereWhy(rows []claudeSessionRow, instancePath string, owners []workspace.SessionMapping) keepWhy {
+	if running := runningSessionsIn(rows, instancePath, owners); len(running) > 0 {
+		return heldWhy(runningSessionReason(running[0].Row, running[0].Mapping))
+	}
+	if why := unplacedRunningSession(rows, instancePath); why != "" {
+		return failedWhy(why)
+	}
+	return keepWhy{}
 }
 
 // listedSessionReason is the keep reason for the first of owners that rows,
@@ -1103,12 +1124,12 @@ func (a *passActor) claudeListing() ([]claudeSessionRow, error) {
 	return s.rows, s.err
 }
 
-// instanceForms is the instance's path as given and, when it differs, with
-// its links resolved: the forms a process listing can report it in. It is
+// instanceForms is the instance's path as given and, when it differs, its
+// canonical path: the forms a process listing can report it in. It is
 // read while the instance is still at its path.
 func instanceForms(instancePath string) []string {
 	forms := []string{instancePath}
-	if real, err := filepath.EvalSymlinks(instancePath); err == nil && real != filepath.Clean(instancePath) {
+	if real := workspace.CanonicalPath(instancePath); real != filepath.Clean(instancePath) {
 		forms = append(forms, real)
 	}
 	return forms
@@ -1171,8 +1192,9 @@ func guardLiveness(jobsDir, instancePath string, now time.Time) (removal.Livenes
 }
 
 // backstopMapped reports whether a session mapping names instancePath now.
-// A mapping store that can't be read counts as naming it, so the backstop
-// leaves the instance alone.
+// A mapping store that can't be read counts as naming it, and so does a
+// mapping that might and can't be placed, so the backstop leaves the instance
+// alone.
 func backstopMapped(workspaceRoot, instancePath string) bool {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
@@ -1183,7 +1205,7 @@ func backstopMapped(workspaceRoot, instancePath string) bool {
 			return true
 		}
 	}
-	return false
+	return unplacedMapping(mappings, instancePath) != ""
 }
 
 // recoverTombstones renames back each tombstone an interrupted pass of an

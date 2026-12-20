@@ -781,9 +781,10 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 		var noProcStart bool
 		none.MachineRoles, noProcStart = boundRootCallerRoles(grants, placed, cwdInstance)
 		if noProcStart {
-			// The machine config gives this root roles, and the session
-			// record that would name the bound session has no procStart:
-			// say so, or the refusal is silent about why.
+			// The machine config has [[instance_roles]] entries, for this
+			// root or another (they aren't matched before the caller is
+			// named), and the session record that would name the caller has
+			// no procStart: say so, or the refusal is silent about why.
 			none.Stripped += "; " + callerplace.EvidenceNoProcStart
 		}
 	}

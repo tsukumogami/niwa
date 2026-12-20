@@ -48,8 +48,8 @@ func (r claudeSessionRow) running() bool {
 
 // sessionsRootedAtInstance returns the rows rooted at instancePath other than
 // the mapped session. A row is rooted at the instance when its cwd, made
-// canonical (cleaned, symlinks resolved), equals the canonical instance path
-// or lies under it at a path-separator boundary, so a session working in a
+// canonical (workspace.CanonicalPath), equals the canonical instance path or
+// lies under it at a path-separator boundary, so a session working in a
 // repo or worktree inside the instance counts and "<parent>/inst-2" is not
 // under "<parent>/inst". A row with an empty or relative cwd is rooted nowhere.
 //

@@ -212,15 +212,15 @@ func helperAncestry(pid int) string {
 }
 
 // helperCwdInside reports whether cwd, as the operating system reported it,
-// is at or below the instance, in its form as given or with its links
-// resolved. The cwd itself is never resolved.
+// is at or below the instance, in its form as given or its canonical one. The
+// cwd itself is never resolved.
 func helperCwdInside(cwd, instance string) bool {
 	if cwd == "" {
 		return false
 	}
 	cwd = filepath.Clean(cwd)
 	forms := []string{filepath.Clean(instance)}
-	if r, err := filepath.EvalSymlinks(instance); err == nil && r != forms[0] {
+	if r := workspace.CanonicalPath(instance); r != forms[0] {
 		forms = append(forms, r)
 	}
 	for _, f := range forms {

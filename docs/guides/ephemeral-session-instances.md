@@ -234,7 +234,10 @@ doesn't look for one in an instance with no mapped session.
   not. So does any other running session working inside an instance that has a
   mapped one: Claude Code can resume a session under a new id, and the mapping
   still names the old one. The reason names the session that is running, and
-  `niwa reap --verdict-only` gives the same one. The workspace's pre-removal
+  `niwa reap --verdict-only` gives the same one, however either path is
+  spelled (see [How paths are matched](#how-paths-are-matched)). A session
+  store or a listing that can't be read keeps the instance too, with the reason
+  under `was kept because a check couldn't run`. The workspace's pre-removal
   command is asked too (see [The pre-removal command](#the-pre-removal-command)),
   and destroy lists every reason it found, exits non-zero and removes nothing:
 
@@ -1033,7 +1036,8 @@ guard that both the primary sweep and the name+TTL backstop consult:
 `instanceHasLiveJob`. A dispatched worker launches rooted in its instance
 (`cmd.Dir == <instance>`), so its Claude Code job-state records that directory as
 its `cwd`. Before destroying any instance, the reaper scans the jobs dir and
-spares any instance a present job's `cwd` resolves inside. This closes a
+spares any instance a present job's `cwd` resolves inside, whichever spelling of
+the path it recorded. This closes a
 data-loss class the mapping-keyed rule alone could not: an **unmapped**
 dispatch-named instance (a lost or not-yet-written mapping) whose worker is still
 alive was previously reclaimable by the backstop on name and age alone — and a
@@ -1192,6 +1196,25 @@ warnings.
 > accepts. If this ever bites you, re-run the session's work in a fresh dispatch; a
 > longer-lived safety-net TTL for genuinely abandoned instances is a possible future
 > addition.
+
+### How paths are matched
+
+Whether a session, a job or a process sits in an instance is a comparison of
+two paths, and the two were often written at different times by different
+programs. niwa compares the directories, not the text: it resolves symlinks and,
+on macOS, the letter case on disk, so `/tmp/ws` and `/private/tmp/ws`, a
+workspace reached through a link, and `~/Dev` typed for `~/dev` are the same
+place. That holds for the path a command is run from, `--workspace`, the
+instance path a session mapping records and the directory Claude Code lists for
+a session.
+
+A recorded path that can't be resolved (a directory on the way can't be read, or
+a link loops) may name any instance with the same directory name, so niwa keeps
+that instance, says which path it couldn't resolve and counts the keep as a
+check that couldn't run. A path that no longer exists names nothing and keeps
+nothing. When the directory a command runs from can't be resolved,
+`niwa destroy` and `niwa reap` remove nothing, and `niwa reap --verdict-only`
+exits 3 with no document.
 
 ### What to deny the agent writes to
 
