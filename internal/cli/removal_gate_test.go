@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -833,26 +832,36 @@ func TestRemovalGate_ExitZeroDuringTheKillKeeps(t *testing.T) {
 	}
 }
 
-// TestRemovalGate_TimeoutKillsTheGroup: with nothing replaced, a gate run cut
-// at its timeout leaves no process of its group behind, the shell's background
-// child included.
+// TestRemovalGate_TimeoutKillsTheGroup: the kill niwa ships leaves no process
+// of a timed-out run's group behind, the shell's background child included.
+// The wrapper only holds the kill until that child is up, so a loaded host
+// can't cut the run before there is a group to kill, and then calls the
+// shipped kill.
 func TestRemovalGate_TimeoutKillsTheGroup(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	pidFile := filepath.Join(t.TempDir(), "pid")
+	up := filepath.Join(t.TempDir(), "up")
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf(
-		"command = \"echo $$ > '%s'; sleep 300 & exec sleep 300\"\ntimeout = \"3s\"", pidFile))
+		"command = \"(: > '%s'; exec sleep 300) & exec sleep 300\"\ntimeout = \"1s\"", up))
+	var shell atomic.Int64
+	shipped := killConfiguredCommand
+	killConfiguredCommand = func(shellPid int) error {
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(up); err == nil {
+				shell.Store(int64(shellPid))
+				break
+			}
+		}
+		return shipped(shellPid)
+	}
+	t.Cleanup(func() { killConfiguredCommand = shipped })
 	gate := newRemovalGate(root, removeStepReap, &bytes.Buffer{})
 
-	if allowed, reason := gate.check(filepath.Join(root, "test-ws-slow"), nil); allowed || !strings.Contains(reason, "timed out after 3s") {
+	if allowed, reason := gate.check(filepath.Join(root, "test-ws-slow"), nil); allowed || !strings.Contains(reason, "timed out after 1s") {
 		t.Errorf("allowed %v, reason %q; want it kept on the timeout", allowed, reason)
 	}
-	data, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pgid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil {
-		t.Fatal(err)
+	pgid := int(shell.Load())
+	if pgid == 0 {
+		t.Fatal("the background child never started, so this run shows nothing")
 	}
 	if !pgidGone(pgid) {
 		_ = syscall.Kill(-pgid, syscall.SIGKILL)
