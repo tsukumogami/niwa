@@ -1885,6 +1885,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.packageRunner(base, rest, sc, depth, nameVia)
 	case interpreterFamily(base) != "":
 		c.interpreter(interpreterFamily(base), rest, argvW, sc, nameVia, in)
+	case base == "swift" && swiftCode(rest):
+		c.interpreter("swift", rest, argvW, sc, nameVia, in)
 	case base == "command" && len(rest) > 0 && (rest[0].val == "-v" || rest[0].val == "-V"):
 		// command -v only looks a name up.
 	case isPlainWrapper(base):
@@ -1905,6 +1907,11 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.execSlots(execSlotPrograms[base], rest, sc, depth, nameVia)
 		if execSlotPrograms[base] == "rsync" {
 			c.rsyncWrites(rest, sc, depth, nameVia)
+		}
+		if base == "gdb" || base == "lldb" {
+			if prog := debugged(base, rest); len(prog) > 0 {
+				c.dispatch(prog, nil, sc, depth, nameVia, nil)
+			}
 		}
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
 		// Decided by command rules on Commands.
@@ -5262,6 +5269,85 @@ var execSlotPrograms = map[string]string{
 	"rvim": "vim", "rview": "vim", "gvim": "vim", "evim": "vim", "nvi": "vim",
 	"gdb": "gdb", "lldb": "gdb", "sqlite3": "sqlite3", "emacs": "emacs",
 	"less": "less", "more": "less", "man": "man",
+}
+
+// Debugger options that take a value, from lldb's and gdb's manuals. gdb
+// takes its long options with one dash or two; they're listed with one.
+var (
+	lldbValueOpts = opts("-a", "-c", "-f", "-n", "-p", "-o", "-O", "-k", "-K", "-s", "-S", "-l", "-R",
+		"--arch", "--core", "--file", "--attach-name", "--attach-pid", "--one-line",
+		"--one-line-before-file", "--one-line-on-crash", "--source", "--source-before-file",
+		"--source-on-crash", "--script-language", "--repl-language", "--capture-path")
+	gdbValueOpts = opts("-ex", "-iex", "-eval-command", "-init-eval-command", "-x", "-ix", "-command",
+		"-init-command", "-p", "-pid", "-c", "-core", "-cd", "-d", "-directory", "-s", "-symbols",
+		"-e", "-exec", "-se", "-b", "-l", "-D", "-data-directory", "-i", "-interpreter", "-tty")
+)
+
+// debugged returns the program, with its arguments, that lldb or gdb would
+// start: the words after lldb's -- or gdb's --args, else the file lldb's -f
+// or gdb's -e, -exec or -se names, else the first operand alone (gdb takes
+// a second as a core file or a process id). A word it can't read ends the
+// search.
+func debugged(base string, rest []arg) []arg {
+	values, files := lldbValueOpts, opts("-f", "--file")
+	if base == "gdb" {
+		values, files = gdbValueOpts, opts("-e", "-exec", "-se")
+	}
+	var file []arg
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			return file
+		}
+		v := a.val
+		if base == "gdb" && strings.HasPrefix(v, "--") && len(v) > 2 {
+			v = v[1:]
+		}
+		switch {
+		case v == "--" && base == "lldb":
+			return append(file, rest[i+1:]...)
+		case v == "--":
+			if file == nil && i+1 < len(rest) {
+				return rest[i+1 : i+2]
+			}
+			return file
+		case v == "-args" && base == "gdb":
+			return rest[i+1:]
+		case !strings.HasPrefix(v, "-") || v == "-":
+			if file != nil {
+				return file
+			}
+			return rest[i : i+1]
+		}
+		name, val, eq := strings.Cut(v, "=")
+		if base == "lldb" && !strings.HasPrefix(v, "--") && len(v) > 2 {
+			// A cluster: -bx, -oq, -f./app. A letter that takes a value
+			// takes the rest of the word, or the next word.
+			for j := 1; j < len(v); j++ {
+				if values["-"+v[j:j+1]] {
+					name, val, eq = "-"+v[j:j+1], v[j+1:], j+1 < len(v)
+					break
+				}
+			}
+		}
+		if !values[name] {
+			continue
+		}
+		if !eq {
+			if i+1 >= len(rest) {
+				return file
+			}
+			i++
+			val = rest[i].val
+			if !rest[i].literal {
+				return file
+			}
+		}
+		if files[name] {
+			file = []arg{{val: val, literal: true}}
+		}
+	}
+	return file
 }
 
 func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, via string) {
