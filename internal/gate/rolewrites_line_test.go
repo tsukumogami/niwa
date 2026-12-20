@@ -342,8 +342,8 @@ func TestRoleWritesCopyIntoDirectory(t *testing.T) {
 		"mv H/pre.sh H/sub/",
 		"cd H && cp " + filepath.Join(inst, "a.sh") + " .",
 		"cd H && cp " + filepath.Join(inst, "a.sh") + " ./",
-		"cd H/sub && cp " + filepath.Join(inst, "a.sh") + " ..",
 	}, lifted(b))
+	inHooks([]string{"cd H/sub && cp " + filepath.Join(inst, "a.sh") + " .."}, denied(b, wantFullPath))
 	inHooks([]string{
 		"cp -- \"$SRC\" H/",
 		"cp -- \"$SRC\" H",
@@ -701,8 +701,8 @@ func TestRoleWritesCopyIntoHeldDirectory(t *testing.T) {
 	})
 }
 
-// A path with a .. after a name is not lifted: what it names depends on
-// whether that name is a link.
+// A path with a .. in it is not lifted, and where a link before the .. takes
+// it out of the entries the reason offers no way out.
 func TestRoleWritesDotDot(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	hooks := filepath.Join(inst, filepath.FromSlash(hooksRel))
@@ -722,9 +722,9 @@ func TestRoleWritesDotDot(t *testing.T) {
 }
 
 // A .. that follows a link, in a link's own target or in the directory a
-// line starts in or moves to, is read both ways, taken off by name and going
-// up from where the link leads, and a write is lifted only when the role's
-// entries name every path it can mean.
+// line starts in or moves to, can be taken off by name or go up from where
+// the link leads, so no role lifts a write with one on the way, even where
+// the entries name every path it can mean.
 func TestRoleWritesDotDotBothReadings(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	hooks := filepath.Join(inst, filepath.FromSlash(hooksRel))
@@ -784,15 +784,14 @@ func TestRoleWritesDotDotBothReadings(t *testing.T) {
 		{"cd " + hooksRel + "/down && cd .. && echo x > a.sh", inst},
 		{"echo x > ../a.sh", filepath.Join(hooks, "down")},
 	} {
-		wantVerdict(t, tc.cmd, decideWrite(t, tc.cmd, tc.dir, env, b), VerdictNone)
+		wantVerdict(t, tc.cmd, decideWrite(t, tc.cmd, tc.dir, env, b), VerdictDeny, wantFullPath)
 	}
 }
 
-// Each .. is read both ways on its own, since a path may be cleaned first and
-// its links followed after, and a shell may follow one link and take the next
-// .. off by name. A write is lifted only when every mix of readings is under
-// the role's entries; otherwise the reason says to write the full path, which
-// has one reading.
+// Each .. can be read both ways on its own, since a path may be cleaned first
+// and its links followed after, and a shell may follow one link and take the
+// next .. off by name. No role lifts any of them, and the reason says to write
+// the full path, which means one place.
 func TestRoleWritesDotDotEachReading(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	hooks := filepath.Join(inst, filepath.FromSlash(hooksRel))
@@ -830,17 +829,19 @@ func TestRoleWritesDotDotEachReading(t *testing.T) {
 		}
 	}
 	for who, held := range map[string]Binding{"the role": b, "no role": holding("upkeep", nil)} {
-		cmd := "echo x > ../through"
-		wantVerdict(t, cmd+" with "+who, decideWrite(t, cmd, x, env, held), VerdictDeny, "no role lifts", "full path")
-		cmd = "cd ../y && cd .. && echo x > t"
-		wantVerdict(t, cmd+" with "+who, decideWrite(t, cmd, x, env, held), VerdictDeny, "stops the lift", "full path")
+		for _, cmd := range []string{"echo x > ../through", "cd ../y && cd .. && echo x > t"} {
+			wantVerdict(t, cmd+" with "+who, decideWrite(t, cmd, x, env, held), VerdictDeny, "no role lifts", wantFullPath)
+		}
 	}
 	for _, cmd := range []string{
-		"echo x > " + hooks + "/n/through",
 		"echo x > ../a.sh",
 		"cd .. && echo x > pre.sh",
 		"cd ../y && echo x > ../a.sh",
 	} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictDeny, wantFullPath)
+	}
+	for _, f := range []string{"/n/through", "/a.sh"} {
+		cmd := "echo x > " + hooks + f
 		wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictNone)
 	}
 	// A full path out of the entries has no such way out.
@@ -849,43 +850,10 @@ func TestRoleWritesDotDotEachReading(t *testing.T) {
 	}
 
 	// A copy to d goes into the directory n/d when the first .. is read from
-	// where x leads and the second by name, so the file there must be named
-	// too.
+	// where x leads and the second by name.
 	cmd := "cd ../y && cd .. && cp a.sh d"
-	b = holding("upkeep", []string{hooksRel + "/*", hooksRel + "/*/d"})
-	if v := decideWrite(t, cmd, x, env, b); v.Verdict != VerdictDeny {
-		t.Errorf("%s: verdict %q (rule %q), want deny", cmd, v.Verdict, v.Rule)
-	}
-	b = holding("upkeep", []string{hooksRel + "/**"})
-	wantVerdict(t, cmd, decideWrite(t, cmd, x, env, b), VerdictNone)
-}
-
-// The readings of a path's .. components are bounded: each can double them.
-func TestDotReadingsBound(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// l/.. is the directory itself by name and its c to the system, and both
-	// hold an m to go on from.
-	var build func(dir string, depth int)
-	build = func(dir string, depth int) {
-		if depth == 0 {
-			return
-		}
-		if err := os.MkdirAll(filepath.Join(dir, "c", "t"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		linkTo(t, "c/t", filepath.Join(dir, "l"))
-		build(filepath.Join(dir, "m"), depth-1)
-		build(filepath.Join(dir, "c", "m"), depth-1)
-	}
-	build(root, 7)
-	if got, ok := dotReadings(root + strings.Repeat("/l/../m", 6)); !ok || len(got) != maxDotReadings {
-		t.Errorf("six .. after links gave %d readings (ok %v), want %d", len(got), ok, maxDotReadings)
-	}
-	if got, ok := dotReadings(root + strings.Repeat("/l/../m", 7)); ok {
-		t.Errorf("seven .. after links gave %d readings, want none past the bound", len(got))
+	for _, entries := range [][]string{{hooksRel + "/*", hooksRel + "/*/d"}, {hooksRel + "/**"}} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, x, env, holding("upkeep", entries)), VerdictDeny)
 	}
 }
 
@@ -966,7 +934,7 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 	for _, cmd := range []string{
 		"cd public/dot-niwa && echo x > .niwa/hooks/a.sh",
 		"cd public/dot-niwa && cp ../../a.sh .niwa/hooks/a.sh",
-		"cd public/dot-niwa/src && echo x > ../.niwa/hooks/a.sh",
+		"cd public/dot-niwa/src && echo x > " + filepath.Join(inst, filepath.FromSlash(hooksRel)) + "/a.sh",
 		"cd .niwa/worktrees/dot-niwa-aaaa1111 && echo x > .niwa/hooks/a.sh",
 		"cd '" + inst + "' && cd public/dot-niwa && cp a.sh .niwa/hooks/n/a.sh",
 	} {
