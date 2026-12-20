@@ -3,9 +3,12 @@ package cli
 import (
 	"archive/tar"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"io"
 	"strings"
 	"testing"
@@ -260,32 +263,85 @@ func TestSourceInspect_SchemaVersionPinned(t *testing.T) {
 // three-level decompression caps the production extract path
 // applies, since `niwa source inspect` is a remote-touching command.
 func TestSourceInspect_GzipBombRejected(t *testing.T) {
-	// Build a gzip stream whose decompressed size exceeds the cap.
-	// io.LimitReader on the gzip output rejects after the cap is hit.
-	var raw bytes.Buffer
-	gz := gzip.NewWriter(&raw)
-	// Write zeros up to slightly past the cap. Zeros compress extremely
-	// well so the compressed payload stays under a few KB.
-	chunk := make([]byte, 1<<20) // 1 MiB of zeros
-	target := int(github.MaxDecompressedBytes) + 1024
-	written := 0
-	for written < target {
-		if _, err := gz.Write(chunk); err != nil {
-			t.Fatal(err)
-		}
-		written += len(chunk)
-	}
-	if err := gz.Close(); err != nil {
+	// A gzip stream whose decompressed size exceeds the cap: 501 MiB of
+	// zeros, as the whole 1 MiB chunks that first pass the cap plus 1024
+	// bytes. io.LimitReader on the gzip output rejects after the cap is hit.
+	const mib = 1 << 20
+	chunks := (int(github.MaxDecompressedBytes) + 1024 + mib - 1) / mib
+	raw := zeroGzip(t, chunks)
+
+	// The stream must really inflate past the cap, intact, or the command
+	// below could fail on a corrupt stream instead of on the cap. Reading
+	// it to the end checks its CRC and length too.
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
 		t.Fatal(err)
+	}
+	n, err := io.Copy(io.Discard, gz)
+	if err != nil {
+		t.Fatalf("the bomb doesn't decompress cleanly: %v", err)
+	}
+	if n <= github.MaxDecompressedBytes {
+		t.Fatalf("the bomb decompresses to %d bytes, want more than the cap %d", n, github.MaxDecompressedBytes)
 	}
 
 	// runInspect feeds the bomb through the full source-inspect path.
 	// The command should return an error (and exit non-zero), not OOM.
-	out, _, err := runInspect(t, raw.Bytes(), "org/repo", "--json")
+	out, _, err := runInspect(t, raw, "org/repo", "--json")
 	if err == nil {
 		t.Fatalf("expected gzip bomb to be rejected; got nil error\noutput:\n%s", out)
 	}
 	if !strings.Contains(err.Error(), "decompression bomb") && !strings.Contains(err.Error(), "exceeds") {
 		t.Errorf("error does not mention bomb defense: %v", err)
 	}
+}
+
+// zeroGzip returns one gzip member whose data is chunks MiB of zeros,
+// without compressing them all: compressing 500 MiB under -race took the
+// bomb test over a minute, ten times what the inspect it checks takes. The
+// deflate stream is one compressed 1 MiB block, then a block compressed once
+// against a window of zeros and repeated, each ending on a byte boundary
+// (flate's Flush), then an empty final block. The trailer carries the true
+// CRC-32 and length, so a reader that checks them accepts the stream.
+func zeroGzip(t *testing.T, chunks int) []byte {
+	t.Helper()
+	zeros := make([]byte, 1<<20)
+	block := func(dict []byte) []byte {
+		var b bytes.Buffer
+		w, err := flate.NewWriterDict(&b, flate.BestCompression, dict)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(zeros); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	first := block(nil)
+	// Every block after the first follows at least 32 KiB of zeros, the
+	// whole window a block can refer back into.
+	next := block(zeros[:32<<10])
+	var final bytes.Buffer
+	w, err := flate.NewWriter(&final, flate.BestCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	out := []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff} // gzip, deflate, no flags or time, unknown OS
+	out = append(out, first...)
+	crc := crc32.Update(0, crc32.IEEETable, zeros)
+	for i := 1; i < chunks; i++ {
+		out = append(out, next...)
+		crc = crc32.Update(crc, crc32.IEEETable, zeros)
+	}
+	out = append(out, final.Bytes()...)
+	out = binary.LittleEndian.AppendUint32(out, crc)
+	out = binary.LittleEndian.AppendUint32(out, uint32(int64(chunks)<<20))
+	return out
 }
