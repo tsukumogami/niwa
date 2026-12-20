@@ -119,8 +119,14 @@ func removeReviewMapping(root string, rec watch.StagedRecord) error {
 		if err != nil {
 			return err
 		}
+		// The store's readers respell a mapping's path under root, so the
+		// record's is compared in that spelling too.
+		instance, err := workspace.PathUnderRoot(root, rec.InstancePath)
+		if err != nil {
+			return err
+		}
 		for _, m := range mappings {
-			if m.Origin == workspace.MappingOriginWatch && m.InstancePath != "" && m.InstancePath == rec.InstancePath {
+			if m.Origin == workspace.MappingOriginWatch && m.InstancePath != "" && m.InstancePath == instance {
 				if err := deleteSessionMappingFunc(root, m.SessionID); err != nil {
 					return err
 				}

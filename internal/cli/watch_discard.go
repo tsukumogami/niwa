@@ -801,6 +801,7 @@ func discardedDraft(rec watch.StagedRecord) []string {
 // Only the liveness check is left out: discard is about to stop the session,
 // so the session and its processes in the instance would keep every review
 // that is still running. The whole rule is asked again once they are gone.
+// Another session running in the instance does keep it (otherSessionsWhy).
 //
 // The rule has nothing to judge once the instance is gone, as when another
 // command removed it while discard waited for an answer. A job directory still
@@ -821,6 +822,9 @@ func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
 		named, wayOut := sessionsAtStake(d.root, rec.InstancePath, []claudeSessionRow{{ID: rec.ShortID, SessionID: rec.SessionID}})
 		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory with it, and claude rm would delete that directory: " +
 			named + "; " + wayOut + ", and the next pass removes the record")
+	}
+	if why := d.otherSessionsWhy(rec); why.Reason != "" {
+		return why
 	}
 	// A review with no session id has no session to stop, so anything live in
 	// the instance isn't discard's to end, and the liveness check counts.
@@ -860,7 +864,10 @@ func instanceLiveness(rec watch.StagedRecord) removal.Liveness {
 // withdrawn them: no session is left to need them, and it holds the pull
 // request's content.
 func (d *discarder) keptAfterSession(rec watch.StagedRecord) keepWhy {
-	why := d.ruleKeeps(rec, instanceLiveness(rec), true)
+	why := d.otherSessionsWhy(rec)
+	if why.Reason == "" {
+		why = d.ruleKeeps(rec, instanceLiveness(rec), true)
+	}
 	if why.Reason != "" {
 		withdrawKeptReviewTrust(rec.InstancePath)
 	}

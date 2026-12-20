@@ -1,0 +1,145 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// mapOtherSession records a dispatch mapping for another session at path.
+func mapOtherSession(t *testing.T, root, path string) {
+	t.Helper()
+	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+		SessionID: secondID, InstanceName: filepath.Base(path), InstancePath: path, Origin: workspace.MappingOriginDispatch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// alsoListed adds row to what Claude Code lists. newDiscardEnv restores the seam.
+func alsoListed(row claudeSessionRow) {
+	list := listClaudeSessionsFunc
+	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+		rows, err := list(ctx)
+		return append(rows, row), err
+	}
+}
+
+// TestWatchDiscard_AnotherSessionKeepsTheWholeReview: discard makes the
+// reading destroy and the reap make of the listing and the session store. A
+// session other than the review's that runs in the instance keeps the review
+// whole, and so does one niwa can't place that may be there. The review's own
+// session isn't stopped for a review that is kept.
+func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
+	running := func(dir string) claudeSessionRow {
+		return claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: dir, PID: 4243, Status: "busy"}
+	}
+	for name, c := range map[string]struct {
+		arrange func(t *testing.T, d *discardEnv, rec watch.StagedRecord)
+		want    string // "" when the review is discarded
+		answer  string
+	}{
+		"running in the instance": {
+			arrange: func(_ *testing.T, _ *discardEnv, rec watch.StagedRecord) {
+				alsoListed(running(filepath.Join(rec.InstancePath, "public")))
+			},
+			want: "Claude session " + secondShort + " is still running", answer: clidoc.AnswerHeld,
+		},
+		"running in a directory that can't be resolved": {
+			arrange: func(t *testing.T, _ *discardEnv, rec watch.StagedRecord) {
+				alsoListed(running(loopedPath(t, filepath.Base(rec.InstancePath))))
+			},
+			want: "could not resolve the directory a running Claude session works in", answer: clidoc.AnswerCouldNotCheck,
+		},
+		"mapped to a path that can't be resolved": {
+			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {
+				mapOtherSession(t, d.root, loopedPath(t, filepath.Base(rec.InstancePath)))
+			},
+			want: "session mapping " + secondID + " may name it", answer: clidoc.AnswerCouldNotCheck,
+		},
+		"the listing can't be read": {
+			arrange: func(*testing.T, *discardEnv, watch.StagedRecord) {
+				listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, errors.New("no listing") }
+			},
+			want: "sessions could not be listed", answer: clidoc.AnswerCouldNotCheck,
+		},
+		"running elsewhere": {
+			arrange: func(t *testing.T, d *discardEnv, _ watch.StagedRecord) {
+				dir := t.TempDir()
+				alsoListed(running(dir))
+				mapOtherSession(t, d.root, loopedPath(t, "another-instance"))
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, rec, jobDir := judgeFirstReview(t)
+			c.arrange(t, d, rec)
+			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
+			got := decodeDiscard(t, out).Reviews[0]
+			if c.want == "" {
+				if err != nil || got.Outcome != clidoc.WatchDiscarded {
+					t.Errorf("%v: %+v\n%s", err, got, errOut)
+				}
+				return
+			}
+			if discardExit(err) != 1 || !strings.Contains(got.Reason, c.want) || got.Answer != c.answer {
+				t.Errorf("exit %d, answer %s, want %s with %q:\n%s", discardExit(err), got.Answer, c.answer, c.want, got.Reason)
+			}
+			if len(d.claude.stops) != 0 {
+				t.Errorf("claude stop ran for %v", d.claude.stops)
+			}
+			assertReviewWhole(t, d, rec, jobDir, errOut)
+		})
+	}
+}
+
+// TestWatchDiscard_ASessionThatStartsDuringTheStopKeepsTheInstance: the
+// listing is read again once the review's own session is gone.
+func TestWatchDiscard_ASessionThatStartsDuringTheStopKeepsTheInstance(t *testing.T) {
+	d, rec, _ := judgeFirstReview(t)
+	rm := removeClaudeSessionFunc
+	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+		out, err := rm(ctx, short)
+		alsoListed(claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: rec.InstancePath, PID: 4243, Status: "busy"})
+		return out, err
+	}
+	out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})
+	out += errOut
+	if discardExit(err) != 1 || len(*d.destroyed) != 0 || len(d.stagedNumbers(t)) != 1 {
+		t.Errorf("exit %d, destroyed %v, staged %v", discardExit(err), *d.destroyed, d.stagedNumbers(t))
+	}
+	if want := "Claude session " + secondShort + " is still running"; !strings.Contains(out, want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
+	}
+}
+
+// TestRemoveReviewMapping_AnotherSpelling: a record with no session id and its
+// mapping can both hold the workspace root's path through a link, and the
+// mapping is read back under the real one.
+func TestRemoveReviewMapping_AnotherSpelling(t *testing.T) {
+	root := canonicalTempDir(t)
+	link := filepath.Join(canonicalTempDir(t), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	instance := filepath.Join(link, "instance")
+	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+		SessionID: unrecordedID, InstanceName: "instance", InstancePath: instance, Origin: workspace.MappingOriginWatch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeReviewMapping(root, watch.StagedRecord{InstancePath: instance}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.ReadSessionMapping(root, unrecordedID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the mapping: %v, want it gone", err)
+	}
+}

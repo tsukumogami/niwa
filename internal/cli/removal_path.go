@@ -43,21 +43,33 @@ func resolvedCwd() (string, error) {
 // name. A directory that is gone is no such case; it is placed by what is left
 // of its path.
 func unplacedRunningSession(rows []claudeSessionRow, instancePath string) string {
-	name := filepath.Base(instancePath)
 	for _, r := range rows {
-		if !r.running() || !filepath.IsAbs(r.Cwd) {
+		if !r.running() {
 			continue
 		}
-		named := false
-		for _, part := range strings.Split(filepath.Clean(r.Cwd), string(os.PathSeparator)) {
-			named = named || strings.EqualFold(part, name)
-		}
-		if !named {
-			continue
-		}
-		if _, err := workspace.ResolvePath(r.Cwd); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := unplacedDirectory(r.Cwd, instancePath); err != nil {
 			return fmt.Sprintf("could not resolve the directory a running Claude session works in, so niwa can't tell whether it is in this instance (%v)", err)
 		}
 	}
 	return ""
+}
+
+// unplacedDirectory is why dir, a listed session's directory, can't be placed
+// when it may be in the instance: it goes through the instance's name, is
+// there, and can't be resolved. It is nil for every other directory.
+func unplacedDirectory(dir, instancePath string) error {
+	if !filepath.IsAbs(dir) {
+		return nil
+	}
+	name, named := filepath.Base(instancePath), false
+	for _, part := range strings.Split(filepath.Clean(dir), string(os.PathSeparator)) {
+		named = named || strings.EqualFold(part, name)
+	}
+	if !named {
+		return nil
+	}
+	if _, err := workspace.ResolvePath(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

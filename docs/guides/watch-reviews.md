@@ -608,6 +608,12 @@ none, or couldn't tell. Dismissing the session in `claude agents` deletes that
 directory, so save what you want from it first; once the session is gone, the
 next pass removes the record.
 
+Another session running in the instance keeps the review too, as it does for
+`niwa destroy`, and discard names it. So does a running session, or a session
+mapping, that may belong to the instance but whose path niwa can't resolve.
+Discard looks before it touches anything and again once the review's own
+session is gone.
+
 The staged record goes last, so a review keeps its handle until nothing else
 is left of it. When a later step fails, say because the instance can't be
 destroyed, discard names what is left, keeps the record and exits 1. The
@@ -694,10 +700,10 @@ whether anyone else could have written there; once you've cleared the bits,
 the next discard removes the session. `niwa destroy` names the same fix
 when the same check stops it.
 
-Discard's removal rule leaves out the review's `pr-clone/` as
-[`niwa destroy`](#pruning-and-keeping-staged-reviews) does: niwa fetched it from the
-PR with no remote, so its commits would always read as unpushed. Every other
-repository and file in the instance is still checked.
+Discard judges the review's `pr-clone/` as
+[`niwa destroy`](#pruning-and-keeping-staged-reviews) does: the PR's own
+commits don't keep the review, since niwa recorded the head it fetched, and
+anything the reviewer added there does.
 
 Files niwa wrote into the instance don't count as work. That includes every
 file provisioning leaves outside the repositories: the

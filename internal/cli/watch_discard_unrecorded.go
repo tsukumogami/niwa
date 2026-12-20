@@ -78,6 +78,9 @@ func sessionsInReview(ctx context.Context, rec watch.StagedRecord) ([]claudeSess
 		if !filepath.IsAbs(row.Cwd) {
 			return nil, failedWhy(noSessionID + ", and Claude Code lists session " + listedID(row) + " with no directory niwa can read, so it may be the review's")
 		}
+		if err := unplacedDirectory(row.Cwd, rec.InstancePath); err != nil {
+			return nil, failedWhy(noSessionID + ", and Claude Code lists session " + listedID(row) + " in a directory niwa can't resolve, so it may be the review's (" + removal.ScrubEvidence(err.Error(), 400) + ")")
+		}
 	}
 	return sessionsRootedAtInstance(rows, rec.InstancePath, ""), keepWhy{}
 }

@@ -221,6 +221,20 @@ func TestWatchDiscard_ARecordWithNoSessionID(t *testing.T) {
 			},
 			kept: []string{secondID, "no directory niwa can read"}, answer: clidoc.AnswerCouldNotCheck,
 		},
+		"a stopped session whose directory can't be resolved": {
+			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
+				d.dismissSession(t)
+				d.addSession(t, loopedPath(t, filepath.Base(rec.InstancePath)))
+			},
+			kept: []string{secondID, "in a directory niwa can't resolve"}, answer: clidoc.AnswerCouldNotCheck,
+		},
+		"a mapping that may name the instance": {
+			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
+				d.dismissSession(t)
+				mapOtherSession(t, d.root, loopedPath(t, filepath.Base(rec.InstancePath)))
+			},
+			kept: []string{"session mapping " + secondID + " may name it"}, answer: clidoc.AnswerCouldNotCheck,
+		},
 		"a session that appears after the list is printed": {
 			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord, _ string) {
 				d.dismissSession(t)
