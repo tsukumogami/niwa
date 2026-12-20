@@ -422,3 +422,67 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     And the wake pass's forge stamp is removed
     When I run niwa wake run from the workspace root
     Then the last wake run woke the staged review of "acme/widget#7" 0 times
+
+  @critical
+  Scenario: niwa wake run clears a live worker's settled need dialog only once the host is armed
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    And the copy-rule claude stub serves the session watcher too
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker stands on a question dialog asking need "n-7c1"
+    Given the workspace config gains:
+      """
+      [session.answers.waits]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+
+      [session.answers.needs]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+      """
+    # The need is settled, so the wait's need item is met and, as koto does,
+    # the needs list no longer holds it.
+    And an executable ".niwa/answers/waits.sh" in the workspace root holds:
+      """
+      #!/bin/sh
+      req=$(cat)
+      sid=$(printf '%s' "$req" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')
+      printf '{"v":1,"session":"work-x","armed":true,"reason":"task","wait":{"id":"w-4a5b6c7d8e9f","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"need","needs":["n-7c1"],"met":true}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$sid"
+      """
+    When I run "niwa wake on" at a terminal, typing the code it shows
+    Then the exit code is 0
+    Given no koto is on PATH from here on
+
+    # The host isn't armed: held not-armed, never stopped, nothing sent.
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And the retask worker was stopped 0 times
+    And niwa sessions --json shows the worker's wake state "held" with reason "not-armed" for wait "w-4a5b6c7d8e9f"
+    When I run "niwa wake status" from the workspace root
+    Then the exit code is 0
+    And the output contains "held (not-armed) for wait w-4a5b6c7d8e9f"
+    And the output contains "niwa observe arm lets the pass clear it"
+
+    # Armed, the pass stops the worker and wakes it with the turn saying the
+    # need is settled, once.
+    Given the session watcher's record holds 200 seeded finished stops
+    When I run "niwa observe arm --guard-reads-wake-record" at a terminal, typing the code it shows
+    Then the exit code is 0
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 1 time
+    And the retask worker was stopped 1 time
+    And the worker's transcript ends with a wake turn for wait "w-4a5b6c7d8e9f" saying need "n-7c1" is settled
+    And the worker's ledger holds 1 "retask" entry
+    And niwa sessions --json shows the worker's wake state "delivered" for wait "w-4a5b6c7d8e9f"
+    And the worker is still one session under its dispatch handle
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And the worker's transcript holds 1 wake turn
