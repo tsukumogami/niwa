@@ -449,7 +449,9 @@ func (p *liveProbe) attach(short, log string) (*liAttach, error) {
 			return nil, errors.New("the attached terminal exited before it drew anything")
 		}
 		if fi, err := os.Stat(log); err == nil && fi.Size() > 0 {
-			time.Sleep(5 * time.Second)
+			// Then wait for the screen to stop changing: text typed while
+			// the interface still draws its prompt isn't echoed.
+			a.settle(3*time.Second, 30*time.Second)
 			return a, nil
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -486,14 +488,40 @@ func (a *liAttach) size() int64 {
 	return fi.Size()
 }
 
+// settle waits until the screen log hasn't grown for quiet, or bound has
+// passed.
+func (a *liAttach) settle(quiet, bound time.Duration) {
+	last, since := a.size(), time.Now()
+	for end := time.Now().Add(bound); time.Now().Before(end) && !a.exited(); time.Sleep(250 * time.Millisecond) {
+		if n := a.size(); n != last {
+			last, since = n, time.Now()
+		} else if time.Since(since) >= quiet {
+			return
+		}
+	}
+}
+
 // shows reports whether text is on the screen drawn from byte from on, with
-// the terminal's control sequences taken out.
+// the terminal's control sequences and all white space taken out: the
+// interface moves the cursor rather than drawing some characters.
 func (a *liAttach) shows(from int64, text string) bool {
 	data, err := os.ReadFile(a.log)
 	if err != nil || from > int64(len(data)) {
 		return false
 	}
-	return strings.Contains(stripTerminal(data[from:]), text)
+	return strings.Contains(strings.Join(strings.Fields(stripTerminal(data[from:])), ""), text)
+}
+
+// awaitShows polls shows until it is true or bound has passed.
+func (a *liAttach) awaitShows(from int64, text string, bound time.Duration) bool {
+	for end := time.Now().Add(bound); ; time.Sleep(250 * time.Millisecond) {
+		if a.shows(from, text) {
+			return true
+		}
+		if !time.Now().Before(end) || a.exited() {
+			return false
+		}
+	}
 }
 
 func (a *liAttach) close() {
@@ -552,7 +580,7 @@ func (w *liWorker) fail(format string, args ...any) {
 }
 
 // liHalfTyped is the text typed into the attached terminal and never sent.
-const liHalfTyped = "half typed"
+const liHalfTyped = "halftypedqz7"
 
 func TestWakeLiveIdleStopResume(t *testing.T) {
 	guard := newLiveSeedGuard()
@@ -632,8 +660,7 @@ func TestWakeLiveIdleStopResume(t *testing.T) {
 			if err := a.send(liHalfTyped); err != nil {
 				w.notSetUp = "the text couldn't be typed: " + err.Error()
 			}
-			time.Sleep(2 * time.Second)
-			w.shownBeforeStop = a.shows(0, liHalfTyped)
+			w.shownBeforeStop = a.awaitShows(0, liHalfTyped, 10*time.Second)
 		}
 	}
 
@@ -861,7 +888,12 @@ func liPass(t *testing.T, p *dcProbe, workers []*liWorker, n int, before func(sh
 	keepCore := wakeRetaskCore
 	wakeRetaskCore = func(ctx context.Context, v workerView, c retaskCaller) (retaskResult, error) {
 		res, err := keepCore(ctx, v, c)
-		if err != nil {
+		switch {
+		case errors.Is(err, errWakeSlotNotYet):
+			// Not a refusal: the pass waits for the earlier wake's slot
+			// and runs the core again, before anything was stopped.
+			t.Logf("pass %d: %s: retask's core: waits for an earlier wake's send slot, then runs again", n, v.SessionID)
+		case err != nil:
 			t.Logf("pass %d: %s: retask's core: %s: %v", n, v.SessionID, res.State, err)
 		}
 		return res, err
@@ -954,7 +986,7 @@ func liJudge(t *testing.T, p *dcProbe, workers []*liWorker, stopAt map[string]in
 		if w.halfType && w.att != nil {
 			w.attachExited = w.att.exited()
 			if off, ok := stopAt[w.name]; ok {
-				w.shownAfterResume = w.att.shows(off, liHalfTyped)
+				w.shownAfterResume = w.att.awaitShows(off, liHalfTyped, 10*time.Second)
 			}
 			w.sentAsTurn = liTranscriptHas(path, liHalfTyped)
 		}
