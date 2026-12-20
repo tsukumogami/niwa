@@ -113,8 +113,8 @@ func TestDispatchUnattended_HoldsNone(t *testing.T) {
 // refusal names the setting.
 func TestDispatchUnattended_RefusesWhatItCantHold(t *testing.T) {
 	for name, ask := range map[string]func(){
-		"--role":             func() { dispatchRoles = []string{"coordinator"} },
-		"--grant":            func() { dispatchGrants = []string{"merge-pr"} },
+		"--role":  func() { dispatchRoles = []string{"coordinator"} },
+		"--grant": func() { dispatchGrants = []string{"merge-pr"} },
 		// supervised is r8aExample's level ceiling, so only the missing
 		// terminal refuses it.
 		"--level supervised": func() { dispatchLevel, dispatchLevelSet = "supervised", true },
