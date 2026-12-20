@@ -143,12 +143,16 @@ func TestGateParallelSplitInputs(t *testing.T) {
 			"parallel "+q+"-d '\\x2c' rm ::: 'a,.niwa/workspace.toml'",
 			"parallel "+q+"--delimiter ';' --trim lr rm ::: 'a; .niwa/workspace.toml'",
 			"parallel "+q+"--trim lr -C , rm {2} ::: 'a, .niwa/workspace.toml'",
+			// -C trims too, unless --trim n says not to.
+			"parallel "+q+"-C , rm {2} ::: 'a, .niwa/workspace.toml'",
+			"parallel "+q+"--csv rm ::: ' .niwa/workspace.toml '",
 		)
 		for _, c := range []string{
 			"parallel " + q + "--trim lr rm {} ::: ' a '",
 			"parallel " + q + "-C , cp {1} {2} ::: 'a,b' 'c,d'",
 			"parallel " + q + "-d , cat ::: 'a,.niwa/workspace.toml'",
 			"parallel " + q + "--trim n rm {} ::: a",
+			"parallel " + q + "--trim n -C , rm {1} ::: ' .niwa/workspace.toml '",
 		} {
 			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 		}
