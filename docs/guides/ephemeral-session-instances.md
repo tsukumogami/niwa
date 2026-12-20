@@ -424,19 +424,33 @@ else can write) and holds no entry for the session. A group-write bit, as a
 umask of 002 sets, is allowed only for your own private group, and never on
 macOS: the group must be your account's primary group with an id of 1000 or
 more, `/etc/nsswitch.conf` must name only `files` for passwd and group, and no
-other account may be a member or have it as its primary group. That is the
-rule the check before `claude rm` uses, so a shared group such as macOS's
-`staff` or a Linux host's `users` doesn't pass. Anything else says nothing
+other account may be a member or have it as its primary group, so a shared
+group such as macOS's `staff` or a Linux host's `users` doesn't pass. Any
+write bit, the group's or everyone's, is also allowed when a directory on the
+way from your home directory to the jobs directory is closed to other
+accounts: yours, with no search bit for others, and none for its group
+unless that group is your private one. Claude Code makes `~/.claude` 0700,
+so a jobs directory made 0775 under a umask of 002 inside it passes. A
+symbolic link on the way closes nothing. The check before `claude rm` uses
+both rules, the private group and the closed directory, so the two agree on
+which jobs directories to trust. Anything else says nothing
 about whether you deleted the session, so it reads as unreadable and keeps the
 instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
 group that isn't your private one (or whose members can't be read), including one
 someone deleted by hand. The kept line names the directory and what is wrong
-with it; fix it (for a mode fault the line ends with the `chmod go-w` or
-`chmod g-w` that clears it) or set `CLAUDE_CONFIG_DIR` to the directory Claude
-Code uses, or run `niwa destroy <name>` for an instance you know is finished,
-which doesn't wait on this reading.
+with it, with the ways out: fix it or set `CLAUDE_CONFIG_DIR` to the
+directory Claude Code uses, or run `niwa destroy <name>` for an instance you
+know is finished, which doesn't wait on this reading. For a mode fault the
+`chmod go-w` or `chmod g-w` that clears it, with the directory's path, comes
+right after the fault, and the explanation (which group, or what couldn't be
+read) goes last, so the line keeps the command when it's cut at 200
+characters:
+
+```
+Claude Code's jobs directory is writable by its group 1000; fix it with chmod g-w /home/a/.claude/jobs, set CLAUDE_CONFIG_DIR to the directory Claude Code uses, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was deleted (group 1000 isn't the user's private group)
+```
 
 This is the whole rule: **entry present = live, entry gone = deleted.** Job-entry
 presence is a faithful proxy for "the session still exists in the Agent View,"
