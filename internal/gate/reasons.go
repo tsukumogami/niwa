@@ -43,12 +43,19 @@ const (
 	// ReasonWakeFiles marks a gate-write whose target is in the wake
 	// pass's tree, ~/.niwa/wake, so its reason names those files.
 	ReasonWakeFiles = "wake-files"
+	// ReasonParallelConfig marks a gate-write whose target is protected
+	// only as GNU parallel's configuration, so its reason says that.
+	ReasonParallelConfig = "parallel-config"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files"
 	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
+	// reasonParallelConfig covers a target that is parallel's configuration
+	// and one that holds it. A relative path the gate can't place is matched
+	// by name, so the full path is what lets an unrelated file through.
+	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No workspace setting lifts gate-write, so the
 	// reason is all a session gets: it names the narrower target to use.
@@ -87,6 +94,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonTilde:             "niwa can't expand this ~ prefix; write the path out",
 	shellops.ReasonSourced:           "a sourced file may change directory; use an absolute path, or list it in [gate] sourced_keeps_dir (a repo path such as .env) and source it first, running what precedes it as a separate Bash call; a separate command starts in the same directory",
 	shellops.ReasonMovedDir:          "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd not &&-joined to its moves may change directory; write the target as an absolute path or join them with &&; a separate command starts in the same directory",
+	shellops.ReasonMovedJoined:       "a cd -, cd +N, popd or pushd +N niwa can't follow may change directory; write the target as an absolute path, or write it in a separate Bash call; a separate command starts in the same directory",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",

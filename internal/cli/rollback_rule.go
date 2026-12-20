@@ -147,6 +147,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 		Liveness:       u.Liveness,
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
+		SessionID:      u.SessionID,
 		Sessions:       sessions,
 		Discarded:      u.Discarded,
 	}
