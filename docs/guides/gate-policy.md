@@ -1310,16 +1310,43 @@ directories like these to list them, change into them, put them on
 `sys.path` or hand them to `git -C`, and it can't change a protected file
 inside one without naming the file. So `os.path.isdir('.git')`,
 `print('.claude')`, `os.chdir('<repo>')`, `Dir.glob('.claude/**')` and
-`python3 -m pytest tests/` get no verdict. The exception is code that also
-names a removal or rename call, which would take the protected files inside
-along: `rmtree`, `rmdir`, `remove`, `removedirs`, `unlink`, `rename`,
-`replace`, `move`, `delete`, `rmSync`, `rmdirSync`, `unlinkSync`,
-`renameSync`, `rm`, `rm_r`, `rm_rf`, `rm_f`, `mv`, `remove_dir`,
-`remove_entry`, `remove_entry_secure` or `remove_tree`, as a name anywhere
-in the code (`shutil.rmtree('.claude')`, `FileUtils.rm_rf('.git')`,
-`subprocess.run(['rm', '-rf', '<repo>'])`). There every directory word
-counts. The arguments after a script or a `python -m` module are read with
-no code, so a bare directory among them never counts.
+`python3 -m pytest tests/` get no verdict.
+
+The exception is code that makes a qualified removal or rename call, which
+would take the protected files inside along:
+
+- Python: `os.` or `shutil.` with `remove`, `unlink`, `rmdir`, `removedirs`,
+  `rename`, `renames`, `replace`, `rmtree` or `move`, under the module's own
+  name, an `import ... as` alias, or a name brought in with `from os import`
+  or `from shutil import`; and a pathlib `Path(...)`, or a name bound from
+  one, followed by `.unlink`, `.rmdir`, `.rename` or `.replace`.
+- Node: `fs.`, `fs.promises.` or `fsPromises.` with `rm`, `rmSync`, `rmdir`,
+  `rmdirSync`, `unlink`, `unlinkSync`, `rename` or `renameSync`, also on
+  `require('fs')` itself, a name bound from `require` or `import` of `fs`,
+  or a name destructured from it.
+- Ruby: `FileUtils.` with `rm`, `rm_r`, `rm_rf`, `rm_f`, `mv` or a
+  `remove_` call; `File.delete`, `File.unlink` or `File.rename`;
+  `Dir.rmdir`, `Dir.delete` or `Dir.unlink`.
+- Perl's `unlink`, `rmdir` and `rename` and File::Path's `remove_tree` and
+  `rmtree`, called with or without parentheses; PHP's `unlink()`, `rmdir()`
+  and `rename()`; Lua's `os.remove` and `os.rename`.
+- `rm` or `mv` as a process's first word: the first quoted element of a list
+  or call (`subprocess.run(['rm', '-rf', 'repo'])`, `system('mv', ...)`),
+  the start of a string handed to `system`, `os.system`, `subprocess` or
+  `exec`, or the start of a backtick or `qx` string.
+
+A name inside a string or a comment doesn't count, nor does a method or word
+that only shares a call's name: `l.remove(x)`, `'x'.replace('a', 'b')`,
+`h.delete(:a)`, `delete o.a`, `move = 1` or `print('do not remove')`. With a
+qualified call, every directory word counts, and so do quoted `.`, `..` and
+quoted plain words, which name a directory under the working directory
+(`shutil.rmtree('repo')`, `shutil.move('tests', '/tmp/t')`), as Bash's `rm`
+and `mv` of the same names are refused. The call isn't tied to the word, so
+`os.remove('/tmp/x'); os.path.isdir('.git')` is refused too. The reason for
+this reading says to run the removal as its own Bash `rm` or `mv`, which the
+gate reads, or to check the directory with `test -d` or `ls`. The arguments
+after a script or a `python -m` module are read with no code, so a bare
+directory among them never counts.
 
 The gate doesn't parse the language, so it can't tell a read from a write:
 the name alone counts. Nothing lifts a protected write from interpreter
