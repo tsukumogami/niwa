@@ -248,6 +248,10 @@ func mfJudgePresent(s *mfSession, l mfLine) []string {
 	if l.Basis != observe.ModeBasisHand {
 		bad = append(bad, fmt.Sprintf("basis is %q, want %q", l.Basis, observe.ModeBasisHand))
 	}
+	// The command that decided names itself whichever way it answered.
+	if l.Command != mfModeCommand || l.Question != observe.QuestionMode {
+		bad = append(bad, fmt.Sprintf("the line names question %q and command %q, want the mode command", l.Question, l.Command))
+	}
 	return append(bad, mfJudgeMode(s.opposite(), l)...)
 }
 
