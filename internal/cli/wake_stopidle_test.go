@@ -444,3 +444,11 @@ func TestWakeOnTerms(t *testing.T) {
 		t.Error("the host-only line isn't at the top")
 	}
 }
+
+// niwa wake on --help says what the terms say about an attached terminal.
+func TestWakeOnHelpSaysAnAttachedTerminalIsNeverStopped(t *testing.T) {
+	long := strings.Join(strings.Fields(wakeOnCmd.Long), " ")
+	if !strings.Contains(long, "A session with a terminal attached is never stopped: niwa holds its turn until the terminal is gone.") {
+		t.Errorf("niwa wake on --help doesn't say an attached terminal is never stopped: %q", long)
+	}
+}

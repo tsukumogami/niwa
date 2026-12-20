@@ -728,10 +728,11 @@ decides, which is why each write is a call of its own: the gate then decides
 each one against what the earlier one left.
 
 A lifted write is a change to a working tree, not to a live config: since
-`niwa apply` binds the workspace root's config from its source, a hook a
-session edits in a checkout or worktree isn't installed until the change is
-merged and applied from the source. The exception is a config source that
-is a local path or a `file://` URL: `niwa apply` binds that checkout's
+each refresh (an apply, create, reset, dispatch or session start) binds the
+workspace root's config from its source, a hook a session edits in a
+checkout or worktree isn't installed until the change is merged into the
+source and the next refresh picks it up. The exception is a config source
+that is a local path or a `file://` URL: each refresh binds that checkout's
 `HEAD`, so a commit there reaches the live config with no review. Don't
 point a workspace's config source at a checkout a role can write. The role's entries are read from the
 current config on every call, as its commands are, and a session judged

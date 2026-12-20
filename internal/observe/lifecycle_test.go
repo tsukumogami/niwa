@@ -169,14 +169,39 @@ func goneTrees(_ context.Context, qs []TreeQuery) map[string]TreeReading {
 	return out
 }
 
+// runExitWait bounds how long a test's cleanup waits for a cancelled watcher
+// to return. Once its context ends, Run finishes the pass it is in and its
+// deferred removals; with the fake readers these tests use, that takes
+// milliseconds even under -race. 10 seconds is the deadline the package's
+// tests already give a watcher to make progress (waitPasses), so a slow
+// runner never trips it, while a watcher that doesn't stop fails its own test
+// instead of hanging until go test's timeout.
+const runExitWait = 10 * time.Second
+
 // runUntil runs Run in the background and returns its result channel and the
-// cancel that ends it.
+// cancel that ends it. The test may read the result itself. Either way, its
+// cleanup cancels Run and waits for it to return, so the watcher's last
+// writes under home (the record, the listing-unreadable file, the removals
+// Run defers) are done before t.TempDir's cleanup removes home. Cleanups run
+// last in, first out, and home was made before runUntil was called, so this
+// wait always comes first.
 func runUntil(t *testing.T, cfg Config) (<-chan error, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, cfg) }()
-	t.Cleanup(cancel)
+	exited := make(chan struct{})
+	go func() {
+		done <- Run(ctx, cfg)
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-exited:
+		case <-time.After(runExitWait):
+			t.Errorf("the watcher hadn't returned %v after its context was cancelled", runExitWait)
+		}
+	})
 	return done, cancel
 }
 
