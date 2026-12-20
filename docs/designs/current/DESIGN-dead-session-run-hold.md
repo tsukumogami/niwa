@@ -15,10 +15,12 @@ decision: |
   has read every session mapped to a path as gone on all three liveness
   facts, niwa sets NIWA_REMOVE_SESSIONS_ENDED=1 in the gate's environment,
   ahead of any workspace-listed name and refused in the workspace's env
-  list. dot-niwa's command turns exactly that value into `koto session
-  needed --owner-ended`, under which a readable unfinished run no longer
-  keeps the path while every unreadable case still does. The removed
-  instance's run stays in koto's store, listed and with its log.
+  list. A retire, cleanup or destroy, where somebody named the instance,
+  sets it for stopped sessions too, once no process is left there.
+  dot-niwa's command turns exactly that value into `koto session needed
+  --owner-ended`, under which a readable unfinished run no longer keeps the
+  path while every unreadable case still does. The removed instance's run
+  stays in koto's store, listed and with its log.
 rationale: |
   niwa already reads whether a session ended, and koto already reads
   whether a run is finished and readable, so each answers the part it owns
@@ -81,7 +83,10 @@ instance's run.
   keeps the path, with the same line, whatever niwa knows.
 - No new liveness fact, and no change to how the three existing facts are
   read. "Ended" means all three read gone.
-- A quiet but resumable session is live, and keeps its run.
+- A stopped session that can be resumed keeps its run from the automatic
+  reap. When a person or a coordinator names the instance to remove, they
+  have answered whether anyone will resume it, and the run alone doesn't
+  hold it.
 - Only niwa's own removal rule can say a session ended. The session being
   removed, and anything it can write, can't forge the answer.
 - A missing, malformed or unrecognized answer reads as today's behavior.
@@ -106,8 +111,9 @@ the liveness judgment and whether the unreadable keep survives.
 
 #### Chosen: niwa hands its liveness answer to the gate
 
-When niwa's removal rule has read every session mapped to the path as gone
-on all three facts, niwa sets one new value in the gate's environment. The
+When niwa has read every session mapped to the path as gone on all three
+facts, or as stopped with no process left when the removal was asked for by
+name, niwa sets one new value in the gate's environment. The
 workspace's command passes it to koto as a flag. Under that flag, koto
 stops counting a run that isn't terminal as a reason to keep the path; every
 unreadable case still keeps. Without the flag, koto answers as today, with
@@ -161,8 +167,9 @@ the command passes it on, and what koto accepts.
 
 niwa sets `NIWA_REMOVE_SESSIONS_ENDED` in every gate environment it builds.
 Its value is exactly `1` when the step read every mapped session as ended
-on all three facts, and empty otherwise. niwa sets it itself before it adds
-any workspace-listed name, so a value in niwa's own environment can never
+on all three facts, or, for a removal asked for by name, as stopped or ended
+with no process left in the path. It is empty otherwise. niwa sets it itself
+before it adds any workspace-listed name, so a value in niwa's own environment can never
 reach the command under that name. Config loading also gains a check that
 refuses `NIWA_REMOVE_SESSIONS_ENDED` in `[session.before_remove].env`, so a
 workspace that lists it learns at load time that the listing can't work.
@@ -182,14 +189,18 @@ today.
 
 **Reuse `NIWA_REMOVE_STEP`**: koto would treat steps like `reap` as proof
 the session ended. Rejected because a step name says who is removing, not
-what was read; cleanup and destroy run whether or not every fact was read,
-and the worktree sweep never reads them.
+what was read; a cleanup or a destroy asks the gate also when a fact
+couldn't be read, and the worktree sweep never reads them.
 
 **A koto environment variable read directly**: koto would read
 `NIWA_REMOVE_SESSIONS_ENDED` itself instead of a flag. Rejected because koto
 would then act on a value any caller's environment could carry, including
 a person's shell. A flag the workspace command adds on purpose keeps the
 decision visible in one line of configuration.
+
+The value stays one bit. Telling the command "stopped" apart from "gone"
+would need a second value that every workspace's command had to learn, for a
+difference niwa has already acted on when it picked the step's rule.
 
 ### Decision 3: What becomes of a removed instance's run
 
@@ -218,16 +229,20 @@ lose data instead of just a directory.
 
 ## Decision Outcome
 
-niwa hands its liveness answer to the gate. After its removal rule lets a
-unit go, the two steps whose evaluation reads all three facts for a
-mapped session before the gate (reap and retire) set `NIWA_REMOVE_SESSIONS_ENDED=1` in the
-gate's environment when every mapped session reads gone. With no mapped
-session, a mixed set, or a session whose state can't be read, the value is
-empty. Every other step always passes it empty: the age backstop, which
-only takes instances no mapping names; cleanup and destroy, which ask the
-gate before their own process listing; and the worktree sweep and the
-discard of a staged review, which read none of the facts. Those steps keep
-today's answer, so the change adds no read and reorders nothing.
+niwa hands its liveness answer to the gate. The automatic reap sets
+`NIWA_REMOVE_SESSIONS_ENDED=1` when its removal rule has let a unit go and
+every mapped session reads gone. The three removals somebody asks for by
+name, retire, cleanup and destroy, set it when every mapped session reads
+stopped or gone and no process is left in the instance. With no mapped
+session, or with one that is running or whose state can't be read, the value
+is empty, and for those three it is also empty while any session record in
+the workspace can't be read. Every other step always passes it empty: the age
+backstop, which only takes instances no mapping names, and the worktree sweep
+and the discard of a staged review, which read none of the facts.
+
+Cleanup and destroy used to ask the gate before they had read the facts, and
+passed it empty. They now read first, with the reading retire decides by, so
+one command doesn't keep what another removes.
 
 dot-niwa's command turns exactly `1` into `koto session needed
 --owner-ended`. Under that flag koto doesn't keep a path for a run that
@@ -254,48 +269,68 @@ first-wins `add` means a listed name can't override it. Config validation
 gains a new refusal for the name in `[session.before_remove].env`; no such
 refusal exists today.
 
-**Where the bit comes from.** `removal.Evaluate` reads no sessions: the
-caller reads them with `ReadLiveness` and hands the rule one
-`Unit.Liveness` verdict, plus `Unit.Sessions`. `Unit.Sessions` is not the
-mapped set: `unitSessionFacts` keeps only dispatch-origin mappings, drops
-watch reviews, and is empty on a store read error. So the bit doesn't key
-on it. It is derived in one helper the callers share,
-`sessionsEnded(liveness, ids)` in `internal/cli/pass_act.go`, from the
-unit's `Unit.Liveness` and the session ids the caller already hands the
-gate (`steps.sessionIDs[path]`, from `sessionIDsByInstance`, which lists
-every mapping that names the path whatever its origin): true only when
-`ids` is non-empty and `liveness` is `LivenessGone`. The helper is called
-only after `Evaluate` returned a reap verdict for the unit, because
-`rereadLiveness` passes no process listing and the process tree is read
-by `Evaluate`'s own liveness check; `LivenessGone` covers all three facts
-only once that verdict is in. For a mapped unit the verdict already
-covers every mapped session:
-`rereadLiveness` reads the target session with `ReadLiveness`, then reads
-every other mapping that names the instance through `otherMappingsState`,
-and returns `LivenessLive` or `LivenessUnreadable` if any of them is still
-there or can't be read. So `LivenessGone` means every mapped session
-ended. A unit let go as `LivenessStopped` on a
-valid mark (a stopped session that is still listed, which a person's
-retire of a marked unit goes through) is not ended under the three facts,
-so it gets false and its gate answers as today; that keeps R5 intact. `removalGate.check`
-and `ask` take the bit from their caller. Each caller passes `true` only from a value its own
-liveness read produced in the same call:
+**Where the bit comes from.** One helper derives it,
+`sessionsEnded(liveness, ids, byName)` in `internal/cli/pass_act.go`, from the
+instance's liveness and the ids of every mapping that names the path,
+whatever its origin. With no id it is false. `LivenessGone` sets it for every
+caller. `LivenessStopped`, which says each mapped session is gone or is
+listed and not working, and that nothing else is rooted there, sets it only
+with `byName`. Neither value covers the instance's processes, so each caller
+reads those too before it uses the bit.
+
+`Unit.Sessions` isn't the mapped set: `unitSessionFacts` keeps only
+dispatch-origin mappings, drops watch reviews, and is empty on a store read
+error. So the bit doesn't key on it. For a mapped unit the liveness already
+covers every mapped session: `rereadLiveness` and `stoppedLivenessOf` each
+read all the mappings that name the instance and answer live or unreadable
+when one of them does.
+
+The three commands that name an instance make the same reading by two routes:
+
+- Retire goes through the removal pass, whose `reapOneUnit` sets `byName`.
+  The rule's verdict covers the liveness and the processes. Before the gate,
+  `actReap` also reads Claude Code's listing (`markedSessions`), so a session
+  running under an id no mapping holds is found.
+- Cleanup and destroy call `readSessionsEnded`
+  (`internal/cli/sessions_ended.go`), which takes `stoppedLivenessOf`, the
+  reading retire selects by, and then the process listing. Both have already
+  refused a session Claude Code lists as running. Cleanup hands over the
+  listing it has just taken, so its process check now comes before the gate.
+  Destroy takes one, only when a gate command is declared and the instance has
+  a mapped session.
+
+**A record that can't be read.** A session record that can't be read or
+parsed may name any instance, so for the three commands it withholds the bit
+for every instance in the workspace. `workspace.ReadSessionStore` returns
+those records beside the mappings. `ListSessionMappings` still skips them for
+every other caller, and the automatic reap doesn't ask.
+
+**What a withheld bit says.** A reading that can't say the sessions ended
+doesn't keep the instance by itself. When the gate then refuses, cleanup and
+destroy add why the bit was withheld to the gate's reason, so a person sees
+what to settle first. Retire keeps a live or unreadable unit before the gate,
+with that as its reason, and adds one only for a record that can't be read.
+
+Each caller passes `true` only from a value its own read produced in the same
+call:
 
 | Step | Source of the bit |
 |------|-------------------|
-| reap (`pass_act.go`, the gate calls at lines 381 and 384) | `sessionsEnded` on the unit that evaluation let go |
+| reap (`actReap`) | `sessionsEnded` without `byName`: true when the unit that evaluation let go reads gone, false for a marked unit let go as `LivenessStopped` |
 | reap-backstop (`pass_act.go`) | always false: the backstop takes only instances no mapping names, and reads two of the facts through `guardLiveness` |
-| retire (`reapOneUnit`) | `sessionsEnded`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
-| cleanup (`cleanup.go`) | always false: the gate is asked at line 538, before the process listing at line 551 |
-| destroy, destroy-workspace (`destroy_preflight.go`) | always false: the preflight reads only whether Claude lists a session as running, the mapped one or another working in an instance that has a mapped one |
+| retire (`reapOneUnit`, then `actReap`) | `sessionsEnded` with `byName`: true when the unit reads stopped or gone, Claude Code lists none of its sessions as running, and every session record can be read |
+| cleanup (`cleanupEnded`) | `readSessionsEnded`, after the process listing |
+| destroy, destroy-workspace (`preflightKept`) | `readSessionsEnded` for each instance whose session check found nothing; false for one it did |
+| the removal question, `niwa reap --verdict-only` (`preflightKept`) | destroy's, with the pass's own process listing, so it can answer removable for a stopped unit on its mark that the automatic reap then keeps for its unfinished run |
 | worktree-sweep (`reap_worktrees.go`), watch-discard (`watch_discard.go`, `watch_open.go`, and the two `watch.go` callers, including the rollback through `discardStagedRecord`) | always false |
 
-A unit with no mapped session gets false. So does any unit where one
-mapped session reads live, quiet-but-resumable, or unreadable.
+A process left in the instance withholds the bit whatever it is, a shell left
+sitting in the directory included.
 
-**Refusal by name.** A live session is refused before the gate is ever
-asked, by the existing liveness check, and its message names the session.
-That path doesn't change.
+**Refusal by name.** Retire and cleanup refuse a live session before the gate
+is asked, by the existing liveness check, and the message names the session.
+Destroy collects every reason, so it names the running session and still asks
+the gate, which hears an empty value.
 
 ### koto
 
@@ -319,7 +354,8 @@ unchanged.
 ### Data flow
 
 ```
-ReadLiveness -> Unit.Liveness; Evaluate returns reap -> sessionsEnded(Unit.Liveness, steps.sessionIDs[path])
+reap, retire:     ReadLiveness -> Unit.Liveness; Evaluate returns reap -> sessionsEnded(Unit.Liveness, ids, byName)
+cleanup, destroy: stoppedLivenessOf + process listing -> readSessionsEnded
 gate env: NIWA_REMOVE_SESSIONS_ENDED = "1" | ""
 dot-niwa command: "1" -> --owner-ended
 koto session needed [--owner-ended] PATH -> exit 0 | 1 | 2
@@ -339,8 +375,10 @@ The pieces land in an order where each is inert until the next arrives.
    and its callers, the refusal in `internal/config/session.go`, the
    session-hooks guide). Add the environment value, the refused name, and
    the per-step source of the bit. Test that only the steps listed above
-   set it, that a listed or inherited value never reaches the command, and
-   that cleanup and destroy always pass it empty.
+   set it, that a listed or inherited value never reaches the command, that
+   the automatic reap passes it empty for a stopped session, and that retire,
+   cleanup and destroy pass it empty when a session runs or a fact can't be
+   read.
    Released alone, the current command ignores the value.
 3. **dot-niwa: the command.** Pass the flag, once the koto pin carries a
    koto with it. The pin belongs to the session-authority change, so this
@@ -375,18 +413,23 @@ an unfinished run in it. Four paths could carry a forged value:
 niwa's liveness reading for an unfinished run, so niwa's removal rule
 becomes the only guard for it. If the bit were wrong, the instance would be
 deleted, and with it the working tree and any uncommitted work. The run's
-record survives in koto's store, but a rebind needs a directory, so the
-work in the tree is what's lost. Two things bound this. The bit comes from
-the same evaluation that already decides removal for every instance
-without an unfinished run, and the rule's repository check still keeps an
-instance whose repositories hold work it can't prove is on a remote,
-whatever the gate answers. And
-the window between reading the facts and deleting is the one every
-removal already has: the rule re-reads before removal, and `niwa resume`
-takes the same instance lock the removal steps hold. Step 2 of the plan
-confirms the lock in a test. What remains is the residual risk the owner
-accepts with this design: a session that comes back between the re-read
-and the delete, through a path that doesn't take the lock.
+record survives in koto's store, but a rebind needs a directory, so the work
+in the tree is what's lost. Two things bound this. The bit comes from the
+same reading that already decides removal for every instance without an
+unfinished run, and the rule's repository check still keeps an instance
+whose repositories hold work it can't prove is on a remote, whatever the
+gate answers. And the window between reading the facts and deleting is the
+one every removal already has: the rule re-reads before removal, and `niwa
+resume` takes the same instance lock the removal steps hold. Step 2 of the
+plan confirms the lock in a test.
+
+A stopped session widens what a mistake costs: it could have been resumed,
+and its run carried on in place. Only a removal that names the instance
+takes that step, the run can still be continued in another directory, and a
+fact niwa can't read, a damaged session record among them, leaves koto's
+hold in place. What remains is the residual risk the owner accepts with this
+design: a session that comes back between the re-read and the delete,
+through a path that doesn't take the lock.
 
 **Unreadable koto.** Every unreadable case keeps the path with or without
 the flag, so a broken or tampered store can't turn the flag into a release.
@@ -408,8 +451,9 @@ before printing it.
 ### Positive
 
 - Reaps and retires of finished workers remove their instances without
-  force, and the run they left stays readable. Cleanup and destroy keep
-  today's answer.
+  force, and the run they left stays readable.
+- Retire, cleanup and destroy give one answer for a stopped worker's
+  instance, and nobody has to cancel a run by hand first.
 - The unreadable keep and the continued-elsewhere release are unchanged.
 - koto's answer stops calling an unfinished run "running" and tells the
   reader how to release it.
@@ -420,6 +464,12 @@ before printing it.
   another change's koto pin.
 - The gate's environment gains a value every workspace's command can see,
   and that other workspaces may start depending on.
+- Destroy takes a process listing it didn't take before, in a workspace that
+  declares a gate command.
+- One session record that can't be read keeps koto's hold on every instance in
+  the workspace for the three commands, until the file is repaired or removed.
+- The removal question and the automatic reap can differ on a stopped, marked
+  unit with an unfinished run.
 - Runs left behind accumulate in koto's store until someone cancels them.
 
 ### Mitigations
@@ -429,3 +479,5 @@ before printing it.
   value is `1`.
 - koto's new wording names `koto cancel`, and the runs stay listed, so
   they're easy to find and release.
+- A refusal names the session record that couldn't be read, so the file to
+  repair is in the message.
