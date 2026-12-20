@@ -1738,9 +1738,10 @@ message stays in the transcript, and the record says `cut_short`.
 `TestWakeCoreSaysAStopCutATurnShort` plants the message at the stop itself,
 and the live test's `seam` worker does the same against a real session.
 The comparison is the uuid of the transcript's last turn line, read just
-before the stop and again after it, however many attachment or other
-lines follow that turn. A transcript whose last turn can't be read before
-the stop isn't stopped: the session is held `cant-tell`. A read after the
+before the stop and again after it, looking back up to 64 MiB from the
+transcript's end past any attachment or other lines that follow that turn.
+A transcript whose last turn can't be read before the stop, none within
+those 64 MiB included, isn't stopped: the session is held `cant-tell`. A read after the
 stop that finds no turn counts as `cut_short`, so that case is never silent.
 
 A live `niwa watch` review is never stopped and never sent a turn by the

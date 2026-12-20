@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -96,4 +97,27 @@ func bigLine(typ string, n int) string {
 // bigTurn is a main-chain user turn line with uuid id, about n bytes long.
 func bigTurn(id string, n int) string {
 	return `{"type":"user","uuid":"` + id + `","message":{"content":"` + strings.Repeat("t", n) + `"}}`
+}
+
+// A transcript whose last turn line is further back than the bound: the walk
+// stops there and says so, rather than reading the whole file.
+func TestReadLastTurnIDStopsAtItsBound(t *testing.T) {
+	keep := turnIDMaxRead
+	turnIDMaxRead = 3 * turnIDChunk
+	t.Cleanup(func() { turnIDMaxRead = keep })
+	beyond := writeTranscript(t,
+		`{"type":"user","uuid":"u-1","message":{"content":"do it"}}`,
+		bigLine("attachment", 2*turnIDChunk),
+		bigLine("attachment", 2*turnIDChunk),
+	)
+	if got, err := ReadLastTurnID(beyond); !errors.Is(err, ErrTurnBeyondBound) || got != "" {
+		t.Errorf("ReadLastTurnID = %q, %v; want \"\", ErrTurnBeyondBound", got, err)
+	}
+	within := writeTranscript(t,
+		`{"type":"user","uuid":"u-1","message":{"content":"do it"}}`,
+		bigLine("attachment", 2*turnIDChunk),
+	)
+	if got, err := ReadLastTurnID(within); err != nil || got != "u-1" {
+		t.Errorf("ReadLastTurnID = %q, %v; want u-1, nil", got, err)
+	}
 }

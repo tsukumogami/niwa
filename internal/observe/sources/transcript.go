@@ -181,14 +181,24 @@ type turnIDLine struct {
 // walking back from its end.
 const turnIDChunk = 1 << 20
 
+// turnIDMaxRead bounds how far back from its end ReadLastTurnID reads a
+// transcript. A var so tests can lower it.
+var turnIDMaxRead int64 = 64 << 20
+
+// ErrTurnBeyondBound is ReadLastTurnID's answer for a transcript whose last
+// turn line isn't within turnIDMaxRead of its end: the turn can't be told.
+var ErrTurnBeyondBound = errors.New("no turn line within the last 64 MiB of the transcript")
+
 // ReadLastTurnID returns the uuid of the last main-chain turn line of the
 // transcript at path: the last line whose type is "user" or "assistant", that
 // isn't a subagent's, and that carries a uuid. It walks back from the end
 // until it finds one, however much comes after it: Claude Code writes
 // attachment and other lines far larger than TailBytes after a turn, and a
 // read of the tail alone would find no turn there. It returns "" only when
-// the whole file holds no such line. The file is opened as ReadTurnEnd opens
-// it. The value is an identifier to compare, never shown.
+// the whole file holds no such line. The walk stops after turnIDMaxRead
+// bytes, and a file longer than that with no turn line within them returns
+// ErrTurnBeyondBound. The file is opened as ReadTurnEnd opens it. The value
+// is an identifier to compare, never shown.
 func ReadLastTurnID(path string) (string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return "", errors.New("the transcript path is not absolute and clean")
@@ -201,8 +211,12 @@ func ReadLastTurnID(path string) (string, error) {
 	// head is the start of a line whose beginning lies before pos, carried
 	// to the next read back; every line after it was looked at already.
 	var head []byte
-	for pos := info.Size(); ; {
-		n := min(int64(turnIDChunk), pos)
+	size := info.Size()
+	for pos := size; ; {
+		if size-pos >= turnIDMaxRead {
+			return "", ErrTurnBeyondBound
+		}
+		n := min(int64(turnIDChunk), pos, turnIDMaxRead-(size-pos))
 		pos -= n
 		block := make([]byte, n, n+int64(len(head)))
 		if _, err := f.ReadAt(block, pos); err != nil && err != io.EOF {

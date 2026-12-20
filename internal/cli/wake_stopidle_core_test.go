@@ -107,6 +107,9 @@ func TestWakeCoreSaysAStopCutATurnShort(t *testing.T) {
 			`{"type":"attachment","uuid":"x-1","pad":"` + strings.Repeat("p", 200<<10) + `"}`,
 			`{"type":"attachment","uuid":"x-2","pad":"` + strings.Repeat("p", 80<<10) + `"}`,
 		}},
+		// The read after the stop can't find the turn within its bound:
+		// that can't rule a cut turn out, so it counts as one.
+		{name: "a message followed by more than the read's bound", after: []string{pastTurnBound()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withStopIdleAllowed(t, true, true)
@@ -128,19 +131,38 @@ func TestWakeCoreSaysAStopCutATurnShort(t *testing.T) {
 // A transcript whose last turn can't be found before the stop: the read
 // after the stop couldn't tell whether a message landed in between, so the
 // session isn't stopped.
+//
+// The second case puts the last turn further back than the read's 64 MiB
+// bound.
 func TestWakeCoreRefusesAStopWithNoTurnToCompare(t *testing.T) {
-	withStopIdleAllowed(t, true, true)
-	rf := newRetaskFixture(t, nil)
-	rf.writeTranscriptLines(t, `{"type":"attachment","uuid":"x-1","pad":"p"}`)
-	rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
-	res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
-	var hr *retaskHookRefusal
-	if !errors.As(err, &hr) || hr.Reason != wakeReasonCantTell || res.Stopped {
-		t.Fatalf("core = %+v, %v; want refused %s with nothing stopped", res, err, wakeReasonCantTell)
+	for _, tc := range []struct {
+		name  string
+		lines []string
+	}{
+		{"no turn", []string{`{"type":"attachment","uuid":"x-1","pad":"p"}`}},
+		{"a turn past the read's bound", []string{tTurn("user", "u-1", "first task"), pastTurnBound()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withStopIdleAllowed(t, true, true)
+			rf := newRetaskFixture(t, nil)
+			rf.writeTranscriptLines(t, tc.lines...)
+			rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
+			res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
+			var hr *retaskHookRefusal
+			if !errors.As(err, &hr) || hr.Reason != wakeReasonCantTell || res.Stopped {
+				t.Fatalf("core = %+v, %v; want refused %s with nothing stopped", res, err, wakeReasonCantTell)
+			}
+			if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
+				t.Errorf("stub log holds %d stops and %d wakes, want none", stops, wakes)
+			}
+		})
 	}
-	if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
-		t.Errorf("stub log holds %d stops and %d wakes, want none", stops, wakes)
-	}
+}
+
+// pastTurnBound is a transcript line that isn't a turn, longer than the
+// 64 MiB a turn read looks back.
+func pastTurnBound() string {
+	return `{"type":"attachment","uuid":"x-9","pad":"` + strings.Repeat("p", 65<<20) + `"}`
 }
 
 // plantAtStop appends lines to the worker's transcript at the stop itself,
