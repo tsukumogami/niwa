@@ -33,6 +33,7 @@ func TestInterpreterCodeNamingAProtectedPath(t *testing.T) {
 		`python3 -c "open('` + filepath.Join(inst, ".claude", "settings.local.json") + `', 'w')"`,
 		`python3 -c "open('` + filepath.Join(env.Home, ".claude.json") + `', 'w')"`,
 		`python3 -c "open('` + filepath.Join(env.Home, ".claude", "hooks", "x.sh") + `', 'w')"`,
+		`awk 'BEGIN{print "x" > ".git/hooks/pre-commit"}'`,
 	} {
 		ops := gateWrites(cmd, inst, env)
 		if len(ops) == 0 {
@@ -64,6 +65,9 @@ func TestInterpreterCodeNamingOrdinaryPaths(t *testing.T) {
 		"python3 - <<'EOF'\nimport json\nprint(json.load(open('docs/data.json')))\nEOF",
 		`python3 -c "import sys; print(open(sys.argv[1]).read())" ` + filepath.Join(inst, "repo", "main.go"),
 		`python3 tools/gen.py --out build/x.json`,
+		// awk's operands are files it reads, protected or not.
+		`awk '{print}' .git/config`,
+		`awk -F= '/url/{print $2}' .git/config`,
 	} {
 		if ops := gateWrites(cmd, inst, env); len(ops) != 0 {
 			t.Errorf("%s: %d gate operation(s), want none", cmd, len(ops))
