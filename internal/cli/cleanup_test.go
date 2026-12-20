@@ -610,8 +610,8 @@ func TestCleanupRecordFaultsUseStopsWords(t *testing.T) {
 // The session's own state comes first in the refusal: a running session
 // refuses session-running, pointing at niwa stop; a state that can't be read
 // refuses state-unknown; another session working in the instance refuses
-// instance-shared. The gate is still asked and the processes still listed,
-// once each, and nothing is removed.
+// instance-shared. The gate isn't asked, the processes are still listed once,
+// and nothing is removed.
 func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -653,10 +653,7 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 			if f.procCalls != 1 {
 				t.Errorf("processes listed %d times, want once", f.procCalls)
 			}
-			want := fmt.Sprintf("%s %s %s\n", removeStepDestroy, f.inst, tgtAlpha.sessionID)
-			if got := readCleanupLog(t, gateLog); got != want {
-				t.Errorf("gate log = %q, want %q", got, want)
-			}
+			assertGateNotAsked(t, readBlockers(t, out), gateLog)
 		})
 	}
 }
