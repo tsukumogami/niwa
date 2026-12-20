@@ -305,6 +305,8 @@ func stringValue(raw json.RawMessage, field string) (string, error) {
 	return s, nil
 }
 
+// intValue reads a whole number that fits in 32 bits, so a number means the
+// same on every platform niwa builds for and an absurd line is refused here.
 func intValue(raw json.RawMessage, field string) (int, error) {
 	var n int32
 	if isNull(raw) || json.Unmarshal(raw, &n) != nil {

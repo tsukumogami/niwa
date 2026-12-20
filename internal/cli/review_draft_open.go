@@ -15,8 +15,9 @@ import (
 )
 
 // reviewDraftReadLimit is the most of a draft niwa reads. A draft is a page
-// of review text, a few kilobytes; one larger than this is read no further,
-// and the reader gets its first reviewDraftReadLimit bytes.
+// of review text, a few kilobytes. Of one larger than this, niwa watch draft
+// shows the first reviewDraftReadLimit bytes, and captureReviewDraft refuses
+// it, since a copy cut short isn't the draft.
 const reviewDraftReadLimit = 1 << 20
 
 // reviewDraft is what one open of a review's draft found.
@@ -48,8 +49,9 @@ var errDraftNotBeneath = errors.New("the draft path is not inside the review's i
 var errDraftUnreadable = errors.New("the review's draft is there but can't be read")
 
 // reviewDraftReader is the reader every read of an open draft goes through:
-// niwa watch draft's text, the listing's probe and the pass's digest. It is
-// a seam, so a test can fail a read after a successful open.
+// niwa watch draft's text, the listing's probe, the pass's digest and the
+// capture of a JSON draft. It is a seam, so a test can fail a read after a
+// successful open.
 var reviewDraftReader = func(f *os.File) io.Reader { return f }
 
 // reviewDraftRelPath is rec's draft file as a path relative to its instance,

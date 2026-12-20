@@ -199,7 +199,7 @@ func classifyDraftOpen(handle string, err error) error {
 
 // instanceDraftState says how the file in instance now compares with the one
 // captured, from fstat alone: the file isn't read again.
-func instanceDraftState(instance, handle string, captured reviewdraft.Source) string {
+func instanceDraftState(instance string, captured reviewdraft.Source) string {
 	f, fi, err := openInstanceFile(instance, reviewdraft.DraftFileName)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errInstanceDir):

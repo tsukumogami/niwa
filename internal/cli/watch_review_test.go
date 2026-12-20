@@ -511,6 +511,22 @@ func TestReviewOpenHeldInstance(t *testing.T) {
 	refused(t, err, clidoc.ReasonInstanceLocked)
 }
 
+// TestReviewOpenRecordGoneUnderTheLock: a review discarded between the lookup
+// and the lock is refused as unknown, and nothing is captured.
+func TestReviewOpenRecordGoneUnderTheLock(t *testing.T) {
+	f := setupReviewOpen(t)
+	prev := tryInstanceLockFunc
+	tryInstanceLockFunc = func(string, string) (func(), error) {
+		return func() {}, watch.DeleteStagedRecord(f.root, f.rec.Handle)
+	}
+	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	_, err := f.open(false)
+	refused(t, err, retaskUnknownTarget, f.rec.Handle)
+	if f.stored(t) {
+		t.Fatal("captured a review that is gone")
+	}
+}
+
 // TestReviewOpenRefusesStagedCallers: each part of the shared caller check
 // refuses, what can't be read included, and so does a review's own session
 // wherever it runs.
@@ -726,10 +742,10 @@ func TestInstanceDraftStateUnreadable(t *testing.T) {
 	if err := os.Symlink("x", filepath.Join(inst, reviewdraft.DraftFileName)); err != nil {
 		t.Fatal(err)
 	}
-	if got := instanceDraftState(inst, "h", reviewdraft.Source{}); got != clidoc.InstanceDraftUnreadable {
+	if got := instanceDraftState(inst, reviewdraft.Source{}); got != clidoc.InstanceDraftUnreadable {
 		t.Fatalf("a symlink reads as %s", got)
 	}
-	if got := instanceDraftState(filepath.Join(inst, "gone"), "h", reviewdraft.Source{ModTime: time.Now()}); got != clidoc.InstanceDraftUnreadable {
+	if got := instanceDraftState(filepath.Join(inst, "gone"), reviewdraft.Source{ModTime: time.Now()}); got != clidoc.InstanceDraftUnreadable {
 		t.Fatalf("a missing instance reads as %s", got)
 	}
 }

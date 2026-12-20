@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -177,6 +178,10 @@ func watchReviewOpen(ctx context.Context, roots []string, name string, recapture
 	}
 	defer release()
 	rec, err := watch.LoadStagedRecord(m.Root, m.Record.Handle)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Discarded, or pruned by a pass, between the lookup and the lock.
+		return none, unknownReviewRefusal(verbWatchReviewOpen, name)
+	}
 	if err != nil {
 		return none, fmt.Errorf("niwa: error: the staged record of %s can't be read: %w", m.Record.Handle, err)
 	}
@@ -228,7 +233,7 @@ func watchReviewOpen(ctx context.Context, roots []string, name string, recapture
 			return none, fmt.Errorf("niwa: error: the captured draft of %s can't be written: %w", rec.Handle, err)
 		}
 	}
-	return newWatchReviewDoc(rec, c, instanceDraftState(instance, rec.Handle, c.Source)), nil
+	return newWatchReviewDoc(rec, c, instanceDraftState(instance, c.Source)), nil
 }
 
 // capturedFor reports whether c was captured for the pull request and commit
