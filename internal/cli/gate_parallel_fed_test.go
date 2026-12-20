@@ -116,6 +116,37 @@ func TestGateParallelNamesHint(t *testing.T) {
 	}
 }
 
+// TestGateParallelSplitInputs: -C, --csv and -d cut an input into pieces and
+// --trim takes the blanks off its ends, so a target is seen when only a piece
+// or the trimmed input names it.
+func TestGateParallelSplitInputs(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, q := range []string{"", "-q "} {
+		wantGateWrite(t, inst,
+			"parallel "+q+"--trim lr rm {} ::: ' .niwa/workspace.toml '",
+			"parallel "+q+"--trim=r rm ::: '.niwa/workspace.toml '",
+			"parallel "+q+"-C , rm {2} ::: 'a,.niwa/workspace.toml'",
+			"parallel "+q+"--colsep '[,;]' cp {1} {2} ::: 'a;.niwa/workspace.toml'",
+			"parallel "+q+"--colsep '\\t' rm {2} ::: 'a\t.niwa/workspace.toml'",
+			"parallel "+q+"--csv rm {2} ::: 'a,\".niwa/workspace.toml\"'",
+			"parallel "+q+"-d , rm ::: 'a,.niwa/workspace.toml'",
+			"parallel "+q+"-d '\\x2c' rm ::: 'a,.niwa/workspace.toml'",
+			"parallel "+q+"--delimiter ';' --trim lr rm ::: 'a; .niwa/workspace.toml'",
+			"parallel "+q+"--trim lr -C , rm {2} ::: 'a, .niwa/workspace.toml'",
+		)
+		for _, c := range []string{
+			"parallel " + q + "--trim lr rm {} ::: ' a '",
+			"parallel " + q + "-C , cp {1} {2} ::: 'a,b' 'c,d'",
+			"parallel " + q + "-d , cat ::: 'a,.niwa/workspace.toml'",
+			"parallel " + q + "--trim n rm {} ::: a",
+		} {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		}
+	}
+	wantGateWrite(t, inst, "parallel --trim lr 'test -f {} && { rm {}; }' ::: ' .niwa/workspace.toml '")
+}
+
 // TestGateBraceRedirect: zsh writes to every word a brace list makes of a
 // redirect's target.
 func TestGateBraceRedirect(t *testing.T) {
