@@ -63,7 +63,8 @@ func TestCheckTextLinksNothingHides(t *testing.T) {
 	body := "[a](<https://unclosed.example/x) [b](&#104;ttps://entity.example) [c](https\\://escaped.example)\n" +
 		"<img srcset=\"https://one.example/a.png 1x, https://two.example/b.png 2x\">\n" +
 		"> [q]: //quoted.example/x\n" +
-		"- [l]: https://listed.example/x"
+		"- [l]: https://listed.example/x\n" +
+		"[e]: https\\://escaped-def.example"
 	c := CheckText(body, nil)
 	want := []CheckLink{
 		linkAt("body", 1, LinkKindLink, "unclosed.example"),
@@ -73,6 +74,7 @@ func TestCheckTextLinksNothingHides(t *testing.T) {
 		linkAt("body", 2, LinkKindImage, "two.example"),
 		linkAt("body", 3, LinkKindLink, "quoted.example"),
 		linkAt("body", 4, LinkKindLink, "listed.example"),
+		linkAt("body", 5, LinkKindLink, "escaped-def.example"),
 	}
 	if !reflect.DeepEqual(c.Links, want) {
 		t.Fatalf("links:\n got %+v\nwant %+v", c.Links, want)
@@ -83,7 +85,7 @@ func TestCheckTextLinksNothingHides(t *testing.T) {
 			defs++
 		}
 	}
-	if defs != 2 {
+	if defs != 3 {
 		t.Errorf("hidden = %+v, want both link definitions", c.Hidden)
 	}
 }

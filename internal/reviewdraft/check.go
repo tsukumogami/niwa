@@ -125,7 +125,7 @@ var (
 	// or on its marker's line counts.
 	suggestPattern = regexp.MustCompile("^(?:[\\s>]|[-*+]\\s|[0-9]{1,9}[.)]\\s)*(?:`{3,}|~{3,})\\s*(?i:suggestion)\\b")
 	// An HTML comment, or the other markup GitHub drops from view:
-	// <!DOCTYPE>, <![CDATA[ and <?...?>. All are listed as html_comment.
+	// <!DOCTYPE>, <![CDATA[ and <?...?>. All are listed as html-comment.
 	commentPattern = regexp.MustCompile(`<!|<\?`)
 	detailsPattern = regexp.MustCompile(`(?i)<\s*details\b`)
 	entropyPattern = regexp.MustCompile(fmt.Sprintf(`[A-Za-z0-9+/=_-]{%d,}`, minEntropyRun))
@@ -206,14 +206,14 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 		}
 		s, e := firstGroup(m, 2, 3, 4)
 		if strings.EqualFold(line[m[2]:m[3]], "srcset") {
-			for at, part := s, ""; at < e; at += len(part) + 1 {
-				part = line[at:e]
+			for from, part := s, ""; from < e; from += len(part) + 1 {
+				part = line[from:e]
 				if i := strings.IndexByte(part, ','); i >= 0 {
 					part = part[:i]
 				}
 				fields := strings.Fields(html.UnescapeString(part))
 				if len(fields) > 0 {
-					take(kind, fields[0], at, at+len(part))
+					take(kind, fields[0], from, from+len(part))
 				}
 			}
 			continue
@@ -221,7 +221,7 @@ func (c *Check) addLinks(at CheckPlace, line string) {
 		take(kind, html.UnescapeString(line[s:e]), s, e)
 	}
 	if m := linkDefPattern.FindStringSubmatchIndex(line); m != nil {
-		take(LinkKindLink, line[m[2]:m[3]], m[2], m[3])
+		take(LinkKindLink, html.UnescapeString(mdUnescape(line[m[2]:m[3]])), m[2], m[3])
 	}
 	for _, m := range bareURLPattern.FindAllStringIndex(line, -1) {
 		host := linkHost(line[m[0]:m[1]])
