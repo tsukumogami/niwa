@@ -267,7 +267,7 @@ instance, whose dispatch today takes that instance's dispatch as parent.
 
 **At launch, the check stays and reads the launcher's root record.** A
 `--no-parent` dispatch goes through `callerCap` and `CapByDispatcher`, then
-through the recheck after provisioning. Four things differ from a child's
+through the recheck after provisioning. Five things differ from a child's
 dispatch.
 
 First, where the launcher's share comes from. Today `instanceCap` and
@@ -291,18 +291,10 @@ mapping the caller key matched, kept at the workspace root, and it picks the
 root copy and is the launcher dispatch recorded on the link, so an edited or
 deleted instance record changes neither the check, a withheld right to
 dispatch included, nor the launcher's name. A launcher whose dispatch has no
-lineage entry may give nothing. A `niwa watch` review starts no session
-mapping, so it is an agent session niwa can't identify, and the session it
-starts is parentless and holds nothing.
-
-**A session may give the pass-on right at launch.** Today `passOnCaller` in
-`internal/cli/dispatch_authority.go` refuses `--pass-on` from any session
-with `person-only` before any bound is read. For a `--no-parent` dispatch
-from an identified launcher it lets the request through, and
-`CapByDispatcher` checks each asked-for right against the launcher's reach
-read from its root record: an authority it holds or may pass on (R16a). A
-child dispatch from a session, and a dispatch from an agent session niwa
-can't identify, are still refused `person-only`.
+lineage entry may give nothing. A `niwa watch` review's mapping has origin
+`watch` and no caller-key hash, and `callerplace.KeySession` matches only
+mappings with origin `dispatch` that carry one, so niwa can't identify a
+review by caller key: the session it starts is parentless and holds nothing.
 
 Third, the recheck after provisioning. Today `recheckDispatchAuthority`
 re-reads the policy and reuses the cap read before provisioning, which is
@@ -324,6 +316,23 @@ records each authority with the source it was asked for by, `dispatch` or
 on the result of the first check and on the recheck's alike, before the two are
 compared, so a passed-on grant doesn't read as a policy change and the
 authority line dispatch prints matches the record.
+
+Fifth, the pass-on right. Today `passOnCaller` in
+`internal/cli/dispatch_authority.go` refuses `--pass-on` from an identified
+session with `person-only`, and from an agent session niwa can't identify
+with `caller-unplaced`, before any bound is read; `passOnDispatcher` then
+checks each asked-for right against the dispatcher's `Held` only, since a
+carrier can't pass the right itself on. For a `--no-parent` dispatch from an
+identified launcher, `passOnCaller` lets the request through and
+`passOnDispatcher` checks each right against `Held` plus `PassOn` from the
+cap built from the launcher's root record: an authority it holds or may pass
+on (R16a). Anything else is refused with `past-dispatcher`. A child dispatch
+from an identified session is still refused `person-only`, and a dispatch
+from an agent session niwa can't identify `caller-unplaced`. Whether a
+session that received the right this way may give it again, at launch, to a
+parentless session of its own is an open question for the owner; until it
+is answered the build refuses it, which needs the record to keep the
+`dispatch` source a launch gift was given by apart from a person's grant.
 
 **After launch, the live walk stops at the session.** `dispatchersOf` in
 `internal/cli/grant_resolve.go` is the one function that lists the dispatches
@@ -667,7 +676,7 @@ niwa dispatch --no-parent
   |     authority record (instance + root), lineage entry,
   |     mapping (display copy only)
   |     grant sources as asked for, never pass-on:*
-  |     pass_on as asked for, inside what the launcher may give
+  |     pass_on as asked for, inside held + may pass on [passOnDispatcher]
   |-- launch env: no KOTO_DISPATCHER_* (removed if inherited)
   '-- session starts
 
@@ -689,7 +698,9 @@ later reads (IsParentless: true unless both root copies say child
 - **`internal/cli/dispatch.go`, `dispatch_authority.go`**: the `--no-parent`
   flag; the launcher's share read from its root record for it (`instanceCap`,
   `sessionCap`); `passOnCaller` letting an identified launcher's
-  `--no-parent --pass-on` through to `CapByDispatcher`; grant sources recorded
+  `--no-parent --pass-on` through, and `passOnDispatcher` checking it against
+  `Held` plus `PassOn` from the launcher's root-record cap; grant sources
+  recorded
   as asked for; option checks moved ahead of `config.AuthorityPolicy`;
   `dispatchUsage` for every option mistake.
 - **`internal/cli/json_refusal.go`**: `documentingFlagError` finding a

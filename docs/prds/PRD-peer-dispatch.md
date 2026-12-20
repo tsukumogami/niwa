@@ -146,7 +146,9 @@ give sessions a way to start work with more than they may give.
   as such a dispatch is today, by the root share, and the mark changes no
   reader's answer there, since there is no launcher to stop following. That
   includes a person at a terminal inside a dispatched instance, whose
-  dispatch no longer takes that instance's dispatch as parent.
+  dispatch no longer takes that instance's dispatch as parent. A dispatch
+  from an agent session niwa can't identify is parentless too, but it isn't
+  bounded by the root share: as today, it may give nothing.
 - **R3a. Chains.** A parentless session may dispatch children and parentless
   sessions of its own like any session. Its child is directed by it and
   capped by it on every read, as any child is by its dispatcher, and is not
@@ -262,12 +264,14 @@ give sessions a way to start work with more than they may give.
   (`--pass-on`) for an authority the launcher holds or may itself pass on, so
   the new session can give that authority to sessions it starts, as a
   successor to the launcher would need. Asking for the right for an authority
-  the launcher neither holds nor may pass on is refused as a grant wider than
-  the launcher may give is (R4). A session still can't give the right to a
-  child it dispatches; only a person does. A right given this way stays after
-  launch (R5). Given for an authority the launcher only may pass on, the right
+  the launcher neither holds nor may pass on is refused with
+  `past-dispatcher` (R4). A session still can't give the right to a child it
+  dispatches; only a person does. A right given this way stays after launch
+  (R5). Given for an authority the launcher only may pass on, the right
   travels one hop further than the pass-on feature's one-hop rule allows; this
-  is the one exception to it.
+  is the one exception to it. Whether a session that received the right this
+  way may give it on again, at launch, to a parentless session of its own is
+  an open question for the owner; until it is answered, it may not.
 
 ### The option and its errors
 

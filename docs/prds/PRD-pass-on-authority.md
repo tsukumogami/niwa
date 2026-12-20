@@ -47,7 +47,8 @@ the operator taking it away and seeing the workers lose it; a session trying
 to widen the right, by passing it further or giving it to a child, and being
 refused; and a reviewer or an older niwa reading the record and seeing nothing
 held. The boundary holds out parentless dispatch, giving a running session a
-caller key, a session giving the right, passing on the level, roles and the
+caller key, a session giving the right (apart from the parentless launch
+exception in R6), passing on the level, roles and the
 root share carrying the right, and changes to the workflow skills.
 
 ## Problem Statement
@@ -186,7 +187,9 @@ these requirements fix its behaviour.
 - **R10. The session's own dispatcher.** When the session that would carry the
   right has a dispatcher, the right may be given only for an authority that
   dispatcher holds at the time, as the never-wider check reads it; otherwise
-  it is refused with `past-dispatcher`. A session with no dispatcher (one a
+  it is refused with `past-dispatcher`. The exception is a parentless launch
+  (R6): there the right may be given for an authority the launcher holds or
+  may pass on. A session with no dispatcher (one a
   person dispatched from a terminal) is bounded by the ceiling and, when the
   workspace declares a root share (the `[authority.root]` grant that caps
   sessions with no parent), by that share too: an authority outside it is
