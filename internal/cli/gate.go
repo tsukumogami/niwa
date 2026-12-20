@@ -256,7 +256,9 @@ func gateAnchor(cmd *cobra.Command, dir string) error {
 // is printed, and logged when gate.ShouldLog says so. A stall past
 // gateWatchdog or a panic prints the failure document instead and still
 // exits 0: the hook's caller reads a document, never a missing answer. A
-// panic's value is never printed; stderr gets a fixed line.
+// panic's value is never printed; stderr gets a fixed line. Work the
+// watchdog gave up on keeps running; a test waits for it through
+// watchdogWorkStarted.
 func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, error)) error {
 	type result struct {
 		out      []byte
@@ -265,9 +267,14 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		panicked bool
 	}
 	done := make(chan result, 1)
+	finished := make(chan struct{})
+	if watchdogWorkStarted != nil {
+		watchdogWorkStarted(finished)
+	}
 	timer := time.NewTimer(gateWatchdog)
 	defer timer.Stop()
 	go func() {
+		defer close(finished)
 		defer func() {
 			if recover() != nil {
 				done <- result{panicked: true}
