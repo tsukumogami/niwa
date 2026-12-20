@@ -2475,8 +2475,9 @@ still refused. Under the instance's lock, it:
    (below), and checks that the options Claude Code saved with the job match
    the launch record where it compares them and that they carry a usable
    `--model` (below);
-3. writes a stop note for the session, then stops a live worker with
-   `claude stop <short id>`, after matching the row's full session id to the
+3. reads a live idle worker's row, job state and transcript again and refuses
+   it if it is no longer idle, then writes a stop note for the session and
+   stops a live worker with `claude stop <short id>`, after matching the row's full session id to the
    mapping, and waits until the listing shows the row with no pid and no
    status (every 250 ms, for up to 15 seconds). It then waits, on a fresh
    15-second bound, for the job state to read `done` or `stopped`, and then,
@@ -2596,8 +2597,24 @@ kind listed, the tempo reads idle and nothing waits on a person, the worker is
 idle. Any other kind, such as a background shell's `local_bash`, makes it
 busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
 in flight; a later Claude Code that trimmed the list would need this
-revisited. Retask can't see a `claude attach` viewer that is attached but silent,
-and stops the worker under it like any other live idle worker.
+revisited.
+
+Claude Code can also leave the job state reading `working` after a turn has
+ended, with nothing running (observed on 2.1.348 and 2.1.353). Such a worker is
+idle only when the job state and the listing both say so: `inFlight` is there
+with `tasks` and `queued` both 0 and no kinds, the tempo reads idle, nothing
+waits on a person, and the session's own row reads `idle` with a process that
+is running. A missing or unreadable `inFlight`, a queued message, an empty
+status or a pid with no process behind it each leave it busy, and so does a
+transcript that ends on a call with no answer. `niwa watch` and `niwa wake`
+use the same rule.
+
+Retask reads the listing, the job state and the transcript once more right
+before it stops an idle worker, so a turn that began in the meantime is
+refused as `busy` and not cut. A turn that begins after that read, in the
+moment before the stop lands, can still be cut. Retask can't see a
+`claude attach` viewer that is attached but silent, and stops the worker under
+it like any other live idle worker.
 
 #### A worker waiting on a person
 
@@ -2854,7 +2871,7 @@ so a script can act on them.
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `niwa sessions <target>`. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. | Check `niwa sessions <target>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
