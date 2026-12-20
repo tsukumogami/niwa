@@ -188,15 +188,39 @@ var StalePassagesAboutReviews = []string{
 // gives.
 const (
 	ReviewNeedNone        = "none"
+	ReviewNeedOpen        = "open"
 	ReviewNeedUnavailable = "unavailable"
 
 	ReviewNeedReasonKotoVersion = "koto-version"
 	ReviewNeedReasonNoSessionID = "no-session-id"
+	// The reasons a failed attempt on the review's koto anchor gives.
+	ReviewNeedReasonAnchorForeign  = "anchor-foreign"
+	ReviewNeedReasonInvalidRecord  = "invalid-record"
+	ReviewNeedReasonTooManyNeeds   = "too-many-needs"
+	ReviewNeedReasonRaiseFailed    = "raise-failed"
+	ReviewNeedReasonWithdrawFailed = "withdraw-failed"
+	ReviewNeedReasonWaitFailed     = "wait-failed"
+	ReviewNeedReasonClearFailed    = "clear-failed"
 	// ReviewNeedReasonUnknown: the record holds an unavailable need with a
 	// reason this niwa doesn't know, so the row says the reason is unknown
 	// rather than print the record's word or none.
 	ReviewNeedReasonUnknown = "unknown"
 )
+
+// ReviewNeeds lists every word a review row's need takes, the page test's
+// reference.
+func ReviewNeeds() []string {
+	return []string{ReviewNeedNone, ReviewNeedOpen, ReviewNeedUnavailable}
+}
+
+// ReviewNeedReasons lists every reason an unavailable need gives, the page
+// test's reference.
+func ReviewNeedReasons() []string {
+	return []string{ReviewNeedReasonKotoVersion, ReviewNeedReasonNoSessionID, ReviewNeedReasonAnchorForeign,
+		ReviewNeedReasonInvalidRecord, ReviewNeedReasonTooManyNeeds, ReviewNeedReasonRaiseFailed,
+		ReviewNeedReasonWithdrawFailed, ReviewNeedReasonWaitFailed, ReviewNeedReasonClearFailed,
+		ReviewNeedReasonUnknown}
+}
 
 // Review is the review object of a niwa.session.list/v1 row whose
 // session_role is pr-reviewer. Every member is read from the review's staged
@@ -218,6 +242,9 @@ type Review struct {
 	DraftUnreadable bool   `json:"draft_unreadable,omitempty"`
 	Need            string `json:"need"`
 	NeedReason      string `json:"need_reason,omitempty"`
+	// Note says a person's answer to a need hasn't reached the review and
+	// how to pass it on; empty when there is nothing to say.
+	Note string `json:"note,omitempty"`
 }
 
 // WatchDraft is the niwa.watch.draft/v1 document: one review's draft and the

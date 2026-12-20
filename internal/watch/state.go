@@ -460,6 +460,17 @@ type StagedRecord struct {
 	// writes them, which reads as NeedNone.
 	Need       string `json:"need,omitempty"`
 	NeedReason string `json:"need_reason,omitempty"`
+
+	// The koto side of a review's needs, written by the watch pass alone (see
+	// review_need_state.go and ValidateReviewNeedFields). Each is empty in a
+	// record no pass has raised a need for.
+	KotoSession  string             `json:"koto_session,omitempty"`
+	Needs        []ReviewNeedRecord `json:"needs,omitempty"`
+	WaitNames    []string           `json:"wait_names,omitempty"`
+	WaitID       string             `json:"wait_id,omitempty"`
+	PendingRaise *PendingRaise      `json:"pending_raise,omitempty"`
+	LastAttempt  *NeedAttempt       `json:"last_attempt,omitempty"`
+	NeedNote     *NeedNote          `json:"need_note,omitempty"`
 }
 
 // The words of a review's facts.

@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -131,7 +132,7 @@ func TestOrder_DoesNotMutateInput(t *testing.T) {
 	}
 	before := slices.Clone(in)
 	_ = Order(in)
-	if !slices.Equal(in, before) {
+	if !reflect.DeepEqual(in, before) {
 		t.Fatalf("input changed: %+v", in)
 	}
 }

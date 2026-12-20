@@ -871,8 +871,9 @@ The review object:
 | `head_commit` | The pull request's head as the watch pass last read it |
 | `has_draft` | Whether the draft file is a regular file over zero bytes; a link is no draft. `false` when the draft can't be read |
 | `draft_unreadable` | Only when it is `true`: the draft file is there but can't be read, so `has_draft` is `false`. `niwa watch draft` refuses such a review with `draft-unreadable` |
-| `need` | What the review needs from a person: `none` or `unavailable` |
-| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with, `unknown` when the record names a reason this niwa doesn't know |
+| `need` | What the review needs from a person: `open` when the watch pass raised a need for its finished draft and koto last listed it open, `unavailable` when niwa can't say, `none` otherwise |
+| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with, `anchor-foreign` when the review's koto anchor was opened with another observed key, `invalid-record` when the record's need fields aren't ones niwa writes, `too-many-needs` when koto holds as many open needs for the person as it allows, `raise-failed`, `withdraw-failed`, `wait-failed` or `clear-failed` when the pass's last raise, withdrawal of a replaced need, recording of the wait or clearing of the wait failed, `unknown` when the record names a reason this niwa doesn't know |
+| `note` | Only when there is one: a person answered one of the review's needs and the review hasn't been told; the note says whether a wake will still carry the answer and how to pass it on sooner with a follow-up |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and

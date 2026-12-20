@@ -589,6 +589,13 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
+	// A review's need note follows the table, one line each, so a person
+	// whose answer hasn't reached a review reads what to do.
+	for _, r := range doc.Sessions {
+		if r.Review != nil && r.Review.Note != "" {
+			fmt.Fprintf(out, "\nReview %s: %s\n", sessionsDash(r.Review.Handle), r.Review.Note)
+		}
+	}
 }
 
 // listRoleCell is the ROLE cell: pr-reviewer for a review row, the row's

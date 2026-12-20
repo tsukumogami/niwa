@@ -762,6 +762,34 @@ func TestPageListsEverySessionRole(t *testing.T) {
 	compareSets(t, "session role", SessionRoles(), words)
 }
 
+// The review object's need and need_reason rows name every word each field
+// takes, and no other.
+func TestPageListsEveryReviewNeedWord(t *testing.T) {
+	rows := map[string]string{}
+	for _, l := range pageSection(t, readPage(t), "## Kinds") {
+		for _, f := range []string{"need", "need_reason"} {
+			if p := "| `" + f + "` |"; strings.HasPrefix(l, p) {
+				rows[f] = strings.TrimPrefix(l, p)
+			}
+		}
+	}
+	for f, want := range map[string][]string{"need": ReviewNeeds(), "need_reason": ReviewNeedReasons()} {
+		row, ok := rows[f]
+		if !ok {
+			t.Fatalf("%s has no %s row", pagePath, f)
+		}
+		parts := strings.Split(row, "`")
+		var words []string
+		for i := 1; i < len(parts); i += 2 {
+			if f == "need_reason" && parts[i] == ReviewNeedUnavailable {
+				continue // the row says which need it goes with
+			}
+			words = append(words, parts[i])
+		}
+		compareSets(t, f, want, words)
+	}
+}
+
 // The page documents --session-role and its two words, and holds neither
 // stale passage, whatever its line breaks.
 func TestPageSessionRoleFilter(t *testing.T) {

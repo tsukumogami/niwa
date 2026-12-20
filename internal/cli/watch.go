@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -1428,7 +1429,9 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 // facts, when given, also brings the review facts up to date (head is the
 // head the freshness check read, "" for none; see reviewFactsPass.apply).
 func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, state string, polled map[string]github.PRRef, facts *reviewFactsPass, head string) {
-	nr := rec
+	// The record holds slices and pointers, so the copy the facts change is a
+	// deep one and the two are compared by value.
+	nr := watch.CloneReviewNeedFields(rec)
 	if facts != nil {
 		nr = facts.apply(nr, head)
 	}
@@ -1440,7 +1443,7 @@ func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, sta
 		nr.CreatedAt = pr.CreatedAt
 		nr.Draft = pr.Draft
 	}
-	if nr == rec {
+	if reflect.DeepEqual(nr, rec) {
 		return
 	}
 	if err := saveStagedRecordFunc(root, nr); err != nil {
