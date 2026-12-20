@@ -189,7 +189,12 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			continue
 		}
 		if family == "python" && v == "-m" {
-			// python -m module: a module run, not code on the line.
+			// python -m module: a module run, not code on the line. The
+			// arguments after the module name are on the line, and are
+			// read.
+			if i+2 < len(rest) {
+				c.interpreterArgs(rest[i+2:], sc)
+			}
 			return
 		}
 		// Short clusters: perl -pe, -lane, -pi.bak, ruby -ne, python -uc.
@@ -239,13 +244,19 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		}
 	}
 	if codeGiven {
+		c.interpreterArgs(operands, sc)
 		c.readCode(family, code, argvW, sc, via)
 		return
 	}
 	if len(operands) > 0 && !(t.stdinDash && operands[0].literal && operands[0].val == "-") {
-		// A script file: matched by name only; its body is never read.
+		// A script file: matched by name only; its body is never read. The
+		// arguments after it are on the line, and are.
+		c.interpreterArgs(operands[1:], sc)
 		c.scriptOperand(operands, argvW, sc, via, true)
 		return
+	}
+	if len(operands) > 0 {
+		c.interpreterArgs(operands[1:], sc)
 	}
 	// Code from standard input.
 	if in == nil {
@@ -293,6 +304,7 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 		return
 	}
 	c.step()
+	c.interpreterPaths(text, sc)
 	mentions := c.mentions(text)
 	if len(mentions) == 0 {
 		return
@@ -301,6 +313,99 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 		return
 	}
 	c.unresolved(ReasonInterpreter, mentions, argvW, sc, via)
+}
+
+// interpreterPaths records each path-like word in code handed to an
+// interpreter as a write target the gate checks against its protected paths
+// (#1144). The classifier doesn't parse the language, so it can't tell a
+// read from a write: a protected name alone counts, and an ordinary one
+// comes to nothing. A word is path-like when it holds a slash or starts
+// with ~ or a dot (.claude.json, .gitconfig). A name built at run time
+// (os.path.join(home, ".claude", "settings.json")) isn't seen. Each word
+// charges the step budget, so long code can't buy unbounded path checks.
+func (c *classifier) interpreterPaths(text string, sc *scope) {
+	seen := map[string]bool{}
+	for start := 0; start < len(text); {
+		end := start
+		for end < len(text) && !isCodeDelimiter(rune(text[end])) {
+			end++
+		}
+		w, after := text[start:end], byte(0)
+		if start > 0 {
+			after = text[start-1]
+		}
+		start = end + 1
+		// A word right after ) or ] is a method or property (.write),
+		// not a file name.
+		if w == "" || seen[w] || !pathLike(w) || w[0] == '.' && (after == ')' || after == ']') {
+			continue
+		}
+		seen[w] = true
+		if !c.step() {
+			return
+		}
+		c.addInterpreterPath(w, sc)
+	}
+}
+
+// homePrefixes are the ways code names the home directory at the start of
+// a path: ~ (Python's expanduser, Ruby's File.expand_path) and $HOME inside
+// a Perl, Ruby or PHP string.
+var homePrefixes = []string{"~/", "$HOME/", "${HOME}/"}
+
+// addInterpreterPath records w as an interpreter-code write target, and
+// again with a leading home prefix read as the home directory, when the
+// line's home is known.
+func (c *classifier) addInterpreterPath(w string, sc *scope) {
+	c.addWrite(w, sc, ViaInterpreterCode)
+	for _, pre := range homePrefixes {
+		if rest, ok := strings.CutPrefix(w, pre); ok {
+			if home, known := c.homeDir(sc); known {
+				c.addWrite(path.Join(home, rest), sc, ViaInterpreterCode)
+			}
+			return
+		}
+	}
+}
+
+// interpreterArgs records the literal arguments given after an
+// interpreter's code or script that are path-like, as interpreterPaths
+// does for the code.
+func (c *classifier) interpreterArgs(args []arg, sc *scope) {
+	for _, a := range args {
+		if a.literal && pathLike(a.val) {
+			if !c.step() {
+				return
+			}
+			c.addInterpreterPath(a.val, sc)
+		}
+	}
+}
+
+// isCodeDelimiter reports a character that ends a path-like word in code:
+// space, quotes, brackets and the punctuation code puts around a string.
+func isCodeDelimiter(r rune) bool {
+	switch r {
+	case '\'', '"', '`', '(', ')', '[', ']', '{', '}', ',', ';', '=', '+', '<', '>', '|', '&', '*', '!', '?', ':', '\\':
+		return true
+	}
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
+}
+
+// pathLike reports a word that may name a file: it holds a slash, or starts
+// with a dot followed by a letter. A word that is only dots and slashes
+// names nothing the gate protects by itself.
+func pathLike(w string) bool {
+	if strings.Trim(w, "./") == "" {
+		return false
+	}
+	switch {
+	case strings.Contains(w, "/"):
+		return true
+	case len(w) > 1 && w[0] == '.' && (w[1] >= 'a' && w[1] <= 'z' || w[1] >= 'A' && w[1] <= 'Z'):
+		return true
+	}
+	return false
 }
 
 var (

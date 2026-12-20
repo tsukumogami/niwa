@@ -80,6 +80,10 @@ const (
 	ViaExecSlot      = "exec-slot"      // a string a known command runs (git rebase -x, GIT_SSH_COMMAND, ...)
 	ViaAlias         = "alias"          // an alias defined earlier in the same input
 	ViaNonLiteralDir = "nonliteral-dir" // a file-name match whose directory part isn't literal
+	// ViaInterpreterCode marks a write target named in code handed to an
+	// interpreter, or in an argument after it: the classifier can't tell
+	// whether the code reads or writes it (#1144).
+	ViaInterpreterCode = "interpreter-code"
 )
 
 // Unresolved reasons, a closed vocabulary.
