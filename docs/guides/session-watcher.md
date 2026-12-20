@@ -1687,9 +1687,10 @@ wait id, the met items and `held_since`, and sends nothing. This comes where
 the state check is, after the record and the wait and before the limits
 above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
-is still refused `busy`, and so is one Claude Code lists as busy because a
-background task is running. One waiting on a person is refused unless its
-dialog is one the pass clears, below. Once the
+is still refused `busy`. One Claude Code lists as busy because a background
+shell or `Monitor` is running after its turn is held `kept-up`, below. One
+waiting on a person is refused unless its dialog is one the pass clears,
+below. Once the
 session's process ends and it reads as stopped, the next pass wakes it as
 any stopped session, under the same limits. A session with nothing running
 can stay up long after its turn: see [How long an idle background session
@@ -1708,7 +1709,36 @@ hold, and a read that can't tell leaves the record as it stands. The owner
 can look at the session and end what keeps it running, or let it go on;
 send the turn by hand with `niwa retask`, which stops the session and kills
 its background work; or end the session with `niwa stop`. The pass alerts a
-person once about it, as below.
+person once about it, as below, while the switch is on.
+
+**A session kept up by a background task.** A session whose turn is over
+but that still has a background shell or a `Monitor` running is listed
+`busy` by Claude Code (or with a status of `shell`), so retask's path
+refuses its wake before any hook runs. The pass then reads the session again
+under the instance's lock. When all of these agree, it holds the record
+`kept-up`, with the wait id, the met items and `held_since`, and sends
+nothing:
+
+- Claude Code lists the session under its mapped short id, with a live
+  process, status `busy` or `shell`, and no other session under that id.
+- Its job state is readable and not `stopped`, reads tempo `idle` with
+  nothing waiting on a person, and lists at least one task in flight, every
+  listed kind `local_bash` or `monitor`, with `queued` stated as 0.
+- Its transcript's last main-chain turn ended cleanly, with no call left
+  open.
+- An item of the wait is still met, read under the lock.
+
+Anything that can't be read, or reads otherwise, leaves the refusal as it
+was, with no hold. The pass never stops such a session: the stop would kill
+the background task. Once its process ends the next pass wakes it as any
+stopped session. Like `running`, the hold comes before the limits and
+doesn't read the switch. Held `kept-up` for the same wait for six minutes,
+by time as for `running`, it's marked `kept-up-overdue`, keeping
+`held_since`, and the pass alerts a person once, while the switch is on.
+The owner can look at the session and end the background task if it is
+done, or let it go on; `niwa retask` sends the turn by hand, but it stops
+the session and kills the task; `niwa stop` ends the session. A niwa watch
+review kept up this way is refused `busy` as before and gets no hold.
 
 **A session waiting on a settled need's dialog.** The one live session the
 pass stops is one standing on a question dialog whose need was settled
@@ -1783,7 +1813,9 @@ the checks a follow-up to a review goes through:
   the review is left for a later pass, with nothing logged. A head niwa
   can't read refuses the wake `cant-tell`.
 - A live idle review is held `running`, as any session is, and never
-  stopped. One busy mid-turn is refused `busy`, and one waiting on a person
+  stopped; for now the `running-overdue` alert is what covers an idle
+  review that stays up. One busy mid-turn, or kept up by a background task,
+  is refused `busy`, and one waiting on a person
   is refused `running`, with no new hold. That goes for a dialog whose need
   is settled on an armed host too: the pass never touches a review's dialog.
 - After the switch, the rest of a follow-up's checks run: a review
@@ -1880,13 +1912,19 @@ Every reason word a record or a `held`, `refused` or `deferred` line can
 carry is in the "Wake hold reasons" table of
 [program-results.md](program-results.md#wake-hold-reasons).
 
-**Alerting a person.** Three cases need a person, and the pass tells one
+**Alerting a person.** Four cases need a person, and the pass tells one
 through the route `niwa observe alert set` keeps (see [alerting a
-person](#alerting-a-person) above): a session still `running-overdue`; a
-wait spent `outcome-lost`, whose turn `niwa retask` delivers by hand; and a
-session held at the `wake-limit`, held until a person types in it. Each
-alert goes out once per session, kind and key, and is never repeated or
-cleared. The key is the wait id for `running-overdue` and `outcome-lost`.
+person](#alerting-a-person) above): a session still `running-overdue`; one
+still `kept-up-overdue`; a wait spent `outcome-lost`, whose turn `niwa
+retask` delivers by hand; and a session held at the `wake-limit`, held until
+a person types in it. With the switch off, only the `outcome-lost` alert
+goes out: that wake was claimed while the switch was on, and its turn is
+lost either way. The other three say a wake is waiting, which means nothing
+on a host where nobody turned the wake pass on, so they're neither sent nor
+marked until `niwa wake on` runs; the first pass after that sends any whose
+hold still stands. Each alert goes out once per session, kind and key, and
+is never repeated or cleared. The key is the wait id for `running-overdue`,
+`kept-up-overdue` and `outcome-lost`.
 For `wake-limit` it's the record's `wakes_since`, so one alert covers a run
 of ten wakes, and after a person's turn starts the count again, the next run
 of ten gets one more. A wake alert always withholds text, whatever the route
@@ -1909,13 +1947,15 @@ host whose files can't be locked sends no alert, and says so on standard
 error: `niwa wake: this host's files can't be locked, so the pass sends no
 alert`.
 
-`niwa wake status` ends a `running-overdue`, `wake-limit` or
-`outcome-lost` line with how its alert stands, one of:
+`niwa wake status` ends a `running-overdue`, `kept-up-overdue`,
+`wake-limit` or `outcome-lost` line with how its alert stands, one of
+(the switch line never ends an `outcome-lost` one):
 
 ```text
 ; alert sent at <time>
 ; alert failed (<fault>), and isn't tried again
 ; alert to be tried again (<n> of 3 tries, <fault>)
+; no alert sent: the wake pass is off on this host
 ; no alert sent: no alert route is set
 ; alert not sent yet: the next pass sends it
 ; niwa can't tell whether the alert was sent: its alert marks can't be read
@@ -2289,14 +2329,15 @@ What that means for a pass:
   Its process doesn't end soon after its turn, so a met wait doesn't get it
   woken. Each pass holds it `running`, and the first pass six minutes or more
   after the first hold marks it `running-overdue` and alerts a person, if an
-  alert route is set. Expect those alerts for a session that is only idle.
-  They don't mean background work is stuck. Neither the hold nor the alert
-  reads the switch, so they come with the switch off too, on any host where
-  a pass runs. Send the turn by hand with `niwa retask`.
+  alert route is set and the switch is on. Expect those alerts for a session
+  that is only idle. They don't mean background work is stuck. The hold
+  doesn't read the switch, so it's recorded with the switch off too, but the
+  alert waits for `niwa wake on`. Send the turn by hand with `niwa retask`.
 - **A session with a background shell or a `Monitor` reads `busy`, not live
-  idle.** The pass refuses it `busy`, with no hold, so it's never marked
-  `running-overdue` and no such alert goes out. The refusal is in `niwa wake
-  log` and `niwa wake status`.
+  idle.** Once its turn is over the pass holds it `kept-up` instead of
+  refusing it, and the first pass six minutes or more after the first hold
+  marks it `kept-up-overdue` and alerts a person, under the same switch and
+  route rules. It's never stopped.
 
 ## Idle workers whose parent is gone
 

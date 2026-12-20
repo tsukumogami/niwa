@@ -71,6 +71,14 @@ same wait for six minutes, three of the pass's two-minute intervals, it is
 marked running-overdue, and a person is alerted. A session busy mid-turn is
 refused and nothing is held.
 
+A session whose turn is over but that a background shell or a Monitor keeps
+up is listed busy by Claude Code. When its listing, job state and
+transcript all say the turn is over and only such tasks are left, it is
+held, with reason kept-up, and never stopped, since the stop would kill the
+task; once its process ends the next pass wakes it. Held kept-up for the
+same wait for six minutes it is marked kept-up-overdue, and a person is
+alerted. A niwa watch review kept up this way is refused, not held.
+
 The one live session the pass stops is one waiting on a question dialog
 whose need was settled elsewhere, and only on a host a person armed with
 niwa observe arm. Every open call must be an AskUserQuestion carrying a
@@ -110,8 +118,10 @@ reason pass-full, and sent first by the next pass.
 
 After every wake is delivered, outside every instance lock, the pass alerts
 a person over the route niwa observe alert set keeps, once per session,
-kind and key, for a session running-overdue, a wake lost (outcome-lost)
-and a session at the wake limit. The alert always withholds text: it names
+kind and key, for a session running-overdue or kept-up-overdue, a wake lost
+(outcome-lost) and a session at the wake limit. With the switch off only a
+lost wake's alert goes out, since that wake was claimed while the switch was
+on; the others wait for niwa wake on. The alert always withholds text: it names
 the short session id, the host, the wait id and the kind. A send that ends
 unreachable or timed-out is tried again on the next pass, up to three tries;
 any other fault isn't. With no route set nothing is sent or marked. The
@@ -232,8 +242,8 @@ The events are held, delivered, sent-unconfirmed, refused, outcome-lost,
 cant-tell, unknown, deferred and alerted. A deferred line is a due wake the
 pass didn't send because it had sent its eight, with reason pass-full; the
 next pass sends it first. An alerted line is one try of an alert to a
-person: its reason is the alert's kind (outcome-lost, wake-limit or
-running-overdue) and its outcome is sent or the fault the try ended with,
+person: its reason is the alert's kind (outcome-lost, wake-limit,
+running-overdue or kept-up-overdue) and its outcome is sent or the fault the try ended with,
 and it never names the route's URL or token. An unknown line is a
 session the pass didn't wake while a checks item of its wait couldn't be
 read; its reason is one word, such as repo-outside-workspace, no-token or
@@ -271,7 +281,10 @@ pass after a person runs niwa wake on; running says the session is still
 running and is woken once its process ends; running-overdue says what the
 owner can do (look at the session and end what keeps it running or let it
 go on, send the turn by hand with niwa retask, which stops the session and
-kills its background work, or end it with niwa stop); quiet-period gives
+kills its background work, or end it with niwa stop); kept-up says the
+session's turn is over, a background shell or Monitor keeps it up, and it
+is woken once its process ends; kept-up-overdue says the same choices as
+running-overdue, with ending the background task if it is done; quiet-period gives
 the time the quiet period ends; stopped-on-purpose and wake-limit are
 released by a person's next turn in the session; for unit-over the
 removal takes the unit; not-armed says the need the session's question
@@ -285,10 +298,12 @@ no-session-id, options-drift and settings-drift say a niwa watch review no
 longer matches what it was staged with, and what puts that right. A spent
 outcome-lost line says niwa retask delivers the lost turn.
 
-A running-overdue, wake-limit or outcome-lost line then says how its alert
-to a person stands: alert sent at a time; alert failed with the fault, and
-isn't tried again; alert to be tried again, with the tries made of 3 and
-the fault; no alert sent because no alert route is set; or alert not sent
+A running-overdue, kept-up-overdue, wake-limit or outcome-lost line then
+says how its alert to a person stands: alert sent at a time; alert failed
+with the fault, and isn't tried again; alert to be tried again, with the
+tries made of 3 and the fault; no alert sent because the wake pass is off
+on this host (never for outcome-lost); no alert sent because no alert route
+is set; or alert not sent
 yet, the next pass sends it. When the session's alert marks can't be read
 it says niwa can't tell whether the alert was sent.
 
@@ -395,6 +410,10 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; still running; woken once its process ends"
 	case wakeReasonRunningOverdue:
 		return "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
+	case wakeReasonKeptUp:
+		return "; its turn is over and a background shell or Monitor keeps it up; woken once its process ends"
+	case wakeReasonKeptUpOverdue:
+		return "; a background shell or Monitor has kept it up past three passes with a met wait: look at the session and end the background task if it is done, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
 	case wakeReasonQuietPeriod:
 		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.QuietUntil != nil {
 			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after a person's last turn in it"
@@ -1028,6 +1047,9 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wa
 	reason := res.State
 	if reason == "" {
 		reason = refusalWord(err)
+	}
+	if held := w.settleKeptUp(ctx, v, reason); held != "" {
+		reason = held
 	}
 	if reason == wakeReasonPassFull {
 		fmt.Fprintf(out, "%s: deferred for wait %s: %s, the pass sends at most %d wakes; the next pass sends it first\n", c.SessionID, a.WaitID, wakeReasonPassFull, wakeDeliveriesPerPass)

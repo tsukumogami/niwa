@@ -2496,19 +2496,22 @@ through: any of them on a `refused` line, and for a `niwa watch` review
 `no-session-id`, `invalid-record`, `options-drift` or `settings-drift` on its
 record and its `held` line too. The words in the table never appear in a
 `niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
-`switch-off`, `running`, `running-overdue`, `quiet-period`,
-`stopped-on-purpose`, `wake-limit`, `unit-over`, `head-moved`, `pull-closed`,
-`not-armed`, `own-task` and those four what releases the hold or what the
-owner can do; for a spent `outcome-lost` record, that `niwa retask` delivers
-the lost turn. For `running-overdue`, `wake-limit` and `outcome-lost` it also
-says how the alert to a person stands. [The session watcher
-guide](session-watcher.md) says more about each.
+`switch-off`, `running`, `running-overdue`, `kept-up`, `kept-up-overdue`,
+`quiet-period`, `stopped-on-purpose`, `wake-limit`, `unit-over`,
+`head-moved`, `pull-closed`, `not-armed`, `own-task` and those four what
+releases the hold or what the owner can do; for a spent `outcome-lost`
+record, that `niwa retask` delivers the lost turn. For `running-overdue`,
+`kept-up-overdue`, `wake-limit` and `outcome-lost` it also says how the
+alert to a person stands. [The session watcher guide](session-watcher.md)
+says more about each.
 
 | Word | Meaning |
 |---|---|
 | `switch-off` | The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake |
 | `running` | The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing |
-| `running-overdue` | The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route |
+| `running-overdue` | The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on |
+| `kept-up` | The session's turn is over and only a background shell or Monitor keeps its process up, so Claude Code lists it busy; the wake pass never stops it, since the stop would kill that task, and wakes it once its process ends |
+| `kept-up-overdue` | The session has been held kept-up for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on |
 | `already-woken` | The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent |
 | `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
 | `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
@@ -2516,7 +2519,7 @@ guide](session-watcher.md) says more about each.
 | `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
 | `record-unreadable` | The session's wake record can't be read or written |
 | `stopped-on-purpose` | A person stopped the session with niwa stop; their next turn in it releases the hold |
-| `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold |
+| `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on |
 | `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
@@ -2530,7 +2533,10 @@ guide](session-watcher.md) says more about each.
 A line of `niwa wake log` whose `event` is `alerted` is one try of an alert
 the wake pass sent a person over the alert route. Its `reason` is the
 alert's kind, spelt as the hold reason it follows: `running-overdue`,
-`wake-limit` or `outcome-lost`. Its `wait_id` is the session's wait, and its
+`kept-up-overdue`, `wake-limit` or `outcome-lost`. The first three are sent
+only while the wake switch is on; `outcome-lost` is sent whatever the switch
+says, since the wake was claimed while it was on. Its `wait_id` is the
+session's wait, and its
 `outcome` is one of these words. A line never names the route's URL or
 token. [The session watcher guide](session-watcher.md) says when each kind
 is sent and what to do about each fault.
