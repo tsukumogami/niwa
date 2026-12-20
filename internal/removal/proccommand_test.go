@@ -6,8 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The label is the program's name and its first argument, cut short: never a
@@ -140,6 +142,7 @@ func TestProcessCommandReadsARealProcess(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			waitForCommandLine(t, cmd.Process.Pid)
 			got := ProcessCommand(cmd.Process.Pid)
 			cmd.Process.Kill()
 			cmd.Wait()
@@ -147,6 +150,28 @@ func TestProcessCommandReadsARealProcess(t *testing.T) {
 				t.Errorf("path of %d characters, words %q: label = %q, want the argument shown: %v", len(path), tc.args, got, tc.shown)
 			}
 		}
+	}
+}
+
+// waitForCommandLine waits, up to five seconds, until the process pid has a
+// command line to read. os/exec returns from Start once the child's exec has
+// closed its close-on-exec pipe, but on Linux the kernel closes those files
+// before it lays out the new program's arguments, so a read in between finds
+// /proc/<pid>/cmdline empty and the label falls back to the program file's
+// name alone. The wait asks only that some command line be there, never which
+// one, so the label the test then reads is still the one it checks.
+func waitForCommandLine(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, argv, err := readProcCommand(pid)
+		if err == nil && len(argv) > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d has no command line after 5s (err %v)", pid, err)
+		}
+		runtime.Gosched()
 	}
 }
 
