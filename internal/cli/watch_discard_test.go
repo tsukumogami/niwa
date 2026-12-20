@@ -140,9 +140,12 @@ func newDiscardEnv(t *testing.T, prs []stagedPassPR) *discardEnv {
 	d.claude.install(t)
 	e.pass(t)
 	d.captureSessions(t)
-	prevTTY := IsStdinTTY
+	// Only standard input is left off a terminal, so a test that puts it on
+	// one is asked.
+	prevTTY, prevErrTTY := IsStdinTTY, IsStderrTTY
 	IsStdinTTY = func() bool { return false }
-	t.Cleanup(func() { IsStdinTTY = prevTTY })
+	IsStderrTTY = func() bool { return true }
+	t.Cleanup(func() { IsStdinTTY, IsStderrTTY = prevTTY, prevErrTTY })
 	return d
 }
 
@@ -287,15 +290,23 @@ func TestWatchDiscard_UnknownSourceNamesTheRegisteredOnes(t *testing.T) {
 func TestWatchDiscard_AsksAtATerminalAndRefusesWithoutOne(t *testing.T) {
 	d := newDiscardEnv(t, threeStagedPRs())
 
-	out, err := runDiscard(t, "github", false, "")
-	if err == nil || !strings.Contains(err.Error(), "--yes") {
-		t.Fatalf("no terminal, no --yes: %v\n%s", err, out)
-	}
-	if got := d.stagedNumbers(t); len(got) != 3 || len(d.claude.stops) != 0 {
-		t.Fatalf("the refusal changed something: staged %v, stops %v", got, d.claude.stops)
+	// Each of the two has to be a terminal.
+	var out string
+	var err error
+	for _, tty := range []struct{ in, err bool }{{false, true}, {true, false}, {false, false}} {
+		IsStdinTTY = func() bool { return tty.in }
+		IsStderrTTY = func() bool { return tty.err }
+		out, err = runDiscard(t, "github", false, "yes\n")
+		if err == nil || !strings.Contains(err.Error(), "--yes") || discardExit(err) != 2 {
+			t.Fatalf("stdin terminal %v, stderr terminal %v, no --yes: exit %d, %v\n%s", tty.in, tty.err, discardExit(err), err, out)
+		}
+		if got := d.stagedNumbers(t); len(got) != 3 || len(d.claude.stops) != 0 {
+			t.Fatalf("the refusal changed something: staged %v, stops %v", got, d.claude.stops)
+		}
 	}
 
 	IsStdinTTY = func() bool { return true }
+	IsStderrTTY = func() bool { return true }
 	for _, answer := range []string{"no\n", "y\n", ""} {
 		out, err = runDiscard(t, "github", false, answer)
 		if err != nil || !strings.Contains(out, "Discard these 3 staged reviews?") || !strings.Contains(out, "nothing was discarded") {
@@ -418,7 +429,7 @@ func TestWatchDiscard_KeepsEachRecordThatARemovalStepRefuses(t *testing.T) {
 	for _, want := range []string{
 		"acme/widget#1 (handle " + r1.Handle + "): could not check: claude stop " + r1.ShortID + " failed",
 		"acme/widget#2 (handle " + r2.Handle + "): held: claude rm refused it: ",
-		"acme/widget#3 (handle " + r3.Handle + "): could not check: its record holds no session id",
+		"acme/widget#3 (handle " + r3.Handle + "): held: its record holds no session id",
 		"acme/widget#4 (handle " + r4.Handle + "): held: reason from before_remove: \"review in use\"",
 		"discarded 1 of 5 staged reviews from github",
 	} {

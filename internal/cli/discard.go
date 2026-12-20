@@ -272,10 +272,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 // checkDiscardArg refuses a path a discard can't name: one the record's
 // reader would refuse, or one with nothing there.
 func checkDiscardArg(base removal.Base, p string) error {
-	if _, err := removal.ResolveRecorded(base, p); err != nil {
-		return err
-	}
-	return removal.CheckDiscardPath(p)
+	return removal.CheckRecordedPath(base, p)
 }
 
 // discardNotice is what the person reads before typing the code: the
