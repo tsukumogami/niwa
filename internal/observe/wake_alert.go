@@ -43,7 +43,7 @@ const (
 	// isn't in the form niwa raised it, so its answer isn't passed on.
 	WakeAlertAnswerMismatch = "answer-mismatch"
 	// WakeAlertKotoUnreadable is a review with a met wait whose needs koto
-	// couldn't list for three passes.
+	// couldn't list for 6 minutes.
 	WakeAlertKotoUnreadable = "koto-unreadable"
 )
 
@@ -118,7 +118,7 @@ func WakeReviewAlert(kind, sessionID, waitID, handle, host string) (a Alert, ok 
 		body = where + " is a niwa watch review. Its need for wait " + wait + " was answered, but the question or the option isn't in the form niwa raised it, so niwa didn't pass the answer on and the review didn't get it. Tell it the answer in a follow-up: " + cmd
 	case WakeAlertKotoUnreadable:
 		title = where + " can't be woken: koto unreadable"
-		body = where + " is a niwa watch review with a met item of wait " + wait + ", and koto's list of its needs couldn't be read for three passes, so the pass hasn't woken it. Check that koto runs for this workspace; the next pass tries again, and " + cmd + " sends a turn by hand."
+		body = where + " is a niwa watch review with a met item of wait " + wait + ", and koto's list of its needs couldn't be read for 6 minutes, so the pass hasn't woken it. Check that koto runs for this workspace; the next pass tries again, and " + cmd + " sends a turn by hand."
 	default:
 		return Alert{}, false
 	}

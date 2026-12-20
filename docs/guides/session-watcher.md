@@ -1863,10 +1863,10 @@ koto anchor, `anchor-<session id>`, and records one wait there, ended by
 niwa, with one item per open need; a newer draft replaces the open need,
 and the old and new share one item until the old one is withdrawn. The wait
 stands only while the review is idle. Every turn niwa sends the review (a
-follow-up, which `niwa retask` naming the review sends, a continuation on
-new commits, and a wake) ends the wait first, as the last step before the
-turn under the instance's lock, and a clear koto refuses stops the turn with
-nothing sent (`wait-clear-failed`). Any other turn, the watcher's act or an
+follow-up sent with `niwa retask`, a continuation on new commits, or a wake)
+ends the wait first, as the last step before the turn under the instance's
+lock, and if koto refuses to end the wait, the turn is stopped with nothing
+sent (`wait-clear-failed`). Any other turn, the watcher's act or an
 authority change's notice, is refused `not-dispatched` with nothing sent. A
 wait that names a need the person already answered gets a note before it's
 ended, since that answer's wake won't come. A pass that finds the review working on
@@ -1878,7 +1878,10 @@ review wasn't told of it. The review's alerts, under alerting a person
 below, cover a turn whose
 wait ended and that wasn't sent (`wait-cleared-unsent`,
 `wait-clear-unknown`), an answer niwa doesn't pass on (`own-words`,
-`answer-mismatch`) and needs koto can't list (`koto-unreadable`). Once the
+`answer-mismatch`) and needs koto can't list for 6 minutes
+(`koto-unreadable`). `niwa retask` stops the review's session before it
+sends the turn, so close any terminal attached to it with `claude attach`
+first: text typed there and not sent is lost. Once the
 person settles the need in koto, the wait's item is met; passes leave that
 wait alone, and `niwa wake run` sends the next turn, which names the
 question and the option chosen. An answer in the person's own words, or one
