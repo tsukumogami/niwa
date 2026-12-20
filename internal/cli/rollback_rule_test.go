@@ -276,3 +276,28 @@ func TestWatchRollbackRule_AFetchThatFailsBeforeWritingLeavesNothing(t *testing.
 		t.Errorf("handled set records %q for the PR after a fetch that wrote nothing; the next pass must stage it again", got)
 	}
 }
+
+// keptByAGitCrash returns the kept line in out whose reason is a git
+// process killed by a signal, or "" when there is none.
+func keptByAGitCrash(out string) string {
+	return ""
+}
+
+func TestKeptByAGitCrash(t *testing.T) {
+	crash := "niwa: kept test-ws+watch_acme_widget_7-554c41ec: repository check: pr-clone: the clone's commits could not be read into the rule's store: packing the unit's commits: signal: segmentation fault"
+	for _, tc := range []struct {
+		out, want string
+	}{
+		{crash + "\nniwa watch: kept the failed stage's instance\ndisk full", crash},
+		{"niwa: kept x: repository check: pr-clone: indexing the unit's commits: signal: killed\n", "niwa: kept x: repository check: pr-clone: indexing the unit's commits: signal: killed"},
+		{"niwa: kept x: outside check: agent-notes.txt\n", ""},
+		{"niwa: kept x: repository check: pr-clone: commit 0123 is on no remote\n", ""},
+		// A signal named outside a kept line is someone else's.
+		{"disk full: signal: killed\n", ""},
+		{"", ""},
+	} {
+		if got := keptByAGitCrash(tc.out); got != tc.want {
+			t.Errorf("keptByAGitCrash(%q) = %q, want %q", tc.out, got, tc.want)
+		}
+	}
+}
