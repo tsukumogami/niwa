@@ -236,6 +236,10 @@ type Watcher struct {
 	cfg     Config
 	version string
 	last    map[string]Reading
+	// pending reads the transcripts' pending calls and remembers each answer
+	// while the file is unchanged. A pass reads a waiting session's more than
+	// once, and the session may wait for days.
+	pending sources.PendingReader
 	sizes   map[string]int64
 	// seenLive holds each watched session a recorded pass saw with a live
 	// row since its job's last settle (Snapshot.SeenLive). Like sizes, it
@@ -366,6 +370,7 @@ func (w *Watcher) prune() {
 // the pass is recorded, the send step (alert.go) tells a person about the
 // sessions waiting on one.
 func (w *Watcher) Pass(ctx context.Context) error {
+	w.pending.Sweep()
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
 		if msg := err.Error(); !w.reported[msg] {
@@ -455,7 +460,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 					snaps[i].Record = w.readStatusRecord(m, rows)
 					e.callID = alertCallID(callIDs[i])
 				} else if e.watched && w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
-					callIDs[i] = readQuestionCall(path, err)
+					callIDs[i] = w.readQuestionCall(path, err)
 				}
 			}
 		}
@@ -898,7 +903,7 @@ func (w *Watcher) pendingCalls(m Marker) ([]sources.PendingCall, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sources.ReadPendingCalls(path)
+	return w.pending.Read(path)
 }
 
 // hostFor reads the host's act history once a pass, the first time a
@@ -1275,7 +1280,7 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bo
 	if pathErr != nil {
 		return PendingUnreadable, false, ""
 	}
-	calls, err := sources.ReadPendingCalls(path)
+	calls, err := w.pending.Read(path)
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
 		return PendingUnreadable, false, ""
@@ -1309,12 +1314,14 @@ func alertCallID(id string) string {
 // alert route, a live session the listing shows that has no marker. An
 // unwatched entry's marker carries only its session id; cwd and name come
 // from its listing row and never reach the record. transcript and callID
-// are filled as the pass reads them.
+// are filled as the pass reads them, and pending, when set, is the reader an
+// alert's detail goes through.
 type passEntry struct {
 	m          Marker
 	watched    bool
 	cwd, name  string
 	transcript string
+	pending    *sources.PendingReader
 	callID     string
 }
 
@@ -1398,11 +1405,11 @@ func dialogCall(calls []sources.PendingCall) string {
 // for the answer gate's request only: nothing classifies from it, and a
 // transcript that can't be read gives "" without a report, since the dialog
 // is then known by its class and first-seen time, as it was before.
-func readQuestionCall(path string, pathErr error) string {
+func (w *Watcher) readQuestionCall(path string, pathErr error) string {
 	if pathErr != nil {
 		return ""
 	}
-	calls, err := sources.ReadPendingCalls(path)
+	calls, err := w.pending.Read(path)
 	if err != nil {
 		return ""
 	}

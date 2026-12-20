@@ -2118,6 +2118,13 @@ fixed; it can never make niwa remove one it would have kept without it. Every
 reap says so with the lines above, so a broken command shows up the first time it
 matters.
 
+That covers what `sh` itself exits with, and nothing before it. A command that
+ends in `; exit 0` allows the removal even when the check in front of it failed
+or something other than niwa killed it, because the shell carries on and exits
+0. (niwa's own timeout kills the shell with the check, so that still keeps.)
+Let the check's own status be the answer: make it the last thing the command
+runs, or start it with `exec`.
+
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed. One step's runs are sequential and share a 30-second budget: each run's
 timeout is cut to what is left of it, and a path whose run would start after it
@@ -2479,8 +2486,9 @@ still refused. Under the instance's lock, it:
    (below), and checks that the options Claude Code saved with the job match
    the launch record where it compares them and that they carry a usable
    `--model` (below);
-3. writes a stop note for the session, then stops a live worker with
-   `claude stop <short id>`, after matching the row's full session id to the
+3. reads a live idle worker's row, job state and transcript again and refuses
+   it if it is no longer idle, then writes a stop note for the session and
+   stops a live worker with `claude stop <short id>`, after matching the row's full session id to the
    mapping, and waits until the listing shows the row with no pid and no
    status (every 250 ms, for up to 15 seconds). It then waits, on a fresh
    15-second bound, for the job state to read `done` or `stopped`, and then,
@@ -2600,8 +2608,24 @@ kind listed, the tempo reads idle and nothing waits on a person, the worker is
 idle. Any other kind, such as a background shell's `local_bash`, makes it
 busy. This was read from Claude Code 2.1.337, where `kinds` named every kind
 in flight; a later Claude Code that trimmed the list would need this
-revisited. Retask can't see a `claude attach` viewer that is attached but silent,
-and stops the worker under it like any other live idle worker.
+revisited.
+
+Claude Code can also leave the job state reading `working` after a turn has
+ended, with nothing running (observed on 2.1.348 and 2.1.353). Such a worker is
+idle only when the job state and the listing both say so: `inFlight` is there
+with `tasks` and `queued` both 0 and no kinds, the tempo reads idle, nothing
+waits on a person, and the session's own row reads `idle` with a process that
+is running. A missing or unreadable `inFlight`, a queued message, an empty
+status or a pid with no process behind it each leave it busy, and so does a
+transcript that ends on a call with no answer. `niwa watch` and `niwa wake`
+use the same rule.
+
+Retask reads the listing, the job state and the transcript once more right
+before it stops an idle worker, so a turn that began in the meantime is
+refused as `busy` and not cut. A turn that begins after that read, in the
+moment before the stop lands, can still be cut. Retask can't see a
+`claude attach` viewer that is attached but silent, and stops the worker under
+it like any other live idle worker.
 
 #### A worker waiting on a person
 
@@ -2687,11 +2711,13 @@ What retask can't read costs names, not the wake:
 
 - A transcript that is gone refuses `transcript-gone` before the stop, as it
   always did: there is nothing to continue.
-- A transcript that can't be read after the stop, or whose last 64 KiB don't
+- A transcript that can't be read after the stop, or whose last 4 MiB don't
   reach back to the last turn's calls, still wakes the worker. The block
   names any call the first read found and adds a line saying niwa couldn't
   read the transcript, so a call it declined may not be named and one that was
-  waiting on a person may have been cut. `--json` reports `names_lost`.
+  waiting on a person may have been cut. The result has a `names lost` line, and
+  `--json` reports `names_lost`. When retask stops the worker and then refuses
+  instead of waking it, the refusal says the open calls couldn't be read.
 - A stop note that can't be read still wakes the worker. The calls are named
   from the transcript, and the third case of the first label doesn't apply.
 - A failed koto read, or a session koto holds no anchor for, no longer
@@ -2858,7 +2884,7 @@ so a script can act on them.
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `niwa sessions <target>`. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on, or the worker changed while retask was checking it. | Check `niwa sessions <target>`. |
 | `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
@@ -2979,19 +3005,67 @@ SessionStart hooks (`niwa instance context` at the instance root and
 session's launch record, ask `koto session origin` which dispatcher the
 anchor names, and when it differs from the record run
 `koto session anchor correct`, which appends a `dispatcher_corrected` entry
-and writes the pointer under the recorded dispatcher. A match writes
-nothing, so running the hook twice leaves one correction. A session with no
-launch record, or a record that names no dispatcher, makes no koto call. A
+and writes the pointer under the recorded dispatcher. Running the hook twice
+leaves one correction, because the second run finds the first. A session with
+no launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
-hook: the hook's context says the correction was not written and why.
+hook: the hook's context says what koto command failed and why.
 
 `koto session origin` doesn't print the prefix of a dispatcher that hasn't
 changed since the anchor was opened. When the launch record has a prefix, the
 hook therefore runs `koto session anchor correct` even if the anchor names the
 right dispatcher, and koto compares the prefix it holds. The hook's context
-reports a correction only when koto prints `corrected=yes`. It also says
-nothing when the only difference was a prefix that koto's local backend
-doesn't keep, since the record is the same afterwards.
+reports a correction only when koto prints `corrected=yes`. It says nothing
+in two cases where the dispatcher was already right and only its prefix
+wasn't:
+
+- koto's local backend doesn't keep the prefix. It still appends a
+  `dispatcher_corrected` entry, and `koto session origin` reports `changed_by`
+  `correction` from then on, but the dispatcher is the same.
+- koto refuses to set the prefix because the dispatcher's own anchor isn't
+  there, and `koto config get session.backend` says `local`. Nothing is
+  written. On the cloud backend, or when koto doesn't name its backend, the
+  context says that the dispatcher is right but koto couldn't check its prefix,
+  because a wrong one can keep the worker's questions off its dispatcher's
+  list.
+
+When koto writes the prefix but the read that checks it fails, the context
+says that instead of reporting a correction.
+
+koto's own start hook opens the anchor, and it can run at the same time as
+niwa's. niwa waits up to two seconds for the anchor to exist, and goes on as
+soon as it does. The whole correction gets six seconds, inside the hook's own
+ten. While an open is still running, `koto session origin` can read
+`unrecorded` although koto's record names the dispatcher. niwa then goes by
+the dispatcher koto's refusal says is recorded: it corrects a wrong one, and
+says nothing about the right one once the open has linked it.
+
+An open that was cut short can leave the origin `unrecorded` from then on,
+because it never wrote the link from the anchor to its dispatcher. The
+dispatcher's list of open questions can then leave out the worker's. When niwa
+writes a correction, koto goes by that and the link isn't needed. When there is
+nothing to correct, the hook's context says at every start that the dispatcher
+is right but the link to it is missing, with koto's reason. For
+`link not found` it also names the command that writes the link:
+
+```bash
+koto session link anchor-<session id> --dispatched-by <dispatcher>
+```
+
+That command doesn't help when the reason is `link write failed`: koto goes by
+the failure it recorded, whatever links the anchor has.
+
+On the cloud backend koto can write a correction on this host and still fail to
+push it to the bucket. The context then reports the correction as written, and
+says which of two things happened. When koto exits 3 the push is still owed,
+and `koto session flush anchor-<session id>` tries it again. With any other
+exit code the bucket refused it, because the session was migrated, superseded
+or rebound, so a flush doesn't help.
+
+When koto refuses for another reason, the hook's context names the koto
+command and the error it gave, with the home directory shown as `~`. The text
+of a storage error is left out, because it can name an endpoint or a
+credential; the notice says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
