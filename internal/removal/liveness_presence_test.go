@@ -1,0 +1,127 @@
+package removal
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+)
+
+const presenceSessionID = "44444444-4444-4444-4444-444444444444"
+
+// writePresenceEntry writes body as the job state of presenceSessionID under
+// jobsDir, in the directory named by the full id.
+func writePresenceEntry(t *testing.T, jobsDir, body string) string {
+	t.Helper()
+	dir := filepath.Join(jobsDir, presenceSessionID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A Claude Code session is gone only when a jobs root niwa trusts holds no
+// entry for it. An entry that exists and can't be read or decoded, and a root
+// that is missing, isn't a directory or is writable by others, each say
+// nothing about whether the session still exists, so each reads unreadable,
+// with a reason that names what failed (#1409).
+func TestSessionStatePresence(t *testing.T) {
+	// A root that can't be trusted is named, with what is wrong with it and
+	// the two ways out: fix the directory or the variable that moves it, or
+	// destroy an instance the person knows is finished.
+	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "CLAUDE_CONFIG_DIR", "niwa destroy <name>"}
+	for _, tc := range []struct {
+		name   string
+		setup  func(t *testing.T) string
+		want   SessionVerdict
+		reason []string
+	}{
+		{"an entry that names the session", func(t *testing.T) string {
+			jobs := t.TempDir()
+			writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
+			return jobs
+		}, SessionLive, nil},
+		{"no entry at all", func(t *testing.T) string { return t.TempDir() }, SessionGone, nil},
+		{"an entry that doesn't decode", func(t *testing.T) string {
+			jobs := t.TempDir()
+			writePresenceEntry(t, jobs, `{"sessionId":`)
+			return jobs
+		}, SessionUnreadable, []string{"job record", "state.json"}},
+		{"an entry that records no session id", func(t *testing.T) string {
+			jobs := t.TempDir()
+			writePresenceEntry(t, jobs, `{"state":"idle"}`)
+			return jobs
+		}, SessionUnreadable, []string{"job record"}},
+		{"an entry that can't be opened", func(t *testing.T) string {
+			jobs := t.TempDir()
+			path := writePresenceEntry(t, jobs, `{"sessionId":"`+presenceSessionID+`"}`)
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(path, 0o644) })
+			return jobs
+		}, SessionUnreadable, []string{"job record", "state.json"}},
+		{"an entry that is a directory", func(t *testing.T) string {
+			jobs := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(jobs, presenceSessionID, "state.json"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return jobs
+		}, SessionUnreadable, []string{"job record"}},
+		{"a jobs root that doesn't exist", func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "jobs")
+		}, SessionUnreadable, append([]string{"doesn't exist"}, rootWayOut...)},
+		{"a jobs root that is a file", func(t *testing.T) string {
+			jobs := filepath.Join(t.TempDir(), "jobs")
+			if err := os.WriteFile(jobs, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return jobs
+		}, SessionUnreadable, append([]string{"isn't a directory"}, rootWayOut...)},
+		{"a jobs root that is a symlink", func(t *testing.T) string {
+			base := t.TempDir()
+			real := filepath.Join(base, "real")
+			if err := os.Mkdir(real, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(base, "jobs")
+			if err := os.Symlink(real, link); err != nil {
+				t.Fatal(err)
+			}
+			return link
+		}, SessionUnreadable, append([]string{"symlink"}, rootWayOut...)},
+		{"a jobs root others can write", func(t *testing.T) string {
+			jobs := t.TempDir()
+			if err := os.Chmod(jobs, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			return jobs
+		}, SessionUnreadable, append([]string{"writable by others"}, rootWayOut...)},
+		{"no jobs root niwa can name", func(*testing.T) string { return "" }, SessionUnreadable, []string{"Claude Code's jobs directory", "niwa destroy <name>"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "an entry that can't be opened" && os.Geteuid() == 0 {
+				t.Skip("root opens a file whatever its mode")
+			}
+			jobs := tc.setup(t)
+			got, reason := SessionState(LivenessEnv{JobsDir: jobs}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+			if got != tc.want {
+				t.Fatalf("verdict = %v (%q), want %v", got, reason, tc.want)
+			}
+			for _, want := range tc.reason {
+				if !strings.Contains(reason, want) {
+					t.Errorf("reason %q doesn't name %q", reason, want)
+				}
+			}
+			if tc.want == SessionUnreadable && !strings.Contains(strings.ToLower(reason), "claude") {
+				t.Errorf("reason %q doesn't name the agent", reason)
+			}
+		})
+	}
+}
