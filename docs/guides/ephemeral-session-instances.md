@@ -2908,6 +2908,14 @@ reports a correction only when koto prints `corrected=yes`. It also says
 nothing when the only difference was a prefix that koto's local backend
 doesn't keep, since the record is the same afterwards.
 
+koto's own start hook opens the anchor, and it can run at the same time as
+niwa's. niwa waits up to two seconds for the anchor to exist. An open that is
+still running, or that was cut short, can leave `koto session origin` reading
+`unrecorded` although koto's record names the dispatcher. niwa then goes by
+the dispatcher koto's refusal says is recorded: it says nothing when that is
+the launch record's, and corrects it otherwise. When koto refuses for another
+reason, the hook's context names the koto command and the error it gave.
+
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
 koto recorded when it opened the anchor. When `koto session origin` reports a
