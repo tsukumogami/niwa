@@ -134,9 +134,9 @@ func PIDStartTime(pid int) (int64, error) { return pidStartTime(pid) }
 
 // PIDStartedAt returns the wall-clock time a process started, for a caller
 // that compares it with a time recorded elsewhere rather than with an earlier
-// reading of the same process. On Linux it can read up to a second early; it
-// is never later than the real start. An error means the start can't be read,
-// on this platform or for this PID.
+// reading of the same process. On Linux it can read up to a second and one
+// clock tick (10 ms) early; it is never later than the real start. An error
+// means the start can't be read, on this platform or for this PID.
 func PIDStartedAt(pid int) (time.Time, error) { return pidStartedAt(pid) }
 
 // newUUID generates a random UUID v4 without external dependencies.
