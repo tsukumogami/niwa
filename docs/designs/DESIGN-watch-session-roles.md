@@ -641,9 +641,10 @@ Key assumptions:
   prints each review discarded or kept, with the reason for each one kept.
 
   The checks also keep the review for another session running in its
-  instance, and for a mapping or a running session that may be there and
-  whose path can't be resolved, as destroy and the reap do. They are asked
-  again after step 5.
+  instance, for another session mapped to it that Claude Code still lists,
+  and for a mapping or a running session that may be there and whose path
+  can't be resolved, as destroy and the reap do. They are asked again after
+  step 5.
 
   With no session id on the record, niwa can't prove which session is the
   review's, so discard never stops or removes one. While Claude Code lists

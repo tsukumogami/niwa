@@ -54,9 +54,10 @@ func unplacedRunningSession(rows []claudeSessionRow, instancePath string) string
 	return ""
 }
 
-// unplacedDirectory is why dir, a listed session's directory, can't be placed
-// when it may be in the instance: it goes through the instance's name, is
-// there, and can't be resolved. It is nil for every other directory.
+// unplacedDirectory returns the error that stops niwa resolving dir, a listed
+// session's directory, when dir may be in the instance: one of its path
+// elements is the instance's name. It is nil for a directory that resolves,
+// that is gone, or whose path doesn't hold that name.
 func unplacedDirectory(dir, instancePath string) error {
 	if !filepath.IsAbs(dir) {
 		return nil

@@ -70,7 +70,7 @@ func (r *discardRun) named(roots []string, name string) error {
 		}
 	}
 	if withoutSessionID(rec) {
-		question += " I" + unrecordedNote[1:] + "."
+		question += " Also, " + unrecordedNote + "."
 		say(unrecordedNote)
 	}
 	if len(rows[0].edited) > 0 {

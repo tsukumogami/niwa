@@ -71,6 +71,25 @@ func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
 			},
 			want: "sessions could not be listed", answer: clidoc.AnswerCouldNotCheck,
 		},
+		"mapped to the instance and running elsewhere": {
+			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {
+				alsoListed(running(t.TempDir()))
+				mapOtherSession(t, d.root, rec.InstancePath)
+			},
+			want: "Claude session " + secondShort + " is still running", answer: clidoc.AnswerHeld,
+		},
+		"mapped to the instance, stopped and still listed": {
+			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {
+				alsoListed(claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: t.TempDir()})
+				mapOtherSession(t, d.root, rec.InstancePath)
+			},
+			want: "session " + secondID + " (no job directory: nothing to lose there)", answer: clidoc.AnswerHeld,
+		},
+		"mapped to the instance and no longer listed": {
+			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {
+				mapOtherSession(t, d.root, rec.InstancePath)
+			},
+		},
 		"running elsewhere": {
 			arrange: func(t *testing.T, d *discardEnv, _ watch.StagedRecord) {
 				dir := t.TempDir()
@@ -98,6 +117,25 @@ func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
 			}
 			assertReviewWhole(t, d, rec, jobDir, errOut)
 		})
+	}
+}
+
+// TestWatchDiscard_AMappedSessionKeepsAReviewWithNoSessionID: with no session
+// id on the record, a session mapped to the instance keeps the review even
+// where Claude Code lists it in another directory.
+func TestWatchDiscard_AMappedSessionKeepsAReviewWithNoSessionID(t *testing.T) {
+	d, rec, _ := unrecordedReview(t)
+	d.dismissSession(t)
+	alsoListed(claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: t.TempDir(), PID: 4243, Status: "busy"})
+	mapOtherSession(t, d.root, rec.InstancePath)
+
+	out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})
+	out += errOut
+	if discardExit(err) != 1 || len(*d.destroyed) != 0 || len(d.stagedNumbers(t)) != 1 {
+		t.Errorf("exit %d, destroyed %v, staged %v", discardExit(err), *d.destroyed, d.stagedNumbers(t))
+	}
+	if want := "Claude session " + secondShort + " is still running"; !strings.Contains(out, want) {
+		t.Errorf("output lacks %q:\n%s", want, out)
 	}
 }
 
