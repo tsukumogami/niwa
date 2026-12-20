@@ -39,8 +39,11 @@ func dispatchAuthorityPrompt(spec agentplan.LaunchSpec, block string) string {
 // A Claude session's block comes back through its instance-root
 // SessionStart hook (niwa instance context) on resume, clear and compact, so
 // adding it here would deliver it twice; a wake that sends no prompt adds no
-// turn, so it carries nothing. A Claude retask wake is the exception, since
-// Claude Code fires no SessionStart hook on it: see claudeWakePrompt.
+// turn, so it carries nothing. Two Claude wakes are exceptions, since no
+// hook hands them the block: a retask wake, on which Claude Code fires no
+// SessionStart hook (see claudeWakePrompt), and a resume that starts the
+// session in a worktree, whose settings don't have that hook (resume adds
+// the block itself).
 func authorityWakePrompt(spec agentplan.LaunchSpec, root, instancePath, dispatchID, permissionMode, prompt string) string {
 	if !spec.AuthorityInPrompt || prompt == "" {
 		return prompt

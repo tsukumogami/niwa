@@ -663,15 +663,27 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// An agent with no hook to hand the session its authority block again
 	// gets it ahead of the prompt, rendered for the mode it relaunches with.
 	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
-	// A Claude session's block comes back through its resume hook here. A
-	// retask wake shortly before may have left the marker that tells that
-	// hook to stay quiet; this launch's prompt doesn't carry the block, so
-	// the marker goes.
+	// A Claude session started at the instance root gets its block from the
+	// resume hook there. A retask wake shortly before may have left the
+	// marker that tells that hook to stay quiet, so the marker goes.
 	if !spec.AuthorityInPrompt {
 		_ = workspace.ClearWakeAuthority(root, rec.SessionID)
+		if launchDir != filepath.Clean(instancePath) {
+			// That hook is only in the instance root's settings, so a
+			// session started in a worktree gets no block from it. The
+			// prompt carries the block there instead, rendered for the mode
+			// it relaunches with. With no prompt there is nothing to carry
+			// it: sending the block alone would start a turn nobody asked
+			// for, so the person is told instead.
+			if sent != "" {
+				sent = dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, rec.DispatchID, mode)) + sent
+			} else {
+				fmt.Fprintf(stderr, "niwa: warning: session %s starts in %s, where no hook hands it its authority block, and there is no prompt to carry it; the session can read its grant with niwa authority check\n", rec.SessionID, launchDir)
+			}
+		}
 	}
 	if len(sent) > maxArgStringBytes {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
 	}
 

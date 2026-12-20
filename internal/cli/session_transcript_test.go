@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -213,6 +215,126 @@ func TestResumeLaunchesInTranscriptsDirectory(t *testing.T) {
 	if strings.Contains(stderr, "could not confirm the resumed session's id") {
 		t.Errorf("resume didn't capture the session it launched:\n%s", stderr)
 	}
+}
+
+// The hook that hands a resumed Claude session its authority block is only in
+// the instance root's settings. So a resume that starts the session in a
+// worktree carries the block ahead of its prompt, once, for the mode it
+// relaunches with; with no prompt it sends none and says so; and a resume at
+// the root leaves the block to the hook.
+func TestResumeInWorktreeCarriesTheAuthorityBlock(t *testing.T) {
+	const prompt = "carry on"
+	const warning = "no hook hands it its authority block"
+	setup := func(t *testing.T, moved bool) *retaskFixture {
+		rf := newResumeNoticeFixture(t)
+		// Told of the change already, so no notice rides the prompt.
+		err := workspace.RewriteAuthorityRecord(rf.root, rf.instancePath(), resumeTestDispatchID, func(r *authority.Record) error {
+			r.Change.Noticed = 1
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved {
+			moveToWorktree(t, rf)
+		}
+		return rf
+	}
+
+	t.Run("worktree with a prompt", func(t *testing.T) {
+		rf := setup(t, true)
+		rec := rf.record()
+		rec.PermissionMode = "bypassPermissions"
+		rf.writeRecord(t, rec)
+		rf.setHostMode(t, "plan")
+		_, stderr, err := runResumeCmd(t, resumeTestInstance, prompt)
+		if err != nil {
+			t.Fatalf("resume: %v\n%s", err, stderr)
+		}
+		want := renderAuthorityBlock(rf.root, rf.instancePath(), resumeTestDispatchID, "plan") + "\n" + prompt
+		got := lastResumePrompt(t, rf.resumeFixture, 0)
+		if got != want {
+			t.Errorf("the resume carried\n%q\nwant\n%q", got, want)
+		}
+		for _, line := range []string{"Permission mode: plan", "Authority: merge-pr"} {
+			if !strings.Contains(got, "\n"+line) {
+				t.Errorf("the block has no %q line:\n%s", line, got)
+			}
+		}
+		if !strings.Contains(got, "\nParent: ") || strings.Count(got, authority.BlockHeader) != 1 {
+			t.Errorf("want one block with a Parent line:\n%s", got)
+		}
+		if strings.Contains(stderr, warning) {
+			t.Errorf("a resume that carried the block warned it didn't:\n%s", stderr)
+		}
+	})
+
+	t.Run("worktree without a prompt", func(t *testing.T) {
+		rf := setup(t, true)
+		_, stderr, err := runResumeCmd(t, resumeTestInstance)
+		if err != nil {
+			t.Fatalf("resume: %v\n%s", err, stderr)
+		}
+		if got := strings.Join(rf.calls(t)[0], "\n"); strings.Contains(got, authority.BlockHeader) {
+			t.Errorf("a resume with no prompt sent the block as one:\n%s", got)
+		}
+		if strings.Count(stderr, warning) != 1 || !strings.Contains(stderr, "niwa authority check") {
+			t.Errorf("stderr doesn't say once that the session starts without its block:\n%s", stderr)
+		}
+	})
+
+	t.Run("instance root", func(t *testing.T) {
+		for _, args := range [][]string{{resumeTestInstance, prompt}, {resumeTestInstance}} {
+			rf := setup(t, false)
+			_, stderr, err := runResumeCmd(t, args...)
+			if err != nil {
+				t.Fatalf("resume %v: %v\n%s", args, err, stderr)
+			}
+			if got := strings.Join(rf.calls(t)[0], "\n"); strings.Contains(got, authority.BlockHeader) {
+				t.Errorf("resume %v at the root carried the block the hook delivers:\n%s", args, got)
+			}
+			if len(args) == 2 && lastResumePrompt(t, rf.resumeFixture, 0) != prompt {
+				t.Errorf("resume at the root changed the prompt")
+			}
+			if strings.Contains(stderr, warning) {
+				t.Errorf("resume %v at the root warned of a missing block:\n%s", args, stderr)
+			}
+		}
+	})
+
+	// The block can push a prompt that fits on its own over one argument.
+	// Nothing is launched then, and a change notice already taken for the
+	// prompt is pending again.
+	t.Run("no room for the block", func(t *testing.T) {
+		rf := newResumeNoticeFixture(t)
+		moveToWorktree(t, rf)
+		notice, undo, err := takeAuthorityNotice(rf.root, rf.instancePath(), resumeTestDispatchID, maxArgStringBytes)
+		if err != nil || undo == nil {
+			t.Fatalf("the fixture has no pending notice (%v)", err)
+		}
+		undo()
+		long := strings.Repeat("a", maxArgStringBytes-len(notice)-len("\n\n"))
+		_, _, err = runResumeCmd(t, resumeTestInstance, long)
+		if err == nil || !strings.Contains(err.Error(), "must fit in one argument with the authority block") {
+			t.Fatalf("resume = %v, want the size refusal", err)
+		}
+		if calls := rf.calls(t); len(calls) != 0 {
+			t.Errorf("a refused resume launched something")
+		}
+		if n := noticed(t, rf); n != 0 {
+			t.Errorf("noticed = %d after the refusal, want the notice still pending", n)
+		}
+	})
+}
+
+// moveToWorktree moves the worker's transcript to a worktree of its instance.
+func moveToWorktree(t *testing.T, rf *retaskFixture) {
+	t.Helper()
+	wt := filepath.Join(rf.instancePath(), ".niwa", "worktrees", "niwa-abcd1234")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
 }
 
 // TestResumeTranscriptRefusals: a removed worktree and a missing transcript

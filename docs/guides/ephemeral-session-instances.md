@@ -2363,11 +2363,26 @@ session last wrote, and waking it from the other would lose the turns since.
 Modification times decide only when one of them has no dated turn.
 
 `niwa retask` and `niwa resume` start the session in the directory its
-transcript belongs to, since that is the only place Claude Code finds it. A
-session started in a worktree reads that worktree's Claude Code settings,
-which niwa installs there too, rather than the instance root's. A `niwa watch`
-review's own settings are only at its instance root, so a review whose
-transcript belongs anywhere else is refused as `state-unknown`.
+transcript belongs to, since that is the only place Claude Code finds it.
+
+A session started in a worktree reads that worktree's Claude Code settings
+rather than the instance root's, and the two differ. A worktree has the hooks
+your workspace configuration declares for its repo, and niwa's own
+`WorktreeCreate` and `WorktreeRemove` hooks unless worktree delegation is
+off. Two of niwa's own hooks are
+[only at a root](worktree.md#worktrees-from-a-session-at-a-root):
+
+- `niwa worktree guard`, so nothing steers the session away from building a
+  worktree by hand.
+- `niwa instance context`, so the session doesn't get the instance's layout,
+  its [authority block](authority-grants.md#who-gets-it-and-when) or the koto
+  dispatcher correction from a hook, at its start or after a clear or a
+  compact. Retask and resume put the authority block ahead of the prompt they
+  send, so the session has it until its context is cleared or compacted. A
+  resume with no prompt can't, and warns.
+
+A `niwa watch` review's own settings are only at its instance root, so a review
+whose transcript belongs anywhere else is refused as `state-unknown`.
 
 ### `niwa retask`
 
