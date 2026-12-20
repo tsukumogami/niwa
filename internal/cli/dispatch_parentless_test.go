@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -34,11 +35,22 @@ func TestDispatchFromAManagerRecordsALinkItCanStopBy(t *testing.T) {
 		// configElsewhere keeps Claude Code's configuration outside the
 		// account's .claude, with CLAUDE_CONFIG_DIR naming it.
 		configElsewhere bool
+		// parentFrom passes --parent-from naming a path in the manager's
+		// instance, whose authority record names the manager's dispatch.
+		parentFrom bool
+		// personStarted makes the caller a Claude Code session a person
+		// started by hand: niwa never dispatched it, so no mapping, launch
+		// record or lineage entry names it. The case only reports what the
+		// worker's records hold and whether the stop went through.
+		personStarted bool
 	}{
 		{name: "control: keyless manager, session record names it", runs: lineageManagerA},
 		{name: "control: keyed manager after clear", key: lineageManagerBKey, runs: parentlessClearedSession},
 		{name: "keyless manager after clear", runs: parentlessClearedSession},
 		{name: "keyless manager, configuration outside .claude", runs: lineageManagerA, configElsewhere: true},
+		{name: "keyless manager after clear, with --parent-from", runs: parentlessClearedSession, parentFrom: true},
+		{name: "keyless manager, configuration outside .claude, with --parent-from", runs: lineageManagerA, configElsewhere: true, parentFrom: true},
+		{name: "report: a session a person started", runs: lineageManagerA, personStarted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetParentFrom(t)
@@ -60,7 +72,14 @@ func TestDispatchFromAManagerRecordsALinkItCanStopBy(t *testing.T) {
 
 			// The manager: dispatched, mapped and still running, so the
 			// reap dispatch runs first keeps its mapping.
-			seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
+			if !tc.personStarted {
+				seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
+			}
+			if tc.parentFrom {
+				inst := filepath.Join(root, "mgr-"+lineageManagerA[:8])
+				writeShowRecord(t, inst, showRecord(lineageManagerADispatch, authority.Autonomous, authority.LayerWorkspace))
+				dispatchParentFrom, dispatchParentFromSet = inst, true
+			}
 			f.job(t, lineageManagerA, stopJob(lineageManagerA, stopJobBusy))
 			managerRow := claudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
 			workerRow := claudeSessionRow{ID: dispatchTestShortID, SessionID: dispatchTestSessionID, PID: 42}
@@ -101,7 +120,7 @@ func TestDispatchFromAManagerRecordsALinkItCanStopBy(t *testing.T) {
 			t.Logf("dispatch stdout:\n%s", stdout)
 			t.Logf("dispatch stderr:\n%s", stderr)
 
-			if _, err := workspace.ReadSessionMapping(root, lineageManagerA); err != nil {
+			if _, err := workspace.ReadSessionMapping(root, lineageManagerA); err != nil && !tc.personStarted {
 				t.Fatalf("the manager's mapping is gone, so this shows nothing: %v", err)
 			}
 			e := dispatchedEntry(t, root, df).Parsed.Entry
@@ -111,6 +130,17 @@ func TestDispatchFromAManagerRecordsALinkItCanStopBy(t *testing.T) {
 			}
 			t.Logf("lineage entry: parent_session=%+v parent_dispatch=%+v", e.ParentSession, e.ParentDispatch)
 			t.Logf("launch record: attribution=%+v record_parent_dispatch=%q", rec.Attribution, rec.RecordParentDispatch)
+			if m, err := workspace.ReadSessionMapping(root, dispatchTestSessionID); err == nil {
+				t.Logf("worker mapping: dispatch=%s caller_key_hash_set=%t", m.DispatchID, m.CallerKeySHA256 != "")
+			} else {
+				t.Logf("worker mapping: %v", err)
+			}
+			if tc.personStarted {
+				f.job(t, dispatchTestSessionID, stopJob(dispatchTestSessionID, stopJobBusy))
+				out, err := runStopCommand(t, "--json", dispatchTestSessionID)
+				t.Logf("stop by the person's session: err=%v stops=%d\n%s", err, len(f.stops), out)
+				return
+			}
 			if e.ParentDispatch.ID != lineageManagerADispatch && rec.RecordParentDispatch != lineageManagerADispatch {
 				t.Errorf("neither record links the worker to the manager's dispatch %s", lineageManagerADispatch)
 			}
