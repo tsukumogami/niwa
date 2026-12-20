@@ -111,6 +111,22 @@ func TestInterpreterCodeNamingADirectory(t *testing.T) {
 		{`pytest tests/`, repo},
 		{`python3 -m pytest tests/`, repo},
 		{`python3 -c "import os; print(os.listdir('.claude/'))"`, inst},
+		// A method or word that shares a removal call's name, or one inside
+		// a string, isn't a qualified removal call.
+		{`python3 -c "import os; print(os.path.isdir('.git')); print('x'.replace('a','b'))"`, repo},
+		{`python3 -c "from pathlib import Path; print(str(Path('.git')).replace('.',''))"`, repo},
+		{`python3 -c "import os; l = os.listdir('.claude'); l.remove('x')"`, inst},
+		{`ruby -e "h = {a: 1}; h.delete(:a); puts Dir.glob('.claude/**')"`, inst},
+		{`node -e "const o = {a: 1}; delete o.a; console.log(require('fs').existsSync('.claude'))"`, inst},
+		{`python3 -c "import os; move = 1; print(os.path.isdir('.git'))"`, repo},
+		{`python3 -c "print('do not remove', '.claude')"`, inst},
+		{`python3 -c "names = ['.git']; names.remove('.git')"`, repo},
+		{`python3 -c "import os; os.chdir('../repo'); print('rename later')"`, repo},
+		{`ruby -e "a = ['.claude']; a.delete('.claude')"`, inst},
+		{`perl -e 'my %h = (a => 1); delete $h{a}; print -d ".git"'`, repo},
+		{`node -e "const fs = require('fs'); fs.existsSync('.claude') && console.log('unlink skipped')"`, inst},
+		{`python3 -c "from pathlib import Path; p = Path('.claude'); print(p.exists()); x = 'a'.replace('a','b')"`, inst},
+		{`php -r "echo str_replace('a', 'b', '.claude');"`, inst},
 	} {
 		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) != 0 {
 			t.Errorf("%s: %d gate operation(s), want none", tc.cmd, len(ops))
@@ -153,6 +169,49 @@ func TestInterpreterCodeStillRefused(t *testing.T) {
 		}
 		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
 		wantVerdict(t, tc.cmd, v, VerdictDeny, "interpreter")
+	}
+}
+
+// TestInterpreterRemovalCalls: code making a qualified removal or rename
+// call (os., shutil., a Path, fs., FileUtils., File., Dir., perl's, PHP's and
+// lua's builtins, File::Path, rm or mv as a subprocess's first word) counts
+// its bare directory words, quoted ., .. and quoted plain words naming a
+// directory there included, and the reason names the removal reading.
+func TestInterpreterRemovalCalls(t *testing.T) {
+	env, inst, repo := interpFixture(t)
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, tc := range []struct{ cmd, dir string }{
+		{`python3 -c "import shutil; shutil.rmtree('.claude')"`, inst},
+		{`python3 -c "import shutil; shutil.rmtree('repo')"`, inst},
+		{`python3 -c "import shutil; shutil.move('tests', '/tmp/t')"`, repo},
+		{`python3 -c "import shutil; shutil.rmtree('.')"`, repo},
+		{`python3 -c "import os; os.rename('..', 'x')"`, repo + "/tests"},
+		{`python3 -c "import os; os.removedirs('.git')"`, repo},
+		{`python3 -c "from pathlib import Path; Path('.claude').rmdir()"`, inst},
+		{`python3 -c "from pathlib import Path; p = Path('.git'); p.rename('g')"`, repo},
+		{`python3 -c "from shutil import rmtree; rmtree('.claude')"`, inst},
+		{`python3 -c "import shutil as s; s.rmtree('.claude')"`, inst},
+		{`python3 -c "import subprocess; subprocess.run(['rm', '-rf', '.claude'])"`, inst},
+		{`python3 -c "import os; os.system('rm -rf .claude')"`, inst},
+		{`node -e "require('fs').rmSync('.claude', {recursive: true})"`, inst},
+		{`node -e "const fs = require('fs'); fs.renameSync('.git', 'g')"`, repo},
+		{`node -e "const {rmSync} = require('fs'); rmSync('.claude', {recursive: true})"`, inst},
+		{`ruby -e "require 'fileutils'; FileUtils.rm_rf('.git')"`, repo},
+		{`ruby -e "File.rename('.git', 'g')"`, repo},
+		{`ruby -e "Dir.rmdir('.claude')"`, inst},
+		{`perl -e "rmdir '.claude'"`, inst},
+		{`perl -e "use File::Path; rmtree('.claude')"`, inst},
+		{`php -r "rename('.git', 'g');"`, repo},
+		{`lua -e "os.rename('.git', 'g')"`, repo},
+		{`python3 -c "import os; os.remove('/tmp/x'); print(os.path.isdir('.git'))"`, repo},
+	} {
+		ops := gateWrites(tc.cmd, tc.dir, env)
+		if len(ops) == 0 {
+			t.Errorf("%s: no gate-write", tc.cmd)
+			continue
+		}
+		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
+		wantVerdict(t, tc.cmd, v, VerdictDeny, "removal or rename", "nothing lifts", "Bash rm or mv", "test -d or ls")
 	}
 }
 
