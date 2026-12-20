@@ -125,3 +125,27 @@ func TestSessionStatePresence(t *testing.T) {
 		})
 	}
 }
+
+// The kept line cuts a reason at 200 characters. Under a deep jobs root, what
+// is wrong with the entry still has to show: the entry is named from the root,
+// and the root goes last.
+func TestSessionStateEntryReasonSurvivesTheCut(t *testing.T) {
+	jobs := filepath.Join(t.TempDir(), strings.Repeat("d", 60), strings.Repeat("e", 60), strings.Repeat("f", 60), "jobs")
+	if err := os.MkdirAll(jobs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(jobs, presenceSessionID)); err != nil {
+		t.Fatal(err)
+	}
+	got, reason := SessionState(LivenessEnv{JobsDir: jobs}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+	if got != SessionUnreadable {
+		t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
+	}
+	shown := ScrubEvidence(reason, 200)
+	if want := "job directory " + presenceSessionID + " is a symlink"; !strings.Contains(shown, want) {
+		t.Errorf("the reason as the kept line shows it, %q, doesn't say %q", shown, want)
+	}
+	if !strings.HasSuffix(reason, jobs) {
+		t.Errorf("reason %q doesn't end with the jobs root", reason)
+	}
+}
