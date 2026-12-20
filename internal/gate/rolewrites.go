@@ -70,6 +70,10 @@ func LiftPaths(p string, env PathEnv) []string {
 const (
 	stopOutside = "a path outside the role's entries"
 	stopUnnamed = "a source not spelled out (write the destination file in full)"
+	// stopInto is for a copy into a directory no role lifts, whose files a
+	// role could lift by name: one holding a link or a protected name, or a
+	// .niwa itself.
+	stopInto = "a copy into this directory (write the destination file in full)"
 	// stopGlob is for a glob target, which no role lifts: the shell expands
 	// it by its own rules when the line runs.
 	stopGlob = "a glob (name the files)"
@@ -82,6 +86,10 @@ type lineLift struct {
 	// dirs are those of each existing directory it copies into, judged by
 	// the paths the copy creates there and not by its own.
 	dirs map[string]bool
+	// held are the directories it copies into, by absolute path, that no
+	// role lifts though one could lift a file named there. It is set beside
+	// stop only for stopUnnamed.
+	held map[string]bool
 	// stop is what stops the lift, paths being nil then.
 	stop string
 }
@@ -93,7 +101,7 @@ type lineLift struct {
 // other destination, the path as written, and the names under it too where
 // it has to be a directory.
 func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
-	out := lineLift{dirs: map[string]bool{}}
+	out := lineLift{dirs: map[string]bool{}, held: map[string]bool{}}
 	for _, t := range ts {
 		p, e, ok := liftEnv(t, env)
 		if !ok {
@@ -105,14 +113,18 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 			writes = append(writes, p)
 		}
 		if into {
-			for _, d := range LiftPaths(p, e) {
+			ds := LiftPaths(p, e)
+			for _, d := range ds {
 				out.dirs[d] = true
+			}
+			if ds == nil && LiftPaths(strings.TrimSuffix(p, "/")+"/new-file", e) != nil {
+				out.held[absIn(p, e)] = true
 			}
 		}
 		if into || len(t.Names) > 1 || strings.HasSuffix(p, "/") {
 			for _, n := range t.Names {
 				if n == "" {
-					return lineLift{stop: stopUnnamed}
+					return lineLift{stop: stopUnnamed, held: out.held}
 				}
 				writes = append(writes, strings.TrimSuffix(p, "/")+"/"+n)
 			}
@@ -152,6 +164,14 @@ func isDir(p string, env PathEnv) bool {
 	}
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()
+}
+
+// absIn is p, cleaned, under env.Cwd when it's relative.
+func absIn(p string, env PathEnv) string {
+	if !filepath.IsAbs(p) {
+		p = env.Cwd + "/" + p
+	}
+	return filepath.Clean(p)
 }
 
 // climbs reports whether p has a .. after a name. What that names depends on

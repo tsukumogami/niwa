@@ -182,7 +182,8 @@ func inWakeTree(cs []string) bool {
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
 // Dir is unknown is matched by pattern only. line reads the line ws came from
 // for a role's lift (shellops.LiftLine); it is asked at most once, and only
-// when a role could lift one of ws. An operation a role can lift then carries
+// when a role could lift one of ws, or one is an existing directory, whose
+// refusal may say to name the file instead. An operation a role can lift then carries
 // the lift paths of every path the line's command writes, not only its own.
 // No role lifts a glob.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
@@ -233,6 +234,13 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
 			if hit && !wakeHit && !parallelHit && !encloses {
 				lifts = LiftPaths(w.Path, e)
+				if lifts == nil && isDir(w.Path, e) {
+					if l := all(); l.held[absIn(w.Path, e)] {
+						if stop = l.stop; stop == "" {
+							stop = stopInto
+						}
+					}
+				}
 			}
 		}
 		if lifts != nil {

@@ -632,7 +632,8 @@ protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
   lifted, nor is any output redirect on the commands above it in the table.
   `2>&1`, `<` and here documents are fine.
 - A variable on the line is a plain `$X` or `${X}`. `printf`'s format is
-  literal text whose only conversions are `%s`, `%b`, `%q` and `%%`. A shell
+  literal text, in single or double quotes, whose only conversions are `%s`,
+  `%b`, `%q` and `%%`. A shell
   may run code to work out any other form.
 - A copy with one source may name it as one quoted word, such as `"$SRC"`
   (not for `mv`), when the destination is written as a file, not a directory.
@@ -645,12 +646,17 @@ protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
   trailing slash may put its contents straight there, so then the entries
   have to name the directory too. The gate doesn't look at the names inside a
   directory being copied, or at what `"$SRC"` holds.
+- A directory holding a symbolic link or a protected name isn't lifted as a
+  destination, and nor is a `.niwa` itself. After `ln -s pre.sh
+  hooks/post.sh`, `cp a.sh hooks/` is refused; name the destination file
+  instead, as in `cp a.sh hooks/a.sh`.
 
 With the role above, each of these is lifted as a call of its own:
 
 ```bash
 echo 'exit 0' > public/dot-niwa/.niwa/hooks/pre.sh
 printf '%s\n' "$LINE" >> public/dot-niwa/.niwa/hooks/pre.sh
+printf "%s\n" "$X" > public/dot-niwa/.niwa/hooks/a
 jq . a.json > public/dot-niwa/.niwa/hooks/a.json
 tee public/dot-niwa/.niwa/hooks/a.sh < a.sh
 touch public/dot-niwa/.niwa/hooks/a.sh

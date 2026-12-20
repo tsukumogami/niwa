@@ -280,7 +280,7 @@ func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 			}
 			// printf -v assigns a variable, and zsh works out a number an
 			// argument gives as arithmetic, which may run code.
-			v, ok := literalWord(w)
+			v, ok := formatWord(w)
 			if ok && strings.HasPrefix(v, "-") {
 				return stopForm
 			}
@@ -533,6 +533,27 @@ func literalWord(w *syntax.Word) (string, bool) {
 		return "", false
 	}
 	return s.text, true
+}
+
+// formatWord is literalWord for printf's format, which may also be one
+// double-quoted word of literal text with backslashes in it. They stay in
+// the text returned: a shell drops one only before $, `, " or \, so the
+// conversions and a leading dash read the same with it there.
+func formatWord(w *syntax.Word) (string, bool) {
+	if len(w.Parts) == 1 {
+		if p, ok := w.Parts[0].(*syntax.DblQuoted); ok && !p.Dollar {
+			var b strings.Builder
+			for _, q := range p.Parts {
+				l, ok := q.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(l.Value)
+			}
+			return b.String(), true
+		}
+	}
+	return literalWord(w)
 }
 
 // liftWord is one word of a lifted line.
