@@ -2112,7 +2112,7 @@ one `AskUserQuestion`:
 
 | Worker | Its dialog and wait | Expected |
 |---|---|---|
-| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry, record `delivered` |
+| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for every resume, within 120 seconds after it, record `delivered` |
 | `untagged` | no tag; its wait met | left, `running` |
 | `unsettled` | tagged with a blocking need whose wait stays unmet | left, nothing reported |
 | `hook-owned` | tagged and settled, with a PermissionRequest hook in its `plugin_dirs` | left |
@@ -2121,8 +2121,8 @@ one `AskUserQuestion`:
 Once every worker stands on its dialog, the probe settles the needs and
 runs `niwa wake run` at once and every 120 seconds, three times. It prints
 one line per worker with its outcome, the wake record's state and reason,
-the class read at the end and what each pass said, and nothing from a
-transcript. A run where a worker didn't reach its dialog, or where the
+the class read at the end, the kind and time of each new ledger entry and
+what each pass said, and nothing from a transcript. A run where a worker didn't reach its dialog, or where the
 listing, a transcript or a wake record couldn't be read, fails as not
 observed, which isn't a failed probe. A failed probe takes the clearing out
 of the release.
@@ -2140,7 +2140,10 @@ fired. With `NIWA_LIVE_ATTACH_WAIT=10m` it keeps the worker that long and
 prints the `claude attach` command, so a person can say whether the dialog
 stays answerable while the hook holds it.
 
-Results, on Claude Code (pending: the probe hasn't run yet):
+Results are pending. The probe has had one full run, on Claude Code 2.1.353
+on 2026-12-20, and it failed: `cleared`'s ledger gained two entries where the
+probe then expected one, and every other check passed. The probe now expects
+the `outside-resume` entry as well, and hasn't run since.
 
 | Worker | Outcome | Wake record | Class at end |
 |---|---|---|---|
@@ -2150,8 +2153,8 @@ Results, on Claude Code (pending: the probe hasn't run yet):
 | `hook-owned` | pending | pending | pending |
 | `own-task` | pending | pending | pending |
 
-PermissionRequest hook for `AskUserQuestion`: pending. Dialog answerable
-while the hook holds it: pending.
+PermissionRequest hook for `AskUserQuestion`: fires, on Claude Code 2.1.353
+on 2026-12-20. Dialog answerable while the hook holds it: pending.
 
 ## Idle workers whose parent is gone
 
