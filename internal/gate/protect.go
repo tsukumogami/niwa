@@ -172,7 +172,9 @@ func inWakeTree(cs []string) bool {
 
 // ResolveWrites returns a gate-write operation for each write target that is
 // a protected path, and for each glob target whose expansion reaches one or
-// runs past the expansion bounds. A target's relative path resolves against
+// runs past the expansion bounds. One only $HOME gave (WriteTarget.HomeVar)
+// counts past the bounds only where the directory it is in is a protected
+// path, under one or above one. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
 // Dir is unknown is matched by pattern only.
 func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation {
@@ -195,7 +197,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
-			hit = over
+			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
 			for _, m := range matches {
 				if hit {
 					break
@@ -958,6 +960,19 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 }
 
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
+
+// globBase is the directory the pattern p's first glob character is in, not
+// cleaned: . when it is in p's first component.
+func globBase(p string) string {
+	i := strings.LastIndexByte(p[:strings.IndexAny(p, "*?[")], filepath.Separator)
+	switch {
+	case i < 0:
+		return "."
+	case i == 0:
+		return p[:1]
+	}
+	return p[:i]
+}
 
 // expandGlob expands a glob path against the filesystem the way a shell
 // would, with case folded and leading dots matched (both only widen the
