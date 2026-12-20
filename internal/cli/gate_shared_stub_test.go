@@ -33,7 +33,7 @@ func TestGateSharedToolStub(t *testing.T) {
 	for _, c := range []string{
 		dir + "/swift wins.swift", "swift wins.swift", "source ./env.sh; swift build",
 		// Read as git's, the last word is a ref no repository here has.
-		"make push web staging",
+		"swift push web staging", "make push web staging",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}

@@ -269,6 +269,11 @@ type RefTarget struct {
 	Dir    string
 	Delete bool
 	Via    string
+	// ResolvedOnly: the push is one only if the program, another tool that
+	// shares git's file, was renamed out of sight (Options.Identify's stub),
+	// so it counts when the repository says it names a tag and not when the
+	// name can't be looked up.
+	ResolvedOnly bool
 }
 
 // Result is what Classify found.
@@ -318,11 +323,13 @@ type Options struct {
 	// Posting turns on the posting recogniser (comments and reviews).
 	Posting bool
 	// Identify names an unknown command word "gh" or "git" when it resolves
-	// to the same file as the gh or git on PATH, or "" otherwise. renamed
-	// is set when the line may start the program under another name, which
-	// a file that is several tools goes by. Nil disables the check.
-	// FileIdentify is the standard implementation.
-	Identify func(word string, renamed bool) string
+	// to the same file as the gh or git on PATH, or "" otherwise. stub says
+	// that file is also other tools, which one depending on the name it is
+	// started under, and that the word isn't gh's or git's: its arguments
+	// are then read as that tool's for resolved operations only, unless the
+	// line plainly renames the program (exec -a, env -a, ARGV0). Nil
+	// disables the check. FileIdentify is the standard implementation.
+	Identify func(word string) (tool string, stub bool)
 	// setsArgv0: the line's text names ARGV0, the zsh variable that gives
 	// the next program its name. Classify sets it, so it holds for the
 	// whole line, sub-calls and commands before the assignment in a loop
@@ -442,7 +449,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	// A function named shift anywhere on the line may run in place of any
 	// shift on it, before its definition included: the second walk follows
 	// no shift (shiftFunc).
-	if c.ifsSet || c.gitCfgSet || c.argv0Set || c.shiftDefined && !c.shiftFunc {
+	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
@@ -461,7 +468,6 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.inherit(first)
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
-		c.argv0Taint = first.argv0Taint || first.argv0Set
 		c.lead = lead
 		c.shiftFunc = first.shiftFunc || first.shiftDefined
 		walk(c)
@@ -485,7 +491,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
-	c.argv0Given, c.argv0Taint = from.argv0Given, from.argv0Taint
+	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
 }
 

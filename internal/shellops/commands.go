@@ -85,7 +85,6 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		c.prefixIFS(argv, sc)
 	}
 	c.noteIFS(argv)
-	c.noteArgv0(argv)
 	if sc.lookupUnknown {
 		// A lookup array was written: this name may run anything.
 		c.unresolved(ReasonRunTime, c.catalog(), words(argv), sc, via)
@@ -634,34 +633,6 @@ func (c *classifier) noteIFS(argv []arg) {
 			return
 		}
 	}
-}
-
-// noteArgv0 records a variable-writing builtin, builtin and command looked
-// through, that writes ARGV0 or a name only known at run time.
-func (c *classifier) noteArgv0(argv []arg) {
-	argv = builtinTarget(argv)
-	if len(argv) == 0 || !argv[0].literal {
-		return
-	}
-	base := foldName(path.Base(argv[0].val))
-	if !varWriters[base] {
-		return
-	}
-	known := slotBuiltins[base]
-	slots := nameSlots(base, argv)
-	for i, a := range argv[1:] {
-		if (!known || slots[i+1]) && writesArgv0(a.val) {
-			c.argv0Set = true
-			return
-		}
-	}
-}
-
-// writesArgv0 reports whether a word NAME, NAME=value or NAME+=value may
-// name ARGV0.
-func writesArgv0(word string) bool {
-	name, _, _ := strings.Cut(word, "=")
-	return strings.Contains(name, NonLiteral) || strings.TrimSuffix(name, "+") == "ARGV0"
 }
 
 // slotBuiltins are the variable writers nameSlots reads the name slots of;
@@ -1736,6 +1707,25 @@ var writers = map[string]bool{
 // macOS (Homebrew's g prefix), mapped to the program they run.
 var gnuWriterNames = map[string]string{"gcp": "cp", "gln": "ln"}
 
+// resolvedOnly runs read and drops the unresolved operations it adds. The
+// refs it adds are marked, so that the gate drops one it can't look up too.
+func (c *classifier) resolvedOnly(read func()) {
+	ops, refs := len(c.ops), len(c.refs)
+	read()
+	added := c.ops[ops:]
+	c.ops = c.ops[:ops:ops]
+	for _, o := range added {
+		if o.Resolved() {
+			c.ops = append(c.ops, o)
+		} else {
+			delete(c.opSeen, opKey(o))
+		}
+	}
+	for i := refs; i < len(c.refs); i++ {
+		c.refs[i].ResolvedOnly = true
+	}
+}
+
 // dispatch decides what a command word runs.
 func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() || len(argv) == 0 {
@@ -1777,9 +1767,13 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		}
 	}
 	base := foldName(path.Base(name))
+	stubOf := ""
 	if c.opts.Identify != nil && !c.known(base) {
-		renamed := c.argv0Given || c.argv0Taint || c.opts.setsArgv0 || sc.renames()
-		if id := c.opts.Identify(name, renamed); id == "gh" || id == "git" {
+		switch id, stub := c.opts.Identify(name); {
+		case id != "gh" && id != "git":
+		case stub && !c.argv0Given && !c.opts.setsArgv0:
+			stubOf = id
+		default:
 			base = id
 		}
 	}
@@ -1807,6 +1801,19 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		return
 	}
 	rest := argv[1:]
+	if stubOf != "" {
+		// Another tool that shares git's file: it runs git only if the line
+		// renames it in a way the classifier doesn't see, so what git would
+		// do with these words counts where it's certain, and the command is
+		// then read under its own name.
+		c.resolvedOnly(func() {
+			if stubOf == "gh" {
+				c.gh(rest, argvW, sc, depth, nameVia)
+			} else {
+				c.git(rest, argvW, sc, depth, nameVia)
+			}
+		})
+	}
 	if switchesUser[base] {
 		// Another user has another HOME, and with it gh's config and
 		// git's; sudo -D and su - change the directory too.

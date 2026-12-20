@@ -15,13 +15,13 @@ import (
 //
 // One file can also be many tools: on macOS /usr/bin/git, swift, clang, make
 // and some seventy more are hard links to a stub that runs the tool it was
-// started as. There (see sharedStub) a word is git only when its name, or
-// the name its symlinks lead to, is git or one of git's own (git-shell).
-// renamed says the line may start the program under another name (exec -a,
-// zsh's ARGV0), and then every name of the stub may run git.
-func FileIdentify(word string, renamed bool) string {
+// started as. stub says the word is another name of such a file (see
+// sharedStub): neither its name nor the name its symlinks lead to is git or
+// one of git's own (git-shell), so it runs git only when something gives it
+// git's name.
+func FileIdentify(word string) (tool string, stub bool) {
 	wd, _ := os.Getwd()
-	return NewFileIdentify(os.Getenv("PATH"), wd)(word, renamed)
+	return NewFileIdentify(os.Getenv("PATH"), wd)(word)
 }
 
 // stubTools are tools that no git or gh is, whose names macOS's stub has.
@@ -50,7 +50,7 @@ func namesTool(p, tool string) bool {
 // NewFileIdentify returns an Identify that resolves words against the given
 // PATH and working directory, for a caller (the gate) that classifies on
 // behalf of another process.
-func NewFileIdentify(pathEnv, cwd string) func(word string, renamed bool) string {
+func NewFileIdentify(pathEnv, cwd string) func(word string) (tool string, stub bool) {
 	type target struct {
 		name   string
 		info   os.FileInfo
@@ -74,22 +74,22 @@ func NewFileIdentify(pathEnv, cwd string) func(word string, renamed bool) string
 			targets = append(targets, target{name: name, info: info, real: real, shared: real != "" && sharedStub(real, info)})
 		}
 	}
-	return func(word string, renamed bool) string {
+	return func(word string) (string, bool) {
 		if word == "" || strings.Contains(word, NonLiteral) {
-			return ""
+			return "", false
 		}
 		if !loaded {
 			load()
 		}
 		if len(targets) == 0 {
-			return ""
+			return "", false
 		}
 		var p string
 		if strings.ContainsRune(word, '/') {
 			p = word
 			if !filepath.IsAbs(p) {
 				if cwd == "" {
-					return ""
+					return "", false
 				}
 				p = filepath.Join(cwd, p)
 			}
@@ -97,23 +97,19 @@ func NewFileIdentify(pathEnv, cwd string) func(word string, renamed bool) string
 			p = lookPath(word, pathEnv)
 		}
 		if p == "" {
-			return ""
+			return "", false
 		}
 		info, err := os.Stat(p)
 		if err != nil || info.IsDir() {
-			return ""
+			return "", false
 		}
 		real, _ := filepath.EvalSymlinks(p)
 		for _, t := range targets {
-			if !os.SameFile(info, t.info) && (real == "" || real != t.real) {
-				continue
+			if os.SameFile(info, t.info) || real != "" && real == t.real {
+				return t.name, t.shared && real != "" && !namesTool(p, t.name) && !namesTool(real, t.name)
 			}
-			if t.shared && !renamed && real != "" && !namesTool(p, t.name) && !namesTool(real, t.name) {
-				continue
-			}
-			return t.name
 		}
-		return ""
+		return "", false
 	}
 }
 

@@ -275,11 +275,14 @@ func TestIdentifySharedStubGH(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{Identify: NewFileIdentify(dir, dir)}
-	// Any unknown program followed by pr merge is unresolved, so swift has to
-	// read as it does when nothing is identified.
-	want := summary(Classify("swift pr merge 12", Options{}))
-	if got := summary(Classify("swift pr merge 12", opts)); got != want {
+	// Any unknown program followed by pr merge is unresolved too.
+	if got, want := summary(Classify("swift pr merge 12", opts)), "pr-merge ?pr-merge"; got != want {
 		t.Errorf("swift: got %q, want %q", got, want)
+	}
+	for _, line := range []string{"swift build", `swift "$f"`, "swift pr view 12"} {
+		if got, want := summary(Classify(line, opts)), summary(Classify(line, Options{})); got != want {
+			t.Errorf("%s: got %q, want %q as with nothing identified", line, got, want)
+		}
 	}
 	if got := summary(Classify("hub pr merge 12", opts)); got != "pr-merge" {
 		t.Errorf("hub: got %q, want pr-merge", got)
