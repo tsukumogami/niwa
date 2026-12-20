@@ -29,10 +29,15 @@ func writePresenceEntry(t *testing.T, jobsDir, body string) string {
 
 // rootWithMode returns a fresh jobs root set to mode, with the user's own
 // primary group, so a row doesn't depend on the runner's umask or on the
-// group a temporary directory inherits.
+// group a temporary directory inherits. The directory above it is opened to
+// 0755, so it isn't one closed to other accounts that would make the root's
+// write bits moot.
 func rootWithMode(t *testing.T, mode os.FileMode) string {
 	t.Helper()
 	jobs := t.TempDir()
+	if err := os.Chmod(filepath.Dir(jobs), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chown(jobs, -1, os.Getgid()); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +45,121 @@ func rootWithMode(t *testing.T, mode os.FileMode) string {
 		t.Fatal(err)
 	}
 	return jobs
+}
+
+// dirWithMode makes dir and sets it to mode with the user's own primary
+// group, whatever the runner's umask.
+func dirWithMode(t *testing.T, dir string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, -1, os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The kept line cuts a reason at 200 characters, so a mode fault's way out
+// has to come right after the fault: the chmod that clears it must survive
+// the cut for every mode fault, under the longest jobs root a person
+// plausibly has (a 32-character account name and a long CLAUDE_CONFIG_DIR),
+// with a group id at its widest and the longest explanation.
+func TestSessionStateModeFaultFixSurvivesTheCut(t *testing.T) {
+	sharedGroup := func(uint32) (bool, error) { return false, nil }
+	unreadableGroup := func(uint32) (bool, error) {
+		return false, errors.New("/etc/nsswitch.conf names sss as well as files for group, so whether another account uses group 4294967294 can't be read from the account files alone")
+	}
+	for _, tc := range []struct {
+		name  string
+		mode  os.FileMode
+		group func(uint32) (bool, error)
+		fix   string
+	}{
+		{"writable by everyone, 0777", 0o777, sharedGroup, "chmod go-w"},
+		{"writable by everyone, 0757", 0o757, sharedGroup, "chmod go-w"},
+		{"writable by a shared group", 0o775, sharedGroup, "chmod g-w"},
+		{"writable by a group whose members can't be read", 0o775, unreadableGroup, "chmod g-w"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			if err := os.Chmod(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			home := filepath.Join(base, strings.Repeat("u", 32))
+			dirWithMode(t, home, 0o755)
+			cfg := filepath.Join(home, strings.Repeat("c", 40), strings.Repeat("d", 40))
+			dirWithMode(t, filepath.Dir(cfg), 0o755)
+			dirWithMode(t, cfg, 0o755)
+			jobs := filepath.Join(cfg, "jobs")
+			dirWithMode(t, jobs, tc.mode)
+			got, reason := SessionState(LivenessEnv{JobsDir: jobs, Home: home, GroupIsPrivate: tc.group}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+			if got != SessionUnreadable {
+				t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
+			}
+			shown := ScrubEvidence(reason, 200)
+			if !strings.Contains(shown, tc.fix+" ") {
+				t.Errorf("the reason as the kept line shows it, %q, doesn't hold %q", shown, tc.fix)
+			}
+			if !strings.Contains(reason, tc.fix+" "+jobs) {
+				t.Errorf("reason %q doesn't give %q with the jobs directory", reason, tc.fix)
+			}
+		})
+	}
+}
+
+// The check before claude rm accepts a jobs root's write bits when a
+// directory on the way from the home directory to it is closed to other
+// accounts, as Claude Code makes ~/.claude (0700). The presence read takes
+// the same rule, so under umask 002 a jobs root made 0775 inside a 0700
+// ~/.claude is trusted by both. A ~/.claude other accounts can search, or
+// one that is a symbolic link, closes nothing, and the root's write bit is
+// judged as before.
+func TestSessionStateClosedDirectoryAbove(t *testing.T) {
+	sharedGroup := func(uint32) (bool, error) { return false, nil }
+	for _, tc := range []struct {
+		name   string
+		claude os.FileMode
+		link   bool
+		jobs   os.FileMode
+		want   SessionVerdict
+		reason []string
+	}{
+		{"~/.claude 0700, jobs 0775", 0o700, false, 0o775, SessionGone, nil},
+		{"~/.claude 0700, jobs 0777", 0o700, false, 0o777, SessionGone, nil},
+		{"~/.claude 0710 with a shared group, jobs 0775", 0o710, false, 0o775, SessionUnreadable, []string{"writable by its group", "chmod g-w "}},
+		{"~/.claude 0775, jobs 0775", 0o775, false, 0o775, SessionUnreadable, []string{"writable by its group", "chmod g-w "}},
+		{"~/.claude 0755, jobs 0775", 0o755, false, 0o775, SessionUnreadable, []string{"writable by its group", "chmod g-w "}},
+		{"~/.claude a link to a 0700 directory, jobs 0775", 0o700, true, 0o775, SessionUnreadable, []string{"writable by its group", "chmod g-w "}},
+		{"~/.claude a link to a 0700 directory, jobs 0755", 0o700, true, 0o755, SessionGone, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			claude := filepath.Join(home, ".claude")
+			if tc.link {
+				real := filepath.Join(t.TempDir(), "claude-config")
+				dirWithMode(t, real, tc.claude)
+				if err := os.Symlink(real, claude); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				dirWithMode(t, claude, tc.claude)
+			}
+			jobs := filepath.Join(claude, "jobs")
+			dirWithMode(t, jobs, tc.jobs)
+			got, reason := SessionState(LivenessEnv{JobsDir: jobs, Home: home, GroupIsPrivate: sharedGroup}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+			if got != tc.want {
+				t.Fatalf("verdict = %v (%q), want %v", got, reason, tc.want)
+			}
+			for _, want := range tc.reason {
+				if !strings.Contains(reason, want) {
+					t.Errorf("reason %q doesn't name %q", reason, want)
+				}
+			}
+		})
+	}
 }
 
 // A Claude Code session is gone only when a jobs root niwa trusts holds no
