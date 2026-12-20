@@ -68,18 +68,24 @@ const cleanupRecordWayOut = "a person looks at the session's record in .niwa/ses
 
 // callerProcesses is the processes niwa runs under, from its parent up: the
 // shell the command was typed in, and what started that. The walk stops at
-// one whose parent can't be read.
-func callerProcesses() map[int]bool {
-	above := map[int]bool{}
-	for pid := helperParentPID(); pid > 1 && !above[pid] && len(above) < maxHelperAncestors; {
+// one whose parent can't be read, or after maxHelperAncestors; cut then says
+// where, and the processes further up are unknown. cut is empty when the walk
+// reached the top or came back to a process it had seen.
+func callerProcesses() (above map[int]bool, cut string) {
+	above = map[int]bool{}
+	pid := helperParentPID()
+	for pid > 1 && !above[pid] {
+		if len(above) == maxHelperAncestors {
+			return above, fmt.Sprintf("the walk up from this cleanup stopped after %d processes", maxHelperAncestors)
+		}
 		above[pid] = true
 		next, err := helperReadParent(pid)
 		if err != nil {
-			break
+			return above, fmt.Sprintf("process %d's parent can't be read", pid)
 		}
 		pid = next
 	}
-	return above
+	return above, ""
 }
 
 // cleanupBlockers collects what keeps one cleanup from going ahead, so a run
@@ -168,11 +174,12 @@ func (b *cleanupBlockers) namesSession(row claudeSessionRow) {
 // pid and command, less those of the sessions other blockers name. Cleanup
 // ends none of them: the text holds the command a person runs. That command
 // leaves out the processes niwa itself runs under, since it would end the
-// person's own shell; those are to leave the directory instead.
+// person's own shell; those are to leave the directory instead. When the walk
+// up from niwa was cut short, the command says it may still name one.
 func (b *cleanupBlockers) processes(procs []removal.Process) {
 	var docs []clidoc.BlockingProcess
 	var names, pids, callers []string
-	above := callerProcesses()
+	above, cut := callerProcesses()
 	for _, p := range procs {
 		if b.pids[p.PID] {
 			continue
@@ -216,7 +223,11 @@ func (b *cleanupBlockers) processes(procs []removal.Process) {
 		if b.running {
 			first = "stop the session first, which may end " + which + ", and "
 		}
-		steps = append(steps, fmt.Sprintf("%send %s by hand with kill %s once nobody needs %s", first, which, strings.Join(pids, " "), them))
+		step := fmt.Sprintf("%send %s by hand with kill %s once nobody needs %s", first, which, strings.Join(pids, " "), them)
+		if cut != "" {
+			step += " (" + cut + ", so the list may include a process this cleanup runs under: check before ending any)"
+		}
+		steps = append(steps, step)
 	}
 	err := workerRefuse(verbCleanup, b.target, cleanupInstanceInUse, "%s still using instance %s: %s; nothing was removed; %s, then %s",
 		count, b.instance, strings.Join(names, ", "), strings.Join(steps, "; "), cleanupRunAgain)
