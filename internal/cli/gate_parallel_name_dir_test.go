@@ -135,6 +135,77 @@ func TestGateParallelNameAfterCd(t *testing.T) {
 	)
 }
 
+// TestGateParallelNameWhereThePlaceIsNotKnown: a relative directory is judged
+// from where the command runs, which the gate knows only while nothing but
+// plain cds have moved the line. After any other move {/} is the input,
+// whatever the directory.
+func TestGateParallelNameWhereThePlaceIsNotKnown(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	nameDirInstance(t, inst)
+	const from = "cd src && find .. -maxdepth 1 | "
+	var lines []string
+	// parallel's own option.
+	for _, opt := range []string{"--wd ..", "--wd=..", "--workdir ..", "--work-dir ..", "-W ..", "-W..", "-kW ..", "--wd " + inst, "--wd ...", "--wd {//}"} {
+		lines = append(lines, from+"parallel "+opt+" rm -r ./{/}", from+"parallel -q "+opt+" rm -r ./{/}")
+	}
+	// A program that can run its command somewhere else, before the command
+	// and before parallel.
+	for _, w := range []string{
+		"env -C ..", "env -C..", "env --chdir=..", "env --chdir ..", "env -S '-C ..'",
+		"sudo -D ..", "sudo --chdir=..", "unshare --wd=..", "unshare --wd ..",
+		"systemd-run --working-directory=..", "systemd-run --working-directory ..",
+		"nice env -C ..", "timeout 5 env -C ..", "busybox env -C ..", "env -C .. nice", "nice sudo -D .. timeout 5",
+	} {
+		lines = append(lines, from+"parallel "+w+" rm -r ./{/}", from+w+" parallel rm -r ./{/}")
+	}
+	lines = append(lines,
+		"cd src && find ../.claude -type f | parallel --wd {//} sed -i s/a/b/ ./{/}",
+		"find .claude -name settings.json | parallel --wd sub cp x lclaude/{/}",
+		"find .claude -name settings.json | parallel env -C sub cp x lclaude/{/}",
+		// A cd that goes up from where a link leads.
+		"cd -P sub/lclaude/.. && find . -maxdepth 1 | parallel rm -r ./{/}",
+		"cd -P sub/lclaude/.. && find . -maxdepth 1 | parallel -q rm -r ./{/}",
+		"cd -P sub && cd lclaude/.. && find ../.. -maxdepth 1 | parallel rm -r ../{/}",
+		"set -o physical && cd sub/lclaude/.. && find . -maxdepth 1 | parallel rm -r ./{/}",
+		// The directory stack and the previous directory.
+		"pushd src && popd && find . -maxdepth 1 | parallel rm -r src/{/}",
+		"cd src && cd sub && cd - && find .. -maxdepth 1 | parallel rm -r ./{/}",
+		// Options that run the jobs on another machine, or read more options
+		// from a file.
+		from+"parallel -S host rm -r ./{/}",
+		from+"parallel --sshlogin host rm -r ./{/}",
+		from+"parallel -J site rm -r ./{/}",
+		// Programs with a directory of their own.
+		"cd src && find .. -maxdepth 1 | parallel git -C .. rm -r ./{/}",
+		"cd src && find .. -maxdepth 1 | parallel git --work-tree=.. rm -r ./{/}",
+		"cd src && find .. -maxdepth 1 | parallel npm exec -C .. rm -r ./{/}",
+		"cd src && find .. -maxdepth 1 | parallel find .. -maxdepth 0 -execdir rm -r ./{/} ';'",
+		// More of the path after the name goes back up.
+		"find . -name settings.json | parallel cp x out/{/.}/../../.claude/{/}",
+		"find . -name settings.json | parallel -q cp x out/{/.}/../../.claude/{/}",
+		"find . -name settings.json | parallel cp x "+inst+"/out/{/.}/../../.claude/{/}",
+	)
+	wantGateWrite(t, inst, lines...)
+	for _, c := range []string{
+		// Plain cds, and programs that leave the directory alone.
+		"cd src && cd ../sub && find ../.claude -name settings.json | parallel cp {} ../logs/{/}",
+		"cd sub; find ../.claude -name settings.json | parallel nice cp {} ../logs/{/}",
+		"find .claude -name settings.json | parallel timeout 5 cp {} logs/{/}",
+		"find .claude -name settings.json | nice parallel cp {} logs/{/}",
+		"(cd sub && find ../.claude -name settings.json) | parallel cp {} logs/{/}",
+		"cd -P sub && find ../.claude -name settings.json | (cd " + inst + " && parallel cp {} logs/{/})",
+		// An absolute directory is the same from anywhere.
+		"cd src && find ../.claude -name settings.json | parallel --wd .. cp {} " + inst + "/logs/{/}",
+		"find .claude -name settings.json | parallel env -C sub cp {} " + inst + "/logs/{/}",
+		"find .claude -name settings.json | sudo -D sub parallel cp {} " + inst + "/logs/{/}",
+		// More of the path after the name that doesn't go up.
+		"find .claude -name settings.json | parallel cp {} logs/{/.}/..b/{/}",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
 // TestGateParallelNoRoleLift: no role's writes entry lifts a write parallel
 // makes, whatever way the line gives the path, though the entry lifts the
 // same write without parallel.
