@@ -1,0 +1,24 @@
+# internal/cli tests pinned to one half of the macOS unit job's split.
+#
+# scripts/ci/cli-shard.sh reads this file. Each line is "<half> <TestName>":
+# half 0 is the job "internal/cli 1 of 2" and half 1 is "internal/cli 2 of 2".
+# Every test not listed here goes by its index modulo 2 over the sorted list
+# with these names removed, so adding a small test can't move these between
+# halves. A name that no longer exists warns and is skipped.
+#
+# The list is the tests over about 15 s on macOS CI in the slowest-25 report
+# of either run below, placed largest first, each into the half with less
+# pinned time so far. The comment gives the higher of the two runs' times.
+#   run 50676180068 (085af15d), run 50679583788 (c8dabe2e)
+# Pinned time: half 0 125.2 s, half 1 123.5 s. To change the list, re-read
+# both halves' slowest-25 reports from recent runs and place again the same
+# way.
+
+0 TestApplyPipelineReachersAreAnnotated                          # 41.87 s, run 50679583788
+1 TestResumeNeedsTheGateWhereItStarts                            # 36.48 s, run 50676180068
+1 TestApplyPipelineSinksCalledOnlyFromCLI                        # 34.48 s, run 50679583788
+0 TestRemovalGate_BackstopBudget                                 # 30.10 s, both runs
+1 TestReap_StepBudget                                            # 30.06 s, run 50679583788
+0 TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing  # 28.37 s, run 50679583788
+0 TestPipelineWalkProbes                                         # 24.85 s, run 50679583788
+1 TestAskedRemoval_WhatStillKeepsTheInstance                     # 22.45 s, run 50679583788
