@@ -163,7 +163,8 @@ Key assumptions:
 
 The authority record (both copies) and the lineage entry each gain one
 optional top-level member, `relation`, written by every new dispatch:
-`"parentless"` by a `--no-parent` dispatch and `"child"` otherwise. The parent
+`"parentless"` by a `--no-parent` dispatch and by any dispatch from outside
+an identified session (Decision 2), and `"child"` otherwise. The parent
 fields (`parent_session_id`,
 `parent_dispatch_id`, `parent_dispatch_source` in the record;
 `parent_session` and `parent_dispatch` in the lineage entry) are filled
@@ -254,8 +255,10 @@ through its session mapping at the workspace root (`sessionCap`, link source
 `--parent-from` is removed. The instance the working directory is in no
 longer picks the dispatcher or narrows its cap; a session that changes
 directory into another instance gains nothing, since only its own dispatch
-counts. An agent session with no key that identifies a session may give
-nothing and its link is recorded as `stripped`, as today. A dispatch from a
+counts. An agent session niwa sees but can't identify by a key isn't inside
+a session in the ruling's sense: its dispatch is parentless with or without
+`--no-parent`, writes `relation: "parentless"`, records its link as
+`stripped`, as today, and may give nothing. A dispatch from a
 plain terminal, outside any agent session, has no launcher: it makes a
 parentless session whether or not it passes `--no-parent`, writes
 `relation: "parentless"` with empty parent fields, and is capped by the root
@@ -267,8 +270,9 @@ instance, whose dispatch today takes that instance's dispatch as parent.
 through the recheck after provisioning. Four things differ from a child's
 dispatch.
 
-First, where the launcher's share comes from. `instanceCap` and `sessionCap`
-read the launcher's record from its instance, which the launcher can write.
+First, where the launcher's share comes from. Today `instanceCap` and
+`sessionCap` read the launcher's record from its instance, which the launcher
+can write.
 For a child that is corrected later, because the child's own reads walk up to
 the launcher's root copy. For a parentless session nothing reads the launcher
 again, so a launcher that edited its own record could give away an authority
@@ -287,9 +291,18 @@ mapping the caller key matched, kept at the workspace root, and it picks the
 root copy and is the launcher dispatch recorded on the link, so an edited or
 deleted instance record changes neither the check, a withheld right to
 dispatch included, nor the launcher's name. A launcher whose dispatch has no
-lineage entry may give nothing. A `niwa watch` review is such a case: it has a
-root record and, on purpose, no lineage entry, so it can start a parentless
-session that holds nothing.
+lineage entry may give nothing. A `niwa watch` review starts no session
+mapping, so it is an agent session niwa can't identify, and the session it
+starts is parentless and holds nothing.
+
+**A session may give the pass-on right at launch.** Today `passOnCaller` in
+`internal/cli/dispatch_authority.go` refuses `--pass-on` from any session
+with `person-only` before any bound is read. For a `--no-parent` dispatch
+from an identified launcher it lets the request through, and
+`CapByDispatcher` checks each asked-for right against the launcher's reach
+read from its root record: an authority it holds or may pass on (R16a). A
+child dispatch from a session, and a dispatch from an agent session niwa
+can't identify, are still refused `person-only`.
 
 Third, the recheck after provisioning. Today `recheckDispatchAuthority`
 re-reads the policy and reuses the cap read before provisioning, which is
@@ -328,10 +341,13 @@ Its three callers then behave as they do for a session a person dispatched:
   dispatched", which becomes "a session with no parent session", since a
   session did dispatch this one;
 - `passable`, with no dispatchers, today bounds the right by the root share.
-  For a parentless session it keeps the right inside the current grant
-  ceiling only, as `CurrentGrant` keeps its grants, so a right given at
-  launch stays (R5, R16a). A right a person adds later was held to the root
-  share when it was added, by `rightDispatcherShare` above.
+  For a parentless session whose link names a launcher it keeps the right
+  inside the current grant ceiling only, as `CurrentGrant` keeps its grants,
+  so a right given at launch stays (R5, R16a). A right a person adds later was
+  held to the root share when it was added, by `rightDispatcherShare` above.
+  A parentless session with no launcher, from a plain terminal or with a
+  stripped link, keeps today's root-share bound, so R3's "no reader's answer
+  changes" holds.
 
 The mark is read for the dispatch id in the lineage entry, from the root, and
 never from the record the caller passed in, which on some paths is the
@@ -339,7 +355,9 @@ instance copy. The session's own children are untouched: their walk reaches
 the parentless session, reads what it holds through `held`, and stops there,
 because the parentless session has no dispatchers of its own. `held` passes
 over a retired dispatch that has no root record to that dispatch's own
-dispatchers. Only a dispatch that reads as a child is passed over. One that
+dispatchers. A new dispatch always writes a root copy, so only records from
+before this feature reach that pass-over. Only a dispatch that reads as a
+child is passed over. One that
 reads as parentless with no root record holds nothing, so its children get
 nothing from it, where passing it over would leave them capped by the ceiling
 alone (R15).
@@ -488,8 +506,9 @@ Key assumptions:
 #### Chosen: a boolean `--no-parent`, with options checked first
 
 `niwa dispatch --no-parent` starts a parentless session; leaving it out starts
-a child. No role or workspace key restricts it, matching the decision that any
-session allowed to dispatch may start one.
+a child when the dispatch comes from an identified session and a parentless
+session otherwise. No role or workspace key restricts it, matching the
+decision that any session allowed to dispatch may start one.
 
 Dispatch parses and checks every option before `resolveDispatchAuthority`
 (`internal/cli/dispatch_authority.go`) calls `config.AuthorityPolicy`:
@@ -611,11 +630,12 @@ nowhere after it.
 
 At launch the dispatch goes through the same check as a child's, pass-on right
 included, against the launcher's root record. From then on the session stands
-where a session a person dispatched stands. Four things bound it, all as
-configured at the moment of the read: the workspace's grant ceiling and level
+where a session a person dispatched stands. Three things bound it at every
+read, as configured at that moment: the workspace's grant ceiling and level
 ceiling on everything it holds; its own role, which grants what the role
-declares now; its own record, with whatever a person has added or withheld
-since; and the root share on anything added to it later. Everything it was
+declares now; and its own record, with whatever a person has added or
+withheld since. Anything added to it later is also checked against the root
+share when it is added. Everything it was
 given at launch, a pass-on right included, stays.
 
 This niwa reads a mark it can't make sense of as parentless, so a damaged
@@ -643,7 +663,7 @@ niwa dispatch --no-parent
   |-- launcher found: caller key -> root mapping
   |-- CapByDispatcher(launcher's ROOT record)   [held + may pass on]
   |-- records written: parent link + relation:"parentless"
-  |     (every other dispatch writes relation:"child")
+  |     (a child dispatch writes relation:"child")
   |     authority record (instance + root), lineage entry,
   |     mapping (display copy only)
   |     grant sources as asked for, never pass-on:*
@@ -668,8 +688,10 @@ later reads (IsParentless: true unless both root copies say child
 
 - **`internal/cli/dispatch.go`, `dispatch_authority.go`**: the `--no-parent`
   flag; the launcher's share read from its root record for it (`instanceCap`,
-  `sessionCap`); grant sources recorded as asked for; option checks moved
-  ahead of `config.AuthorityPolicy`; `dispatchUsage` for every option mistake.
+  `sessionCap`); `passOnCaller` letting an identified launcher's
+  `--no-parent --pass-on` through to `CapByDispatcher`; grant sources recorded
+  as asked for; option checks moved ahead of `config.AuthorityPolicy`;
+  `dispatchUsage` for every option mistake.
 - **`internal/cli/json_refusal.go`**: `documentingFlagError` finding a
   `--json` that parsing never reached.
 - **`internal/authority/record.go`**: `relation` in `v1Optional` with
@@ -686,9 +708,9 @@ later reads (IsParentless: true unless both root copies say child
   child.
 - **`internal/cli/authority_change.go`**: `checkTarget` refusing a session
   changer on a parentless target.
-- **Session mapping**: `relation` as a display copy for `niwa list --json`;
-  no decision reads it. Resume carries it over with `parent_session_id` when
-  it rewrites the mapping.
+- **Session mapping**: `relation` as a display copy for `niwa list --json`,
+  written on every dispatch; no decision reads it. Resume carries it over
+  with `parent_session_id` when it rewrites the mapping.
 - **`internal/lineage/entry.go`**, **`internal/cli/lineage.go`**: `relation`
   as a typed member of the entry; `niwa lineage show` text prints
   `started with no parent by <session>` in place of `directed by`.
@@ -707,8 +729,6 @@ later reads (IsParentless: true unless both root copies say child
   Decision 6; the `--profile` bullet.
 - **Guides**: `docs/guides/authority-grants.md` and
   `docs/guides/dispatch-lineage.md`.
-- **shirabe (outside this repo)**: `dispatch-worker.sh` refuses rather than
-  starting a child.
 
 ### Key Interfaces
 
@@ -773,7 +793,8 @@ parent's word; statement 7 already names the person running the sessions. The
 launcher's name goes through `Sanitize`.
 
 **`niwa list --json`.** `parent_session_id` stays; a `relation` member is
-added beside it for a parentless session.
+added beside it, `"parentless"` or `"child"`, for every session whose mapping
+carries one.
 
 **Refusals.** No new reason word. From the launcher or any session above it:
 
@@ -799,10 +820,11 @@ no instance, record or job is created.
 
 ### Data Flow
 
-**Launch.** The launcher is found as today. `--no-parent` changes where the
-launcher's share is read (its root record), the recorded grant sources, the
-`relation` member, and the launch environment. When the option is given from a
-plain terminal with no launcher, the root share caps the dispatch as today and
+**Launch.** The launcher is found by the caller key (Decision 2). `--no-parent`
+changes where the launcher's share is read (its root record), the recorded
+grant sources, the `relation` member, and the launch environment. A dispatch
+from a plain terminal, with or without the option, has no launcher: the root
+share caps it as today and
 the records hold no parent link and `relation: "parentless"`. No reader's
 answer changes there, since there was no launcher to stop following (R3). The
 check takes the parentless form only when `IsParentless` is true and the
@@ -974,8 +996,10 @@ before parentless dispatch is announced in the guides (step 6).
   value. Every row but the first two reads as parentless.
 - `RewriteAuthorityRecord` refusing a change that alters `relation`, with a
   test that a rewrite keeps the mark in both copies.
-- Golden fixtures of a child's records from the commit before this phase;
-  a test that a child's records match them apart from `"relation": "child"`.
+- Golden fixtures of a child's records from the commit before this phase,
+  dispatched from a session at the workspace root so the parent source is
+  `keyed` then and now; a test that a child's records match them apart from
+  `"relation": "child"`.
 - A test that a dispatch reading as parentless with no root record is never
   passed over: its child holds no named authority.
 
@@ -1010,7 +1034,7 @@ before parentless dispatch is announced in the guides (step 6).
 - A test where an instance record carries the mark and the root copies don't:
   the session stays a child.
 
-### Phase 4: Skill text, guides and shirabe
+### Phase 4: Skill text and guides
 
 - The `/dispatch` skill gains a short section before "Launch the worker" with
   Decision 6's judgment and the option. The launch step gains a `--profile`

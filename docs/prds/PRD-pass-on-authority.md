@@ -207,7 +207,8 @@ these requirements fix its behaviour.
   that authority to a direct child with `niwa authority change`, inside the
   existing bounds: the `past-changer` check counts an authority the changer
   carries the right for as one it may give.
-- **R14. One hop.** The right never passes on. A child that got an authority
+- **R14. One hop.** The right never passes on, except that a launcher may
+  give it to a parentless session at launch (R6). A child that got an authority
   through the right holds it as any child holds an authority, and nothing
   more: it has no right of its own unless a person gives it one. What that
   child may then give its own children is decided by the existing never-wider

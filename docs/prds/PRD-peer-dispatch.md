@@ -174,8 +174,11 @@ give sessions a way to start work with more than they may give.
 - **R5a. What bounds it after launch.** A parentless session holds what its
   record and its role as configured now give it, inside the workspace's grant
   ceiling and level ceiling as they stand at the read. An authority or pass-on
-  right added to it later is held to the root share as well as the ceiling;
-  one given at launch is held to the ceiling only.
+  right added to it later is checked against the root share when it is added;
+  every read, of one given at launch or added later, holds it to the ceiling.
+  A parentless session with no launcher, started from a plain terminal or by
+  an agent session niwa can't identify, keeps today's bounds, the root share
+  on its pass-on right included.
   These are the limits on a session a person dispatched, applied by the same
   code.
 - **R6. The launch check can't be skipped.** No dispatch option, record field
@@ -190,9 +193,10 @@ give sessions a way to start work with more than they may give.
   authority record and its lineage entry, never from the session's own
   instance. When both mark it a child, it is a child; when both mark it
   parentless, it is parentless. When neither carries the mark, it is a child,
-  since it was dispatched before this feature. Every other case reads as
-  parentless: the two disagree, either is missing or can't be read, or either
-  holds a value this niwa doesn't know. The check in R4
+  since it was dispatched before this feature; a record that isn't there
+  counts as carrying none. Every other case reads as parentless: the two
+  disagree, either can't be read, or either holds a value this niwa doesn't
+  know. The check in R4
   reads what the launcher may give from the root too, never from the record in
   the launcher's own instance, since no later read repeats the check. Editing
   or deleting that instance record can't point the check at another session's
@@ -261,7 +265,9 @@ give sessions a way to start work with more than they may give.
   the launcher neither holds nor may pass on is refused as a grant wider than
   the launcher may give is (R4). A session still can't give the right to a
   child it dispatches; only a person does. A right given this way stays after
-  launch (R5).
+  launch (R5). Given for an authority the launcher only may pass on, the right
+  travels one hop further than the pass-on feature's one-hop rule allows; this
+  is the one exception to it.
 
 ### The option and its errors
 
@@ -303,8 +309,8 @@ give sessions a way to start work with more than they may give.
 ### Non-functional
 
 - **R23. No new cost on a child dispatch.** A child dispatch writes the same
-  records with the same fields as today apart from the mark, which says the
-  session is a child.
+  records with the same fields as a child dispatched today from a session at
+  the workspace root, apart from the mark, which says the session is a child.
 - **R24. Documentation.** niwa's authority guide and lineage guide describe
   parentless sessions: how to start one, that the launcher bounds it at launch
   only, what bounds it afterwards, that taking a grant from the launcher
@@ -322,8 +328,9 @@ Starting a parentless session and its records:
 
 - [ ] A dispatch with `--no-parent` starts a parentless session; the same
   dispatch without it starts a child whose records match a golden fixture
-  taken from the commit before this feature, apart from the mark, which says
-  child in both root records (R1, R2, R23).
+  taken from the commit before this feature for a child dispatched from a
+  session at the workspace root, apart from the mark, which says child in
+  both root records (R1, R2, R23).
 - [ ] A launcher running under a role with no named authority can start a
   parentless session (R1).
 - [ ] `niwa lineage show` for the parentless session names the launching
@@ -386,9 +393,9 @@ Launch, and after it:
 - [ ] No combination of `--no-parent` with any other dispatch option, run
   inside a session, produces a session holding a grant the
   launcher may not give, or one whose records name no launching session, with
-  one exception: a `--no-parent` dispatch from an agent session niwa can't
-  place records its launcher link as `stripped`, with no session id, and holds
-  no named authority (R6).
+  one exception: a dispatch from an agent session niwa can't identify, with or
+  without `--no-parent`, is parentless, records its launcher link as
+  `stripped`, with no session id, and holds no named authority (R3, R6).
 - [ ] A launcher that edits the authority record in its own instance to add
   `cut-release`, a role or a wider level can't give any of them to a
   parentless session: the dispatch is refused as it would be without the edit.
@@ -451,8 +458,8 @@ The record:
 
 - [ ] A person's `niwa authority change` on a parentless session, and a resume
   and a reset of it, each leave the mark in both copies of its record and the
-  session still reads as parentless; the same change on a child adds no mark
-  (R14).
+  session still reads as parentless; the same change on a child leaves its
+  `child` mark unchanged (R14).
 - [ ] A test rewrites an authority record holding the mark and a field this
   niwa doesn't know, and the result holds both byte for byte (R14).
 
