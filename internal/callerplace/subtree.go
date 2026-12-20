@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -14,9 +15,18 @@ import (
 // while the sessions it dispatched still name the old one as their parent
 // session. Each lineage entry names the dispatch that started its session's
 // dispatcher as parent_dispatch, and that link is followed only when niwa
-// verified it: source keyed or observed. A link the dispatcher only claimed
-// (handed, mapped, unverified), and a lineage entry that is missing,
-// unreadable or of a later version, is never followed.
+// verified it: source keyed or observed, or handed in the one case below. Any
+// other link the dispatcher only claimed (handed, mapped, unverified), and a
+// lineage entry that is missing, unreadable or of a later version, is never
+// followed.
+//
+// A handed parent dispatch is followed when niwa verified the dispatching
+// session by its caller key and that session's own mapping names the same
+// dispatch (handedByKeyedSession): the anchor then only repeats what the key
+// verified. Dispatch applies the same rule when it writes an entry and marks
+// the link keyed (lineage.resolveParentDispatch), so only an entry from an
+// older dispatch needs it here. Change the two together. No entry is
+// rewritten.
 //
 // The links are read from every lineage entry in the store, not only from
 // the entries of mapped sessions. A reap removes a session's mapping when it
@@ -65,6 +75,26 @@ func followedSource(source string) bool {
 	return source == linksource.Keyed || source == linksource.Observed
 }
 
+// handedByKeyedSession reports whether e's handed parent dispatch is the
+// dispatch of the session whose caller key niwa matched when e was written:
+// e's parent session is keyed, and the mapping filed under that session is
+// its own, was written by dispatch with a caller key hash, and names the
+// parent dispatch. The entry alone is never enough, and a mapping that is
+// missing, can't be read or names another session is no match. A resumed
+// session's mapping is filed under its new id, so its older workers don't
+// match either.
+func handedByKeyedSession(root string, e lineage.Entry) bool {
+	if e.ParentDispatch.Source != linksource.Handed || e.ParentSession.Source != linksource.Keyed ||
+		!authority.ValidDispatchID(e.ParentDispatch.ID) {
+		return false
+	}
+	m, err := workspace.ReadSessionMapping(root, e.ParentSession.ID)
+	return err == nil && m.SessionID == e.ParentSession.ID &&
+		m.Origin == workspace.MappingOriginDispatch &&
+		keyPattern.MatchString(m.CallerKeySHA256) &&
+		m.DispatchID == e.ParentDispatch.ID
+}
+
 // ReadLinks reads root's session mappings and every lineage entry. An error
 // means the mappings or the lineage store couldn't be listed; an entry that
 // can't be read only drops its link.
@@ -99,7 +129,7 @@ func ReadLinks(root string) (Links, error) {
 		if parent.ID != "" && !authority.ValidDispatchID(parent.ID) {
 			continue
 		}
-		if parent.ID == "" || !followedSource(parent.Source) {
+		if parent.ID == "" || (!followedSource(parent.Source) && !handedByKeyedSession(root, r.Entry.Parsed.Entry)) {
 			unlinked = append(unlinked, candidate{r.DispatchID, parent.ID})
 			continue
 		}

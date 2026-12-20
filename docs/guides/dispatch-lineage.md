@@ -254,7 +254,12 @@ What to expect in practice:
   the coordinator can retire the workers it dispatched that way. An anchor
   naming any other dispatch stays `handed`. The authority record still says
   `parent_dispatch_source: anchor` either way, since that is where the id
-  came from.
+  came from. An older niwa recorded that dispatch link as `handed` even when
+  the coordinator anchored its own instance. Such an entry keeps saying
+  `handed`, but the commands that act on a coordinator's own workers follow
+  the link when the entry's session link is `keyed` and that session's
+  mapping still names the same dispatch (see
+  [Placing the caller](authority-grants.md#placing-the-caller)).
 - `unverified` is expected after a resume and for a Codex worker's
   dispatches, since neither keeps the session id niwa mapped. The parent
   dispatch link is the one to follow for the tree.
