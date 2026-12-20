@@ -39,10 +39,12 @@ type parallelLine struct {
 	// spread: an option changes how the inputs are dealt out (-N, -n, -X,
 	// -a and the rest), so {2} may be any of them.
 	spread bool
-	// cuts split an input as -C, --csv and -d do, and trims says --trim
-	// takes the blanks off it (see pieces).
-	cuts  []func(string) []string
-	trims bool
+	// cuts split an input as -C, --csv and -d do. trim is --trim's value;
+	// without one, columns (-C, --csv) have their blanks trimmed and other
+	// inputs don't (see pieces).
+	cuts    []func(string) []string
+	columns bool
+	trim    string
 	// reps are the replace strings the options set, and moved the forms
 	// whose own string they take the place of (-I X leaves {} alone).
 	reps  []parallelRep
@@ -102,8 +104,11 @@ func (p *parallelLine) option(opt string) {
 		// --trim does it too, for any value but n (parallelOptions).
 		p.foreign = true
 	}
-	if opt == "--csv" {
-		p.cuts = append(p.cuts, cutCSV)
+	switch opt {
+	case "--csv":
+		p.cuts, p.columns = append(p.cuts, cutCSV), true
+	case "-C", "--col-sep", "--colsep":
+		p.columns = true
 	}
 	if parallelSpread[opt] {
 		p.spread = true
@@ -147,8 +152,8 @@ func cutCSV(s string) []string {
 }
 
 // pieces returns what parallel may make of the input in besides in itself:
-// the parts the options cut it into, and with --trim each without the
-// blanks at its ends. There are at most parallelInputLimit, which with the
+// the parts the options cut it into, and, where parallel trims them, each
+// without the blanks at its ends. There are at most parallelInputLimit, which with the
 // input itself is more than a line is read with (plainJobs).
 func (p *parallelLine) pieces(in string) []string {
 	all, seen := []string{in}, map[string]bool{"": true, in: true}
@@ -165,7 +170,7 @@ func (p *parallelLine) pieces(in string) []string {
 			add(cut(s))
 		}
 	}
-	if p.trims {
+	if p.trim != "n" && (p.trim != "" || p.columns) {
 		for _, s := range all {
 			add([]string{strings.TrimSpace(s)})
 		}
