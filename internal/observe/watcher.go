@@ -809,13 +809,17 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			}
 		}
 		// A deferral (own-record) names the command too, so the line shows
-		// the command handed the session to niwa's own record.
-		// A configuration that can't be read names no command, as the other
-		// questions' line for it doesn't.
+		// the command handed the session to niwa's own record. An answer
+		// that decided the mode names it whichever way it went: one that
+		// made the session auto sends it on to a later row, and the line
+		// still shows which command did that, unless that row named a
+		// question of its own (the needs read's). A configuration that
+		// can't be read names no command, as the other questions' line for
+		// it doesn't.
 		switch {
 		case mode.Command == "":
 			line.Detail = mode.Detail
-		case mode.Fail != "" || (mode.Decides() && reason == WhyInteractive) || mode.Mode == ModeOwnRecord:
+		case mode.Fail != "" || mode.Mode == ModeOwnRecord || (mode.Decides() && line.Question == ""):
 			line.Question, line.Command, line.Detail = QuestionMode, mode.Command, mode.Detail
 		}
 	}

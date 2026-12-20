@@ -424,7 +424,9 @@ func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
 	// ago.
 	lapsed := f.now.Add(-5 * time.Minute)
 	f.setExtra(t, "mode", `,"since":"`+lapsed.Format(time.RFC3339)+`","basis":"lease-lapsed"`)
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon", "mode_source": "workspace"})
+	// The line names the command that made the session auto, though the
+	// row it stopped at is a later one.
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon", "mode_source": "workspace", "question": "mode", "command": cmd, "answers": "[mode=auto]"})
 	if st := f.state(t); !st.AutoSince.Equal(lapsed) {
 		t.Errorf("auto_since %v, want %v", st.AutoSince, lapsed)
 	}
@@ -439,7 +441,7 @@ func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
 
 	// Long enough ago: the wait counts from the dialog again.
 	f.setExtra(t, "mode", `,"since":"`+f.now.Add(-time.Hour).Format(time.RFC3339)+`"`)
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "question": "mode", "command": cmd})
 
 	// own-record: niwa's own record decides, and its time counts.
 	f.setWord(t, "mode", "own-record")
