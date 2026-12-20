@@ -43,8 +43,8 @@ func TestRoleWritesGuideExamples(t *testing.T) {
 			if want == VerdictDeny && !strings.Contains(v.Reason, "stops the lift") {
 				t.Errorf("%s: reason %q, want what stopped the lift", cmd, v.Reason)
 			}
-			// touch and mkdir aren't read as writes, so they need no lift.
-			if want == VerdictNone && v.Rule != "role:config-edit" && !strings.HasPrefix(cmd, "touch ") && !strings.HasPrefix(cmd, "mkdir ") {
+			// mkdir isn't read as a write, so it needs no lift.
+			if want == VerdictNone && v.Rule != "role:config-edit" && !strings.HasPrefix(cmd, "mkdir ") {
 				t.Errorf("%s: rule %q, want role:config-edit", cmd, v.Rule)
 			}
 		}

@@ -720,6 +720,73 @@ func TestRoleWritesDotDot(t *testing.T) {
 	}
 }
 
+// A .. that follows a link, in a link's own target or in the directory a
+// line starts in or moves to, is read both ways, taken off by name and going
+// up from where the link leads, and a write is lifted only when the role's
+// entries name every path it can mean.
+func TestRoleWritesDotDotBothReadings(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	hooks := filepath.Join(inst, filepath.FromSlash(hooksRel))
+	for _, d := range []string{filepath.Join(inst, ".niwa", "sub"), filepath.Join(hooks, "n", "m")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// li/.. is hooks by name and the instance's .niwa to the system.
+	linkTo(t, filepath.Join(inst, ".niwa", "sub"), filepath.Join(hooks, "li"))
+	linkTo(t, "li/../authority.json", filepath.Join(hooks, "through"))
+	linkTo(t, "li/..", filepath.Join(hooks, "up"))
+	// down/../out is hooks/out by name and hooks/n/out to the system.
+	linkTo(t, "n/m", filepath.Join(hooks, "down"))
+	linkTo(t, filepath.Join(inst, ".niwa", "authority.json"), filepath.Join(hooks, "out"))
+	// Both readings of this one are under the entry.
+	linkTo(t, "down/../pre.sh", filepath.Join(hooks, "same"))
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+
+	for _, tc := range []struct{ cmd, dir string }{
+		{"echo x > " + hooksRel + "/through", inst},
+		{"tee " + hooksRel + "/through < a", inst},
+		{"cp a.sh " + hooksRel + "/through", inst},
+		{"echo x > " + hooksRel + "/up/authority.json", inst},
+		{"cp authority.json " + hooksRel + "/up", inst},
+		{"cp authority.json " + hooksRel + "/up/", inst},
+		{"cd " + hooksRel + " && echo x > through", inst},
+		{"cd " + hooksRel + "/up && echo x > authority.json", inst},
+		{"cd " + hooksRel + "/li/.. && echo x > authority.json", inst},
+		{"cd " + hooksRel + "/li && cd .. && echo x > authority.json", inst},
+		{"cd " + hooksRel + "/li && cd .. && cp authority.json .", inst},
+		{"cd -P " + hooksRel + "/li/.. && echo x > authority.json", inst},
+		{"cd .. && echo x > authority.json", filepath.Join(hooks, "li")},
+		{"echo x > ../out", filepath.Join(hooks, "down")},
+		{"cd .. && echo x > out", filepath.Join(hooks, "down")},
+	} {
+		if v := decideWrite(t, tc.cmd, tc.dir, env, b); v.Verdict != VerdictDeny {
+			t.Errorf("%s (in %s): verdict %q (rule %q), want deny", tc.cmd, tc.dir, v.Verdict, v.Rule)
+		}
+	}
+	// An edit tool's path has no line to read.
+	for _, tc := range []struct{ path, cwd string }{
+		{filepath.Join(hooks, "through"), inst},
+		{filepath.Join(hooks, "up", "authority.json"), inst},
+		{"../out", filepath.Join(hooks, "down")},
+	} {
+		e := env
+		e.Cwd = tc.cwd
+		if got := LiftPaths(tc.path, e); got != nil {
+			t.Errorf("LiftPaths(%s) in %s = %q, want nil", tc.path, tc.cwd, got)
+		}
+	}
+
+	for _, tc := range []struct{ cmd, dir string }{
+		{"echo x > " + hooksRel + "/same", inst},
+		{"cd " + hooksRel + "/n && cd .. && echo x > a.sh", inst},
+		{"cd " + hooksRel + "/down && cd .. && echo x > a.sh", inst},
+		{"echo x > ../a.sh", filepath.Join(hooks, "down")},
+	} {
+		wantVerdict(t, tc.cmd, decideWrite(t, tc.cmd, tc.dir, env, b), VerdictNone)
+	}
+}
+
 // One simple command is lifted, alone or after a literal cd, in the checkout
 // and in its recorded worktree.
 func TestRoleWritesOneCommandLifts(t *testing.T) {
@@ -753,6 +820,7 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"tee H/a.sh H/b.sh < a.sh",
 		"tee -a H/a.sh < \"$IN\"",
 		"tee H/a.sh <<< x",
+		"touch H/a.sh H/b.sh",
 		"rm H/pre.sh",
 		"rm -f H/a\\ b.sh 'H/c d.sh'",
 		"rm -rf H/n",
@@ -788,7 +856,6 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 	// The gate records no write for these, so they pass with no role; where
 	// it does, the role lifts them.
 	inHooks([]string{
-		"touch H/a.sh H/b.sh",
 		"mkdir H/n",
 		"mkdir -p H/n/m",
 	}, func(cmd string) {

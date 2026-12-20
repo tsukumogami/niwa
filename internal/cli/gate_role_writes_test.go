@@ -162,6 +162,35 @@ func TestGateRoleWritesEditToolTilde(t *testing.T) {
 	}
 }
 
+// An edit tool's path through a link whose own target holds a .. after
+// another link is judged by where the system goes too, so a role whose entry
+// names only the path by name doesn't lift it.
+func TestGateRoleWritesEditToolLinkDotDot(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+	hooks := filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks")
+	for name, target := range map[string]string{
+		"li":      filepath.Join(inst, ".niwa", "sessions"),
+		"through": "li/../authority.json",
+	} {
+		if err := os.Symlink(target, filepath.Join(hooks, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for tool, key := range map[string]string{"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"} {
+		in, _ := json.Marshal(map[string]string{key: filepath.Join(hooks, "through")})
+		r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--tool", tool, "--input", string(in))
+		var doc gate.ExplainDoc
+		if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+			t.Fatalf("%s explain: %v\n%s%s", tool, err, r.stdout, r.stderr)
+		}
+		if got := doc.Results[0]; got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite {
+			t.Errorf("%s = %+v, want gate-write deny", tool, got)
+		}
+	}
+}
+
 // The hook, which logs no other allowed call, logs a write a role lifted,
 // naming the role and the entry.
 func TestGateHookLogsRoleLiftedWrite(t *testing.T) {

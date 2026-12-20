@@ -39,7 +39,8 @@ func TestManyTargetsResolveOnce(t *testing.T) {
 			return os.Lstat(p)
 		}
 		defer func() { lstatLink = os.Lstat }()
-		ops := ResolveWrites(ws, env)
+		// None of these is protected, so the line is never asked for.
+		ops := ResolveWrites(ws, nil, env)
 		return looked, ops
 	}
 	zshrc := filepath.Join(resolvePath(env.Home), ".zshrc")
