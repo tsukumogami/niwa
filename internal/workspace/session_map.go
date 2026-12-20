@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -420,37 +421,57 @@ func childOnDisk(root, name string) string {
 // skipped rather than failing the whole scan, so a partially written store
 // never blocks reaping the entries that are intact. The result is sorted by
 // session id for deterministic iteration.
+//
+// A caller for which a skipped record matters reads ReadSessionStore instead.
 func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
+	mappings, _, err := ReadSessionStore(workspaceRoot)
+	return mappings, err
+}
+
+// ReadSessionStore is ListSessionMappings that also returns, in unread, why
+// each record it skipped couldn't be read or parsed, naming the record's file.
+// Which instance such a record names can't be told, so it may be any. A record
+// deleted between the listing and its read is in neither result.
+func ReadSessionStore(workspaceRoot string) (mappings []SessionMapping, unread []error, err error) {
 	dir := sessionsDir(workspaceRoot)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, fmt.Errorf("reading sessions directory: %w", err)
+		return nil, nil, fmt.Errorf("reading sessions directory: %w", err)
 	}
 
-	var out []SessionMapping
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
+			// The file is named already, so the error's own path is dropped.
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+			}
+			unread = append(unread, fmt.Errorf("reading session record %s: %w", entry.Name(), err))
 			continue
 		}
 		var m SessionMapping
 		if err := json.Unmarshal(data, &m); err != nil {
+			unread = append(unread, fmt.Errorf("parsing session record %s: %w", entry.Name(), err))
 			continue
 		}
 		m.placeUnder(workspaceRoot)
-		out = append(out, m)
+		mappings = append(mappings, m)
 	}
 
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].SessionID < out[j].SessionID
+	sort.Slice(mappings, func(i, j int) bool {
+		return mappings[i].SessionID < mappings[j].SessionID
 	})
-	return out, nil
+	return mappings, unread, nil
 }
 
 // NewestMappingPerInstance groups mappings by the instance they name and keeps

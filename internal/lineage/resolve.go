@@ -146,7 +146,9 @@ func resolveParentDispatch(in Inputs) Link {
 		// unless a caller key bound the caller and that session's own
 		// mapping names the very dispatch the anchor does: then the key has
 		// already verified the link and the anchor only repeats it. An
-		// anchor naming any other dispatch stays handed.
+		// anchor naming any other dispatch stays handed. callerplace
+		// applies the same rule to entries written before this one
+		// (handedByKeyedSession); change the two together.
 		if keyBound(in) && authority.ValidDispatchID(in.RootMappedDispatch) && in.RootMappedDispatch == in.ParentDispatchID {
 			return Link{ID: in.ParentDispatchID, Source: SourceKeyed}
 		}

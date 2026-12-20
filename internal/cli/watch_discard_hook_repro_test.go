@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -15,14 +17,40 @@ import (
 // KERN_PROCARGS2 on macOS) find them, so they exercise each platform's
 // reader where CI runs it.
 
-// hookIn starts /bin/sleep for secs seconds with its working directory in
-// dir and env as its whole environment, standing in for a hook a session
-// started. It returns the process's pid.
-func hookIn(t *testing.T, dir string, secs string, env ...string) int {
+// hookSleepVar holds the duration this test binary sleeps for instead of
+// running tests, as a hook hookIn starts. The init below reads it, and has
+// to: it runs before TestMain, so the child never starts the suite.
+const hookSleepVar = "NIWA_TEST_HOOK_SLEEP"
+
+func init() {
+	v := os.Getenv(hookSleepVar)
+	if v == "" {
+		return
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	time.Sleep(d)
+	os.Exit(0)
+}
+
+// hookIn starts this test binary as a sleeper for d with its working
+// directory in dir and env, beside PATH and hookSleepVar, as its whole
+// environment, standing in for a hook a session started. It returns the
+// process's pid. It isn't /bin/sleep, because a Mac with System Integrity
+// Protection on shows no environment for a program of its own, so niwa
+// couldn't tie the process to its session there.
+func hookIn(t *testing.T, dir string, d time.Duration, env ...string) int {
 	t.Helper()
-	cmd := exec.Command("/bin/sleep", secs)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self)
 	cmd.Dir = dir
-	cmd.Env = append([]string{"PATH=/usr/bin:/bin"}, env...)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", hookSleepVar + "=" + d.String()}, env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +78,9 @@ func stagedReview(t *testing.T) (*discardEnv, watch.StagedRecord) {
 // ends (niwa#1225).
 func TestWatchDiscard_WaitsForTheSessionsOwnHookAndRemovesTheInstance(t *testing.T) {
 	d, rec := stagedReview(t)
-	hookIn(t, rec.InstancePath, "1", "CLAUDE_CODE_SESSION_ID="+rec.SessionID)
+	// Long enough that the hook still runs when discard looks for it, on a
+	// slow host too, and well inside discard's wait.
+	hookIn(t, rec.InstancePath, 4*time.Second, "CLAUDE_CODE_SESSION_ID="+rec.SessionID)
 
 	began := time.Now()
 	out, err := runDiscard(t, "github", true, "")

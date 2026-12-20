@@ -721,13 +721,15 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 		case strings.HasPrefix(dst, "refs/"):
 			// refs/notes, refs/pull and the like: not gated.
 		default:
-			if sc.tags[dst] || src != dst && sc.tags[src] && !hasColon {
-				op(TagPush)
-				continue
-			}
+			// A name the line tagged may still be a branch here, so a
+			// protected one is checked too.
 			protected := c.protMatch(dst)
 			if protected {
 				op(ProtectedPush)
+			}
+			if sc.tags[dst] || src != dst && sc.tags[src] && !hasColon {
+				op(TagPush)
+				continue
 			}
 			if isDelete {
 				op(PRClose)
