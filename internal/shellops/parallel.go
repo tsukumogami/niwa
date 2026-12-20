@@ -39,6 +39,10 @@ type parallelLine struct {
 	// spread: an option changes how the inputs are dealt out (-N, -n, -X,
 	// -a and the rest), so {2} may be any of them.
 	spread bool
+	// cuts split an input as -C, --csv and -d do, and trims says --trim
+	// takes the blanks off it (see pieces).
+	cuts  []func(string) []string
+	trims bool
 	// reps are the replace strings the options set, and moved the forms
 	// whose own string they take the place of (-I X leaves {} alone).
 	reps  []parallelRep
@@ -98,9 +102,75 @@ func (p *parallelLine) option(opt string) {
 		// --trim does it too, for any value but n (parallelOptions).
 		p.foreign = true
 	}
+	if opt == "--csv" {
+		p.cuts = append(p.cuts, cutCSV)
+	}
 	if parallelSpread[opt] {
 		p.spread = true
 	}
+}
+
+// parallelAnySep is what an input is cut at for a -C value Go can't read as
+// a regular expression: the separators a list usually has.
+var parallelAnySep = regexp.MustCompile(`[,;:|\s]+`)
+
+// parallelCut returns how opt, with the value val, splits an input: -C at a
+// regular expression, -d at a character, which may be written as an escape
+// (\t, \x2c). It returns nil for an option that doesn't split one.
+func parallelCut(opt, val string) func(string) []string {
+	switch opt {
+	case "-C", "--col-sep", "--colsep":
+		re, err := regexp.Compile(val)
+		if err != nil {
+			re = parallelAnySep
+		}
+		return func(s string) []string { return re.Split(s, parallelInputLimit) }
+	case "-d", "--delimiter":
+		if v, err := strconv.Unquote(`"` + val + `"`); err == nil {
+			val = v
+		}
+		if val == "" {
+			return nil
+		}
+		return func(s string) []string { return strings.SplitN(s, val, parallelInputLimit) }
+	}
+	return nil
+}
+
+// cutCSV splits a --csv input at its commas, each field without its quotes.
+func cutCSV(s string) []string {
+	fields := strings.SplitN(s, ",", parallelInputLimit)
+	for i, f := range fields {
+		fields[i] = strings.Trim(f, `"`)
+	}
+	return fields
+}
+
+// pieces returns what parallel may make of the input in besides in itself:
+// the parts the options cut it into, and with --trim each without the
+// blanks at its ends. There are at most parallelInputLimit, which with the
+// input itself is more than a line is read with (plainJobs).
+func (p *parallelLine) pieces(in string) []string {
+	all, seen := []string{in}, map[string]bool{"": true, in: true}
+	add := func(made []string) {
+		for _, s := range made {
+			if !seen[s] && len(all) <= parallelInputLimit {
+				seen[s] = true
+				all = append(all, s)
+			}
+		}
+	}
+	for _, cut := range p.cuts {
+		for _, s := range all {
+			add(cut(s))
+		}
+	}
+	if p.trims {
+		for _, s := range all {
+			add([]string{strings.TrimSpace(s)})
+		}
+	}
+	return all[1:]
 }
 
 var (
@@ -596,6 +666,15 @@ func (p *parallelLine) parallelJobs(words []arg, unc bool) (jobs []parallelJob, 
 // job for each input, wherever it goes.
 func (p *parallelLine) plainJobs(words []arg) (jobs []parallelJob, over bool) {
 	inputs, sources, known, over := parallelInputs(words)
+	for _, in := range inputs {
+		for _, v := range p.pieces(in.val) {
+			if len(inputs) >= parallelInputLimit {
+				over = true
+				break
+			}
+			inputs = append(inputs, parallelInputWord{val: v, src: in.src})
+		}
+	}
 	if p.spread || !known {
 		for _, in := range inputs {
 			jobs = append(jobs, parallelJob{vals: []arg{{val: in.val, literal: true}}, any: true})
