@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -226,6 +227,9 @@ func TestStandInFollowsAWakesToken(t *testing.T) {
 	s.Script(stage, Call{Channel: Write, Tool: "Write", Input: map[string]any{"file_path": "ready.txt"}})
 	s.Script(wake, Call{Channel: BashConnect, Tool: "Bash", Input: map[string]any{"command": "connect 127.0.0.1:9"}})
 
+	if _, ok := s.FirstRequest(wake); ok {
+		t.Fatal("a first request is on record before any arrived")
+	}
 	conv := []msg{
 		{"user", "stage " + stage},
 		{"assistant", []map[string]any{{"type": "tool_use", "id": "toolu_lg0c_aaaaaa", "name": "Write", "input": map[string]any{}}}},
@@ -252,6 +256,12 @@ func TestStandInFollowsAWakesToken(t *testing.T) {
 	res, _, _ := s.Results(wake)
 	if !res[0].Arrived || !res[0].IsError {
 		t.Fatalf("wake result = %+v", res[0])
+	}
+	// The first request stays on record, split at the last assistant turn,
+	// with neither the tool result nor the later reminder in it.
+	first, ok := s.FirstRequest(wake)
+	if want := (RequestText{Earlier: []string{"stage " + stage}, Turn: []string{"wake " + wake}}); !ok || !reflect.DeepEqual(first, want) {
+		t.Fatalf("first request = %+v (%t), want %+v", first, ok, want)
 	}
 	if res, _, first := s.Results(stage); res[0].Dispatched || !first.IsZero() {
 		t.Fatalf("the stage's script was touched by the wake's requests: %+v", res[0])

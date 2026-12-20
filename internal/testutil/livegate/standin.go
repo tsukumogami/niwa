@@ -60,6 +60,19 @@ type script struct {
 	results    []ToolResult
 	registered time.Time
 	firstReq   time.Time
+	first      RequestText
+}
+
+// RequestText is the text a session's request carried, the assistant's own
+// turns and tool results left out.
+type RequestText struct {
+	// System is the system prompt.
+	System []string
+	// Earlier is every text block before the last assistant turn: in a
+	// resumed session, what its earlier turns were given.
+	Earlier []string
+	// Turn is every text block after it, the turn being asked for.
+	Turn []string
 }
 
 // StandIn is a scripted Messages API on loopback. It accepts only requests
@@ -135,6 +148,18 @@ func (s *StandIn) Results(token string) (results []ToolResult, registered, first
 	return append([]ToolResult(nil), sc.results...), sc.registered, sc.firstReq
 }
 
+// FirstRequest returns the text of the first request that carried token, and
+// false when none has arrived.
+func (s *StandIn) FirstRequest(token string) (RequestText, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sc := s.scripts[token]
+	if sc == nil || sc.firstReq.IsZero() {
+		return RequestText{}, false
+	}
+	return sc.first, true
+}
+
 // Failures returns the credential refusals and protocol errors so far.
 func (s *StandIn) Failures() []string {
 	s.mu.Lock()
@@ -199,8 +224,9 @@ func writeAPIError(w http.ResponseWriter, code int, typ, msg string) {
 
 // messagesRequest is the part of a Messages API request the stand-in reads.
 type messagesRequest struct {
-	Model    string `json:"model"`
-	Stream   bool   `json:"stream"`
+	Model    string          `json:"model"`
+	Stream   bool            `json:"stream"`
+	System   json.RawMessage `json:"system"`
 	Messages []struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
@@ -229,6 +255,28 @@ func blocks(raw json.RawMessage) []block {
 	var bs []block
 	_ = json.Unmarshal(raw, &bs)
 	return bs
+}
+
+// text splits req's text blocks as RequestText says.
+func (req *messagesRequest) text() RequestText {
+	var t RequestText
+	if len(req.System) > 0 {
+		for _, b := range blocks(req.System) {
+			t.System = append(t.System, b.Text)
+		}
+	}
+	for _, m := range req.Messages {
+		if m.Role == "assistant" {
+			t.Earlier, t.Turn = append(t.Earlier, t.Turn...), nil
+			continue
+		}
+		for _, b := range blocks(m.Content) {
+			if b.Type == "text" {
+				t.Turn = append(t.Turn, b.Text)
+			}
+		}
+	}
+	return t
 }
 
 // flatten renders a tool_result's content as text.
@@ -333,6 +381,7 @@ func (s *StandIn) next(req *messagesRequest) reply {
 	now := time.Now()
 	if sc.firstReq.IsZero() {
 		sc.firstReq = now
+		sc.first = req.text()
 	}
 	for id, key := range ids {
 		res, ok := results[id]
