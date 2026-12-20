@@ -1338,11 +1338,18 @@ would take the protected files inside along:
 A name inside a string or a comment doesn't count, nor does a method or word
 that only shares a call's name: `l.remove(x)`, `'x'.replace('a', 'b')`,
 `h.delete(:a)`, `delete o.a`, `move = 1` or `print('do not remove')`. With a
-qualified call, every directory word counts, and so do quoted `.`, `..` and
-quoted plain words, which name a directory under the working directory
-(`shutil.rmtree('repo')`, `shutil.move('tests', '/tmp/t')`), as Bash's `rm`
-and `mv` of the same names are refused. The call isn't tied to the word, so
-`os.remove('/tmp/x'); os.path.isdir('.git')` is refused too. The reason for
+qualified call, every directory word counts. So do quoted `.`, `..` and
+quoted plain words, which name a directory under the working directory, when
+the call takes one as a whole argument: an argument of the call itself or an
+element of a list given as one (`shutil.rmtree('repo')`,
+`shutil.move('tests', '/tmp/t')`), the string a `Path(...)` receiving the
+call is made from, an element after a quoted argv `rm` or `mv`, or a word
+after `rm` or `mv` in a shell line. Bash's `rm` and `mv` of the same names
+are refused too. One elsewhere in the code, or nested in an expression inside
+the call, doesn't count: `print('.')`, `'.'.join(...)`,
+`sys.path.insert(0, '.')` or `os.rename(f, f.split('.')[0] + '.txt')`. The
+call isn't tied to a directory word with a dot or a slash, so
+`os.remove('/tmp/x'); os.path.isdir('.git')` is refused. The reason for
 this reading says to run the removal as its own Bash `rm` or `mv`, which the
 gate reads, or to check the directory with `test -d` or `ls`. The arguments
 after a script or a `python -m` module are read with no code, so a bare
@@ -1880,6 +1887,10 @@ program does once it runs: a script not listed in `[gate.scripts]` that calls
 `gh pr merge` inside, an interpreter's own network calls, the files a script
 run by its path writes, a name interpreter code builds at run time or joins
 onto a bare directory word (see [Interpreter code](#interpreter-code)), a
-program downloaded and run. Those are for the forge (branch protection, required
+program downloaded and run. The code reader also tells strings and comments
+from code with a simple per-language lexer, so quoting it doesn't follow (a
+Perl `q{}` or `s/'//`, a JavaScript regular expression holding a quote, a
+Ruby `%q()` or heredoc, a Lua `[==[` string) can make it miss a call that
+follows. Those are for the forge (branch protection, required
 reviewers on release environments) and the session's own identity to stop.
 See the design's "Routes outside a Bash command" for the full map.
