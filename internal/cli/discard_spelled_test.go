@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -84,7 +85,7 @@ func TestDiscard_CountsForASpelledInstanceName(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else if _, err := os.Stat(named); err != nil {
-				t.Skip("the file system tells cases apart")
+				notSpelledHere(t, err)
 			}
 			withTerminal("abcd2345\n")
 			if _, err := f.discard(t, name, "bench"); err != nil {
@@ -109,16 +110,30 @@ var ownFileSpellings = []string{
 // temporary directory's path, and niwa refuses a remote whose URL isn't ASCII.
 func spellingName(p string) string { return strings.ReplaceAll(p, "\ufb06", "(st)") }
 
-// opensOwnFile skips the test unless this disk opens the unit's file at p,
-// one of ownFileSpellings.
-func (f discardCmdFixture) opensOwnFile(t *testing.T, p string) {
+// notSpelledHere skips a test that needs the disk to open a file by another
+// spelling of its name. CI's macOS runners have such a disk, so there it
+// fails: a skip doesn't show in their log, and no other job runs the test.
+func notSpelledHere(t *testing.T, err error) {
 	t.Helper()
-	at := filepath.Join(f.inst, p)
-	if rel, ok := strings.CutPrefix(p, "job:"); ok {
-		at = filepath.Join(f.jobsDir, passSessionID[:8], rel)
+	if runtime.GOOS == "darwin" && os.Getenv("CI") != "" {
+		t.Fatalf("the disk tells the spellings apart, so this tests nothing: %v", err)
 	}
-	if _, err := os.Stat(at); err != nil {
-		t.Skipf("this file system doesn't open %s: %v", p, err)
+	t.Skipf("the disk tells the spellings apart: %v", err)
+}
+
+// namedPath is where the unit's file that a record names p is.
+func (f markedPass) namedPath(p string) string {
+	if rel, ok := strings.CutPrefix(p, "job:"); ok {
+		return filepath.Join(f.jobsDir, passSessionID[:8], rel)
+	}
+	return filepath.Join(f.inst, p)
+}
+
+// opensOwnFile skips the test unless this disk opens the unit's file at p.
+func (f markedPass) opensOwnFile(t *testing.T, p string) {
+	t.Helper()
+	if _, err := os.Stat(f.namedPath(p)); err != nil {
+		notSpelledHere(t, err)
 	}
 }
 

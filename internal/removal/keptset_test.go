@@ -428,6 +428,54 @@ func TestKeptMoveRefusesAsAWhole(t *testing.T) {
 	}
 }
 
+// A move takes none of niwa's own files or Claude Code's, whichever record
+// names one, and moves nothing beside it: a removal that stops later still
+// finds them where they were.
+func TestKeptMoveRefusesOwnFiles(t *testing.T) {
+	for _, own := range []string{".niwa/instance.json", ".NIWA/instance.json", "job:state.json", "tools/app/.git/config"} {
+		for _, by := range []string{"keep", "discard"} {
+			t.Run(own+" in the "+by+" record", func(t *testing.T) {
+				inst := keptInstance(t, map[string]string{"a.txt": "a\n"})
+				job := keptInstance(t, nil)
+				at := filepath.Join(inst, own)
+				if rel, ok := strings.CutPrefix(own, jobPrefix); ok {
+					at = filepath.Join(job, rel)
+				}
+				writeFile(t, at, "own\n")
+				k := testKeptSet(t)
+				m := KeptMove{Base: Base{Instance: inst, JobDir: job}, Instance: "ws-1", Created: time.Now().Add(-time.Hour), Now: time.Now(), Window: time.Hour}
+				if by == "keep" {
+					m.Files = []KeepFile{{Path: "a.txt", SHA256: sumOf("a\n")}, {Path: own, SHA256: sumOf("own\n")}}
+				} else {
+					m.Discarded = []string{"a.txt", own}
+				}
+				refused := func() {
+					t.Helper()
+					_, err := k.Move(context.Background(), m)
+					var r *KeptRefusal
+					if !errors.As(err, &r) || r.CouldNotCheck || !strings.Contains(r.Evidence, by+" record names") || !strings.Contains(r.Evidence, own) {
+						t.Fatalf("refusal %v, want one naming the %s record and %s", err, by, own)
+					}
+				}
+				refused()
+				for _, p := range []string{at, filepath.Join(inst, "a.txt")} {
+					if _, err := os.Lstat(p); err != nil {
+						t.Errorf("the move took %s: %v", p, err)
+					}
+				}
+				if got := storeFiles(t, k.Dir); len(got) != 0 {
+					t.Errorf("the kept set holds %v", got)
+				}
+				// Gone already, as an earlier niwa's move left it.
+				if err := os.Remove(at); err != nil {
+					t.Fatal(err)
+				}
+				refused()
+			})
+		}
+	}
+}
+
 // A move that fits the size limit goes ahead; one that would pass it moves
 // nothing, keeps the source in place and names the size and the limit. The
 // store's size is counted from disk, with links skipped.
