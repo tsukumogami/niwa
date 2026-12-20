@@ -268,9 +268,8 @@ type keptSource struct {
 // the entry is made, entry.json and the rewritten keep record written, and
 // each file renamed into it from its opened parent, or, across volumes,
 // copied from its descriptor, the copy's hash checked and the source deleted
-// last. Any refusal or failure before
-// those deletes undoes what it did and returns a *KeptRefusal with every
-// source in place. A delete that fails is the one exception: the entry
+// last. Any refusal or failure before those deletes undoes what it did and
+// returns a *KeptRefusal with every source in place. A delete that fails is the one exception: the entry
 // stays, sources deleted before it are gone, and the error names the file
 // that was copied but not deleted, so the unit is kept and nothing in the
 // instance is lost. A move with nothing to move makes no entry and returns "".

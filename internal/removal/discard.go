@@ -412,10 +412,12 @@ func CheckRecordedPath(base Base, p string) error {
 }
 
 // checkMovable says why the kept-set move may not take the file a record
-// names at p: its text is checked first, whatever is there. A path that isn't
-// there is judged by that alone, so a file an earlier pass already moved is
-// refused only when its name is. A path ResolveRecorded refuses for another
-// reason passes: the named-file open refuses it too, and says what is there.
+// names at p: its text is checked first, whatever is there (check runs the
+// same check again, as CheckRecordedPath needs it on its own). A path that
+// isn't there is judged by that alone, so a file an earlier pass already
+// moved is refused only when its name is. A path ResolveRecorded refuses for
+// another reason passes: the named-file open refuses it too, and says what is
+// there.
 func (d dirNames) checkMovable(base Base, p string) error {
 	if err := CheckDiscardPath(p); err != nil {
 		return err

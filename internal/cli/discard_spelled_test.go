@@ -111,8 +111,10 @@ var ownFileSpellings = []string{
 func spellingName(p string) string { return strings.ReplaceAll(p, "\ufb06", "(st)") }
 
 // notSpelledHere skips a test that needs the disk to open a file by another
-// spelling of its name. CI's macOS runners have such a disk, so there it
-// fails: a skip doesn't show in their log, and no other job runs the test.
+// spelling of its name, on a disk that tells the spellings apart. On macOS
+// in CI (GOOS darwin with CI set) it fails instead: the runners' disk opens
+// the other spelling, a skip there wouldn't show in the log, and no other
+// job runs the test.
 func notSpelledHere(t *testing.T, err error) {
 	t.Helper()
 	if runtime.GOOS == "darwin" && os.Getenv("CI") != "" {
