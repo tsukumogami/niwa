@@ -32,7 +32,8 @@ import (
 //  2. the re-read: liveness again, a fresh process listing, and every
 //     repository the walk found read again and compared with what the rule
 //     read, then a snapshot of each one's refs, HEADs and stashes and a
-//     hash of every record under .niwa;
+//     hash of every record under .niwa, compared with the hash taken under
+//     the lock before the rule judged the unit;
 //  3. the sessions: the unit's mapped Claude sessions against the pass's
 //     shared claude agents listing (taken once, for every unit). A listing
 //     that failed, or a mapped session the listing holds, keeps the unit:
@@ -434,6 +435,18 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		out.outcome.Reason, out.outcome.NoRecord = "a session mapping names it now", true
 		return out
 	}
+	// The records under .niwa as they are before any read the judgment
+	// makes, under the lock and after the prelude. The re-read compares its
+	// own hash of them with this one, so a record written or changed after
+	// the rule judged the unit (while the gate ran, say) keeps it. Only an
+	// acting pass reaches the re-read, so a verdict-only pass reads nothing
+	// here and leaves records empty. Nothing niwa writes lands under .niwa
+	// between here and the re-read: the over step writes its mark before
+	// the unit is taken.
+	var records removal.Records
+	if !a.verdictOnly {
+		records = removal.ReadRecords(t.InstancePath)
+	}
 
 	unit := removal.Unit{
 		Name:         name,
@@ -570,7 +583,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
-	return a.actReap(t, unit, dirs, verdict, steps, rec, out, created)
+	return a.actReap(t, unit, dirs, verdict, steps, rec, out, created, records)
 }
 
 // keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
@@ -603,7 +616,7 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // removed; a write that fails keeps the unit. A step after it that keeps the
 // unit with its repositories, and so the released branches, still in place
 // takes the record back, so the log shows no removal that didn't happen.
-func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
+func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
 	// the step gives: held, or could-not-check for a check that couldn't run.
@@ -673,7 +686,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 	// flip. A pid record that changes after this read changes the snapshot of
 	// the records under .niwa, which the check after the flip compares.
 	helpers := a.unitHelpers(t.InstancePath)
-	reread, diffs, unread := a.reread(t, v, marked, helpers)
+	reread, diffs, unread := a.reread(t, v, marked, helpers, records)
 	if len(diffs) > 0 {
 		return keepFor(changeKeep(diffs, unread))
 	}
@@ -989,12 +1002,14 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // with the current time (the session, its job entry and both rooted-worker
 // guards; the two guards alone for a backstop unit), takes a fresh process
 // listing, and reads every repository the walk found again, comparing what
-// it reads with what the rule read. It returns the snapshot the check after
-// the flip compares with, and every difference it found. A unit on its mark must
-// still read stopped, and its mark must still be valid. A process in the
+// it reads with what the rule read. It compares the records under .niwa with
+// records, the hash takeUnit took before the rule judged the unit. It
+// returns the snapshot the check after the flip compares with, and every
+// difference it found. A unit on its mark must still read stopped, and its
+// mark must still be valid. A process in the
 // fresh listing that one of helpers matches by pid and start time is the
 // unit's own helper and isn't a difference.
-func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string, []string) {
+func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord, records removal.Records) (removal.Snapshot, []string, []string) {
 	var diffs, unread []string
 	// unreadLive notes a liveness that reached no conclusion: a read that
 	// failed, not a session found running.
@@ -1048,6 +1063,9 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
 	unread = append(unread, snap.Failed()...)
+	recDiffs, recUnread := snap.RecordDifferences(records)
+	diffs = append(diffs, recDiffs...)
+	unread = append(unread, recUnread...)
 	for _, r := range v.Repos {
 		unread = append(unread, removal.RuleUnfinished(r.Rel))
 	}
