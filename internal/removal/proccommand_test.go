@@ -137,9 +137,7 @@ func TestProcessCommandReadsARealProcess(t *testing.T) {
 			{[]string{"", "shown"}, false},
 		} {
 			cmd := &exec.Cmd{Path: path, Args: tc.args, Env: []string{sleeperVar + "=1"}}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
+			startSleeper(t, cmd)
 			got := ProcessCommand(cmd.Process.Pid)
 			cmd.Process.Kill()
 			cmd.Wait()
