@@ -244,7 +244,11 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		}
 	}
 	if codeGiven {
-		c.interpreterArgs(operands, sc)
+		if family != "awk" {
+			// awk's operands are files it reads; only its program
+			// (print >, getline, system) can name a file it writes.
+			c.interpreterArgs(operands, sc)
+		}
 		c.readCode(family, code, argvW, sc, via)
 		return
 	}

@@ -1283,8 +1283,11 @@ the gate already reads (`python -c`, `node -e`, `ruby -e`, `perl -e`, `-`
 with a heredoc or piped text, and the other interpreters and code options
 the unresolved rule reads) is split into words at spaces, quotes, brackets
 and punctuation. Each word that holds a slash or starts with a dot followed
-by a letter is checked as a write target, as the arguments after the code or
-script are. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+by a letter is checked as a write target, as the arguments after the code,
+script or `python -m` module are. awk is the exception for arguments: its
+operands are files it reads, so only its program is checked (`print >`,
+`getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
+.git/config` gets no verdict. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
 protected path, matched and resolved as any other write target is, makes
 the call a `gate-write`:
