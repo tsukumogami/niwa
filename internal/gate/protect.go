@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -201,6 +202,7 @@ func inWakeTree(cs []string) bool {
 // a protected path, or the directory's place isn't known.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
+	ws = countedNames(ws, &env)
 	all := sync.OnceValue(func() lineLift {
 		ts, stop := line()
 		if stop != "" {
@@ -208,29 +210,12 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		return liftLinePaths(ts, env)
 	})
-	// harmless holds the answer for each NameIn, and judged the targets one
-	// of them let through, so that neither is worked out twice.
-	harmless, judged := map[string]bool{}, map[shellops.WriteTarget]bool{}
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
 		}
 		if env.built == nil {
 			env.built = newAnchors(env)
-		}
-		if dir := w.NameIn; dir != "" {
-			ok, asked := harmless[dir]
-			if !asked {
-				ok = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, env)
-				harmless[dir] = ok
-			}
-			if w.Name == "" {
-				w.NameIn = ""
-			}
-			if ok || judged[w] {
-				continue
-			}
-			judged[w] = true
 		}
 		e := env
 		switch {
@@ -310,6 +295,39 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			}
 			out = append(out, op)
 		}
+	}
+	return out
+}
+
+// countedNames returns ws without the targets whose NameIn is harmless: its
+// place is known and a write to it touches nothing protected. Each directory
+// is asked about once, and a target without a Name, which is the same input
+// whatever the directory, is kept once.
+func countedNames(ws []shellops.WriteTarget, env *PathEnv) []shellops.WriteTarget {
+	if !slices.ContainsFunc(ws, func(w shellops.WriteTarget) bool { return w.NameIn != "" }) {
+		return ws
+	}
+	if env.built == nil {
+		env.built = newAnchors(*env)
+	}
+	var out []shellops.WriteTarget
+	harmless, kept := map[string]bool{}, map[shellops.WriteTarget]bool{}
+	for _, w := range ws {
+		if dir := w.NameIn; dir != "" {
+			ok, asked := harmless[dir]
+			if !asked {
+				ok = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, *env)
+				harmless[dir] = ok
+			}
+			if w.Name == "" {
+				w.NameIn = ""
+			}
+			if ok || kept[w] {
+				continue
+			}
+			kept[w] = true
+		}
+		out = append(out, w)
 	}
 	return out
 }
