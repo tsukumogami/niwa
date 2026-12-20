@@ -41,6 +41,7 @@ type PathEnv struct {
 	noParallel bool
 	// built is this host's anchors when they're built already: they don't
 	// depend on Cwd, so ResolveWrites builds them once for all its targets.
+	// They hold parallel's configuration, so noParallel builds its own.
 	built *anchors
 }
 
@@ -530,7 +531,7 @@ type anchors struct {
 }
 
 func newAnchors(env PathEnv) *anchors {
-	if env.built != nil {
+	if env.built != nil && !env.noParallel {
 		return env.built
 	}
 	a := &anchors{env: env}
