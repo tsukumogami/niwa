@@ -212,6 +212,66 @@ func TestGateParallelNameWhereThePlaceIsNotKnown(t *testing.T) {
 	}
 }
 
+// TestGateParallelNameThatMayBeProtected: a name find prints, written in a
+// harmless directory, isn't the input only when the command copies or moves
+// the input there under its own name, or when find's -name filter can't let
+// through a name the gate protects at any depth. Otherwise it may create a
+// .git, .claude or .mcp.json there, and it counts as the input.
+func TestGateParallelNameThatMayBeProtected(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	nameDirInstance(t, inst)
+	lines := []string{
+		"find . -maxdepth 1 -name .git | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name .claude | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name .claude | parallel cp -r x " + inst + "/out/{/}",
+		"find . -maxdepth 1 -name .git | parallel cp -r x " + inst + "/out/{/}",
+		"find . -maxdepth 1 | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 | parallel cp -r x sub/{/}",
+		"find . -maxdepth 1 | parallel 'cp -r x out/{/}'",
+		"cd sub/lclaude/.. && find " + inst + " -maxdepth 1 | parallel rm -r ./{/}",
+		"cd " + inst + "/sub/lclaude/.. && find " + inst + " -maxdepth 1 | parallel rm -r ./{/}",
+		// Not the input itself, though the copy is of the input.
+		"find . -maxdepth 1 | parallel cp -r {}/x out/{/}",
+		"find . -maxdepth 1 | parallel cp -r {//} out/{/}",
+		"find . -maxdepth 1 | parallel cp -r x {} out/{/}",
+		// A filter that lets a protected name through.
+		"find . -maxdepth 1 -name '.*' | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -iname .GIT | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name '.[gc]*' | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name '.mcp.*' | parallel touch out/{/}",
+		"find . -maxdepth 1 -name '.mcp' | parallel touch out/{/}.json",
+		"find . -maxdepth 1 -name x -o -name .git | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 ! -name '*.md' | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name '*.md' | sed s/a/b/ | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name \"$N\" | parallel cp -r x out/{/}",
+		"find . -maxdepth 1 -name '*' | parallel cp -r x out/{/}/hooks",
+		// The names a glob gives are known, and judged one by one.
+		"parallel cp -r x out/{/} ::: .*",
+		"parallel touch out/{/} ::: .c*",
+	}
+	for _, name := range []string{".claude", ".mcp.json"} {
+		for _, cmd := range []string{"ln -s x out/{/}", "mv x out/{/}", "touch out/{/}", "tee out/{/}"} {
+			lines = append(lines, "find . -maxdepth 1 -name "+name+" | parallel "+cmd)
+		}
+	}
+	wantGateWrite(t, inst, lines...)
+	for _, c := range []string{
+		"find . -maxdepth 1 | parallel cp {} out/{/}",
+		"find . -maxdepth 1 | parallel cp -r {} out/{/}",
+		"find . -maxdepth 1 | parallel gcp -r {} out/{/}",
+		"find . -maxdepth 1 | parallel 'cp -r {} out/{/}'",
+		"find . -name '*.md' | parallel cp x out/{/}",
+		"find . -name '*.md' | parallel touch out/{/}",
+		"find . -iname '*.MD' -type f | parallel cp x out/{/}",
+		"find . -name '*.go' -name 'x*' | parallel cp x out/{/}.bak",
+		"find . -name settings.json | parallel cp x out/{/.}.yaml",
+		"find . -name '*.md' | sort | parallel cp x out/{/}",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
 // TestGateParallelNoRoleLift: no role's writes entry lifts a write parallel
 // makes, whatever way the line gives the path, though the entry lifts the
 // same write without parallel.
