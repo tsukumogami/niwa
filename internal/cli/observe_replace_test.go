@@ -78,7 +78,7 @@ func TestANewerNiwaReplacesAnOlderWatcher(t *testing.T) {
 		t.Fatalf("stopped %v, started %d; want 4242 stopped and one started", f.stopped, observerSpawnsFor(f.home))
 	}
 	v, ok, err := observe.ReadWatcherVersion(f.home)
-	if err != nil || !ok || v.PID != 4242 || v.Version != "0.59.1" {
+	if err != nil || !ok || v.PID != 4242 || v.Version != "0.59.1" || v.Self {
 		t.Fatalf("version file %+v %v %v", v, ok, err)
 	}
 	// The next command, with the start still fresh, leaves it to the
@@ -97,7 +97,6 @@ func TestNoReplacementUnlessTheWatcherIsOlder(t *testing.T) {
 		{"0.64.1", "0.64.1"},
 		{"dev-abc123", "0.59.1"},
 		{"0.66.0", "dev-abc123"},
-		{"0.66.0", ""},
 		{"0.66.0-rc.1", "0.59.1"},
 	} {
 		t.Run(c.installed+"_"+c.running, func(t *testing.T) {
@@ -116,13 +115,13 @@ func TestNoReplacementUnlessTheWatcherIsOlder(t *testing.T) {
 // binary; one written for another pid isn't.
 func TestTheVersionFileIsReadForItsOwnPidOnly(t *testing.T) {
 	f := newReplaceFixture(t, "0.66.0", "0.59.1")
-	if err := observe.WriteWatcherVersion(f.home, 4242, "0.66.0"); err != nil {
+	if err := observe.WriteWatcherVersion(f.home, observe.WatcherVersion{PID: 4242, Version: "0.66.0", Self: true}); err != nil {
 		t.Fatal(err)
 	}
 	if out := runRootHook(t, observeLogCmd); out != "" || f.probes != 0 {
 		t.Fatalf("stderr %q, probes %d; want the file's version, current, and no probe", out, f.probes)
 	}
-	if err := observe.WriteWatcherVersion(f.home, 999, "0.66.0"); err != nil {
+	if err := observe.WriteWatcherVersion(f.home, observe.WatcherVersion{PID: 999, Version: "0.66.0", Self: true}); err != nil {
 		t.Fatal(err)
 	}
 	runRootHook(t, observeLogCmd)
@@ -158,22 +157,31 @@ func TestAWatcherActingIsNotReplaced(t *testing.T) {
 // Replacing never turns acting or alerting on: a watcher from before acting
 // on an armed host, or from before alerting with a route set, is left to a
 // person, with a line naming the file. A watcher that already could is
-// replaced.
+// replaced. On an armed host only a watcher that wrote its own version file,
+// and so waits for an act in flight before it stops, is replaced: one from
+// before that is left running with a line saying why.
 func TestReplacementNeverTurnsActingOrAlertingOn(t *testing.T) {
 	cases := []struct {
 		name, running string
+		self          bool
 		file          func(home string) string
 		blocked       string
 	}{
-		{"armed before acting", "0.48.2", observe.ArmedPath, "it can't act on sessions, but this host is armed"},
-		{"route before alerting", "0.53.0", hostdir.ObserverAlertRoutePath, "it can't send alerts, but an alert route is set"},
-		{"armed after acting", "0.49.0", observe.ArmedPath, ""},
-		{"route after alerting", "0.53.1", hostdir.ObserverAlertRoutePath, ""},
-		{"no files before both", "0.48.2", nil, ""},
+		{"armed before acting", "0.48.2", false, observe.ArmedPath, "it can't act on sessions, but this host is armed"},
+		{"route before alerting", "0.53.0", false, hostdir.ObserverAlertRoutePath, "it can't send alerts, but an alert route is set"},
+		{"armed, watcher that doesn't wait for acts", "0.64.1", false, observe.ArmedPath, "doesn't wait for an act to finish before it stops"},
+		{"armed, watcher that waits for acts", "0.64.1", true, observe.ArmedPath, ""},
+		{"route after alerting", "0.53.1", false, hostdir.ObserverAlertRoutePath, ""},
+		{"no files before both", "0.48.2", false, nil, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newReplaceFixture(t, "0.66.0", c.running)
+			if c.self {
+				if err := observe.WriteWatcherVersion(f.home, observe.WatcherVersion{PID: 4242, Version: c.running, Self: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if c.file != nil {
 				f.touch(t, c.file(f.home))
 			}
@@ -191,6 +199,36 @@ func TestReplacementNeverTurnsActingOrAlertingOn(t *testing.T) {
 				t.Fatalf("stopped %v, started %d", f.stopped, observerSpawnsFor(f.home))
 			}
 		})
+	}
+}
+
+// A wake switch (~/.niwa/wake/on) holds no replacement back: the wake pass
+// runs as niwa wake run, its own process, and no watcher reads the switch.
+func TestTheWakeSwitchHoldsNoReplacementBack(t *testing.T) {
+	f := newReplaceFixture(t, "0.66.0", "0.59.1")
+	f.touch(t, hostdir.WakeOnPath(f.home))
+	if out := runRootHook(t, observeLogCmd); !strings.HasPrefix(out, "niwa: replaced the session watcher") {
+		t.Fatalf("stderr = %q", out)
+	}
+}
+
+// A watcher whose version can't be learned is left running, with one line
+// saying so and why, and its binary isn't asked again.
+func TestAWatcherOfUnknownVersionIsLeftWithOneLine(t *testing.T) {
+	f := newReplaceFixture(t, "0.66.0", "")
+	probeWatcherVersion = func(int) (string, error) {
+		f.probes++
+		return "", errors.New("fork/exec /opt/niwa-0.59.1/niwa: no such file or directory")
+	}
+	for i := 0; i < 2; i++ {
+		out := runRootHook(t, observeLogCmd)
+		want := "niwa: the session watcher's niwa version can't be told (fork/exec /opt/niwa-0.59.1/niwa: no such file or directory) and niwa 0.66.0 is installed, so it's left running; stop it (kill 4242) to have the next niwa command start one from niwa 0.66.0\n"
+		if out != want {
+			t.Fatalf("stderr = %q, want %q", out, want)
+		}
+	}
+	if f.probes != 1 || len(f.stopped) != 0 || observerSpawnsFor(f.home) != 0 {
+		t.Fatalf("probes %d, stopped %v, started %d", f.probes, f.stopped, observerSpawnsFor(f.home))
 	}
 }
 
@@ -277,5 +315,24 @@ func TestWatcherProcessReadsAProcess(t *testing.T) {
 	}
 	if _, err := os.Stat(exe); err != nil {
 		t.Fatalf("program %q: %v", exe, err)
+	}
+}
+
+// A watcher whose program path no longer exists, as kern.procargs2 gives
+// on macOS after an upgrade removed the old version's directory, can't be
+// asked its version: it counts as unknown, is left running and one line
+// says so.
+func TestAWatcherWhoseProgramIsGoneCountsAsUnknown(t *testing.T) {
+	f := newReplaceFixture(t, "0.66.0", "")
+	gone := filepath.Join(t.TempDir(), "niwa-0.59.1", "bin", "niwa")
+	readWatcherProcess = func(int) (string, []string, error) { return gone, []string{gone, "observe", "run"}, nil }
+	probeWatcherVersion = runVersionOf
+	out := runRootHook(t, observeLogCmd)
+	if !strings.HasPrefix(out, "niwa: the session watcher's niwa version can't be told (asking process 4242's niwa for its version: ") ||
+		!strings.Contains(out, "no such file or directory") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("stderr = %q", out)
+	}
+	if len(f.stopped) != 0 || observerSpawnsFor(f.home) != 0 {
+		t.Fatalf("stopped %v, started %d", f.stopped, observerSpawnsFor(f.home))
 	}
 }

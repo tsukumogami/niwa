@@ -92,9 +92,14 @@ host that keeps dispatching can take days. So the check also asks which niwa
 the running watcher is. Each watcher writes its version, with its pid, to
 `~/.niwa/observer/watcher-version` once it holds the lock, and removes it
 before it lets go. For a watcher from before that file existed, the command
-runs the watcher's own binary (on Linux, `/proc/<pid>/exe`, which still runs
-after the upgrade replaced or removed the file) with `--version`, once, and
-writes the file for it.
+runs the watcher's own binary with `--version`, once, and writes the file for
+it. On Linux that binary is `/proc/<pid>/exe`, which still runs after an
+upgrade replaced or removed the file. On macOS it is the path the process
+started from, so a watcher whose old version's directory is gone can't
+answer.
+
+A watcher whose version can't be learned that way is left running, and every
+command prints one line saying so, with the reason and the pid to stop.
 
 A watcher older than the installed niwa is stopped with SIGTERM and a new
 one started from the installed binary, which waits for the lock the old one
@@ -102,13 +107,32 @@ lets go of. The command prints one line, `niwa: replaced the session watcher
 from niwa <old> with niwa <new>`. It doesn't do that, and prints one line
 naming both versions and why, when:
 
-- the watcher is acting on a session (some session's unstick state holds an
-  `in_flight`): a later command replaces it once the act is done;
 - the watcher is from before 0.49.0 and the host is armed
   (`~/.niwa/observer/armed`), or from before 0.53.1 and an alert route is set:
   that watcher can't act, or can't alert, and a new one would start doing so
   at once, so stopping it is left to you;
+- the host is armed and the watcher wrote no version file of its own, which
+  means it predates waiting for its acts (below): stopping it could cut an act
+  off, so that is left to you too;
+- the watcher is acting on a session (some session's unstick state holds an
+  `in_flight`, or one can't be read): a later command replaces it once the act
+  is done;
 - the old watcher couldn't be stopped or the new one started.
+
+A watcher acts only on an armed host, and its wakes are among those acts:
+the stop and the wake a dialog or a stopped session gets go through the same
+unstick state and its `in_flight`. The wake pass is a separate program,
+`niwa wake run`, which no watcher runs, so the wake switch
+(`~/.niwa/wake/on`) has no bearing on replacing a watcher.
+
+A watcher told to stop, whether by a replacement, SIGTERM or the end of its
+last marker, starts no act it had queued and waits up to five minutes for
+the one it is in the middle of. It then settles that act into the session's
+state and the record as a pass would. If the act is still running after five
+minutes, the watcher stops it and says so on its log and in the record, as
+a line of kind `unfinished-act` naming the session, the class and how long
+it waited. `niwa observe log` doesn't print that line; read it from the day's
+file under `~/.niwa/observer/record/`.
 
 An older niwa never replaces a newer watcher, nor does a development build,
 and a watcher started in the last 60 seconds is left to come up. None of this

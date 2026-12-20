@@ -38,17 +38,24 @@ const (
 )
 
 // WatcherVersion is what the version file holds: the watcher's pid and its
-// niwa version. An empty Version is a watcher whose version couldn't be
-// learned, kept so no command asks again.
+// niwa version. Self says the watcher wrote it itself, which only a watcher
+// that waits for an act in flight before it stops (finishActs) does; a file
+// a command wrote for an older watcher has it false. An empty Version is a
+// watcher whose version couldn't be learned, kept so no command asks again,
+// and Error says why.
 type WatcherVersion struct {
 	Schema  string `json:"schema"`
 	PID     int    `json:"pid"`
 	Version string `json:"version"`
+	Self    bool   `json:"self,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
-// WriteWatcherVersion writes the version file for the watcher pid.
-func WriteWatcherVersion(home string, pid int, version string) error {
-	data, err := json.Marshal(WatcherVersion{Schema: WatcherVersionSchema, PID: pid, Version: oneLine(version, 64)})
+// WriteWatcherVersion writes the version file v describes.
+func WriteWatcherVersion(home string, v WatcherVersion) error {
+	v.Schema = WatcherVersionSchema
+	v.Version, v.Error = oneLine(v.Version, 64), oneLine(v.Error, 256)
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
@@ -74,7 +81,7 @@ func ReadWatcherVersion(home string) (WatcherVersion, bool, error) {
 	if err := json.Unmarshal(data, &v); err != nil || v.Schema != WatcherVersionSchema {
 		return WatcherVersion{}, false, fmt.Errorf("the watcher's version file %s doesn't parse", path)
 	}
-	v.Version = oneLine(v.Version, 64)
+	v.Version, v.Error = oneLine(v.Version, 64), oneLine(v.Error, 256)
 	return v, true, nil
 }
 

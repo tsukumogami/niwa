@@ -97,21 +97,24 @@ func isWatcherArgv(argv []string) bool {
 	return len(argv) == 3 && argv[1] == "observe" && argv[2] == "run"
 }
 
-// runningWatcherVersion is the niwa version of the running watcher pid:
-// from the version file when the file is that watcher's, or else learned
-// from its binary and kept in the file for the commands that follow. "" is
-// a version that couldn't be learned.
-func runningWatcherVersion(home string, pid int) string {
+// runningWatcherVersion is what is known of the running watcher pid's
+// niwa version: the version file when it is that watcher's, or else what its
+// binary says, kept in the file for the commands that follow. An empty
+// Version is one that couldn't be learned, with Error saying why.
+func runningWatcherVersion(home string, pid int) observe.WatcherVersion {
 	if v, ok, err := observe.ReadWatcherVersion(home); err == nil && ok && v.PID == pid {
-		return v.Version
+		return v
 	}
-	v, err := probeWatcherVersion(pid)
+	v := observe.WatcherVersion{PID: pid}
+	ver, err := probeWatcherVersion(pid)
 	if err != nil {
-		v = ""
+		v.Error = oneLineErr(err)
+	} else {
+		v.Version = ver
 	}
 	// Kept even when empty, so a watcher whose version can't be learned
 	// isn't asked again by every command.
-	_ = observe.WriteWatcherVersion(home, pid, v)
+	_ = observe.WriteWatcherVersion(home, v)
 	return v
 }
 
@@ -169,30 +172,53 @@ const (
 	watcherBlockedLine  = "niwa: the session watcher is niwa %s and niwa %s is installed, %s"
 )
 
+// watcherUnknownLine is the line for a running watcher whose version
+// couldn't be learned (its program gone, or not a niwa that answers
+// --version).
+const watcherUnknownLine = "niwa: the session watcher's niwa version can't be told (%s) and niwa %s is installed, so it's left running; stop it (kill %d) to have the next niwa command start one from niwa %s"
+
 // replaceOldWatcher replaces the running watcher pid when it is older than
 // this niwa and nothing above forbids it. It returns the one line to print,
 // "" for none, and whether it started a new watcher.
+//
+// A watcher that wrote its own version file (Self) waits for an act it is in
+// the middle of before it stops. One from before that can't be told to, so
+// on an armed host, the only host any watcher acts on, it is never stopped:
+// the in-flight check would leave a moment between reading no act and the
+// signal in which the watcher could start one.
 func replaceOldWatcher(home string, pid int, now time.Time) (string, bool) {
-	installed, ok := parseRelease(installedNiwaVersion())
+	installedV := installedNiwaVersion()
+	installed, ok := parseRelease(installedV)
 	if !ok || pid <= 0 {
 		return "", false
 	}
-	runningV := runningWatcherVersion(home, pid)
-	running, ok := parseRelease(runningV)
+	to := bareVersion(installedV)
+	v := runningWatcherVersion(home, pid)
+	if v.Version == "" {
+		why := v.Error
+		if why == "" {
+			why = "it didn't say"
+		}
+		return fmt.Sprintf(watcherUnknownLine, why, to, pid, to), false
+	}
+	running, ok := parseRelease(v.Version)
 	if !ok || !olderRelease(running, installed) {
 		return "", false
 	}
-	from, to := bareVersion(runningV), bareVersion(installedNiwaVersion())
+	from := bareVersion(v.Version)
 	blocked := func(why string) (string, bool) {
 		return fmt.Sprintf(watcherBlockedLine, from, to, why), false
 	}
 	acts, _ := parseRelease(observe.ActsSinceVersion)
 	alerts, _ := parseRelease(observe.AlertsSinceVersion)
+	armed := observe.ArmedFileThere(home)
 	switch {
-	case olderRelease(running, acts) && observe.ArmedFileThere(home):
+	case olderRelease(running, acts) && armed:
 		return blocked(fmt.Sprintf("and it can't act on sessions, but this host is armed (%s), so a new one would start acting at once; stop it (kill %d) when that's what you want", observe.ArmedPath(home), pid))
 	case olderRelease(running, alerts) && observe.AlertRouteThere(home):
 		return blocked(fmt.Sprintf("and it can't send alerts, but an alert route is set (%s), so a new one would start alerting at once; stop it (kill %d) when that's what you want", hostdir.ObserverAlertRoutePath(home), pid))
+	case !v.Self && armed:
+		return blocked(fmt.Sprintf("and this host is armed (%s), but that watcher doesn't wait for an act to finish before it stops, so stopping it could cut one off; stop it (kill %d) when no act is running", observe.ArmedPath(home), pid))
 	}
 	if busy, err := observe.ActInFlight(home); busy {
 		why := "and it's acting on a session, so a later command will replace it"
