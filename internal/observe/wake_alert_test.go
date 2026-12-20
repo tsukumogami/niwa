@@ -22,6 +22,7 @@ func TestWakeAlertText(t *testing.T) {
 		{WakeAlertOutcomeLost, "niwa: Session a1b2c3d4 on build-1 lost a wake", []string{"lost its wake for wait " + wakeAlertWait, "niwa retask delivers the turn by hand"}},
 		{WakeAlertWakeLimit, "niwa: Session a1b2c3d4 on build-1 reached the wake limit", []string{"woken 10 times since a person last typed in it", wakeAlertWait, "until a person types in it"}},
 		{WakeAlertRunningOverdue, "niwa: Session a1b2c3d4 on build-1 is still running with a met wait", []string{"still running past three passes", wakeAlertWait, "niwa retask", "niwa stop"}},
+		{WakeAlertKeptUpOverdue, "niwa: Session a1b2c3d4 on build-1 is kept up by background work with a met wait", []string{"finished its turn", "background shell or Monitor", "past three passes", wakeAlertWait, "woken once its process ends", "niwa retask", "niwa stop"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -83,7 +84,7 @@ func TestWakeAlertCleansTheHost(t *testing.T) {
 // The builder takes no label and no item text, so none can reach the alert:
 // what it names is the short id, the host, the wait id and fixed words.
 func TestWakeAlertHoldsNoSessionText(t *testing.T) {
-	for _, kind := range []string{WakeAlertOutcomeLost, WakeAlertWakeLimit, WakeAlertRunningOverdue} {
+	for _, kind := range []string{WakeAlertOutcomeLost, WakeAlertWakeLimit, WakeAlertRunningOverdue, WakeAlertKeptUpOverdue} {
 		a, _ := WakeAlert(kind, wakeAlertSession, wakeAlertWait, "build-1")
 		text := a.Title + "\n" + a.Body
 		for _, rest := range []string{"Session a1b2c3d4", "build-1", wakeAlertWait} {

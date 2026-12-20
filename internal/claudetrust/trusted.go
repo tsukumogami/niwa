@@ -8,24 +8,77 @@ import (
 	"path/filepath"
 )
 
-// maxConfigRead caps how much of the Claude config file IsTrusted reads. The
-// file holds per-project history and can grow large, but a file past this
-// size is not one this read-only check should load into memory.
+// maxConfigRead caps how much of the Claude config file IsTrusted and
+// IsTrustedItself read. The file holds per-project history and can grow large,
+// but a file past this size is not one a read-only check should load into
+// memory.
 const maxConfigRead = 64 << 20
 
-// IsTrusted reports whether Claude Code treats dir as trusted: whether dir or
-// any directory above it has hasTrustDialogAccepted set in the config file
-// Claude Code reads for env, which is how a directory inherits trust from a
-// trusted ancestor. known is false when the answer can't be determined -- no
-// home to find the config under, a file that can't be read, isn't valid
-// JSON, or is too large -- and callers then say nothing rather than guess.
+// IsTrusted reports whether dir or any directory above it has
+// hasTrustDialogAccepted set in the config file Claude Code reads for env.
+// known is false when the answer can't be determined -- no home to find the
+// config under, a file that can't be read, isn't valid JSON, or is too large --
+// and callers then say nothing rather than guess.
+//
+// A trusted parent is enough for Claude Code outside a git repository: it
+// starts a background session at an instance root whose workspace root alone is
+// trusted. It isn't enough in a git worktree under that same parent, where
+// Claude Code 2.1.353 answers "Workspace not trusted". For a directory in a
+// repository ask IsTrustedItself.
 //
 // It only reads: the config file is opened read-only and never locked or
 // written, and only the projects entries' trust flags are decoded.
 func IsTrusted(env Env, dir string) (trusted, known bool) {
-	file, err := ConfigFile(env)
+	key, err := Key(dir)
 	if err != nil {
 		return false, false
+	}
+	doc, known := readTrustConfig(env)
+	if !known {
+		return false, false
+	}
+	for k := key; ; k = filepath.Dir(k) {
+		if trusted, known := entryTrusted(doc, k); trusted || !known {
+			return trusted, known
+		}
+		if parent := filepath.Dir(k); parent == k {
+			return false, true
+		}
+	}
+}
+
+// IsTrustedItself reports whether one of dirs has hasTrustDialogAccepted set in
+// an entry of its own, whatever the directories above it have. known is false
+// where IsTrusted's is, and when one of dirs can't be resolved and none of the
+// others is trusted. It reads the config file once and, as IsTrusted does,
+// writes nothing.
+func IsTrustedItself(env Env, dirs ...string) (trusted, known bool) {
+	doc, known := readTrustConfig(env)
+	if !known {
+		return false, false
+	}
+	for _, dir := range dirs {
+		key, err := Key(dir)
+		if err != nil {
+			known = false
+			continue
+		}
+		trusted, entryKnown := entryTrusted(doc, key)
+		if trusted {
+			return true, true
+		}
+		known = known && entryKnown
+	}
+	return false, known
+}
+
+// readTrustConfig reads the config file Claude Code reads for env. A file that
+// isn't there is known to trust nothing, and gives a nil document. known is
+// false when what it holds can't be told.
+func readTrustConfig(env Env) (doc *configDoc, known bool) {
+	file, err := ConfigFile(env)
+	if err != nil {
+		return nil, false
 	}
 	// Claude Code reads the legacy file instead whenever it exists.
 	if legacy, err := legacyConfigFile(env); err == nil {
@@ -33,41 +86,38 @@ func IsTrusted(env Env, dir string) (trusted, known bool) {
 			file = legacy
 		}
 	}
-	key, err := Key(dir)
-	if err != nil {
-		return false, false
-	}
-
 	f, err := os.Open(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, true
+		return nil, true
 	}
 	if err != nil {
-		return false, false
+		return nil, false
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxConfigRead+1))
 	if err != nil || len(data) > maxConfigRead {
-		return false, false
+		return nil, false
 	}
 	top, err := decodeObject(data)
 	if err != nil {
+		return nil, false
+	}
+	return &configDoc{top: top}, true
+}
+
+// entryTrusted reports whether doc's entry at key has the trust flag set.
+// known is false when the entry can't be read.
+func entryTrusted(doc *configDoc, key string) (trusted, known bool) {
+	if doc == nil {
+		return false, true
+	}
+	_, entry, err := doc.entry(key)
+	if err != nil {
 		return false, false
 	}
-	doc := &configDoc{top: top}
-
-	for k := key; ; k = filepath.Dir(k) {
-		_, entry, err := doc.entry(k)
-		if err != nil {
-			return false, false
-		}
-		if entry != nil {
-			if flag, err := flagValue(entry); err == nil && flag {
-				return true, true
-			}
-		}
-		if parent := filepath.Dir(k); parent == k {
-			return false, true
-		}
+	if entry == nil {
+		return false, true
 	}
+	flag, err := flagValue(entry)
+	return err == nil && flag, true
 }

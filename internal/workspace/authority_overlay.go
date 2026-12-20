@@ -43,44 +43,51 @@ func (a *Applier) authorityMachineConfig() *config.GlobalConfig {
 // A missing state file is read as recording no overlay. When there is no
 // overlay it returns nil and no error.
 func ResolveAuthorityOverlay(stateDir, configSourceURL string) (*config.WorkspaceOverlay, error) {
+	o, _, err := ResolveOverlayDir(stateDir, configSourceURL)
+	return o, err
+}
+
+// ResolveOverlayDir is ResolveAuthorityOverlay with the directory the overlay
+// was read from, which its hook scripts are relative to.
+func ResolveOverlayDir(stateDir, configSourceURL string) (*config.WorkspaceOverlay, string, error) {
 	state, err := LoadState(stateDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return nil, "", err
 	}
 	if state != nil && state.NoOverlay {
-		return nil, nil
+		return nil, "", nil
 	}
 	if state != nil && state.OverlayURL != "" {
 		dir, err := config.OverlayDir(state.OverlayURL)
 		if err != nil {
-			return nil, fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
+			return nil, "", fmt.Errorf("locating the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
 		}
 		if _, err := os.Stat(dir); err != nil {
-			return nil, fmt.Errorf("the workspace overlay %s recorded for this workspace has no local clone at %s; run niwa apply to restore it", state.OverlayURL, dir)
+			return nil, "", fmt.Errorf("the workspace overlay %s recorded for this workspace has no local clone at %s; run niwa apply to restore it", state.OverlayURL, dir)
 		}
 		o, err := config.ParseOverlay(filepath.Join(dir, "workspace-overlay.toml"))
 		if err != nil {
-			return nil, fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
+			return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", state.OverlayURL, err)
 		}
-		return o, nil
+		return o, dir, nil
 	}
 	if configSourceURL == "" {
-		return nil, nil
+		return nil, "", nil
 	}
 	conventionURL, ok := config.DeriveOverlayURL(configSourceURL)
 	if !ok {
-		return nil, nil
+		return nil, "", nil
 	}
 	dir, err := config.OverlayDir(conventionURL)
 	if err != nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	if _, err := os.Stat(dir); err != nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	o, err := config.ParseOverlay(filepath.Join(dir, "workspace-overlay.toml"))
 	if err != nil {
-		return nil, fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", conventionURL, err)
+		return nil, "", fmt.Errorf("reading the workspace overlay %s: %w; run niwa apply to restore it", conventionURL, err)
 	}
-	return o, nil
+	return o, dir, nil
 }

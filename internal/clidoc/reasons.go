@@ -34,9 +34,19 @@ const (
 	ReasonSessionContext = "session-context"
 )
 
-// ReasonDraftUnreadable is the reason niwa watch draft gives for a review
-// whose draft file is there but can't be read.
+// ReasonDraftUnreadable is the reason niwa watch draft and niwa watch review
+// open give for a review whose draft file is there but can't be read.
 const ReasonDraftUnreadable = "draft-unreadable"
+
+// The reasons niwa watch review gives for a draft it won't copy out of a
+// review's instance, and for a caller that may be the review's own session.
+const (
+	ReasonDraftMissing           = "draft-missing"
+	ReasonDraftUnsafePath        = "draft-unsafe-path"
+	ReasonDraftInvalid           = "draft-invalid"
+	ReasonDraftNotCurrent        = "draft-not-current"
+	ReasonCallerInStagedInstance = "caller-in-staged-instance"
+)
 
 // ReasonNotDispatched is the reason niwa sessions <target> and niwa mode set
 // give for a session niwa dispatch didn't start.
@@ -185,7 +195,10 @@ var reasons = []Reason{
 	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a niwa watch review gets it for a staged record with no launch options digest (until a niwa watch pass records one) or one niwa didn't write, no settings digest or no usable instance path, or one that changed while retask read it."},
 	{"instance-gone", "The instance directory is gone."},
 	{"instance-occupied", "Something other than the instance occupies its path."},
-	{"transcript-gone", "The session's transcript is gone."},
+	{"transcript-gone", "No transcript of the session exists that niwa can accept as this worker's; detail names the folders niwa looked in, and any file it didn't accept."},
+	{"transcript-dir-gone", "The session's transcript is there, but the directory it belongs to, a worktree since removed, is gone, so a wake wouldn't find it; detail names both."},
+	{"hooks-missing", "The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; detail names the directory, what is missing and what installs it."},
+	{"dir-not-trusted", "The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; detail names the directory and what gets it trusted."},
 	{"job-entry-gone", "Claude Code no longer lists the session."},
 	{"state-unknown", "niwa can't tell what state the session is in."},
 	{"held-for-person", "The session set a hold with niwa wait set; retask leaves it alone until the hold is lifted."},
@@ -320,6 +333,11 @@ var reasons = []Reason{
 
 	// niwa watch draft's word for a draft it found but can't read.
 	{ReasonDraftUnreadable, "The review's draft file is there but can't be read; nothing of it is printed, and the command exits 8."},
+	{ReasonDraftMissing, "The review's instance holds no watch-review-draft.json yet."},
+	{ReasonDraftUnsafePath, "The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; nothing was written."},
+	{ReasonDraftInvalid, "The draft isn't a niwa.review-draft/v1 document for the commit under review; the detail names the field, and nothing was written."},
+	{ReasonDraftNotCurrent, "The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, or the review session is still working or niwa can't tell; the detail says which and what to do."},
+	{ReasonCallerInStagedInstance, "The command runs in a staged session, in or under a staged instance, or in a niwa watch review's own session, or niwa can't rule that out."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page

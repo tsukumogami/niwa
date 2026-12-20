@@ -18,7 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -152,7 +152,10 @@ func spentHookEntries(instancePath, sessionID string, now time.Time) func(worksp
 	if err != nil || home == "" || !filepath.IsAbs(home) {
 		return nil
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPathIn(claudeconfig.Dir(home, nil), instancePath, sessionID), activity.MaxRead)
+	// Not Deep: the hook runs in the session's start, and reads only where
+	// the instance root and the job state under that same home point.
+	path := transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, nil), Instance: instancePath, SessionID: sessionID})
+	res, err := activity.Scan(path, activity.MaxRead)
 	if err != nil {
 		return nil
 	}

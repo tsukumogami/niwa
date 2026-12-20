@@ -77,6 +77,25 @@ func TestRoleWritesLift(t *testing.T) {
 			t.Errorf("%s: rule %q reason %q, want role:upkeep naming the entry", cmd, v.Rule, v.Reason)
 		}
 	}
+
+	// A workspace's configuration repository cloned in the instance is source,
+	// not the configuration niwa reads (#1216): a role naming its .niwa edits
+	// its workspace.toml and adds files beside it, while the instance's own
+	// workspace.toml stays gate-write.
+	cfg := holding("config-edit", []string{"public/dot-niwa/.niwa/**"})
+	for _, cmd := range []string{
+		"echo x > public/dot-niwa/.niwa/workspace.toml",
+		"cp workspace.toml public/dot-niwa/.niwa/workspace.toml",
+		"touch public/dot-niwa/.niwa/new.toml",
+		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/workspace.toml",
+	} {
+		v := decideWrite(t, cmd, inst, env, cfg)
+		wantVerdict(t, cmd, v, VerdictNone)
+		if v.Rule != "role:config-edit" {
+			t.Errorf("%s: rule %q, want role:config-edit", cmd, v.Rule)
+		}
+	}
+	wantVerdict(t, "the instance's own workspace.toml", decideWrite(t, "echo x > .niwa/workspace.toml", inst, env, cfg), VerdictDeny, "no role lifts")
 }
 
 // A write the held entry doesn't name, one in another repository's worktree

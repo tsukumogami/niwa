@@ -98,6 +98,12 @@ const (
 	// KindWatchDraft is one review's draft, as niwa watch draft --json
 	// prints it.
 	KindWatchDraft = "niwa.watch.draft/v1"
+	// KindWatchReview is a review's captured draft with its target and
+	// digest, as niwa watch review open --json prints it.
+	KindWatchReview = "niwa.watch.review/v1"
+	// KindWatchDiscard is what niwa watch discard --json did with each
+	// review it was given.
+	KindWatchDiscard = "niwa.watch.discard/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -135,6 +141,8 @@ func Kinds() []string {
 		KindAuthorityChange,
 		KindKeptClear,
 		KindWatchDraft,
+		KindWatchReview,
+		KindWatchDiscard,
 	}
 }
 
@@ -234,6 +242,87 @@ type WatchDraft struct {
 	// only its first part.
 	Cut bool `json:"cut,omitempty"`
 }
+
+// WatchReview is the niwa.watch.review/v1 document: the draft niwa captured
+// from one review, with everything the digest covers and what niwa knows
+// about posting it. Body and the comments are the captured text as it is,
+// since the digest covers those bytes: untrusted text that a reader must
+// make safe before showing it.
+type WatchReview struct {
+	Schema           string          `json:"schema"`
+	Handle           string          `json:"handle"`
+	Owner            string          `json:"owner"`
+	Repository       string          `json:"repository"`
+	Number           int             `json:"number"`
+	URL              string          `json:"url"`
+	Title            string          `json:"title"`
+	Commit           string          `json:"commit"`
+	Account          string          `json:"account"`
+	Verdict          string          `json:"verdict"`
+	SuggestedVerdict string          `json:"suggested_verdict"`
+	Body             string          `json:"body"`
+	Comments         []ReviewComment `json:"comments"`
+	Digest           string          `json:"digest"`
+	CapturedAt       string          `json:"captured_at"`
+	// InstanceDraft is one of the InstanceDraft words.
+	InstanceDraft string        `json:"instance_draft"`
+	ReviewNeed    ReviewNeed    `json:"review_need"`
+	Posting       ReviewPosting `json:"posting"`
+}
+
+// ReviewComment is one line comment of a captured draft. StartLine and
+// StartSide are null when the draft gave none.
+type ReviewComment struct {
+	Path      string  `json:"path"`
+	Line      int     `json:"line"`
+	Side      string  `json:"side"`
+	StartLine *int    `json:"start_line"`
+	StartSide *string `json:"start_side"`
+	Body      string  `json:"body"`
+}
+
+// ReviewNeed is the state of the need the review raised.
+type ReviewNeed struct {
+	State string `json:"state"`
+}
+
+// ReviewPosting says whether niwa could post the review, and what stands in
+// the way when it can't.
+type ReviewPosting struct {
+	State     string           `json:"state"`
+	Exposures []ReviewExposure `json:"exposures"`
+}
+
+// ReviewExposure is one GitHub credential a review session could reach, or a
+// check that hasn't shown it can't. Where is a path or a variable's name,
+// never a value.
+type ReviewExposure struct {
+	Route  string `json:"route"`
+	Launch string `json:"launch,omitempty"`
+	Where  string `json:"where,omitempty"`
+	Fix    string `json:"fix,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// The words of a niwa.watch.review/v1 document.
+const (
+	// ReviewNeedUnknown: niwa has no way to read the need's state yet.
+	ReviewNeedUnknown = "unknown"
+
+	ReviewPostingUnavailable = "unavailable"
+
+	// ExposureProbe is the route of a check that hasn't run, or that failed.
+	ExposureProbe = "probe"
+
+	// InstanceDraftCaptured: the file in the instance is the one captured.
+	InstanceDraftCaptured = "captured"
+	// InstanceDraftNewer: the file in the instance changed after the capture.
+	InstanceDraftNewer = "newer"
+	// InstanceDraftGone: there is no draft file in the instance now.
+	InstanceDraftGone = "gone"
+	// InstanceDraftUnreadable: niwa can't tell what is in the instance now.
+	InstanceDraftUnreadable = "unreadable"
+)
 
 // ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role
 // accepts: director, manager or worker. DispatchRoleNone is not one: it is
@@ -450,8 +539,46 @@ type Refusal struct {
 	// the answer (held or could-not-check) and the checks that couldn't run.
 	RemovalAnswer string        `json:"removal_answer,omitempty"`
 	Checks        []FailedCheck `json:"checks,omitempty"`
-	Root          string        `json:"root,omitempty"`
-	Session       *Session      `json:"session,omitempty"`
+
+	// Blockers and NotChecked are set on cleanup's refusals that come before
+	// it removes anything: everything found that blocks the cleanup, the
+	// first one's reason being the document's, and the checks it didn't make.
+	Blockers   []Blocker    `json:"blockers,omitempty"`
+	NotChecked []NotChecked `json:"not_checked,omitempty"`
+
+	Root    string   `json:"root,omitempty"`
+	Session *Session `json:"session,omitempty"`
+}
+
+// Blocker is one thing that blocks a cleanup: the refusal that check alone
+// would give.
+type Blocker struct {
+	// Reason is one of the refusal reason words.
+	Reason string `json:"reason"`
+
+	// Detail says what was found and what clears it, on one line.
+	Detail string `json:"detail"`
+
+	// Processes is set on an instance-in-use blocker.
+	Processes []BlockingProcess `json:"processes,omitempty"`
+}
+
+// BlockingProcess is one live process in an instance.
+type BlockingProcess struct {
+	PID int `json:"pid"`
+
+	// Command is the program's name and its first argument, scrubbed and cut
+	// short, since a command line can hold a secret: nothing after the
+	// argument's first space, colon, = or comma is in it, though a bare
+	// argument is.
+	// It is left out when it can't be read.
+	Command string `json:"command,omitempty"`
+}
+
+// NotChecked is one check a refused cleanup didn't make, and why.
+type NotChecked struct {
+	Check  string `json:"check"`
+	Reason string `json:"reason"`
 }
 
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's
@@ -647,6 +774,63 @@ type WatchStagedSession struct {
 	State   string `json:"state"`
 	Reason  string `json:"reason"`
 	Open    string `json:"open"`
+}
+
+// WatchDiscard is the niwa.watch.discard/v1 document: what became of each
+// review, or document session, niwa watch discard was given, in the order it
+// took them. Reviews is present, empty when nothing was staged.
+type WatchDiscard struct {
+	Schema  string               `json:"schema"`
+	Reviews []WatchDiscardReview `json:"reviews"`
+}
+
+// WatchDiscardReview is one review's result. Request, Title and Reason are
+// display text; a reader must not treat them as trusted.
+type WatchDiscardReview struct {
+	Handle  string `json:"handle"`
+	Request string `json:"request"`
+	Title   string `json:"title"`
+	// EditedFiles are the instance's settings files, as paths in it, edited
+	// since the review was staged. They go with the instance.
+	EditedFiles []string `json:"edited_files,omitempty"`
+	// LeftJobDirs are the Claude Code job directories of sessions that ran in
+	// the instance and are no longer listed, there only for a discarded review
+	// whose staged record holds no session id. Discard left them on disk.
+	LeftJobDirs []string `json:"left_job_dirs,omitempty"`
+	// Outcome is WatchDiscarded or WatchKept. The members after it are there
+	// only for a kept review.
+	Outcome string `json:"outcome"`
+	// Step is the step that kept it, a WatchDiscardSteps word.
+	Step string `json:"step,omitempty"`
+	// Answer is AnswerHeld or AnswerCouldNotCheck.
+	Answer string `json:"answer,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Left is what no step removed: that step's own target and each later
+	// one's, in order.
+	Left []string `json:"left,omitempty"`
+}
+
+// The two outcomes a WatchDiscardReview has.
+const (
+	WatchDiscarded = "discarded"
+	WatchKept      = "kept"
+)
+
+// The steps of a discard, in the order they run. The last four are also the
+// words Left holds.
+const (
+	DiscardStepChecks      = "checks"
+	DiscardStepMarkHandled = "mark-handled"
+	DiscardStepSession     = "session"
+	DiscardStepInstance    = "instance"
+	DiscardStepMapping     = "mapping"
+	DiscardStepRecord      = "record"
+)
+
+// WatchDiscardSteps returns a discard's steps in the order they run.
+func WatchDiscardSteps() []string {
+	return []string{DiscardStepChecks, DiscardStepMarkHandled, DiscardStepSession,
+		DiscardStepInstance, DiscardStepMapping, DiscardStepRecord}
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping

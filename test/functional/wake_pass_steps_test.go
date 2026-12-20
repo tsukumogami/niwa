@@ -120,7 +120,7 @@ func theTranscriptHoldsWakeTurns(ctx context.Context, want int) error {
 	}
 	n := 0
 	for _, p := range prompts {
-		if strings.HasPrefix(wakeTask(p), "niwa wake: wait ") {
+		if t := wakeTask(p); strings.HasPrefix(t, "niwa wake: wait ") || strings.Contains(t, "\n\nniwa wake: wait ") {
 			n++
 		}
 	}

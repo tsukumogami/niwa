@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -104,6 +105,10 @@ func TestMain(m *testing.M) {
 	// lastMessageAccountHome itself.
 	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
 	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The suite's caller has a controlling terminal, though a CI runner has
+	// none; a test about a caller with none calls noTerminal. The ancestry
+	// tests' child runs have one too, so only what they're about holds them.
+	callerHasTerminal = func() bool { return true }
 	if os.Getenv(callerBindingHelperEnv) == "" {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
@@ -200,6 +205,8 @@ func runWithAgentStubs(m *testing.M) int {
 		return 1
 	}
 	defer os.RemoveAll(dir)
+	gitTemplateRoot = filepath.Join(dir, "shared-git-repo")
+	defer unlockGitTemplate() // after RemoveAll's defer, so it runs first
 
 	for _, name := range launchedAgentBinaries() {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(agentStubScript), 0o755); err != nil {
@@ -286,4 +293,13 @@ func launchedAgentBinaries() []string {
 		}
 	}
 	return names
+}
+
+// logStderr puts what a command wrote to standard error in the test log, for
+// a helper that returns standard output alone because its callers parse it.
+func logStderr(t *testing.T, errOut *bytes.Buffer) {
+	t.Helper()
+	if errOut.Len() > 0 {
+		t.Logf("standard error:\n%s", errOut)
+	}
 }

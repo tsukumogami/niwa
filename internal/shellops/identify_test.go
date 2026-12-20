@@ -19,7 +19,7 @@ func TestFileIdentifyUsesProcessPath(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Chdir(dir)
 	for word, want := range map[string]string{"hub": "gh", "./hub": "gh", "tool": ""} {
-		if got := FileIdentify(word); got != want {
+		if got, _ := FileIdentify(word); got != want {
 			t.Errorf("FileIdentify(%q) = %q, want %q", word, got, want)
 		}
 	}
@@ -69,8 +69,12 @@ func TestFileIdentify(t *testing.T) {
 		{"", ""},
 	}
 	for _, tc := range cases {
-		if got := id(tc.word); got != tc.want {
+		got, stub := id(tc.word)
+		if got != tc.want {
 			t.Errorf("identify %q: got %q, want %q", tc.word, got, tc.want)
+		}
+		if stub {
+			t.Errorf("identify %q: read as a file of several tools, and it's one tool's", tc.word)
 		}
 	}
 
@@ -81,7 +85,7 @@ func TestFileIdentify(t *testing.T) {
 	}
 
 	// An empty PATH identifies nothing.
-	if got := NewFileIdentify("", dir)("gh"); got != "" {
+	if got, _ := NewFileIdentify("", dir)("gh"); got != "" {
 		t.Errorf("empty PATH: got %q", got)
 	}
 }

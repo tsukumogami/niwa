@@ -139,7 +139,7 @@ func useNames(entries []string) []string {
 }
 
 func TestPipelineWalkProbes(t *testing.T) {
-	fset := token.NewFileSet()
+	fset := pipelineFileSet()
 	files := parseProbe(t, fset, "probe.go", pipelineProbeCLI)
 	g := newPipelineGraph(t, fset, files, cliPkgPath, map[string]bool{workspacePkgPath + ".HookAnchor": true})
 	reaching, missing := pipelineCommands(fset, files, g)
@@ -155,7 +155,7 @@ func TestPipelineWalkProbes(t *testing.T) {
 }
 
 func TestWorkspaceReachersProbe(t *testing.T) {
-	fset := token.NewFileSet()
+	fset := pipelineFileSet()
 	got := workspaceReachers(t, fset, parseProbe(t, fset, "workspace.go", pipelineProbeWorkspace))
 	for _, want := range []string{
 		workspacePkgPath + ".NewApplier",
@@ -175,7 +175,7 @@ func TestWorkspaceReachersProbe(t *testing.T) {
 }
 
 func TestSinkUsesProbe(t *testing.T) {
-	fset := token.NewFileSet()
+	fset := pipelineFileSet()
 	files := parseProbe(t, fset, "other.go", pipelineProbeOther)
 	got := sinkUses(t, fset, "github.com/tsukumogami/niwa/internal/other", files, map[string]bool{workspacePkgPath + ".HookAnchor": true})
 	sort.Strings(got)

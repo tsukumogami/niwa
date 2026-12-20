@@ -269,6 +269,11 @@ type RefTarget struct {
 	Dir    string
 	Delete bool
 	Via    string
+	// ResolvedOnly: the push is one only if the program, another tool that
+	// shares git's file, was renamed out of sight (Options.Identify's stub),
+	// so it counts when the repository says it names a tag and not when the
+	// name can't be looked up.
+	ResolvedOnly bool
 }
 
 // Result is what Classify found.
@@ -318,9 +323,18 @@ type Options struct {
 	// Posting turns on the posting recogniser (comments and reviews).
 	Posting bool
 	// Identify names an unknown command word "gh" or "git" when it resolves
-	// to the same file as the gh or git on PATH, or "" otherwise. Nil
+	// to the same file as the gh or git on PATH, or "" otherwise. stub says
+	// that file is also other tools, which one depending on the name it is
+	// started under, and that the word isn't gh's or git's: its arguments
+	// are then read as that tool's for resolved operations only, unless the
+	// line plainly renames the program (exec -a, env -a, ARGV0). Nil
 	// disables the check. FileIdentify is the standard implementation.
-	Identify func(word string) string
+	Identify func(word string) (tool string, stub bool)
+	// setsArgv0: the line's text names ARGV0, the zsh variable that gives
+	// the next program its name. Classify sets it, so it holds for the
+	// whole line, sub-calls and commands before the assignment in a loop
+	// included.
+	setsArgv0 bool
 	// Cwd is the working directory relative write targets and refs resolve
 	// against.
 	Cwd string
@@ -393,6 +407,7 @@ func Classify(cmd string, opts Options) (res Result) {
 	if len(cmd) > MaxInput {
 		return wholeCatalog(ReasonLimit, opts)
 	}
+	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
 	c := run(opts, nil, func(c *classifier) {
 		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
 	})
@@ -476,6 +491,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
+	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
 }
 

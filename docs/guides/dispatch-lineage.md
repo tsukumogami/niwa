@@ -199,7 +199,7 @@ by it, and the person the dispatch acts for:
 | `mapped` | niwa found it through a session mapping, without checking that the dispatcher owns it |
 | `keyed` | a caller key bound the caller at the workspace root: the key's hash matched the one a dispatch-written session mapping records, and that mapping named the session and its dispatch |
 | `unverified` | the claimed session didn't match the mapping niwa holds for the dispatcher's instance; `mapped_session_id` names the one it does hold |
-| `stripped` | the caller ran in an agent session niwa couldn't verify, so the session it named isn't recorded; the link has no id |
+| `stripped` | the caller ran in an agent session niwa couldn't verify, or had no controlling terminal and nothing else to say who it was, so the session it named isn't recorded; the link has no id |
 | `none` | there is no parent |
 
 Only `observed` counts as observed. Treat every other value as not observed,
@@ -229,6 +229,13 @@ What to expect in practice:
   parent dispatch is `mapped`, never `observed`, when that session's mapping
   names a dispatch, as for an imported session whose id collides with a local
   one. Otherwise it's `none`.
+- A caller with no controlling terminal, no agent variable, no caller key and
+  no agent above it, such as a cron job, a CI runner or a desktop app, is
+  recorded as `stripped` at the root and inside an instance alike, since niwa
+  can't tell it from a process an agent session left behind. When
+  `[global] unattended_person_commands` in the account's
+  `~/.config/niwa/config.toml` lists `dispatch`, it's recorded as a plain
+  terminal is (see [Who is calling](authority-grants.md#who-is-calling)).
 - Inside an instance, without `--parent-from`, a calling session niwa has an
   id for links as `observed` when it is the instance's newest mapped session,
   `unverified` when another session is, and `handed` when the instance has no
@@ -254,7 +261,12 @@ What to expect in practice:
   the coordinator can retire the workers it dispatched that way. An anchor
   naming any other dispatch stays `handed`. The authority record still says
   `parent_dispatch_source: anchor` either way, since that is where the id
-  came from.
+  came from. An older niwa recorded that dispatch link as `handed` even when
+  the coordinator anchored its own instance. Such an entry keeps saying
+  `handed`, but the commands that act on a coordinator's own workers follow
+  the link when the entry's session link is `keyed` and that session's
+  mapping still names the same dispatch (see
+  [Placing the caller](authority-grants.md#placing-the-caller)).
 - `unverified` is expected after a resume and for a Codex worker's
   dispatches, since neither keeps the session id niwa mapped. The parent
   dispatch link is the one to follow for the tree.

@@ -1707,6 +1707,25 @@ var writers = map[string]bool{
 // macOS (Homebrew's g prefix), mapped to the program they run.
 var gnuWriterNames = map[string]string{"gcp": "cp", "gln": "ln"}
 
+// resolvedOnly runs read and drops the unresolved operations it adds. The
+// refs it adds are marked, so that the gate drops one it can't look up too.
+func (c *classifier) resolvedOnly(read func()) {
+	ops, refs := len(c.ops), len(c.refs)
+	read()
+	added := c.ops[ops:]
+	c.ops = c.ops[:ops:ops]
+	for _, o := range added {
+		if o.Resolved() {
+			c.ops = append(c.ops, o)
+		} else {
+			delete(c.opSeen, opKey(o))
+		}
+	}
+	for i := refs; i < len(c.refs); i++ {
+		c.refs[i].ResolvedOnly = true
+	}
+}
+
 // dispatch decides what a command word runs.
 func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() || len(argv) == 0 {
@@ -1748,8 +1767,13 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		}
 	}
 	base := foldName(path.Base(name))
+	stubOf := ""
 	if c.opts.Identify != nil && !c.known(base) {
-		if id := c.opts.Identify(name); id == "gh" || id == "git" {
+		switch id, stub := c.opts.Identify(name); {
+		case id != "gh" && id != "git":
+		case stub && !c.argv0Given && !c.opts.setsArgv0:
+			stubOf = id
+		default:
 			base = id
 		}
 	}
@@ -1777,6 +1801,19 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		return
 	}
 	rest := argv[1:]
+	if stubOf != "" {
+		// Another tool that shares git's file: it runs git only if the line
+		// renames it in a way the classifier doesn't see, so what git would
+		// do with these words counts where it's certain, and the command is
+		// then read under its own name.
+		c.resolvedOnly(func() {
+			if stubOf == "gh" {
+				c.gh(rest, argvW, sc, depth, nameVia)
+			} else {
+				c.git(rest, argvW, sc, depth, nameVia)
+			}
+		})
+	}
 	if switchesUser[base] {
 		// Another user has another HOME, and with it gh's config and
 		// git's; sudo -D and su - change the directory too.
@@ -1848,6 +1885,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.packageRunner(base, rest, sc, depth, nameVia)
 	case interpreterFamily(base) != "":
 		c.interpreter(interpreterFamily(base), rest, argvW, sc, nameVia, in)
+	case base == "swift" && swiftCode(rest):
+		c.interpreter("swift", rest, argvW, sc, nameVia, in)
 	case base == "command" && len(rest) > 0 && (rest[0].val == "-v" || rest[0].val == "-V"):
 		// command -v only looks a name up.
 	case isPlainWrapper(base):
@@ -1868,6 +1907,15 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.execSlots(execSlotPrograms[base], rest, sc, depth, nameVia)
 		if execSlotPrograms[base] == "rsync" {
 			c.rsyncWrites(rest, sc, depth, nameVia)
+		}
+		if base == "gdb" || base == "lldb" {
+			if prog, unknown := debugged(base, rest); len(prog) > 0 {
+				c.dispatch(prog, nil, sc, depth, nameVia, nil)
+				if unknown {
+					// A start-up command may give it other arguments.
+					c.dispatch([]arg{prog[0], runtimeArg}, nil, sc, depth, nameVia, nil)
+				}
+			}
 		}
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
 		// Decided by command rules on Commands.
@@ -2519,7 +2567,33 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 	if i >= len(rest) {
 		return
 	}
+	if givesArgv0(base, rest[:i]) {
+		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
+		c.argv0Given = true
+	}
 	c.dispatch(rest[i:], nil, sc, depth, via, in)
+}
+
+// givesArgv0 reports whether exec's or env's words before the command may
+// hold the option that names the program: exec -a, env -a and env --argv0,
+// alone, in a cluster (-ca) or shortened (--arg=). Any one-dash word with
+// an a counts, which can only read more lines as git.
+func givesArgv0(base string, words []arg) bool {
+	if base != "exec" && base != "env" {
+		return false
+	}
+	for _, a := range words {
+		long, _, _ := strings.Cut(a.val, "=")
+		switch {
+		case strings.HasPrefix(long, "--"):
+			if len(long) > 2 && strings.HasPrefix("--argv0", long) {
+				return true
+			}
+		case strings.HasPrefix(a.val, "-") && strings.Contains(a.val, "a"):
+			return true
+		}
+	}
+	return false
 }
 
 // clusterWords returns how many words a short-option word takes: 2 when its
@@ -5201,6 +5275,156 @@ var execSlotPrograms = map[string]string{
 	"less": "less", "more": "less", "man": "man",
 }
 
+// Debugger options that take a value, from lldb's and gdb's manuals. gdb
+// takes its long options with one dash or two; they're listed with one.
+var (
+	lldbValueOpts = opts("-a", "-c", "-f", "-n", "-p", "-o", "-O", "-k", "-K", "-s", "-S", "-l", "-R",
+		"--arch", "--core", "--file", "--attach-name", "--attach-pid", "--one-line",
+		"--one-line-before-file", "--one-line-on-crash", "--source", "--source-before-file",
+		"--source-on-crash", "--script-language", "--repl-language", "--capture-path")
+	gdbValueOpts = opts("-ex", "-iex", "-eval-command", "-init-eval-command", "-x", "-ix", "-command",
+		"-init-command", "-p", "-pid", "-c", "-core", "-cd", "-d", "-directory", "-s", "-symbols",
+		"-e", "-exec", "-se", "-b", "-l", "-D", "-data-directory", "-i", "-interpreter", "-tty")
+)
+
+// Debugger options whose value is a command the debugger runs at start-up,
+// from lldb's and gdb's manuals (gdb's with one dash). Such a command can
+// give the program other arguments (setsProgramArgs). Files of commands
+// (lldb's -s, -S, -K and --source options, gdb's -x, -ix and -command)
+// aren't read.
+var (
+	lldbCommandOpts = opts("-o", "-O", "-k", "--one-line", "--one-line-before-file", "--one-line-on-crash")
+	gdbCommandOpts  = opts("-ex", "-iex", "-eval-command", "-init-eval-command")
+)
+
+// setsProgramArgs reports whether a debugger command, as lldb or gdb reads
+// it at start-up, may set the arguments the program is started with: run,
+// r, start or starti with words after it, lldb's process launch with words
+// after it, lldb's settings on target.run-args other than show and list,
+// and gdb's set args. Leading and doubled spaces are skipped, and the
+// prefixes lldb accepts for process, launch and settings count. Other
+// commands, bare run among them, leave the arguments as given.
+func setsProgramArgs(cmd string) bool {
+	f := strings.Fields(cmd)
+	if len(f) < 2 {
+		return false
+	}
+	switch f[0] {
+	case "r", "ru", "run", "start", "starti":
+		return true
+	case "set":
+		if len(f[1]) >= 2 && strings.HasPrefix("args", f[1]) {
+			return true
+		}
+	}
+	if len(f[0]) >= 3 && strings.HasPrefix("process", f[0]) && strings.HasPrefix("launch", f[1]) {
+		return len(f) > 2
+	}
+	if len(f[0]) >= 3 && strings.HasPrefix("settings", f[0]) && !strings.HasPrefix("show", f[1]) && !strings.HasPrefix("list", f[1]) {
+		return strings.Contains(cmd, "run-args")
+	}
+	return false
+}
+
+// debuggerShellTextOpts are the options, as written, whose value execSlots
+// reads as shell text when it starts with shell, ! or platform shell.
+var debuggerShellTextOpts = opts("-ex", "-iex", "-o", "--one-line", "-O", "-k", "--one-line-before-file", "--one-line-on-crash")
+
+// debuggerShellText returns the shell text a debugger command runs: the
+// rest once platform shell, shell and ! are trimmed in turn.
+func debuggerShellText(cmd string) (string, bool) {
+	if !strings.HasPrefix(cmd, "shell ") && !strings.HasPrefix(cmd, "!") && !strings.HasPrefix(cmd, "platform shell ") {
+		return "", false
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(cmd, "platform shell "), "shell "), "!"), true
+}
+
+// debugged returns the program, with its arguments, that lldb or gdb would
+// start. For lldb that is the file -f names, else the first operand, with
+// every later operand and every word after -- as its arguments (an argument
+// starting with - has to follow --). For gdb it is the words after --args,
+// else the file -e, -exec or -se names, else the first operand alone (gdb
+// takes a second as a core file or a process id).
+//
+// unknown says the program may get other arguments: a start-up command
+// that sets them (setsProgramArgs), judged by its value in any form its
+// option is written in, or a word it can't read after the program. A word
+// it can't read before the program ends the search with no program.
+func debugged(base string, rest []arg) (prog []arg, unknown bool) {
+	values, files, commands := lldbValueOpts, opts("-f", "--file"), lldbCommandOpts
+	if base == "gdb" {
+		values, files, commands = gdbValueOpts, opts("-e", "-exec", "-se"), gdbCommandOpts
+	}
+	var file, operands []arg
+	found := func() []arg {
+		if file != nil {
+			return append(file, operands...)
+		}
+		return operands
+	}
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			return found(), unknown || len(found()) > 0
+		}
+		v := a.val
+		if base == "gdb" && strings.HasPrefix(v, "--") && len(v) > 2 {
+			v = v[1:]
+		}
+		switch {
+		case v == "--" && base == "lldb":
+			return append(found(), rest[i+1:]...), unknown
+		case v == "--":
+			if file == nil && i+1 < len(rest) {
+				return rest[i+1 : i+2], unknown
+			}
+			return file, unknown
+		case v == "-args" && base == "gdb":
+			return rest[i+1:], unknown
+		case !strings.HasPrefix(v, "-") || v == "-":
+			if base == "lldb" {
+				operands = append(operands, a)
+				continue
+			}
+			if file != nil {
+				return file, unknown
+			}
+			return rest[i : i+1], unknown
+		}
+		name, val, eq := strings.Cut(v, "=")
+		if base == "lldb" && !strings.HasPrefix(v, "--") && len(v) > 2 {
+			// A cluster: -bx, -oq, -f./app. A letter that takes a value
+			// takes the rest of the word, or the next word.
+			for j := 1; j < len(v); j++ {
+				if values["-"+v[j:j+1]] {
+					name, val, eq = "-"+v[j:j+1], v[j+1:], j+1 < len(v)
+					break
+				}
+			}
+		}
+		if !values[name] {
+			continue
+		}
+		if !eq {
+			if i+1 >= len(rest) {
+				return found(), unknown
+			}
+			i++
+			val = rest[i].val
+			if !rest[i].literal {
+				return found(), true
+			}
+		}
+		if commands[name] && setsProgramArgs(val) {
+			unknown = true
+		}
+		if files[name] {
+			file = []arg{{val: val, literal: true}}
+		}
+	}
+	return found(), unknown
+}
+
 func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, via string) {
 	text := func(a arg) {
 		c.shellTextArg(a, sc, depth, ViaExecSlot)
@@ -5250,10 +5474,10 @@ func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, vi
 				c.vimCommand(arg{val: v[1:], literal: rest[i].literal}, sc, depth)
 			}
 		case "gdb", "lldb":
-			if v == "-ex" || v == "-iex" || v == "-o" || v == "--one-line" {
+			if debuggerShellTextOpts[v] {
 				if a, ok := next(); ok {
-					if strings.HasPrefix(a.val, "shell ") || strings.HasPrefix(a.val, "!") || strings.HasPrefix(a.val, "platform shell ") {
-						text(arg{val: strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(a.val, "platform shell "), "shell "), "!"), literal: a.literal})
+					if s, shell := debuggerShellText(a.val); shell {
+						text(arg{val: s, literal: a.literal})
 					} else if !a.literal {
 						c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 					}

@@ -77,6 +77,15 @@ func setWakeAlertRoute(t *testing.T, home string) {
 	}
 }
 
+// newAlertPassFixture is the pass fixture with the wake switch on, since the
+// overdue and wake-limit alerts go out only while it is.
+func newAlertPassFixture(t *testing.T) *wakePassFixture {
+	t.Helper()
+	f := newWakePassFixture(t)
+	f.turnOn(t)
+	return f
+}
+
 // writePassRecord writes rec as session's record in f's instance.
 func writePassRecord(t *testing.T, f *wakePassFixture, session string, rec wake.Record) {
 	t.Helper()
@@ -133,6 +142,13 @@ var alertCases = []struct {
 		at := time.Now().Add(-time.Minute).UTC()
 		writePassRecord(t, f, answerTestSession, wake.Record{WaitID: passWait, State: wake.StateClaimed, Met: []string{"time"}, ClaimedAt: &at})
 	}},
+	{observe.WakeAlertKeptUpOverdue, passWait, func(t *testing.T, f *wakePassFixture) {
+		since := time.Now().Add(-7 * time.Minute).UTC()
+		writePassRecord(t, f, answerTestSession, wake.Record{WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonKeptUp, Met: []string{"time"}, HeldSince: &since})
+		f.refusal = errors.New("the session is busy")
+		f.refusalState = retaskBusy
+		f.keptUp = true
+	}},
 }
 
 // Each kind is sent once, after the pass's deliveries, withheld and naming
@@ -141,7 +157,7 @@ var alertCases = []struct {
 func TestWakeAlertEachKindOnce(t *testing.T) {
 	for _, tc := range alertCases {
 		t.Run(tc.kind, func(t *testing.T) {
-			f := newWakePassFixture(t)
+			f := newAlertPassFixture(t)
 			rec := &alertRecorder{}
 			rec.install(t)
 			setWakeAlertRoute(t, f.home)
@@ -186,11 +202,54 @@ func TestWakeAlertEachKindOnce(t *testing.T) {
 	}
 }
 
+// With the switch off, a record that would make an overdue or wake-limit
+// alert due sends nothing and marks nothing, and status says the pass is
+// off; a lost wake, claimed while the switch was on, still alerts.
+func TestWakeAlertSwitchOffSendsOnlyALostWake(t *testing.T) {
+	since := time.Now().Add(-7 * time.Minute).UTC()
+	off := map[string]wake.Record{
+		observe.WakeAlertRunningOverdue: {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonRunningOverdue, Met: []string{"time"}, HeldSince: &since},
+		observe.WakeAlertKeptUpOverdue:  {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonKeptUpOverdue, Met: []string{"time"}, HeldSince: &since},
+		observe.WakeAlertWakeLimit:      {WaitID: "w-0", State: wake.StateHeld, Reason: wakeReasonWakeLimit, Wakes: wakeLimit, WakesSince: &wakeLimitSince, HeldSince: &since},
+	}
+	for kind, r := range off {
+		t.Run(kind, func(t *testing.T) {
+			f := newWakePassFixture(t)
+			rec := &alertRecorder{}
+			rec.install(t)
+			setWakeAlertRoute(t, f.home)
+			writePassRecord(t, f, passNoRecordSession, r)
+			f.run(t)
+			if n := len(rec.sent()); n != 0 {
+				t.Fatalf("%d alerts sent with the switch off, want none", n)
+			}
+			if marks, err := wake.ReadAlertMarks(f.home, passNoRecordSession); err == nil && len(marks.Marks) != 0 {
+				t.Fatalf("marks = %+v, want none", marks.Marks)
+			}
+			if got := wakeAlertStatus(f.home, passNoRecordSession, r); got != "; no alert sent: the wake pass is off on this host" {
+				t.Fatalf("alert status = %q", got)
+			}
+		})
+	}
+	t.Run(observe.WakeAlertOutcomeLost, func(t *testing.T) {
+		f := newWakePassFixture(t)
+		rec := &alertRecorder{}
+		rec.install(t)
+		setWakeAlertRoute(t, f.home)
+		at := time.Now().Add(-time.Minute).UTC()
+		writePassRecord(t, f, answerTestSession, wake.Record{WaitID: passWait, State: wake.StateClaimed, Met: []string{"time"}, ClaimedAt: &at})
+		f.run(t)
+		if n := len(rec.sent()); n != 1 {
+			t.Fatalf("%d alerts sent for a lost wake with the switch off, want 1", n)
+		}
+	})
+}
+
 // A wake-limit alert covers one run of ten wakes: after a person's turn
 // starts the count again and ten more wakes reach the limit, a second one
 // goes out.
 func TestWakeAlertWakeLimitAgainAfterAPersonsTurn(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	rec := &alertRecorder{}
 	rec.install(t)
 	setWakeAlertRoute(t, f.home)
@@ -221,7 +280,7 @@ func TestWakeAlertWakeLimitAgainAfterAPersonsTurn(t *testing.T) {
 // With no route set nothing is sent or marked and status says why; the
 // first pass after a route is set sends it, while the hold stands.
 func TestWakeAlertNoRouteThenARoute(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	rec := &alertRecorder{}
 	rec.install(t)
 	alertCases[0].setup(t, f)
@@ -254,7 +313,7 @@ func TestWakeAlertNoRouteThenARoute(t *testing.T) {
 func TestWakeAlertRetriesThenFails(t *testing.T) {
 	for _, fault := range []observe.Fault{observe.FaultUnreachable, observe.FaultTimedOut} {
 		t.Run(string(fault), func(t *testing.T) {
-			f := newWakePassFixture(t)
+			f := newAlertPassFixture(t)
 			rec := &alertRecorder{fault: fault}
 			rec.install(t)
 			setWakeAlertRoute(t, f.home)
@@ -301,7 +360,7 @@ func TestWakeAlertRetriesThenFails(t *testing.T) {
 func TestWakeAlertOtherFaultFailsAtOnce(t *testing.T) {
 	for _, fault := range []observe.Fault{observe.FaultRefused, observe.FaultCredentialMissing} {
 		t.Run(string(fault), func(t *testing.T) {
-			f := newWakePassFixture(t)
+			f := newAlertPassFixture(t)
 			rec := &alertRecorder{fault: fault}
 			rec.install(t)
 			setWakeAlertRoute(t, f.home)
@@ -331,7 +390,7 @@ func TestWakeAlertOtherFaultFailsAtOnce(t *testing.T) {
 // The budget bounds the phase: once it is spent no more sends start, and the
 // rest go out on the next pass.
 func TestWakeAlertBudgetCutsTheRest(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	rec := &alertRecorder{delay: 60 * time.Millisecond}
 	rec.install(t)
 	oldBudget, oldMax := wakeAlertBudget, wakeAlertSendMax
@@ -355,7 +414,7 @@ func TestWakeAlertBudgetCutsTheRest(t *testing.T) {
 // The alerts go after the deliveries: by the first send, the pass's wake has
 // been delivered and settled.
 func TestWakeAlertAfterDelivery(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	f.turnOn(t)
 	rec := &alertRecorder{}
 	var stateAtSend string
@@ -382,7 +441,7 @@ func TestWakeAlertAfterDelivery(t *testing.T) {
 // its instance's real lock file, as retaskCore does, the woken session's
 // lock is free to take at the send.
 func TestWakeAlertSendsOutsideTheInstanceLock(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	f.turnOn(t)
 	lockPath := workspace.InstanceLockPath(f.home, f.inst)
 	inner := wakeRetaskCore
@@ -420,7 +479,7 @@ func TestWakeAlertSendsOutsideTheInstanceLock(t *testing.T) {
 // Through the real send to a local ntfy stand-in: neither the log nor status
 // holds the route's URL or token.
 func TestWakeAlertNamesNoURLOrToken(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	oldHost := wakeAlertHost
 	t.Cleanup(func() { wakeAlertHost = oldHost })
 	wakeAlertHost = func() string { return "build-1" }
@@ -453,7 +512,7 @@ func TestWakeAlertNamesNoURLOrToken(t *testing.T) {
 
 // A pass that couldn't take the pass lock sends nothing and marks nothing.
 func TestWakeAlertUnlockedPassSendsNothing(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	rec := &alertRecorder{}
 	rec.install(t)
 	old := wakeTryPassLock
@@ -473,7 +532,7 @@ func TestWakeAlertUnlockedPassSendsNothing(t *testing.T) {
 // Marks that can't be read send nothing, since niwa can't tell whether the
 // alert went out, and status says so.
 func TestWakeAlertUnreadableMarks(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	rec := &alertRecorder{}
 	rec.install(t)
 	setWakeAlertRoute(t, f.home)
@@ -496,7 +555,7 @@ func TestWakeAlertUnreadableMarks(t *testing.T) {
 
 // A record that makes no alert due adds nothing to its status line.
 func TestWakeAlertStatusOnlyForTheThreeKinds(t *testing.T) {
-	f := newWakePassFixture(t)
+	f := newAlertPassFixture(t)
 	since := time.Now().UTC()
 	for _, r := range []wake.Record{
 		{WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonRunning, HeldSince: &since},

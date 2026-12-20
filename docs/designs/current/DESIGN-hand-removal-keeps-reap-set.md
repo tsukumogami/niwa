@@ -229,7 +229,7 @@ that store keeps. The scan keeps skipping the pull-request clone through
 pull request's commits as `unlanded`; the rule is the clone's only judge,
 for destroy, cleanup, discard, the review rollbacks and reap alike. That
 means the rule itself stops receiving `reviewNotWork`: today `niwa watch
-discard` (`teardownStagedRecord`) and the review rollbacks
+discard` and the review rollbacks
 (`rollbackUnit.NotWork` in `watch.go` and `rollback_rule.go`) pass it as
 `Policy.NotWork`, and `checkRepositories` skips a `NotWork` repository
 before `readRepo` runs, so the recorded head would never be read on those

@@ -1,0 +1,178 @@
+package removal
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// The label is the program's name and its first argument, cut short: never a
+// later argument, never an argument's value, and nothing a terminal would
+// act on.
+func TestCommandLabelShowsTheProgramAndItsFirstArgumentOnly(t *testing.T) {
+	long := strings.Repeat("a", 200)
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	cases := []struct {
+		name string
+		exe  string
+		argv []string
+		want string
+	}{
+		{"a program and an argument", "/opt/node/bin/node", []string{"node", "server.js"}, "node server.js"},
+		{"a later argument is left out", "/usr/bin/tail", []string{"tail", "-f", "notes.txt"}, "tail -f"},
+		{"a program on its own", "/bin/sleep", []string{"sleep"}, "sleep"},
+		{"the program file's name wins over the word it was started as", "/usr/bin/python3.12", []string{"worker", "run.py"}, "python3.12 run.py"},
+		{"the first word when the program file can't be read", "", []string{"/usr/local/bin/serve", "site"}, "serve site"},
+		{"a login shell's dash", "", []string{"-zsh"}, "zsh"},
+		{"a value after =", "/usr/bin/tool", []string{"tool", "--password=hunter2"}, "tool --password=..."},
+		{"a value joined to a short flag", "/usr/bin/tool", []string{"tool", "-phunter2"}, "tool -p..."},
+		{"a value after a space", "/usr/bin/tool", []string{"tool", "--token hunter2"}, "tool --token ..."},
+		{"a value after a colon", "/usr/bin/tool", []string{"tool", "--password:hunter2"}, "tool --password:..."},
+		{"a value after a slash flag's colon", "/usr/bin/tool", []string{"tool", "/p:hunter2"}, "tool /p:..."},
+		{"a name and a value after a colon", "/usr/bin/tool", []string{"tool", "me:hunter2"}, "tool me:..."},
+		{"a short flag behind a zero-width character", "/usr/bin/tool", []string{"tool", "\u200b-phunter2"}, "tool -p..."},
+		{"a short flag with a zero-width character in it", "/usr/bin/tool", []string{"tool", "-\u2060phunter2"}, "tool -p..."},
+		{"a short flag behind a byte that isn't text", "/usr/bin/tool", []string{"tool", "\xff-phunter2"}, "tool -p..."},
+		{"a short flag behind a filler that shows as blank", "/usr/bin/tool", []string{"tool", "\u3164-phunter2"}, "tool -p..."},
+		{"an empty program word", "/usr/bin/tool", []string{"", "hunter2"}, "tool"},
+		{"a bare argument is shown", "/usr/bin/tool", []string{"tool", "hunter2"}, "tool hunter2"},
+		{"a credential", "/usr/bin/tool", []string{"tool", token}, "tool [redacted]"},
+		{"a URL's credential", "/usr/bin/curl", []string{"curl", "https://me:hunter2@example.com/x"}, "curl https:..."},
+		{"a long argument", "/usr/bin/tool", []string{"tool", long}, "tool " + strings.Repeat("a", maxCommandWord-3) + "..."},
+		{"a long program name", "/usr/bin/" + long, []string{"x"}, strings.Repeat("a", maxCommandWord-3) + "..."},
+		{"control characters", "/usr/bin/tool", []string{"tool", "a\x1b[31mb\nc"}, "tool ab ..."},
+		{"an empty first argument", "/usr/bin/tool", []string{"tool", ""}, "tool"},
+		{"a short flag with a non-breaking hyphen", "/usr/bin/tool", []string{"tool", "\u2011phunter2"}, "tool \u2011p..."},
+		{"a short flag with an en dash", "/usr/bin/tool", []string{"tool", "\u2013phunter2"}, "tool \u2013p..."},
+		{"a short flag with a minus sign", "/usr/bin/tool", []string{"tool", "\u2212phunter2"}, "tool \u2212p..."},
+		{"a short flag with a full-width hyphen", "/usr/bin/tool", []string{"tool", "\uff0dphunter2"}, "tool \uff0dp..."},
+		{"a long flag with Unicode dashes", "/usr/bin/tool", []string{"tool", "\u2011\u2011password=hunter2"}, "tool \u2011\u2011password=..."},
+		{"a value after a comma", "/usr/bin/tool", []string{"tool", "--password,hunter2"}, "tool --password,..."},
+		{"a short flag behind a braille blank", "/usr/bin/tool", []string{"tool", "\u2800-phunter2"}, "tool -p..."},
+		{"a first word with a space when the program file can't be read", "", []string{"/usr/bin/tool --token /x/hunter2", "x"}, "tool ... x"},
+		{"a process title when the program file can't be read", "", []string{"postgres: me secret [local] idle", "x"}, "postgres:... x"},
+		{"a first word with a value after = when the program file can't be read", "", []string{"tool=hunter2"}, "tool=..."},
+		{"a first word with a comma when the program file can't be read", "", []string{"tool,hunter2"}, "tool,..."},
+		{"a first word behind a braille blank when the program file can't be read", "", []string{"\u2800-zsh"}, "zsh"},
+		{"a program file whose name holds a space", "/opt/My App/bin/My Helper", []string{"x"}, "My Helper"},
+		{"nothing read", "", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := commandLabel(tc.exe, tc.argv); got != tc.want {
+				t.Errorf("commandLabel(%q, %q) = %q, want %q", tc.exe, tc.argv, got, tc.want)
+			}
+		})
+	}
+}
+
+// Only the program and the first two words come out of the buffer: the rest
+// of the command line and the environment never do.
+func TestParseProcArgs2CommandStopsBeforeTheRest(t *testing.T) {
+	// The kernel pads the path's 14 bytes to 16.
+	buf := procArgs2("/opt/bin/tool", []string{"tool", "run", "--secret", "hunter2"}, []string{"TOKEN=hunter3"}, 2)
+	exe, argv, err := parseProcArgs2Command(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe != "/opt/bin/tool" || !reflect.DeepEqual(argv, []string{"tool", "run"}) {
+		t.Errorf("exe %q, argv %q; want /opt/bin/tool and [tool run]", exe, argv)
+	}
+
+	exe, argv, err = parseProcArgs2Command(procArgs2("/opt/bin/tool", []string{"tool"}, []string{"TOKEN=hunter3"}, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exe != "/opt/bin/tool" || !reflect.DeepEqual(argv, []string{"tool"}) {
+		t.Errorf("one word: exe %q, argv %q; want the environment left out", exe, argv)
+	}
+
+	// An empty program word: what follows it is an argument or a variable,
+	// and neither may be read as the program word or shown.
+	for _, args := range [][]string{{""}, {"", "hunter2"}, {"", "hunter2", "run"}, {"", "", "hunter2"}} {
+		exe, argv, err = parseProcArgs2Command(procArgs2("/opt/bin/tool", args, []string{"TOKEN=hunter3"}, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := commandLabel(exe, argv); got != "tool" {
+			t.Errorf("arguments %q: label = %q, want the program alone", args, got)
+		}
+	}
+
+	for name, bad := range map[string][]byte{"empty": nil, "short": {1, 0}, "no program path": {1, 0, 0, 0, 'a'}} {
+		if _, _, err := parseProcArgs2Command(bad); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+func TestParseCmdlineKeepsTheFirstTwoWords(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want []string
+	}{
+		{"tool\x00run\x00--secret\x00hunter2\x00", []string{"tool", "run"}},
+		{"tool\x00", []string{"tool"}},
+		{"tool", []string{"tool"}},
+		{"\x00hunter2\x00", []string{"", "hunter2"}},
+		{"", nil},
+	} {
+		if got := parseCmdline([]byte(tc.in)); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("parseCmdline(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// The label of real processes, as this operating system lays their arguments
+// out: the first argument is shown, and left out when the program word is
+// empty. The program's path has every length modulo 8, since macOS pads the
+// path before the words.
+func TestProcessCommandReadsARealProcess(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for i := 1; i <= 8; i++ {
+		path := filepath.Join(dir, strings.Repeat("p", i))
+		if err := os.Symlink(self, path); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			args  []string
+			shown bool
+		}{
+			{[]string{"tool", "shown"}, true},
+			{[]string{"", "shown"}, false},
+		} {
+			cmd := &exec.Cmd{Path: path, Args: tc.args, Env: []string{sleeperVar + "=1"}}
+			startSleeper(t, cmd)
+			got := ProcessCommand(cmd.Process.Pid)
+			cmd.Process.Kill()
+			cmd.Wait()
+			if got == "" || strings.Contains(got, sleeperVar) || strings.HasSuffix(got, " shown") != tc.shown {
+				t.Errorf("path of %d characters, words %q: label = %q, want the argument shown: %v", len(path), tc.args, got, tc.shown)
+			}
+		}
+	}
+}
+
+// A process that can't be read gets no label rather than a partial one.
+func TestProcessCommandIsEmptyWhenTheProcessCantBeRead(t *testing.T) {
+	saved := readProcCommand
+	t.Cleanup(func() { readProcCommand = saved })
+	readProcCommand = func(int) (string, []string, error) {
+		return "/opt/bin/tool", []string{"tool"}, errors.New("not permitted")
+	}
+	if got := ProcessCommand(4242); got != "" {
+		t.Errorf("label = %q, want none", got)
+	}
+	readProcCommand = func(int) (string, []string, error) { return "/opt/bin/tool", []string{"tool", "run"}, nil }
+	if got := ProcessCommand(4242); got != "tool run" {
+		t.Errorf("label = %q, want %q", got, "tool run")
+	}
+}

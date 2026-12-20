@@ -88,6 +88,9 @@ more than one session is refused. The workspace is the one the working
 directory is in, or the one --workspace names by its root path or its
 registry name.
 
+A review niwa watch staged is refused, with nothing removed: niwa watch
+discard <handle> removes one, with its staged record.
+
 A person at a terminal may clean up any session. A dispatched session may
 clean up only a session in its own dispatch subtree: itself, one it
 dispatched, or one dispatched through those, even after the session
@@ -99,11 +102,18 @@ included, is refused before anything else is checked, and the refusal names
 the cleanup a person runs, from a terminal outside any agent session: a
 niwa cleanup typed after ! in an agent session runs as that session.
 
-Every check runs before anything is removed. A session that is still running
+Every check runs before anything is removed, and one run reports everything
+that blocks the cleanup, each with what clears it. A check that couldn't be
+made because an earlier one failed is named as not checked. Cleanup never
+stops a session or ends a process itself. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
 read, an instance another session uses or might, an instance a live process
-is using, and an instance the workspace's before-removal gate keeps. The gate
-is asked with step destroy, as niwa destroy asks it. An instance holding work
+is using (each is named by its pid, program and first argument, with nothing
+shown after the argument's first space, colon, = or comma), and an
+instance the workspace's before-removal gate keeps. The gate
+is asked with step destroy, as niwa destroy asks it, and only when nothing
+about the instance's sessions blocks the cleanup; otherwise a gate the
+workspace declares is named as not checked. An instance holding work
 that isn't pushed is refused with the work listed, and the refusal names
 niwa cleanup --discard-unpushed <target> as what a session above it in
 its dispatch lineage, or a person from a terminal outside any agent
@@ -258,6 +268,9 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	if err != nil {
 		return err
 	}
+	if err := cleanupReviewRefusal(root, target); err != nil {
+		return err
+	}
 	c, err := resolveSessionTarget(root, verbCleanup, target)
 	if err != nil {
 		return err
@@ -389,12 +402,21 @@ type cleanupPlan struct {
 	removeEntry  bool
 	entryOutcome string
 	sessionIDs   []string
+	// unplaced is empty, or says why a running session Claude Code lists
+	// might be in the instance: its working directory can't be resolved, so
+	// niwa can't place it inside or outside.
+	unplaced string
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
 // the row claude rm will act on: vetBeforeRemoval, the vet destroy and the
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
+
+// processCommandFunc names the program a process runs and its first argument,
+// for the refusal that lists the processes in an instance. A variable so a
+// test can name processes that aren't there.
+var processCommandFunc = removal.ProcessCommand
 
 // cleanupWayOut is the way out of the unpushed-work refusal of target. A
 // session above the worker in its dispatch lineage decides what happens to
@@ -417,16 +439,31 @@ var cleanupPlace = func(root string) attribution.Attribution { return callerplac
 // and the look at the instance directory on disk run first, before the
 // instance's lock is taken. Under the lock it then reads the
 // session's state and the other sessions that name the instance, before
-// cleanupInstance asks the gate and removes anything. wsSet says cleanup was
-// given --workspace, so the stop command a running session's refusal suggests
-// names the workspace root too.
+// cleanupInstance makes the remaining checks and removes anything. wsSet says
+// cleanup was given --workspace, so the stop command a running session's
+// refusal suggests names the workspace root too.
+//
+// The checks under the lock report everything they find in one refusal
+// (cleanupBlockers). A refusal that comes before them names them all as not
+// made.
 func cleanupSession(ctx context.Context, c sessionCandidate, target string, discard, wsSet bool, errOut io.Writer) (cleanupResult, error) {
-	refuse := func(state, format string, args ...any) (cleanupResult, error) {
-		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
+	b := newCleanupBlockers(target, c.InstanceName)
+	if wsSet {
+		b.stopPrefix += " --" + stopWorkspaceFlag + " " + shellToken(c.WorkspaceRoot)
+	}
+	onDisk, jobDir := true, true
+	early := func(why string, err error) (cleanupResult, error) {
+		b.add(err)
+		gate := newRemovalGate(c.WorkspaceRoot, removeStepDestroy, errOut)
+		b.skip(why, cleanupChecks(gate.active(), onDisk, jobDir)...)
+		return cleanupResult{}, b.refusal()
+	}
+	badRecord := func(state, format string, args ...any) (cleanupResult, error) {
+		return early("the session record failed a check", workerRefuse(verbCleanup, target, state, format+"; %s", append(args, cleanupRecordWayOut)...))
 	}
 
 	if !workspace.ValidSessionID(c.SessionID) || (c.ShortID != "" && !safeRetaskHandle(c.ShortID)) {
-		return refuse(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
+		return badRecord(retaskInvalidRecord, "the session's session id or short id isn't one niwa passes to a command")
 	}
 	// The instance is the canonical workspace root joined with the instance
 	// name, never a path a record stores. The words for a record fault are
@@ -435,44 +472,45 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 	// agent-unsupported for an agent it doesn't know or launches no worker
 	// for.
 	if c.InstancePath == "" || !filepath.IsAbs(c.InstancePath) {
-		return refuse(retaskInvalidRecord, "the session's instance name isn't a single path element, so niwa derives no instance path from it")
+		return badRecord(retaskInvalidRecord, "the session's instance name isn't a single path element, so niwa derives no instance path from it")
 	}
 	if c.Mapping != nil && c.Mapping.InstancePath != "" && cleanupStoredPath(c.Mapping.InstancePath) != c.InstancePath {
 		// The human text quotes the stored path; the document names the
 		// field instead, since the value is whatever the record holds.
-		return cleanupResult{}, &workerRefusal{
+		return early("the session record failed a check", &workerRefusal{
 			Verb:      verbCleanup,
 			Target:    target,
 			State:     retaskInvalidRecord,
-			Detail:    fmt.Sprintf("the session record stores instance path %s, not %s, the path niwa derives from the workspace root and the instance name", c.Mapping.InstancePath, c.InstancePath),
-			DocDetail: fmt.Sprintf("the session record's instance path doesn't match %s, the path niwa derives from the workspace root and the instance name", c.InstancePath),
-		}
+			Detail:    fmt.Sprintf("the session record stores instance path %s, not %s, the path niwa derives from the workspace root and the instance name; %s", c.Mapping.InstancePath, c.InstancePath, cleanupRecordWayOut),
+			DocDetail: fmt.Sprintf("the session record's instance path doesn't match %s, the path niwa derives from the workspace root and the instance name; %s", c.InstancePath, cleanupRecordWayOut),
+		})
 	}
 	ag, err := agent.ParseAgent(c.Agent)
 	if err != nil {
-		return refuse(retaskAgentUnsupported, "the session's agent isn't one niwa knows, so its state can't be read")
+		return badRecord(retaskAgentUnsupported, "the session's agent isn't one niwa knows, so its state can't be read")
 	}
 	spec, ok := dispatchLaunchSpec(ag)
 	if !ok {
-		return refuse(retaskAgentUnsupported, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
+		return badRecord(retaskAgentUnsupported, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
 	}
+	jobDir = spec.Records.Liveness != agentplan.LivenessRecordActivity
 	// The caller acts only within its own dispatch subtree. The check runs
 	// before the lock and before worktrees a previous run left aside are put
 	// back, so a caller it refuses changes nothing.
 	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
-		return cleanupResult{}, err
+		return early("this caller may not clean up the session", err)
 	}
-	onDisk, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
+	found, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
-		_, refusal := refuse(retaskStateUnknown, "%s", why)
-		return cleanupResult{}, withAnswer(refusal, onDiskAnswer)
+		return early("the instance path failed a check", withAnswer(workerRefuse(verbCleanup, target, retaskStateUnknown, "%s; a person looks at what is there, then %s", why, cleanupRunAgain), onDiskAnswer))
 	}
+	onDisk = found
 
 	// The lock is keyed by the derived instance path, under the home
 	// directory, so it can be taken for an instance whose directory is gone.
 	release, err := tryInstanceLockFunc(c.InstancePath, instanceLockHolder(verbCleanup))
 	if err != nil {
-		return refuse(retaskConcurrency, "%s", instanceLockReason(err))
+		return early("the instance's lock is needed first", workerRefuse(verbCleanup, target, retaskConcurrency, "%s", instanceLockReason(err)))
 	}
 	if release != nil {
 		defer release()
@@ -482,17 +520,20 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 	// moved aside go back, so the checks see the instance as they always
 	// do: the unpushed-work scan can't see a moved worktree.
 	if onDisk {
+		unfinished := func(err error) (cleanupResult, error) {
+			return early("what an earlier run left in the instance has to be settled first", cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)))
+		}
 		if err := recoverAside(c.InstancePath); err != nil {
-			return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted))
+			return unfinished(err)
 		}
 		// The marker and .niwa/ are usable or the way out is by hand, and an
 		// earlier removal's staged remains and begun worktree removals are
 		// finished, all before any judgment.
 		if err := markerUnreadableError(c.InstancePath); err != nil {
-			return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted))
+			return unfinished(err)
 		}
 		if err := removalPrelude(c.InstancePath); err != nil {
-			return cleanupResult{}, withAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+			return unfinished(err)
 		}
 	}
 
@@ -501,114 +542,167 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 	defer cc.close()
 	ctx = withClaudeCalls(ctx, cc)
 
-	stopHint := "niwa stop " + c.SessionID
-	if wsSet {
-		stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellToken(c.WorkspaceRoot) + " " + c.SessionID
-	}
 	plan := cleanupPlan{onDisk: onDisk, discard: discard}
-	if err := cleanupReadEntry(ctx, c, target, spec, stopHint, &plan); err != nil {
-		return cleanupResult{}, err
-	}
-	ids, err := cleanupSharedCheck(c, target)
-	if err != nil {
-		return cleanupResult{}, err
-	}
-	plan.sessionIDs = ids
-	return cleanupInstance(ctx, cc, c, target, plan, errOut)
+	others := readCleanupSharing(c)
+	cleanupReadEntry(ctx, c, spec, others, &plan, b)
+	plan.sessionIDs = cleanupSharedCheck(c, others, b)
+	return cleanupInstance(ctx, cc, c, target, plan, b, errOut)
 }
 
-// cleanupReadEntry reads the session's state the way its agent's declaration
-// says to and records in plan what happens to the agent's entry. An agent
-// whose entry is removed with the session (record presence) is read from the
-// listing and its job record; an agent that keeps its records (record
-// activity) through sessionState, as reap reads it. A running session
-// refuses session-running, suggesting stopHint; one whose state can't be read
-// refuses state-unknown, and a short id Claude Code lists for another session
-// too refuses short-id-shared, as stop does.
-func cleanupReadEntry(ctx context.Context, c sessionCandidate, target string, spec agentplan.LaunchSpec, stopHint string, plan *cleanupPlan) error {
-	refuse := func(state, format string, args ...any) error {
-		return workerRefuse(verbCleanup, target, state, format, args...)
-	}
-	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
-
-	switch spec.Records.Liveness {
-	case agentplan.LivenessRecordPresence:
-		rows, err := listClaudeSessionsFunc(ctx)
-		if err != nil {
-			return refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running", c.SessionID)
-		}
-		if jobsDir == "" {
-			return refuse(retaskStateUnknown, "the home directory can't be resolved, so session %s's job record can't be read", c.SessionID)
-		}
-		js, jsErr := readJobStateChecked(jobsDir, c.SessionID)
-		obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
-			SessionID:    c.SessionID,
-			Handle:       c.ShortID,
-			InstancePath: c.InstancePath,
-		})
-		switch {
-		case obs.LiveProcess:
-			return refuse(cleanupSessionRunning, "session %s is still running; stop it first with %s", c.SessionID, stopHint)
-		case len(obs.Strays) > 0:
-			return refuse(cleanupInstanceShared, "Claude Code lists another session working in instance %s", c.InstanceName)
-		case obs.JobStateKind == jobStateUnreadable:
-			return refuse(retaskStateUnknown, "session %s's job record can't be read", c.SessionID)
-		case c.ShortID != "" && obs.SharedShortID:
-			return refuse(stopShortIDShared, "Claude Code lists short id %s for another session too, so Claude Code's removal by that short id could remove that one", c.ShortID)
-		case obs.Listed && c.ShortID == "":
-			return refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to remove its entry by", c.SessionID)
-		case obs.Listed && !obs.ShortIDMatches:
-			return refuse(retaskStateUnknown, "Claude Code lists session %s under another short id than %s", c.SessionID, c.ShortID)
-		case obs.Listed:
-			plan.removeEntry = true
-		case obs.JobStateKind == jobStateMissing:
-			plan.entryOutcome = cleanupAlreadyGone
-		default:
-			return refuse(retaskStateUnknown, "Claude Code doesn't list session %s, yet its job record is still there", c.SessionID)
-		}
-		return nil
-
-	case agentplan.LivenessRecordActivity:
-		verdict, why := sessionState(c.Agent, c.SessionID, jobsDir, c.InstancePath, time.Now())
-		switch verdict {
-		case sessionIsLive:
-			return refuse(cleanupSessionRunning, "session %s is still running; stop it first with %s", c.SessionID, stopHint)
-		case sessionIsGone:
-			// The agent keeps its records whatever happens to the session,
-			// so there is no entry of its own to remove.
-			plan.entryOutcome = cleanupNotApplicable
-			return nil
-		}
-		if why == "" {
-			why = "its state can't be read"
-		}
-		return refuse(retaskStateUnknown, "niwa can't tell whether session %s is still running: %s", c.SessionID, why)
-	}
-	return refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running")
+// cleanupSharing is the workspace's session records, read once: the other
+// ones that name the instance, by its name or its stored path, or err when
+// they can't all be read or placed.
+type cleanupSharing struct {
+	mappings []workspace.SessionMapping
+	err      error
 }
 
-// cleanupSharedCheck refuses instance-shared when another session record
-// names the same instance, by its name or its stored path, and that session
-// is live or its state can't be read. A record whose session is gone is
-// left alone. It returns the session ids the gate is told map to the
-// instance: the session's own and every gone one's.
-func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
+func readCleanupSharing(c sessionCandidate) cleanupSharing {
 	mappings, err := workspace.ListSessionMappings(c.WorkspaceRoot)
 	if err != nil {
-		return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "the workspace's session records can't be read, so niwa can't tell whether another session uses instance %s", c.InstanceName)
+		return cleanupSharing{err: fmt.Errorf("the workspace's session records can't be read, so niwa can't tell whether another session uses instance %s", c.InstanceName)}
 	}
 	if why := unplacedMapping(mappings, c.InstancePath); why != "" {
-		return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "niwa can't tell whether another session uses instance %s: %s", c.InstanceName, removal.ScrubEvidence(why, unitEvidenceMax))
+		return cleanupSharing{err: fmt.Errorf("niwa can't tell whether another session uses instance %s: %s", c.InstanceName, removal.ScrubEvidence(why, unitEvidenceMax))}
 	}
-	ids := []string{c.SessionID}
-	now := time.Now()
+	var s cleanupSharing
 	for _, m := range mappings {
 		if m.SessionID == c.SessionID {
 			continue
 		}
 		sameName := m.InstanceName != "" && m.InstanceName == c.InstanceName
 		samePath := m.InstancePath != "" && cleanupStoredPath(m.InstancePath) == c.InstancePath
-		if !sameName && !samePath {
+		if sameName || samePath {
+			s.mappings = append(s.mappings, m)
+		}
+	}
+	return s
+}
+
+// names reports whether a session record for session names the instance.
+func (s cleanupSharing) names(session string) bool {
+	for _, m := range s.mappings {
+		if m.SessionID == session {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanupReadEntry reads the session's state the way its agent's declaration
+// says to and records in plan what happens to the agent's entry. An agent
+// whose entry is removed with the session (record presence) is read from the
+// listing and its job record; an agent that keeps its records (record
+// activity) through sessionState, as reap reads it. Everything that blocks
+// the cleanup goes to b: a running session is session-running, suggesting the
+// stop command; another session listed in the instance is instance-shared; a
+// state that can't be read is state-unknown, and a short id Claude Code lists
+// for another session too is short-id-shared, as for stop. The job directory
+// is checked only for an entry claude rm could be given, running or not, and
+// named as not checked otherwise.
+func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) {
+	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	running := func(row claudeSessionRow) {
+		b.running = true
+		b.namesSession(row)
+		b.refuse(cleanupSessionRunning, "session %s is still running; stop it first with %s %s", c.SessionID, b.stopPrefix, c.SessionID)
+	}
+
+	switch spec.Records.Liveness {
+	case agentplan.LivenessRecordPresence:
+		rows, err := listClaudeSessionsFunc(ctx)
+		if err != nil {
+			b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running; %s", c.SessionID, cleanupRunAgain)
+			b.skip("Claude Code's session listing couldn't be read", cleanupCheckListed, cleanupCheckJobDir)
+			return
+		}
+		plan.unplaced = unplacedRunningSession(rows, c.InstancePath)
+		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
+		if jobsDir != "" {
+			js.State, js.Err = readJobStateChecked(jobsDir, c.SessionID)
+		}
+		obs := observeWorker(rows, js, workspace.SessionMapping{
+			SessionID:    c.SessionID,
+			Handle:       c.ShortID,
+			InstancePath: c.InstancePath,
+		})
+		if obs.LiveProcess {
+			running(obs.Row)
+		}
+		for _, s := range obs.Strays {
+			b.namesSession(s)
+			b.refuse(cleanupInstanceShared, "Claude Code lists %s working in instance %s; %s", otherSession(s.SessionID), c.InstanceName, b.strayWayOut(s.SessionID, s.ID, others.names(s.SessionID)))
+		}
+		unremovable := true
+		switch {
+		case jobsDir == "":
+			why := "the home directory can't be resolved"
+			if removal.HomeOverrideRefused(spec.Records, os.Getenv) {
+				why = spec.Records.HomeEnv + " is set to a path that isn't absolute"
+			}
+			b.refuse(retaskStateUnknown, "%s, so session %s's job record can't be read; %s", why, c.SessionID, cleanupStoreWayOut(spec.Records))
+		case obs.JobStateKind == jobStateUnreadable:
+			b.refuse(retaskStateUnknown, "session %s's job record can't be read; %s", c.SessionID, cleanupRunAgainPerson)
+		case c.ShortID != "" && obs.SharedShortID:
+			b.refuse(stopShortIDShared, "Claude Code lists short id %s for another session too, so Claude Code's removal by that short id could remove that one; a person removes the session's entry in Claude Code, then %s", c.ShortID, cleanupRunAgain)
+		case obs.Listed && c.ShortID == "":
+			b.refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to remove its entry by; a person removes it in Claude Code, then %s", c.SessionID, cleanupRunAgain)
+		case obs.Listed && !obs.ShortIDMatches:
+			b.refuse(retaskStateUnknown, "Claude Code lists session %s under another short id than %s; a person removes its entry in Claude Code, then %s", c.SessionID, c.ShortID, cleanupRunAgain)
+		case obs.Listed:
+			plan.removeEntry = true
+			unremovable = false
+		case obs.JobStateKind == jobStateMissing:
+			plan.entryOutcome = cleanupAlreadyGone
+			unremovable = false
+		default:
+			b.refuse(retaskStateUnknown, "Claude Code doesn't list session %s, yet its job record is still there; %s", c.SessionID, cleanupRunAgainPerson)
+		}
+		if unremovable {
+			b.skip("niwa can't tell which entry Claude Code's removal would act on", cleanupCheckJobDir)
+		}
+
+	case agentplan.LivenessRecordActivity:
+		verdict, why := sessionState(c.Agent, c.SessionID, jobsDir, c.InstancePath, time.Now())
+		// The agent keeps its records whatever happens to the session, so
+		// there is no entry of its own to remove.
+		plan.entryOutcome = cleanupNotApplicable
+		switch verdict {
+		case sessionIsLive:
+			running(claudeSessionRow{})
+		case sessionIsGone:
+		default:
+			if why == "" {
+				why = "its state can't be read"
+			}
+			wayOut := cleanupRunAgain
+			if jobsDir == "" {
+				wayOut = cleanupStoreWayOut(spec.Records)
+			}
+			b.refuse(retaskStateUnknown, "niwa can't tell whether session %s is still running: %s; %s", c.SessionID, why, wayOut)
+		}
+
+	default:
+		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellToken(c.InstanceName))
+	}
+}
+
+// cleanupSharedCheck adds to b each other session whose record names the
+// instance and that isn't gone: instance-shared for one that is live and
+// state-unknown for one whose state can't be read. A session b already names
+// isn't named again, and a record whose session is gone is left alone. It
+// returns the session ids the gate is told map to the instance, the session's
+// own and every other one that is gone. With one that isn't, the gate isn't
+// asked.
+func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlockers) []string {
+	if others.err != nil {
+		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
+		return nil
+	}
+	ids := []string{c.SessionID}
+	now := time.Now()
+	for _, m := range others.mappings {
+		if b.named[m.SessionID] && workspace.ValidSessionID(m.SessionID) {
 			continue
 		}
 		jobsDir := ""
@@ -623,86 +717,93 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 					if why == "" {
 						why = "niwa can't find the agent's session records"
 					}
-					return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "niwa can't tell whether another session uses instance %s: %s", c.InstanceName, why)
+					b.refuse(retaskStateUnknown, "niwa can't tell whether another session uses instance %s: %s; %s", c.InstanceName, why, cleanupStoreWayOut(spec.Records))
+					continue
 				}
 			}
 		}
-		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict == sessionIsUnreadable {
+		switch verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
+		case sessionIsGone:
+			ids = append(ids, m.SessionID)
+		case sessionIsUnreadable:
 			// Nothing was found: the other session's state couldn't be read.
-			other := "another session"
-			if workspace.ValidSessionID(m.SessionID) {
-				other = "session " + m.SessionID
-			}
-			return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s", other, c.InstanceName)
-		} else if verdict != sessionIsGone {
-			// The other record's session id is quoted only when it passes
-			// the check; otherwise both texts say "another session".
-			other := "another session"
-			if workspace.ValidSessionID(m.SessionID) {
-				other = "session " + m.SessionID
-			}
-			return nil, workerRefuse(verbCleanup, target, cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone", other, c.InstanceName)
+			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, cleanupRunAgainPerson)
+		default:
+			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
 		}
-		ids = append(ids, m.SessionID)
 	}
-	return ids, nil
+	return ids
+}
+
+// cleanupEnded is whether the gate hears that the sessions mapped to the
+// instance at dir have ended: readSessionsEnded over the session store as it
+// is now and listing, the process listing just taken. A running session whose
+// directory can't be told from the instance's withholds it.
+func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) endedReading {
+	if p.unplaced != "" {
+		return endedReading{Why: p.unplaced}
+	}
+	mappings, unread, err := workspace.ReadSessionStore(root)
+	if err != nil {
+		return endedReading{Why: "the session store can't be read again: " + err.Error()}
+	}
+	var processes func() *removal.Listing
+	if p.onDisk {
+		processes = func() *removal.Listing { return listing }
+	}
+	return readSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now())
 }
 
 // cleanupInstance runs the last checks and then removes. The checks, in
-// order: the before-removal gate, a process listing, the unpushed-work scan,
-// the linked worktrees' recheck (each one's configuration read again and a
-// fresh status taken), a second process listing and, when claude rm is to
-// remove the agent's entry, the job-directory vet on the row it will act on,
-// through cc. A check that refuses removes nothing. Only once every check has
-// passed does the removal run: the agent's entry through the guarded claude
+// order: a process listing, the before-removal gate (told the sessions have
+// ended only once the listing and readSessionsEnded say so), the
+// unpushed-work scan, the linked worktrees' recheck (each one's configuration
+// read again and a fresh status taken), a second process listing and, when
+// claude rm is to remove the agent's entry, the job-directory vet on the row
+// it will act on, through cc. A check that refuses removes nothing, and the checks after it
+// still run: b takes what each one finds and names the ones that couldn't be
+// made. The recheck and the second listing guard a removal that is about to
+// start, so they are made only when nothing blocks it. Only once every check
+// has passed does the removal run: the agent's entry through the guarded claude
 // rm, which refuses a session that is running again, then the linked
 // worktrees and the instance directory, then the session record. A removal
 // step that fails stops there and refuses cleanup-incomplete, with every
 // record's outcome and, when --discard-unpushed was given and the removal of
 // the worktrees and the instance directory had started, the unpushed work the
 // scan found.
-func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, errOut io.Writer) (cleanupResult, error) {
-	refuse := func(state, format string, args ...any) (cleanupResult, error) {
-		return cleanupResult{}, workerRefuse(verbCleanup, target, state, format, args...)
-	}
+func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
 	root, dir := c.WorkspaceRoot, c.InstancePath
 
-	// listingRefusal is the refusal a process listing gives: state-unknown
-	// when it can't be read, instance-in-use when a live process is in the
-	// instance. The first and the second listing word it the same way.
-	listingRefusal := func(env *removal.Env) error {
-		listing := listProcessesFunc(ctx, env)
+	// reportProcesses reports a listing already taken: state-unknown when it
+	// can't be read, instance-in-use when a live process is in the instance.
+	// checkProcesses takes a listing and reports it at once. The first
+	// listing is taken before the gate and reported after its answer; the
+	// second goes through checkProcesses. Both are worded the same way.
+	reportProcesses := func(listing *removal.Listing) {
 		if listing == nil || listing.Err != nil {
-			return workerRefuse(verbCleanup, target, retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s; nothing was removed", c.InstanceName)
+			b.refuse(retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
+			return
 		}
-		if procs := listing.Within(dir); len(procs) > 0 {
-			return workerRefuse(verbCleanup, target, cleanupInstanceInUse, "process %d is still using instance %s; nothing was removed", procs[0].PID, c.InstanceName)
-		}
-		return nil
+		b.processes(listing.Within(dir))
+	}
+	checkProcesses := func(env *removal.Env) {
+		reportProcesses(listProcessesFunc(ctx, env))
 	}
 
 	// cleanupRecheck reads again what the scan read of the instance's
 	// worktrees and lists the processes a second time. A change found since
 	// the scan is held; a read that failed is could-not-check, and says only
 	// that it couldn't be read again.
-	cleanupRecheck := func(worktrees *destroyWorktrees, env *removal.Env) error {
+	cleanupRecheck := func(worktrees *destroyWorktrees, env *removal.Env) {
 		if err := worktrees.recheck(ctx); err != nil {
 			if refusalAnswerOf(err) == clidoc.AnswerHeld {
-				_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s changed after the scan; nothing was removed", c.InstanceName)
-				return withAnswer(refusal, clidoc.AnswerHeld)
+				b.refuseAnswered(clidoc.AnswerHeld, retaskStateUnknown, "a worktree in instance %s changed after the scan; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
+				return
 			}
-			_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s couldn't be read again after the scan; nothing was removed", c.InstanceName)
-			return withAnswer(refusal, clidoc.AnswerCouldNotCheck)
+			b.refuseAnswered(clidoc.AnswerCouldNotCheck, retaskStateUnknown, "a worktree in instance %s couldn't be read again after the scan; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
+			return
 		}
-		return listingRefusal(env)
-	}
-
-	// The gate is asked with destroy's step: to the workspace's command a
-	// cleanup is a destroy of one instance.
-	gate := newRemovalGate(root, removeStepDestroy, errOut)
-	if allowed, reason := gate.check(dir, p.sessionIDs); !allowed {
-		res, err := refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes))
-		return res, withAnswer(err, gateAnswerOf(gate))
+		checkProcesses(env)
 	}
 
 	var (
@@ -722,10 +823,45 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		defer env.Close()
 	}
 
+	// No process may be left in the instance. The first listing is taken
+	// before the gate, which hears whether the sessions ended, and what it
+	// finds is reported after the gate's answer.
+	var listing *removal.Listing
+	if p.onDisk {
+		listing = listProcessesFunc(ctx, env)
+	}
+
+	// The gate is asked with destroy's step: to the workspace's command a
+	// cleanup is a destroy of one instance. Nothing says the command only
+	// answers, so it isn't run when the checks of the instance's sessions
+	// found anything; a process or unpushed work in the instance doesn't keep
+	// it from being asked. A workspace that declares no command has no check
+	// to name. The session was read stopped or gone before this, and every
+	// other one mapped here gone; the gate hears the sessions ended only when
+	// the reading retire decides by agrees.
+	gate := newRemovalGate(root, removeStepDestroy, errOut)
+	if gate.active() {
+		if b.blocked() {
+			b.skip("it is asked only once nothing about the instance's sessions blocks the cleanup", cleanupCheckGate)
+		} else {
+			ended := cleanupEnded(root, dir, p, listing)
+			if allowed, reason := gate.checkEnded(dir, p.sessionIDs, ended.Ended); !allowed {
+				detail := scrubGateText(reason, maxCleanupGateReasonBytes)
+				if ended.Why != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
+					detail += "; " + withheldReason(ended.Why)
+				}
+				b.refuseAnswered(gateAnswerOf(gate), cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s; once that is settled, %s", c.InstanceName, detail, cleanupRunAgain)
+			}
+		}
+	}
+	if p.onDisk {
+		reportProcesses(listing)
+	}
+
 	// The job-directory vet claude rm makes, run here as destroy and the pass
 	// run it before their first removal: the judgment below reads the
-	// directory it passed. One that fails refuses after every other check, so
-	// each check's own refusal word comes first. claude rm still lists the
+	// directory it passed. One that fails is reported after every other check,
+	// so each check's own refusal word comes first. claude rm still lists the
 	// session and vets the directory again right before its call.
 	if p.removeEntry {
 		rows := []claudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
@@ -734,10 +870,10 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		}
 	}
 
-	if p.onDisk {
-		if err := listingRefusal(env); err != nil {
-			return cleanupResult{}, err
-		}
+	// judge is the unpushed-work scan and the removal rule's judgment of the
+	// instance. It stops at a scan that can't finish, since what comes after
+	// reads what the scan found.
+	judge := func() {
 
 		// The instance's releases, read once at its own path under the
 		// lock, bound to the creation time its state records. One that
@@ -748,8 +884,13 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			releases = release.Load(home, root, filepath.Base(dir), created)
 		}
 
-		worktrees = newDestroyWorktrees(ctx, root, dir, false)
-		defer worktrees.close()
+		unfinished := func(format string, rest ...string) {
+			b.refuse(retaskStateUnknown, format+"; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
+			if len(jobs) > 0 {
+				rest = append(rest, cleanupCheckJobWork)
+			}
+			b.skip("the unpushed-work scan couldn't finish", rest...)
+		}
 		scan, err := workspace.ScanInstance(dir,
 			workspace.WithReleases(releases),
 			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
@@ -758,11 +899,13 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
-			return refuse(retaskStateUnknown, "the scan of instance %s couldn't finish", c.InstanceName)
+			unfinished("the scan of instance %s couldn't finish", cleanupCheckWorktrees, cleanupCheckRule)
+			return
 		}
 		findings, err := worktrees.scan(ctx)
 		if err != nil {
-			return refuse(retaskStateUnknown, "the scan of the worktrees in instance %s couldn't finish", c.InstanceName)
+			unfinished("the scan of the worktrees in instance %s couldn't finish", cleanupCheckRule)
+			return
 		}
 		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
 
@@ -778,17 +921,25 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
 			if !p.discard {
-				return cleanupResult{}, &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
+				return
 			}
 			waived = refusal.waived()
 		}
+	}
+
+	if p.onDisk {
+		worktrees = newDestroyWorktrees(ctx, root, dir, false)
+		defer worktrees.close()
+		judge()
 
 		// The worktrees' recheck, split from their removal so it runs before
 		// the first removal of any kind, then a second listing, so a process
 		// that started in the instance during the scan keeps everything. The
-		// same re-read runs again once the marker is flipped.
-		if err := cleanupRecheck(worktrees, env); err != nil {
-			return cleanupResult{}, err
+		// same re-read runs again once the marker is flipped. A cleanup that
+		// is already blocked removes nothing, so it needs neither.
+		if !b.blocked() {
+			cleanupRecheck(worktrees, env)
 		}
 	} else if len(jobs) > 0 {
 		// The instance is gone and the session isn't: its job directory is
@@ -796,10 +947,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		refusal := newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, judgeJobDirsAlone(ctx, env, root, dir, jobs)).
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
-			if !p.discard {
-				return cleanupResult{}, &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+			if p.discard {
+				waived = refusal.waived()
+			} else {
+				b.add(&handRefusalError{refusal: refusal, tty: IsStdinTTY()})
 			}
-			waived = refusal.waived()
 		}
 	}
 	jobLosses := waivedLosses(jobWaived(waived))
@@ -808,8 +960,18 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if vetErr != nil {
 		// A vet that couldn't finish is state-unknown; one that found
 		// something is held, whatever word the reason carries.
-		_, refusal := refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(vetErr.Error(), 400), c.ShortID, vetRemedy(vetErr))
-		return cleanupResult{}, withAnswer(refusal, vetAnswer(vetErr))
+		answer, wayOut := vetAnswer(vetErr), vetRemedy(vetErr)
+		if wayOut == "" {
+			wayOut = "; a person settles that in the session's job directory, then " + cleanupRunAgain
+			if answer == clidoc.AnswerCouldNotCheck {
+				wayOut = "; " + cleanupRunAgainPerson
+			}
+		}
+		b.refuseAnswered(answer, retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(vetErr.Error(), 400), c.ShortID, wayOut)
+		b.skip("the job directory failed its check", cleanupCheckJobWork)
+	}
+	if err := b.refusal(); err != nil {
+		return cleanupResult{}, err
 	}
 
 	restoreMarker := func() {}
@@ -821,11 +983,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		// so a process that started in the instance during the scan keeps
 		// everything. A re-read that finds something restores the marker.
 		restoreMarker, err = beginRemoval(dir, func() error {
-			return cleanupRecheck(worktrees, env)
+			cleanupRecheck(worktrees, env)
+			return b.refusal()
 		})
 		if err != nil {
-			var wr *workerRefusal
-			if !errors.As(err, &wr) {
+			if !b.blocked() {
 				// The flip itself failed: nothing was removed.
 				return cleanupResult{}, withAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
 			}

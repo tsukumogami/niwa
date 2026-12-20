@@ -92,6 +92,24 @@ func TestResolveRefsLooseAndPacked(t *testing.T) {
 	wantRef(t, "loose branch, unreadable packed-refs", refOps("b1", bad), shellops.Unresolved)
 }
 
+// TestResolveRefsResolvedOnly: a target marked ResolvedOnly still gives
+// tag-push for a name that is a tag, and nothing where another target is
+// unresolved. Beside an unmarked target of the same name, the unmarked one
+// still counts.
+func TestResolveRefsResolvedOnly(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, ".git", "refs", "tags", "v1"), testSHA)
+	marked := func(name, dir string) shellops.RefTarget {
+		return shellops.RefTarget{Name: name, Remote: "origin", Dir: dir, ResolvedOnly: true}
+	}
+	wantRef(t, "a tag", ResolveRefs([]shellops.RefTarget{marked("v1", repo)}), shellops.TagPush)
+	wantRef(t, "an unknown name", ResolveRefs([]shellops.RefTarget{marked("nosuch", repo)}), "")
+	wantRef(t, "outside a repository", ResolveRefs([]shellops.RefTarget{marked("v1", t.TempDir())}), "")
+	plain := marked("nosuch", repo)
+	plain.ResolvedOnly = false
+	wantRef(t, "an unknown name, both", ResolveRefs([]shellops.RefTarget{marked("nosuch", repo), plain}), shellops.Unresolved)
+}
+
 // TestResolveRefsGitdirFile: a checkout whose .git is a gitdir: file (a
 // linked worktree) reads refs from the common directory its commondir names.
 func TestResolveRefsGitdirFile(t *testing.T) {

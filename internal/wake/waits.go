@@ -43,7 +43,12 @@ type Item struct {
 	Sessions []string // a session item's session names
 	Ref      string   // a checks item's pull request URL, as printed
 	Checks   []string // a checks item's check names, as printed
+	Task     string   // a task item's label, as printed
 	Met      bool
+	// Done is koto's met for a task item: true only when the document says
+	// so. A task item never counts as met for a wake, but one not done keeps
+	// a live session from being stopped, since the stop would end the task.
+	Done bool
 	// Pull is a checks item's pull request, set only by the wake pass once
 	// it has validated Ref; zero otherwise. The turn names a checks item
 	// from Pull alone.
@@ -123,6 +128,8 @@ type itemDoc struct {
 	At       string   `json:"at"`
 	Needs    []string `json:"needs"`
 	Sessions []string `json:"sessions"`
+	// Task is raw for the same reason as Ref and Checks.
+	Task json.RawMessage `json:"task"`
 	// Ref and Checks are raw so a value of the wrong kind leaves the item
 	// unknown to the wake pass rather than failing the whole read.
 	Ref    json.RawMessage `json:"ref"`
@@ -229,6 +236,11 @@ func ReadWaits(doc []byte, sessionID string) Answer {
 		switch it.Kind {
 		case "time", "need", "session":
 			item.Met = string(bytes.TrimSpace(it.Met)) == "true"
+		case "task":
+			if json.Unmarshal(it.Task, &item.Task) != nil {
+				item.Task = ""
+			}
+			item.Done = string(bytes.TrimSpace(it.Met)) == "true"
 		}
 		if item.Kind == "time" && item.Met {
 			if _, err := time.Parse(time.RFC3339, it.At); err != nil {

@@ -20,11 +20,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -139,19 +140,18 @@ copy.
 
 The target can also name a review niwa watch staged, by its handle, its
 session id or its short id: retask then sends the review session your prompt
-as its next turn, a follow-up, byte for byte after the authority block. A
-follow-up runs under the containment a review's continuation runs under: it
-checks the review's launch options and instance settings against the digests
-its staged record holds, and re-applies the review's settings. The only change
-to the staged record is its settings digest, when that re-apply rewrote
-.claude/settings.json, so the review's draft, drafted commit and dispatched
-head stay as they were. It refuses, sending nothing and leaving the review as
-it was, a review instance another niwa command holds (review-locked), a review
-in the middle of a turn (review-working), a record with no session id
-(no-session-id) or no launch options digest (invalid-record, until a niwa
-watch pass records one), saved options that changed (options-drift) and
-instance settings that changed (settings-drift). --interrupt is refused for a
-review.
+as its next turn, a follow-up, byte for byte. A follow-up runs under the
+containment a review's continuation runs under: it checks the review's launch
+options and instance settings against the digests its staged record holds, and
+re-applies the review's settings. The only change to the staged record is its
+settings digest, when that re-apply rewrote .claude/settings.json, so the
+review's draft, drafted commit and dispatched head stay as they were. It
+refuses, sending nothing and leaving the review as it was, a review instance
+another niwa command holds (review-locked), a review in the middle of a turn
+(review-working), a record with no session id (no-session-id) or no launch
+options digest (invalid-record, until a niwa watch pass records one), saved
+options that changed (options-drift) and instance settings that changed
+(settings-drift). --interrupt is refused for a review.
 
 --json prints one niwa.retask/v1 document on a delivered retask and one
 niwa.refusal/v1 document on a refusal, whose reason is the state word.
@@ -257,6 +257,18 @@ const (
 	retaskInstanceGone     = "instance-gone"
 	retaskInstanceOccupied = "instance-occupied"
 	retaskTranscriptGone   = "transcript-gone"
+	// retaskTranscriptDirGone is a session whose transcript is whole and
+	// whose directory, a worktree since removed, is gone: a wake from
+	// anywhere else wouldn't find it.
+	retaskTranscriptDirGone = "transcript-dir-gone"
+	// retaskHooksMissing is a session that can only be continued in a
+	// directory where the hooks the workspace configuration declares, a tool
+	// gate among them, aren't all in force (checkStartDirHooks).
+	retaskHooksMissing = "hooks-missing"
+	// retaskDirNotTrusted is a session that can only be continued in a
+	// directory Claude Code won't start in, because its user configuration
+	// trusts neither it nor its repository (checkStartDirTrust).
+	retaskDirNotTrusted    = "dir-not-trusted"
 	retaskJobEntryGone     = "job-entry-gone"
 	retaskStateUnknown     = "state-unknown"
 	retaskHeldForPerson    = "held-for-person"
@@ -294,6 +306,9 @@ var retaskStateWords = []string{
 	retaskInstanceGone,
 	retaskInstanceOccupied,
 	retaskTranscriptGone,
+	retaskTranscriptDirGone,
+	retaskHooksMissing,
+	retaskDirNotTrusted,
 	retaskJobEntryGone,
 	retaskStateUnknown,
 	retaskHeldForPerson,
@@ -356,8 +371,10 @@ const (
 	// met item its turn (wake.go). It runs the CLI's checks for a worker
 	// with a launch record, and its hooks (wake_hooks.go) read the switch
 	// and the wait again and write the session's wake record, all under the
-	// instance lock. It never stops a live idle session, and is never given
-	// --interrupt.
+	// instance lock. It never stops a live idle or busy session, and is never
+	// given --interrupt. The one live session it stops is one waiting on a
+	// person, on a host a person armed, to clear a question dialog whose need
+	// was settled elsewhere; its hooks decide which dialog that is.
 	retaskCallerWake = "wake"
 	// retaskCallerReviewFollowup is niwa retask handing a niwa watch review a
 	// person's follow-up (review_followup.go). Its target is a staged review,
@@ -393,6 +410,36 @@ const (
 	// authority change.
 	retaskNotDispatched = clidoc.ReasonNotDispatched
 )
+
+// wakeStopArmed reports whether this host's observer is armed, under the
+// armed marker's strict read: the condition retaskCore holds the wake to,
+// whatever its hooks decided, before it stops a live waiting session. A var
+// so a test can answer it.
+var wakeStopArmed = func() bool {
+	_, err := observe.ReadArmed(userHomeDir())
+	return err == nil
+}
+
+// wakeStopDialogRefusal is retaskCore's own check of the dialog a wake would
+// clear, read fresh from the transcript at path: nil when every open call is
+// an AskUserQuestion, and otherwise the refusal. A transcript that can't be
+// read is cant-tell; no open call, or any other open call (a permission
+// prompt's tool call, ExitPlanMode), is running.
+func wakeStopDialogRefusal(path string) *retaskHookRefusal {
+	calls, err := readPendingCallsFunc(path)
+	if err != nil {
+		return &retaskHookRefusal{Reason: wakeReasonCantTell, Detail: fmt.Sprintf("the session's open dialog can't be read from its transcript (%v), so the wake pass doesn't stop it", err)}
+	}
+	if len(calls) == 0 {
+		return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: "the session is waiting on a person with no open question dialog; the wake pass doesn't stop it"}
+	}
+	for _, call := range calls {
+		if call.Name != "AskUserQuestion" {
+			return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the session is waiting on a %s call, not a question dialog; the wake pass never clears a permission prompt or a plan approval", safeText(call.Name))}
+		}
+	}
+	return nil
+}
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
@@ -555,6 +602,17 @@ type workerSnapshot struct {
 	// Proc is the process behind Row's pid, with its start time, and zero when
 	// there is none.
 	Proc workerProcess
+	// WakeDir is the directory the worker's transcript belongs to, where the
+	// wake starts. Empty means the instance root.
+	WakeDir string
+}
+
+// wakeDir is where the wake starts: WakeDir, or the instance root.
+func (s workerSnapshot) wakeDir() string {
+	if s.WakeDir != "" {
+		return s.WakeDir
+	}
+	return s.View.InstancePath
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
@@ -870,8 +928,9 @@ type retaskRun struct {
 	// wakeOut holds the wake's standard error once the wake has run, and is
 	// nil before it.
 	wakeOut *wakeTail
-	// transcript is the worker's transcript path.
-	transcript string
+	// transcript is the worker's transcript path, and wakeDir the directory
+	// it belongs to (findWorkerTranscript).
+	transcript, wakeDir string
 	// pending are the calls the transcript's last turn left unanswered when
 	// classify read it before the stop, which the stop note names and which
 	// are label evidence only. A read that failed leaves it empty.
@@ -906,11 +965,12 @@ type retaskRun struct {
 //     session, then ask the deliverer whether it accepts the state;
 //  4. check the saved options and the permission policy (the CLI), run
 //     PreStop (watch), or both in that order (the observer);
-//  5. for a live worker, list and classify it again unless it is busy under
-//     --interrupt (recheckBeforeStop), and refuse when a turn started or
-//     anything else changed since step 3; stop it by its short id after
-//     matching the row's full session id, and wait for the stop to settle,
-//     noting its time and the transcript's last turn id;
+//  5. for a live worker, list it, find its transcript and classify it again
+//     unless it is busy under --interrupt (recheckBeforeStop), and refuse
+//     when a turn started or anything else changed since step 3; stop it by
+//     its short id after matching the row's full session id, wait for the
+//     stop to settle, and find the transcript once more, noting the stop's
+//     time and the transcript's last turn id;
 //     then, for every worker, read the transcript again: the calls it still
 //     holds open are what the wake declines, labelled and composed into the
 //     task ahead of the caller's prompt;
@@ -1037,13 +1097,26 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
-		// The wake pass wakes only a stopped session: it never stops one. A
-		// live idle session may have background work a stop would kill, and
-		// stopping a session waiting on a person needs the armed observer,
-		// which the wake doesn't consult yet. Its PreStop and Accepts already
-		// refuse every live session; this guard holds whatever a hook does.
+		// The wake pass stops one live session only: one waiting on a person,
+		// to clear a dialog whose need was settled, and only on a host a
+		// person armed. A live idle session may have background work a stop
+		// would kill, and a busy one is mid-turn. Its PreStop decides which
+		// question dialog may be cleared (the need tags, the met items, the
+		// needs read); this guard holds the state, the arm and the kind of
+		// dialog whatever a hook does. A permission prompt or a plan approval
+		// is never cleared, so every open call the transcript shows must be
+		// an AskUserQuestion, read as the observer reads them, and a
+		// transcript that can't be read refuses.
 		if c.Kind == retaskCallerWake {
-			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
+			if snap.State != liveWaiting {
+				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
+			}
+			if !wakeStopArmed() {
+				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonNotArmed, Detail: "the wake pass stops a session waiting on a person only on a host a person armed with niwa observe arm"})
+			}
+			if refusal := wakeStopDialogRefusal(r.transcript); refusal != nil {
+				return r.hookFailed(refusal)
+			}
 		}
 		fresh, res, err := r.recheckBeforeStop(rows, &snap)
 		if err != nil {
@@ -1099,6 +1172,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		if res, err := r.checkHold(true); err != nil {
 			return res, err
 		}
+		// (5a') Where the transcript is now that nothing writes to it.
+		if res, err := r.relocateTranscript(); err != nil {
+			return res, err
+		}
+		snap.WakeDir = r.wakeDir
 		// (5c) The stop's time and the turn it left the transcript on, for a
 		// caller that finishes the wake later. A transcript that can't be
 		// read leaves the turn id empty.
@@ -1184,11 +1262,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 
 	// (8) The commit point. The deliverer sends the resume with the task and
 	// nothing else: nothing approves, denies or answers a call. A worker
-	// whose last turns ran in a niwa worktree is told which one, since the
-	// wake brings it back at the instance root.
+	// whose last turns ran in a niwa worktree is told which one, unless the
+	// wake brings it back there.
 	task := composeTask(noticeTask(c.Kind, notice, c.Prompt), r.declined, r.namesLost)
-	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" {
-		task = worktreeNote(wt) + task
+	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" && !pathWithin(workspace.CanonicalPath(snap.wakeDir()), workspace.CanonicalPath(wt)) {
+		task = worktreeNote(wt, v.InstancePath, snap.wakeDir()) + task
 	}
 	r.wakeOut = newWakeTail()
 	deliverErr := d.Deliver(ctx, snap, task, r.wakeOut)
@@ -1332,7 +1410,7 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 			return r.refuse(retaskInvalidRecord, "the id session %s runs under changed while retask was reading it", v.SessionID)
 		}
 	}
-	present, err := checkWorkerInstance(verbRetask, r.target, v.InstancePath, name, v.running())
+	present, transcript, err := checkWorkerInstance(verbRetask, r.target, v.InstancePath, name, v.running(), v.SessionID)
 	if err != nil {
 		return r.fail(err)
 	}
@@ -1346,8 +1424,55 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	if r.jobsDir == "" {
 		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(v.Spec.Records, home, os.Getenv))
 	}
-	r.transcript = sessionattach.TranscriptPath(home, v.InstancePath, v.running())
+	return r.useTranscript(transcript)
+}
+
+// useTranscript takes found as the worker's transcript and its directory as
+// where the wake starts.
+func (r *retaskRun) useTranscript(found sessiontranscript.Found) (retaskResult, error) {
+	v := r.v
+	// A review's own settings, its withheld permissions among them, are in
+	// the instance root's .claude, which Claude Code reads from the directory
+	// it starts in. So a review is only ever woken at the root. Only a
+	// review's view sets WithholdCredentials.
+	if v.WithholdCredentials && found.Dir != filepath.Clean(v.InstancePath) {
+		return r.refuse(retaskStateUnknown, "the transcript of review session %s is at %s, so a wake would start in %s, where the review's own settings don't apply%s", v.running(), found.Path, found.Dir, r.stoppedSuffix())
+	}
+	r.transcript, r.wakeDir = found.Path, found.Dir
 	return r.res, nil
+}
+
+// relocateTranscript looks the transcript up again, right before a live
+// worker's second classification and once it has stopped: Claude Code can have
+// moved it to a worktree's folder since the last look.
+func (r *retaskRun) relocateTranscript() (retaskResult, error) {
+	v := r.v
+	found, err := findWorkerTranscript(verbRetask, r.target, userHomeDir(), v.InstancePath, v.running(), v.SessionID)
+	if err != nil {
+		var wr *workerRefusal
+		if errors.As(err, &wr) {
+			wr.Detail += r.stoppedSuffix()
+		}
+		r.readCallsForRefusal(found.Path)
+		return r.fail(err)
+	}
+	res, err := r.useTranscript(found)
+	if err != nil {
+		r.readCallsForRefusal(found.Path)
+	}
+	return res, err
+}
+
+// readCallsForRefusal reads the open calls at path, where a refusal after the
+// stop found the transcript, or fails when it found none ("").
+// The read before the stop doesn't settle what the stop cut, and a refusal
+// here comes before decline's read. sayCallsUnread reports the failure.
+func (r *retaskRun) readCallsForRefusal(path string) {
+	if !r.res.Stopped {
+		return
+	}
+	_, err := readPendingCallsFunc(path)
+	r.callsUnread = err != nil
 }
 
 // checkBuild is step 2.
@@ -1370,12 +1495,32 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 	return r.res, nil
 }
 
+// turnOf reads whether a worker is waiting on a person and whether it is in
+// the middle of a turn, from its observation and the calls its transcript
+// leaves open.
+func turnOf(obs workerObservation, pending []sources.PendingCall) (waiting, busy bool) {
+	// A worker waiting on a person is one the job state or the listing reads
+	// as waiting, or whose transcript ends on a call that waits on a person.
+	waiting = obs.Activity == activityAwaitingInput || obs.Activity == activityAttached
+	for _, c := range pending {
+		if isPersonPromptTool(c.Name) {
+			waiting = true
+		}
+	}
+	// A job state that still reads working is idle only when nothing says
+	// otherwise, and a call with no result in the transcript does: the worker
+	// may be running it. A call that waits on a person was counted above.
+	openCall := obs.EndedWorking && len(pending) > 0 && !waiting
+	stopped := obs.JobStopped && !obs.LiveProcess
+	return waiting, (obs.Activity == activityBusy || openCall) && !stopped
+}
+
 // classify is step 3: the worker's row and job state, observed, then
 // retask's policy over the observation: a state or a refusal, then the stray
 // check.
 func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskResult, error) {
 	v := r.v
-	snap := workerSnapshot{View: v}
+	snap := workerSnapshot{View: v, WakeDir: r.wakeDir}
 	fail := func(state, format string, args ...any) (workerSnapshot, retaskResult, error) {
 		res, err := r.refuse(state, format, args...)
 		return snap, res, err
@@ -1427,17 +1572,10 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		r.pending = pending
 	}
 
-	// A worker waiting on a person is one the job state or the listing reads
-	// as waiting, or whose transcript ends on a call that waits on a person.
-	waiting := obs.Activity == activityAwaitingInput || obs.Activity == activityAttached
+	waiting, busy := turnOf(obs, r.pending)
 	r.waitingPrior = stopPriorAwaitingInput
 	if obs.Activity == activityAttached {
 		r.waitingPrior = stopPriorAttached
-	}
-	for _, c := range r.pending {
-		if isPersonPromptTool(c.Name) {
-			waiting = true
-		}
 	}
 
 	// The row's own status counts on its own: a worker Claude Code reports
@@ -1452,11 +1590,6 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		}
 	}
 
-	// A job state that still reads working is idle only when nothing says
-	// otherwise, and a call with no result in the transcript does: the worker
-	// may be running it. A call that waits on a person was counted above.
-	openCall := obs.EndedWorking && len(r.pending) > 0 && !waiting
-	busy := (obs.Activity == activityBusy || openCall) && !stopped
 	switch {
 	case waiting && obs.LiveProcess:
 		snap.State = liveWaiting
@@ -1509,6 +1642,12 @@ func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnaps
 		res, err := r.refuse(retaskStateUnknown, "could not list Claude Code's sessions again before the stop (%v), so retask didn't stop session %s", err, r.v.SessionID)
 		return nil, res, err
 	}
+	// The transcript can have moved to a worktree's folder since the first
+	// look. Read at the old path, a call the worker has open now would go
+	// unseen and the stop would cut it.
+	if res, err := r.relocateTranscript(); err != nil {
+		return nil, res, err
+	}
 	now, res, err := r.classify(fresh)
 	if err != nil {
 		return nil, res, err
@@ -1517,7 +1656,7 @@ func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnaps
 		res, err := r.refuse(retaskStateUnknown, "session %s changed while retask was checking it, from %s to %s or to another process, so retask didn't stop it; run it again", r.v.SessionID, snap.State, now.State)
 		return nil, res, err
 	}
-	snap.Row, snap.Activity = now.Row, now.Activity
+	snap.Row, snap.Activity, snap.WakeDir = now.Row, now.Activity, now.WakeDir
 	return fresh, r.res, nil
 }
 
@@ -1690,6 +1829,10 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 		return r.handleCopies(copies, before)
 	default:
 		r.res.Outcome = retaskUnconfirmed
+		if deliverErr != nil && r.wakeDir != filepath.Clean(v.InstancePath) && strings.Contains(r.wakeOut.String(), claudeNotTrusted) {
+			return r.refuse(retaskWakeUnconfirmed, "the worker is stopped, and Claude Code refused to start session %s again because it doesn't trust %s. %sTo have it trusted, %s",
+				v.SessionID, r.wakeDir, r.savedTaskNote(), startDirTrustRemedy(v.InstancePath, r.wakeDir)+".")
+		}
 		why := "Claude Code didn't show it running"
 		if deliverErr != nil {
 			why = fmt.Sprintf("the wake reported %v", deliverErr)
@@ -1977,6 +2120,15 @@ func (r *retaskRun) sayCallsUnread(err error) {
 	if wr.DocDetail != "" {
 		wr.DocDetail = strings.TrimSuffix(wr.DocDetail, ".") + ". " + callsUnreadNote
 	}
+}
+
+// savedTaskNote is what a run whose wake Claude Code refused says about the
+// task when Claude Code printed that it saved it, else "".
+func (r *retaskRun) savedTaskNote() string {
+	if !strings.Contains(r.wakeOut.String(), claudeSavedTask) {
+		return ""
+	}
+	return "Claude Code reported saving the task to deliver when the session next starts, so sending it again could deliver it twice. "
 }
 
 // actedNote is what a run whose wake ran says about the prompt.

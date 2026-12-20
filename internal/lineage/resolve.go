@@ -11,7 +11,7 @@ import (
 // every row of the rules is a table test.
 type Inputs struct {
 	SessionVar          string // the calling session: the launch spec's variable, else the id its session record names
-	CallerStripped      bool   // the caller ran in an agent session niwa couldn't verify: no calling session resolved, or (at the root) no caller key identifies it; see SourceStripped
+	CallerStripped      bool   // the caller ran in an agent session niwa couldn't verify: no calling session resolved, (at the root) no caller key identifies it, or the caller has no controlling terminal; see SourceStripped
 	ParentFromSet       bool
 	CwdInInstance       bool
 	NewestMappedSession string // "" when the instance has no mapping, or the instance came from --parent-from
@@ -146,7 +146,9 @@ func resolveParentDispatch(in Inputs) Link {
 		// unless a caller key bound the caller and that session's own
 		// mapping names the very dispatch the anchor does: then the key has
 		// already verified the link and the anchor only repeats it. An
-		// anchor naming any other dispatch stays handed.
+		// anchor naming any other dispatch stays handed. callerplace
+		// applies the same rule to entries written before this one
+		// (handedByKeyedSession); change the two together.
 		if keyBound(in) && authority.ValidDispatchID(in.RootMappedDispatch) && in.RootMappedDispatch == in.ParentDispatchID {
 			return Link{ID: in.ParentDispatchID, Source: SourceKeyed}
 		}

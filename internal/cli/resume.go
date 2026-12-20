@@ -24,12 +24,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -458,24 +458,23 @@ func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string
 
 // checkWorkerInstance is the instance check both verbs make once they hold
 // the instance's lock: whether the instance is there (present), refusing when
-// something else occupies its path, and whether the session's transcript is.
-func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID string) (bool, error) {
+// something else occupies its path, and where the session's transcript is
+// (findWorkerTranscript). sessionID is the id the session runs under, jobID
+// the one its job state is kept under.
+func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID, jobID string) (bool, sessiontranscript.Found, error) {
 	present, err := instancePresent(instancePath, instanceName)
 	if err != nil {
-		return false, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
+		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
 	}
 	home := userHomeDir()
 	if home == "" {
-		return false, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
+		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
 	}
-	transcript := sessionattach.TranscriptPath(home, instancePath, sessionID)
-	if _, err := os.Lstat(transcript); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, workerRefuse(verb, arg, retaskTranscriptGone, "the transcript of session %s is gone, so there is nothing to %s", sessionID, verb)
-		}
-		return false, workerRefuse(verb, arg, retaskTranscriptGone, "reading the transcript of session %s: %v", sessionID, err)
+	found, err := findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID)
+	if err != nil {
+		return false, found, err
 	}
-	return present, nil
+	return present, found, nil
 }
 
 func runResume(cmd *cobra.Command, args []string) error {
@@ -529,10 +528,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
-	present, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID)
+	present, transcript, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID, rec.SessionID)
 	if err != nil {
 		return refuse(err)
 	}
+	// Claude Code finds a session from the directory its transcript belongs
+	// to: the instance root, or the worktree its transcript was moved to.
+	launchDir := transcript.Dir
 	home := userHomeDir()
 
 	rows, err := listClaudeSessionsFunc(cmd.Context())
@@ -661,15 +663,27 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// An agent with no hook to hand the session its authority block again
 	// gets it ahead of the prompt, rendered for the mode it relaunches with.
 	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
-	// A Claude session's block comes back through its resume hook here. A
-	// retask wake shortly before may have left the marker that tells that
-	// hook to stay quiet; this launch's prompt doesn't carry the block, so
-	// the marker goes.
+	// A Claude session started at the instance root gets its block from the
+	// resume hook there. A retask wake shortly before may have left the
+	// marker that tells that hook to stay quiet, so the marker goes.
 	if !spec.AuthorityInPrompt {
 		_ = workspace.ClearWakeAuthority(root, rec.SessionID)
+		if launchDir != filepath.Clean(instancePath) {
+			// That hook is only in the instance root's settings, so a
+			// session started in a worktree gets no block from it. The
+			// prompt carries the block there instead, rendered for the mode
+			// it relaunches with. With no prompt there is nothing to carry
+			// it: sending the block alone would start a turn nobody asked
+			// for, so the person is told instead.
+			if sent != "" {
+				sent = dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, rec.DispatchID, mode)) + sent
+			} else {
+				fmt.Fprintf(stderr, "niwa: warning: session %s starts in %s, where no hook hands it its authority block, and there is no prompt to carry it; the session can read its grant with niwa authority check\n", rec.SessionID, launchDir)
+			}
+		}
 	}
 	if len(sent) > maxArgStringBytes {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
 	}
 
@@ -680,7 +694,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// resume-launch arguments before anything is restored.
 	argv := reentryResumeArgs(spec, resumeLaunch{
 		SessionID:      rec.SessionID,
-		Workdir:        instancePath,
+		Workdir:        launchDir,
 		PermissionMode: mode,
 		SessionName:    rec.SessionName,
 		Model:          rec.Model,
@@ -792,12 +806,19 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		rec.PermissionMode = mode
 	}
-	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
+	if err := resumeLaunchFunc(cmd.Context(), bin, argv, launchDir, env); err != nil {
 		unrecordMode()
 		unmap()
 		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
+		if launchDir != filepath.Clean(instancePath) && strings.Contains(err.Error(), claudeNotTrusted) {
+			trust := fmt.Sprintf("Claude Code doesn't trust %s, the directory the session has to start in; to have it trusted, %s", launchDir, startDirTrustRemedy(instancePath, launchDir))
+			return refuse(&documentedError{
+				err:    fmt.Errorf("niwa: error: launching the resumed worker: %w\n%s", err, trust),
+				detail: "launching the resumed worker failed: " + trust,
+			})
+		}
 		return refuse(&documentedError{
 			err:    fmt.Errorf("niwa: error: launching the resumed worker: %w", err),
 			detail: "launching the resumed worker failed; the agent's own message is on standard error",
@@ -822,7 +843,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// stale.
 	shortID := ""
 	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
-	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, instancePath, resumeCaptureTimeout, nil, 0); err != nil {
+	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
 		if id != rec.SessionID {

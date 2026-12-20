@@ -94,13 +94,15 @@ func loadAuthorityPolicy(dir string) (authority.Policy, []string, error) {
 	return p, warnings, nil
 }
 
-// policyLayers are the three config layers a policy is built from, and the
-// workspace root they were found under.
+// policyLayers are the three config layers a policy is built from, the
+// workspace root they were found under and the directory the overlay was read
+// from, empty without one.
 type policyLayers struct {
 	cfg           *config.WorkspaceConfig
 	overlay       *config.WorkspaceOverlay
 	global        *config.GlobalConfig
 	workspaceRoot string
+	overlayDir    string
 }
 
 // loadPolicyLayers finds the workspace containing dir and loads its base
@@ -124,11 +126,11 @@ func loadPolicyLayers(dir string) (policyLayers, error) {
 	if err != nil {
 		return policyLayers{}, err
 	}
-	overlay, err := workspace.ResolveAuthorityOverlay(workspaceRoot, sourceURL)
+	overlay, overlayDir, err := workspace.ResolveOverlayDir(workspaceRoot, sourceURL)
 	if err != nil {
 		return policyLayers{}, err
 	}
-	return policyLayers{cfg: result.Config, overlay: overlay, global: globalCfg, workspaceRoot: workspaceRoot}, nil
+	return policyLayers{cfg: result.Config, overlay: overlay, global: globalCfg, workspaceRoot: workspaceRoot, overlayDir: overlayDir}, nil
 }
 
 func runAuthorityPolicy(cmd *cobra.Command, args []string) error {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -133,15 +135,34 @@ func TestWatchDiscard1034_AnInstanceHoldingOnlyNiwasFilesIsRemoved(t *testing.T)
 	}
 }
 
-// TestWatchDiscard1034_AChangedNiwaFileKeepsTheInstance: once the session
-// changes the file niwa wrote, it is the session's work, and the instance
-// is kept on it.
-func TestWatchDiscard1034_AChangedNiwaFileKeepsTheInstance(t *testing.T) {
+// TestWatchDiscard1034_AChangedNiwaFileGoesWithTheInstance: the settings file
+// niwa wrote is in the digest taken at staging, so once it is changed discard
+// names it and deletes it with the instance. Every other removal still keeps
+// the instance on it.
+func TestWatchDiscard1034_AChangedNiwaFileGoesWithTheInstance(t *testing.T) {
 	d, rec := prewarmedReview(t)
 	writeTestFile(t, filepath.Join(rec.InstancePath, filepath.FromSlash(prewarmedLocalSettingsRel)),
 		"{\n  \"enabledPlugins\": {\n    \"tool@market\": true\n  },\n  \"permissions\": {\n    \"allow\": [\"Bash(make:*)\"]\n  }\n}\n")
 
-	assertDiscardKept(t, d, rec, prewarmedLocalSettingsRel)
+	if !keptByRule(io.Discard, d.root, rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}) {
+		t.Error("a removal that isn't discard doesn't keep the instance on the changed file")
+	}
+	assertDiscardNamedEdit(t, d, rec, prewarmedLocalSettingsRel)
+}
+
+// assertDiscardNamedEdit runs discard and checks that it named the edited
+// file rel before the removal and after it, and destroyed the instance.
+func assertDiscardNamedEdit(t *testing.T, d *discardEnv, rec watch.StagedRecord, rel string) {
+	t.Helper()
+	out, err := runDiscard(t, "github", true, "")
+	if err != nil || !slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("instance wasn't destroyed: %v, %v\n%s", err, *d.destroyed, out)
+	}
+	for _, want := range []string{"go with it: " + rel, "removed edited settings files " + rel} {
+		if !strings.Contains(out, want) {
+			t.Errorf("discard's output lacks %q:\n%s", want, out)
+		}
+	}
 }
 
 // TestWatchDiscard1034_AReplacedNiwaFileKeepsTheInstance: a link put where

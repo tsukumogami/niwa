@@ -485,6 +485,54 @@ func TestPromptCallFarBack(t *testing.T) {
 	}
 }
 
+// TestMovedTranscriptIsReadAfresh: the answer remembered for a transcript is
+// kept by path, so a session whose transcript moves to a worktree's folder is
+// read there. Only the path tells the two apart here: the moved file is the
+// same file, with the same size and modification time, and holds another call.
+func TestMovedTranscriptIsReadAfresh(t *testing.T) {
+	home := testHome(t, sessA)
+	jobs := jobsWith(t, map[string]string{sessA: `,"state":"working"`})
+	w := personWatcher(home, jobs, &fakeReader{listing: runner.Listing{Rows: []runner.Row{promptRow()}}})
+	paths := plantTranscript(t, w, map[string]string{sessA: transcriptWithCall})
+	wantCall := func(want string) {
+		t.Helper()
+		calls, err := w.pendingCalls(testMarker(sessA))
+		if err != nil || len(calls) != 1 || calls[0].ID != want {
+			t.Fatalf("pending calls = %+v, %v; want %s", calls, err, want)
+		}
+	}
+	old := paths[sessA]
+	info, err := os.Stat(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrite := func(path string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(strings.Replace(transcriptWithCall, "call-1", "call-9", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	promptPass(t, w, home)
+	wantCall("call-1")
+	// At the old path the rewrite goes unseen: this is the remembered answer
+	// the move has to get past.
+	rewrite(old)
+	wantCall("call-1")
+
+	moved := filepath.Join(t.TempDir(), filepath.Base(old))
+	if err := os.Rename(old, moved); err != nil {
+		t.Fatal(err)
+	}
+	rewrite(moved)
+	paths[sessA] = moved
+	promptPass(t, w, home)
+	wantCall("call-9")
+}
+
 // TestPromptRowAgainstTheTranscript walks a dispatched session at a
 // permission prompt through two passes for each row of the R1 table: the
 // first pass has no earlier transcript size and can't tell, and the second

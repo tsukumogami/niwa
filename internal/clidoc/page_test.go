@@ -257,8 +257,8 @@ func TestPageListsEveryWakeHoldReason(t *testing.T) {
 		pkg = append(pkg, r.Word)
 	}
 	compareSets(t, "wake hold reason", pkg, tableWords(lines))
-	if len(pkg) != 16 {
-		t.Errorf("%d wake hold reasons, want the 16 a wake record or log line can carry", len(pkg))
+	if len(pkg) != 20 {
+		t.Errorf("%d wake hold reasons, want the 20 a wake record or log line can carry", len(pkg))
 	}
 	onPage := pageRowMeanings(lines)
 	for _, r := range WakeHoldReasons() {
@@ -335,30 +335,80 @@ func TestPageListsEveryOverField(t *testing.T) {
 // The niwa.watch.draft/v1 section's table lists the document's JSON fields,
 // no more and no fewer, in the struct's order.
 func TestPageListsEveryWatchDraftField(t *testing.T) {
+	checkKindFields(t, KindWatchDraft, jsonFields(reflect.TypeOf(WatchDraft{})))
+}
+
+// The niwa.watch.discard/v1 section's tables list the document's fields, then
+// a review's, and the section names every step and outcome word.
+func TestPageListsEveryWatchDiscardFieldAndWord(t *testing.T) {
+	section := checkKindFields(t, KindWatchDiscard,
+		append(jsonFields(reflect.TypeOf(WatchDiscard{})), jsonFields(reflect.TypeOf(WatchDiscardReview{}))...))
+	for _, word := range append(WatchDiscardSteps(), WatchDiscarded, WatchKept) {
+		if !strings.Contains(section, "`"+word+"`") {
+			t.Errorf("the %s section doesn't name `%s`", KindWatchDiscard, word)
+		}
+	}
+}
+
+// checkKindFields checks that the tables of kind's section list exactly the
+// fields want, in that order, and returns the section's text.
+func checkKindFields(t *testing.T, kind string, want []string) string {
+	t.Helper()
 	lines := strings.Split(readPage(t), "\n")
 	start := -1
 	for i, l := range lines {
-		if l == "### "+KindWatchDraft {
+		if l == "### "+kind {
 			start = i + 1
 			break
 		}
 	}
 	if start < 0 {
-		t.Fatalf("the reference page has no %s section", KindWatchDraft)
+		t.Fatalf("the reference page has no %s section", kind)
 	}
-	var onPage []string
+	var onPage, section []string
 	for _, l := range lines[start:] {
 		if strings.HasPrefix(l, "#") {
 			break
 		}
+		section = append(section, l)
 		if m := regexp.MustCompile("^\\| `([a-z_]+)` \\|").FindStringSubmatch(l); m != nil {
 			onPage = append(onPage, m[1])
 		}
 	}
-	want := jsonFields(reflect.TypeOf(WatchDraft{}))
-	compareSets(t, "watch draft field", want, onPage)
+	compareSets(t, kind+" field", want, onPage)
 	if strings.Join(want, " ") != strings.Join(onPage, " ") {
 		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
+	}
+	return strings.Join(section, "\n")
+}
+
+// The niwa.watch.review/v1 section does the same for its document, and names
+// every field of a comment.
+func TestPageListsEveryWatchReviewField(t *testing.T) {
+	section := pageSection(t, readPage(t), "### "+KindWatchReview)
+	row := regexp.MustCompile("^\\| `([a-z_]+)` \\|")
+	var onPage []string
+	comments := ""
+	for _, l := range section {
+		if strings.HasPrefix(l, "### ") {
+			break // pageSection runs on to the next "## " heading
+		}
+		if m := row.FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+			if m[1] == "comments" {
+				comments = l
+			}
+		}
+	}
+	want := jsonFields(reflect.TypeOf(WatchReview{}))
+	compareSets(t, "watch review field", want, onPage)
+	if strings.Join(want, " ") != strings.Join(onPage, " ") {
+		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
+	}
+	for _, f := range jsonFields(reflect.TypeOf(ReviewComment{})) {
+		if !strings.Contains(comments, "`"+f+"`") {
+			t.Errorf("the comments row doesn't name a comment's %s", f)
+		}
 	}
 }
 
@@ -629,6 +679,10 @@ var reasonsThatKeepNothing = map[string]bool{
 	"instance-occupied": true,
 	"transcript-gone":   true,
 	"job-entry-gone":    true,
+	// A wake that can't start.
+	"transcript-dir-gone": true,
+	"hooks-missing":       true,
+	"dir-not-trusted":     true,
 	// A folder or workspace the command couldn't start in.
 	ReasonFolderMissing:    true,
 	ReasonMidRefresh:       true,

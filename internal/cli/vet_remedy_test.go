@@ -71,9 +71,9 @@ func TestDestroyVetRefusalKeepsTheWayOutPastTheScrubBound(t *testing.T) {
 }
 
 // TestCleanupVetRefusalKeepsTheWayOutPastTheScrubBound: the same failure
-// refuses cleanup state-unknown with nothing removed, and the refusal ends
-// with the whole way out, after the bounded text, in both the error and the
-// JSON document.
+// refuses cleanup state-unknown with nothing removed, and the refusal gives
+// the whole way out, after the bounded text, in both the error and the JSON
+// document. Only the check the failure kept from being made comes after it.
 func TestCleanupVetRefusalKeepsTheWayOutPastTheScrubBound(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
@@ -85,11 +85,12 @@ func TestCleanupVetRefusalKeepsTheWayOutPastTheScrubBound(t *testing.T) {
 	if !strings.Contains(wr.Detail, "so niwa won't ask Claude Code to remove session ") || !strings.Contains(wr.Detail, "; nothing was removed. ") {
 		t.Errorf("cleanup refused with %q", wr.Detail)
 	}
-	if !strings.HasSuffix(wr.Detail, ". "+way) {
-		t.Errorf("cleanup refused with %q; want it to end with the whole way out %q", wr.Detail, way)
+	notChecked := "not checked: " + cleanupCheckJobWork + " (the job directory failed its check)"
+	if want := ". " + way + "\n" + notChecked; !strings.HasSuffix(wr.Detail, want) {
+		t.Errorf("cleanup refused with %q; want it to end with %q", wr.Detail, want)
 	}
-	if !strings.HasSuffix(doc.Detail, ". "+way) {
-		t.Errorf("the refusal document's detail is %q; want it to end with the whole way out %q", doc.Detail, way)
+	if want := ". " + way + "; " + notChecked; !strings.HasSuffix(doc.Detail, want) {
+		t.Errorf("the refusal document's detail is %q; want it to end with %q", doc.Detail, want)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
