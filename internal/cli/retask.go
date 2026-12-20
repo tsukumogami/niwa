@@ -1393,8 +1393,8 @@ func (r *retaskRun) useTranscript(found sessiontranscript.Found) (retaskResult, 
 }
 
 // relocateTranscript looks the transcript up again, right before a live
-// worker's second classification and once it has stopped: the worker can have
-// entered a worktree since the last look, which moves its transcript.
+// worker's second classification and once it has stopped: Claude Code can have
+// moved it to a worktree's folder since the last look.
 func (r *retaskRun) relocateTranscript() (retaskResult, error) {
 	v := r.v
 	found, err := findWorkerTranscript(verbRetask, r.target, userHomeDir(), v.InstancePath, v.running(), v.SessionID)
@@ -1592,8 +1592,8 @@ func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnaps
 		res, err := r.refuse(retaskStateUnknown, "could not list Claude Code's sessions again before the stop (%v), so retask didn't stop session %s", err, r.v.SessionID)
 		return nil, res, err
 	}
-	// The worker can have entered a worktree since the first look, which moves
-	// its transcript. Read at the old path, a call it has open now would go
+	// The transcript can have moved to a worktree's folder since the first
+	// look. Read at the old path, a call the worker has open now would go
 	// unseen and the stop would cut it.
 	if res, err := r.relocateTranscript(); err != nil {
 		return nil, res, err

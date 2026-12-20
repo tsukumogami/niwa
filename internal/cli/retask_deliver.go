@@ -44,9 +44,9 @@ func defaultRetaskDeliverer(spec agentplan.LaunchSpec) deliverer {
 
 // resumeWakeDeliverer is the flagless wake: the agent's leading arguments, its
 // resume-launch arguments, the session id, a bare "--" and the prompt, run from
-// the directory the session's transcript belongs to (the instance root, or a
-// worktree the session moved into), and nothing else. Claude Code keeps a stopped background
-// session's launch options with its job and re-applies them on this wake; any
+// the directory the session's transcript belongs to (the instance root, or the
+// worktree Claude Code moved it to), and nothing else. Claude Code keeps a
+// stopped background session's launch options with its job and re-applies them on this wake; any
 // flag of niwa's own would make it start a copy instead. So the argv is built
 // through reentryResumeArgs with only the session id, the instance and the
 // prompt set, never through a launch path that adds flags.

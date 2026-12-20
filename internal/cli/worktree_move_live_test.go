@@ -3,8 +3,8 @@
 package cli
 
 // worktree_move_live_test.go shows where a worker lands when niwa continues it
-// after Claude Code moved its transcript to a worktree (niwa#1371). Run it
-// inside the probes' VM:
+// after it worked in a worktree, whether or not Claude Code moved its
+// transcript there (niwa#1371). Run it inside the probes' VM:
 //
 //	NIWA_LIVE_DISPOSABLE=1 NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 \
 //	  go test -tags live -count=1 -timeout 40m -run '^TestMovedWorkerIsContinuedInItsWorktree$' -v ./internal/cli/
@@ -72,20 +72,47 @@ type wmTrust struct {
 type wmProbe struct {
 	*mfProbe
 	trust wmTrust
+	// routes are the ways to move a transcript still worth trying, in order.
+	// Nil means all of them failed.
+	routes []wmRoute
 }
 
 // wmSession is a dispatched session and where it works.
 type wmSession struct {
 	*mfSession
-	instance, worktree string
+	instance string
+	// worktree is the first worktree it entered. In a moved session it is also
+	// the one its transcript has to be in, and second is the other one.
+	worktree, second string
+	// moved says which of the two cases this is, and transcript where the case
+	// needs the transcript to be.
+	moved      bool
+	transcript string
+	// firstToken is in the prompt it was dispatched with.
+	firstToken string
 }
 
-// TestMovedWorkerIsContinuedInItsWorktree dispatches workers whose script asks
-// for EnterWorktree, and checks that Claude Code moved the transcript, that
-// niwa retask and niwa resume continue the same session in the worktree, and
-// that the workspace's gate works there. It does so once with only what
-// trust_instances trusts and once with a trusted parent directory. It also
-// records what claude rm does to a worktree, with and without work in it.
+// worktrees are the worktrees s entered.
+func (s *wmSession) worktrees() []string {
+	if s.second == "" {
+		return []string{s.worktree}
+	}
+	return []string{s.worktree, s.second}
+}
+
+// TestMovedWorkerIsContinuedInItsWorktree dispatches workers that enter a
+// worktree and checks that niwa retask and niwa resume continue the same
+// session, with its conversation and the workspace's gate, in two cases:
+//
+//   - moved: Claude Code moved the transcript to the worktree's folder. The
+//     session has to continue in that worktree.
+//   - stayed: the transcript is still in the instance root's folder. The
+//     session continues from there, and retask's task names the worktree.
+//
+// A case whose transcript isn't where it needs it fails as not reached. The
+// moved case runs once with only what trust_instances trusts and once with a
+// trusted parent directory. The test also records what claude rm does to the
+// worktrees, with and without work in them.
 func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
 	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
 		t.Skip(reason)
@@ -107,16 +134,21 @@ func TestMovedWorkerIsContinuedInItsWorktree(t *testing.T) {
 	for _, trust := range []wmTrust{{name: "trust_instances", instances: true}, {name: "trusted_parent"}} {
 		t.Run(trust.name, func(t *testing.T) {
 			p := newWMProbe(t, live, trust)
-			t.Run("retask", p.retask)
-			t.Run("resume", p.resume)
-			if trust.instances {
-				t.Run("claude_rm_clean", func(t *testing.T) { p.claudeRm(t, false) })
-				t.Run("claude_rm_with_work", func(t *testing.T) { p.claudeRm(t, true) })
+			t.Run("moved_retask", func(t *testing.T) { p.retask(t, true) })
+			t.Run("moved_resume", func(t *testing.T) { p.resume(t, true) })
+			if !trust.instances {
+				return
 			}
+			t.Run("stayed_retask", func(t *testing.T) { p.retask(t, false) })
+			t.Run("stayed_resume", func(t *testing.T) { p.resume(t, false) })
+			t.Run("moved_claude_rm_clean", func(t *testing.T) { p.claudeRm(t, true, false) })
+			t.Run("moved_claude_rm_with_work", func(t *testing.T) { p.claudeRm(t, true, true) })
+			t.Run("stayed_claude_rm_with_work", func(t *testing.T) { p.claudeRm(t, false, true) })
 		})
 	}
 	wmReport(t, "not_shown: what a real model would do, since the calls were scripted; macOS; any other Claude Code version; "+
-		"an interactive session a person starts in a worktree; a clear or a compaction after the wake")
+		"an interactive session a person starts in a worktree; a clear or a compaction after the wake; "+
+		"a respawned session that carries on by itself, since niwa retask stops and wakes it for its next turn")
 }
 
 func wmReport(t *testing.T, format string, args ...any) {
@@ -134,7 +166,14 @@ func (p *wmProbe) report(t *testing.T, format string, args ...any) {
 func newWMProbe(t *testing.T, live *liveProbe, trust wmTrust) *wmProbe {
 	t.Helper()
 	scratch := filepath.Join(live.run.Root.Path, "wm-"+trust.name)
-	p := &wmProbe{trust: trust, mfProbe: &mfProbe{liveProbe: live, root: filepath.Join(scratch, "ws"), repos: filepath.Join(scratch, "repos")}}
+	p := &wmProbe{
+		trust:   trust,
+		mfProbe: &mfProbe{liveProbe: live, root: filepath.Join(scratch, "ws"), repos: filepath.Join(scratch, "repos")},
+		routes: []wmRoute{
+			{name: "niwa retask"},
+			{name: "claude respawn, then niwa retask", respawn: true},
+		},
+	}
 	for _, d := range []string{p.root, p.repos} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -185,50 +224,183 @@ scripts = ["hooks/pre_tool_use/gate.sh"]
 `, strings.ReplaceAll(trust.name, "_", "-"), appURL, trust.instances)
 }
 
-// retask moves a worker into a worktree and hands it a second task.
-func (p *wmProbe) retask(t *testing.T) {
-	s := p.moved(t, "retask")
+// retask hands a worker whose turn is over a second task.
+func (p *wmProbe) retask(t *testing.T, moved bool) {
+	s := p.start(t, "retask", moved)
 	p.continued(t, s, "retask", "niwa.retask/v1")
 }
 
 // resume does the same for niwa resume, which owns a worker whose job entry is
-// gone. Claude Code keeps the entry while the worktree exists, so the entry
-// goes the way niwa cleanup has it go: with the worktree moved aside for the
-// length of claude rm.
-func (p *wmProbe) resume(t *testing.T) {
-	s := p.moved(t, "resume")
-	if out, err := p.claudeCmd("stop", s.short).CombinedOutput(); err != nil {
-		t.Fatalf("not observed: claude stop: %v\n%s", err, out)
-	}
-	p.awaitStopped(t, s)
-	aside := s.worktree + asideSuffix
-	if err := os.Rename(s.worktree, aside); err != nil {
-		t.Fatal(err)
+// gone. Claude Code keeps the entry while the worktree it recorded exists, so
+// the entry goes the way niwa cleanup has it go: with the worktrees moved aside
+// for the length of claude rm.
+func (p *wmProbe) resume(t *testing.T, moved bool) {
+	s := p.start(t, "resume", moved)
+	p.stop(t, s)
+	for _, wt := range s.worktrees() {
+		if err := os.Rename(wt, wt+asideSuffix); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out, rmErr := p.claudeCmd("rm", s.short).CombinedOutput()
-	if err := os.Rename(aside, s.worktree); err != nil {
-		t.Fatalf("not observed: the worktree can't be put back: %v", err)
+	for _, wt := range s.worktrees() {
+		if err := os.Rename(wt+asideSuffix, wt); err != nil {
+			t.Fatalf("not observed: the worktree can't be put back: %v", err)
+		}
 	}
 	if rmErr != nil || p.listed(t, s) {
-		t.Fatalf("not observed: claude rm kept the entry with the worktree aside (%v)\n%s", rmErr, out)
+		t.Fatalf("not observed: claude rm kept the entry with the worktrees aside (%v)\n%s", rmErr, out)
 	}
-	if got := p.transcripts(t, s); len(got) != 1 || got[0] != p.worktreeTranscript(s) {
-		t.Fatalf("not observed: after claude rm the transcripts are %v", got)
+	if got := p.transcripts(t, s); len(got) != 1 || got[0] != s.transcript {
+		t.Fatalf("not observed: after claude rm the transcripts are %v, want only %s", got, s.transcript)
 	}
 	p.continued(t, s, "resume", "niwa.resume/v1")
 }
 
-// moved dispatches a worker whose script asks for a worktree, and returns it
-// once its turn ended and Claude Code has moved its transcript there. A
-// transcript that stays where it was fails the test.
-func (p *wmProbe) moved(t *testing.T, name string) *wmSession {
+// start dispatches a worker and returns it once its turn is over, with its
+// transcript in its worktree's folder or still in the instance root's.
+func (p *wmProbe) start(t *testing.T, name string, moved bool) *wmSession {
 	t.Helper()
-	slug := strings.ReplaceAll(name, "_", "-")
-	prompt, token := p.script("This is a test of a tool flow. Use the EnterWorktree tool, then print the working directory.",
+	if moved {
+		return p.startMoved(t, "moved_"+name)
+	}
+	return p.startStayed(t, "stayed_"+name)
+}
+
+// startStayed has the worker enter a worktree and end its turn there. Its
+// transcript is expected to stay in the instance root's folder.
+func (p *wmProbe) startStayed(t *testing.T, name string) *wmSession {
+	t.Helper()
+	s := p.inWorktree(t, name)
+	s.transcript = p.transcriptIn(s.instance, s)
+	if err := p.reached(t, s, "stayed"); err != nil {
+		t.Fatalf("case not reached: %v", err)
+	}
+	return s
+}
+
+// wmRoute is one way to restart an idle worker in its worktree and give it
+// another turn.
+type wmRoute struct {
+	name string
+	// respawn runs claude respawn first. Nothing the probe has can prompt a
+	// running session, so niwa retask hands over the turn either way, and it
+	// stops and wakes the session itself.
+	respawn bool
+}
+
+// startMoved has the worker enter a worktree, restarts it there, and has it
+// leave that worktree, enter a second one and leave that too. Claude Code is
+// expected to move the transcript to the first worktree's folder then. The
+// probe only restarts the session and asks for the tool calls. Each route
+// gets a worker of its own, and once one moved a transcript the later cases
+// use only that one. With none that does, the test fails: no case can pass
+// without the move.
+func (p *wmProbe) startMoved(t *testing.T, name string) *wmSession {
+	t.Helper()
+	if p.routes == nil {
+		t.Fatal("case not reached: no route moved a transcript in an earlier case")
+	}
+	for i, route := range p.routes {
+		session := name
+		if i > 0 {
+			session = fmt.Sprintf("%s_%d", name, i+1)
+		}
+		s, err := p.move(t, session, route)
+		if err == nil {
+			p.report(t, "%s: route that moved the transcript: %s", session, route.name)
+			p.routes = []wmRoute{route}
+			return s
+		}
+		p.report(t, "%s: the route %s didn't move the transcript: %v", session, route.name, err)
+	}
+	p.routes = nil
+	t.Fatal("case not reached: Claude Code didn't move the transcript by any route; the reports above say how far each got")
+	return nil
+}
+
+// move takes one new worker along route.
+func (p *wmProbe) move(t *testing.T, name string, route wmRoute) (*wmSession, error) {
+	t.Helper()
+	s := p.inWorktree(t, name)
+	s.moved, s.transcript = true, p.transcriptIn(s.worktree, s)
+	p.report(t, "%s: before the restart: %s", name, p.where(t, s))
+	if route.respawn {
+		out, err := p.claudeCmd("respawn", s.short).CombinedOutput()
+		p.report(t, "%s: claude respawn printed: %s", name, strings.Join(strings.Fields(string(out)), " "))
+		if err != nil {
+			return nil, fmt.Errorf("claude respawn: %w", err)
+		}
+		if err := p.awaitIdle(t, s); err != nil {
+			return nil, err
+		}
+		p.report(t, "%s: after the respawn, before retask stops it: %s", name, p.where(t, s))
+	}
+
+	leave := livegate.Call{Tool: "ExitWorktree", Input: map[string]any{"action": "keep"}}
+	prompt, token := p.script("This is the next part of the test of a tool flow. Leave the worktree, enter another one and leave that too.",
 		wmBash("pwd -P"),
-		livegate.Call{Tool: "EnterWorktree", Input: map[string]any{"name": "app/" + slug}},
+		leave,
+		wmEnter(wmSlug(name)+"-second"),
+		wmBash("pwd -P"),
+		leave,
 		wmBash("pwd -P"))
-	out, err := p.niwaOut("dispatch", "--detach", "--json", "--skip-admission", "--name", "wm-"+slug, prompt)
+	out, err := p.niwaOut("retask", "--json", s.sessionID, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("niwa retask from the instance root: %w", err)
+	}
+	doc, err := wmDocument(out, "niwa.retask/v1")
+	if err != nil {
+		return nil, err
+	}
+	if doc.Session.SessionID != s.sessionID {
+		return nil, fmt.Errorf("the restart gave session %s, want %s", doc.Session.SessionID, s.sessionID)
+	}
+	s.short, s.token = doc.Session.ShortID, token
+	p.awaitTurn(t, s)
+
+	calls := p.scripted(token)
+	var got []string
+	for i, step := range []string{"pwd after the restart", "ExitWorktree", "EnterWorktree", "pwd", "ExitWorktree", "pwd"} {
+		got = append(got, fmt.Sprintf("%s: %q (error %t)", step, strings.TrimSpace(calls[i].Content), calls[i].IsError))
+	}
+	p.report(t, "%s: the turn after the restart: %s", name, strings.Join(got, "; "))
+	for _, i := range []int{1, 2, 4} {
+		if calls[i].IsError {
+			return nil, fmt.Errorf("call %d of the turn after the restart failed: %s; %s", i+1, calls[i].Content, p.where(t, s))
+		}
+	}
+	s.second = strings.TrimSpace(calls[3].Content)
+	if !s.isWorktree(s.second) || s.second == s.worktree {
+		return nil, fmt.Errorf("the second EnterWorktree led to %q; %s", s.second, p.where(t, s))
+	}
+	if err := p.reached(t, s, "moved"); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// inWorktree dispatches a worker that enters a worktree, and returns it once
+// its turn ended there.
+func (p *wmProbe) inWorktree(t *testing.T, name string) *wmSession {
+	t.Helper()
+	s, calls := p.dispatch(t, name, wmBash("pwd -P"), wmEnter(wmSlug(name)), wmBash("pwd -P"))
+	if calls[1].IsError {
+		t.Fatalf("case not reached: EnterWorktree failed: %s", calls[1].Content)
+	}
+	s.worktree = strings.TrimSpace(calls[2].Content)
+	if calls[2].IsError || !s.isWorktree(s.worktree) {
+		t.Fatalf("case not reached: after EnterWorktree the worker is in %q, not in a worktree niwa's hook made under %s", calls[2].Content, s.instance)
+	}
+	return s
+}
+
+// dispatch starts a worker with the scripted calls and returns it and the
+// calls' results once its turn is over.
+func (p *wmProbe) dispatch(t *testing.T, name string, script ...livegate.Call) (*wmSession, []livegate.ToolResult) {
+	t.Helper()
+	prompt, token := p.script("This is a test of a tool flow. Use the worktree tools and print the working directory.", script...)
+	out, err := p.niwaOut("dispatch", "--detach", "--json", "--skip-admission", "--name", "wm-"+wmSlug(name), prompt)
 	if err != nil {
 		t.Fatalf("not observed: the dispatch failed: %v", err)
 	}
@@ -236,41 +408,132 @@ func (p *wmProbe) moved(t *testing.T, name string) *wmSession {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &wmSession{mfSession: &mfSession{name: name, sessionID: doc.Session.SessionID, short: doc.Session.ShortID, token: token}, instance: doc.Session.InstancePath}
+	s := &wmSession{
+		mfSession:  &mfSession{name: name, sessionID: doc.Session.SessionID, short: doc.Session.ShortID, token: token},
+		instance:   doc.Session.InstancePath,
+		firstToken: token,
+	}
 	t.Cleanup(func() { p.cleanup(t, []*mfSession{s.mfSession}) })
 	if s.instance, err = filepath.EvalSymlinks(s.instance); err != nil {
 		t.Fatalf("the dispatch document names no instance: %v", err)
 	}
-	p.report(t, "%s: trusted before the move: %s", name, p.trusted(t))
-
+	p.report(t, "%s: trusted at the start: %s", name, p.trusted(t))
 	seen := p.awaitTurn(t, s)
+	p.report(t, "%s: project folders the transcript was seen in: %v", name, seen)
 	calls := p.scripted(token)
 	if calls[0].IsError || strings.TrimSpace(calls[0].Content) != s.instance {
 		t.Fatalf("not observed: the worker started in %q, not at its instance root %s", calls[0].Content, s.instance)
 	}
-	if calls[1].IsError {
-		t.Fatalf("EnterWorktree failed: %s", calls[1].Content)
-	}
-	s.worktree = strings.TrimSpace(calls[2].Content)
-	if calls[2].IsError || filepath.Dir(s.worktree) != filepath.Join(s.instance, ".niwa", "worktrees") {
-		t.Fatalf("after EnterWorktree the worker is in %q, not in a worktree niwa's hook made under %s", calls[2].Content, s.instance)
-	}
+	return s, calls
+}
 
-	want := p.worktreeTranscript(s)
-	var got []string
+// isWorktree reports whether dir is where niwa's hook makes worktrees for s.
+func (s *wmSession) isWorktree(dir string) bool {
+	return filepath.Dir(dir) == filepath.Join(s.instance, ".niwa", "worktrees")
+}
+
+// reached returns an error unless s has one transcript and it is where the
+// case needs it. Either way the result says where Claude Code puts s.
+func (p *wmProbe) reached(t *testing.T, s *wmSession, want string) error {
+	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Second) {
-		if got = p.transcripts(t, s); len(got) == 1 && got[0] == want {
+		if got := p.transcripts(t, s); len(got) == 1 && got[0] == s.transcript {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("Claude Code didn't move the transcript: it is at %v, want only %s", got, want)
+			return fmt.Errorf("the transcript should have %s and be only at %s; %s", want, s.transcript, p.where(t, s))
 		}
 	}
-	p.report(t, "%s: claude code moved the transcript itself: seen at %v, now only at %s", name, seen, want)
-	return s
+	p.report(t, "%s: the transcript has %s: %s", s.name, want, p.where(t, s))
+	return nil
 }
 
-// continued runs niwa retask or niwa resume on s and checks where it landed.
+// where is everything Claude Code records about where s is: its listing, its
+// job state, its transcript's place and the directories the transcript's own
+// entries name.
+func (p *wmProbe) where(t *testing.T, s *wmSession) string {
+	t.Helper()
+	listing := "not listed"
+	if rows, err := p.list(); err != nil {
+		listing = fmt.Sprintf("the listing can't be read: %v", err)
+	} else if row, ok := findSessionRow(rows, s.sessionID); ok {
+		listing = fmt.Sprintf("listed in %q, running %t", row.Cwd, row.running())
+	}
+	files := p.transcripts(t, s)
+	steps := []string{}
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			steps = append(steps, path+" moved while it was looked at")
+			continue
+		}
+		if err != nil {
+			t.Fatalf("not observed: %v", err)
+		}
+		steps = append(steps, wmDirectories(string(data))...)
+	}
+	return fmt.Sprintf("%s; %s; transcript at %v, with the directory entries [%s]", listing, p.jobDirs(s), files, strings.Join(steps, "; "))
+}
+
+// wmDirectories is every change of directory Claude Code recorded in a
+// transcript, in order and with repeats left out: the worktree of each
+// worktree-state entry with the session's own directory before it, and the
+// directory of each relocated entry.
+func wmDirectories(transcript string) []string {
+	var steps []string
+	for _, raw := range strings.Split(transcript, "\n") {
+		var entry struct {
+			Type         string `json:"type"`
+			RelocatedCwd string `json:"relocatedCwd"`
+			Worktree     *struct {
+				PreEnterOriginalCwd string `json:"preEnterOriginalCwd"`
+				WorktreePath        string `json:"worktreePath"`
+			} `json:"worktreeSession"`
+		}
+		if json.Unmarshal([]byte(raw), &entry) != nil {
+			continue
+		}
+		step := ""
+		switch {
+		case entry.Type == "relocated":
+			step = "relocated to " + entry.RelocatedCwd
+		case entry.Type == "worktree-state" && entry.Worktree == nil:
+			step = "worktree-state with no worktree"
+		case entry.Type == "worktree-state":
+			step = fmt.Sprintf("worktree-state in %s with preEnterOriginalCwd %s", entry.Worktree.WorktreePath, entry.Worktree.PreEnterOriginalCwd)
+		default:
+			continue
+		}
+		if len(steps) == 0 || steps[len(steps)-1] != step {
+			steps = append(steps, step)
+		}
+	}
+	return steps
+}
+
+// awaitIdle waits until a respawned s runs with no turn open.
+func (p *wmProbe) awaitIdle(t *testing.T, s *wmSession) error {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+		look := p.turn(t, s)
+		if look.ended() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the session isn't idle a minute after the respawn: %s; %s", look, p.where(t, s))
+		}
+	}
+}
+
+// wmEnter is an EnterWorktree call for a new worktree of the app repo.
+func wmEnter(slug string) livegate.Call {
+	return livegate.Call{Tool: "EnterWorktree", Input: map[string]any{"name": "app/" + slug}}
+}
+
+// continued runs niwa retask or niwa resume on s and checks that the same
+// session goes on, with its conversation and the gate. A moved session has to
+// start in its worktree. One whose transcript stayed starts at the instance
+// root, unless Claude Code puts it back in the worktree itself.
 func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 	t.Helper()
 	before := p.sessionIDs(t)
@@ -278,8 +541,8 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 		wmBash("pwd -P"), wmBash("printf '%s' "+wmAllowed), wmBash("printf '%s' "+wmDenied))
 	out, err := p.niwaOut(verb, "--json", s.sessionID, prompt)
 	if err != nil {
-		p.report(t, "%s: trusted at the failure: %s; listing: %s", verb, p.trusted(t), p.rows(t))
-		t.Fatalf("niwa %s didn't continue the worker in its worktree: %v", verb, err)
+		p.report(t, "%s: trusted at the failure: %s; listing: %s", s.name, p.trusted(t), p.rows(t))
+		t.Fatalf("niwa %s didn't continue the worker: %v", verb, err)
 	}
 	doc, err := wmDocument(out, schema)
 	if err != nil {
@@ -292,8 +555,14 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 	p.awaitTurn(t, s)
 
 	calls := p.scripted(token)
-	if got := strings.TrimSpace(calls[0].Content); calls[0].IsError || got != s.worktree {
-		t.Errorf("after the %s the worker is in %q, want %s", verb, got, s.worktree)
+	dir := strings.TrimSpace(calls[0].Content)
+	p.report(t, "%s: after the %s the worker started in %q; %s", s.name, verb, dir, p.where(t, s))
+	if !s.moved && dir == s.worktree {
+		p.report(t, "%s: niwa %s started the session at the instance root, where its transcript is, and Claude Code put it back in its worktree: "+
+			"an ordinary %s is a restart in a worktree, the first step of the moved case", s.name, verb, verb)
+	}
+	if calls[0].IsError || dir != s.worktree && (s.moved || dir != s.instance) {
+		t.Errorf("after the %s the worker is in %q; its instance is %s and its worktree %s", verb, dir, s.instance, s.worktree)
 	}
 	if calls[1].IsError || !strings.Contains(calls[1].Content, wmAllowed) {
 		t.Errorf("after the %s the allowed command was answered %q (error %t)", verb, calls[1].Content, calls[1].IsError)
@@ -306,8 +575,22 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 	if !ok {
 		t.Fatal("not observed: the stand-in holds no request for the continued turn")
 	}
-	if n := wmBlocks(req.Turn) + wmBlocks(req.System); n != 1 {
-		t.Errorf("the request for the continued turn carries the authority block %d times, want once", n)
+	if !strings.Contains(strings.Join(req.Earlier, "\n"), s.firstToken) {
+		t.Errorf("the request for the continued turn doesn't carry the session's first prompt, so the conversation was lost")
+	}
+	// At the instance root a resumed session's block comes from niwa's hook
+	// there, which this probe isn't about, so its count is only recorded.
+	blocks := wmBlocks(req.Turn) + wmBlocks(req.System)
+	p.report(t, "%s: the request for the continued turn carries the authority block %d times", s.name, blocks)
+	if s.moved && blocks != 1 || verb == "retask" && blocks == 0 {
+		t.Errorf("the request for the continued turn carries the authority block %d times, want it once", blocks)
+	}
+	if verb == "retask" {
+		named := strings.Contains(strings.Join(req.Turn, "\n"), "you were working in the niwa worktree "+s.worktree+".")
+		p.report(t, "%s: the task names the worktree the worker left: %t", s.name, named)
+		if !named && dir != s.worktree {
+			t.Errorf("the worker was woken in %q and its task doesn't name its worktree %s", dir, s.worktree)
+		}
 	}
 
 	if got := p.sessionIDs(t); verb == "retask" && !slices.Equal(got, before) {
@@ -318,43 +601,43 @@ func (p *wmProbe) continued(t *testing.T, s *wmSession, verb, schema string) {
 	if n := p.jobs(t, s); n != 1 {
 		t.Errorf("%d job directories hold a state for session %s, want 1", n, s.sessionID)
 	}
-	if got := p.transcripts(t, s); len(got) != 1 || got[0] != p.worktreeTranscript(s) {
-		t.Errorf("after the %s the transcripts are %v, want only %s", verb, got, p.worktreeTranscript(s))
+	got := p.transcripts(t, s)
+	if len(got) != 1 || got[0] != s.transcript && (s.moved || got[0] != p.transcriptIn(s.worktree, s)) {
+		t.Errorf("after the %s the transcripts are %v, want only %s", verb, got, s.transcript)
 	}
 	if !t.Failed() {
-		p.report(t, "%s: pass: same session, one entry, one transcript, working directory is the worktree, authority block in the turn's request once, allowed command ran, gate refused the denied one", verb)
-		p.report(t, "%s: no trust dialog stopped the session; trusted after it: %s", verb, p.trusted(t))
+		p.report(t, "%s: pass: same session, one entry, one transcript, earlier conversation there, allowed command ran, gate refused the denied one", s.name)
+		p.report(t, "%s: no trust dialog stopped the session; trusted after it: %s", s.name, p.trusted(t))
 	}
 }
 
 // claudeRm records what claude rm alone does to a stopped session whose
-// worktree exists, holding uncommitted and unpushed work or none. It judges
+// worktrees exist, holding uncommitted and unpushed work or none. It judges
 // nothing: what Claude Code does here is not niwa's to pass or fail. It may
 // keep every worktree niwa's hook made, whatever is in it, and exit with an
 // error, which is a result to record like any other.
-func (p *wmProbe) claudeRm(t *testing.T, work bool) {
-	name := "rm-clean"
+func (p *wmProbe) claudeRm(t *testing.T, moved, work bool) {
+	name := "rm_clean"
 	if work {
-		name = "rm-work"
+		name = "rm_work"
 	}
-	s := p.moved(t, name)
-	if out, err := p.claudeCmd("stop", s.short).CombinedOutput(); err != nil {
-		t.Fatalf("not observed: claude stop: %v\n%s", err, out)
-	}
-	p.awaitStopped(t, s)
+	s := p.start(t, name, moved)
+	p.stop(t, s)
 
 	clone := filepath.Join(s.instance, "tools", "app")
-	var commit, branch string
+	type saved struct{ worktree, commit, branch string }
+	var works []saved
 	if work {
-		for _, f := range []string{"unpushed.txt", "uncommitted.txt"} {
-			if err := os.WriteFile(filepath.Join(s.worktree, f), []byte("throwaway\n"), 0o644); err != nil {
-				t.Fatal(err)
+		for _, wt := range s.worktrees() {
+			for _, f := range []string{"unpushed.txt", "uncommitted.txt"} {
+				if err := os.WriteFile(filepath.Join(wt, f), []byte("throwaway\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
+			p.git(t, wt, "add", "unpushed.txt")
+			p.git(t, wt, "-c", "user.name=probe", "-c", "user.email=probe@localhost", "-c", "commit.gpgsign=false", "commit", "-m", "unpushed")
+			works = append(works, saved{wt, p.git(t, wt, "rev-parse", "HEAD"), p.git(t, wt, "branch", "--show-current")})
 		}
-		p.git(t, s.worktree, "add", "unpushed.txt")
-		p.git(t, s.worktree, "-c", "user.name=probe", "-c", "user.email=probe@localhost", "-c", "commit.gpgsign=false", "commit", "-m", "unpushed")
-		commit = p.git(t, s.worktree, "rev-parse", "HEAD")
-		branch = p.git(t, s.worktree, "branch", "--show-current")
 	}
 
 	out, err := p.claudeCmd("rm", s.short).CombinedOutput()
@@ -366,27 +649,43 @@ func (p *wmProbe) claudeRm(t *testing.T, work bool) {
 	if exit != nil {
 		status = exit.ExitCode()
 	}
-	p.report(t, "%s: claude rm exit status: %d; job entry left: %t; listed: %t; worktree left: %t; transcript at %v; it printed: %s",
-		name, status, p.jobs(t, s) > 0, p.listed(t, s), wmExists(s.worktree), p.transcripts(t, s), strings.Join(strings.Fields(string(out)), " "))
-	if work {
-		cmd := exec.Command(filepath.Join(p.run.Root.Bin(), "git"), "branch", "--contains", commit, "--format=%(refname:short)")
+	p.report(t, "%s: claude rm exit status: %d; job entry left: %t; listed: %t; transcript at %v; it printed: %s",
+		s.name, status, p.jobs(t, s) > 0, p.listed(t, s), p.transcripts(t, s), strings.Join(strings.Fields(string(out)), " "))
+	for _, wt := range s.worktrees() {
+		p.report(t, "%s: worktree %s left: %t", s.name, wt, wmExists(wt))
+	}
+	for _, w := range works {
+		cmd := exec.Command(filepath.Join(p.run.Root.Bin(), "git"), "branch", "--contains", w.commit, "--format=%(refname:short)")
 		cmd.Dir, cmd.Env = clone, p.env
 		holders, gitErr := cmd.Output()
-		kept := gitErr == nil && slices.Contains(strings.Fields(string(holders)), branch)
-		uncommitted := wmExists(filepath.Join(s.worktree, "uncommitted.txt"))
-		p.report(t, "%s: the unsaved work survived: %t (uncommitted file still there: %t; a branch still holds the unpushed commit: %t)",
-			name, uncommitted && kept, uncommitted, kept)
+		kept := gitErr == nil && slices.Contains(strings.Fields(string(holders)), w.branch)
+		uncommitted := wmExists(filepath.Join(w.worktree, "uncommitted.txt"))
+		p.report(t, "%s: the unsaved work in %s survived: %t (uncommitted file still there: %t; a branch still holds the unpushed commit: %t)",
+			s.name, w.worktree, uncommitted && kept, uncommitted, kept)
 	}
 
-	// With the worktree gone and the transcript whole, the refusal says so.
-	if !wmExists(s.worktree) && !p.listed(t, s) && len(p.transcripts(t, s)) == 1 {
+	// With the transcript's worktree gone and the transcript whole, the
+	// refusal says so.
+	if s.moved && !wmExists(s.worktree) && !p.listed(t, s) && len(p.transcripts(t, s)) == 1 {
 		_, err := p.niwaOut("resume", "--json", s.sessionID, "Continue.")
 		if err == nil || !strings.Contains(err.Error(), retaskTranscriptDirGone) {
 			t.Errorf("with the worktree gone, niwa resume gave %v, want %s", err, retaskTranscriptDirGone)
 		}
-		p.report(t, "%s: niwa resume refused: %v", name, err)
+		p.report(t, "%s: niwa resume refused: %v", s.name, err)
 	}
 }
+
+// stop stops s with Claude Code's own command.
+func (p *wmProbe) stop(t *testing.T, s *wmSession) {
+	t.Helper()
+	if out, err := p.claudeCmd("stop", s.short).CombinedOutput(); err != nil {
+		t.Fatalf("not observed: claude stop: %v\n%s", err, out)
+	}
+	p.awaitStopped(t, s)
+}
+
+// wmSlug is name as a worktree's or a session's name.
+func wmSlug(name string) string { return strings.ReplaceAll(name, "_", "-") }
 
 func wmBash(command string) livegate.Call {
 	return livegate.Call{Tool: "Bash", Input: map[string]any{"command": command, "description": "Probe step"}}
@@ -628,10 +927,9 @@ func (p *wmProbe) transcripts(t *testing.T, s *wmSession) []string {
 	return files
 }
 
-// worktreeTranscript is where Claude Code keeps s's transcript once s works in
-// its worktree.
-func (p *wmProbe) worktreeTranscript(s *wmSession) string {
-	return filepath.Join(p.run.Root.Config(), "projects", claudeconfig.EncodeProjectDir(s.worktree), s.sessionID+".jsonl")
+// transcriptIn is s's transcript in the project folder of dir.
+func (p *wmProbe) transcriptIn(dir string, s *wmSession) string {
+	return filepath.Join(p.run.Root.Config(), "projects", claudeconfig.EncodeProjectDir(dir), s.sessionID+".jsonl")
 }
 
 // trusted lists the directories Claude Code's user configuration marks
@@ -674,6 +972,27 @@ func (p *wmProbe) git(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// TestWorktreeMoveProbeDirectories checks what the probe reads of a
+// transcript's directory entries.
+func TestWorktreeMoveProbeDirectories(t *testing.T) {
+	got := wmDirectories(strings.Join([]string{
+		`{"type":"user","cwd":"/ws/inst"}`,
+		`{"type":"worktree-state","worktreeSession":{"originalCwd":"/ws/inst","preEnterOriginalCwd":"/ws/inst","worktreePath":"/ws/inst/a"}}`,
+		`{"type":"worktree-state","worktreeSession":{"originalCwd":"/ws/inst","preEnterOriginalCwd":"/ws/inst","worktreePath":"/ws/inst/a"}}`,
+		`{"type":"worktree-state","worktreeSession":null}`,
+		`{"type":"relocated","relocatedCwd":"/ws/inst/a"}`,
+		`{"type":"relo`,
+	}, "\n"))
+	want := []string{
+		"worktree-state in /ws/inst/a with preEnterOriginalCwd /ws/inst",
+		"worktree-state with no worktree",
+		"relocated to /ws/inst/a",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("directory entries %q, want %q", got, want)
+	}
 }
 
 // TestWorktreeMoveProbeConfig checks, with no session and no VM, that both

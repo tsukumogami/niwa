@@ -2457,9 +2457,9 @@ anywhere else.
 
 Claude Code keeps a transcript at
 `~/.claude/projects/<encoded directory>/<session id>.jsonl`, in a folder named
-after the session's working directory. A worker starts at the instance root,
-but a session that enters a worktree can have its transcript moved to that
-worktree's folder. So niwa looks in the instance root's folder, in the folders
+after a directory of the session's. For a worker that is the instance root it
+starts at, and the transcript usually stays there while the worker uses
+worktrees. Claude Code can also move it to a worktree's folder. So niwa looks in the instance root's folder, in the folders
 Claude Code's job state names for the session, and in any other project folder
 whose name begins as the instance's does. The session watcher, which asks
 about every session on every pass, and the resumed-turn hook look only in the
@@ -2622,12 +2622,12 @@ still refused. Under the instance's lock, it:
    and before the stop refuses `held-for-person` and leaves the worker
    stopped. A worker that was already stopped isn't stopped again, and gets no
    note;
-4. finds the transcript again if it stopped the worker, which can have entered
-   a worktree since step 2, reads it, and works out which calls were left open
+4. finds the transcript again if it stopped the worker, since Claude Code can
+   have moved it after step 2, reads it, and works out which calls were left open
    and how to label each one (below);
 5. runs exactly `claude --bg --resume <session id> -- <task>` from the
    directory [the transcript belongs to](#where-the-transcript-is), the
-   instance root unless the session moved, with no other argument, so Claude
+   instance root unless the transcript moved, with no other argument, so Claude
    Code re-applies the saved options and continues the session under the same
    id. The wake's environment carries `ANTHROPIC_MODEL` set to the saved `--model`, over any
    value in your own environment. The task is your
@@ -2749,8 +2749,8 @@ use the same rule.
 Retask reads the listing, the job state and the transcript once more right
 before it stops an idle worker, so a turn that began in the meantime is
 refused as `busy` and not cut. It finds the transcript again for that read,
-since a worker that entered a worktree in the meantime has moved it. A turn that begins after that read, in the
-moment before the stop lands, can still be cut. Retask can't see a
+since Claude Code can have moved it in the meantime. A turn that begins after
+that read, in the moment before the stop lands, can still be cut. Retask can't see a
 `claude attach` viewer that is attached but silent, and stops the worker under
 it like any other live idle worker.
 

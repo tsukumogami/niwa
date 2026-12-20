@@ -41,8 +41,8 @@ Feature: niwa retask hands a dispatched worker its next task in the same session
     And the worker's transcript ends with "FOLLOW-UP-THREE"
     And the worker is still one session under its dispatch handle
 
-  # A session that enters a worktree can have its transcript moved to the
-  # worktree's project folder, and Claude Code finds it only from there.
+  # Claude Code can move a session's transcript to a worktree's project folder,
+  # and then finds the session only from that worktree.
   @critical
   Scenario: niwa retask wakes a worker in the worktree its transcript moved to
     Given a clean niwa environment

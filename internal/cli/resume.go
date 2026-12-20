@@ -533,7 +533,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		return refuse(err)
 	}
 	// Claude Code finds a session from the directory its transcript belongs
-	// to: the instance root, or the worktree the session moved into.
+	// to: the instance root, or the worktree its transcript was moved to.
 	launchDir := transcript.Dir
 	home := userHomeDir()
 

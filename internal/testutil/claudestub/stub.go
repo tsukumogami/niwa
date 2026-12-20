@@ -420,9 +420,8 @@ func (s *Stub) Cwd(short string) (string, error) {
 }
 
 // SetCwd changes the working directory the session short is listed in and its
-// job state names. Claude Code 2.1.353 lists a live session that entered a
-// worktree in that worktree, and lists it at the directory it was started in
-// again once it is stopped.
+// job state names, for a test of what niwa does when those differ from the
+// directory its transcript belongs to.
 func (s *Stub) SetCwd(short, cwd string) error {
 	if err := os.WriteFile(filepath.Join(s.State, "sessions", short, "cwd"), []byte(cwd), 0o644); err != nil {
 		return err

@@ -233,8 +233,8 @@ func theRetaskWorkerIsStoppedWithItsJobEntryKept(ctx context.Context) (context.C
 	return ctx, rs.stub.SetAlive(rs.handle, false, "")
 }
 
-// theWorkersTranscriptMovesToAWorktree does what Claude Code can when a
-// session enters a worktree: the transcript goes to the worktree's project
+// theWorkersTranscriptMovesToAWorktree does what Claude Code can do to a
+// session that used a worktree: the transcript goes to the worktree's project
 // folder, and its next line names the worktree. The job state still names the
 // instance, so niwa has to find the file itself.
 func theWorkersTranscriptMovesToAWorktree(ctx context.Context) (context.Context, error) {

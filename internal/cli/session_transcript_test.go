@@ -19,7 +19,7 @@ import (
 )
 
 // These tests move a session's transcript to the folder of one of its
-// instance's worktrees, as Claude Code can when a session enters one (#1371).
+// instance's worktrees, where Claude Code can move it (#1371).
 // The lookup's own rules are tested in internal/sessiontranscript; here it is
 // what each command does with them.
 
@@ -98,7 +98,7 @@ func TestRetaskWakesInTranscriptsDirectory(t *testing.T) {
 			t.Errorf("the wake task %q doesn't say it resumes in %s and worked in %s", task, wt, other)
 		}
 	})
-	// A live worker can enter a worktree between the first look and the stop.
+	// A live worker's transcript can move between the first look and the stop.
 	t.Run("moved before the stop", func(t *testing.T) {
 		rf := newRetaskFixture(t, nil)
 		wt := rf.addWorktree(t, "abcd1234", worktree.SessionStatusActive)
@@ -116,11 +116,12 @@ func TestRetaskWakesInTranscriptsDirectory(t *testing.T) {
 	})
 }
 
-// TestContinueWhenListedAtTheRootAgain: Claude Code lists a live worker in the
-// worktree it entered, and at the instance root again once it is stopped, with
-// its transcript still in the worktree's folder. Neither the listing nor a job
-// state that went back with it decides where the worker is continued: retask
-// and resume both follow the transcript.
+// TestContinueWhenListedAtTheRootAgain: neither the listing nor the job state
+// decides where a worker is continued. Here both name its worktree while it
+// runs and the instance root once it is stopped, with its transcript in the
+// worktree's folder throughout, and retask and resume both follow the
+// transcript. The fixture makes that combination up: it hasn't been seen from
+// Claude Code for a session whose transcript moved.
 func TestContinueWhenListedAtTheRootAgain(t *testing.T) {
 	// inWorktree is a live worker in a worktree, whose stop sends its listing
 	// and its job state back to the instance root.
@@ -214,8 +215,8 @@ func TestContinueWhenListedAtTheRootAgain(t *testing.T) {
 }
 
 // TestRetaskRecheckFollowsAMovedTranscript: the check right before the stop
-// reads the transcript where it is by then. A worker that entered a worktree
-// since the first check and has a call open there is busy, though its listing
+// reads the transcript where it is by then. A worker whose transcript
+// moved since the first check and has a call open is busy, though its listing
 // and job state still read idle, and one whose transcript can't be found or
 // woken any more refuses as the first look would. Nothing is stopped.
 func TestRetaskRecheckFollowsAMovedTranscript(t *testing.T) {

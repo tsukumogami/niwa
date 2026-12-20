@@ -1,10 +1,10 @@
 // Package sessiontranscript finds a session's transcript wherever Claude Code
 // keeps it, for a session niwa started at an instance's root.
 //
-// Claude Code keeps a transcript in a project folder named after the session's
-// working directory (claudeconfig.ProjectDir). A session that enters a
-// worktree can have its transcript moved to the worktree's folder, so the
-// folder of the instance root isn't the only place to look. The folder's name
+// Claude Code keeps a transcript in a project folder named after a directory
+// of the session's (claudeconfig.ProjectDir), at first the one it started in.
+// It can move the transcript to the folder of a worktree the session used, so
+// the folder of the instance root isn't the only place to look. The folder's name
 // doesn't say which directory it stands for, since the encoding turns every
 // character but a letter or digit into "-": two directories can share one
 // folder. So a file outside the checks below is never taken on its name
