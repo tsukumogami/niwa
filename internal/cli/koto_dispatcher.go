@@ -355,6 +355,15 @@ func kotoCorrected(out []byte) (corrected, ok bool) {
 	return false, false
 }
 
+// kotoKeepsNoPrefix reports whether koto, run in dir, uses its local backend,
+// which keeps no workspace prefix. It is false when koto doesn't say. koto
+// answers from the config its other commands choose their backend by, without
+// opening a store or sending a request.
+func kotoKeepsNoPrefix(ctx context.Context, bin, dir string) bool {
+	out, code, err := runKoto(ctx, bin, dir, "config", "get", "session.backend")
+	return err == nil && code == 0 && strings.TrimSpace(string(out)) == "local"
+}
+
 // correctKotoDispatcher makes koto's dispatcher record for sessionID's anchor
 // name the dispatcher sessionID's launch record holds, at session start.
 //
@@ -387,8 +396,10 @@ func kotoCorrected(out []byte) (corrected, ok bool) {
 //
 // It never fails the hook: every way it can't finish, koto missing included,
 // comes back as a notice saying the correction wasn't written. A correction
-// koto says it wrote comes back as a notice too, unless it only added a
-// prefix that koto's local backend then dropped, which changed nothing.
+// koto says it wrote comes back as a notice too, unless it only set the prefix
+// of a dispatcher that was already right and koto's local backend dropped that
+// prefix. koto still appends an entry then, and reports changed_by correction
+// from there on, but the dispatcher is the same.
 func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir string) string {
 	if !workspace.ValidSessionID(sessionID) {
 		return ""
@@ -464,7 +475,19 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 		}
 	}
 	if code != 0 {
-		return notWritten(kotoFailure("koto session anchor correct", code, readKotoRefusal(out)))
+		refusal := readKotoRefusal(out)
+		if _, mismatch := refusal.recorded(); code == kotoCallerError && current == wantAnchor && !mismatch {
+			// koto already names the right dispatcher, and refused only to
+			// set its prefix: the dispatcher's own anchor is gone, or was
+			// never in this store. The local backend keeps no prefix, so
+			// nothing is wrong there. A wrong one on the cloud backend can
+			// keep the worker's questions off its dispatcher's list.
+			if kotoKeepsNoPrefix(ctx, bin, dir) {
+				return ""
+			}
+			return fmt.Sprintf("niwa: this session's koto dispatcher is %s, as its launch record names, but koto couldn't check its workspace prefix against the recorded %s (%s).", wantAnchor, wantPrefix, kotoFailure("koto session anchor correct", code, refusal))
+		}
+		return notWritten(kotoFailure("koto session anchor correct", code, refusal))
 	}
 	corrected, ok := kotoCorrected(out)
 	if !ok {
@@ -475,9 +498,13 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	}
 	if current == wantAnchor {
 		// Only the prefix was corrected. A cloud record names it from here
-		// on. The local backend keeps no prefix, so its record still says
-		// what it said before and there is nothing to report.
-		if after, why := readKotoOrigin(ctx, bin, dir, anchor, 0); why == "" && after.Origin.DispatcherPrefix == "" {
+		// on. The local backend appends the correction without the prefix, so
+		// the dispatcher is the same and there is nothing to report.
+		after, why := readKotoOrigin(ctx, bin, dir, anchor, 0)
+		if why != "" {
+			return fmt.Sprintf("niwa: koto wrote a correction of the workspace prefix of this session's koto dispatcher %s, but niwa couldn't check that it kept %s, the one its launch record names (%s).", wantAnchor, wantPrefix, why)
+		}
+		if after.Origin.DispatcherPrefix == "" {
 			return ""
 		}
 		return fmt.Sprintf("niwa: corrected the workspace prefix of this session's koto dispatcher %s to %s, as its launch record names.", wantAnchor, wantPrefix)

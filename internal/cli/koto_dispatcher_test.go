@@ -336,6 +336,9 @@ type fakeOrigin struct {
 	// absent is how many more origin reads find no anchor, because koto's
 	// open hasn't created it yet; below zero, none ever does.
 	absent int
+	// gone means the dispatcher a correction names has no anchor in the
+	// store, so koto refuses to write it.
+	gone bool
 	// onCorrect, when set, runs before the next correction is judged, once.
 	onCorrect   func()
 	corrections int
@@ -352,6 +355,11 @@ func (f *fakeOrigin) prefixOr(p string) string {
 
 func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 	switch strings.Join(args[:3], " ") {
+	case "config get session.backend":
+		if f.local {
+			return []byte("local\n"), 0, nil
+		}
+		return []byte("cloud\n"), 0, nil
 	case "session origin anchor-" + kotoTestSessionID:
 		if f.absent != 0 {
 			f.absent--
@@ -401,6 +409,10 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 		answer := "anchor=anchor-" + kotoTestSessionID + "\ndispatcher=" + nw + "\ncorrected="
 		if nw == f.dispatcher && f.prefixOr(prefix) == f.prefixOr(f.prefix) {
 			return []byte(answer + "no\n"), 0, nil
+		}
+		if f.gone {
+			out, _ := json.Marshal(map[string]any{"command": "session anchor correct", "error": "--new: no anchor named '" + nw + "' in workspace " + prefix})
+			return out, 2, nil
 		}
 		f.dispatcher, f.prefix, f.changedBy, f.linkless = nw, f.prefixOr(prefix), "correction", false
 		if f.local {
@@ -549,6 +561,60 @@ func TestCorrectKotoDispatcherPrefixOnly(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the dispatcher's anchor is gone", func(t *testing.T) {
+		koto := &fakeOrigin{dispatcher: testDispatcher, local: true, gone: true}
+		stubKoto(t, true, koto.run)
+		for _, start := range []string{"first", "second"} {
+			if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); notice != "" || koto.corrections != 0 {
+				t.Errorf("%s start: notice %q, %d corrections; want neither, as the dispatcher is right", start, notice, koto.corrections)
+			}
+		}
+		// The cloud backend keeps a prefix, and it may be the wrong one, so
+		// the worker is told. So it is when koto doesn't name its backend.
+		for name, c := range map[string]struct {
+			koto  *fakeOrigin
+			names bool
+		}{
+			"cloud":             {&fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix, gone: true}, true},
+			"backend not named": {&fakeOrigin{dispatcher: testDispatcher, local: true, gone: true}, false},
+		} {
+			stubKoto(t, true, func(args []string) ([]byte, int, error) {
+				if args[0] == "config" && !c.names {
+					return nil, 1, nil
+				}
+				return c.koto.run(args)
+			})
+			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			for _, want := range []string{"dispatcher is " + testDispatcher, "couldn't check its workspace prefix", testDispatcherPrefix, "no anchor named"} {
+				if !strings.Contains(notice, want) {
+					t.Errorf("%s: notice %q, want %q in it", name, notice, want)
+				}
+			}
+			if strings.Contains(notice, "not written") {
+				t.Errorf("%s: notice %q reads as if the dispatcher were wrong", name, notice)
+			}
+		}
+		// Another dispatcher is wrong, and koto's refusal to correct it is
+		// reported.
+		koto = &fakeOrigin{dispatcher: callerDispatcher, local: true, gone: true}
+		stubKoto(t, true, koto.run)
+		if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || !strings.Contains(notice, "no anchor named") {
+			t.Errorf("another dispatcher: notice %q, want koto's refusal in it", notice)
+		}
+	})
+	t.Run("the read after it fails", func(t *testing.T) {
+		koto := &fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix}
+		stubKoto(t, true, func(args []string) ([]byte, int, error) {
+			if args[1] == "origin" && koto.corrections > 0 {
+				return []byte(`{"error":"bucket unreachable"}`), 3, nil
+			}
+			return koto.run(args)
+		})
+		notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+		if !strings.Contains(notice, "couldn't check that it kept "+testDispatcherPrefix) || !strings.Contains(notice, "koto session origin") || strings.Contains(notice, "niwa: corrected") {
+			t.Errorf("notice %q; want one that says the prefix couldn't be checked", notice)
+		}
+	})
 	t.Run("changed since", func(t *testing.T) {
 		koto := &fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix, changedBy: "continues"}
 		calls := stubKoto(t, true, koto.run)

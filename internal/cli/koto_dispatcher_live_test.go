@@ -116,24 +116,26 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 	}
 
 	// A worker whose anchor opened under the dispatcher its launch record
-	// names, when that record has a prefix too.
+	// names, when that record has a prefix too. The last one's dispatcher has
+	// no anchor in the store.
 	for name, c := range map[string]struct {
-		sid  string
-		open []string
+		sid, dispatcherSID string
+		open               []string
 	}{
-		"anchor opened with the prefix":    {"22222222-2222-4333-8444-555555555555", []string{"--dispatcher-prefix", testDispatcherPrefix}},
-		"anchor opened without the prefix": {"33333333-2222-4333-8444-555555555555", nil},
+		"anchor opened with the prefix":    {"22222222-2222-4333-8444-555555555555", dispatcherSID, []string{"--dispatcher-prefix", testDispatcherPrefix}},
+		"anchor opened without the prefix": {"33333333-2222-4333-8444-555555555555", dispatcherSID, nil},
+		"dispatcher with no anchor":        {"44444444-2222-4333-8444-555555555555", "55555555-2222-4333-8444-555555555555", nil},
 	} {
-		open(c.sid, append([]string{"--dispatched-by", "anchor-" + dispatcherSID}, c.open...)...)
+		open(c.sid, append([]string{"--dispatched-by", "anchor-" + c.dispatcherSID}, c.open...)...)
 		root := t.TempDir()
 		if err := workspace.WriteLaunchRecord(root, workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: c.sid, Env: map[string]string{
-			config.KotoDispatcherAnchorEnv: "anchor-" + dispatcherSID,
+			config.KotoDispatcherAnchorEnv: "anchor-" + c.dispatcherSID,
 			config.KotoDispatcherPrefixEnv: testDispatcherPrefix,
 		}}); err != nil {
 			t.Fatal(err)
 		}
 		for _, start := range []string{"first", "second"} {
-			if notice := correctKotoDispatcher(ctx, root, c.sid, dir); notice != "" || origin("anchor-"+c.sid).Dispatcher != "anchor-"+dispatcherSID {
+			if notice := correctKotoDispatcher(ctx, root, c.sid, dir); notice != "" || origin("anchor-"+c.sid).Dispatcher != "anchor-"+c.dispatcherSID {
 				t.Errorf("%s, %s start: notice %q, koto reports %+v; want no notice and the same dispatcher", name, start, notice, origin("anchor-"+c.sid))
 			}
 		}
