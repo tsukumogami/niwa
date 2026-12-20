@@ -586,7 +586,7 @@ var needTagPattern = regexp.MustCompile(`\[need ([^\]\s]+)\]`)
 // needs PreStop read are checked again; any call still pending is checked as
 // in PreStop.
 func (w *wakeRun) clearableDialog(s workerSnapshot, prior []string) ([]string, error) {
-	path := sessionattach.TranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running())
+	path := sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
 	calls, err := readPendingCallsFunc(path)
 	if err != nil {
 		return nil, wakeRefusal(wakeReasonCantTell, "the session's open dialog can't be read from its transcript (%v)", err)

@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -596,6 +597,31 @@ func TestSessionReadsMovedTranscript(t *testing.T) {
 	}
 	if got, want := sessionTranscriptPath(userHomeDir(), inst, modeTestSession, ""), sessionattach.TranscriptPath(userHomeDir(), inst, modeTestSession); got != want {
 		t.Errorf("sessionTranscriptPath = %s, want %s", got, want)
+	}
+}
+
+// TestWakeReadsAMovedDialog: the wake decides whether it may clear a dialog
+// from the transcript where it is, not from the instance root's folder.
+func TestWakeReadsAMovedDialog(t *testing.T) {
+	w, home := dialogTestRun(t)
+	t.Setenv("HOME", home)
+	inst := t.TempDir()
+	wt := filepath.Join(inst, ".niwa", "worktrees", "niwa-abcd1234")
+	writeTestFile(t, sessionattach.TranscriptPath(userHomeDir(), inst, wakeTestSession), "")
+	p := moveTranscript(t, userHomeDir(), inst, wt, wakeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
+
+	answer, read := readPendingCallsFunc, ""
+	readPendingCallsFunc = func(path string) ([]sources.PendingCall, error) {
+		read = path
+		return answer(path)
+	}
+	s := wakeTestSnapshot(liveWaiting)
+	s.View.InstancePath = inst
+	if err := w.preStop(context.Background(), s); err != nil {
+		t.Fatalf("preStop = %v, want the session let through to the stop", err)
+	}
+	if read != p {
+		t.Errorf("the dialog was read from %s, want %s", read, p)
 	}
 }
 
