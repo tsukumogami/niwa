@@ -466,7 +466,7 @@ func TestWrites(t *testing.T) {
 		r := Classify(tc.cmd, testOpts())
 		var got []string
 		for _, w := range r.Writes {
-			if w.Via == ViaInterpreterCode {
+			if IsInterpreterVia(w.Via) {
 				continue // TestInterpreterCodeWrites
 			}
 			got = append(got, w.Path+"@"+w.Dir)
@@ -515,7 +515,7 @@ func TestInterpreterCodeWrites(t *testing.T) {
 		r := Classify(tc.cmd, opts)
 		var got []string
 		for _, w := range r.Writes {
-			if w.Via == ViaInterpreterCode {
+			if IsInterpreterVia(w.Via) {
 				got = append(got, w.Path)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -227,6 +228,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		default:
 			e.Cwd = ""
 		}
+		if w.Via == shellops.ViaInterpreterCode && !interpreterWordCounts(w.Path, e) {
+			continue
+		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts, full []string
 		stop := ""
@@ -321,6 +325,85 @@ func enclosesProtected(p string, env PathEnv) bool {
 		}
 	}
 	return false
+}
+
+// childMark is a path component no protected name matches, put after a
+// directory to ask whether what it holds is protected.
+const childMark = "\x00"
+
+// protectedDirNames are the directories the patterns protect as themselves,
+// whatever they hold.
+var protectedDirNames = []string{fClaude, fGit, fNiwa, fNiwaLaunch, fRecordCopies, fLineage}
+
+// interpreterWordCounts reports whether p, a path word from interpreter code
+// that names no removal or rename call, counts as a write the gate checks:
+// one that names a protected file or a path inside a protected directory
+// (.claude/settings.json, .git/hooks/x, ~/.claude/...). A bare directory
+// word doesn't: one ending in a slash, naming an existing directory, naming
+// a directory the gate protects (.git, .claude, ~/.niwa) or holding
+// protected paths (tests/, a repository, the instance). Code passes such
+// words to listings, chdir, sys.path and git -C far more often than it
+// writes them, and it can't change a protected file inside one without
+// naming the file, or removing or renaming the directory, which
+// ViaInterpreterRemoval covers. A word ProtectedWrite doesn't protect is
+// left to the usual reading.
+func interpreterWordCounts(p string, env PathEnv) bool {
+	if !ProtectedWrite(p, env) {
+		return true
+	}
+	slash := strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.")
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		cs := splitFold(filepath.Clean(p))
+		if holdsProtectedChild(cs) {
+			return true
+		}
+		return !slash && !namesProtectedDir(cs)
+	}
+	a := newAnchors(env)
+	readings := append([]string{written}, resolved...)
+	for _, q := range readings {
+		cs := splitFold(q)
+		if holdsProtectedChild(cs) || a.covers(filepath.Join(filepath.Dir(q), childMark)) {
+			return true
+		}
+	}
+	if slash {
+		return false
+	}
+	for _, q := range readings {
+		if namesProtectedDir(splitFold(q)) || a.covers(filepath.Join(q, childMark)) || a.holdsBelow(q) {
+			return false
+		}
+		if info, err := os.Stat(q); err == nil && info.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsProtectedChild reports whether the folded path cs lies inside a
+// directory whose contents the patterns protect (.claude/hooks, .niwa,
+// .git/hooks, .niwa-launch, ...), read from its parent.
+func holdsProtectedChild(cs []string) bool {
+	if len(cs) == 0 {
+		return false
+	}
+	parent := append(append([]string{}, cs[:len(cs)-1]...), childMark)
+	return patternProtected(parent)
+}
+
+// namesProtectedDir reports whether the folded path cs names a directory
+// the patterns protect: one protected as itself (.claude, .git, .niwa) or
+// one whose contents are (.claude/hooks, .git/hooks).
+func namesProtectedDir(cs []string) bool {
+	if len(cs) == 0 {
+		return false
+	}
+	if slices.Contains(protectedDirNames, cs[len(cs)-1]) {
+		return true
+	}
+	return patternProtected(append(append([]string{}, cs...), childMark))
 }
 
 // inside reports whether q lies in a protected tree or is a protected file
