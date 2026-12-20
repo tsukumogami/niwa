@@ -479,8 +479,9 @@ type BlockingProcess struct {
 	PID int `json:"pid"`
 
 	// Command is the program's name and its first argument, scrubbed and cut
-	// short, since a command line can hold a secret. It is left out when it
-	// can't be read.
+	// short, since a command line can hold a secret: nothing after the
+	// argument's first space, colon or = is in it, though a bare argument is.
+	// It is left out when it can't be read.
 	Command string `json:"command,omitempty"`
 }
 

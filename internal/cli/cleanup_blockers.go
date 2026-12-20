@@ -3,9 +3,11 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -26,11 +28,15 @@ const (
 )
 
 // cleanupChecks is every check a cleanup makes, for a refusal that comes
-// before all of them. With the instance directory gone (onDisk false) there
-// is nothing in it to check, and an agent that keeps no job directory has
-// none.
-func cleanupChecks(onDisk, jobDir bool) []string {
-	checks := []string{cleanupCheckState, cleanupCheckSharing, cleanupCheckGate}
+// before all of them. A workspace that declares no before-removal command
+// (gate false) has no such check. With the instance directory gone (onDisk
+// false) there is nothing in it to check, and an agent that keeps no job
+// directory has none.
+func cleanupChecks(gate, onDisk, jobDir bool) []string {
+	checks := []string{cleanupCheckState, cleanupCheckSharing}
+	if gate {
+		checks = append(checks, cleanupCheckGate)
+	}
 	if onDisk {
 		checks = append(checks, cleanupCheckProcesses, cleanupCheckUnpushed)
 	}
@@ -45,6 +51,36 @@ const (
 	cleanupRunAgain       = "run niwa cleanup again"
 	cleanupRunAgainPerson = cleanupRunAgain + ", and if this stays, a person looks at the session in Claude Code"
 )
+
+// cleanupStoreWayOut is the way out when niwa can't find the store r
+// describes (removal.StoreRootUnresolved). It never says to unset the
+// agent's variable: niwa would then read the default store, where a session
+// that lives in another one isn't found.
+func cleanupStoreWayOut(r agentplan.SessionRecords) string {
+	if removal.HomeOverrideRefused(r, os.Getenv) {
+		return "set " + r.HomeEnv + " to the absolute path of the agent's directory, then " + cleanupRunAgain
+	}
+	return "set HOME, then " + cleanupRunAgain
+}
+
+// cleanupRecordWayOut is the way out of a session record that fails a check.
+const cleanupRecordWayOut = "a person looks at the session's record in .niwa/sessions under the workspace root, and once nobody needs the session removes its instance with niwa destroy"
+
+// callerProcesses is the processes niwa runs under, from its parent up: the
+// shell the command was typed in, and what started that. The walk stops at
+// one whose parent can't be read.
+func callerProcesses() map[int]bool {
+	above := map[int]bool{}
+	for pid := helperParentPID(); pid > 1 && !above[pid] && len(above) < maxHelperAncestors; {
+		above[pid] = true
+		next, err := helperReadParent(pid)
+		if err != nil {
+			break
+		}
+		pid = next
+	}
+	return above
+}
 
 // cleanupBlockers collects what keeps one cleanup from going ahead, so a run
 // reports every blocker it can safely check and not only the first. Each is
@@ -67,11 +103,6 @@ type cleanupBlockers struct {
 	running bool
 	named   map[string]bool
 	pids    map[int]bool
-
-	// notGone is set once the session itself is found running, another
-	// session of the instance is found live, or niwa can't tell. The
-	// before-removal command may change things, so it isn't run then.
-	notGone bool
 }
 
 // cleanupBlocker is one thing that keeps the cleanup: the refusal it gives
@@ -107,12 +138,6 @@ func (b *cleanupBlockers) refuse(state, format string, args ...any) {
 	b.add(workerRefuse(verbCleanup, b.target, state, format, args...))
 }
 
-// refuseNotGone is refuse for what sets notGone.
-func (b *cleanupBlockers) refuseNotGone(state, format string, args ...any) {
-	b.notGone = true
-	b.refuse(state, format, args...)
-}
-
 // refuseAnswered is refuse with the removal answer the blocker gives.
 func (b *cleanupBlockers) refuseAnswered(answer, state, format string, args ...any) {
 	b.add(withAnswer(workerRefuse(verbCleanup, b.target, state, format, args...), answer))
@@ -141,10 +166,13 @@ func (b *cleanupBlockers) namesSession(row claudeSessionRow) {
 
 // processes records an instance-in-use blocker naming each of procs by its
 // pid and command, less those of the sessions other blockers name. Cleanup
-// ends none of them: the text holds the command a person runs.
+// ends none of them: the text holds the command a person runs. That command
+// leaves out the processes niwa itself runs under, since it would end the
+// person's own shell; those are to leave the directory instead.
 func (b *cleanupBlockers) processes(procs []removal.Process) {
 	var docs []clidoc.BlockingProcess
-	var names, pids []string
+	var names, pids, callers []string
+	above := callerProcesses()
 	for _, p := range procs {
 		if b.pids[p.PID] {
 			continue
@@ -152,7 +180,11 @@ func (b *cleanupBlockers) processes(procs []removal.Process) {
 		command, _ := clidoc.Clean(processCommandFunc(p.PID))
 		docs = append(docs, clidoc.BlockingProcess{PID: p.PID, Command: command})
 		pid := strconv.Itoa(p.PID)
-		pids = append(pids, pid)
+		if above[p.PID] {
+			callers = append(callers, pid)
+		} else {
+			pids = append(pids, pid)
+		}
 		if command == "" {
 			command = "command can't be read"
 		}
@@ -161,16 +193,33 @@ func (b *cleanupBlockers) processes(procs []removal.Process) {
 	if len(docs) == 0 {
 		return
 	}
-	count, them, need := "1 process is", "it", "nobody needs it"
+	count := "1 process is"
 	if len(docs) > 1 {
-		count, them, need = fmt.Sprintf("%d processes are", len(docs)), "them", "nobody needs them"
+		count = fmt.Sprintf("%d processes are", len(docs))
 	}
-	first := ""
-	if b.running {
-		first = "stop the session first, which may end " + them + ", and "
+	var steps []string
+	if len(callers) > 0 {
+		steps = append(steps, "this cleanup runs under "+strings.Join(callers, " and ")+", so leave the instance's directory there rather than end it")
 	}
-	err := workerRefuse(verbCleanup, b.target, cleanupInstanceInUse, "%s still using instance %s: %s; nothing was removed; %send %s by hand with kill %s once %s, then %s",
-		count, b.instance, strings.Join(names, ", "), first, them, strings.Join(pids, " "), need, cleanupRunAgain)
+	if len(pids) > 0 {
+		which, them := "it", "it"
+		if len(callers) > 0 {
+			which = "the other one"
+		}
+		if len(pids) > 1 {
+			which, them = "them", "them"
+			if len(callers) > 0 {
+				which = "the others"
+			}
+		}
+		first := ""
+		if b.running {
+			first = "stop the session first, which may end " + which + ", and "
+		}
+		steps = append(steps, fmt.Sprintf("%send %s by hand with kill %s once nobody needs %s", first, which, strings.Join(pids, " "), them))
+	}
+	err := workerRefuse(verbCleanup, b.target, cleanupInstanceInUse, "%s still using instance %s: %s; nothing was removed; %s, then %s",
+		count, b.instance, strings.Join(names, ", "), strings.Join(steps, "; "), cleanupRunAgain)
 	b.found = append(b.found, cleanupBlocker{err: err, procs: docs})
 }
 

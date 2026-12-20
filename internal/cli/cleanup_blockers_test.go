@@ -251,7 +251,7 @@ func TestCleanupNamesAWayOutOfEveryFailedCheck(t *testing.T) {
 			if err := workspace.WriteSessionMapping(f.root, m); err != nil {
 				t.Fatal(err)
 			}
-		}, "a person looks at the session's record in " + filepath.Join(".niwa", "sessions")},
+		}, "a person looks at the session's record in .niwa/sessions"},
 		{"the instance path is a file", func(t *testing.T, f *cleanupFixture) {
 			if err := os.Rename(f.inst, f.inst+"-kept"); err != nil {
 				t.Fatal(err)
