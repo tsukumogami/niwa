@@ -549,7 +549,13 @@ func installKotoStandIn(dir, home string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	script := "#!/bin/sh\n" + kotoStandInEnv + "=1 exec '" + bin + "' \"$@\"\n"
+	// The stand-in runs with an empty PATH. It starts no program, but the
+	// test binary it runs does at start-up: godog's builder package runs
+	// "go env GOTOOLDIR" when it initializes, and that go command counts
+	// itself in Go's telemetry under the scenario's HOME. A koto call that
+	// carries PATH, as niwa's "koto version" check does, would then start go
+	// and change files no real koto run changes.
+	script := "#!/bin/sh\n" + kotoStandInEnv + "=1 PATH= exec '" + bin + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "koto"), []byte(script), 0o755); err != nil {
 		return err
 	}

@@ -362,7 +362,7 @@ Feature: a staged review's need and its host-attested wait
 
   @critical
   Scenario: a sentinel in the draft reaches no file, prompt, argument or need niwa writes
-    Given stand-ins that log their arguments are first on PATH for "git,ps,lsof,gh"
+    Given stand-ins that log their arguments are first on PATH for "git,ps,lsof,gh,koto,claude"
     And the staged review of "acme/widget#7" has written the draft "SENTINEL-9b1f4c-draft-text"
     And the staged review of "acme/widget#7" has finished its turn
     When I run "niwa watch --once" from the workspace root
@@ -370,12 +370,12 @@ Feature: a staged review's need and its host-attested wait
     And koto's wait for the staged review of "acme/widget#7" names need "1"
     When I retask the staged review of "acme/widget#7" by its handle with "Also check the error path."
     Then the exit code is 0
-    And the stand-ins logged "git" and no process was given "SENTINEL-9b1f4c-draft-text"
+    And the stand-ins logged "koto,claude" and no process was given "SENTINEL-9b1f4c-draft-text"
     And no file under the sandbox but the draft of the staged review of "acme/widget#7" holds "SENTINEL-9b1f4c-draft-text"
 
   @critical
   Scenario: a pass over a finished draft differs from one over no draft only in the staged record and koto's store
-    Given stand-ins that log their arguments are first on PATH for "git,ps,lsof,gh"
+    Given stand-ins that log their arguments are first on PATH for "git,ps,lsof,gh,koto,claude"
     And the staged review of "acme/widget#7" has finished its turn
     When I run "niwa watch --once" from the workspace root
     Then the exit code is 0

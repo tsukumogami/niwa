@@ -675,7 +675,9 @@ func thePassStartedNoOtherProcess(ctx context.Context, a, b, c, d string) error 
 	if err != nil {
 		return err
 	}
-	if len(first) == 0 {
+	// The logs must have seen the pass, koto included: a pass over a draft
+	// may start nothing but koto, whose lines the comparison leaves out.
+	if y1.argLines == x1.argLines && y1.claude == x1.claude {
 		return fmt.Errorf("the pass between %q and %q started no process the logs saw", a, b)
 	}
 	var extra []string

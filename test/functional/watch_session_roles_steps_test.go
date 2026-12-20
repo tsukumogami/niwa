@@ -183,7 +183,11 @@ func editStagedRecord(s *testState, handle string, edit func(map[string]any)) er
 const standInLogName = "stand-in-args.log"
 
 // standInScript logs its name and arguments, then runs the next program of
-// the same name on PATH after its own directory.
+// the same name on PATH after its own directory. A caller that runs the
+// program with an environment of its own and no PATH, as niwa runs koto with
+// exactly HOME, KOTO_HOME and KOTO_WORKFLOWS_DIR, leaves nothing to search,
+// so the stand-in then runs the program that came next on the scenario's PATH
+// when it was installed.
 const standInScript = `#!/bin/sh
 {
   printf '%%s' %q
@@ -195,6 +199,7 @@ for d in $PATH; do
   [ "$d" = %q ] && continue
   [ -x "$d/"%q ] && exec "$d/"%q "$@"
 done
+[ -x %q ] && exec %q "$@"
 echo "stand-in: no "%q" after the stand-ins on PATH" >&2
 exit 127
 `
@@ -203,7 +208,9 @@ exit 127
 // program found on the scenario's PATH into a directory placed first on it.
 // Each logs its arguments and runs the real program, so a later step can see
 // every argument the pass gave the programs it started. A name not on PATH
-// gets no stand-in, so a missing program stays missing.
+// gets no stand-in, so a missing program stays missing. Each stand-in keeps
+// the program that comes next on PATH now, for a caller that runs it with no
+// PATH.
 func standInsThatLogArgumentsAreFirstOnPath(ctx context.Context, names string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
@@ -222,17 +229,20 @@ func standInsThatLogArgumentsAreFirstOnPath(ctx context.Context, names string) (
 	logPath := filepath.Join(s.sandbox, standInLogName)
 	for _, name := range strings.Split(names, ",") {
 		name = strings.TrimSpace(name)
-		found := false
+		next := ""
 		for _, d := range filepath.SplitList(path) {
+			if d == dir || !filepath.IsAbs(d) {
+				continue
+			}
 			if fi, err := os.Stat(filepath.Join(d, name)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
-				found = true
+				next = filepath.Join(d, name)
 				break
 			}
 		}
-		if !found {
+		if next == "" {
 			continue
 		}
-		script := fmt.Sprintf(standInScript, name, logPath, dir, name, name, name)
+		script := fmt.Sprintf(standInScript, name, logPath, dir, name, name, next, next, name)
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 			return ctx, err
 		}
@@ -270,7 +280,7 @@ func theStandInsLoggedNoProcessGiven(ctx context.Context, names, sentinel string
 	}
 	for _, name := range strings.Split(names, ",") {
 		if name = strings.TrimSpace(name); !ran[name] {
-			return fmt.Errorf("the stand-in for %s never ran; logged: %v", name, ran)
+			return fmt.Errorf("the stand-in for %s never ran; logged:\n%s", name, strings.ReplaceAll(string(data), "\037", " "))
 		}
 	}
 	return nil
