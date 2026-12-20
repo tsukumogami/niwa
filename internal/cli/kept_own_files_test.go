@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -13,19 +14,23 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// keepFile writes a keep record for the unit that names the file at p, which
-// is there, with its real hash.
-func (f markedPass) keepFile(t *testing.T, p string) {
+// keepFiles writes a keep record for the unit that names the files at paths,
+// which are there, with their real hashes.
+func (f markedPass) keepFiles(t *testing.T, paths ...string) {
 	t.Helper()
-	content, err := os.ReadFile(f.namedPath(p))
-	if err != nil {
-		t.Fatal(err)
+	var files []map[string]any
+	for _, p := range paths {
+		content, err := os.ReadFile(f.namedPath(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, map[string]any{"path": p, "sha256": keptSum(string(content)), "bytes": len(content)})
 	}
 	at := time.Now().Add(-time.Hour).UTC()
 	rec, err := json.Marshal(map[string]any{
 		"schema": removal.KeepSchema, "instance": "test-ws-pass", "owner": "dana", "reason": "results",
 		"written": at.Format(time.DateOnly), "written_at": at.Format(time.RFC3339), "protects": []string{removal.ProtectsFiles},
-		"files": []map[string]any{{"path": p, "sha256": keptSum(string(content)), "bytes": len(content)}},
+		"files": files,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -36,19 +41,29 @@ func (f markedPass) keepFile(t *testing.T, p string) {
 // A keep record that names niwa's own file, or Claude Code's, keeps the unit
 // with nothing moved, whatever the removal would have done next: the instance
 // and the session keep their state, so both are still listed. Correcting the
-// record is enough for the next pass to finish, with the file it names kept.
+// record the way the reason says is enough for the next pass to finish: the
+// entry taken out when the record names another file, which is then kept, or
+// the record deleted when it names no other.
 func TestKeepRecord_NamingOwnFilesKeepsTheUnit(t *testing.T) {
-	type unit struct{ path, lifecycle string }
+	type unit struct {
+		path, lifecycle string
+		alone           bool
+	}
 	units := []unit{
-		{"job:state.json", workspace.LifecycleReady},
-		{".niwa/instance.json", workspace.LifecycleReady},
-		{".niwa/instance.json", workspace.LifecycleRemoving},
+		{"job:state.json", workspace.LifecycleReady, false},
+		{".niwa/instance.json", workspace.LifecycleReady, false},
+		{".niwa/instance.json", workspace.LifecycleRemoving, false},
+		{".niwa/instance.json", workspace.LifecycleRemoving, true},
 	}
 	for _, p := range ownFileSpellings {
-		units = append(units, unit{p, workspace.LifecycleRemoving})
+		units = append(units, unit{p, workspace.LifecycleRemoving, false})
 	}
 	for _, u := range units {
-		t.Run(spellingName(u.path)+" "+u.lifecycle, func(t *testing.T) {
+		name := spellingName(u.path) + " " + u.lifecycle
+		if u.alone {
+			name += " alone"
+		}
+		t.Run(name, func(t *testing.T) {
 			f := newMarkedPass(t, 0, true)
 			f.opensOwnFile(t, u.path)
 			if u.lifecycle == workspace.LifecycleRemoving {
@@ -56,7 +71,13 @@ func TestKeepRecord_NamingOwnFilesKeepsTheUnit(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f.keepFile(t, u.path)
+			const results = "a,b\n"
+			if u.alone {
+				f.keepFiles(t, u.path)
+			} else {
+				writeTestFile(t, filepath.Join(f.inst, "results.csv"), results)
+				f.keepFiles(t, "results.csv", u.path)
+			}
 
 			// What claude rm does when it keeps the entry: it exits 1 and
 			// leaves the job directory.
@@ -70,8 +91,10 @@ func TestKeepRecord_NamingOwnFilesKeepsTheUnit(t *testing.T) {
 				t.Errorf("the instance is no longer listed: %q %v", listed, err)
 			}
 			f.kept(t, res, "the keep record names")
-			if !strings.Contains(f.stderr.String(), u.path) {
-				t.Errorf("the reason doesn't name %s:\n%s", u.path, f.stderr.String())
+			for _, want := range []string{u.path, "take its entry out of .niwa/keep.json, or delete that record if it names no other file"} {
+				if !strings.Contains(f.stderr.String(), want) {
+					t.Errorf("the reason doesn't say %s:\n%s", want, f.stderr.String())
+				}
 			}
 			if st, err := workspace.LoadState(f.inst); err != nil || st.EffectiveLifecycle() != u.lifecycle {
 				t.Errorf("the marker reads %q %v, want %s as before", st.EffectiveLifecycle(), err, u.lifecycle)
@@ -80,17 +103,94 @@ func TestKeepRecord_NamingOwnFilesKeepsTheUnit(t *testing.T) {
 				t.Errorf("the kept set holds %q", dirs)
 			}
 
-			const results = "a,b\n"
-			writeTestFile(t, filepath.Join(f.inst, "results.csv"), results)
-			f.keepFile(t, "results.csv")
+			want := 1
+			if u.alone {
+				want = 0
+				if err := os.Remove(filepath.Join(f.inst, removal.KeepRecordPath)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.keepFiles(t, "results.csv")
+			}
 			f.fake.rmOut, f.fake.rmErr = "", nil
 			f.stderr.Reset()
 			if res := f.run(t); res.Reaped != 1 || exists(f.inst) {
 				t.Fatalf("reaped %d after the record was corrected, want 1\n%s", res.Reaped, f.stderr.String())
 			}
-			if copies := filesHolding(t, results, f.home); len(copies) != 1 {
-				t.Errorf("copies of the file the corrected record names: %q, want one", copies)
+			if copies := filesHolding(t, results, f.home); len(copies) != want {
+				t.Errorf("copies of the file the corrected record names: %q, want %d", copies, want)
 			}
 		})
+	}
+}
+
+// An instance whose marker an earlier niwa moved into the kept set isn't
+// listed, so no pass acts on it. Copying the marker back and correcting the
+// record is enough for the next pass to finish it.
+func TestKeepRecord_AMarkerMovedEarlierCanBeCopiedBack(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	if _, err := workspace.MarkRemoving(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	f.keepFiles(t, ".niwa/instance.json")
+	marker := f.namedPath(".niwa/instance.json")
+	content, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.run(t); res.Reaped != 0 || !exists(f.inst) {
+		t.Fatalf("reaped %d with no marker, want the directory left\n%s", res.Reaped, f.stderr.String())
+	}
+
+	writeTestFile(t, marker, string(content))
+	if err := os.Remove(filepath.Join(f.inst, removal.KeepRecordPath)); err != nil {
+		t.Fatal(err)
+	}
+	f.stderr.Reset()
+	if res := f.run(t); res.Reaped != 1 || exists(f.inst) {
+		t.Fatalf("reaped %d after the marker was copied back, want 1\n%s", res.Reaped, f.stderr.String())
+	}
+}
+
+// A move killed after its first file leaves that file in an entry that lists
+// both, and the instance marked as being removed. The next pass moves the
+// second file and finishes: the first one's path isn't there any more, which
+// is no reason to refuse the record.
+func TestKeepRecord_AMoveKilledPartWayIsFinished(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	contents := map[string]string{"first.csv": "1\n", "second.csv": "2\n"}
+	var files []removal.KeepFile
+	for p, c := range contents {
+		writeTestFile(t, filepath.Join(f.inst, p), c)
+		files = append(files, removal.KeepFile{Path: p, SHA256: keptSum(c)})
+	}
+	f.keepFiles(t, "first.csv", "second.csv")
+	if _, err := workspace.MarkRemoving(f.inst); err != nil {
+		t.Fatal(err)
+	}
+	created, err := removal.InstanceCreated(f.inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := workspaceKeptSet(f.root, nil, "test").Move(context.Background(), removal.KeptMove{
+		Base: removal.Base{Instance: f.inst}, Instance: filepath.Base(f.inst), Created: created,
+		Files: files, Now: time.Now().Add(-time.Hour), Window: 24 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(entry, "files", "second.csv"), filepath.Join(f.inst, "second.csv")); err != nil {
+		t.Fatal(err)
+	}
+
+	if res := f.run(t); res.Reaped != 1 || exists(f.inst) {
+		t.Fatalf("reaped %d, want 1\n%s", res.Reaped, f.stderr.String())
+	}
+	for p, c := range contents {
+		if copies := filesHolding(t, c, f.home); len(copies) != 1 {
+			t.Errorf("copies of %s: %q, want one", p, copies)
+		}
 	}
 }

@@ -362,6 +362,12 @@ func (r *DiscardRecord) check(name string) error {
 	return nil
 }
 
+// ownFileError refuses a path no record may name: a removal, or the next one
+// after it stops, still needs the file where it is.
+type ownFileError struct{ path, what string }
+
+func (e *ownFileError) Error() string { return fmt.Sprintf("%q is %s", e.path, e.what) }
+
 // CheckDiscardPath refuses a path no discard may name whatever is there: a
 // git directory or anything in one, and the files niwa and Claude Code keep
 // for the unit, which a removal still reads. Letter case makes no difference.
@@ -373,13 +379,13 @@ func CheckDiscardPath(p string) error {
 	rel = strings.ToLower(strings.ToUpper(rel))
 	for _, part := range strings.Split(rel, "/") {
 		if strings.EqualFold(part, ".git") {
-			return fmt.Errorf("%q is in a git directory", p)
+			return &ownFileError{p, "in a git directory"}
 		}
 	}
 	top, rest, _ := strings.Cut(rel, "/")
 	if isJob {
 		if rest == "" && jobGenerated[top] {
-			return fmt.Errorf("%q is Claude Code's own file", p)
+			return &ownFileError{p, "Claude Code's own file"}
 		}
 		return nil
 	}
@@ -388,7 +394,7 @@ func CheckDiscardPath(p string) error {
 	}
 	name, _, _ := strings.Cut(rest, "/")
 	if name == "" || name == keepName || name == pidsDirName || niwaGeneratedName(name) || dispatchCapture(name) {
-		return fmt.Errorf("%q is niwa's own", p)
+		return &ownFileError{p, "niwa's own"}
 	}
 	return nil
 }
@@ -402,6 +408,31 @@ func CheckRecordedPath(base Base, p string) error {
 	if _, err := ResolveRecorded(base, p); err != nil {
 		return err
 	}
+	return dirNames{}.check(base, p)
+}
+
+// checkMovable says why the kept-set move may not take the file a record
+// names at p. A path that isn't there is judged by its text alone, so a file
+// an earlier pass already moved is refused only when its name is. A path
+// ResolveRecorded refuses for another reason passes: the named-file open
+// refuses it too, and says what is there.
+func (d dirNames) checkMovable(base Base, p string) error {
+	if _, err := ResolveRecorded(base, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := d.check(base, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// dirNames holds the entries of each directory a run of checks has listed,
+// by name, so a record naming many files in one directory lists it once.
+type dirNames map[string]map[string]os.DirEntry
+
+// check is CheckRecordedPath's, for a path ResolveRecorded takes or finds
+// missing: p's text first, then the names the disk has for it.
+func (d dirNames) check(base Base, p string) error {
 	if err := CheckDiscardPath(p); err != nil {
 		return err
 	}
@@ -412,7 +443,7 @@ func CheckRecordedPath(base Base, p string) error {
 	}
 	parts := strings.Split(rel, "/")
 	for i, part := range parts {
-		listed, err := listedName(dir, part)
+		listed, err := d.listed(dir, part)
 		if err != nil {
 			return fmt.Errorf("%q: %w", p, err)
 		}
@@ -424,16 +455,28 @@ func CheckRecordedPath(base Base, p string) error {
 	return nil
 }
 
-// listedName returns the name dir lists the entry that name opens by.
-func listedName(dir, name string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", fmt.Errorf("the directory holding %q can't be listed: %s", name, errText(err))
-	}
-	for _, e := range entries {
-		if e.Name() == name {
-			return name, nil
+// listed opens nothing: it finds which entry of dir a file system reaches
+// through name, and returns that entry's name as dir lists it. A name that
+// reaches nothing gives an error that wraps fs.ErrNotExist.
+func (d dirNames) listed(dir, name string) (string, error) {
+	entries, ok := d[dir]
+	if !ok {
+		list, err := os.ReadDir(dir)
+		if err != nil {
+			var pe *fs.PathError
+			if errors.As(err, &pe) {
+				err = pe.Err
+			}
+			return "", fmt.Errorf("the directory holding %q can't be listed: %w", name, err)
 		}
+		entries = make(map[string]os.DirEntry, len(list))
+		for _, e := range list {
+			entries[e.Name()] = e
+		}
+		d[dir] = entries
+	}
+	if _, ok := entries[name]; ok {
+		return name, nil
 	}
 	at, err := os.Lstat(filepath.Join(dir, name))
 	if err != nil {
