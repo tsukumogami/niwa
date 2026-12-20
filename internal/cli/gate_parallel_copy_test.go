@@ -58,6 +58,12 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"find .niwa | parallel 'grep x {} > out/{/}'",
 		"find .niwa | parallel --bnr ,, cp {} out/,,",
 		"find src | parallel cp {} {/}",
+		"find src | parallel cp {} ./{/}",
+		"find src | parallel cp {} src/{/}",
+		"find . | parallel cp {} ../{/}",
+		"find . | parallel 'cp {} out/{/}'",
+		"parallel cp {} ./{/} ::: src/*",
+		"parallel 'cp {} ./{/}' ::: */x.go",
 		"parallel cp {} {/} ::: src/*",
 		"parallel 'gunzip -c {} > {/.}' ::: *.gz",
 		"parallel convert {} {/.}.jpg ::: *.png",
@@ -107,6 +113,23 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		// It can be a protected directory's own.
 		"find . -maxdepth 1 | parallel rm -r {/}",
 		"parallel rm -r {/} ::: .*",
+		// In the directory the input starts in, the name is the input.
+		"find . -maxdepth 1 | parallel rm -r ./{/}",
+		"find . -maxdepth 1 | parallel -q rm -r ./{/}",
+		"find . -maxdepth 1 | parallel 'rm -r ./{/}'",
+		"find ./ -maxdepth 1 | parallel rm -r ././{/}",
+		"find -maxdepth 1 | parallel rm -r ./{/}",
+		"find . -maxdepth 1 | sort | parallel rm -r ./{/}",
+		"cd sub && find .. -maxdepth 1 | parallel rm -r ../{/}",
+		"find . -maxdepth 1 | parallel 'cd sub && rm -r ../{/}'",
+		"find ~ -maxdepth 1 | parallel rm -r ~/{/}",
+		"find src . -maxdepth 1 | parallel rm -r ./{/}",
+		"parallel rm -r ./{/} ::: .*",
+		"parallel 'rm -r ./{/}' ::: .*",
+		"parallel rm -r ./{/} ::: ./.*/",
+		// find prints the path it starts at too.
+		"find .niwa -maxdepth 0 | parallel rm -r ./{/}",
+		"find ./.niwa/ -maxdepth 0 | parallel 'rm -r ./{/}'",
 		// xargs puts the whole path in, whatever is before it.
 		"find .niwa | xargs -I{} cp {} out/{}",
 	)
