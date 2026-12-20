@@ -66,13 +66,15 @@ func TestGateParallelNameInHarmlessDirectoryOnly(t *testing.T) {
 		"parallel 'echo x > repo/.claude/{/.}.json' ::: src/settings*",
 		"parallel cp {} repo/.claude/{/} ::: .claude/*",
 		"for d in src .; do find \"$d\" -maxdepth 1 | parallel rm -r repo/{/}; done",
+		// A name with more path after it is neither a suffix nor a copy
+		// under the input's own name.
+		"find .claude -name settings.json | parallel cp {} out/{/}/copy",
 	)
 	for _, c := range []string{
 		"find . -maxdepth 1 | parallel cp -r {} out/{/}",
 		"find . -maxdepth 1 | parallel cp -r {} logs/{/}",
 		"find . -maxdepth 1 | parallel 'cp -r {} logs/{/}'",
 		"find .claude -name settings.json | parallel cp {} sub/{/}.bak",
-		"find .claude -name settings.json | parallel cp {} out/{/}/copy",
 		"find src -name '*.go' | parallel cp {} repo/{/}",
 		"find src -name '*.go' | parallel cp {} sub/lroot/{/}",
 		"find src -name '*.go' | parallel cp {} ./{/}",
@@ -191,32 +193,35 @@ func TestGateParallelNameWhereThePlaceIsNotKnown(t *testing.T) {
 		"find . -name settings.json | parallel cp x out/{/.}/../../.claude/{/}",
 		"find . -name settings.json | parallel -q cp x out/{/.}/../../.claude/{/}",
 		"find . -name settings.json | parallel cp x "+inst+"/out/{/.}/../../.claude/{/}",
+		// A copy under the input's own name is one only where parallel runs
+		// cp itself, in the directory the line gives it, and the
+		// destination holds no other replace string.
+		"cd sub; find ../.claude -name settings.json | parallel nice cp {} ../logs/{/}",
+		"find .claude -name settings.json | parallel timeout 5 cp {} logs/{/}",
+		"cd src && find ../.claude -name settings.json | parallel --wd .. cp {} "+inst+"/logs/{/}",
+		"find .claude -name settings.json | parallel env -C sub cp {} "+inst+"/logs/{/}",
+		"find .claude -name settings.json | parallel cp {} logs/{/.}/..b/{/}",
 	)
 	wantGateWrite(t, inst, lines...)
 	for _, c := range []string{
 		// Plain cds, and programs that leave the directory alone.
 		"cd src && cd ../sub && find ../.claude -name settings.json | parallel cp {} ../logs/{/}",
-		"cd sub; find ../.claude -name settings.json | parallel nice cp {} ../logs/{/}",
-		"find .claude -name settings.json | parallel timeout 5 cp {} logs/{/}",
 		"find .claude -name settings.json | nice parallel cp {} logs/{/}",
 		"(cd sub && find ../.claude -name settings.json) | parallel cp {} logs/{/}",
 		"cd -P sub && find ../.claude -name settings.json | (cd " + inst + " && parallel cp {} logs/{/})",
 		// An absolute directory is the same from anywhere.
-		"cd src && find ../.claude -name settings.json | parallel --wd .. cp {} " + inst + "/logs/{/}",
-		"find .claude -name settings.json | parallel env -C sub cp {} " + inst + "/logs/{/}",
 		"find .claude -name settings.json | sudo -D sub parallel cp {} " + inst + "/logs/{/}",
-		// More of the path after the name that doesn't go up.
-		"find .claude -name settings.json | parallel cp {} logs/{/.}/..b/{/}",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
 }
 
 // TestGateParallelNameThatMayBeProtected: a name find prints, written in a
-// harmless directory, isn't the input only when the command copies or moves
-// the input there under its own name, or when find's -name filter can't let
-// through a name the gate protects at any depth. Otherwise it may create a
-// .git, .claude or .mcp.json there, and it counts as the input.
+// harmless directory, isn't the input only when the command is cp {} to a
+// path ending in /{/}, as written, or when the name ends in a suffix no name
+// the gate protects at any depth ends in. Otherwise it may create a .git,
+// .claude or .mcp.json there, and it counts as the input; find's filters
+// aren't read.
 func TestGateParallelNameThatMayBeProtected(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
@@ -239,7 +244,6 @@ func TestGateParallelNameThatMayBeProtected(t *testing.T) {
 		"find . -name '*.md' | parallel cp x out/{/}",
 		"find . -name '*.md' | parallel touch out/{/}",
 		"find . -iname '*.MD' -type f | parallel cp x out/{/}",
-		"find . -name settings.json | parallel cp x out/{/.}.yaml",
 		"find . -name '*.md' | sort | parallel cp x out/{/}",
 		"find . -maxdepth 1 -name '.[H-h]it' | parallel cp x out/{/}",
 		"find . -maxdepth 1 -name '.[!A-Z]it' | parallel cp x out/{/}",
@@ -262,6 +266,10 @@ func TestGateParallelNameThatMayBeProtected(t *testing.T) {
 		"find . -maxdepth 1 -name '.[gc]*' | parallel cp -r x out/{/}",
 		"find . -maxdepth 1 -name '.mcp.*' | parallel touch out/{/}",
 		"find . -maxdepth 1 -name '.mcp' | parallel touch out/{/}.json",
+		// A suffix a protected name ends in: .mcp.x gives .mcp.json.
+		"find . -maxdepth 1 | parallel touch out/{/.}.json",
+		"find . -maxdepth 1 -name '.mcp.x' | parallel cp x out/{/.}.json",
+		"find . -maxdepth 1 | parallel cp x out/{/}.git",
 		"find . -maxdepth 1 -name x -o -name .git | parallel cp -r x out/{/}",
 		"find . -maxdepth 1 ! -name '*.md' | parallel cp -r x out/{/}",
 		"find . -maxdepth 1 -name '*.md' | sed s/a/b/ | parallel cp -r x out/{/}",
@@ -277,7 +285,6 @@ func TestGateParallelNameThatMayBeProtected(t *testing.T) {
 		"find . -maxdepth 1 | parallel cp --parents {} out/{/}",
 		"find . -maxdepth 1 | parallel cp -S .x {} out/{/}",
 		"find . -maxdepth 1 | parallel cp --suffix=.x {} out/{/}",
-		"find . -maxdepth 1 | parallel cp -t out {}",
 		"find . -maxdepth 1 | parallel cp {} out/{/}{/}",
 		"find . -maxdepth 1 | parallel cp {} out/{#}/{/}",
 		"find . -maxdepth 1 | parallel cp {} out/{/:%.4s}",
@@ -316,8 +323,37 @@ func TestGateParallelNameThatMayBeProtected(t *testing.T) {
 		"find . -maxdepth 1 | parallel 'grep x {} > out/{/}.txt'",
 		"find . -name Makefile | parallel 'make -C {//} > logs/{/}.log'",
 		"find . -name '*.go' | parallel cp x out/{/}.bak",
+		"find . -name settings.json | parallel cp x out/{/.}.yaml",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
+// TestGateParallelNameRefusalSaysHow: a name refused for itself, in a
+// harmless directory, says how to write it instead; one in a directory that
+// holds something protected doesn't, since no name helps there.
+func TestGateParallelNameRefusalSaysHow(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	nameDirInstance(t, inst)
+	const how = "end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command"
+	for _, c := range []string{
+		"parallel 'mkdir -p out && cp {} out/{/}' ::: .*",
+		"find . -name '*.md' | parallel cp x out/{/}",
+		"find . -maxdepth 1 | parallel cp -r {.} out/{/}",
+		"find .claude -name settings.json | parallel nice cp {} logs/{/}",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, how)
+	}
+	for _, c := range []string{
+		"find . -maxdepth 1 | parallel rm -r repo/{/}",
+		"parallel rm -r repo/{/} ::: .*",
+	} {
+		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+		wantVerdict(t, c, doc, gate.VerdictDeny)
+		if strings.Contains(doc.Reason, how) {
+			t.Errorf("%s: reason %q names a suffix, which doesn't help in that directory", c, doc.Reason)
+		}
 	}
 }
 

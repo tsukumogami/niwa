@@ -50,6 +50,9 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"find . -name '*.md' | parallel 'jq . {} > out/{/}'",
 		"find .niwa -name '*.go' | parallel 'grep x {} > out/{/}'",
 		"find .niwa | parallel --bnr ,, cp {} out/,,",
+		// A copy is one under the input's own name only where cp is the
+		// whole command; a glob's names, judged one by one, may be .claude.
+		"parallel 'mkdir -p out && cp {} out/{/}' ::: *",
 	)
 	wantGateWrite(t, inst, forms("cp {1} out/{1/}")[4:]...)
 	for _, c := range forms("cp {1} out/{1/}")[:4] {
@@ -69,7 +72,7 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"parallel 'cp {} out/{/}' ::: *",
 		"parallel 'make -C {} > logs/{/}.log' ::: */",
 		"parallel 'go test ./{} > logs/{/}.log' ::: */",
-		"parallel 'mkdir -p out && cp {} out/{/}' ::: *",
+		"mkdir -p out && parallel cp {} out/{/} ::: *",
 		"find .claude/skills -name '*.md' | parallel 'cp {} out/{/}'",
 		"find .claude -name settings.json | parallel cp {} out/{/}",
 		"find .niwa -name '*.go' | parallel 'grep x {} > out/{/}.txt'",
