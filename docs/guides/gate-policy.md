@@ -541,9 +541,11 @@ allowed call (see [The verdict log](#the-verdict-log)).
 
 The workspace's own configuration repository, cloned in the instance, is the
 usual case: with `writes = ["public/dot-niwa/.niwa/**"]` a session edits that
-clone's `.niwa/workspace.toml` and adds files beside it, which changes nothing
-niwa reads until the change is merged and a person runs `niwa apply`, while
-the instance's and the workspace root's own `workspace.toml` stay gate-write.
+clone's `.niwa/workspace.toml` and adds files beside it, while the instance's
+and the workspace root's own `workspace.toml` stay gate-write. That changes
+nothing niwa reads until the change is merged into the workspace's config
+source; after that the next apply, create, dispatch or session start picks it
+up (but see the local-path source below).
 
 An entry is a path relative to the instance root, `/`-separated. `*` stands
 for one whole component and `**`, as the last component only, for any
