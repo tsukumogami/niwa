@@ -74,6 +74,11 @@ type Record struct {
 	// being stopped (own-task), as the waits document printed it. Only such
 	// a hold sets it; it is display text from the workspace's command.
 	Task string `json:"task,omitempty"`
+	// AttachRead is what niwa read when it couldn't tell whether a terminal
+	// is attached to a live session it would have stopped (attach-unknown
+	// and attach-unknown-overdue), in niwa's own fixed words. Only such a
+	// hold sets it.
+	AttachRead string `json:"attach_read,omitempty"`
 	// StoppedLive says the wake stopped the session while it was live and
 	// idle, so a turn that wasn't confirmed left a session niwa stopped.
 	// CutShort says a message reached the session between the last read and

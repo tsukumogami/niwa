@@ -257,8 +257,8 @@ func TestPageListsEveryWakeHoldReason(t *testing.T) {
 		pkg = append(pkg, r.Word)
 	}
 	compareSets(t, "wake hold reason", pkg, tableWords(lines))
-	if len(pkg) != 23 {
-		t.Errorf("%d wake hold reasons, want the 23 a wake record or log line can carry", len(pkg))
+	if len(pkg) != 26 {
+		t.Errorf("%d wake hold reasons, want the 26 a wake record or log line can carry", len(pkg))
 	}
 	onPage := pageRowMeanings(lines)
 	for _, r := range WakeHoldReasons() {

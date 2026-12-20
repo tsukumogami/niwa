@@ -27,6 +27,13 @@ const (
 	// three passes by a background shell or Monitor with a met item of its
 	// wait.
 	WakeAlertKeptUpOverdue = "kept-up-overdue"
+	// WakeAlertAttachedOverdue is a live idle session with a terminal
+	// attached past three passes with a met item of its wait, which the pass
+	// doesn't stop. WakeAlertAttachUnknownOverdue is one niwa can't tell
+	// has a terminal attached, for as long. Neither suggests ending or
+	// retasking the session, which would lose text typed and not sent.
+	WakeAlertAttachedOverdue      = "attached-overdue"
+	WakeAlertAttachUnknownOverdue = "attach-unknown-overdue"
 	// WakeAlertTurnUnconfirmed is a session the pass stopped while it was
 	// live and idle, whose turn it couldn't confirm: no more running
 	// sessions are stopped on the host until a person runs niwa wake on.
@@ -75,6 +82,12 @@ func WakeAlert(kind, sessionID, waitID, host string) (a Alert, ok bool) {
 	case WakeAlertKeptUpOverdue:
 		title = where + " is kept up by background work with a met wait"
 		body = where + " finished its turn, and a background shell or Monitor has kept it up past three passes with a met item of wait " + wait + ", so the pass hasn't woken it. Look at the session and end the background task if it is done, or let it go on; the session is woken once its process ends. niwa retask sends the turn by hand and stops the session and its background work; niwa stop ends it."
+	case WakeAlertAttachedOverdue:
+		title = where + " has a terminal attached with a met wait"
+		body = where + " has had a terminal attached past three passes with a met item of wait " + wait + ", so the pass hasn't stopped it to give it its turn. Its turn is sent once the terminal closes, or send it from that terminal. Ending or retasking the session would lose anything typed into that terminal and not sent."
+	case WakeAlertAttachUnknownOverdue:
+		title = where + " may have a terminal attached with a met wait"
+		body = where + " has a met item of wait " + wait + ", and for three passes niwa couldn't tell whether a terminal is attached to it, so the pass hasn't stopped it to give it its turn. niwa wake status says what was read. Its turn is sent once Claude Code's status record says no terminal is attached, or once the session's process ends; if a terminal is attached, the turn can be sent from there. Ending or retasking the session would lose anything typed into an attached terminal and not sent."
 	case WakeAlertTurnUnconfirmed:
 		title = where + " was stopped by niwa and its turn wasn't confirmed"
 		body = where + " was idle with nothing running when the wake pass stopped it to give it its turn for wait " + wait + ", and niwa couldn't confirm the session started again with that turn. niwa stops no more running sessions on this host until a person runs niwa wake on again; sessions that have ended are still woken. Look at the session: niwa retask or niwa resume starts it again."

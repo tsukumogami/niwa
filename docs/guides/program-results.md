@@ -2546,9 +2546,10 @@ never appear in a `niwa.refusal/v1` document. `niwa wake status` shows the
 same word, and for `switch-off`, `running`, `running-overdue`, `kept-up`,
 `kept-up-overdue`, `quiet-period`, `stopped-on-purpose`, `wake-limit`,
 `unit-over`, `head-moved`, `pull-closed`, `not-armed`, `own-task`,
-`stops-blocked`, `turn-unconfirmed`, `attached` and those four what releases the hold or
+`stops-blocked`, `turn-unconfirmed`, `attached`, `attached-overdue`,
+`attach-unknown`, `attach-unknown-overdue` and those four what releases the hold or
 what the owner can do; for a spent `outcome-lost` record, that `niwa retask`
-delivers the lost turn. For `running-overdue`, `kept-up-overdue`,
+delivers the lost turn. For `running-overdue`, `kept-up-overdue`, `attached-overdue`, `attach-unknown-overdue`,
 `wake-limit`, `outcome-lost`, `turn-unconfirmed` and the three held retask
 words it also says how the alert to a person stands. A record also carries
 `stopped_live` when the wake stopped the session while it was live and idle,
@@ -2580,20 +2581,23 @@ guide](session-watcher.md) says more about each.
 | `own-task` | The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends |
 | `stops-blocked` | The session is live and idle with nothing in flight, but an earlier stop on this host left a session whose turn wasn't confirmed, so the wake pass stops no more running sessions until a person runs niwa wake on again; sessions that have ended are still woken |
 | `turn-unconfirmed` | The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and since the turn may have arrived no pass sends this wait to the session again until a person runs niwa wake on |
-| `attached` | The session is live and idle with nothing in flight, but a terminal may be attached to it: Claude Code's status record for its process doesn't read unwatched true, or can't be read, or a claude attach process for it is running; the wake pass never stops a session with a terminal attached, writes no stops block and alerts nobody for it, and stops and resumes the session once the terminal is gone |
+| `attached` | The session is live and idle with nothing in flight, and a claude attach process for it is running; the wake pass never stops a session with a terminal attached, writes no stops block and alerts nobody for it, and stops and resumes the session once the terminal closes |
+| `attached-overdue` | The session has been held attached for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session, which would lose text typed into the terminal and not sent |
+| `attach-unknown` | The session is live and idle with nothing in flight and no claude attach process for it is found, but Claude Code's status record for its process doesn't read unwatched true: the field is absent or false, the record can't be read or names another session, the session is listed with no pid, or the process search failed; niwa can't tell whether a terminal is attached, so it doesn't stop the session, and the record's attach_read says what was read |
+| `attach-unknown-overdue` | The session has been held attach-unknown for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session |
 
 ## Wake alerted lines
 
 A line of `niwa wake log` whose `event` is `alerted` is one try of an alert
 the wake pass sent a person over the alert route. Its `reason` is the
 alert's kind, spelt as the hold reason it follows: `running-overdue`,
-`kept-up-overdue`, `wake-limit`, `outcome-lost`, `turn-unconfirmed`,
+`kept-up-overdue`, `attached-overdue`, `attach-unknown-overdue`, `wake-limit`, `outcome-lost`, `turn-unconfirmed`,
 `transcript-dir-gone`, `hooks-missing` or `dir-not-trusted`, or
 `turn-saved` for a session the wake stopped live whose turn Claude Code
 refused to start in an untrusted directory and saved for its next start,
 or `block-unwritten` for either of those stops when the stops block
 couldn't be written, so a later pass may stop running sessions again.
-`running-overdue`, `kept-up-overdue`, `wake-limit` and the three held retask
+`running-overdue`, `kept-up-overdue`, `attached-overdue`, `attach-unknown-overdue`, `wake-limit` and the three held retask
 words are sent only while the wake switch is on; `outcome-lost`,
 `turn-unconfirmed`, `turn-saved` and `block-unwritten` are sent whatever the switch says, since
 the wake was claimed, or the session stopped, while it was on. Its `wait_id` is the

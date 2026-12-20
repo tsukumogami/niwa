@@ -53,6 +53,12 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 		return observe.WakeAlertRunningOverdue, rec.WaitID, true
 	case rec.State == wake.StateHeld && rec.Reason == wakeReasonKeptUpOverdue:
 		return observe.WakeAlertKeptUpOverdue, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonAttachedOverdue && rec.HeldSince != nil:
+		// Keyed by the hold's start, so each hold alerts once and a later
+		// hold for the same wait is a new one.
+		return observe.WakeAlertAttachedOverdue, rec.HeldSince.UTC().Format(time.RFC3339), true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonAttachUnknownOverdue && rec.HeldSince != nil:
+		return observe.WakeAlertAttachUnknownOverdue, rec.HeldSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateHeld && rec.Reason == wakeReasonWakeLimit && rec.WakesSince != nil:
 		return observe.WakeAlertWakeLimit, rec.WakesSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateSpent && rec.Reason == wakeReasonOutcomeLost:

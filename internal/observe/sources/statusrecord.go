@@ -114,29 +114,38 @@ func readStatusFile(sessionsDir string, pid int) (data []byte, path string, err 
 // ReadStatusRecord's checks, names session, and holds "unwatched" as exactly
 // the JSON value true. Every other case, a missing record or pid, a record
 // of another session, an absent field, false or any other value, returns an
-// error saying which, and the caller counts it as attached.
+// error saying which. The error's text is fixed wording that names no path
+// and quotes nothing from the file, so a caller may show it to a person.
 func ReadUnwatched(sessionsDir string, pid int, session string) error {
-	data, path, err := readStatusFile(sessionsDir, pid)
-	if err != nil {
-		return err
+	if pid <= 0 {
+		return errors.New("the session is listed with no process id")
+	}
+	data, _, err := readStatusFile(sessionsDir, pid)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errors.New("Claude Code has no status record for the session's process")
+	case err != nil:
+		return errors.New("Claude Code's status record for the session's process can't be read")
 	}
 	var s struct {
 		SessionID json.RawMessage `json:"sessionId"`
 		Unwatched json.RawMessage `json:"unwatched"`
 	}
 	if json.Unmarshal(data, &s) != nil {
-		return fmt.Errorf("%s is not a valid status record", path)
+		return errors.New("Claude Code's status record isn't valid JSON")
 	}
 	id, ok := stringValue(s.SessionID)
 	switch {
 	case !ok || id == "":
-		return fmt.Errorf("%s records no session id", path)
+		return errors.New("Claude Code's status record names no session")
 	case id != session:
-		return fmt.Errorf("%s belongs to another session", path)
+		return errors.New("Claude Code's status record names another session")
 	case s.Unwatched == nil:
-		return fmt.Errorf("%s holds no unwatched field, as while a terminal is attached", path)
+		return errors.New("Claude Code's status record has no unwatched field")
+	case string(s.Unwatched) == "false":
+		return errors.New("Claude Code's status record reads unwatched false")
 	case string(s.Unwatched) != "true":
-		return fmt.Errorf("%s holds an unwatched value that isn't true", path)
+		return errors.New("Claude Code's status record holds an unwatched value other than true")
 	}
 	return nil
 }

@@ -9,48 +9,63 @@ import (
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
-// The wake stops a live session only when Claude Code's status record for
-// its process reads "unwatched": true and no `claude attach <short>` process
-// is found; anything else, a check that fails included, counts as attached
-// and holds wakeReasonAttached (wake_hooks.go).
+// The wake stops a live idle session only when no `claude attach <short>`
+// process is found and Claude Code's status record for its process reads
+// "unwatched": true. An attach process holds the wake attached. Anything
+// else holds it attach-unknown: Claude Code drops unwatched while a terminal
+// is attached, so an absent field can't be told apart from an attached
+// terminal, another viewer, an older Claude Code or a failed read.
 
-// attachedDetail is the attached hold's text, with why the pass couldn't
-// rule a terminal out.
-func attachedDetail(why string) string {
-	return "a terminal may be attached to the session (" + why + "), and the wake pass never stops a session with one attached; it stops and resumes it once the terminal is gone, or wakes it once its process ends"
+// attachRead is what the attach check found: reason is "" when the session
+// may be stopped, else wakeReasonAttached or wakeReasonAttachUnknown; read
+// says what was read, in niwa's fixed words.
+type attachRead struct {
+	reason string
+	read   string
 }
 
 // wakeAttachedFunc is the attach check, a seam so tests can say what a
-// terminal does; the real check reads the status record and the process
-// table.
+// terminal does; the real check reads the process table and the status
+// record.
 var wakeAttachedFunc = wakeAttached
 
 // attachProcessFunc says whether a `claude attach <short>` process is alive.
 var attachProcessFunc = attachProcessFound
 
-// wakeAttached reports whether a terminal may be attached to the live session
-// s shows, and why. It says not attached only when the status record of the
-// listed process reads, names the running session, and holds unwatched as
-// exactly true, and the process table shows no `claude attach <short>`.
-// Every failure to tell counts as attached.
-func wakeAttached(v workerView, s workerSnapshot) (bool, string) {
-	if err := sources.ReadUnwatched(statusRecordsDirFor(userHomeDir()), s.Row.PID, v.running()); err != nil {
-		return true, "Claude Code's status record doesn't say no viewer is attached: " + err.Error()
-	}
+// errAttachSearch is the process search's failure, in fixed words.
+var errAttachSearch = errors.New("the process table can't be searched for a claude attach process")
+
+// wakeAttached reads whether a terminal may be attached to the live session
+// s shows. An attach process found is attached. With none found, the session
+// may be stopped only when the listed process's status record names the
+// running session and holds unwatched as exactly true; any other read, a
+// failed search included, is attach-unknown.
+func wakeAttached(v workerView, s workerSnapshot) attachRead {
 	found, err := attachProcessFunc(v.ShortID)
 	switch {
 	case err != nil:
-		return true, "the process table can't be read for an attach: " + err.Error()
+		return attachRead{reason: wakeReasonAttachUnknown, read: errAttachSearch.Error()}
 	case found:
-		return true, "a claude attach process for " + v.ShortID + " is running"
+		return attachRead{reason: wakeReasonAttached, read: "a claude attach process for the session is running"}
 	}
-	return false, ""
+	if err := sources.ReadUnwatched(statusRecordsDirFor(userHomeDir()), s.Row.PID, v.running()); err != nil {
+		return attachRead{reason: wakeReasonAttachUnknown, read: err.Error()}
+	}
+	return attachRead{}
+}
+
+// attachDetail is the hold's text for a.
+func attachDetail(a attachRead) string {
+	if a.reason == wakeReasonAttached {
+		return "a terminal is attached to the session (" + a.read + "); the wake pass never stops a session with one attached, and sends its turn once the terminal closes"
+	}
+	return "niwa can't tell whether a terminal is attached to the session (" + a.read + "); the wake pass doesn't stop it, and sends its turn once the status record reads unwatched true, or once its process ends"
 }
 
 // attachProcessFound looks for a `claude attach <short>` process with the
 // system's pgrep, matching the end of the command line at the handle. pgrep
 // exits 1 when nothing matches; anything else that isn't a match is an
-// error, which the caller counts as attached.
+// error, which the caller holds attach-unknown.
 func attachProcessFound(short string) (bool, error) {
 	if !watch.IsSafeHandle(short) {
 		return false, fmt.Errorf("the handle %q isn't one niwa matches on", short)

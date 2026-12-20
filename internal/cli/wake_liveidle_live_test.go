@@ -1136,8 +1136,10 @@ func liJudge(t *testing.T, p *dcProbe, workers []*liWorker) {
 				w.notSetUp = "the typed text never showed on the attached screen"
 				continue
 			}
+			// The hold must come from the attach process found, not from a
+			// status record niwa couldn't read as unwatched.
 			if w.held.State != wake.StateHeld || w.held.Reason != wakeReasonAttached {
-				w.fail("with a terminal attached its wake record reads %q (%s), want held (%s)", w.held.State, w.held.Reason, wakeReasonAttached)
+				w.fail("with a terminal attached its wake record reads %q (%s, attach_read %q), want held (%s) on the attach process, not %s", w.held.State, w.held.Reason, w.held.AttachRead, wakeReasonAttached, wakeReasonAttachUnknown)
 			}
 			if w.held.StoppedLive || !w.heldSamePID {
 				w.fail("it was stopped with a terminal attached (stopped live %t, same process %t)", w.held.StoppedLive, w.heldSamePID)

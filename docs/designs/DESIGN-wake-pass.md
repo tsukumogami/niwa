@@ -1266,11 +1266,14 @@ restraint.
   sending two.
 - A session woken ten times with nobody typing is held until a person does.
 - A live idle session with a met wait is stopped and resumed only under the
-  current terms, with nothing in flight and no terminal attached; a viewer
-  other than `claude attach` sees it stop and start again. The attached
-  hold rests on Claude Code clearing `unwatched` in the session's status
-  record while a terminal is attached, which was checked for `claude
-  attach` only. Any
+  current terms, with nothing in flight, no `claude attach` process for it
+  and its status record reading `unwatched` true. A session with an attach
+  process is held `attached`; one whose record reads anything else is held
+  `attach-unknown`, since niwa can't tell a terminal from another viewer, an
+  older Claude Code or a failed read. Either alerts a person once per hold
+  after three intervals, without suggesting a stop. A viewer that leaves
+  `unwatched` true sees the session stop and start again; only `claude
+  attach` was checked. Any
   other live idle session waits until its process ends. If something keeps
   it running indefinitely, it isn't woken by the pass; after three intervals
   a person is alerted instead.

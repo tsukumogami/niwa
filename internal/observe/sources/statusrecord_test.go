@@ -116,31 +116,41 @@ func TestReadUnwatched(t *testing.T) {
 	sid := `"sessionId":"` + askSession + `"`
 	for name, tc := range map[string]struct {
 		body string
-		ok   bool
+		want string // "" for nil
 	}{
-		"true, nobody attached":     {`{` + sid + `,"status":"idle","unwatched":true}`, true},
-		"absent, as while attached": {`{` + sid + `,"status":"idle"}`, false},
-		"false":                     {`{` + sid + `,"status":"idle","unwatched":false}`, false},
-		"a string":                  {`{` + sid + `,"status":"idle","unwatched":"true"}`, false},
-		"null":                      {`{` + sid + `,"status":"idle","unwatched":null}`, false},
-		"another session's record":  {`{"sessionId":"other","unwatched":true}`, false},
-		"no session id":             {`{"unwatched":true}`, false},
-		"not json":                  {`{` + sid, false},
+		"true, nobody attached":     {`{` + sid + `,"status":"idle","unwatched":true}`, ""},
+		"absent, as while attached": {`{` + sid + `,"status":"idle"}`, "Claude Code's status record has no unwatched field"},
+		"false":                     {`{` + sid + `,"status":"idle","unwatched":false}`, "Claude Code's status record reads unwatched false"},
+		"a string":                  {`{` + sid + `,"status":"idle","unwatched":"true"}`, "Claude Code's status record holds an unwatched value other than true"},
+		"null":                      {`{` + sid + `,"status":"idle","unwatched":null}`, "Claude Code's status record holds an unwatched value other than true"},
+		"another session's record":  {`{"sessionId":"other","unwatched":true}`, "Claude Code's status record names another session"},
+		"no session id":             {`{"unwatched":true}`, "Claude Code's status record names no session"},
+		"not json":                  {`{` + sid, "Claude Code's status record isn't valid JSON"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := ReadUnwatched(writeStatusRecord(t, tc.body), 4242, askSession)
-			if (err == nil) != tc.ok {
-				t.Errorf("ReadUnwatched = %v; want nil %t", err, tc.ok)
+			if got := errText(err); got != tc.want {
+				t.Errorf("ReadUnwatched = %q, want %q", got, tc.want)
 			}
 		})
 	}
-	if err := ReadUnwatched(t.TempDir(), 4242, askSession); err == nil {
-		t.Error("ReadUnwatched with no record = nil, want an error")
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"no record":    {ReadUnwatched(t.TempDir(), 4242, askSession), "Claude Code has no status record for the session's process"},
+		"no pid":       {ReadUnwatched(writeStatusRecord(t, `{`+sid+`,"unwatched":true}`), 0, askSession), "the session is listed with no process id"},
+		"no directory": {ReadUnwatched("", 4242, askSession), "Claude Code's status record for the session's process can't be read"},
+	} {
+		if got := errText(tc.err); got != tc.want {
+			t.Errorf("%s: ReadUnwatched = %q, want %q", name, got, tc.want)
+		}
 	}
-	if err := ReadUnwatched(writeStatusRecord(t, `{`+sid+`,"unwatched":true}`), 0, askSession); err == nil {
-		t.Error("ReadUnwatched with no pid = nil, want an error")
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
 	}
-	if err := ReadUnwatched("", 4242, askSession); err == nil {
-		t.Error("ReadUnwatched with no directory = nil, want an error")
-	}
+	return err.Error()
 }

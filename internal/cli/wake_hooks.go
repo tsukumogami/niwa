@@ -64,11 +64,17 @@ const (
 	// ended one on a later pass.
 	wakeReasonTurnUnconfirmed = "turn-unconfirmed"
 	// wakeReasonAttached holds a live idle session the pass would have
-	// stopped while a terminal may be attached to it (wake_attached.go): a
-	// person typing there would lose text not yet sent. It writes no stops
-	// block and alerts nobody; a hold that stands as long as a running one
-	// is marked running-overdue.
-	wakeReasonAttached = "attached"
+	// stopped while a claude attach process for it runs (wake_attached.go):
+	// a person typing there would lose text not yet sent.
+	// wakeReasonAttachUnknown holds one with no attach process whose status
+	// record doesn't read unwatched true, so niwa can't tell whether a
+	// terminal is attached. Neither writes a stops block or alerts; each is
+	// marked its overdue form once it has stood for the same wait for
+	// wakeRunningOverdue, and that alerts a person once per hold.
+	wakeReasonAttached             = "attached"
+	wakeReasonAttachedOverdue      = "attached-overdue"
+	wakeReasonAttachUnknown        = "attach-unknown"
+	wakeReasonAttachUnknownOverdue = "attach-unknown-overdue"
 	// The refusals retaskCore makes before any stop that no later pass
 	// clears on its own (wakeStuckReasons): the wake is held with retask's
 	// own word, and a person is alerted.
@@ -292,6 +298,7 @@ type heldFor struct {
 	quietUntil *time.Time
 	since      *time.Time
 	task       string // the own-task hold's task label
+	attachRead string // what an attach-unknown hold read
 }
 
 // hold records the wake held for h with the wait's met items, and refuses
@@ -332,6 +339,7 @@ func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record, met []string, h heldF
 		WakesSince:       w.count.since,
 		QuietUntil:       h.quietUntil,
 		Task:             h.task,
+		AttachRead:       h.attachRead,
 	}
 	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(s.View.InstancePath), held); err != nil {
 		return wakeRefusal(wakeReasonRecord, "the held wake couldn't be recorded (%v)", err)
@@ -892,6 +900,37 @@ func (w *wakeRun) keptUpHold(rec *wake.Record, now time.Time) heldFor {
 	}
 }
 
+// attachHold is the hold for a live idle session the attach check a holds:
+// attached or attach-unknown, marked attached-overdue or
+// attach-unknown-overdue once wakeRunningOverdue has passed since a hold of
+// the same kind for the same wait began, keeping that time. A hold of the
+// other kind, or a newer wait, starts again.
+func (w *wakeRun) attachHold(rec *wake.Record, now time.Time, a attachRead) heldFor {
+	overdue := wakeReasonAttachedOverdue
+	if a.reason == wakeReasonAttachUnknown {
+		overdue = wakeReasonAttachUnknownOverdue
+	}
+	h := heldFor{reason: a.reason, detail: attachDetail(a)}
+	if a.reason == wakeReasonAttachUnknown {
+		h.attachRead = a.read
+	}
+	if rec == nil || rec.State != wake.StateHeld || rec.WaitID != w.target.WaitID || rec.HeldSince == nil {
+		return h
+	}
+	switch rec.Reason {
+	case overdue:
+	case a.reason:
+		if now.Sub(*rec.HeldSince) < wakeRunningOverdue {
+			return h
+		}
+	default:
+		return h
+	}
+	h.reason, h.since = overdue, rec.HeldSince
+	h.detail += fmt.Sprintf("; it has stood past three passes with a met item of wait %s, and the pass alerts a person over the alert route, when one is set", w.target.WaitID)
+	return h
+}
+
 // switchOffHold is the hold the switch off gives.
 var switchOffHold = heldFor{reason: wakeReasonSwitchOff, detail: "the wake pass is off on this host"}
 
@@ -907,8 +946,7 @@ func (w *wakeRun) runningHold(rec *wake.Record, now time.Time) heldFor {
 	}
 	switch rec.Reason {
 	case wakeReasonRunningOverdue:
-	case wakeReasonRunning, wakeReasonAttached:
-		// An attached hold counts toward the mark as a running one does.
+	case wakeReasonRunning:
 		if now.Sub(*rec.HeldSince) < wakeRunningOverdue {
 			return running
 		}

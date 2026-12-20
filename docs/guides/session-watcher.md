@@ -1691,25 +1691,38 @@ it reads the same again under the instance lock right before the stop. A
 dispatch prompt isn't a person's turn, so it starts no quiet period.
 
 A session with a terminal attached is never stopped. The pass stops a live
-idle session only when Claude Code's status record for its process
+idle session only when no `claude attach <handle>` process for it is
+running and Claude Code's status record for its process
 (`sessions/<pid>.json` in Claude Code's config directory) names the session
-and reads `"unwatched": true`, and no `claude attach <handle>` process for
-it is running. Claude Code drops `unwatched` while a terminal is attached
-and sets it back to `true` a few seconds after the terminal closes. A field
-that's absent, `false` or anything else, a record that can't be read or
-names another session, a session listed with no pid, an attach process, or
-a process table that can't be read all hold the wake `attached`, checked
-before the stop and again in the last read under the instance lock. The
-hold writes no stops block and alerts nobody; `niwa wake status` shows it,
-and the next pass after the terminal closes stops and resumes the session.
-A hold that stands as long as a `running` one is marked `running-overdue`
-and alerted the same way. Text a person typed into the attached terminal
-and didn't send stays where it is while the hold stands. Only `claude
-attach` was checked: the hold relies on Claude Code clearing `unwatched`
-for any other viewer (Agent View, the desktop app) the same way, which
-wasn't tested, and such a viewer sees the session stop and start again if
-it doesn't. The same read applies on macOS, where `pgrep` is at
-`/usr/bin/pgrep`; without `pgrep` the process check fails, which holds.
+and reads `"unwatched": true`. An attach process holds the wake `attached`.
+With none found, any other read holds it `attach-unknown`: a field that's
+absent, `false` or anything else, a record that can't be read or names
+another session, a session listed with no pid, or a process search that
+fails. Claude Code drops `unwatched` while a terminal is attached and sets
+it back to `true` a few seconds after the terminal closes, so an absent
+field can't be told apart from an attached terminal, another viewer, or an
+older Claude Code. The record's `attach_read` says what was read, in
+niwa's own words, and `niwa wake status` prints it. Both are checked before
+the stop and again in the last read under the instance lock. Neither writes
+a stops block or alerts, and the first pass that finds the terminal gone
+and the field `true` stops and resumes the session. Text a person typed
+into the attached terminal and didn't send stays where it is while the hold
+stands.
+
+A hold that stands for the same wait for six minutes, as for `running`, is
+marked `attached-overdue` or `attach-unknown-overdue`, keeping its
+`held_since`. Each overdue hold alerts a person once: its alert is keyed by
+`held_since`, so a hold that ends and a later one that begins alert again,
+while a hold that stands sends nothing more. Like every wake alert it
+isn't followed by a cleared message, and it isn't sent while the switch is
+off. The alert and the status line say how the turn will be sent and that
+ending or retasking the session would lose anything typed into an attached
+terminal and not sent; neither suggests `niwa retask` or `niwa stop`. Only
+`claude attach` was checked as a viewer: Agent View and the desktop app
+weren't tested, and a session open in a viewer that leaves `unwatched`
+true is stopped and started again under that viewer. The same read applies on macOS, where `pgrep` is
+at `/usr/bin/pgrep`; without `pgrep` the search fails, which holds
+`attach-unknown`.
 
 Once stopped, it's always resumed: the limits and the switch aren't read
 again. The transcript's last turn is read before and after the stop; a
@@ -1776,8 +1789,8 @@ a session live and idle and an item of its wait is met, but the stop above
 doesn't apply, the wake reads the wait under the instance's lock and holds
 the record `running`, with the wait id, the met items and `held_since`, and
 sends nothing. A stops block holds it `stops-blocked` instead, and a
-terminal attached to a session the stop would otherwise take holds it
-`attached`. This comes
+session the stop would otherwise take holds it `attached` or
+`attach-unknown` when a terminal is, or may be, attached. This comes
 where the state check is, after the record and the wait and before the
 limits above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
@@ -1790,9 +1803,9 @@ any stopped session, under the same limits. A session with nothing running
 can stay up long after its turn: see [How long an idle background session
 stays up](#how-long-an-idle-background-session-stays-up).
 
-A session held `running` or `attached` for the same wait for six minutes or
-more since `held_since`, still live and idle with an item still met, is
-marked `running-overdue`. Six minutes is three times the pass's two-minute
+A session held `running` for the same wait for six minutes or more since
+`held_since`, still live and idle with an item still met, is marked
+`running-overdue`. Six minutes is three times the pass's two-minute
 interval, a constant with no configuration key. It's time that decides, not
 a count of passes: two passes run back to back can't mark a session
 overdue, and a slower timer marks it on its first pass after the six
@@ -2016,19 +2029,22 @@ Every reason word a record or a `held`, `refused` or `deferred` line can
 carry is in the "Wake hold reasons" table of
 [program-results.md](program-results.md#wake-hold-reasons).
 
-**Alerting a person.** Four cases need a person, and the pass tells one
+**Alerting a person.** Six cases need a person, and the pass tells one
 through the route `niwa observe alert set` keeps (see [alerting a
 person](#alerting-a-person) above): a session still `running-overdue`; one
-still `kept-up-overdue`; a wait spent `outcome-lost`, whose turn `niwa
+still `kept-up-overdue`; one still `attached-overdue` or
+`attach-unknown-overdue`; a wait spent `outcome-lost`, whose turn `niwa
 retask` delivers by hand; and a session held at the `wake-limit`, held until
 a person types in it. With the switch off, only the `outcome-lost` alert
 goes out: that wake was claimed while the switch was on, and its turn is
-lost either way. The other three say a wake is waiting, which means nothing
+lost either way. The others say a wake is waiting, which means nothing
 on a host where nobody turned the wake pass on, so they're neither sent nor
 marked until `niwa wake on` runs; the first pass after that sends any whose
 hold still stands. Each alert goes out once per session, kind and key, and
 is never repeated or cleared. The key is the wait id for `running-overdue`,
-`kept-up-overdue` and `outcome-lost`.
+`kept-up-overdue` and `outcome-lost`. For `attached-overdue` and
+`attach-unknown-overdue` it's the record's `held_since`, so each hold
+alerts once and a later hold for the same wait alerts again.
 For `wake-limit` it's the record's `wakes_since`, so one alert covers a run
 of ten wakes, and after a person's turn starts the count again, the next run
 of ten gets one more. A wake alert always withholds text, whatever the route
@@ -2052,7 +2068,8 @@ error: `niwa wake: this host's files can't be locked, so the pass sends no
 alert`.
 
 `niwa wake status` ends a `running-overdue`, `kept-up-overdue`,
-`wake-limit` or `outcome-lost` line with how its alert stands, one of
+`attached-overdue`, `attach-unknown-overdue`, `wake-limit` or
+`outcome-lost` line with how its alert stands, one of
 (the switch line never ends an `outcome-lost` one):
 
 ```text

@@ -6,62 +6,69 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
 // The package's tests see no terminal attached unless a test asks for the
 // real check (wakeAttached) or says what a terminal does: their fixtures
 // write no Claude Code status record, which the real check reads as
-// attached. The live tests put the real check back.
+// attach-unknown. The live tests put the real check back.
 func init() {
-	wakeAttachedFunc = func(workerView, workerSnapshot) (bool, string) { return false, "" }
+	wakeAttachedFunc = func(workerView, workerSnapshot) attachRead { return attachRead{} }
 }
 
-// withAttached makes the attach check answer from attached, called with the
+// testAttached and testAttachUnknown are what withAttached's check answers.
+var (
+	testAttached      = attachRead{reason: wakeReasonAttached, read: "a claude attach process for the session is running"}
+	testAttachUnknown = attachRead{reason: wakeReasonAttachUnknown, read: "Claude Code's status record has no unwatched field"}
+)
+
+// withAttached makes the attach check answer from answer, called with the
 // count of checks made so far.
-func withAttached(t *testing.T, attached func(n int) bool) {
+func withAttached(t *testing.T, answer func(n int) attachRead) {
 	t.Helper()
 	saved := wakeAttachedFunc
 	t.Cleanup(func() { wakeAttachedFunc = saved })
 	n := 0
-	wakeAttachedFunc = func(workerView, workerSnapshot) (bool, string) {
+	wakeAttachedFunc = func(workerView, workerSnapshot) attachRead {
 		n++
-		if attached(n) {
-			return true, "a terminal is attached in this test"
-		}
-		return false, ""
+		return answer(n)
 	}
 }
 
-// The real check: the wake may stop a session only when its process's status
-// record reads unwatched true and no claude attach process is found. The
-// attach-signal probe saw the field true with no viewer and absent while a
-// terminal was attached; every other answer, a failed check included, holds.
+// The real check: an attach process found is attached; with none, the wake
+// may stop a session only when its process's status record reads unwatched
+// true, and every other answer, a failed search included, is attach-unknown
+// naming what was read. The attach-signal probe saw the field true with no
+// viewer and absent while a terminal was attached.
 func TestWakeAttachedReadsTheRecordAndTheProcesses(t *testing.T) {
 	const sid = "11111111-1111-4111-8111-111111111111"
 	view := workerView{SessionID: sid, ShortID: "abcd1234"}
 	snap := workerSnapshot{View: view, State: liveIdle}
-	snap.Row.PID = 4242
 	for _, tc := range []struct {
-		name     string
-		record   string // "" writes none
-		pid      int
-		found    bool
-		procErr  error
-		attached bool
+		name    string
+		record  string // "" writes none
+		pid     int
+		found   bool
+		procErr error
+		reason  string
+		read    string
 	}{
 		{name: "unwatched true and no attach process", record: `{"sessionId":"` + sid + `","status":"idle","unwatched":true}`, pid: 4242},
-		{name: "unwatched absent, as while attached", record: `{"sessionId":"` + sid + `","status":"idle"}`, pid: 4242, attached: true},
-		{name: "unwatched false", record: `{"sessionId":"` + sid + `","status":"idle","unwatched":false}`, pid: 4242, attached: true},
-		{name: "a record that doesn't decode", record: `{"sessionId":`, pid: 4242, attached: true},
-		{name: "another session's record", record: `{"sessionId":"other","unwatched":true}`, pid: 4242, attached: true},
-		{name: "no record", pid: 4242, attached: true},
-		{name: "no pid", record: `{"sessionId":"` + sid + `","unwatched":true}`, pid: 0, attached: true},
-		{name: "an attach process with unwatched true", record: `{"sessionId":"` + sid + `","unwatched":true}`, pid: 4242, found: true, attached: true},
-		{name: "a process table that can't be read", record: `{"sessionId":"` + sid + `","unwatched":true}`, pid: 4242, procErr: errors.New("pgrep isn't installed"), attached: true},
+		{name: "an attach process with unwatched true", record: `{"sessionId":"` + sid + `","unwatched":true}`, pid: 4242, found: true, reason: wakeReasonAttached, read: "a claude attach process for the session is running"},
+		{name: "an attach process with no record", pid: 4242, found: true, reason: wakeReasonAttached, read: "a claude attach process for the session is running"},
+		{name: "unwatched absent, as while attached", record: `{"sessionId":"` + sid + `","status":"idle"}`, pid: 4242, reason: wakeReasonAttachUnknown, read: "Claude Code's status record has no unwatched field"},
+		{name: "unwatched false", record: `{"sessionId":"` + sid + `","status":"idle","unwatched":false}`, pid: 4242, reason: wakeReasonAttachUnknown, read: "Claude Code's status record reads unwatched false"},
+		{name: "a record that doesn't decode", record: `{"sessionId":`, pid: 4242, reason: wakeReasonAttachUnknown, read: "Claude Code's status record isn't valid JSON"},
+		{name: "another session's record", record: `{"sessionId":"other","unwatched":true}`, pid: 4242, reason: wakeReasonAttachUnknown, read: "Claude Code's status record names another session"},
+		{name: "no record", pid: 4242, reason: wakeReasonAttachUnknown, read: "Claude Code has no status record for the session's process"},
+		{name: "no pid", record: `{"sessionId":"` + sid + `","unwatched":true}`, pid: 0, reason: wakeReasonAttachUnknown, read: "the session is listed with no process id"},
+		{name: "a process table that can't be searched", record: `{"sessionId":"` + sid + `","unwatched":true}`, pid: 4242, procErr: errors.New("pgrep isn't installed"), reason: wakeReasonAttachUnknown, read: "the process table can't be searched for a claude attach process"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := t.TempDir()
@@ -87,15 +94,15 @@ func TestWakeAttachedReadsTheRecordAndTheProcesses(t *testing.T) {
 			}
 			s := snap
 			s.Row.PID = tc.pid
-			attached, why := wakeAttached(view, s)
-			if attached != tc.attached {
-				t.Fatalf("wakeAttached = %t (%s), want %t", attached, why, tc.attached)
+			got := wakeAttached(view, s)
+			if got.reason != tc.reason || got.read != tc.read {
+				t.Fatalf("wakeAttached = %+v, want reason %q read %q", got, tc.reason, tc.read)
 			}
-			if attached && why == "" {
-				t.Error("an attached answer says nothing about why")
-			}
-			if tc.name == "unwatched true and no attach process" && asked != "abcd1234" {
+			if asked != "abcd1234" {
 				t.Errorf("process check asked about %q, want the session's handle", asked)
+			}
+			if strings.Contains(got.read, cfg) {
+				t.Errorf("read %q names a path", got.read)
 			}
 		})
 	}
@@ -111,7 +118,7 @@ func TestAttachProcessFoundRefusesAnUnsafeHandle(t *testing.T) {
 // The real process check on this host, Linux or macOS: no match is "not
 // found" with no error, and a process whose command line ends in
 // `claude attach <handle>` is found. Without pgrep the check fails, which
-// the wake counts as attached.
+// the wake holds attach-unknown.
 func TestAttachProcessFoundOnThisHost(t *testing.T) {
 	if lookPathIn("pgrep", "/usr/bin:/bin") == "" {
 		found, err := attachProcessFound("zz9nomatch")
@@ -147,35 +154,63 @@ func TestAttachProcessFoundOnThisHost(t *testing.T) {
 	}
 }
 
-// The pass holds a live idle session with a terminal attached: before the
-// stop, and again in the last read under the lock when the terminal attached
-// between the two. The hold writes no stops block and maps to no alert.
+// The pass holds a live idle session the attach check holds, with the check's
+// reason: before the stop, and again in the last read under the lock when the
+// answer changed between the two. A hold writes no stops block and maps to no
+// alert; an attach-unknown hold records what was read.
 func TestWakeStopIdleHoldsAnAttachedSession(t *testing.T) {
 	ctx := context.Background()
+	for _, a := range []attachRead{testAttached, testAttachUnknown} {
+		t.Run(a.reason+" before the stop", func(t *testing.T) {
+			withAttached(t, func(int) attachRead { return a })
+			w, home := stopIdleRun(t)
+			if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != a.reason {
+				t.Fatalf("reason = %q, want %s", got, a.reason)
+			}
+			if w.stopIdle {
+				t.Fatal("stopIdle set for a held session")
+			}
+			rec := readTestRecord(t, home)
+			if rec.State != wake.StateHeld || rec.Reason != a.reason {
+				t.Fatalf("record = %+v, want held %s", rec, a.reason)
+			}
+			wantRead := ""
+			if a.reason == wakeReasonAttachUnknown {
+				wantRead = a.read
+			}
+			if rec.AttachRead != wantRead {
+				t.Errorf("attach_read = %q, want %q", rec.AttachRead, wantRead)
+			}
+			if _, err := wake.ReadStopsBlock(home); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("stops block read = %v, want none written", err)
+			}
+			if kind, _, ok := wakeAlertFor(rec); ok {
+				t.Errorf("the hold maps to alert %q, want none", kind)
+			}
+		})
 
-	t.Run("attached before the stop holds attached", func(t *testing.T) {
-		withAttached(t, func(int) bool { return true })
-		w, home := stopIdleRun(t)
-		if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != wakeReasonAttached {
-			t.Fatalf("reason = %q, want attached", got)
-		}
-		if w.stopIdle {
-			t.Fatal("stopIdle set for an attached session")
-		}
-		rec := readTestRecord(t, home)
-		if rec.State != wake.StateHeld || rec.Reason != wakeReasonAttached {
-			t.Fatalf("record = %+v, want held attached", rec)
-		}
-		if _, err := wake.ReadStopsBlock(home); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("stops block read = %v, want none written", err)
-		}
-		if kind, _, ok := wakeAlertFor(rec); ok {
-			t.Errorf("the attached hold maps to alert %q, want none", kind)
-		}
-	})
+		t.Run(a.reason+" between the first read and the last", func(t *testing.T) {
+			withAttached(t, func(n int) attachRead {
+				if n > 1 {
+					return a
+				}
+				return attachRead{}
+			})
+			w, home := stopIdleRun(t)
+			if err := w.preStop(ctx, idleSnapshot(true)); err != nil {
+				t.Fatalf("preStop = %v, want nil", err)
+			}
+			if got := hookReason(t, w.preStopFinal(ctx, idleSnapshot(true))); got != a.reason {
+				t.Fatalf("reason = %q, want %s", got, a.reason)
+			}
+			if rec := readTestRecord(t, home); rec.Reason != a.reason {
+				t.Fatalf("record = %+v, want held %s", rec, a.reason)
+			}
+		})
+	}
 
-	t.Run("not attached goes on to the stop", func(t *testing.T) {
-		withAttached(t, func(int) bool { return false })
+	t.Run("nothing attached goes on to the stop", func(t *testing.T) {
+		withAttached(t, func(int) attachRead { return attachRead{} })
 		w, _ := stopIdleRun(t)
 		if err := w.preStop(ctx, idleSnapshot(true)); err != nil {
 			t.Fatalf("preStop = %v, want nil", err)
@@ -184,57 +219,148 @@ func TestWakeStopIdleHoldsAnAttachedSession(t *testing.T) {
 			t.Fatalf("preStopFinal = %v, want nil", err)
 		}
 	})
-
-	t.Run("attached between the first read and the last holds attached", func(t *testing.T) {
-		withAttached(t, func(n int) bool { return n > 1 })
-		w, home := stopIdleRun(t)
-		if err := w.preStop(ctx, idleSnapshot(true)); err != nil {
-			t.Fatalf("preStop = %v, want nil", err)
-		}
-		if got := hookReason(t, w.preStopFinal(ctx, idleSnapshot(true))); got != wakeReasonAttached {
-			t.Fatalf("reason = %q, want attached", got)
-		}
-		if rec := readTestRecord(t, home); rec.Reason != wakeReasonAttached {
-			t.Fatalf("record = %+v, want held attached", rec)
-		}
-	})
-
-	t.Run("a hold as long as a running one is marked running-overdue", func(t *testing.T) {
-		withAttached(t, func(int) bool { return true })
-		w, home := stopIdleRun(t)
-		since := wakeTestNow.Add(-wakeRunningOverdue - time.Minute)
-		writeTestRecord(t, home, wake.Record{SessionID: wakeTestSession, WaitID: w.target.WaitID, State: wake.StateHeld, Reason: wakeReasonAttached, HeldSince: &since})
-		if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != wakeReasonRunningOverdue {
-			t.Fatalf("reason = %q, want running-overdue", got)
-		}
-	})
 }
 
-// retaskCore's own guard refuses the wake's stop of an attached session,
-// whatever the hooks said, on its first read and on the read under the lock;
-// nothing is stopped.
-func TestWakeCoreRefusesAnAttachedSession(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		attached func(n int) bool
-	}{
-		{"attached at the first read", func(int) bool { return true }},
-		{"attached between the first read and the read under the lock", func(n int) bool { return n > 1 }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			withStopIdleAllowed(t, true, true)
-			withAttached(t, tc.attached)
-			rf := newRetaskFixture(t, nil)
-			rf.writeTranscriptLines(t, tTurn("user", "u-1", "first task"), tTurn("assistant", "a-1", "done"))
-			rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
-			res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
-			var hr *retaskHookRefusal
-			if !errors.As(err, &hr) || hr.Reason != wakeReasonAttached || res.Stopped {
-				t.Fatalf("core = %+v, %v; want refused attached with nothing stopped", res, err)
+// Each attach hold that stands for the same wait for wakeRunningOverdue is
+// marked its overdue form, keeping held_since, and stays marked on later
+// passes; a hold of the other kind, a newer wait or a running hold starts
+// again with a fresh held_since, and none of them reads running-overdue.
+func TestWakeAttachHoldMarksItsOverdueForm(t *testing.T) {
+	ctx := context.Background()
+	overdueOf := map[string]string{wakeReasonAttached: wakeReasonAttachedOverdue, wakeReasonAttachUnknown: wakeReasonAttachUnknownOverdue}
+	for _, a := range []attachRead{testAttached, testAttachUnknown} {
+		over := overdueOf[a.reason]
+		t.Run(a.reason+" under the mark stays "+a.reason, func(t *testing.T) {
+			withAttached(t, func(int) attachRead { return a })
+			w, home := stopIdleRun(t)
+			since := wakeTestNow.Add(-wakeRunningOverdue + time.Minute)
+			writeTestRecord(t, home, wake.Record{SessionID: wakeTestSession, WaitID: w.target.WaitID, State: wake.StateHeld, Reason: a.reason, HeldSince: &since})
+			if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != a.reason {
+				t.Fatalf("reason = %q, want %s", got, a.reason)
 			}
-			if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
-				t.Errorf("stub log holds %d stops and %d wakes, want none", stops, wakes)
+			if rec := readTestRecord(t, home); !rec.HeldSince.Equal(since) {
+				t.Fatalf("held_since = %v, want kept at %v", rec.HeldSince, since)
 			}
 		})
+
+		t.Run(a.reason+" past the mark is "+over+" keeping held_since", func(t *testing.T) {
+			withAttached(t, func(int) attachRead { return a })
+			w, home := stopIdleRun(t)
+			since := wakeTestNow.Add(-wakeRunningOverdue - time.Minute)
+			writeTestRecord(t, home, wake.Record{SessionID: wakeTestSession, WaitID: w.target.WaitID, State: wake.StateHeld, Reason: a.reason, HeldSince: &since})
+			if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != over {
+				t.Fatalf("reason = %q, want %s", got, over)
+			}
+			rec := readTestRecord(t, home)
+			if rec.Reason != over || rec.HeldSince == nil || !rec.HeldSince.Equal(since) {
+				t.Fatalf("record = %+v, want %s since %v", rec, over, since)
+			}
+			if kind, key, ok := wakeAlertFor(rec); !ok || kind != over || key != since.UTC().Format(time.RFC3339) {
+				t.Fatalf("alert = %q %q %t, want %s keyed by held_since", kind, key, ok, over)
+			}
+			// A later pass keeps the overdue mark and its held_since.
+			if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != over {
+				t.Fatalf("reason on the next pass = %q, want %s", got, over)
+			}
+			if rec := readTestRecord(t, home); !rec.HeldSince.Equal(since) {
+				t.Fatalf("held_since on the next pass = %v, want %v", rec.HeldSince, since)
+			}
+		})
+
+		t.Run(a.reason+" after another hold starts again", func(t *testing.T) {
+			withAttached(t, func(int) attachRead { return a })
+			for _, prior := range []string{wakeReasonRunning, wakeReasonAttachedOverdue, wakeReasonAttachUnknownOverdue, wakeReasonAttached, wakeReasonAttachUnknown} {
+				if prior == a.reason || prior == over {
+					continue
+				}
+				w, home := stopIdleRun(t)
+				since := wakeTestNow.Add(-wakeRunningOverdue - time.Minute)
+				writeTestRecord(t, home, wake.Record{SessionID: wakeTestSession, WaitID: w.target.WaitID, State: wake.StateHeld, Reason: prior, HeldSince: &since})
+				if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != a.reason {
+					t.Fatalf("after %s: reason = %q, want %s", prior, got, a.reason)
+				}
+				if rec := readTestRecord(t, home); rec.HeldSince == nil || rec.HeldSince.Equal(since) {
+					t.Fatalf("after %s: held_since = %v, want a fresh one", prior, rec.HeldSince)
+				}
+			}
+		})
+
+		t.Run(a.reason+" for a newer wait starts again", func(t *testing.T) {
+			withAttached(t, func(int) attachRead { return a })
+			w, home := stopIdleRun(t)
+			since := wakeTestNow.Add(-wakeRunningOverdue - time.Minute)
+			writeTestRecord(t, home, wake.Record{SessionID: wakeTestSession, WaitID: "w-older", State: wake.StateHeld, Reason: over, HeldSince: &since})
+			if got := hookReason(t, w.preStop(ctx, idleSnapshot(true))); got != a.reason {
+				t.Fatalf("reason = %q, want %s", got, a.reason)
+			}
+		})
+	}
+}
+
+// retaskCore's own guard refuses the wake's stop of a held session, whatever
+// the hooks said, on its first read and on the read under the lock, with the
+// check's reason; nothing is stopped.
+func TestWakeCoreRefusesAnAttachedSession(t *testing.T) {
+	for _, a := range []attachRead{testAttached, testAttachUnknown} {
+		for _, tc := range []struct {
+			name   string
+			answer func(n int) attachRead
+		}{
+			{"at the first read", func(int) attachRead { return a }},
+			{"between the first read and the read under the lock", func(n int) attachRead {
+				if n > 1 {
+					return a
+				}
+				return attachRead{}
+			}},
+		} {
+			t.Run(a.reason+" "+tc.name, func(t *testing.T) {
+				withStopIdleAllowed(t, true, true)
+				withAttached(t, tc.answer)
+				rf := newRetaskFixture(t, nil)
+				rf.writeTranscriptLines(t, tTurn("user", "u-1", "first task"), tTurn("assistant", "a-1", "done"))
+				rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
+				res, err := retaskCore(context.Background(), observeView(t, rf), wakeCoreCaller())
+				var hr *retaskHookRefusal
+				if !errors.As(err, &hr) || hr.Reason != a.reason || res.Stopped {
+					t.Fatalf("core = %+v, %v; want refused %s with nothing stopped", res, err, a.reason)
+				}
+				if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 0 || wakes != 0 {
+					t.Errorf("stub log holds %d stops and %d wakes, want none", stops, wakes)
+				}
+			})
+		}
+	}
+}
+
+// The overdue alerts and status lines say how the turn is sent and that
+// ending or retasking the session would lose typed text, and suggest
+// neither niwa retask nor niwa stop.
+func TestWakeAttachOverdueTextsSuggestNoStop(t *testing.T) {
+	home := t.TempDir()
+	since := wakeTestNow
+	writeTestRecord(t, home, wake.Record{WaitID: "w-1", State: wake.StateHeld, Reason: wakeReasonAttachUnknownOverdue, HeldSince: &since, AttachRead: testAttachUnknown.read})
+	for _, kind := range []string{observe.WakeAlertAttachedOverdue, observe.WakeAlertAttachUnknownOverdue} {
+		a, ok := observe.WakeAlert(kind, wakeTestSession, "w-1", "build-1")
+		if !ok {
+			t.Fatalf("no alert for %s", kind)
+		}
+		status := wakeReleaseText(home, wakeTestSession, kind)
+		for name, text := range map[string]string{"alert": a.Title + " " + a.Body, "status": status} {
+			if strings.Contains(text, "niwa retask") || strings.Contains(text, "niwa stop") {
+				t.Errorf("%s %s suggests a stop: %q", kind, name, text)
+			}
+			if !strings.Contains(text, "would lose anything typed into") {
+				t.Errorf("%s %s doesn't say typed text would be lost: %q", kind, name, text)
+			}
+		}
+		if kind == observe.WakeAlertAttachUnknownOverdue {
+			if !strings.Contains(a.Body, "couldn't tell whether a terminal is attached") {
+				t.Errorf("alert body = %q, want it to say niwa can't tell", a.Body)
+			}
+			if !strings.Contains(status, "can't tell whether a terminal is attached") || !strings.Contains(status, testAttachUnknown.read) {
+				t.Errorf("status = %q, want what was read", status)
+			}
+		}
 	}
 }

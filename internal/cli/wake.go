@@ -118,7 +118,8 @@ reason pass-full, and sent first by the next pass.
 
 After every wake is delivered, outside every instance lock, the pass alerts
 a person over the route niwa observe alert set keeps, once per session,
-kind and key, for a session running-overdue or kept-up-overdue, a wake lost
+kind and key, for a session running-overdue, kept-up-overdue, attached-overdue
+or attach-unknown-overdue, a wake lost
 (outcome-lost) and a session at the wake limit. With the switch off only a
 lost wake's alert goes out, since that wake was claimed while the switch was
 on; the others wait for niwa wake on. The alert always withholds text: it names
@@ -249,7 +250,8 @@ cant-tell, unknown, deferred and alerted. A deferred line is a due wake the
 pass didn't send because it had sent its eight, with reason pass-full; the
 next pass sends it first. An alerted line is one try of an alert to a
 person: its reason is the alert's kind (outcome-lost, wake-limit,
-running-overdue or kept-up-overdue) and its outcome is sent or the fault the try ended with,
+running-overdue, kept-up-overdue, attached-overdue or attach-unknown-overdue)
+and its outcome is sent or the fault the try ended with,
 and it never names the route's URL or token. An unknown line is a
 session the pass didn't wake while a checks item of its wait couldn't be
 read; its reason is one word, such as repo-outside-workspace, no-token or
@@ -290,7 +292,11 @@ go on, send the turn by hand with niwa retask, which stops the session and
 kills its background work, or end it with niwa stop); kept-up says the
 session's turn is over, a background shell or Monitor keeps it up, and it
 is woken once its process ends; kept-up-overdue says the same choices as
-running-overdue, with ending the background task if it is done; quiet-period gives
+running-overdue, with ending the background task if it is done; attached says
+a terminal is attached and the turn is sent once it closes; attach-unknown says
+niwa can't tell whether one is, and what it read; their overdue forms say
+the same and that ending or retasking the session would lose anything typed
+into an attached terminal; quiet-period gives
 the time the quiet period ends; stopped-on-purpose and wake-limit are
 released by a person's next turn in the session; for unit-over the
 removal takes the unit; not-armed says the need the session's question
@@ -304,7 +310,8 @@ no-session-id, options-drift and settings-drift say a niwa watch review no
 longer matches what it was staged with, and what puts that right. A spent
 outcome-lost line says niwa retask delivers the lost turn.
 
-A running-overdue, kept-up-overdue, wake-limit or outcome-lost line then
+A running-overdue, kept-up-overdue, attached-overdue, attach-unknown-overdue,
+wake-limit or outcome-lost line then
 says how its alert to a person stands: alert sent at a time; alert failed
 with the fault, and isn't tried again; alert to be tried again, with the
 tries made of 3 and the fault; no alert sent because the wake pass is off
@@ -448,6 +455,19 @@ func stopsBlockedStatus(b *wake.StopsBlocked) string {
 	return "stops: blocked since " + b.At.UTC().Format(time.RFC3339) + ": " + what + "; niwa stops no running session until niwa wake on is run again; ended sessions are still woken"
 }
 
+// attachLossText is what the attach holds' overdue status lines and alerts
+// say instead of suggesting niwa retask or niwa stop.
+const attachLossText = "Ending or retasking the session would lose anything typed into an attached terminal and not sent"
+
+// attachReadOf is what an attach-unknown hold of sessionID read, from its
+// record, cleaned for the terminal.
+func attachReadOf(home, sessionID string) string {
+	if r, err := wake.ReadRecord(home, sessionID); err == nil && r.AttachRead != "" {
+		return safeText(r.AttachRead)
+	}
+	return "what was read isn't recorded"
+}
+
 // wakeReleaseText is what releases a held wake, as the end of its status
 // line: empty for a reason no person's act releases.
 func wakeReleaseText(home, sessionID, reason string) string {
@@ -457,7 +477,13 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	case wakeReasonRunning:
 		return "; still running; woken once its process ends"
 	case wakeReasonAttached:
-		return "; idle with nothing in flight, but a terminal may be attached to it, and niwa never stops a session with one attached; stopped and resumed once the terminal is gone, or woken once its process ends"
+		return "; a terminal is attached to it, and niwa never stops a session with one attached; its turn is sent once the terminal closes"
+	case wakeReasonAttachedOverdue:
+		return "; a terminal has been attached to it past three passes with a met wait, and niwa never stops a session with one attached; its turn is sent once the terminal closes, or send it from that terminal. " + attachLossText
+	case wakeReasonAttachUnknown:
+		return "; niwa can't tell whether a terminal is attached to it (" + attachReadOf(home, sessionID) + "), so it doesn't stop it; its turn is sent once Claude Code's status record says no terminal is attached, or once its process ends"
+	case wakeReasonAttachUnknownOverdue:
+		return "; niwa can't tell whether a terminal is attached to it (" + attachReadOf(home, sessionID) + "), and hasn't stopped it for three passes with a met wait; its turn is sent once Claude Code's status record says no terminal is attached, or once its process ends, and if a terminal is attached the turn can be sent from there. " + attachLossText
 	case wakeReasonStopsBlocked:
 		return "; idle with nothing in flight, but niwa stops no running session on this host since a stop's turn wasn't confirmed; niwa wake on lets stops go on, or it is woken once its process ends"
 	case wakeReasonTurnUnconfirmed:

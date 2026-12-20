@@ -59,29 +59,32 @@ func WakeUnknownReasons() []Reason {
 // Adding a word here without adding it to the "Wake hold reasons" table of
 // docs/guides/program-results.md fails the page test.
 const (
-	WakeHoldSwitchOff        = "switch-off"
-	WakeHoldRunning          = "running"
-	WakeHoldRunningOverdue   = "running-overdue"
-	WakeHoldKeptUp           = "kept-up"
-	WakeHoldKeptUpOverdue    = "kept-up-overdue"
-	WakeHoldAlreadyWoken     = "already-woken"
-	WakeHoldOutcomeLost      = "outcome-lost"
-	WakeHoldWaitChanged      = "wait-changed"
-	WakeHoldNotMet           = "not-met"
-	WakeHoldCantTell         = "cant-tell"
-	WakeHoldRecordUnreadable = "record-unreadable"
-	WakeHoldStoppedOnPurpose = "stopped-on-purpose"
-	WakeHoldWakeLimit        = "wake-limit"
-	WakeHoldQuietPeriod      = "quiet-period"
-	WakeHoldUnitOver         = "unit-over"
-	WakeHoldPassFull         = "pass-full"
-	WakeHoldHeadMoved        = "head-moved"
-	WakeHoldPullClosed       = "pull-closed"
-	WakeHoldNotArmed         = "not-armed"
-	WakeHoldOwnTask          = "own-task"
-	WakeHoldStopsBlocked     = "stops-blocked"
-	WakeHoldTurnUnconfirmed  = "turn-unconfirmed"
-	WakeHoldAttached         = "attached"
+	WakeHoldSwitchOff            = "switch-off"
+	WakeHoldRunning              = "running"
+	WakeHoldRunningOverdue       = "running-overdue"
+	WakeHoldKeptUp               = "kept-up"
+	WakeHoldKeptUpOverdue        = "kept-up-overdue"
+	WakeHoldAlreadyWoken         = "already-woken"
+	WakeHoldOutcomeLost          = "outcome-lost"
+	WakeHoldWaitChanged          = "wait-changed"
+	WakeHoldNotMet               = "not-met"
+	WakeHoldCantTell             = "cant-tell"
+	WakeHoldRecordUnreadable     = "record-unreadable"
+	WakeHoldStoppedOnPurpose     = "stopped-on-purpose"
+	WakeHoldWakeLimit            = "wake-limit"
+	WakeHoldQuietPeriod          = "quiet-period"
+	WakeHoldUnitOver             = "unit-over"
+	WakeHoldPassFull             = "pass-full"
+	WakeHoldHeadMoved            = "head-moved"
+	WakeHoldPullClosed           = "pull-closed"
+	WakeHoldNotArmed             = "not-armed"
+	WakeHoldOwnTask              = "own-task"
+	WakeHoldStopsBlocked         = "stops-blocked"
+	WakeHoldTurnUnconfirmed      = "turn-unconfirmed"
+	WakeHoldAttached             = "attached"
+	WakeHoldAttachedOverdue      = "attached-overdue"
+	WakeHoldAttachUnknown        = "attach-unknown"
+	WakeHoldAttachUnknownOverdue = "attach-unknown-overdue"
 )
 
 var wakeHoldReasons = []Reason{
@@ -107,7 +110,10 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldOwnTask, "The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends"},
 	{WakeHoldStopsBlocked, "The session is live and idle with nothing in flight, but an earlier stop on this host left a session whose turn wasn't confirmed, so the wake pass stops no more running sessions until a person runs niwa wake on again; sessions that have ended are still woken"},
 	{WakeHoldTurnUnconfirmed, "The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and since the turn may have arrived no pass sends this wait to the session again until a person runs niwa wake on"},
-	{WakeHoldAttached, "The session is live and idle with nothing in flight, but a terminal may be attached to it: Claude Code's status record for its process doesn't read unwatched true, or can't be read, or a claude attach process for it is running; the wake pass never stops a session with a terminal attached, writes no stops block and alerts nobody for it, and stops and resumes the session once the terminal is gone"},
+	{WakeHoldAttached, "The session is live and idle with nothing in flight, and a claude attach process for it is running; the wake pass never stops a session with a terminal attached, writes no stops block and alerts nobody for it, and stops and resumes the session once the terminal closes"},
+	{WakeHoldAttachedOverdue, "The session has been held attached for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session, which would lose text typed into the terminal and not sent"},
+	{WakeHoldAttachUnknown, "The session is live and idle with nothing in flight and no claude attach process for it is found, but Claude Code's status record for its process doesn't read unwatched true: the field is absent or false, the record can't be read or names another session, the session is listed with no pid, or the process search failed; niwa can't tell whether a terminal is attached, so it doesn't stop the session, and the record's attach_read says what was read"},
+	{WakeHoldAttachUnknownOverdue, "The session has been held attach-unknown for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in
