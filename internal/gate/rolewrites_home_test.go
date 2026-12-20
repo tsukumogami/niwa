@@ -68,7 +68,7 @@ func TestRoleWritesHomeLift(t *testing.T) {
 	b := holding("par", parallelEntries)
 	for _, tc := range []struct{ cmd, entry string }{
 		{"echo -- -j4 > " + filepath.Join(h, ".parallel", "config"), "~/.parallel/**"},
-		{"printf -- '--plus\\n' >> ~/.parallelrc", "~/.parallelrc"},
+		{"printf '%s\\n' --plus >> ~/.parallelrc", "~/.parallelrc"},
 		{"echo -- -j4 > ~/.Parallel/config", "~/.parallel/**"},
 		{"tee ~/.config/parallel/config < f", "~/.config/parallel/**"},
 		{"cp prof ~/.parallel/prof", "~/.parallel/**"},
