@@ -2871,6 +2871,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			// with -q or without.
 			c.addLiteralWrites(in.findPaths, sc, via)
 		}
+		c.parallelGlobWrites(rest[p.cmd:], &p, sc, depth, via)
 		if p.quoted {
 			c.parallelWords(rest[p.cmd:], &p, argvW, sc, depth, via)
 			return
@@ -3168,6 +3169,11 @@ func parallelOptions(rest []arg) parallelLine {
 		}
 		if opt == "--header" {
 			p.headerVal = val
+			return
+		}
+		if opt == "--trim" && val != "n" {
+			// It may trim the columns' names; n, the default, doesn't.
+			p.foreign = true
 			return
 		}
 		if _, ok := parallelReplace[opt]; !ok {
