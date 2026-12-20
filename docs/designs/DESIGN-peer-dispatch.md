@@ -258,7 +258,9 @@ directory into another instance gains nothing, since only its own dispatch
 counts. An agent session niwa sees but can't identify by a key isn't inside
 a session in the ruling's sense: its dispatch is parentless with or without
 `--no-parent`, writes `relation: "parentless"`, records its link as
-`stripped`, as today, and may give nothing. A dispatch from a
+`stripped`, as today, and may give no named authority, only the roles the
+machine configuration gives a session a person bound at the root of an
+instance no dispatch made (see "First" below). A dispatch from a
 plain terminal, outside any agent session, has no launcher: it makes a
 parentless session whether or not it passes `--no-parent`, writes
 `relation: "parentless"` with empty parent fields, and is capped by the root
@@ -698,8 +700,9 @@ later reads (IsParentless: true unless both root copies say child
 ### Components
 
 - **`internal/cli/dispatch.go`, `dispatch_authority.go`**: the `--no-parent`
-  flag; the launcher's share read from its root record for it (`sessionCap`,
-  and `instanceCap` only for a session a person bound at an instance root);
+  flag; the launcher's share read from its root record for it (`sessionCap`);
+  `instanceCap` still deciding whether a dispatch made the caller's instance
+  and carrying the withheld-dispatch note;
   `passOnCaller` letting an identified launcher's `--no-parent --pass-on`
   through, and `passOnDispatcher` checking it against
   `Held` plus `PassOn` from the launcher's root-record cap; grant sources
@@ -1247,6 +1250,13 @@ one line.
 
 These are left open on purpose. This design proposes them and files no issue
 for them; whoever takes the build decides when each is filed.
+
+- **A second launch gift of the pass-on right.** Whether a session that
+  received the right at launch may give it on again, at launch, to a
+  parentless session of its own waits on the owner and is answered before
+  step 1. A "no" adds a launch-gift mark on pass-on entries and a refusal
+  criterion; a "yes" rewords PRD R16a and the pass-on PRD's R14 to allow
+  repeated launch gifts.
 
 - **A command that binds a session to a parent.** Not scoped, and no
   requirement covers it. It would make a running session the child of

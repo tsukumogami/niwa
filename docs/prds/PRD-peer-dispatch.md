@@ -148,7 +148,9 @@ give sessions a way to start work with more than they may give.
   includes a person at a terminal inside a dispatched instance, whose
   dispatch no longer takes that instance's dispatch as parent. A dispatch
   from an agent session niwa can't identify is parentless too, but it isn't
-  bounded by the root share: as today, it may give nothing.
+  bounded by the root share: as today, it may give no named authority, only
+  the roles the machine configuration gives a session a person bound at the
+  root of an instance no dispatch made.
 - **R3a. Chains.** A parentless session may dispatch children and parentless
   sessions of its own like any session. Its child is directed by it and
   capped by it on every read, as any child is by its dispatcher, and is not
