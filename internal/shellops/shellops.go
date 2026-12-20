@@ -298,6 +298,16 @@ type WriteTarget struct {
 	// as the home directory (homevar.go). One the line also names without
 	// $HOME is recorded a second time, without it.
 	HomeVar bool
+	// NameIn, when set, is a directory the command gives an input's name in
+	// (parallel cp {} out/{/}), relative to the line's own directory unless
+	// absolute, and the target counts only where writing in NameIn could
+	// touch a protected path. Only the gate, which reads the filesystem, can
+	// tell. Path is then the input: one a find prints names under, or, with
+	// Name, a glob, where what is written is Name in NameIn for each path the
+	// glob gives, its name in {/}'s place and, without its extension, in
+	// {/.}'s.
+	NameIn string
+	Name   string
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may

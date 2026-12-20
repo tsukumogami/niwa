@@ -196,7 +196,9 @@ func inWakeTree(cs []string) bool {
 // existing directory, whose refusal may say to name the file instead. An
 // operation a role can lift then carries the lift paths of every path the
 // line's command writes, not only its own, and one only a .. or a link on the
-// way keeps from a lift carries them as LiftFull. No role lifts a glob.
+// way keeps from a lift carries them as LiftFull. No role lifts a glob. A
+// target with a NameIn counts only where a write to that directory would touch
+// a protected path, or the directory's place isn't known.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
 	all := sync.OnceValue(func() lineLift {
@@ -206,12 +208,29 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		return liftLinePaths(ts, env)
 	})
+	// harmless holds the answer for each NameIn, and judged the targets one
+	// of them let through, so that neither is worked out twice.
+	harmless, judged := map[string]bool{}, map[shellops.WriteTarget]bool{}
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
 		}
 		if env.built == nil {
 			env.built = newAnchors(env)
+		}
+		if dir := w.NameIn; dir != "" {
+			ok, asked := harmless[dir]
+			if !asked {
+				ok = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, env)
+				harmless[dir] = ok
+			}
+			if w.Name == "" {
+				w.NameIn = ""
+			}
+			if ok || judged[w] {
+				continue
+			}
+			judged[w] = true
 		}
 		e := env
 		switch {
@@ -230,6 +249,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			if w.Name != "" {
+				matches, e.Cwd = namesIn(w, matches), env.Cwd
+			}
 			for _, m := range matches {
 				if hit {
 					break
@@ -288,6 +310,18 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			}
 			out = append(out, op)
 		}
+	}
+	return out
+}
+
+// namesIn returns what w, a target with a Name, writes in its NameIn for each
+// of the paths its glob gives.
+func namesIn(w shellops.WriteTarget, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		name := filepath.Base(p)
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		out = append(out, joinRaw(w.NameIn, strings.NewReplacer("{/.}", stem, "{/}", name).Replace(w.Name)))
 	}
 	return out
 }

@@ -20,6 +20,7 @@ func nameDirInstance(t *testing.T, inst string) {
 	for _, dir := range []string{"sub", "logs", "src", "repo/pkg"} {
 		writeShowFile(t, filepath.Join(inst, dir, "x.go"), "package x\n", 0o644)
 	}
+	writeShowFile(t, filepath.Join(inst, "src", "settings.yaml"), "a: b\n", 0o644)
 	for link, to := range map[string]string{"lclaude": filepath.Join("..", ".claude"), "lroot": ".."} {
 		if err := os.Symlink(to, filepath.Join(inst, "sub", link)); err != nil {
 			t.Fatal(err)
@@ -62,6 +63,9 @@ func TestGateParallelNameInHarmlessDirectoryOnly(t *testing.T) {
 		"find . -maxdepth 1 | parallel 'cd sub && rm -r lroot/{/}'",
 		"parallel rm -r repo/{/} ::: .*",
 		"parallel 'rm -r sub/lroot/{/}' ::: .*",
+		"parallel 'echo x > repo/.claude/{/.}.json' ::: src/settings*",
+		"parallel cp {} repo/.claude/{/} ::: .claude/*",
+		"for d in src .; do find \"$d\" -maxdepth 1 | parallel rm -r repo/{/}; done",
 	)
 	for _, c := range []string{
 		"find . -maxdepth 1 | parallel cp -r {} out/{/}",
@@ -74,6 +78,11 @@ func TestGateParallelNameInHarmlessDirectoryOnly(t *testing.T) {
 		"find src -name '*.go' | parallel cp {} ./{/}",
 		"cd sub && find ../.claude -name settings.json | parallel cp {} ../logs/{/}",
 		"parallel cp {} logs/{/} ::: .claude/*",
+		// The names a glob gives are read one by one.
+		"parallel 'make -C {} > ./{/}.log' ::: */",
+		"parallel 'make -C {} > {/}.log' ::: */",
+		"parallel cp -r {} ./{/} ::: src/*",
+		"for d in src .claude; do find \"$d\" -name '*.json' | parallel cp {} out/{/}; done",
 		// A name that a literal input gives isn't the glob's.
 		"parallel cp {2} repo/{1/} ::: notes.txt ::: .claude/*",
 	} {
@@ -116,7 +125,7 @@ func TestGateParallelNameAfterCd(t *testing.T) {
 		"parallel 'cd {//} && rm -r ../.claude/{/}' ::: .claude/*",
 		// The directory worked out holds a protected path.
 		"parallel 'cd {} && rm -r ../repo/{/}' ::: .*",
-		"parallel 'cd {//} && rm -r ../{/}' ::: sub/.*",
+		"parallel 'cd {//} && rm -r ../{/}' ::: repo/.*",
 		// A name inside an input that is protected.
 		"find .niwa -type d | parallel 'cd {} && touch ./{/}'",
 		"find .niwa -type d | parallel 'cd {} && touch sub/{/}'",

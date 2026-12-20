@@ -2866,10 +2866,12 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		prev := c.rewritable
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
-		if in != nil && len(in.findPaths) > 0 && c.parallelWritesInput(rest[p.cmd:], &p, in.findPaths, sc, depth, via) {
+		if in != nil && len(in.findPaths) > 0 {
 			// The names a find on the left prints, as xargs reads them,
 			// with -q or without.
-			c.addLiteralWrites(in.findPaths, sc, via)
+			c.addInputs(c.parallelWritesInput(rest[p.cmd:], &p, in.findPaths, sc, depth, via), func() {
+				c.addLiteralWrites(in.findPaths, sc, via)
+			})
 		}
 		c.parallelGlobWrites(rest[p.cmd:], &p, sc, depth, via)
 		if p.quoted {
@@ -3485,14 +3487,58 @@ func (c *classifier) probeMatch(walk func(sub *classifier)) *classifier {
 	return sub
 }
 
-// writesMatch reports whether a probe wrote the matched file.
-func (c *classifier) writesMatch() bool {
+// writesMatch reports whether a probe wrote the matched file, or may have
+// (inputWrites).
+func (c *classifier) writesMatch() bool { return c.matchInputs().any() }
+
+// inputWrites is what a probe says of the inputs its command was given:
+// always, that the command writes them, and nameIn, the directories it
+// writes a name of theirs in, which the gate has to look at
+// (WriteTarget.NameIn and Name).
+type inputWrites struct {
+	always bool
+	nameIn []nameTarget
+}
+
+type nameTarget struct{ dir, name string }
+
+func (w inputWrites) any() bool { return w.always || len(w.nameIn) > 0 }
+
+// matchInputs returns how a probe wrote the matched file. A name a glob gives
+// (WriteTarget.Name) is a file of the directory it is in, and not the match.
+func (c *classifier) matchInputs() inputWrites {
+	var out inputWrites
 	for _, w := range c.writes {
-		if strings.Contains(w.Path, findMatch) {
-			return true
+		switch {
+		case w.Name != "" || !strings.Contains(w.Path, findMatch):
+		case w.NameIn == "" || strings.Contains(w.NameIn, findMatch):
+			return inputWrites{always: true}
+		default:
+			out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn})
 		}
 	}
-	return false
+	return out
+}
+
+// addInputs records the inputs a probe found written, with add, which
+// records each of them: once when they always are, and otherwise once for
+// each directory it depends on.
+func (c *classifier) addInputs(w inputWrites, add func()) {
+	if w.always {
+		add()
+		return
+	}
+	for _, t := range dedupe(w.nameIn, func(t nameTarget) string { return t.dir + "|" + t.name }) {
+		n, size := len(c.writes), 0
+		add()
+		for i := n; i < len(c.writes); i++ {
+			c.writes[i].NameIn, c.writes[i].Name = t.dir, t.name
+			size += len(c.writes[i].Path) + len(t.dir) + len(t.name)
+		}
+		if !c.charge(len(c.writes)-n) || !c.grow(0, size) {
+			return
+		}
+	}
 }
 
 // globsMatch reports whether cmd has a glob operand that holds the match, or
@@ -3575,8 +3621,8 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via}
-			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)) {
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, NameIn: fillDir(w.NameIn, a.val), Name: w.Name}
+			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}
 			c.writes = append(c.writes, t)

@@ -60,6 +60,9 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"find src | parallel cp {} ./{/}",
 		"find src | parallel cp {} src/{/}",
 		"find src | parallel cp {} ../{/}",
+		// The names a glob gives are known.
+		"parallel cp {} ../{/} ::: .niwa/*",
+		"parallel 'cp {} ../{/}' ::: .niwa/*",
 		"find . | parallel 'cp {} out/{/}'",
 		"parallel cp {} ./{/} ::: src/*",
 		"parallel 'cp {} ./{/}' ::: */x.go",
@@ -82,8 +85,6 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"cp x .niwa/{/}",
 		"cp {} .niwa/{/.}.bak",
 		"cp x out/../.niwa/{/}",
-		// The directory holds a protected path, so the name can be one's.
-		"cp {} ../{/}",
 		"mv {} out/{/}",
 		// A link to a protected file is a way to write it.
 		"ln -s {} out/{/}",
@@ -91,6 +92,12 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		wantGateWrite(t, inst, forms(cmd)...)
 	}
 	wantGateWrite(t, inst,
+		// The directory holds a protected path, and the names a find prints
+		// aren't known, so one can be that path's.
+		"find .niwa | parallel cp {} ../{/}",
+		"find .niwa | parallel -q cp {} ../{/}",
+		"find . | parallel cp {} ../{/}",
+		"find .niwa | parallel 'cp {} ../{/}'",
 		"find .niwa | parallel 'cd {//} && rm {/}'",
 		"find .niwa | parallel 'cd {//} && rm ./{/}'",
 		"parallel 'cd {//} && rm {/}' ::: .niwa/*",

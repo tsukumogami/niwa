@@ -225,7 +225,7 @@ func (c *classifier) result() Result {
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
-			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar)
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
@@ -1482,18 +1482,17 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		}
 		c.fillGlobs(sub.cmds, held)
 	}
-	writes := sub.writesMatch()
-	if lost && (writes || slices.ContainsFunc(sub.cmds, globsMatch)) {
+	writes := sub.matchInputs()
+	if lost && (writes.any() || slices.ContainsFunc(sub.cmds, globsMatch)) {
 		c.lostRead = true
 	}
-	if !writes {
-		return
-	}
-	for _, it := range items {
-		if it.literal || it.glob {
-			c.addWrite(it.val, sc, via)
+	c.addInputs(writes, func() {
+		for _, it := range items {
+			if it.literal || it.glob {
+				c.addWrite(it.val, sc, via)
+			}
 		}
-	}
+	})
 }
 
 // unmodelled marks a syntax node or word part the walker has no case for:

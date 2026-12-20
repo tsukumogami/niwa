@@ -921,14 +921,15 @@ const parallelInput = `"$__niwa_parallel_input"`
 // from standard input (see matchWritten), where a find of the paths in from
 // prints them. Inputs the line gives itself (::: and its kin) leave standard
 // input unread, and so does a line with no command.
-func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from []arg, sc *scope, depth int, via string) bool {
+func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from []arg, sc *scope, depth int, via string) inputWrites {
 	for _, a := range words {
 		if a.literal && parallelSeparator(a.val) {
-			return false
+			return inputWrites{}
 		}
 	}
 	p.readNames(words)
-	return c.parallelWritesMatch(words, p, from, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
+	in := parallelSource{from: from, found: true}
+	return c.parallelWritesMatch(words, p, in, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
 }
 
 // parallelGlobWrites records the glob inputs after ::: that the command
@@ -976,6 +977,7 @@ func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope,
 		if !spread {
 			jobs = globJobs(src, sources, literals)
 		}
+		var writes inputWrites
 		for _, job := range jobs {
 			fill := func(t parallelPart) []arg {
 				if t.form == "?" {
@@ -984,14 +986,27 @@ func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope,
 				// Any part of the match's path counts as the match.
 				return parallelPart{rep: true, num: t.num}.fill(job)
 			}
-			if c.parallelWritesMatch(cmd, p, globs[src], fill, sc, depth, via) {
-				for _, g := range globs[src] {
-					c.addWrite(g.val, sc, via)
-				}
+			w := c.parallelWritesMatch(cmd, p, parallelSource{from: globs[src]}, fill, sc, depth, via)
+			writes.nameIn = append(writes.nameIn, w.nameIn...)
+			if w.always {
+				writes.always = true
 				break
 			}
 		}
+		c.addInputs(writes, func() {
+			for _, g := range globs[src] {
+				c.addWrite(g.val, sc, via)
+			}
+		})
 	}
+}
+
+// parallelSource is where the inputs a command is probed for come from: the
+// globs after a :::, or, with found, the paths a find on the left of the pipe
+// starts at, under any depth of which they may be.
+type parallelSource struct {
+	from  []arg
+	found bool
 }
 
 // globJobLimit bounds how many combinations of the other sources' literal
@@ -1027,29 +1042,31 @@ func globJobs(src, sources int, literals map[int][]arg) []parallelJob {
 	return jobs
 }
 
-// parallelWritesMatch reports whether the command cmd writes the match,
+// parallelWritesMatch reports how the command cmd writes the match,
 // with each replace string, or the end of a command with none, filled as
 // fill says and a number filled with 1. It is read word by word, the match
 // where the string is, so an option attached to it (-t{}, --log-file={})
 // keeps its name; and, without -q, as the shell text parallel makes of the
 // words, where a quoted command is more than one word.
 //
-// A name in a directory the command gives (out/{/}) isn't the match (see
-// namedIn): a file it names is recorded as a write there, unless the matches,
-// which come from the paths or globs in from, are in that directory too.
-func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg, fill func(parallelPart) []arg, sc *scope, depth int, via string) bool {
+// A name in a directory the command gives (out/{/}) may not be the match (see
+// namedWrites). Where nothing says, a command given word by word the names a
+// find prints is taken to write them, and any other isn't.
+func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, in parallelSource, fill func(parallelPart) []arg, sc *scope, depth int, via string) inputWrites {
+	var out inputWrites
 	if len(cmd) == 0 {
-		return false
+		return out
 	}
-	writes := func(walk func(sub *classifier)) bool {
+	probeFor := func(unless bool, walk func(sub *classifier)) {
 		if c.tripped {
-			return false
+			return
 		}
-		sub := c.probeMatch(walk)
-		return c.recordNamed(sub.writes, from, sc.dirOrEmpty()) || sub.writesMatch()
+		w := c.namedWrites(c.probeMatch(walk).writes, in, unless, sc)
+		out.always = out.always || w.always
+		out.nameIn = append(out.nameIn, w.nameIn...)
 	}
-	argvWrites := func(argv []arg) bool {
-		return writes(func(sub *classifier) { sub.dispatch(argv, nil, sub.copy(sc), depth, via, nil) })
+	probeArgv := func(argv []arg) {
+		probeFor(in.found, func(sub *classifier) { sub.dispatch(argv, nil, sub.copy(sc), depth, via, nil) })
 	}
 	end := parallelPart{rep: true}
 	var probe []arg
@@ -1061,7 +1078,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg,
 		if a.literal {
 			if split := p.split(a.val); hasRep(split) {
 				replaced = true
-				probe = append(probe, fillMatched(namedIn(split), fill)...)
+				probe = append(probe, fillMatched(namedIn(split, fill), fill)...)
 				continue
 			}
 		}
@@ -1070,9 +1087,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg,
 	if !replaced {
 		probe = append(probe, fill(end)...)
 	}
-	if argvWrites(probe) {
-		return true
-	}
+	probeArgv(probe)
 	if own := p.dollarsAsWritten(cmd); own != nil {
 		var plain []arg
 		replaced = false
@@ -1080,7 +1095,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg,
 			if a.literal {
 				if split := own.split(a.val); hasRep(split) {
 					replaced = true
-					plain = append(plain, fillMatched(namedIn(split), fill)...)
+					plain = append(plain, fillMatched(namedIn(split, fill), fill)...)
 					continue
 				}
 			}
@@ -1089,16 +1104,17 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg,
 		if !replaced {
 			plain = append(plain, fill(end)...)
 		}
-		return argvWrites(plain)
+		probeArgv(plain)
+		return out
 	}
 	if p.quoted || !literal {
-		return false
+		return out
 	}
 	parts := p.split(strings.Join(raw, " "))
 	if !hasRep(parts) {
 		parts = append(parts, parallelPart{text: " "}, end)
 	}
-	text := joinParts(namedIn(parts), func(t parallelPart) string {
+	text := joinParts(namedIn(parts, fill), func(t parallelPart) string {
 		if t.number() {
 			return "1"
 		}
@@ -1112,89 +1128,200 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg,
 		}
 		return strings.Join(out, " ")
 	})
-	return writes(func(sub *classifier) {
+	probeFor(false, func(sub *classifier) {
 		sub.shellTextArg(arg{val: text, literal: true}, sub.copy(sc), depth, ViaShellText)
 	})
+	return out
 }
 
-// nameMatch stands, beside findMatch, for a name in a directory the command
-// gives, and bareMatch for one with no directory, which is the match too (see
-// namedIn).
+// nameMatch stands, beside findMatch, for an input's name in a directory the
+// command gives, and bareMatch for one with no directory; nameStem ends either
+// for a name without its extension. dirMatch stands for the directory an
+// input is in. bareMatch and dirMatch hold findMatch, so they count as the
+// match wherever nothing looks for them.
 const (
 	nameMatch = "niwa-find-name-1d3f7a"
 	bareMatch = findMatch + "-name"
+	nameStem  = "-stem"
+	dirMatch  = findMatch + "-dir"
 )
 
-// dotDir matches a directory whose name starts with a dot (.niwa/) in a
-// word's text; ./ and ../ aren't ones.
-var dotDir = regexp.MustCompile(`(^|[^A-Za-z0-9_.-])\.+[^./\s][^/\s]*/`)
+// nameStrings turns a path's placeholders back into the replace strings
+// WriteTarget.Name holds.
+var nameStrings = strings.NewReplacer(nameMatch+nameStem, "{/.}", nameMatch, "{/}")
 
-// namedIn fills {/} and {/.} with nameMatch where they come right after a /:
-// out/{/} is a file in out, whatever the input's own directory. Where the
-// directory may be a protected one (.claude/{/}) they stay the match, since
-// the name can be a protected file's. At the start of a word they are the
-// match and a name in the current directory (bareMatch).
-func namedIn(parts []parallelPart) []parallelPart {
+// namedIn fills, where fill gives the match, {/} and {/.} with nameMatch
+// right after a / and with bareMatch at the start of a word, and {//} with
+// dirMatch.
+func namedIn(parts []parallelPart, fill func(parallelPart) []arg) []parallelPart {
 	out := slices.Clone(parts)
 	for i, t := range parts {
-		if !t.rep || t.form != "/" && t.form != "/." || i > 0 && parts[i-1].rep {
+		if !t.rep || t.form != "/" && t.form != "/." && t.form != "//" {
 			continue
 		}
-		word := ""
+		vals := fill(t)
+		if t.form == "//" {
+			if len(vals) == 1 && vals[0].val == findMatch {
+				out[i] = parallelPart{text: dirMatch}
+			}
+			continue
+		}
+		if i > 0 && parts[i-1].rep || !slices.ContainsFunc(vals, func(a arg) bool { return strings.Contains(a.val, findMatch) }) {
+			continue
+		}
+		word, stem := "", ""
 		if i > 0 {
 			word = parts[i-1].text
 			word = word[strings.LastIndexAny(word, " \t\n")+1:]
 		}
+		if t.form == "/." {
+			stem = nameStem
+		}
 		switch {
 		case word == "":
-			out[i] = parallelPart{text: bareMatch}
-		case strings.HasSuffix(word, "/") && !dotDir.MatchString(word):
-			out[i] = parallelPart{text: nameMatch}
+			out[i] = parallelPart{text: bareMatch + stem}
+		case strings.HasSuffix(word, "/"):
+			out[i] = parallelPart{text: nameMatch + stem}
 		}
 	}
 	return out
 }
 
-// recordNamed records the writes a probe made to a name in a directory the
-// command gives, and reports whether one is in the match's own directory
-// after all: cd {//} && rm ./{/}, or find . | parallel rm ./{/}, where from
-// holds the paths or globs the matches come from, read in dir.
-func (c *classifier) recordNamed(probed []WriteTarget, from []arg, dir string) bool {
+// namedWrites reads the targets a probe wrote. One holding the match is the
+// input. One holding only its name, in a directory the command gives
+// (out/{/}), is recorded as a file of that directory, and unless the gate
+// finds the directory harmless it is more: rm repo/{/} removes a protected
+// path when that is what the input is called. The names a glob gives are
+// known there, and those a find prints aren't, so it is then the input.
+// Where the directory isn't one the gate can look at, unless says whether the
+// target counts as the input.
+func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless bool, sc *scope) inputWrites {
+	var out inputWrites
 	for _, w := range probed {
-		w.Path = strings.Replace(w.Path, bareMatch, nameMatch, 1)
-		if !strings.Contains(w.Path, nameMatch) {
+		if w.NameIn != "" {
+			// An input of a parallel the command itself runs.
+			switch {
+			case w.Name != "" || !strings.Contains(w.Path, findMatch):
+			case strings.Contains(w.NameIn, findMatch):
+				out.always = out.always || unless
+			default:
+				out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn})
+			}
 			continue
 		}
-		if !path.IsAbs(w.Path) && strings.Contains(w.Dir, findMatch) {
-			return true
+		p := strings.Replace(w.Path, bareMatch, nameMatch, 1)
+		if strings.Contains(p, findMatch) {
+			out.always = true
+			continue
 		}
-		// find prints the path it starts at too, so that path's own
-		// directory counts beside it, as a glob's does.
-		in := c.placed(w.Dir, path.Dir(w.Path))
-		for _, a := range from {
-			if in == c.placed(dir, a.val) || in == c.placed(dir, path.Dir(path.Clean(a.val))) {
-				return true
-			}
+		at := strings.Index(p, nameMatch)
+		if at < 0 {
+			continue
 		}
-		if !c.step() || !c.grow(0, len(w.Path)+len(w.Dir)) {
-			return false
+		dir, rest := p[:at], p[at:]
+		if !path.IsAbs(dir) && strings.Contains(w.Dir, findMatch) {
+			got := c.namedAfterCd(w, dir, rest, in, unless)
+			out.always = out.always || got.always
+			out.nameIn = append(out.nameIn, got.nameIn...)
+			continue
 		}
-		c.writes = append(c.writes, w)
+		w.Path = p
+		if !c.recordName(w) {
+			return out
+		}
+		t := nameTarget{dir: dir}
+		if !path.IsAbs(dir) {
+			t.dir = strings.TrimSuffix(w.Dir, "/") + "/" + dir
+		}
+		if !in.found {
+			t.name = nameStrings.Replace(rest)
+		}
+		switch {
+		case in.found && dir == "":
+			// On its own a name counts as the input wherever it is.
+			out.always = true
+		case !plainDir(dir) || sc.dirOrEmpty() == "" || w.Dir == "" && !path.IsAbs(dir):
+			out.always = out.always || unless
+		default:
+			out.nameIn = append(out.nameIn, t)
+		}
 	}
-	return false
+	return out
 }
 
-// placed returns p cleaned, with dir before it unless p is absolute, and the
-// line's own directory before that unless dir is.
-func (c *classifier) placed(dir, p string) string {
-	switch {
-	case path.IsAbs(p):
-		return path.Clean(p)
-	case path.IsAbs(dir):
-		return path.Join(dir, p)
+// namedAfterCd is namedWrites for a name, rest, in the relative directory dir
+// after a cd into the input (cd {}) or its directory (cd {//}), which w.Dir
+// holds. The directory is worked out from the one that holds the input, which
+// is known for a glob whose own directory holds no glob. The inputs a find
+// prints may be at any depth, so there the name is only read as a file where
+// the find starts. Wherever the input is, its name in the directory that
+// holds it is the input.
+func (c *classifier) namedAfterCd(w WriteTarget, dir, rest string, in parallelSource, unless bool) inputWrites {
+	at := strings.Index(w.Dir, findMatch)
+	before, after := w.Dir[:at], w.Dir[at+len(findMatch):]
+	// rel is the directory from the one that holds the input, with nameMatch
+	// for the input itself.
+	rel := nameMatch
+	if tail, ok := strings.CutPrefix(after, strings.TrimPrefix(dirMatch, findMatch)); ok {
+		rel, after = ".", tail
 	}
-	return path.Join(c.opts.Cwd, dir, p)
+	if after != "" && after[0] != '/' {
+		return inputWrites{always: unless}
+	}
+	rel = path.Join(rel, "."+after, dir)
+	end := strings.TrimPrefix(strings.TrimPrefix(rest, nameMatch), nameStem)
+	if rel == "." && (end == "" || end[0] == '/') {
+		unless = true
+	}
+	inside := rel == nameMatch || strings.HasPrefix(rel, nameMatch+"/")
+	var out inputWrites
+	for _, a := range in.from {
+		if !a.literal && !a.glob {
+			continue
+		}
+		holder := a.val
+		if !in.found {
+			holder = path.Dir(path.Clean(a.val))
+		}
+		known := !in.found && !inside && plainDir(holder) && plainDir(dir)
+		if !plainDir(holder) {
+			parts := strings.Split(holder, "/")
+			for i, s := range parts {
+				if !plainDir(s) {
+					parts[i] = nameMatch
+				}
+			}
+			holder = strings.Join(parts, "/")
+		}
+		if !path.IsAbs(holder) {
+			holder = path.Join(before, holder)
+		}
+		d := path.Join(holder, rel)
+		if !c.recordName(WriteTarget{Path: d + "/" + rest, Dir: ".", Via: w.Via, HomeVar: w.HomeVar}) {
+			return out
+		}
+		if known {
+			out.nameIn = append(out.nameIn, nameTarget{dir: d, name: nameStrings.Replace(rest)})
+		} else {
+			out.always = out.always || unless
+		}
+	}
+	return out
 }
+
+// recordName records a write to a file an input's name gives, and reports
+// whether the budget still holds.
+func (c *classifier) recordName(w WriteTarget) bool {
+	if !c.step() || !c.grow(0, len(w.Path)+len(w.Dir)) {
+		return false
+	}
+	c.writes = append(c.writes, w)
+	return true
+}
+
+// plainDir reports whether the directory s names itself however a shell
+// reads it: it holds no glob, expansion or quote.
+func plainDir(s string) bool { return !strings.ContainsAny(s, "*?[]{}()<>|&;$`~^!#\\\"'\n") }
 
 // fillMatched returns the words split becomes with its replace strings
 // filled as fill says, and a number with 1. A word that is the match alone
