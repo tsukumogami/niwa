@@ -219,11 +219,17 @@ func (c *classifier) homeMove(own, home []arg, sc *scope) string {
 		if was.literal {
 			return "" // a directory the walk follows itself
 		}
-		dir = path.Clean(to.val)
+		dir = to.val
 	case to.val[0] == '-' || to.val[0] == '+' || sc.homeAt == "" || sc.dirKnown:
 		return ""
 	default:
-		dir = path.Join(sc.homeAt, to.val)
+		dir = strings.TrimSuffix(sc.homeAt, "/") + "/" + to.val
+	}
+	// A plain cd takes a .. off by name. After cd -P it goes up from where a
+	// link before it leads, so from then on the directory is kept as written
+	// for the gate to resolve, as classifier.physDirs is.
+	if !physicalCd(home) && !strings.Contains(sc.homeAt+"/", "/../") {
+		dir = path.Clean(dir)
 	}
 	if !c.grow(0, len(dir)) {
 		return ""
