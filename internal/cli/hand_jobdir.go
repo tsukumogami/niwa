@@ -148,7 +148,7 @@ func judgeWithJobDirs(ctx context.Context, u removal.Unit, p removal.Policy, job
 	if len(jobs) == 0 {
 		return removal.EvaluateHand(ctx, u, p)
 	}
-	u.JobDir = jobs[0].dir
+	u.JobDir, u.SessionID = jobs[0].dir, jobs[0].session.SessionID
 	v := removal.EvaluateHand(ctx, u, p)
 	// The record's job: paths were resolved against the first directory
 	// alone. keepRecordJobFiles looks in every one and replaces what that

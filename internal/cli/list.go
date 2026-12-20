@@ -105,8 +105,9 @@ holding nothing but an empty .niwa/. Running "niwa destroy <name>" again
 finishes it. An instance that is none of these carries no label and no state key.
 
 The human output ends with "kept set: <n> entries, <m> due (niwa list
---kept)": the files reaped units' keep records named, moved into
-~/.niwa/w-<key>/kept-files/ before their instances went. An entry is due
+--kept)": the files reaped units' keep records named and the ones a person
+discarded with niwa discard, moved into ~/.niwa/w-<key>/kept-files/ before
+their instances went. An entry is due
 while either of its parts (files/, discarded/) is past its due date; a pass
 removes a due part a day after it first showed it due. When the kept set is
 at or past its size limit ([session.removal] kept_set_max_gib, 5 GiB by
