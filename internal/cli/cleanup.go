@@ -109,7 +109,7 @@ stops a session or ends a process itself. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
 read, an instance another session uses or might, an instance a live process
 is using (each is named by its pid, program and first argument, with nothing
-shown after the argument's first space, colon or =), and an
+shown after the argument's first space, colon, = or comma), and an
 instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it, and only when nothing
 about the instance's sessions blocks the cleanup; otherwise a gate the
