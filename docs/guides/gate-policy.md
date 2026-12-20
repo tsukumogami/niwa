@@ -491,10 +491,12 @@ shell text it is: `find <dir> | parallel 'test -f {} && { rm {}; }'` writes
 `<dir>`, as `find <dir> | xargs rm` does. In both, a target counts as the
 input when it's the input's path or keeps its directory (`{}`, `{}.bak`,
 `{.}`, `{//}/x`). `{/}` or `{/.}` right after a directory is a file in that
-directory, so `cp {} out/{/}` only reads the input. After a directory whose
-name starts with a dot (`.claude/{/}`), on its own, or after a prefix
-(`out/x-{/}`), it still counts as the input too, and so do `--plus`'s strings
-(`out/{/..}`): write `cp {} out/` or `> logs/{#}.log` there.
+directory, so `cp {} out/{/}` only reads the input. It still counts as the
+input too after the directory the inputs are in or start at
+(`find . | parallel rm ./{/}`, `parallel rm src/{/} ::: src/*`), after a
+directory whose name starts with a dot (`.claude/{/}`), on its own, or after a
+prefix (`out/x-{/}`), and so do `--plus`'s strings (`out/{/..}`): write
+`cp {} out/` or `> logs/{#}.log` there.
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as

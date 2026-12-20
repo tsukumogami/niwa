@@ -2866,7 +2866,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		prev := c.rewritable
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
-		if in != nil && len(in.findPaths) > 0 && c.parallelWritesInput(rest[p.cmd:], &p, sc, depth, via) {
+		if in != nil && len(in.findPaths) > 0 && c.parallelWritesInput(rest[p.cmd:], &p, in.findPaths, sc, depth, via) {
 			// The names a find on the left prints, as xargs reads them,
 			// with -q or without.
 			c.addLiteralWrites(in.findPaths, sc, via)

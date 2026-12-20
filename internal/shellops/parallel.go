@@ -918,17 +918,17 @@ func unescapedMarkers(s string) int {
 const parallelInput = `"$__niwa_parallel_input"`
 
 // parallelWritesInput reports whether the command writes the names it gets
-// from standard input (see matchWritten). Inputs the line gives itself (:::
-// and its kin) leave standard input unread, and so does a line with no
-// command.
-func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, sc *scope, depth int, via string) bool {
+// from standard input (see matchWritten), where a find of the paths in from
+// prints them. Inputs the line gives itself (::: and its kin) leave standard
+// input unread, and so does a line with no command.
+func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from []arg, sc *scope, depth int, via string) bool {
 	for _, a := range words {
 		if a.literal && parallelSeparator(a.val) {
 			return false
 		}
 	}
 	p.readNames(words)
-	return c.parallelWritesMatch(words, p, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
+	return c.parallelWritesMatch(words, p, from, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
 }
 
 // parallelGlobWrites records the glob inputs after ::: that the command
@@ -984,7 +984,7 @@ func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope,
 				// Any part of the match's path counts as the match.
 				return parallelPart{rep: true, num: t.num}.fill(job)
 			}
-			if c.parallelWritesMatch(cmd, p, fill, sc, depth, via) {
+			if c.parallelWritesMatch(cmd, p, globs[src], fill, sc, depth, via) {
 				for _, g := range globs[src] {
 					c.addWrite(g.val, sc, via)
 				}
@@ -1035,8 +1035,9 @@ func globJobs(src, sources int, literals map[int][]arg) []parallelJob {
 // words, where a quoted command is more than one word.
 //
 // A name in a directory the command gives (out/{/}) isn't the match (see
-// namedIn): a file it names is recorded as a write there.
-func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(parallelPart) []arg, sc *scope, depth int, via string) bool {
+// namedIn): a file it names is recorded as a write there, unless the matches,
+// which come from the paths or globs in from, are in that directory too.
+func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, from []arg, fill func(parallelPart) []arg, sc *scope, depth int, via string) bool {
 	if len(cmd) == 0 {
 		return false
 	}
@@ -1045,7 +1046,7 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 			return false
 		}
 		sub := c.probeMatch(walk)
-		return c.recordNamed(sub.writes) || sub.writesMatch()
+		return c.recordNamed(sub.writes, from, sc.dirOrEmpty()) || sub.writesMatch()
 	}
 	argvWrites := func(argv []arg) bool {
 		return writes(func(sub *classifier) { sub.dispatch(argv, nil, sub.copy(sc), depth, via, nil) })
@@ -1156,8 +1157,9 @@ func namedIn(parts []parallelPart) []parallelPart {
 
 // recordNamed records the writes a probe made to a name in a directory the
 // command gives, and reports whether one is in the match's own directory
-// after all (cd {//} && rm ./{/}).
-func (c *classifier) recordNamed(probed []WriteTarget) bool {
+// after all: cd {//} && rm ./{/}, or find . | parallel rm ./{/}, where from
+// holds the paths or globs the matches come from, read in dir.
+func (c *classifier) recordNamed(probed []WriteTarget, from []arg, dir string) bool {
 	for _, w := range probed {
 		w.Path = strings.Replace(w.Path, bareMatch, nameMatch, 1)
 		if !strings.Contains(w.Path, nameMatch) {
@@ -1166,12 +1168,32 @@ func (c *classifier) recordNamed(probed []WriteTarget) bool {
 		if !path.IsAbs(w.Path) && strings.Contains(w.Dir, findMatch) {
 			return true
 		}
+		// find prints the path it starts at too, so that path's own
+		// directory counts beside it, as a glob's does.
+		in := c.placed(w.Dir, path.Dir(w.Path))
+		for _, a := range from {
+			if in == c.placed(dir, a.val) || in == c.placed(dir, path.Dir(path.Clean(a.val))) {
+				return true
+			}
+		}
 		if !c.step() || !c.grow(0, len(w.Path)+len(w.Dir)) {
 			return false
 		}
 		c.writes = append(c.writes, w)
 	}
 	return false
+}
+
+// placed returns p cleaned, with dir before it unless p is absolute, and the
+// line's own directory before that unless dir is.
+func (c *classifier) placed(dir, p string) string {
+	switch {
+	case path.IsAbs(p):
+		return path.Clean(p)
+	case path.IsAbs(dir):
+		return path.Join(dir, p)
+	}
+	return path.Join(c.opts.Cwd, dir, p)
 }
 
 // fillMatched returns the words split becomes with its replace strings
