@@ -477,6 +477,12 @@ copies out, or name the target directory with `cp -t`. The gate reads up to
 512 literal inputs, and up to 512 combinations when a line has several
 sources; a line with more is unresolved, with a hint to split it.
 
+An option that splits an input (`-C`, `--colsep`, `--csv`, `-d`,
+`--delimiter`) or trims it (`--trim`) has each piece, and the trimmed input,
+read as an input of its own, so `parallel -C , rm {2} ::: 'a,<path>'` writes
+`<path>`. Pieces count towards the 512. A path put together from two pieces
+isn't read.
+
 A glob after `:::` is written when the command writes its input, so
 `parallel rm ::: <dir>/*` is read as `rm <dir>/*` is. So are the paths a
 `find` on the left of the pipe searches, and there the command is read as the
