@@ -1726,7 +1726,21 @@ that word and alerted while the switch is on.
 A switch turned on by an older niwa carries no terms and reads as the older
 terms: the pass still wakes ended sessions but stops no running one, and
 `niwa wake status` says to run `niwa wake on` again to accept the current
-terms.
+terms. Nothing but that `niwa wake on` moves a switch to the current terms.
+`TestWakeOnTerms` and the `older terms` case of
+`TestWakeCoreStopsALiveIdleSessionWithNothingInFlight` check this, and the
+first pass of the live `TestWakeLiveIdleStopResume` runs under the older
+terms and must leave every worker running with the same process.
+
+A message that reaches the session between the last read and the stop isn't
+lost: the stop doesn't split them. The session is resumed with its turn, the
+message stays in the transcript, and the record says `cut_short`.
+`TestWakeCoreSaysAStopCutATurnShort` plants the message at the stop itself,
+and the live test's `seam` worker does the same against a real session.
+
+A live `niwa watch` review is never stopped and never sent a turn by the
+wake pass. It's held `running`, and the only thing that covers it is the
+`running-overdue` alert below.
 
 **A session still running.** Any other live session is never stopped: a
 review, a session with something in flight, or one under the older terms.
@@ -1834,7 +1848,10 @@ is held `not-armed`, and `niwa wake status` says the need is settled, that
 the dialog can be answered or dismissed by hand, and that `niwa observe arm`
 lets the pass clear it. Retask's core refuses to stop a live waiting session
 for the wake on a host not armed whatever the pass decided, and never stops
-a live idle or busy one for it. It also reads the session's open calls from
+a busy one for it. The one stop of a live session that needs no arm is the
+idle one above, and only with nothing in flight under the current terms:
+dialog clearing, and any session with something in flight, stays behind the
+arm or isn't stopped at all. It also reads the session's open calls from
 the transcript itself, as the observer does, and refuses unless every one is
 an `AskUserQuestion`: a permission prompt or a plan approval is refused
 `running`, and a transcript it can't read `cant-tell`. The need tags, the

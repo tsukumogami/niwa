@@ -963,9 +963,28 @@ func liJudge(t *testing.T, p *dcProbe, workers []*liWorker, stopAt map[string]in
 			if w.wakeTurns != 0 || w.rec.StoppedLive {
 				w.fail("it was stopped or woken inside the quiet period")
 			}
-		case w.halfType, w.seam:
-			// Reported, not judged: these say what a stop does to text
-			// typed but not sent and to a message landing at the stop.
+		case w.seam:
+			// A message landing between the last read and the stop: the
+			// stop can't split them, so the session is resumed, the
+			// message stays in the transcript, and the record says the
+			// stop cut a turn short. Whether the stand-in answered the
+			// message is reported, not judged.
+			if w.msgToken == "" {
+				w.notSetUp = "the message wasn't planted at the stop"
+				continue
+			}
+			if w.rec.State != wake.StateDelivered || !w.rec.StoppedLive {
+				w.fail("its wake record reads %q (%s, stopped live %t), want delivered after a live stop", w.rec.State, w.rec.Reason, w.rec.StoppedLive)
+			}
+			if !w.plantedKept {
+				w.fail("the message planted at the stop isn't in the transcript")
+			}
+			if !w.rec.CutShort {
+				w.fail("its record doesn't say the stop cut a turn short, with a message planted at the stop")
+			}
+		case w.halfType:
+			// Reported, not judged: this says what a stop does to text
+			// typed but not sent.
 		default:
 			// The dispatch prompt alone isn't a person's turn, so the
 			// idle worker isn't held by the quiet period.
