@@ -37,8 +37,9 @@ standard error, `niwa: started the session watcher again`. A watcher that was
 killed comes back with the next niwa command anyone runs. `niwa observe run`,
 the watcher itself, never makes the check. On a host with no marker the check
 is one directory read; it opens no lock, and the command prints nothing about
-the watcher. Neither does a command that finds a watcher holding the lock.
-When a start fails, the command prints one line, `niwa: the session watcher
+the watcher. Neither does a command that finds a watcher holding the lock,
+unless that watcher is from an older niwa or can't read the session listing
+(below). When a start fails, the command prints one line, `niwa: the session watcher
 isn't running and couldn't be restarted:` and the reason, and goes on with
 its own work. Dispatch's own start of a watcher prints nothing.
 
@@ -83,6 +84,77 @@ watcher anyway, and that watcher waits up to five seconds for the lock the
 old one is releasing. That covers a dispatch whose marker lands after the
 old watcher's second read. A new watcher removes `exiting` and `spawned` as
 soon as it holds the lock.
+
+### After an upgrade
+
+A watcher keeps running the niwa it started from until it ends, which on a
+host that keeps dispatching can take days. So the check also asks which niwa
+the running watcher is. Each watcher writes its version, with its pid, to
+`~/.niwa/observer/watcher-version` once it holds the lock, and removes it
+before it lets go. For a watcher from before that file existed, the command
+runs the watcher's own binary with `--version`, once, and writes the file for
+it. On Linux that binary is `/proc/<pid>/exe`, which still runs after an
+upgrade replaced or removed the file. On macOS it is the path the process
+started from, so a watcher whose old version's directory is gone can't
+answer.
+
+A watcher whose version can't be learned that way is left running, and every
+command prints one line saying so, with the reason and the pid to stop.
+
+A watcher older than the installed niwa is stopped with SIGTERM and a new
+one started from the installed binary, which waits for the lock the old one
+lets go of. The command prints one line, `niwa: replaced the session watcher
+from niwa <old> with niwa <new>`. It doesn't do that, and prints one line
+naming both versions and why, when:
+
+- the watcher is from before 0.49.0 and the host is armed
+  (`~/.niwa/observer/armed`), or from before 0.53.1 and an alert route is set:
+  that watcher can't act, or can't alert, and a new one would start doing so
+  at once, so stopping it is left to you;
+- the host is armed and the watcher wrote no version file of its own, which
+  means it predates waiting for its acts (below): stopping it could cut an act
+  off, so that is left to you too;
+- the watcher is acting on a session (some session's unstick state holds an
+  `in_flight`, or one can't be read): a later command replaces it once the act
+  is done;
+- the old watcher couldn't be stopped or the new one started.
+
+A watcher acts only on an armed host, and its wakes are among those acts:
+the stop and the wake a dialog or a stopped session gets go through the same
+unstick state and its `in_flight`. The wake pass is a separate program,
+`niwa wake run`, which no watcher runs, so the wake switch
+(`~/.niwa/wake/on`) has no bearing on replacing a watcher.
+
+A watcher told to stop, whether by a replacement, SIGTERM or the end of its
+last marker, starts no act it had queued and waits up to five minutes for
+the one it is in the middle of. It then settles that act into the session's
+state and the record as a pass would. If the act is still running after five
+minutes, the watcher stops it and says so on its log and in the record, as
+a line of kind `unfinished-act` naming the session, the class and how long
+it waited. `niwa observe log` doesn't print that line; read it from the day's
+file under `~/.niwa/observer/record/`.
+
+An older niwa never replaces a newer watcher, nor does a development build,
+and a watcher started in the last 60 seconds is left to come up. None of this
+is a reason for a command to fail.
+
+### When the runner upgrades
+
+Each pass finds `claude` on the watcher's PATH again, with the same checks as
+at start, so a watcher reads the runner the host runs now. A pass that finds
+a different binary reads its version again, and says so once on its log;
+`runner` and `runner_path` on each pass line name the binary that pass used.
+A pass that finds none records the pass as unreadable with no binary named.
+
+When the session listing has failed three passes in a row, the watcher
+writes `~/.niwa/observer/listing-unreadable`, and every niwa command prints
+one line while it is there: `niwa: the session watcher hasn't been able to
+read the session listing since <time> (<n> passes):` and the last error. The
+first pass that reads a listing removes it, and so does the watcher when it
+starts or ends. The log names each kind of listing failure only once, so this
+line is where a long run of failed passes shows.
+
+### Where it runs
 
 The watcher runs with `~/.niwa/observer` as its working directory and its
 standard input on `/dev/null`, whichever command started it, so it never
@@ -1679,13 +1751,120 @@ fails its strict read refuses the wake as `cant-tell`. A transcript that
 can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
 a turn that would release it.
 
-**A session still running.** The pass never stops a live idle or busy
-session: a stop would kill whatever background work keeps it up. When the job listing shows
-a session live and idle and an item of its wait is met, the wake reads the
-wait under the instance's lock and holds the record `running`, with the
-wait id, the met items and `held_since`, and sends nothing. This comes where
-the state check is, after the record and the wait and before the limits
-above, so the switch isn't read for it. A wait that isn't met, has changed
+**A live idle session with nothing in flight.** Under the current terms of
+`niwa wake on`, the pass stops a live idle session whose wait is met and
+resumes it with its turn, the way `niwa retask` does, when all of these
+hold: Claude Code lists it idle; its job state states both in-flight
+counts, tasks and queued, and each is 0 (a missing count, a self-wake, which
+counts as a task, or a done session with no counts doesn't qualify); every
+limit above passes, the quiet period included; it isn't a niwa watch review;
+retask's checks of the transcript, the hooks and the trust pass; and all of
+it reads the same again under the instance lock right before the stop. A
+dispatch prompt isn't a person's turn, so it starts no quiet period.
+
+A session with a terminal attached is never stopped. The pass stops a live
+idle session only when no `claude attach <handle>` process for it is
+running and Claude Code's status record for its process
+(`sessions/<pid>.json` in Claude Code's config directory) names the session
+and reads `"unwatched": true`. An attach process holds the wake `attached`.
+With none found, any other read holds it `attach-unknown`: a field that's
+absent, `false` or anything else, a record that can't be read or names
+another session, a session listed with no pid, or a process search that
+fails. Claude Code drops `unwatched` while a terminal is attached and sets
+it back to `true` a few seconds after the terminal closes, so an absent
+field can't be told apart from an attached terminal, another viewer, or an
+older Claude Code. The record's `attach_read` says what was read, in
+niwa's own words, and `niwa wake status` prints it. Both are checked before
+the stop and again in the last read under the instance lock. Neither writes
+a stops block or alerts, and the first pass that finds the terminal gone
+and the field `true` stops and resumes the session. Text a person typed
+into the attached terminal and didn't send stays where it is while the hold
+stands.
+
+A hold that stands for the same wait for six minutes, as for `running`, is
+marked `attached-overdue` or `attach-unknown-overdue`, keeping its
+`held_since`. Each overdue hold alerts a person once: its alert is keyed by
+`held_since`, so a hold that ends and a later one that begins alert again,
+while a hold that stands sends nothing more. Like every wake alert it
+isn't followed by a cleared message, and it isn't sent while the switch is
+off. The alert and the status line say how the turn will be sent and that
+ending or retasking the session would lose anything typed into an attached
+terminal and not sent; neither suggests `niwa retask` or `niwa stop`. Only
+`claude attach` was checked as a viewer: Agent View and the desktop app
+weren't tested, and a session open in a viewer that leaves `unwatched`
+true is stopped and started again under that viewer. The same read applies on macOS, where `pgrep` is
+at `/usr/bin/pgrep`; without `pgrep` the search fails, which holds
+`attach-unknown`.
+
+Once stopped, it's always resumed: the limits and the switch aren't read
+again. The transcript's last turn is read before and after the stop; a
+message that landed in between is still in the transcript, the session is
+resumed with its turn, and the record and the log line carry `cut_short`.
+Both also carry `stopped_live`. When the resume can't be confirmed, niwa
+writes `~/.niwa/wake/stops-blocked`, settles the record `sent-unconfirmed`
+(or holds it `turn-unconfirmed` when nothing was claimed yet), alerts a
+person whatever the switch says, and stops no more running sessions on the
+host until a person runs `niwa wake on` again; ended sessions are still
+woken, and `niwa wake status` prints the block. The turn may have arrived,
+so that session is never sent the same wait again on its own: a
+`turn-unconfirmed` hold stands until a person looks at the session and runs
+`niwa wake on`, and a `sent-unconfirmed` record is settled for its wait. A
+new wait in the session is woken as any other. When Claude Code refuses to
+start the session again because it doesn't trust the directory, the turn
+isn't resent: it's saved and arrives when the session next starts, and the
+record carries `dir-not-trusted` and `turn_saved`, and the alert is
+`turn-saved`.
+
+The block is the only thing that holds stops back across passes. A block
+written when the switch couldn't be read carries no `switch_on_at`, and it
+stands until `niwa wake on` removes it. When the block can't be written at
+all, the pass stops no more running sessions for the rest of that pass, the
+record carries `block_failed`, and the alert is `block-unwritten`, which
+says a later pass may stop running sessions again. Nothing written can hold
+a later pass then, so a host whose `~/.niwa/wake/` can't be written isn't
+safe for the switch: turn it off with `niwa wake off` until it can. A refusal
+retask makes before any stop that no later pass can clear
+(`transcript-dir-gone`, `hooks-missing`, `dir-not-trusted`) is held with
+that word and alerted while the switch is on.
+
+A switch turned on by an older niwa carries no terms and reads as the older
+terms: the pass still wakes ended sessions but stops no running one, and
+`niwa wake status` says to run `niwa wake on` again to accept the current
+terms. Nothing but that `niwa wake on` moves a switch to the current terms.
+`TestWakeOnTerms` and the `older terms` case of
+`TestWakeCoreStopsALiveIdleSessionWithNothingInFlight` check this, and the
+first pass of the live `TestWakeLiveIdleStopResume` runs under the older
+terms and must leave every worker running with the same process.
+
+A message that reaches the session between the last read and the stop isn't
+lost: the stop doesn't split them. The session is resumed with its turn, the
+message stays in the transcript, and the record says `cut_short`.
+`TestWakeCoreSaysAStopCutATurnShort` plants the message at the stop itself,
+and the live test's `seam` worker does the same against a real session.
+The comparison is the uuid of the transcript's last turn line, read just
+before the stop and again after it, looking back up to 64 MiB from the
+transcript's end past any attachment or other lines that follow that turn.
+A transcript whose last turn can't be read before the stop, none within
+those 64 MiB included, isn't stopped: the session is held `cant-tell`. A read after the
+stop that finds no turn counts as `cut_short`, so that case is never silent.
+
+A live `niwa watch` review is never stopped and never sent a turn by the
+wake pass. It's held `running`, and the only thing that covers it is the
+`running-overdue` alert below.
+
+**A session still running.** Any other live session is never stopped: a
+review, a session with something in flight, or one under the older terms.
+Claude Code's documentation says background shells and subagents carry over
+a `claude stop`, while a `Monitor` and a subagent's own shells stop; niwa
+hasn't shown that live and doesn't count on it. When the job listing shows
+a session live and idle and an item of its wait is met, but the stop above
+doesn't apply, the wake reads the wait under the instance's lock and holds
+the record `running`, with the wait id, the met items and `held_since`, and
+sends nothing. A stops block holds it `stops-blocked` instead, and a
+session the stop would otherwise take holds it `attached` or
+`attach-unknown` when a terminal is, or may be, attached. This comes
+where the state check is, after the record and the wait and before the
+limits above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
 is still refused `busy`. One Claude Code lists as busy because a background
 shell or `Monitor` is running after its turn is held `kept-up`, below. One
@@ -1740,6 +1919,13 @@ done, or let it go on; `niwa retask` sends the turn by hand, but it stops
 the session and kills the task; `niwa stop` ends the session. A niwa watch
 review kept up this way is refused `busy` as before and gets no hold.
 
+Two limits of the six-minute clock: a session that switches between
+`kept-up` and `running`, as when its `Monitor` ends while the process stays
+up, starts the clock again, so its alert can come up to about six minutes
+later; and a pass that reads the session busy mid-turn leaves the `kept-up`
+record and its clock alone, so a session that did a turn between two
+`kept-up` passes can be alerted sooner than six minutes after that turn.
+
 **A session waiting on a settled need's dialog.** The one live session the
 pass stops is one standing on a question dialog whose need was settled
 elsewhere, and only on a host a person armed with `niwa observe arm`. The
@@ -1774,7 +1960,10 @@ is held `not-armed`, and `niwa wake status` says the need is settled, that
 the dialog can be answered or dismissed by hand, and that `niwa observe arm`
 lets the pass clear it. Retask's core refuses to stop a live waiting session
 for the wake on a host not armed whatever the pass decided, and never stops
-a live idle or busy one for it. It also reads the session's open calls from
+a busy one for it. The one stop of a live session that needs no arm is the
+idle one above, and only with nothing in flight under the current terms:
+dialog clearing, and any session with something in flight, stays behind the
+arm or isn't stopped at all. It also reads the session's open calls from
 the transcript itself, as the observer does, and refuses unless every one is
 an `AskUserQuestion`: a permission prompt or a plan approval is refused
 `running`, and a transcript it can't read `cant-tell`. The need tags, the
@@ -1912,19 +2101,22 @@ Every reason word a record or a `held`, `refused` or `deferred` line can
 carry is in the "Wake hold reasons" table of
 [program-results.md](program-results.md#wake-hold-reasons).
 
-**Alerting a person.** Four cases need a person, and the pass tells one
+**Alerting a person.** Six cases need a person, and the pass tells one
 through the route `niwa observe alert set` keeps (see [alerting a
 person](#alerting-a-person) above): a session still `running-overdue`; one
-still `kept-up-overdue`; a wait spent `outcome-lost`, whose turn `niwa
+still `kept-up-overdue`; one still `attached-overdue` or
+`attach-unknown-overdue`; a wait spent `outcome-lost`, whose turn `niwa
 retask` delivers by hand; and a session held at the `wake-limit`, held until
 a person types in it. With the switch off, only the `outcome-lost` alert
 goes out: that wake was claimed while the switch was on, and its turn is
-lost either way. The other three say a wake is waiting, which means nothing
+lost either way. The others say a wake is waiting, which means nothing
 on a host where nobody turned the wake pass on, so they're neither sent nor
 marked until `niwa wake on` runs; the first pass after that sends any whose
 hold still stands. Each alert goes out once per session, kind and key, and
 is never repeated or cleared. The key is the wait id for `running-overdue`,
-`kept-up-overdue` and `outcome-lost`.
+`kept-up-overdue` and `outcome-lost`. For `attached-overdue` and
+`attach-unknown-overdue` it's the record's `held_since`, so each hold
+alerts once and a later hold for the same wait alerts again.
 For `wake-limit` it's the record's `wakes_since`, so one alert covers a run
 of ten wakes, and after a person's turn starts the count again, the next run
 of ten gets one more. A wake alert always withholds text, whatever the route
@@ -1948,7 +2140,8 @@ error: `niwa wake: this host's files can't be locked, so the pass sends no
 alert`.
 
 `niwa wake status` ends a `running-overdue`, `kept-up-overdue`,
-`wake-limit` or `outcome-lost` line with how its alert stands, one of
+`attached-overdue`, `attach-unknown-overdue`, `wake-limit` or
+`outcome-lost` line with how its alert stands, one of
 (the switch line never ends an `outcome-lost` one):
 
 ```text

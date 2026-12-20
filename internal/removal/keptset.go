@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -170,7 +171,8 @@ type KeptMove struct {
 	Instance string
 	Created  time.Time
 	// Keep is the keep record the files came from, rewritten into the
-	// entry. Files is what it names.
+	// entry. The move reads the record again and refuses when it differs.
+	// Files is what it names.
 	Keep  *KeepRecord
 	Files []KeepFile
 	// Review is the record's review day, zero when it gives none.
@@ -258,15 +260,16 @@ type keptSource struct {
 }
 
 // Move moves the files m names into a new entry of the kept set and returns
-// the entry's directory. It holds the kept-set lock throughout. Every file
-// is opened again through the named-file open and its hash checked against
-// the record's; the store's size, counted from disk, plus the files' must
-// stay within the limit; then the entry is made, entry.json and the
-// rewritten keep record written, and each file renamed into it from its
-// opened parent, or, across volumes, copied from its descriptor, the copy's
-// hash checked and the source deleted last. Any refusal or failure before
-// those deletes undoes what it did and returns a *KeptRefusal with every
-// source in place. A delete that fails is the one exception: the entry
+// the entry's directory. It holds the kept-set lock throughout. A path that
+// names a file the unit still needs (refuseOwnFiles) refuses the whole move
+// before any file is opened. Every file is opened again through the
+// named-file open and its hash checked against the record's; the store's
+// size, counted from disk, plus the files' must stay within the limit; then
+// the entry is made, entry.json and the rewritten keep record written, and
+// each file renamed into it from its opened parent, or, across volumes,
+// copied from its descriptor, the copy's hash checked and the source deleted
+// last. Any refusal or failure before those deletes undoes what it did and
+// returns a *KeptRefusal with every source in place. A delete that fails is the one exception: the entry
 // stays, sources deleted before it are gone, and the error names the file
 // that was copied but not deleted, so the unit is kept and nothing in the
 // instance is lost. A move with nothing to move makes no entry and returns "".
@@ -285,6 +288,16 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 		return "", keptCouldNot("the kept set's lock couldn't be taken: " + err.Error())
 	}
 	defer unlock()
+	// The record on disk must still be the one these files were judged on,
+	// so what is checked below is what it says now.
+	if m.Keep != nil {
+		if now := ReadKeep(m.Base); now.Err != nil || !reflect.DeepEqual(now.Record, m.Keep) {
+			return "", &KeptRefusal{Evidence: "changed during the pass: " + KeepRecordPath, Paths: []string{KeepRecordPath}}
+		}
+	}
+	if r := refuseOwnFiles(m); r != nil {
+		return "", r
+	}
 
 	// A named file already gone from the unit that an entry of this
 	// instance holds, with the recorded hash, was moved by an earlier pass
@@ -579,6 +592,27 @@ func (k KeptSet) HeldDiscard(instance string, created time.Time, match func(Kept
 		return nil
 	})
 	return found, err
+}
+
+// refuseOwnFiles refuses a move that names niwa's own file, Claude Code's or
+// one in a git directory. The readers refuse such a record too; this is the
+// check no caller can go round.
+func refuseOwnFiles(m KeptMove) *KeptRefusal {
+	names := dirNames{}
+	for _, f := range m.Files {
+		if err := names.checkMovable(m.Base, f.Path); err != nil {
+			ev, class := keepPathEvidence(err)
+			return &KeptRefusal{Evidence: ev, Paths: []string{f.Path}, CouldNotCheck: class == KeepCouldNotCheck}
+		}
+	}
+	for _, p := range m.Discarded {
+		if err := names.checkMovable(m.Base, p); err != nil {
+			var own *ownFileError
+			return &KeptRefusal{Evidence: "the discard record names a file that can't be moved: " + err.Error(),
+				Paths: []string{p}, CouldNotCheck: !errors.As(err, &own)}
+		}
+	}
+	return nil
 }
 
 // openKeptSources opens every file m names and checks it, holding each

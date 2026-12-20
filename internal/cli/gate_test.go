@@ -438,17 +438,22 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 	t.Run("stall", func(t *testing.T) {
 		prevWatchdog := gateWatchdog
 		gateWatchdog = 100 * time.Millisecond
+		// The gate's work is left behind once it gives up; released, it goes
+		// on binding and loading the policy, so the cleanup waits for it
+		// before the next subtest and the workspace's removal.
+		work := trackWatchdogWork(t)
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
 		prev := authorityReadSessionMapping
 		authorityReadSessionMapping = func(string, string) (workspace.SessionMapping, error) {
-			entered <- struct{}{}
+			signalEntered(entered)
 			<-release
 			return workspace.SessionMapping{}, errors.New("released")
 		}
 		t.Cleanup(func() {
 			<-entered
 			close(release)
+			work.wait()
 			authorityReadSessionMapping = prev
 			gateWatchdog = prevWatchdog
 		})

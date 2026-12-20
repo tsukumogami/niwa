@@ -656,6 +656,17 @@ owned by someone else or sits on another device. A path that can't be
 resolved keeps the unit as could-not-check. The check runs on every pass,
 `niwa reap --verdict-only` included, which writes nothing.
 
+A record can't name a file in a git directory, a file niwa writes in `.niwa/`,
+or the job directory's `state.json` and `timeline.jsonl`: the removal still
+needs those where they are. That holds in any letter case, and for any other
+spelling the file system opens the same file by. Such a record keeps the unit
+with nothing moved, its other files included, even when the file it names is
+gone. The reason names the record and the file. niwa has no command that edits
+a keep record, so correct it by hand: take the entry out of `.niwa/keep.json`,
+or delete the record if it names no other file. Don't leave it with an empty
+`files` and no `protects`, since that form holds the whole unit. The next pass
+then goes on, also for an instance already marked as being removed.
+
 A record can carry `brief.written_at`, the time a hand-off brief was written.
 Job scratch and loose files outside every repository changed after that time
 are named `newer than the brief`. Older ones stay as they were: while a keep
@@ -688,7 +699,10 @@ permission bits, with setuid, setgid and sticky cleared.
 
 The move runs under the kept-set lock, `~/.niwa/locks/k-<key>.lock`, after
 the removal gate, the flip and the removal record, and before any worktree or
-the instance is removed. Every named file is opened and hashed again first,
+the instance is removed. Under the lock the keep record is read again, and one
+that changed since it was judged refuses the move. So does a path in either
+record that names a file the unit still needs (above), before any file is
+opened. Every named file is then opened and hashed again,
 and only a regular file owned by the user, on the unit's device, with a single
 link, is taken. Within one filesystem a file is renamed into the entry. Across
 volumes it is copied, the copy read back and hashed, and only then is the

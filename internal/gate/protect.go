@@ -624,6 +624,10 @@ func newAnchors(env PathEnv) *anchors {
 	// places rather than only the one claudeconfig.Dir would pick.
 	addTree(h, ".claude", "plugins")
 	addTree(h, ".claude", "shell-snapshots")
+	// Claude Code sources the *.sh files under session-env/<session>/ before
+	// each Bash command, so a write there would change how a later command
+	// runs after the gate has decided it.
+	addTree(h, ".claude", "session-env")
 	// Claude Code's per-process session records, which niwa places a
 	// caller by: a planted record would name another session.
 	addTree(h, ".claude", "sessions")
@@ -632,6 +636,7 @@ func newAnchors(env PathEnv) *anchors {
 	// says: both are guarded there too.
 	addTree(env.AccountHome, ".config", "niwa")
 	addTree(env.AccountHome, ".claude", "sessions")
+	addTree(env.AccountHome, ".claude", "session-env")
 	// GNU parallel prepends the options in /etc/parallel/config, in config
 	// in each of its config directories and in ~/.parallelrc to every run,
 	// and -J reads a profile from those directories: words there that
@@ -679,7 +684,7 @@ func newAnchors(env PathEnv) *anchors {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots", "sessions"}, claudeDirs...) {
+		for _, d := range append([]string{"plugins", "shell-snapshots", "session-env", "sessions"}, claudeDirs...) {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")

@@ -47,6 +47,12 @@ func TestWakeStatusSaysWhatReleasesAHold(t *testing.T) {
 		{wakeReasonWakeLimit, nil, "; woken 10 times since a person last typed in it, and their next turn in the session releases it"},
 		{wakeReasonUnitOver, nil, "; its unit is marked over, and the removal takes the unit"},
 		{wakeReasonRunning, nil, "; still running; woken once its process ends"},
+		{wakeReasonAttached, nil, "; a terminal is attached to it, and niwa never stops a session with one attached; its turn is sent once the terminal closes"},
+		{wakeReasonAttachedOverdue, nil, "; a terminal has been attached to it past three passes with a met wait, and niwa never stops a session with one attached; its turn is sent once the terminal closes, or send it from that terminal. Ending or retasking the session would lose anything typed into an attached terminal and not sent" +
+			"; no alert sent: the wake pass is off on this host"},
+		{wakeReasonAttachUnknown, nil, "; niwa can't tell whether a terminal is attached to it (what was read isn't recorded), so it doesn't stop it; its turn is sent once Claude Code's status record says no terminal is attached, or once its process ends"},
+		{wakeReasonAttachUnknownOverdue, nil, "; niwa can't tell whether a terminal is attached to it (what was read isn't recorded), and hasn't stopped it for three passes with a met wait; its turn is sent once Claude Code's status record says no terminal is attached, or once its process ends, and if a terminal is attached the turn can be sent from there. Ending or retasking the session would lose anything typed into an attached terminal and not sent" +
+			"; no alert sent: the wake pass is off on this host"},
 		{wakeReasonRunningOverdue, nil, "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session" +
 			"; no alert sent: the wake pass is off on this host"},
 		{wakeReasonKeptUp, nil, "; its turn is over and a background shell or Monitor keeps it up; woken once its process ends"},

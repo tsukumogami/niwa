@@ -25,11 +25,43 @@ const SwitchSchema = "niwa.wake.on/v1"
 // maxSwitch bounds a switch marker read.
 const maxSwitch = 16 << 10
 
-// Switch is the switch marker: when the host was turned on and by whom.
+// The terms a person accepted when they turned the switch on. Terms 1, the
+// first ones, let the pass wake a session that has ended; a marker written
+// under them carries no terms field. Terms 2 also let it stop a live idle
+// session with nothing in flight and resume it with its turn. An upgrade
+// never moves a marker from one to the other: only niwa wake on, with its
+// code typed at a terminal, writes the current terms.
+const (
+	TermsEndedOnly = 1
+	TermsStopIdle  = 2
+	// CurrentTerms are the terms niwa wake on shows and writes.
+	CurrentTerms = TermsStopIdle
+)
+
+// Switch is the switch marker: when the host was turned on, by whom, and
+// under which terms.
 type Switch struct {
 	Schema string    `json:"schema"`
 	OnAt   time.Time `json:"on_at"`
 	OnBy   OnBy      `json:"on_by"`
+	// Terms are the terms accepted; 0, a marker without the field, reads as
+	// TermsEndedOnly.
+	Terms int `json:"terms,omitempty"`
+}
+
+// AcceptedTerms are the terms the marker records, TermsEndedOnly for one
+// with no terms field.
+func (s Switch) AcceptedTerms() int {
+	if s.Terms < TermsEndedOnly {
+		return TermsEndedOnly
+	}
+	return s.Terms
+}
+
+// StopsIdle reports whether the marker's terms let the pass stop a live idle
+// session.
+func (s Switch) StopsIdle() bool {
+	return s.AcceptedTerms() >= TermsStopIdle
 }
 
 // OnBy is who turned the wake pass on: the operating-system user, niwa's
@@ -56,7 +88,7 @@ func TurnOn(home string, by OnBy, confirm func() error, now time.Time) (Switch, 
 			return Switch{}, err
 		}
 	}
-	s := Switch{Schema: SwitchSchema, OnAt: now.UTC(), OnBy: by}
+	s := Switch{Schema: SwitchSchema, OnAt: now.UTC(), OnBy: by, Terms: CurrentTerms}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return Switch{}, err
@@ -66,6 +98,10 @@ func TurnOn(home string, by OnBy, confirm func() error, now time.Time) (Switch, 
 	}
 	if err := writePrivateFile(hostdir.WakeDir(home), hostdir.WakeOnPath(home), data); err != nil {
 		return Switch{}, fmt.Errorf("writing the wake switch: %w", err)
+	}
+	// The new on_at releases any stops block already; removing it is tidying.
+	if err := ClearStopsBlock(home); err != nil {
+		return s, err
 	}
 	return s, nil
 }
@@ -107,6 +143,8 @@ func ReadSwitch(home string) (Switch, error) {
 		return Switch{}, fmt.Errorf("the wake switch %s names no user in on_by", path)
 	case !s.OnBy.Attribution.IsPerson():
 		return Switch{}, fmt.Errorf("the wake switch %s doesn't record a person in on_by.attribution", path)
+	case s.Terms < 0 || s.Terms > CurrentTerms:
+		return Switch{}, fmt.Errorf("the wake switch %s records terms %d, which this niwa doesn't know", path, s.Terms)
 	}
 	return s, nil
 }
