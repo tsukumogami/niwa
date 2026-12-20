@@ -400,6 +400,13 @@ jobs:
   # 2 is its own, so a test added later lands in exactly one shard without
   # touching this file. The third shard runs `go list ./...` minus
   # internal/cli. Each shard prints what it ran out of the total.
+  #
+  # The two internal/cli shards run go test with -json into $RUNNER_TEMP and
+  # then print it through scripts/ci/go-test-report.sh: the output of failed
+  # and unfinished tests, the package and build lines, and the 25 slowest
+  # top-level tests, so each shard's cost can be read from its log. The step
+  # still exits with go test's own status. The report prints once go test
+  # exits, as plain go test prints a package's output once the package ends.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
@@ -452,7 +459,13 @@ jobs:
               echo "::error::this shard picked no internal/cli tests"
               exit 1
             fi
-            go test -race -timeout 20m -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli
+            # The report's own harness; a failure here warns and never
+            # changes the step's result.
+            scripts/ci/go-test-report_test.sh > /dev/null || echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
+            status=0
+            go test -race -timeout 20m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
+            scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || echo "::warning::the go test report fell back to the raw -json stream"
+            exit "$status"
           else
             go list ./... > "$RUNNER_TEMP/pkgs-all.txt"
             grep -v -x -F "$cli_pkg" "$RUNNER_TEMP/pkgs-all.txt" > "$RUNNER_TEMP/pkgs-mine.txt"
