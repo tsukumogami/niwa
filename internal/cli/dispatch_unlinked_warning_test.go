@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // A dispatch whose records give niwa stop, cleanup and retire no link from
@@ -41,9 +44,19 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 		// terminal makes the caller a person at a terminal outside any
 		// agent session.
 		terminal bool
-		warns    bool
+		// parentFrom passes --parent-from naming a path in the manager's
+		// instance, whose authority record names the manager's dispatch.
+		// It records a handed parent dispatch beside a stripped parent
+		// session, which stop doesn't follow, so it still warns.
+		parentFrom bool
+		// recordFails makes the launch record's write fail, which dispatch
+		// warns about itself, so the unlinked warning stays out.
+		recordFails bool
+		warns       bool
 	}{
+		{name: "control: keyless manager after clear, launch record unwritten", runs: unlinkedClearedSession, recordFails: true},
 		{name: "keyless manager after clear", runs: unlinkedClearedSession, warns: true},
+		{name: "keyless manager after clear, with --parent-from", runs: unlinkedClearedSession, parentFrom: true, warns: true},
 		{name: "keyless manager, configuration outside .claude", runs: lineageManagerA, configElsewhere: true, warns: true},
 		{name: "a session a person started", runs: lineageManagerA, personStarted: true, warns: true},
 		{name: "control: keyless manager its session record names", runs: lineageManagerA},
@@ -70,6 +83,11 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 
 			if !tc.personStarted && !tc.terminal {
 				seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
+			}
+			if tc.parentFrom {
+				inst := filepath.Join(root, "mgr-"+lineageManagerA[:8])
+				writeShowRecord(t, inst, showRecord(lineageManagerADispatch, authority.Autonomous, authority.LayerWorkspace))
+				dispatchParentFrom, dispatchParentFromSet = inst, true
 			}
 			f.job(t, lineageManagerA, stopJob(lineageManagerA, stopJobBusy))
 			managerRow := claudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
@@ -107,6 +125,12 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				}
 			}
 
+			if tc.recordFails {
+				prev := writeLaunchRecordFunc
+				writeLaunchRecordFunc = func(string, workspace.LaunchRecord) error { return errors.New("disk full") }
+				t.Cleanup(func() { writeLaunchRecordFunc = prev })
+			}
+
 			_, stderr, err := runDispatchCmd(t, "do a thing")
 			if err != nil {
 				t.Fatalf("dispatch: %v\n%s", err, stderr)
@@ -126,6 +150,8 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				"a person can",
 				"dispatching the calling session again",
 				"caller key",
+				"a person or the session that dispatched it can",
+				"the worker in ",
 			} {
 				if !strings.Contains(line, want) {
 					t.Errorf("the warning doesn't say %q:\n%s", want, line)
@@ -141,6 +167,10 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 	}
 }
 
+// unlinkedGuideInstance is the instance name the authority guide's example
+// of the warning uses.
+const unlinkedGuideInstance = "tidy-logs-3f2a9c1e"
+
 // The authority guide quotes the warning; it has to quote what dispatch
 // prints.
 func TestUnlinkedWorkerWarningMatchesTheGuide(t *testing.T) {
@@ -148,8 +178,9 @@ func TestUnlinkedWorkerWarningMatchesTheGuide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(guide), "\n"+unlinkedWorkerWarning) {
-		t.Errorf("docs/guides/authority-grants.md doesn't quote the warning dispatch prints:\n%s", unlinkedWorkerWarning)
+	want := fmt.Sprintf(unlinkedWorkerWarning, unlinkedGuideInstance)
+	if !strings.Contains(string(guide), "\n"+want) {
+		t.Errorf("docs/guides/authority-grants.md doesn't quote the warning dispatch prints:\n%s", want)
 	}
 }
 
