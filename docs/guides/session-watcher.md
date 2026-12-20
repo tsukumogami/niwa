@@ -440,6 +440,15 @@ The watcher reads, for each watched session:
   `rate_limit`, `server_error`, `invalid_request` or
   `authentication_failed` error line. Message text is never read, with one
   exception below.
+- **The pending tool calls**, for a live row waiting on a permission prompt or
+  a question dialog: the calls the transcript's last turn made that no result
+  answers. The last 64 KiB is read first. When that doesn't reach the start of
+  the last reply, twice as much is read, and so on up to 4 MiB; the startup
+  context ahead of a session's first reply is often a few hundred kilobytes.
+  All the reads are of the file as it stood when it was opened. Calls still
+  out of reach at 4 MiB are unreadable, never none. The watcher keeps the
+  answer while the file's size and modification time are unchanged, so a
+  session that waits for hours is read once.
 - **The relaunch note**, for a live row whose transcript grew since the last
   recorded pass. The runner writes no settle for a session whose process
   dies mid-run. When it relaunches the session under the same id, it writes

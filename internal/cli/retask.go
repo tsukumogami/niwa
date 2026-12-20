@@ -884,7 +884,10 @@ type retaskRun struct {
 	// namesLost whether that read failed, so calls may be declined unnamed.
 	declined  []declinedCall
 	namesLost bool
-	res       retaskResult
+	// callsUnread is whether the last read of the open calls failed, which a
+	// refusal after the stop says (sayCallsUnread).
+	callsUnread bool
+	res         retaskResult
 }
 
 // retaskCore hands the worker v names its next task in the same session, for
@@ -918,7 +921,7 @@ type retaskRun struct {
 //     PostCommit, and release the lock.
 //
 // A non-nil error is always the refusal or outcome the result names.
-func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult, error) {
+func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskResult, err error) {
 	// Every claude agents and claude rm the run makes runs from an empty
 	// directory under ~/.niwa/w-<key>/scratch/, and removeCopy's claude rm
 	// waits on the vet of the copy's job directory.
@@ -926,6 +929,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	defer cc.close()
 	ctx = withClaudeCalls(ctx, cc)
 	r := &retaskRun{ctx: ctx, v: v, c: c, target: c.Target}
+	defer func() { r.sayCallsUnread(err) }()
 	if r.target == "" {
 		r.target = v.SessionID
 	}
@@ -1406,7 +1410,9 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	// waiting on a person before its job state says so. A transcript that
 	// can't be read here costs the evidence, never the retask: the read after
 	// the stop names the calls, and the fallback line says when it can't.
-	if pending, err := readPendingCallsFunc(r.transcript); err == nil {
+	pending, err := readPendingCallsFunc(r.transcript)
+	r.callsUnread = err != nil
+	if err == nil {
 		r.pending = pending
 	}
 
@@ -1496,6 +1502,7 @@ func (r *retaskRun) hasStopNote() bool {
 func (r *retaskRun) decline(preStopWaiting bool) {
 	v := r.v
 	post, err := readPendingCallsFunc(r.transcript)
+	r.callsUnread = err != nil
 	if err != nil {
 		r.namesLost = true
 		post = r.pending
@@ -1905,6 +1912,25 @@ func (r *retaskRun) stoppedSuffix() string {
 		return ""
 	}
 	return ". " + r.stoppedNote()
+}
+
+// callsUnreadNote is what a refusal after the stop says when the last read of
+// the session's open calls failed. A run that goes on to the wake says it in
+// its names lost line instead.
+const callsUnreadNote = "niwa couldn't read which tool calls the session had open, so a call that was waiting on a person may have been cut."
+
+// sayCallsUnread adds callsUnreadNote to err when retask stopped the worker
+// without being able to read its open calls. Every refusal after the stop
+// passes through here, so none of them leaves it out.
+func (r *retaskRun) sayCallsUnread(err error) {
+	var wr *workerRefusal
+	if !r.res.Stopped || !r.callsUnread || !errors.As(err, &wr) {
+		return
+	}
+	wr.Detail = strings.TrimSuffix(wr.Detail, ".") + ". " + callsUnreadNote
+	if wr.DocDetail != "" {
+		wr.DocDetail = strings.TrimSuffix(wr.DocDetail, ".") + ". " + callsUnreadNote
+	}
 }
 
 // actedNote is what a run whose wake ran says about the prompt.
