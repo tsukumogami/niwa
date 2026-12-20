@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -681,6 +683,39 @@ func TestCorrectKotoDispatcherNamesKotosError(t *testing.T) {
 	}
 }
 
+// TestCorrectKotoDispatcherLimit: a koto that hangs, here one whose child
+// keeps its output open too, can't hold the start hook past the correction's
+// own limit, and the notice names the command that hung.
+func TestCorrectKotoDispatcherLimit(t *testing.T) {
+	// The hook's own limit, and what the rest of it may need.
+	if most := kotoCorrectionLimit + time.Second; most > 8*time.Second {
+		t.Errorf("a correction can take %s of the context hook's 10s", most)
+	}
+	oldLook, oldLimit := lookKoto, kotoCorrectionLimit
+	t.Cleanup(func() { lookKoto, kotoCorrectionLimit = oldLook, oldLimit })
+	root := writeKotoTestRecord(t, map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher})
+	for _, c := range []struct{ name, script, want string }{
+		{"the origin read", "sleep 30", "not written (koto session origin anchor-" + kotoTestSessionID + " didn't answer in time)"},
+		{"the correction", `[ "$2" = origin ] && echo '{"origin":{"state":"none"}}' && exit 0; sleep 30`,
+			"couldn't tell whether this session's koto dispatcher correction was written (koto session anchor correct didn't answer in time)"},
+	} {
+		bin := filepath.Join(t.TempDir(), "koto")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		lookKoto = func() (string, error) { return bin, nil }
+		kotoCorrectionLimit = 2 * time.Second
+		start := time.Now()
+		notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+		if took := time.Since(start); took > 15*time.Second {
+			t.Errorf("%s hangs: the correction took %s", c.name, took)
+		}
+		if !strings.Contains(notice, c.want) {
+			t.Errorf("%s hangs: notice %q, want %q in it", c.name, notice, c.want)
+		}
+	}
+}
+
 func TestCorrectKotoDispatcherNoRecordRunsNothing(t *testing.T) {
 	calls := stubKoto(t, true, (&fakeOrigin{}).run)
 	if notice := correctKotoDispatcher(context.Background(), t.TempDir(), kotoTestSessionID, ""); notice != "" || len(*calls) != 0 {
@@ -707,8 +742,9 @@ func TestCorrectKotoDispatcherFailuresAreNotices(t *testing.T) {
 		}
 		return []byte(`{"error":"bucket unreachable"}`), 3, nil
 	})
-	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || strings.Contains(notice, "bucket") {
-		t.Errorf("koto infrastructure failure: notice %q; want one without koto's storage error", notice)
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "not written") || strings.Contains(notice, "bucket") ||
+		!strings.Contains(notice, "koto session anchor correct exited 3") || !strings.Contains(notice, "storage error is left out") {
+		t.Errorf("koto infrastructure failure: notice %q; want the command and that its storage error is left out", notice)
 	}
 
 	stubKoto(t, true, func([]string) ([]byte, int, error) { return nil, -1, errors.New("timed out") })

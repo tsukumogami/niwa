@@ -40,6 +40,10 @@ const kotoBinary = "koto"
 // kotoCommandTimeout bounds every koto command niwa runs.
 const kotoCommandTimeout = 10 * time.Second
 
+// errKotoNoAnswer is what runKoto's error wraps when koto was stopped at its
+// time limit. The command may have done its work before that.
+var errKotoNoAnswer = errors.New("didn't answer in time")
+
 // lookKoto finds koto on PATH. A variable so tests can point it elsewhere.
 var lookKoto = func() (string, error) { return exec.LookPath(kotoBinary) }
 
@@ -52,20 +56,35 @@ var runKoto = func(ctx context.Context, bin, dir string, args ...string) (stdout
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
+	// A process koto left behind can hold the output open after koto has
+	// gone; don't wait for it.
+	cmd.WaitDelay = 500 * time.Millisecond
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	runErr := cmd.Run()
 	var exitErr *exec.ExitError
 	switch {
-	case runErr == nil:
+	case runErr == nil, errors.Is(runErr, exec.ErrWaitDelay):
 		return out.Bytes(), 0, nil
 	case ctx.Err() != nil:
-		return out.Bytes(), -1, fmt.Errorf("koto didn't answer within %s", kotoCommandTimeout)
+		return out.Bytes(), -1, fmt.Errorf("%s %w", kotoCommandName(args), errKotoNoAnswer)
 	case errors.As(runErr, &exitErr):
 		return out.Bytes(), exitErr.ExitCode(), nil
 	default:
 		return out.Bytes(), -1, runErr
 	}
+}
+
+// kotoCommandName names the koto command args run, without its flags.
+func kotoCommandName(args []string) string {
+	name := kotoBinary
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+		name += " " + a
+	}
+	return name
 }
 
 // callerKotoDispatcher is the dispatcher a dispatch hands its worker: the
@@ -231,6 +250,12 @@ type kotoOrigin struct {
 	} `json:"origin"`
 }
 
+// kotoCorrectionLimit bounds the whole correction, every koto command and the
+// wait for the anchor included. The instance root's SessionStart hook gets 10
+// seconds, and one that runs over loses the session's whole context, the
+// authority block included. A variable so tests can shorten it.
+var kotoCorrectionLimit = 6 * time.Second
+
 // kotoAnchorWait is how long the correction waits for koto to open the
 // session's anchor, and kotoAnchorPoll how often it looks. koto's own start
 // hook opens it, and the agent may run that hook beside niwa's. Variables so
@@ -243,6 +268,10 @@ var (
 // kotoCallerError is the exit code koto refuses a command with. For `koto
 // session origin` on a well-formed name it means no session has that name.
 const kotoCallerError = 2
+
+// kotoInfrastructureError is the exit code for a command whose storage
+// failed.
+const kotoInfrastructureError = 3
 
 // kotoRefusal is the document koto prints when it refuses a command.
 type kotoRefusal struct {
@@ -271,26 +300,31 @@ func readKotoRefusal(out []byte) (r kotoRefusal) {
 	return r
 }
 
-// kotoFailure says which koto command exited with code and, when koto refused
-// it, why. The text of any other failure is left out: it can be a storage
-// error, which may name an endpoint or a credential.
+// kotoFailure says which koto command exited with code, and why. Only the text
+// of a refusal is shown. koto's storage errors can name an endpoint or a
+// credential, so for any other failure it says the text was left out.
 func kotoFailure(command string, code int, r kotoRefusal) string {
 	msg := fmt.Sprintf("%s exited %d", command, code)
-	if code != kotoCallerError {
-		return msg
+	said := strings.Join(strings.Fields(r.Error), " ")
+	if said == "" {
+		return msg + " and printed no error"
 	}
-	if said, ok := clidoc.Clean(strings.Join(strings.Fields(r.Error), " ")); ok && said != "" {
-		msg += ": " + said
+	if code == kotoInfrastructureError {
+		return msg + "; koto's storage error is left out here, as it can name an endpoint or a credential"
 	}
-	return msg
+	if clean, ok := clidoc.Clean(said); ok && code == kotoCallerError {
+		return msg + ": " + clean
+	}
+	return msg + "; koto's error is left out here, as it may not be safe to show"
 }
 
 // readKotoOrigin runs `koto session origin` for anchor in dir, and while no
-// such anchor exists runs it again for up to wait. why, when not empty, says
+// such anchor exists runs it again for up to wait, stopping at the first read
+// that finds one. why, when not empty, says
 // why there is no origin to read.
 func readKotoOrigin(ctx context.Context, bin, dir, anchor string, wait time.Duration) (origin kotoOrigin, why string) {
 	out, code, err := runKoto(ctx, bin, dir, "session", "origin", anchor)
-	for end := time.Now().Add(wait); err == nil && code == kotoCallerError && time.Now().Before(end); {
+	for end := time.Now().Add(wait); err == nil && code == kotoCallerError && ctx.Err() == nil && time.Now().Before(end); {
 		time.Sleep(kotoAnchorPoll)
 		out, code, err = runKoto(ctx, bin, dir, "session", "origin", anchor)
 	}
@@ -374,10 +408,20 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 		return fmt.Sprintf("niwa: this session's koto dispatcher correction was not written (%s); its launch record names dispatcher %s.", why, wantAnchor)
 	}
 
+	// A correction stopped at its time limit may have been written first.
+	correctFailed := func(err error) string {
+		if errors.Is(err, errKotoNoAnswer) {
+			return fmt.Sprintf("niwa: couldn't tell whether this session's koto dispatcher correction was written (%v); its launch record names dispatcher %s.", err, wantAnchor)
+		}
+		return notWritten(err.Error())
+	}
+
 	bin, err := lookKoto()
 	if err != nil {
 		return notWritten("koto isn't on PATH")
 	}
+	ctx, cancel := context.WithTimeout(ctx, kotoCorrectionLimit)
+	defer cancel()
 	origin, why := readKotoOrigin(ctx, bin, dir, anchor, kotoAnchorWait)
 	if why != "" {
 		return notWritten(why)
@@ -401,7 +445,7 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	}
 	out, code, err := correct()
 	if err != nil {
-		return notWritten(err.Error())
+		return correctFailed(err)
 	}
 	if recorded, ok := readKotoRefusal(out).recorded(); code != 0 && ok && recorded != current {
 		origin, why = readKotoOrigin(ctx, bin, dir, anchor, 0)
@@ -416,7 +460,7 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 			return ""
 		}
 		if out, code, err = correct(); err != nil {
-			return notWritten(err.Error())
+			return correctFailed(err)
 		}
 	}
 	if code != 0 {
