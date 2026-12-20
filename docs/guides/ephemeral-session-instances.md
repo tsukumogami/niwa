@@ -2917,6 +2917,14 @@ launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
 hook: the hook's context says the correction was not written and why.
 
+`koto session origin` doesn't print the prefix of a dispatcher that hasn't
+changed since the anchor was opened. When the launch record has a prefix, the
+hook therefore runs `koto session anchor correct` even if the anchor names the
+right dispatcher, and koto compares the prefix it holds. The hook's context
+reports a correction only when koto prints `corrected=yes`. It also says
+nothing when the only difference was a prefix that koto's local backend
+doesn't keep, since the record is the same afterwards.
+
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
 koto recorded when it opened the anchor. When `koto session origin` reports a
@@ -2954,6 +2962,11 @@ its cloud backend; without it koto looks for the dispatcher in the session's
 own workspace. The prefix is the value `KOTO_DISPATCHER_PREFIX` has in the
 shells of the dispatcher's own session, where koto's start hook sets it. The
 local backend keeps no prefixes, so leave the flag out there.
+
+When several sessions took over from one another, repair the earliest one
+first and work forward. Each later session copied its dispatcher from the one
+it replaced, so it can hold the wrong dispatcher too, yet it reads
+`changed_by` `continues` and doesn't look damaged.
 
 ### The koto wake watcher
 

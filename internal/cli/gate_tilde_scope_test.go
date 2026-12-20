@@ -116,8 +116,33 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 		// Names compare case-folded.
 		"source venv/BIN/Activate; echo x > out.txt",
 		"source ~/.CARGO/env; echo x > out.txt",
+		// A quoted word with no expansion is as literal as a plain one.
+		`cd "/tmp/x" && source .venv/bin/activate && pytest > out.txt`,
+		`source "venv/bin/activate" && pytest > out.txt`,
+		`cd '/tmp/a b' && . 'venv/bin/activate' && pytest > out.txt`,
+		`cd sub/"a b" && . ./"venv"/bin/activate && pytest > out.txt`,
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	// An expansion inside the quotes still ends the segment.
+	for _, c := range []string{
+		`cd "$D" && source venv/bin/activate && echo x > settings.json`,
+		`cd "/tmp/$D" && source venv/bin/activate && echo x > settings.json`,
+		`cd "$(pwd)" && source venv/bin/activate && echo x > settings.json`,
+		`cd $'/tmp/x' && source venv/bin/activate && echo x > settings.json`,
+		`source "$D/venv/bin/activate" && echo x > settings.json`,
+	} {
+		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
+		}
+	}
+	// A popd the gate can't follow may be joined with && already, so the
+	// hint names only the ways out that always work.
+	c := "pushd x && . venv/bin/activate && make && popd && echo ok > status.txt"
+	doc := bash(t, inst, showSessionA, c, "default")
+	if doc.Verdict == gate.VerdictNone || !strings.Contains(doc.Reason, "absolute path") ||
+		!strings.Contains(doc.Reason, "separate Bash call") || strings.Contains(doc.Reason, "&&") {
+		t.Errorf("%s: %s %q, want a reason naming an absolute path or a separate Bash call, and not &&", c, doc.Verdict, doc.Reason)
 	}
 	// Any other command before the source leaves it unresolved, with a
 	// hint naming the two-call split.
@@ -212,29 +237,29 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"trap 'cd /etc' DEBUG; echo x > settings.json",
 		// A function that calls one the line defines later passes the
 		// callee's move back, at any depth.
-		"f() { g; }; g() { cd $HOME/.claude; }; f; echo x > settings.json",
-		"f() { g; }; g() { k; }; k() { cd $HOME/.claude; }; f; echo x > settings.json",
+		"f() { g; }; g() { cd /etc; }; f; echo x > settings.json",
+		"f() { g; }; g() { k; }; k() { cd /etc; }; f; echo x > settings.json",
 		"f() { g; }; g() { k; }; k() { source x; }; f; echo x > settings.json",
-		"f() { g; }; g() { h; }; h() { k; }; k() { cd $HOME/.claude; }; f; echo x > settings.json",
+		"f() { g; }; g() { h; }; h() { k; }; k() { cd /etc; }; f; echo x > settings.json",
 		// Alias text runs in this shell.
-		"alias g='cd $HOME/.claude'\ng\necho x > settings.json",
+		"alias g='cd ~/.claude'\ng\necho x > settings.json",
 		"alias g='source x'\ng\necho x > settings.json",
 		"alias g='eval cd /tmp'\ng\necho x > settings.json",
 		// zsh runs a pipeline's last command in this shell.
-		"true | cd $HOME/.claude; echo x > settings.json",
-		"true | { cd $HOME/.claude; }; echo x > settings.json",
+		"true | cd ~/.claude; echo x > settings.json",
+		"true | { cd ~/.claude; }; echo x > settings.json",
 		"true | eval 'cd /tmp'; echo x > settings.json",
 		// A move past what the line itself went through: a previous
 		// directory or a stack entry the walker doesn't know.
-		"cd $HOME/.claude; cd /tmp; cd -; echo x > settings.json",
-		"cd $HOME/.claude; cd /tmp; cd ~-; echo x > settings.json",
-		"cd /tmp; OLDPWD=$HOME/.claude; cd -; echo x > settings.json",
+		"cd ~/.claude; cd /tmp; cd -; echo x > settings.json",
+		"cd ~/.claude; cd /tmp; cd ~-; echo x > settings.json",
+		"cd /tmp; OLDPWD=~/.claude; cd -; echo x > settings.json",
 		"OLDPWD=/x; cd /tmp; cd -; echo x > notes.txt",
 		"cd /tmp; OLDPWD=/x cd -; echo x > notes.txt",
 		"cd -; echo x > notes.txt",
-		"pushd $HOME/.claude; pushd /tmp; popd; echo x > settings.json",
-		"pushd $HOME/.claude; pushd /tmp; pushd; echo x > settings.json",
-		"pushd $HOME/.claude; pushd /tmp; pushd +1; echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp; popd; echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp; pushd; echo x > settings.json",
+		"pushd ~/.claude; pushd /tmp; pushd +1; echo x > settings.json",
 		"pushd /tmp; popd; popd; echo x > notes.txt",
 		"popd; echo x > notes.txt",
 		"pushd /tmp; cd /etc; popd; echo x > notes.txt",
@@ -266,8 +291,8 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		"set -e; trap 'set +e' DEBUG; cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
 		"set -e; cd ~/.claude && cd /tmp && cd /nope; cd -; echo x > settings.json",
 		// The line's writes to the stack itself.
-		"pushd /tmp && DIRSTACK[1]=$HOME/.claude && popd && echo x > settings.json",
-		"pushd /tmp && DIRSTACK=($HOME/.claude $HOME/.claude) && popd && echo x > settings.json",
+		"pushd /tmp && DIRSTACK[1]=~/.claude && popd && echo x > settings.json",
+		"pushd /tmp && DIRSTACK=(~/.claude ~/.claude) && popd && echo x > settings.json",
 		"cd ~/.claude; cd /tmp; cd /nope; cd -; echo x > settings.json",
 		"cd ~/.claude && cd /tmp && cd /nope || true; cd -; echo x > settings.json",
 		"cd ~/.claude && cd /tmp && ! cd /nope && cd - && echo x > settings.json",
@@ -325,7 +350,7 @@ func TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow(t *testing.T) {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
 	}
 	// zsh's dirstack array, written whole, leaves the line unresolved.
-	if c := "pushd /tmp && dirstack=($HOME/.claude) && popd && echo x > settings.json"; bash(t, inst, showSessionA, c, "default").Verdict == gate.VerdictNone {
+	if c := "pushd /tmp && dirstack=(~/.claude) && popd && echo x > settings.json"; bash(t, inst, showSessionA, c, "default").Verdict == gate.VerdictNone {
 		t.Errorf("%s: verdict none, want unresolved", c)
 	}
 	for _, c := range []string{
