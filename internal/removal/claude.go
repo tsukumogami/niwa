@@ -387,14 +387,14 @@ var systemBinaryDirs = []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin"}
 
 func defaultJobDirVet() jobDirVet {
 	return jobDirVet{
-		lstat:     os.Lstat,
-		ids:       statIDs,
-		uid:       uint32(os.Getuid()),
-		readNames: vetDirNames,
-		openRoot:  os.OpenRoot,
-		binDirs:   systemBinaryDirs,
-		binOwner:  0,
-		gid:       statGID,
+		lstat:          os.Lstat,
+		ids:            statIDs,
+		uid:            uint32(os.Getuid()),
+		readNames:      vetDirNames,
+		openRoot:       os.OpenRoot,
+		binDirs:        systemBinaryDirs,
+		binOwner:       0,
+		gid:            statGID,
 		groupIsPrivate: GroupIsPrivate,
 	}
 }
