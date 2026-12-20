@@ -395,9 +395,7 @@ func defaultJobDirVet() jobDirVet {
 		binDirs:   systemBinaryDirs,
 		binOwner:  0,
 		gid:       statGID,
-		groupIsPrivate: func(gid uint32) (bool, error) {
-			return systemAccountFiles.groupIsPrivate(uint32(os.Getuid()), gid)
-		},
+		groupIsPrivate: GroupIsPrivate,
 	}
 }
 

@@ -75,7 +75,7 @@ func TestReadPresence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := ReadPresence(dir, sid, owner, os.Getgid()); got != c.want {
+			if got := ReadPresence(dir, sid, owner, nil); got != c.want {
 				t.Fatalf("ReadPresence = %d, want %d", got, c.want)
 			}
 		})
@@ -96,39 +96,83 @@ func groupOf(t *testing.T, dir string) int {
 	return int(st.Gid)
 }
 
-// A jobs root made under umask 002 is group-writable. Its group is the user's
-// own primary group, so it is trusted; one writable by another group, or by
-// everyone, isn't. Each fixture sets its mode, whatever the runner's umask.
+// The group rules a test passes for a root's group.
+type groupRule int
+
+const (
+	// noRule passes no group rule, which trusts no group.
+	noRule groupRule = iota
+	// private says the root's group is private.
+	private
+	// notPrivate says the root's group isn't private: the user's primary
+	// group shared with other accounts, such as macOS's staff or a Linux
+	// host's users.
+	notPrivate
+	// otherPrivate says only a group other than the root's is private.
+	otherPrivate
+	// unreadable can't read the root's group's members.
+	unreadable
+	// neverAsked fails the test if the rule is asked at all.
+	neverAsked
+)
+
+// A jobs root made under umask 002 is group-writable. Its group is trusted
+// only when the group rule says it is private; a group that isn't, one whose
+// members can't be read, or a missing rule refuses it with the chmod g-w way
+// out. Each group-writable fixture's group is the user's own primary group,
+// which the user can always set, so a primary group that isn't private is
+// refused too. Each fixture sets its mode, whatever the runner's umask.
 func TestCheckPresenceGroupWritableRoot(t *testing.T) {
 	uid := os.Getuid()
 	for _, c := range []struct {
-		name     string
-		mode     os.FileMode
-		entry    bool
-		otherGID bool
-		want     Presence
-		why      string
-		fix      string
+		name  string
+		mode  os.FileMode
+		entry bool
+		rule  groupRule
+		want  Presence
+		why   string
+		fix   string
 	}{
-		{"0775 with the user's own group, no entry", 0o775, false, false, PresenceAbsent, "", ""},
-		{"0775 with the user's own group, an entry", 0o775, true, false, PresencePresent, "", ""},
-		{"0775 with another group", 0o775, false, true, PresenceUnknown, "is writable by its group ", "chmod g-w"},
-		{"0777", 0o777, false, false, PresenceUnknown, "is writable by everyone (mode 0777)", "chmod go-w"},
-		{"0757", 0o757, false, false, PresenceUnknown, "is writable by everyone (mode 0757)", "chmod go-w"},
+		{"0775 with a private group, no entry", 0o775, false, private, PresenceAbsent, "", ""},
+		{"0775 with a private group, an entry", 0o775, true, private, PresencePresent, "", ""},
+		{"0775 with the user's primary group that isn't private", 0o775, false, notPrivate, PresenceUnknown, "is writable by its group ", "chmod g-w"},
+		{"0775 with the user's primary group that isn't private, an entry", 0o775, true, notPrivate, PresenceUnknown, "is writable by its group ", "chmod g-w"},
+		{"0775 when only another group is private", 0o775, false, otherPrivate, PresenceUnknown, "is writable by its group ", "chmod g-w"},
+		{"0775 whose group's members can't be read", 0o775, false, unreadable, PresenceUnknown, "can't be read", "chmod g-w"},
+		{"0775 with no group rule", 0o775, false, noRule, PresenceUnknown, "is writable by its group ", "chmod g-w"},
+		{"0755 never asks the group rule", 0o755, false, neverAsked, PresenceAbsent, "", ""},
+		{"0777", 0o777, false, private, PresenceUnknown, "is writable by everyone (mode 0777)", "chmod go-w"},
+		{"0757", 0o757, false, private, PresenceUnknown, "is writable by everyone (mode 0757)", "chmod go-w"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d := t.TempDir()
 			if c.entry {
 				writeState(t, d, "77777777", `{"sessionId":"`+sid+`"}`)
 			}
+			if err := os.Chown(d, -1, os.Getgid()); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.Chmod(d, c.mode); err != nil {
 				t.Fatal(err)
 			}
-			gid := groupOf(t, d)
-			if c.otherGID {
-				gid++
+			gid := uint32(groupOf(t, d))
+			var rule func(uint32) (bool, error)
+			switch c.rule {
+			case private:
+				rule = func(g uint32) (bool, error) { return g == gid, nil }
+			case notPrivate:
+				rule = func(uint32) (bool, error) { return false, nil }
+			case otherPrivate:
+				rule = func(g uint32) (bool, error) { return g == gid+1, nil }
+			case unreadable:
+				rule = func(uint32) (bool, error) { return false, errors.New("/etc/group can't be read") }
+			case neverAsked:
+				rule = func(uint32) (bool, error) {
+					t.Error("the group rule was asked about a root its group can't write")
+					return true, nil
+				}
 			}
-			got, err := CheckPresence(d, sid, uid, gid)
+			got, err := CheckPresence(d, sid, uid, rule)
 			if got != c.want {
 				t.Fatalf("CheckPresence = %d (%v), want %d", got, err, c.want)
 			}

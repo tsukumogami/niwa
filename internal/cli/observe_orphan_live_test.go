@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -475,7 +476,7 @@ func (s *liveOrphanScene) remove(t *testing.T, ctx context.Context, sess liveOrp
 
 // presence reads a session's job entry the way the observer does.
 func (s *liveOrphanScene) presence(sid string) observe.Presence {
-	return presenceOf(jobstate.ReadPresence(jobsDirFor(s.h.run.Root.Home()), sid, os.Getuid(), os.Getgid()))
+	return presenceOf(jobstate.ReadPresence(jobsDirFor(s.h.run.Root.Home()), sid, os.Getuid(), removal.GroupIsPrivate))
 }
 
 // liveOrphanTouch is what says a worker was left as it was: its process and

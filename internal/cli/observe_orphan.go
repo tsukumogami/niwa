@@ -6,6 +6,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -29,11 +30,11 @@ type orphanFacts struct {
 // newOrphanFacts reads the lineage under each marker's workspace root and job
 // entries under jobsDir, owned by the current user.
 func newOrphanFacts(jobsDir string) orphanFacts {
-	uid, gid := os.Getuid(), os.Getgid()
+	uid := os.Getuid()
 	return orphanFacts{
 		read: workspace.ReadLineageEntry,
 		presence: func(sessionID string) observe.Presence {
-			return presenceOf(jobstate.ReadPresence(jobsDir, sessionID, uid, gid))
+			return presenceOf(jobstate.ReadPresence(jobsDir, sessionID, uid, removal.GroupIsPrivate))
 		},
 	}
 }

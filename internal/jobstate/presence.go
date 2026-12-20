@@ -44,8 +44,8 @@ func (e *RootError) Error() string { return e.Dir + " " + e.Why }
 // absent. A root that doesn't exist is unknown, not absent: deleting a
 // session never removes the root, so a missing root says nothing about any
 // one session.
-func ReadPresence(jobsDir, sessionID string, ownerUID, ownerGID int) Presence {
-	p, _ := CheckPresence(jobsDir, sessionID, ownerUID, ownerGID)
+func ReadPresence(jobsDir, sessionID string, ownerUID int, groupPrivate func(gid uint32) (bool, error)) Presence {
+	p, _ := CheckPresence(jobsDir, sessionID, ownerUID, groupPrivate)
 	return p
 }
 
@@ -53,7 +53,8 @@ func ReadPresence(jobsDir, sessionID string, ownerUID, ownerGID int) Presence {
 // *RootError when the root is what couldn't be trusted, and ReadChecked's
 // error when the entry exists and can't be read. The error is nil for
 // present and absent.
-func CheckPresence(jobsDir, sessionID string, ownerUID, ownerGID int) (Presence, error) {
+func CheckPresence(jobsDir, sessionID string, ownerUID int, groupPrivate func(gid uint32) (bool, error)) (Presence, error) {
+	ownerGID := os.Getgid()
 	if jobsDir == "" {
 		return PresenceUnknown, errors.New("no Claude Code jobs directory")
 	}

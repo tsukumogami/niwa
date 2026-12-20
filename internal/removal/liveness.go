@@ -265,7 +265,7 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 		}
 		return SessionUnreadable, fmt.Sprintf("niwa can't find Claude Code's jobs directory (%s), so it can't tell whether the %s session was deleted; %s", why, ag, wayOut)
 	}
-	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), os.Getgid())
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), GroupIsPrivate)
 	switch p {
 	case jobstate.PresencePresent:
 		return SessionLive, ""
