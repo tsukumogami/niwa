@@ -57,7 +57,7 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
-		observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertWakeLimit,
+		observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue, observe.WakeAlertWakeLimit,
 		observe.WakeAlertWaitClearedUnsent, observe.WakeAlertWaitClearUnknown, observe.WakeAlertKotoUnreadable,
 		observe.WakeAlertOwnWords, observe.WakeAlertAnswerMismatch,
 	}

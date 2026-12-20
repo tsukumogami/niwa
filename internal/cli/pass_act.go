@@ -301,19 +301,44 @@ type unitSteps struct {
 	// that every session mapped to the path has ended. Every other step
 	// leaves it false, and the gate hears an empty value.
 	tellsEnded bool
+	// byName is set by retire alone: a person or a coordinator named this
+	// unit to remove, so the gate is told its sessions ended when they are
+	// stopped, not only when they are gone. The pass leaves it false: a
+	// stopped session nobody asked to remove can still be resumed.
+	byName bool
 }
 
-// sessionsEnded is the bit a reap or retire hands the gate as
-// NIWA_REMOVE_SESSIONS_ENDED. It is called only after Evaluate returned a
-// reap verdict, and reads nothing: it derives the bit from the unit's
-// liveness, as the step's own read left it, and the session ids the caller
-// hands the gate (every mapping naming the path, whatever its origin). It is
-// true only when ids is non-empty and liveness is LivenessGone, the one value
-// that says every mapped session was found gone on all three facts. A marked
-// unit let go as LivenessStopped gets false: its sessions are stopped, not
-// gone.
-func sessionsEnded(liveness removal.Liveness, ids []string) bool {
-	return len(ids) > 0 && liveness == removal.LivenessGone
+// unreadRecords is why a removal somebody asked for by name withholds the
+// sessions-ended value: a session record in the workspace's store that can't
+// be read, or "". The pass never asks, so one damaged record changes nothing
+// for the automatic reap.
+func (a *passActor) unreadRecords() string {
+	_, unread, err := workspace.ReadSessionStore(a.root)
+	if err != nil {
+		return "the session store can't be read again: " + err.Error()
+	}
+	return unreadRecordsWhy(unread)
+}
+
+// sessionsEnded is the bit a removal hands the gate as
+// NIWA_REMOVE_SESSIONS_ENDED. It reads nothing: it derives the bit from the
+// instance's liveness, as the step's own read left it, and the session ids
+// mapped to the path, whatever made each mapping. With no id it is false.
+//
+// LivenessGone, which says every mapped session was found gone, always sets
+// it. LivenessStopped, which says each one is stopped or gone and nothing
+// else is rooted there, sets it only when byName is true, for a removal
+// somebody asked for by name: the automatic reap of a marked unit passes
+// false, so a session that can still be resumed keeps its run there.
+//
+// The liveness doesn't cover the instance's processes. Each caller has read
+// them by the time the bit is used: Evaluate does for a reap and a retire,
+// readSessionsEnded for a cleanup and a destroy.
+func sessionsEnded(liveness removal.Liveness, ids []string, byName bool) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	return liveness == removal.LivenessGone || byName && liveness == removal.LivenessStopped
 }
 
 // unitTake is what taking one unit did: whether the instance was removed,
@@ -612,12 +637,31 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 	// unit on its mark the refusal is a disagreement, printed with the step.
 	gate := steps.gate
 	ids := steps.sessionIDs[t.InstancePath]
-	ended := steps.tellsEnded && sessionsEnded(unit.Liveness, ids)
+	ended := steps.tellsEnded && sessionsEnded(unit.Liveness, ids, steps.byName)
+	withheld := ""
+	if ended && steps.byName {
+		// The rule reads a stopped session from its job entry. Whether one is
+		// running now, under its own id or another, is Claude Code's listing
+		// to say, so it is read before the gate hears the sessions ended. The
+		// session step below reads the same listing again.
+		if marked {
+			if _, why := a.markedSessions(t); why.Reason != "" {
+				return keepFor(why)
+			}
+		}
+		if withheld = a.unreadRecords(); withheld != "" {
+			ended = false
+		}
+	}
+	allowed, reason := gate.checkEnded(t.InstancePath, ids, ended)
+	if !allowed && withheld != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
+		reason += "; " + withheldReason(withheld)
+	}
 	if marked {
-		if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
+		if !allowed {
 			return disagree(removal.Disagreement{Step: markStepGate, Message: reason})
 		}
-	} else if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
+	} else if !allowed {
 		// The refusal's own line is printed with the pass's other kept
 		// lines, from out.kept, so the line, the count and the unit record
 		// give one answer.

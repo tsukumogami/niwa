@@ -39,8 +39,8 @@ func mapNamedSession(t *testing.T, root, sid, instanceDir, name string) {
 // "<step> <path>" to a scratch log on each run, then prints "kept by test"
 // and exits 1 for a path ending in keepSuffix and exits 0 for any other. It
 // returns the log's path. It also forges NIWA_REMOVE_SESSIONS_ENDED=1 in
-// niwa's environment and checks the gate never saw it (forgeEnded): destroy
-// and destroy-workspace pass it empty.
+// niwa's environment and checks the gate never saw it (forgeEnded): no
+// fixture here has a session that destroy reads as ended.
 func declareLoggingGate(t *testing.T, root, keepSuffix string) string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "gate.log")

@@ -400,7 +400,7 @@ func TestObserverSendDeliversAWakeAlertUnderEitherRoute(t *testing.T) {
 		if err := observe.WriteAlertRoute(home, r); err != nil {
 			t.Fatal(err)
 		}
-		for _, kind := range []string{observe.WakeAlertOutcomeLost, observe.WakeAlertWakeLimit, observe.WakeAlertRunningOverdue} {
+		for _, kind := range []string{observe.WakeAlertOutcomeLost, observe.WakeAlertWakeLimit, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue} {
 			a, ok := observe.WakeAlert(kind, "a1b2c3d4-5555-4555-8555-555555555555", "w-3f9a1c2b7d4e", "build-1")
 			if !ok {
 				t.Fatalf("kind %s isn't built", kind)
@@ -409,8 +409,8 @@ func TestObserverSendDeliversAWakeAlertUnderEitherRoute(t *testing.T) {
 				t.Errorf("withhold %v, %s: send = %q, want delivered", withhold, kind, f)
 			}
 		}
-		if *posts != 3 {
-			t.Errorf("withhold %v: the server got %d posts, want 3", withhold, *posts)
+		if *posts != 4 {
+			t.Errorf("withhold %v: the server got %d posts, want 4", withhold, *posts)
 		}
 	}
 }

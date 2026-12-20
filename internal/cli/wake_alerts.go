@@ -63,6 +63,8 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 	switch {
 	case rec.State == wake.StateHeld && rec.Reason == wakeReasonRunningOverdue:
 		return observe.WakeAlertRunningOverdue, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonKeptUpOverdue:
+		return observe.WakeAlertKeptUpOverdue, rec.WaitID, true
 	case rec.State == wake.StateHeld && rec.Reason == wakeReasonWakeLimit && rec.WakesSince != nil:
 		return observe.WakeAlertWakeLimit, rec.WakesSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateSpent && rec.Reason == wakeReasonOutcomeLost:
@@ -88,22 +90,46 @@ func wakeAlertText(kind, sessionID, waitID, handle, host string) (observe.Alert,
 	return observe.WakeReviewAlert(kind, sessionID, waitID, handle, host)
 }
 
+// wakeAlertNeedsSwitch reports whether an alert of kind goes out only while
+// the wake switch is on. The overdue, wake-limit and koto-unreadable alerts
+// tell a person a wake is waiting on them, which means nothing on a host
+// where nobody turned the wake pass on. The rest report something that has
+// already happened and that a person must act on whatever the switch says
+// now: a lost wake was claimed while the switch was on, a review's wait was
+// ended with no turn sent, and a person's answer didn't reach a review.
+func wakeAlertNeedsSwitch(kind string) bool {
+	switch kind {
+	case observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue,
+		observe.WakeAlertWakeLimit, observe.WakeAlertKotoUnreadable:
+		return true
+	}
+	return false
+}
+
+// wakeSwitchOn reports whether the wake switch reads on, strictly.
+func wakeSwitchOn(home string) bool {
+	_, err := wake.ReadSwitch(home)
+	return err == nil
+}
+
 // wakeAlertKey is one alert a candidate makes due, before its marks are read.
 type wakeAlertKey struct{ kind, key, waitID string }
 
 // wakeAlertsDue are the alerts the candidates' records make due that their
-// marks don't show sent or failed, in the candidates' order. The records are
-// read without a lock: each is replaced whole by a rename. A niwa watch
+// marks don't show sent or failed, in the candidates' order. With the switch
+// off only the alerts wakeAlertNeedsSwitch lets through are due. The records
+// are read without a lock: each is replaced whole by a rename. A niwa watch
 // review's staged answer note makes its own alert due at once, keyed by its
 // wait. A candidate whose marks can't be read is skipped, said on errOut when
 // it isn't nil, since niwa can't tell whether its alert was sent.
 func wakeAlertsDue(home string, cands []wakeCandidate, errOut io.Writer) []wakeAlertDue {
 	var due []wakeAlertDue
+	on := wakeSwitchOn(home)
 	for _, c := range cands {
 		var found []wakeAlertKey
 		rec, err := wake.ReadRecord(home, c.SessionID)
 		if err == nil {
-			if kind, key, ok := wakeAlertFor(rec); ok {
+			if kind, key, ok := wakeAlertFor(rec); ok && (on || !wakeAlertNeedsSwitch(kind)) {
 				found = append(found, wakeAlertKey{kind, key, rec.WaitID})
 			}
 		}
@@ -111,7 +137,7 @@ func wakeAlertsDue(home string, cands []wakeCandidate, errOut io.Writer) []wakeA
 		if c.Review {
 			if v, err := wakeResolveReview(c.Root, c.SessionID, c.Instance); err == nil && v.Staged != nil {
 				handle = v.Staged.Handle
-				if n := v.Staged.AnswerNote; n != nil && wake.ValidWaitID(n.WaitID) {
+				if n := v.Staged.AnswerNote; n != nil && wake.ValidWaitID(n.WaitID) && (on || !wakeAlertNeedsSwitch(n.Cause)) {
 					found = append(found, wakeAlertKey{n.Cause, n.WaitID, n.WaitID})
 				}
 			}
@@ -212,8 +238,8 @@ func wakeAlertMark(d wakeAlertDue, fault observe.Fault, now time.Time) wake.Aler
 
 // wakeAlertStatus is what niwa wake status says of the alert rec makes due,
 // as the end of its line: whether it was sent, failed and with which fault,
-// is to be tried again, or wasn't sent because no route is set. Empty for a
-// record that makes no alert due.
+// is to be tried again, or wasn't sent because the switch is off or no route
+// is set. Empty for a record that makes no alert due.
 func wakeAlertStatus(home, sessionID string, rec wake.Record) string {
 	kind, key, ok := wakeAlertFor(rec)
 	if !ok {
@@ -232,6 +258,9 @@ func wakeAlertStatus(home, sessionID string, rec wake.Record) string {
 		case wake.AlertRetry:
 			return fmt.Sprintf("; alert to be tried again (%d of %d tries, %s)", m.Tries, wake.AlertTries, safeText(m.Fault))
 		}
+	}
+	if wakeAlertNeedsSwitch(kind) && !wakeSwitchOn(home) {
+		return "; no alert sent: the wake pass is off on this host"
 	}
 	if !observe.AlertRouteConfigured(home) {
 		return "; no alert sent: no alert route is set"

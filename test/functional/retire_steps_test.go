@@ -10,10 +10,15 @@ import (
 	"github.com/cucumber/godog"
 )
 
+// callerTerminalVar makes a dispatch read its caller as having a controlling
+// terminal. Only the niwa_functional build reads it.
+const callerTerminalVar = "NIWA_TEST_CALLER_TERMINAL"
+
 // iRunWithNoControllingTerminal runs the command from the workspace root in a
 // new session, so it has no controlling terminal even when the suite runs
-// from one. That is how caller placement tells a caller it can't place as a
-// person from one at a terminal.
+// from one, and without buildEnv's word that a dispatch's caller has one.
+// That is how caller placement tells a caller it can't place as a person
+// from one at a terminal.
 func iRunWithNoControllingTerminal(ctx context.Context, command string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
@@ -25,7 +30,7 @@ func iRunWithNoControllingTerminal(ctx context.Context, command string) (context
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = s.workspaceRoot
-	cmd.Env = s.buildEnv()
+	cmd.Env = append(s.buildEnv(), callerTerminalVar+"=")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -40,6 +45,7 @@ func iRunWithNoControllingTerminal(ctx context.Context, command string) (context
 		}
 		s.exitCode = exitErr.ExitCode()
 	}
+	recordDispatchInstance(s, command)
 	return ctx, nil
 }
 

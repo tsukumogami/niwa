@@ -74,6 +74,11 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
 		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
+	// No process is above niwa, so a listed pid never happens to be one of the
+	// test run's own ancestors.
+	savedParent := helperParentPID
+	t.Cleanup(func() { helperParentPID = savedParent })
+	helperParentPID = func() int { return 1 }
 	// A person at a terminal unless a test places the caller otherwise.
 	cleanupPlace = func(string) attribution.Attribution { return testPerson }
 	userHomeDir = func() string { return home }
@@ -189,13 +194,11 @@ func runCleanupCommandOut(t *testing.T, args ...string) (string, error) {
 
 // cleanupGate declares a before-removal gate in root's workspace config that
 // logs one line per ask, "<step> <path> <session ids>", and refuses the step
-// refuseStep (none when empty) with a stated reason. It returns the log. It
-// also forges NIWA_REMOVE_SESSIONS_ENDED=1 in niwa's environment and checks
-// the gate never saw it (forgeEnded): cleanup and destroy pass it empty.
+// refuseStep (none when empty) with a stated reason. It returns the log.
 func cleanupGate(t *testing.T, root, refuseStep string) string {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "gate.log")
-	command := forgeEnded(t) + fmt.Sprintf(`printf '%%s %%s %%s\n' "$NIWA_REMOVE_STEP" "$NIWA_REMOVE_PATH" "$NIWA_SESSION_IDS" >> '%s'`, logPath)
+	command := fmt.Sprintf(`printf '%%s %%s %%s\n' "$NIWA_REMOVE_STEP" "$NIWA_REMOVE_PATH" "$NIWA_SESSION_IDS" >> '%s'`, logPath)
 	if refuseStep != "" {
 		command += fmt.Sprintf(`; if [ "$NIWA_REMOVE_STEP" = %s ]; then echo 'held by the workspace policy'; exit 3; fi`, refuseStep)
 	}
@@ -607,10 +610,11 @@ func TestCleanupRecordFaultsUseStopsWords(t *testing.T) {
 	}
 }
 
-// The session's own state is read before anything else is asked: a running
-// session refuses session-running, pointing at niwa stop; a state that can't
-// be read refuses state-unknown; another session working in the instance
-// refuses instance-shared. Nothing is listed or removed.
+// The session's own state comes first in the refusal: a running session
+// refuses session-running, pointing at niwa stop; a state that can't be read
+// refuses state-unknown; another session working in the instance refuses
+// instance-shared. The gate isn't asked, the processes are still listed once,
+// and nothing is removed.
 func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -632,6 +636,12 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 		{"another session working in the instance", func(t *testing.T, f *cleanupFixture) {
 			f.rows = append(f.rows, claudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
 		}, cleanupInstanceShared},
+		{"a short id another session has too", func(t *testing.T, f *cleanupFixture) {
+			f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: "eeeeeeee-0000-4000-8000-000000000005"})
+		}, stopShortIDShared},
+		{"a session listed under another short id", func(t *testing.T, f *cleanupFixture) {
+			f.rows = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
+		}, retaskStateUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -649,12 +659,10 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 				t.Errorf("detail %q carries the listing's own error", wr.Detail)
 			}
 			assertCleanupKeptAll(t, f, tgtAlpha)
-			if f.procCalls != 0 {
-				t.Errorf("processes listed %d times before the session's state was settled", f.procCalls)
+			if f.procCalls != 1 {
+				t.Errorf("processes listed %d times, want once", f.procCalls)
 			}
-			if got := readCleanupLog(t, gateLog); got != "" {
-				t.Errorf("the gate was asked: %q", got)
-			}
+			assertGateNotAsked(t, readBlockers(t, out), gateLog)
 		})
 	}
 }
@@ -771,8 +779,8 @@ func TestCleanupReadsAnActivityAgentThroughReapsRule(t *testing.T) {
 	out, _, err := f.run(t, "--json", tgtDelta.sessionID)
 	assertCleanupRefused(t, out, err, tgtDelta.sessionID, retaskStateUnknown)
 	assertCleanupKeptAll(t, f, tgtDelta)
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times", f.procCalls)
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times, want once", f.procCalls)
 	}
 }
 
@@ -836,8 +844,10 @@ func TestCleanupAsksTheGateWithTheDestroyStep(t *testing.T) {
 	if got := readCleanupLog(t, gateLog); got != want {
 		t.Errorf("gate log = %q, want %q", got, want)
 	}
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times after the gate refused", f.procCalls)
+	// The one listing is the one before the gate, which decides what the gate
+	// hears; the second, after the worktrees' recheck, is never reached.
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times; want once, before the gate refused", f.procCalls)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
@@ -2264,14 +2274,17 @@ func countCleanupAsideRenames(t *testing.T) *int {
 
 // assertCleanupRefusalMembers checks out's refusal document carries only the
 // members a cleanup-incomplete refusal carried before worktrees were moved
-// aside.
-func assertCleanupRefusalMembers(t *testing.T, out string) {
+// aside, and those in also.
+func assertCleanupRefusalMembers(t *testing.T, out string, also ...string) {
 	t.Helper()
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
 	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true, "removal_answer": true}
+	for _, k := range also {
+		allowed[k] = true
+	}
 	for k := range raw {
 		if !allowed[k] {
 			t.Errorf("refusal document carries member %q", k)
@@ -2862,7 +2875,8 @@ func TestCleanupRefusesAJournalPairItCantPutBack(t *testing.T) {
 
 			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
-			assertCleanupRefusalMembers(t, out)
+			// It comes before every check, so the document names them.
+			assertCleanupRefusalMembers(t, out, "blockers", "not_checked")
 			assertCleanupNothingAttempted(t, doc)
 			assertCleanupKeptAll(t, f, tgtAlpha)
 			if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0] != bad {

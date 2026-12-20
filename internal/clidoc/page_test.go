@@ -257,8 +257,8 @@ func TestPageListsEveryWakeHoldReason(t *testing.T) {
 		pkg = append(pkg, r.Word)
 	}
 	compareSets(t, "wake hold reason", pkg, tableWords(lines))
-	if len(pkg) != 23 {
-		t.Errorf("%d wake hold reasons, want the 23 a wake record or log line can carry", len(pkg))
+	if len(pkg) != 25 {
+		t.Errorf("%d wake hold reasons, want the 25 a wake record or log line can carry", len(pkg))
 	}
 	onPage := pageRowMeanings(lines)
 	for _, r := range WakeHoldReasons() {
@@ -649,6 +649,10 @@ var reasonsThatKeepNothing = map[string]bool{
 	"instance-occupied": true,
 	"transcript-gone":   true,
 	"job-entry-gone":    true,
+	// A wake that can't start.
+	"transcript-dir-gone": true,
+	"hooks-missing":       true,
+	"dir-not-trusted":     true,
 	// A folder or workspace the command couldn't start in.
 	ReasonFolderMissing:    true,
 	ReasonMidRefresh:       true,

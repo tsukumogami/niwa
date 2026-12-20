@@ -673,14 +673,56 @@ cleanup was given `--workspace`.
 
 Every check runs before the first removal. After the session's state and the
 other sessions that share the instance, cleanup asks the workspace's
-before-removal gate, lists the processes, scans for unpushed work, reads the
-linked worktrees again (their configuration and a fresh status) and lists the
-processes a second time. When Claude Code still lists the session, so that
-`claude rm` is to remove its entry, cleanup last checks the session's job
-directory the way `niwa destroy` does before its first removal. A process in
-the instance at either listing refuses with `instance-in-use`; a listing that
-can't be read, a worktree that changed or can't be read again, and a job
-directory that fails its check refuse with `state-unknown`. Any of these
+before-removal gate, checks the session's job directory the way `niwa destroy`
+does when Claude Code still lists the session (so that `claude rm` is to
+remove its entry), lists the processes and scans for unpushed work. A process
+in the instance refuses with `instance-in-use`; a listing that can't be read
+and a job directory that fails its check refuse with `state-unknown`. One that
+finds something doesn't stop the others: the refusal lists everything that
+blocks the cleanup, each with what clears it, in `blockers`, and `reason` is
+the first one's word. With nothing found, cleanup reads the linked worktrees
+again (their configuration and a fresh status) and lists the processes a
+second time, and a worktree that changed or can't be read again refuses with
+`state-unknown`.
+
+A check that couldn't run because another one failed is named in
+`not_checked`, and in `detail` after `not checked:`. With the session listing
+unread, for example, niwa can't tell which job directory is the session's. The
+before-removal gate is asked only when nothing about the instance's sessions
+blocks the cleanup (the session has stopped, its entry can be removed by its
+short id, and every other session of the instance is gone); otherwise a gate
+the workspace declares is named there too. A refusal from before the checks (a
+session record that fails one, a caller who may not clean up the session, the
+instance's lock held, or an earlier run's worktrees that can't be put back)
+names every check there, the gate among them only when the workspace declares
+one.
+
+Cleanup never stops a session or ends a process: each blocker names the
+command a person runs. An `instance-in-use` one lists each process with its
+pid, the program's name and its first argument, never the whole command line or
+the environment, since those can hold secrets. Anything shaped like a
+credential is removed from the argument, and so is everything after its first
+space, `:`, `=` or `,`, or after a single-letter option such as `-p`, any
+Unicode dash (`‑p`, `–p`, `−p`) counting as the dash. An argument with none
+of those is shown as it is, so a program started with a bare secret as its
+first argument has that secret in the refusal. When niwa can't read the
+program's file, the program's name comes from the word the process was
+started as, which a process can set to a title holding anything, so that
+word is cut the same way before its base name is taken. A process of a session
+another blocker names is left out, since ending that session ends it. A
+process `niwa cleanup` itself runs under, such as the shell it was typed in, is
+listed but left out of the suggested `kill` command: the detail says to leave
+the instance's directory there instead. When the walk up from `niwa cleanup`
+stops at a process whose parent can't be read, the processes further up are
+unknown, so the `kill` command says it may include one the cleanup runs under,
+to be checked before ending any.
+
+A refused cleanup of a running session holds the instance's lock through every
+check, the unpushed-work scan and its remote calls included. A `niwa stop` run
+in that time refuses with `concurrency`; run it again once the cleanup has
+answered.
+
+Any of these
 refusals removes nothing. Only then does the removal run: the agent's entry
 through `claude rm`, then the linked worktrees and the instance directory, then
 the session record. A removal step that fails stops
@@ -1753,6 +1795,8 @@ match (`not-confirmed`). A lock another command holds past the wait is
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run |
 | `checks` | `unpushed-work` and `check-failed`: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
+| `blockers` | Every refusal `niwa cleanup` gives before it removes anything: one entry for each thing that blocks the cleanup, in the order found, also when there is only one. Each has `reason` (a word from the closed set; the first entry's is the document's `reason`), `detail` (human text: what was found and what clears it) and, for `instance-in-use`, `processes`: one entry per process with `pid` and `command`, the program's name and its first argument up to a space, `:`, `=` or `,` (a bare argument is shown whole), left out when niwa can't read it. `losses`, `checks` and `removal_answer` cover all the entries together, so a `session-running` document can carry the `losses` of an `unpushed-work` entry |
+| `not_checked` | The same refusals: one entry for each check cleanup couldn't make, with `check` (what it would have checked) and `reason` (what kept it from being made), both human text. Left out when every check was made. Clearing every blocker doesn't promise that a check named here will pass |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
 | `session` | `session-unknown`: what niwa knows of the worker it launched, in the session object's shape: `dispatch_id`, `instance_name` and `instance_path`, each left out when it fails its check (see [niwa.dispatch/v1](#niwadispatchv1)) |
 
@@ -1834,6 +1878,12 @@ These hold for every refusal. Some details do carry text niwa didn't write:
 - A `removal-gate` refusal from cleanup quotes the reason the workspace's
   before-removal gate stated, with escape sequences, control characters and
   anything shaped like a credential removed, cut at 300 bytes.
+- An `instance-in-use` refusal from cleanup names each process by its
+  program's name and first argument, which whoever started it chose, with
+  invisible characters and anything shaped like a credential removed, the
+  argument ended at its first space, `:`, `=` or `,`, and each cut short. A
+  program name read from the word the process was started as is ended the
+  same way. A bare argument is shown whole up to 60 characters.
 - A `state-unknown` refusal from cleanup whose check of the session's job
   directory failed quotes that check's message, which can name paths inside
   Claude Code's job directory, with escape sequences, control characters and
@@ -2221,7 +2271,10 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks. A follow-up to a `niwa watch` review gets it for a staged record with no launch options digest (until a `niwa watch` pass records one) or one niwa didn't write, no settings digest or no usable instance path, or one that changed while retask read it |
 | `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
-| `transcript-gone` | retask, resume | The session's transcript is gone |
+| `transcript-gone` | retask, resume | No transcript of the session exists that niwa can accept as this worker's; `detail` names the folders niwa looked in, and any file it didn't accept |
+| `transcript-dir-gone` | retask, resume | The session's transcript is there, but the directory it belongs to, a worktree since removed, is gone, so a wake wouldn't find it; `detail` names both |
+| `hooks-missing` | retask, resume | The session can only be continued in a directory, such as a worktree, where the PreToolUse hooks the workspace configuration declares aren't all in force, or where its settings can't be read to tell; `detail` names the directory, what is missing and what installs it |
+| `dir-not-trusted` | retask, resume | The session can only be continued in a directory, such as a worktree, that Claude Code won't start in, since its user configuration trusts neither that directory nor the repository it belongs to; `detail` names the directory and what gets it trusted |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
 | `state-unknown` | retask, resume, stop, cleanup, retire, mode set, wait clear, destroy | niwa can't tell what state the session is in |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`; retask leaves it alone until the hold is lifted |
@@ -2506,19 +2559,22 @@ through: any of them on a `refused` line, and for a `niwa watch` review
 `no-session-id`, `invalid-record`, `options-drift` or `settings-drift` on its
 record and its `held` line too. The words in the table never appear in a
 `niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
-`switch-off`, `running`, `running-overdue`, `quiet-period`,
-`stopped-on-purpose`, `wake-limit`, `unit-over`, `head-moved`, `pull-closed`,
-`not-armed`, `own-task` and those four what releases the hold or what the
-owner can do; for a spent `outcome-lost` record, that `niwa retask` delivers
-the lost turn. For `running-overdue`, `wake-limit` and `outcome-lost` it also
-says how the alert to a person stands. [The session watcher
-guide](session-watcher.md) says more about each.
+`switch-off`, `running`, `running-overdue`, `kept-up`, `kept-up-overdue`,
+`quiet-period`, `stopped-on-purpose`, `wake-limit`, `unit-over`,
+`head-moved`, `pull-closed`, `not-armed`, `own-task` and those four what
+releases the hold or what the owner can do; for a spent `outcome-lost`
+record, that `niwa retask` delivers the lost turn. For `running-overdue`,
+`kept-up-overdue`, `wake-limit` and `outcome-lost` it also says how the
+alert to a person stands. [The session watcher guide](session-watcher.md)
+says more about each.
 
 | Word | Meaning |
 |---|---|
 | `switch-off` | The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake |
 | `running` | The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing |
-| `running-overdue` | The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route |
+| `running-overdue` | The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on |
+| `kept-up` | The session's turn is over and only a background shell or Monitor keeps its process up, so Claude Code lists it busy; the wake pass never stops it, since the stop would kill that task, and wakes it once its process ends |
+| `kept-up-overdue` | The session has been held kept-up for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on |
 | `already-woken` | The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent |
 | `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
 | `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
@@ -2526,7 +2582,7 @@ guide](session-watcher.md) says more about each.
 | `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under |
 | `record-unreadable` | The session's wake record can't be read or written |
 | `stopped-on-purpose` | A person stopped the session with niwa stop; their next turn in it releases the hold |
-| `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold |
+| `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on |
 | `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
@@ -2545,9 +2601,14 @@ guide](session-watcher.md) says more about each.
 A line of `niwa wake log` whose `event` is `alerted` is one try of an alert
 the wake pass sent a person over the alert route. Its `reason` is the
 alert's kind, spelt as the hold reason it follows: `running-overdue`,
-`wake-limit`, `outcome-lost`, or for a niwa watch review
+`kept-up-overdue`, `wake-limit`, `outcome-lost`, or for a niwa watch review
 `wait-cleared-unsent`, `wait-clear-unknown`, `own-words`, `answer-mismatch`
-or `koto-unreadable`. Its `wait_id` is the session's wait, and its
+or `koto-unreadable`. `running-overdue`, `kept-up-overdue`, `wake-limit` and
+`koto-unreadable` are sent only while the wake switch is on; the others are
+sent whatever the switch says, since each reports something that already
+happened: a wake claimed while the switch was on, a review's wait ended with
+no turn sent, or a person's answer that didn't reach the review. Its
+`wait_id` is the session's wait, and its
 `outcome` is one of these words. A line never names the route's URL or
 token. [The session watcher guide](session-watcher.md) says when each kind
 is sent and what to do about each fault.

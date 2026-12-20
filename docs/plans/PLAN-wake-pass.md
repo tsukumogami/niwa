@@ -1034,6 +1034,11 @@ machine without the base image's marker file the same command refuses,
 starts nothing and writes no marker. The guide's results table matches the
 printed lines.
 
+**Outcome**: The probe passed in a local VM on Claude Code 2.1.353. `cleared`
+was stopped and woken once, and the other four were left on their dialogs.
+The model was a scripted stand-in, so the run doesn't show whether a real one
+would ask its question again after the wake.
+
 **Dependencies**: Step 8
 
 **Files**: `internal/cli/wake_hooks.go`, `internal/cli/wake.go`,

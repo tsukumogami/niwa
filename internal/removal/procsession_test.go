@@ -12,20 +12,61 @@ import (
 )
 
 // sleeperVar set to 1 makes this test binary sleep instead of running tests.
-const sleeperVar = "NIWA_TEST_SLEEPER"
+// With sleeperReadyVar set to 1 as well, the sleeper first writes one byte to
+// its file descriptor 3, so a parent can wait until the child is running its
+// own code (startSleeper).
+const (
+	sleeperVar      = "NIWA_TEST_SLEEPER"
+	sleeperReadyVar = "NIWA_TEST_SLEEPER_READY"
+)
 
 func init() {
 	if os.Getenv(sleeperVar) == "1" {
+		if os.Getenv(sleeperReadyVar) == "1" {
+			ready := os.NewFile(3, "ready")
+			ready.Write([]byte{1})
+			ready.Close()
+		}
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	}
+}
+
+// startSleeper starts cmd, which runs this test binary with sleeperVar set,
+// and returns once the child is running its own code. os/exec's Start returns
+// when the child's close-on-exec descriptors close, and on Linux the kernel
+// closes them part way through exec, before it records where the new
+// program's arguments are: /proc/<pid>/cmdline read in that window is empty.
+// The byte the sleeper writes once it runs closes the window.
+func startSleeper(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	cmd.Env = append(cmd.Env, sleeperReadyVar+"=1")
+	cmd.ExtraFiles = []*os.File{w}
+	err = cmd.Start()
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(make([]byte, 1)); err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		t.Fatalf("the sleeper never said it was running: %v", err)
 	}
 }
 
 // sessionChild starts this test binary as a sleeper in its own temporary
 // directory, with env and sleeperVar as its whole environment, and returns it
 // as the host's process listing sees it. It isn't /bin/sleep, because macOS
-// shows no environment for a program of its own. os/exec returns from Start
-// only once the child has run exec, so the environment read afterwards is the
+// shows no environment for a program of its own. startSleeper returns only
+// once the child runs its own code, so the environment read afterwards is the
 // child's own.
 func sessionChild(t *testing.T, env []string) Process {
 	t.Helper()
@@ -38,9 +79,7 @@ func sessionChild(t *testing.T, env []string) Process {
 	cmd := exec.Command(self)
 	cmd.Dir = dir
 	cmd.Env = append([]string{sleeperVar + "=1"}, env...)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	startSleeper(t, cmd)
 	t.Cleanup(func() {
 		cmd.Process.Kill()
 		cmd.Wait()

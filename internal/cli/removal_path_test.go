@@ -308,7 +308,7 @@ func TestSpelledPaths_CleanupAndRetireKeep(t *testing.T) {
 				if _, serr := os.Stat(f.inst); serr != nil {
 					t.Fatalf("cleanup removed a running session's instance: %v\n%s", serr, errOut)
 				}
-				if err == nil || !strings.Contains(err.Error(), "another session working in instance") {
+				if err == nil || !strings.Contains(err.Error(), "session "+resumedRunID+" working in instance") {
 					t.Errorf("cleanup: %v, want a refusal for the running session", err)
 				}
 			})

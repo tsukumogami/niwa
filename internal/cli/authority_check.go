@@ -590,8 +590,9 @@ func recordsMatch(sessionID, instance, agentName string) bool {
 // captureProcessRunning reports whether the process the pending file names is
 // alive and started no later than the file's launch time. A start that can't
 // be read counts as not running. On Linux the start can read up to a second
-// early, so a process id reused within a second of the launch would pass; a
-// reuse that soon after a killed dispatch is the residual this accepts.
+// and one clock tick early, so a process id reused within that long of the
+// launch would pass; a reuse that soon after a killed dispatch is the residual
+// this accepts.
 func captureProcessRunning(p workspace.CapturePending) bool {
 	if !worktree.IsProcessAlive(p.PID) {
 		return false

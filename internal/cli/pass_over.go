@@ -7,7 +7,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -159,7 +158,7 @@ func stoppedActivity(jobsDir, home, instancePath, sessionID string) time.Time {
 		paths = append(paths, p)
 	}
 	if home != "" {
-		paths = append(paths, sessionattach.TranscriptPath(home, instancePath, sessionID))
+		paths = append(paths, sessionTranscriptPath(home, instancePath, sessionID, ""))
 	}
 	for _, p := range paths {
 		if info, err := os.Stat(p); err == nil && info.ModTime().After(latest) {

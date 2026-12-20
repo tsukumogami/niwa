@@ -188,7 +188,10 @@ func inWakeTree(cs []string) bool {
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. One only $HOME gave (WriteTarget.HomeVar)
 // counts past the bounds only where the directory it is in is a protected
-// path, under one or above one. A target's relative path resolves against
+// path, is under one, directly holds one, or is above one of the gate's own
+// fixed paths (ProtectedWrite on globBase). A protected name after the glob
+// doesn't count there, since expandGlobPath returns no matches once it is
+// over. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
 // Dir is unknown is matched by pattern only. line reads the line ws came from
 // for a role's lift (shellops.LiftLine); it is asked at most once, and only

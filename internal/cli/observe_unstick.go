@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -295,7 +294,7 @@ func pendingWakeStale(s workerSnapshot, req observe.UnstickRequest) error {
 		stale.Detail = "the session is no longer stopped"
 		return stale
 	}
-	id, err := sources.ReadLastTurnID(sessionattach.TranscriptPath(userHomeDir(), s.View.InstancePath, s.View.SessionID))
+	id, err := sources.ReadLastTurnID(sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.SessionID, ""))
 	if err != nil || id != req.TurnID {
 		stale.Detail = "the session's transcript no longer ends on the turn the stop recorded"
 		return stale

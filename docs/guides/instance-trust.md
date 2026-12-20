@@ -279,10 +279,15 @@ like foreground `claude`.
 Two places stay uncovered:
 
 - **Worktrees.** A worktree niwa creates gets the same `settings.local.json`
-  as its repository, approval list included, but niwa doesn't trust the
-  worktree's directory. A session usually enters a worktree from one that's
-  already running, so there's no fresh start for the dialog to interrupt; a
-  session started directly in a worktree still asks.
+  as its repository, approval list included, but niwa writes no trust entry
+  for the worktree's own directory. A session usually enters a worktree from
+  one that's already running, so there's no fresh start for the dialog to
+  interrupt. `niwa retask` and `niwa resume` can start one there, and that
+  works once the repository's clone is trusted, which this option does. A
+  trusted workspace root isn't enough for it (see [the trust a start in a
+  worktree needs](ephemeral-session-instances.md#the-trust-a-start-in-a-worktree-needs)).
+  Whether a foreground session started in a worktree still asks hasn't been
+  checked.
 - **The workspace root**, which holds no instance of its own.
 
 ## Still seeing prompts?
@@ -415,8 +420,9 @@ trusted directory, so without trust it approves nothing.
   records, so an entry niwa created stays in the config without the flag, and
   destroying the instance doesn't remove it. It trusts nothing; delete it by
   hand if you want the file tidy.
-- **Worktrees aren't trusted.** Their settings carry the approval list, but a
-  session started directly in a worktree still sees the trust dialog.
+- **Worktrees get no entry of their own.** Their settings carry the approval
+  list. Claude Code starts a background session in one when the repository's
+  clone is trusted; a foreground one may still show the trust dialog.
 - **A session still running in a destroyed instance** can write its project
   entry back when it saves state. That entry has no trust flag, so it's
   leftover data, not trust.
