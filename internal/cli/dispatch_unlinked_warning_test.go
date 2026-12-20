@@ -1,0 +1,153 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/config"
+)
+
+// A dispatch whose records give niwa stop, cleanup and retire no link from
+// the worker to the calling session leaves that session unable to remove its
+// own worker. These tests dispatch for real from each kind of caller and
+// read what dispatch said on stderr.
+
+// unlinkedClearedSession is the session id a manager runs under after
+// /clear: no session mapping names it.
+const unlinkedClearedSession = "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5"
+
+// unlinkedWarningMarker is a phrase only the unlinked-worker warning holds.
+const unlinkedWarningMarker = "can't stop or clean up this worker"
+
+func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// key is the caller key the manager was dispatched with, "" for a
+		// manager dispatched before caller keys.
+		key string
+		// runs is the session id the caller's claude process runs now.
+		runs string
+		// configElsewhere keeps Claude Code's configuration outside the
+		// account's .claude, with CLAUDE_CONFIG_DIR naming it.
+		configElsewhere bool
+		// personStarted makes the caller a Claude Code session a person
+		// started: niwa never dispatched it, so nothing names it.
+		personStarted bool
+		// terminal makes the caller a person at a terminal outside any
+		// agent session.
+		terminal bool
+		warns    bool
+	}{
+		{name: "keyless manager after clear", runs: unlinkedClearedSession, warns: true},
+		{name: "keyless manager, configuration outside .claude", runs: lineageManagerA, configElsewhere: true, warns: true},
+		{name: "a session a person started", runs: lineageManagerA, personStarted: true, warns: true},
+		{name: "control: keyless manager its session record names", runs: lineageManagerA},
+		{name: "control: keyed manager after clear", key: lineageManagerBKey, runs: unlinkedClearedSession},
+		{name: "control: a person at a terminal", terminal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetParentFrom(t)
+			f := newStopFixture(t)
+			home := userHomeDir()
+			root, _ := authorityWorkspace(t, "", "")
+			f.root = root
+			withoutAgentVariables(t)
+
+			configDir := filepath.Join(home, ".claude")
+			t.Setenv("HOME", home)
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+			if tc.configElsewhere {
+				configDir = canonicalTempDir(t)
+				t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+			}
+			spec, _ := dispatchLaunchSpec(agent.AgentClaude)
+			f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
+
+			if !tc.personStarted && !tc.terminal {
+				seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
+			}
+			f.job(t, lineageManagerA, stopJob(lineageManagerA, stopJobBusy))
+			managerRow := claudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
+			workerRow := claudeSessionRow{ID: dispatchTestShortID, SessionID: dispatchTestSessionID, PID: 42}
+			f.before = []claudeSessionRow{managerRow, workerRow}
+			f.after = []claudeSessionRow{managerRow, {ID: dispatchTestShortID, SessionID: dispatchTestSessionID}}
+
+			if tc.terminal {
+				t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+					return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
+				}))
+			} else {
+				// The caller: a command in a Claude Code session, whose
+				// session record Claude Code keeps in configDir.
+				sessions := filepath.Join(configDir, "sessions")
+				if err := os.MkdirAll(sessions, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":%q}`, lineageClaudePID, tc.runs, callerplace.StubRecordProcStart())
+				if err := os.WriteFile(filepath.Join(sessions, fmt.Sprintf("%d.json", lineageClaudePID)), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				readFrom := ""
+				if dir, err := callerplace.AccountClaudeDir(func() (string, error) { return home, nil }, os.Getenv); err == nil {
+					readFrom = filepath.Join(dir, "sessions")
+				}
+				t.Cleanup(callerplace.StubSessionRecord(lineageClaudePID, readFrom))
+				t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+					return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: fmt.Sprintf("process %d is claude", lineageClaudePID)}
+				}))
+				t.Setenv("CLAUDECODE", "1")
+				t.Setenv("CLAUDE_CODE_SESSION_ID", tc.runs)
+				if tc.key != "" {
+					t.Setenv(config.CallerKeyEnv, tc.key)
+				}
+			}
+
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err != nil {
+				t.Fatalf("dispatch: %v\n%s", err, stderr)
+			}
+			line := unlinkedWarningLine(stderr)
+			if !tc.warns {
+				if line != "" {
+					t.Errorf("dispatch warned about a worker its caller can stop:\n%s", line)
+				}
+				return
+			}
+			if line == "" {
+				t.Fatalf("dispatch didn't say the calling session can't stop the worker; stderr:\n%s", stderr)
+			}
+			for _, want := range []string{
+				"the calling session " + unlinkedWarningMarker,
+				"a person can",
+				"dispatching the calling session again",
+				"caller key",
+			} {
+				if !strings.Contains(line, want) {
+					t.Errorf("the warning doesn't say %q:\n%s", want, line)
+				}
+			}
+			// It names no flag that doesn't help and no variable to set.
+			for _, never := range []string{"--parent-from", "NIWA_", "CLAUDE_", "export ", "set "} {
+				if strings.Contains(line, never) {
+					t.Errorf("the warning holds %q:\n%s", never, line)
+				}
+			}
+		})
+	}
+}
+
+// unlinkedWarningLine is the stderr line holding the unlinked-worker
+// warning, "" when there is none.
+func unlinkedWarningLine(stderr string) string {
+	for _, l := range strings.Split(stderr, "\n") {
+		if strings.Contains(l, unlinkedWarningMarker) {
+			return l
+		}
+	}
+	return ""
+}
