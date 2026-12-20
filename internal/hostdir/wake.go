@@ -17,7 +17,16 @@ const (
 	wakeDirName    = "wake"
 	wakeOnName     = "on"
 	wakeNeededName = "needed"
+	wakeStopsName  = "stops-blocked"
 )
+
+// WakeStopsBlockedPath is the block, ~/.niwa/wake/stops-blocked, the pass
+// writes once it stopped a live session and couldn't confirm the session
+// took its turn. While it names the switch's on_at, the pass stops no more
+// live sessions on the host.
+func WakeStopsBlockedPath(home string) string {
+	return filepath.Join(WakeDir(home), wakeStopsName)
+}
 
 // WakeDir is the wake pass's directory, ~/.niwa/wake.
 func WakeDir(home string) string {

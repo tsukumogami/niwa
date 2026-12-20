@@ -41,6 +41,11 @@ const (
 	// lock before deciding another watcher holds it and exiting.
 	DefaultLockWait = 5 * time.Second
 
+	// DefaultActDrain is how long a watcher told to stop waits for an act
+	// it is in the middle of before it stops it unfinished. A retask's stop
+	// and wake fit in it with room to spare.
+	DefaultActDrain = 5 * time.Minute
+
 	// DefaultFillInTimeout bounds the start-up fill-in: its one listing and
 	// the workspace reads behind it.
 	DefaultFillInTimeout = 20 * time.Second
@@ -56,13 +61,27 @@ type Config struct {
 	// record names beside the watcher's pid and start. Package cli supplies
 	// it from os.Hostname; empty names no host.
 	Host string
-	// Reader is the runner.
+	// Reader is the runner as the watcher found it at start.
 	Reader runner.Reader
-	// RunnerPath is the resolved runner binary, for the pass line.
+	// RunnerPath is the resolved runner binary at start, for the pass line.
 	RunnerPath string
+	// Resolve finds the runner again, for each pass: the reader the pass's
+	// calls go to and the binary it runs. The runner upgrades itself while
+	// a watcher runs, and its updater removes the version the watcher found
+	// at start, so a watcher that kept Reader for its lifetime would read
+	// an old runner's listing and then none. A pass that finds a different
+	// binary than the last one reads its version again, so runner and
+	// runner_path on each pass line name the binary that pass used. A
+	// failure is the pass's listing failure. Nil keeps Reader and
+	// RunnerPath for the watcher's lifetime.
+	Resolve func() (runner.Reader, string, error)
 	// PID is the watcher's process id, for the pass line and the lock's
 	// holder line.
 	PID int
+	// NiwaVersion is the niwa version the watcher runs, kept in the version
+	// file (replace.go) while it holds the lock so a newer niwa can tell it
+	// is older. Empty writes no file.
+	NiwaVersion string
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Interval is the time between passes; DefaultInterval when zero.
@@ -70,6 +89,9 @@ type Config struct {
 	// LockWait is how long to wait for the lifetime lock; DefaultLockWait
 	// when zero.
 	LockWait time.Duration
+	// ActDrain is how long a watcher whose context ended waits for the act
+	// it is in the middle of; DefaultActDrain when zero.
+	ActDrain time.Duration
 	// Log receives what the watcher has to say about itself (a marker it
 	// skipped, a pass it couldn't record); io.Discard when nil.
 	Log io.Writer
@@ -216,6 +238,9 @@ func (c Config) withDefaults() Config {
 	if c.LockWait <= 0 {
 		c.LockWait = DefaultLockWait
 	}
+	if c.ActDrain <= 0 {
+		c.ActDrain = DefaultActDrain
+	}
 	if c.Log == nil {
 		c.Log = io.Discard
 	}
@@ -235,7 +260,19 @@ func (c Config) withDefaults() Config {
 type Watcher struct {
 	cfg     Config
 	version string
-	last    map[string]Reading
+	// reader and runnerPath are the runner the last pass used, which
+	// Config.Resolve replaces as it finds the runner again; version is
+	// that binary's version line.
+	reader     runner.Reader
+	runnerPath string
+	// unreadableSince and unreadablePasses count the passes in a row whose
+	// session listing couldn't be read, from the first of them; the
+	// unreadable file (ListingUnreadable) is written once there are
+	// ListingUnreadablePasses of them, and goes with the first readable
+	// pass.
+	unreadableSince  time.Time
+	unreadablePasses int
+	last             map[string]Reading
 	// pending reads the transcripts' pending calls and remembers each answer
 	// while the file is unchanged. A pass reads a waiting session's more than
 	// once, and the session may wait for days.
@@ -259,6 +296,11 @@ type Watcher struct {
 	// actor is the acting goroutine, nil until a pass on an armed host with
 	// an acting function starts it.
 	actor *actor
+	// actCancel ends the actor's context. The actor runs apart from the
+	// watcher's own context, so a watcher told to stop doesn't cut an act
+	// off: finishActs waits for it, and only then, or once ActDrain runs
+	// out, calls this.
+	actCancel context.CancelFunc
 	// ledgerLatch is set when a delivered wake found no observe entry in its
 	// ledger and stays set until the armed marker is removed: a pass that
 	// can't remove it keeps acting off and tries again on the next pass. The
@@ -318,14 +360,16 @@ func (w *Watcher) stillArmed() bool {
 // version every pass line carries.
 func NewWatcher(cfg Config, version string) *Watcher {
 	return &Watcher{
-		cfg:      cfg.withDefaults(),
-		version:  version,
-		last:     map[string]Reading{},
-		sizes:    map[string]int64{},
-		seenLive: map[string]bool{},
-		reported: map[string]bool{},
-		faults:   map[string]bool{},
-		alerts:   map[string]AlertState{},
+		cfg:        cfg.withDefaults(),
+		version:    version,
+		reader:     cfg.Reader,
+		runnerPath: cfg.RunnerPath,
+		last:       map[string]Reading{},
+		sizes:      map[string]int64{},
+		seenLive:   map[string]bool{},
+		reported:   map[string]bool{},
+		faults:     map[string]bool{},
+		alerts:     map[string]AlertState{},
 	}
 }
 
@@ -384,8 +428,10 @@ func (w *Watcher) Pass(ctx context.Context) error {
 
 	var listing runner.Listing
 	var listErr error
-	if len(markers) > 0 || alerting {
-		listing, listErr = w.cfg.Reader.List(ctx)
+	read := len(markers) > 0 || alerting
+	if read {
+		w.resolveRunner(ctx)
+		listing, listErr = w.reader.List(ctx)
 		if listErr != nil {
 			w.reportFault("session", runner.FaultKind(listErr), fmt.Sprintf("the session listing couldn't be read: %v", listErr))
 		}
@@ -396,12 +442,15 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	if w.started.IsZero() {
 		w.started = now
 	}
+	if read {
+		w.noteListing(now, listErr)
+	}
 	pass := PassLine{
 		T:          now,
 		Kind:       kindPass,
 		PID:        w.cfg.PID,
 		Runner:     w.version,
-		RunnerPath: w.cfg.RunnerPath,
+		RunnerPath: w.runnerPath,
 		Counts:     map[string]int{},
 		Unchanged:  []string{},
 		Unreadable: listErr != nil,
@@ -564,7 +613,9 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	canAct := armed && !latched && w.cfg.Unstick != nil
 	w.canActNow.Store(canAct)
 	if canAct && w.actor == nil {
-		w.actor = startActor(ctx, w.cfg.Unstick, w.cfg.Now)
+		actCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		w.actCancel = cancel
+		w.actor = startActor(actCtx, w.cfg.Unstick, w.cfg.Now)
 	}
 	// The host's act history is read once a pass, and only when a session
 	// stands on a dialog or is owed a wake.
@@ -809,13 +860,17 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 			}
 		}
 		// A deferral (own-record) names the command too, so the line shows
-		// the command handed the session to niwa's own record.
-		// A configuration that can't be read names no command, as the other
-		// questions' line for it doesn't.
+		// the command handed the session to niwa's own record. An answer
+		// that decided the mode names it whichever way it went: one that
+		// made the session auto sends it on to a later row, and the line
+		// still shows which command did that, unless that row named a
+		// question of its own (the needs read's). A configuration that
+		// can't be read names no command, as the other questions' line for
+		// it doesn't.
 		switch {
 		case mode.Command == "":
 			line.Detail = mode.Detail
-		case mode.Fail != "" || (mode.Decides() && reason == WhyInteractive) || mode.Mode == ModeOwnRecord:
+		case mode.Fail != "" || mode.Mode == ModeOwnRecord || (mode.Decides() && line.Question == ""):
 			line.Question, line.Command, line.Detail = QuestionMode, mode.Command, mode.Detail
 		}
 	}
@@ -1068,7 +1123,7 @@ func (w *Watcher) recordFinal() error {
 		Kind:       kindPass,
 		PID:        w.cfg.PID,
 		Runner:     w.version,
-		RunnerPath: w.cfg.RunnerPath,
+		RunnerPath: w.runnerPath,
 		Counts:     map[string]int{},
 		Unchanged:  []string{},
 		Final:      true,
@@ -1416,10 +1471,90 @@ func (w *Watcher) readQuestionCall(path string, pathErr error) string {
 	return dialogCall(calls)
 }
 
+// resolveRunner finds the runner again through Config.Resolve, before a
+// pass's listing. A binary other than the last pass's has its version read
+// again and is said once in the log; one that can't be found leaves the pass
+// with no runner, so its listing fails and the pass line names no binary.
+func (w *Watcher) resolveRunner(ctx context.Context) {
+	if w.cfg.Resolve == nil {
+		return
+	}
+	r, path, err := w.cfg.Resolve()
+	if err != nil {
+		w.reader, w.runnerPath, w.version = runner.Unavailable(err), "", ""
+		return
+	}
+	if path == w.runnerPath && w.version != "" {
+		w.reader = r
+		return
+	}
+	version, verr := r.Version(ctx)
+	if verr != nil {
+		w.reportFault("version", runner.FaultKind(verr), fmt.Sprintf("the runner version couldn't be read: %v", verr))
+	}
+	if w.runnerPath != "" && path != w.runnerPath {
+		fmt.Fprintf(w.cfg.Log, "niwa observe: the runner is now %s (%s), was %s (%s)\n", path, version, w.runnerPath, w.version)
+	}
+	w.reader, w.runnerPath, w.version = r, path, version
+}
+
 // reportFault writes msg to the log the first time the watcher sees a fault
 // of this kind on this listing ("session" or "process"), and never again for
 // the watcher's lifetime: a listing that fails every pass logs one line per
 // kind of fault, not one per pass.
+// finishActs is the watcher's last step: no queued act starts, the act
+// running (if any) is waited for up to ActDrain, and every outcome is
+// settled into its session's state and the record, as a pass would. An act
+// still running once ActDrain runs out is stopped by ending its context,
+// and a stop line names it. A delivered wake the ledger doesn't show sets
+// the ledger latch, so the next watcher turns acting off.
+func (w *Watcher) finishActs() {
+	if w.actor == nil {
+		return
+	}
+	job := w.actor.stop()
+	start := time.Now()
+	if job != nil {
+		deadline := time.NewTimer(w.cfg.ActDrain)
+		tick := time.NewTicker(20 * time.Millisecond)
+	wait:
+		for w.actor.busy() {
+			select {
+			case <-deadline.C:
+				break wait
+			case <-tick.C:
+			}
+		}
+		deadline.Stop()
+		tick.Stop()
+	}
+	now := w.cfg.Now().UTC()
+	var values []any
+	if job != nil && w.actor.busy() {
+		waited := time.Since(start).Round(time.Second)
+		fmt.Fprintf(w.cfg.Log, "niwa observe: stopping with the act on session %s unfinished after waiting %s\n", job.m.SessionID, waited)
+		values = append(values, UnfinishedActLine{T: now, Kind: kindUnfinished, PID: w.cfg.PID, Session: job.m.SessionID, Class: job.req.Class, Waited: waited.String()})
+	}
+	w.actCancel()
+	settled, ledgerMissing := w.settleActs(now)
+	values = append(settled, values...)
+	if ledgerMissing {
+		if err := writeLedgerLatch(w.cfg.Home, now); err != nil {
+			fmt.Fprintf(w.cfg.Log, "niwa observe: %v\n", err)
+		}
+	}
+	if len(values) == 0 {
+		return
+	}
+	data, err := encodeLines(values...)
+	if err == nil {
+		err = appendRecord(hostdir.ObserverRecordDir(w.cfg.Home), now, data)
+	}
+	if err != nil {
+		fmt.Fprintf(w.cfg.Log, "niwa observe: the acts finished on the way out couldn't be recorded: %v\n", err)
+	}
+}
+
 func (w *Watcher) reportFault(listing, kind, msg string) {
 	key := listing + "\x00" + kind
 	if w.faults[key] {
@@ -1500,7 +1635,18 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer release()
-	for _, path := range []string{hostdir.ObserverExitingPath(cfg.Home), hostdir.ObserverSpawnedPath(cfg.Home)} {
+	// The unreadable file is this watcher's to keep from here on: one an
+	// earlier watcher left says nothing about this one, and none outlives
+	// the watcher that wrote it.
+	unreadable := hostdir.ObserverListingUnreadablePath(cfg.Home)
+	defer func() { _ = removeIfPresent(unreadable) }()
+	if cfg.NiwaVersion != "" {
+		if err := WriteWatcherVersion(cfg.Home, WatcherVersion{PID: cfg.PID, Version: cfg.NiwaVersion, Self: true}); err != nil {
+			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
+		}
+		defer removeWatcherVersion(cfg.Home, cfg.PID)
+	}
+	for _, path := range []string{hostdir.ObserverExitingPath(cfg.Home), hostdir.ObserverSpawnedPath(cfg.Home), unreadable} {
 		if err := removeIfPresent(path); err != nil {
 			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
 		}
@@ -1511,6 +1657,9 @@ func Run(ctx context.Context, cfg Config) error {
 		fmt.Fprintf(cfg.Log, "niwa observe: the runner version couldn't be read: %v\n", err)
 	}
 	w := NewWatcher(cfg, version)
+	// However the watcher ends, an act it is in the middle of finishes
+	// first, while the lock is still held.
+	defer w.finishActs()
 	w.prune()
 	fillIn(ctx, cfg)
 	ticker := time.NewTicker(cfg.Interval)

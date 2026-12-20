@@ -728,10 +728,11 @@ decides, which is why each write is a call of its own: the gate then decides
 each one against what the earlier one left.
 
 A lifted write is a change to a working tree, not to a live config: since
-`niwa apply` binds the workspace root's config from its source, a hook a
-session edits in a checkout or worktree isn't installed until the change is
-merged and applied from the source. The exception is a config source that
-is a local path or a `file://` URL: `niwa apply` binds that checkout's
+each refresh (an apply, create, reset, dispatch or session start) binds the
+workspace root's config from its source, a hook a session edits in a
+checkout or worktree isn't installed until the change is merged into the
+source and the next refresh picks it up. The exception is a config source
+that is a local path or a `file://` URL: each refresh binds that checkout's
 `HEAD`, so a commit there reaches the live config with no review. Don't
 point a workspace's config source at a checkout a role can write. The role's entries are read from the
 current config on every call, as its commands are, and a session judged
@@ -950,9 +951,12 @@ matched by pattern, so no repo, worktree or instance is missed:
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots, Claude Code's per-process session records
-  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files;
+  shell snapshots, its `session-env/` directory (the `*.sh` files it sources
+  before each Bash command, so a write there would change how a later
+  command runs after the gate decided it), Claude Code's per-process session
+  records (`sessions/`, which niwa places a caller by; this and
+  `session-env/` are guarded under `~/.claude/`, `CLAUDE_CONFIG_DIR` and the
+  account home's `.claude/`) and the shell startup files;
 - GNU parallel's configuration, since parallel puts the words there that
   aren't options before the command it runs, and an `-I` or `--rpl` there
   rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the

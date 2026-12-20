@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -14,26 +15,33 @@ import (
 
 // wakeAlertKindsMadeDue is every alert kind the code can make due, read from
 // the code: every record the hooks can write, each state with each word of
-// the closed reason set, run through wakeAlertFor, and each cause a review's
-// answer note may carry. Each kind maps to the first source that made it due.
+// the closed reason set and each retask refusal a record may carry, for a
+// session stopped live or not and a stops block written or not, run through
+// wakeAlertFor, and each cause a review's answer note may carry. Each kind
+// maps to the first source that made it due.
 func wakeAlertKindsMadeDue(t *testing.T) map[string]string {
 	t.Helper()
 	since := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
 	states := []string{wake.StateHeld, wake.StateClaimed, wake.StateDelivered, wake.StateSentUnconfirmed, wake.StateSpent}
-	reasons := []string{""}
+	reasons := []string{"", wakeReasonTranscriptDirGone, wakeReasonHooksMissing, wakeReasonDirNotTrusted, retaskDirNotTrusted}
 	for _, r := range clidoc.WakeHoldReasons() {
 		reasons = append(reasons, r.Word)
 	}
 	kinds := map[string]string{}
 	for _, state := range states {
 		for _, reason := range reasons {
-			rec := wake.Record{SessionID: "s", WaitID: "w-3f9a1c2b7d4e", State: state, Reason: reason, WakesSince: &since, HeldSince: &since}
-			kind, _, ok := wakeAlertFor(rec)
-			if !ok {
-				continue
-			}
-			if _, seen := kinds[kind]; !seen {
-				kinds[kind] = "a " + state + " record with reason " + reason
+			for _, live := range []bool{false, true} {
+				for _, blockFailed := range []bool{false, true} {
+					rec := wake.Record{SessionID: "s", WaitID: "w-3f9a1c2b7d4e", State: state, Reason: reason, WakesSince: &since, HeldSince: &since,
+						StoppedLive: live, BlockFailed: blockFailed}
+					kind, _, ok := wakeAlertFor(rec)
+					if !ok {
+						continue
+					}
+					if _, seen := kinds[kind]; !seen {
+						kinds[kind] = fmt.Sprintf("a %s record with reason %q (stopped live %v, block failed %v)", state, reason, live, blockFailed)
+					}
+				}
 			}
 		}
 	}
@@ -66,7 +74,10 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
-		observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue, observe.WakeAlertWakeLimit,
+		observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue,
+		observe.WakeAlertAttachedOverdue, observe.WakeAlertAttachUnknownOverdue, observe.WakeAlertWakeLimit,
+		observe.WakeAlertTurnUnconfirmed, observe.WakeAlertTurnSaved, observe.WakeAlertBlockUnwritten,
+		observe.WakeAlertTranscriptDirGone, observe.WakeAlertHooksMissing, observe.WakeAlertDirNotTrusted,
 		observe.WakeAlertWaitClearedUnsent, observe.WakeAlertWaitClearUnknown, observe.WakeAlertKotoUnreadable,
 		observe.WakeAlertOwnWords, observe.WakeAlertAnswerMismatch,
 	}
@@ -82,7 +93,12 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 var wakeAlertKindsNeedingSwitch = []string{
 	observe.WakeAlertRunningOverdue,
 	observe.WakeAlertKeptUpOverdue,
+	observe.WakeAlertAttachedOverdue,
+	observe.WakeAlertAttachUnknownOverdue,
 	observe.WakeAlertWakeLimit,
+	observe.WakeAlertTranscriptDirGone,
+	observe.WakeAlertHooksMissing,
+	observe.WakeAlertDirNotTrusted,
 	observe.WakeAlertKotoUnreadable,
 }
 

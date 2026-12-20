@@ -62,7 +62,7 @@ func TestSpelledMapping_HoldsItsInstance(t *testing.T) {
 				case "name in another case":
 					recorded = filepath.Join(f.root, "TEST-WS-pass")
 					if _, err := os.Stat(recorded); err != nil {
-						t.Skip("the file system tells cases apart")
+						notSpelledHere(t, err)
 					}
 				default:
 					recorded = filepath.Join(spelledRoot(t, f.root, how), "test-ws-pass")

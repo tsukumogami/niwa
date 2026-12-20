@@ -394,12 +394,15 @@ jobs:
 
   # The unit suite on macOS, in three shards. internal/cli takes most of the
   # time (about 12 of the 13 minutes the whole suite took in one job), so its
-  # tests are split in two by name and every other package runs in the third
-  # shard. Membership is worked out at run time: `go test -list` gives
-  # internal/cli's tests, sorted, and a shard takes those whose index modulo
-  # 2 is its own, so a test added later lands in exactly one shard without
-  # touching this file. The third shard runs `go list ./...` minus
-  # internal/cli. Each shard prints what it ran out of the total.
+  # tests are split in two and every other package runs in the third shard.
+  # Membership is worked out at run time by scripts/ci/cli-shard.sh: `go test
+  # -list` gives internal/cli's tests, sorted. The few heavy tests listed in
+  # scripts/ci/cli-pinned-tests.txt go to the half named there, so adding a
+  # test can't move them; every other test goes to the shard its index modulo
+  # 2 names, over the list with the pinned names removed. A test added later
+  # lands in exactly one shard without touching this file, and a pinned name
+  # that no longer exists only warns. The third shard runs `go list ./...`
+  # minus internal/cli. Each shard prints what it ran out of the total.
   #
   # The two internal/cli shards run go test with -json into $RUNNER_TEMP and
   # then print it through scripts/ci/go-test-report.sh: the output of failed
@@ -452,7 +455,13 @@ jobs:
           if [ -n "$CLI_INDEX" ]; then
             go test -race -list '.*' ./internal/cli > "$RUNNER_TEMP/cli-list.txt"
             grep -E '^(Test|Example|Fuzz)' "$RUNNER_TEMP/cli-list.txt" | LC_ALL=C sort > "$RUNNER_TEMP/cli-all.txt"
-            awk -v k="$CLI_INDEX" '(NR - 1) % 2 == k' "$RUNNER_TEMP/cli-all.txt" > "$RUNNER_TEMP/cli-mine.txt"
+            # The selection's own harness; a failure here warns and never
+            # changes the step's result.
+            if ! scripts/ci/cli-shard_test.sh > "$RUNNER_TEMP/shard-test.txt" 2>&1; then
+              grep '^FAIL' "$RUNNER_TEMP/shard-test.txt" || true
+              echo "::warning::scripts/ci/cli-shard_test.sh failed; this shard's selection may be wrong"
+            fi
+            scripts/ci/cli-shard.sh "$CLI_INDEX" "$RUNNER_TEMP/cli-all.txt" scripts/ci/cli-pinned-tests.txt > "$RUNNER_TEMP/cli-mine.txt"
             total=$(wc -l < "$RUNNER_TEMP/cli-all.txt" | tr -d ' ')
             count=$(wc -l < "$RUNNER_TEMP/cli-mine.txt" | tr -d ' ')
             echo "$cli_pkg: this shard runs $count of $total top-level tests"

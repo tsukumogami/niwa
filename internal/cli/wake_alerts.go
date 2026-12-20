@@ -65,6 +65,12 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 		return observe.WakeAlertRunningOverdue, rec.WaitID, true
 	case rec.State == wake.StateHeld && rec.Reason == wakeReasonKeptUpOverdue:
 		return observe.WakeAlertKeptUpOverdue, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonAttachedOverdue && rec.HeldSince != nil:
+		// Keyed by the hold's start, so each hold alerts once and a later
+		// hold for the same wait is a new one.
+		return observe.WakeAlertAttachedOverdue, rec.HeldSince.UTC().Format(time.RFC3339), true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonAttachUnknownOverdue && rec.HeldSince != nil:
+		return observe.WakeAlertAttachUnknownOverdue, rec.HeldSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateHeld && rec.Reason == wakeReasonWakeLimit && rec.WakesSince != nil:
 		return observe.WakeAlertWakeLimit, rec.WakesSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateSpent && rec.Reason == wakeReasonOutcomeLost:
@@ -77,6 +83,18 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 		wakeAlertNow().Sub(*rec.HeldSince) >= wakeRunningOverdue:
 		// The usual overdue alert's six minutes, with koto's reason.
 		return observe.WakeAlertKotoUnreadable, rec.WaitID, true
+	case rec.StoppedLive && rec.BlockFailed && (rec.State == wake.StateSentUnconfirmed || rec.State == wake.StateHeld && rec.Reason == wakeReasonTurnUnconfirmed):
+		return observe.WakeAlertBlockUnwritten, rec.WaitID, true
+	case rec.StoppedLive && rec.State == wake.StateSentUnconfirmed && rec.Reason == retaskDirNotTrusted:
+		return observe.WakeAlertTurnSaved, rec.WaitID, true
+	case rec.StoppedLive && (rec.State == wake.StateSentUnconfirmed || rec.State == wake.StateHeld && rec.Reason == wakeReasonTurnUnconfirmed):
+		return observe.WakeAlertTurnUnconfirmed, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonTranscriptDirGone:
+		return observe.WakeAlertTranscriptDirGone, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonHooksMissing:
+		return observe.WakeAlertHooksMissing, rec.WaitID, true
+	case rec.State == wake.StateHeld && rec.Reason == wakeReasonDirNotTrusted:
+		return observe.WakeAlertDirNotTrusted, rec.WaitID, true
 	}
 	return "", "", false
 }
@@ -93,10 +111,14 @@ func wakeAlertText(kind, sessionID, waitID, handle, host string) (observe.Alert,
 // wakeAlertSwitchOffKinds are the alerts that go out with the wake switch
 // off. Each reports something that has already happened and that a person
 // must act on whatever the switch says now: a lost wake was claimed while the
-// switch was on, a review's wait was ended with no turn sent or niwa can't
-// tell whether it was, and a person's answer didn't reach a review.
+// switch was on, a session stopped live was stopped while it was on, a
+// review's wait was ended with no turn sent or niwa can't tell whether it
+// was, and a person's answer didn't reach a review.
 var wakeAlertSwitchOffKinds = []string{
 	observe.WakeAlertOutcomeLost,
+	observe.WakeAlertTurnUnconfirmed,
+	observe.WakeAlertTurnSaved,
+	observe.WakeAlertBlockUnwritten,
 	observe.WakeAlertWaitClearedUnsent,
 	observe.WakeAlertWaitClearUnknown,
 	observe.WakeAlertOwnWords,
@@ -105,8 +127,8 @@ var wakeAlertSwitchOffKinds = []string{
 
 // wakeAlertNeedsSwitch reports whether an alert of kind goes out only while
 // the wake switch is on: every kind not in wakeAlertSwitchOffKinds. The
-// overdue, wake-limit and koto-unreadable alerts tell a person a wake is
-// waiting on them, which means nothing on a host where nobody turned the
+// overdue, wake-limit, held and koto-unreadable alerts tell a person a wake
+// is waiting on them, which means nothing on a host where nobody turned the
 // wake pass on, and a kind added later stays quiet with the switch off until
 // someone places it.
 func wakeAlertNeedsSwitch(kind string) bool {

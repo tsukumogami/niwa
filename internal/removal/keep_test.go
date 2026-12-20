@@ -3,6 +3,9 @@ package removal
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -403,6 +406,71 @@ func TestKeepRecordResolvesOnEveryRead(t *testing.T) {
 	}
 	if k := ReadKeep(base); k.Files[0].Err == nil || !strings.Contains(k.Files[0].Err.Error(), "symlink") {
 		t.Fatalf("second read %+v, want the link refused", k.Files[0])
+	}
+}
+
+// A named path no move may take is refused at the read, there or not, and
+// keeps the unit as held; the record's other files still read.
+func TestKeepRecordNamingOwnFiles(t *testing.T) {
+	f := newFixture(t)
+	writeFile(t, filepath.Join(f.instance, "results.csv"), "a,b\n")
+	own := []string{".niwa/instance.json", ".niwa/keep.json", "tools/app/.git/config", "job:timeline.jsonl"}
+	files := []any{map[string]any{"path": "results.csv", "sha256": "aa", "bytes": 4}}
+	for _, p := range own {
+		files = append(files, map[string]any{"path": p, "sha256": "aa", "bytes": 1})
+	}
+	writeKeep(t, f.instance, keepAt(time.Now(), map[string]any{"files": files}))
+	k := ReadKeep(Base{Instance: f.instance, JobDir: t.TempDir()})
+	if k.Err != nil || k.Files[0].Err != nil {
+		t.Fatalf("read %+v", k)
+	}
+	checks := keepRecordChecks(&k)
+	if len(checks) != len(own) {
+		t.Fatalf("checks %+v, want one for each of %q", checks, own)
+	}
+	for i, p := range own {
+		if c := checks[i]; c.Class != KeepHeld || c.Paths[0] != p || !strings.Contains(c.Evidence, "the keep record names") {
+			t.Errorf("%s: check %+v", p, c)
+		}
+	}
+}
+
+// A name the directory doesn't list gives the listed name of the same file.
+// A hard link reached from beside the directory stands in, on any disk, for
+// the second spelling only some file systems open.
+func TestDirNamesListsAnotherSpelling(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "in", "state.json"), "{}")
+	if err := os.Link(filepath.Join(dir, "in", "state.json"), filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	names := dirNames{}
+	if got, err := names.listed(filepath.Join(dir, "in"), "../alias"); err != nil || got != "state.json" {
+		t.Errorf("listed %q %v, want state.json", got, err)
+	}
+	if _, err := names.listed(filepath.Join(dir, "in"), "gone"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing name: %v", err)
+	}
+	if _, err := names.listed(filepath.Join(dir, "none"), "gone"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing directory: %v", err)
+	}
+}
+
+// Thousands of names in one directory, some not there, list it once.
+func TestKeepRecordNamingManyFiles(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 4000; i += 2 {
+		writeFile(t, filepath.Join(dir, fmt.Sprintf("f%d", i)), "")
+	}
+	names := dirNames{}
+	for i := range 4000 {
+		p := fmt.Sprintf("f%d", i)
+		if err := names.checkMovable(Base{Instance: dir}, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(names) != 1 {
+		t.Fatalf("listed %d directories, want one", len(names))
 	}
 }
 

@@ -1150,20 +1150,24 @@ func TestCheckWritesNothing(t *testing.T) {
 
 func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 	_, inst := boundWorkspace(t)
-	// Ordered against the stalled goroutine as show's watchdog test is.
+	// Ordered against the stalled goroutine as show's watchdog test is. Once
+	// released, check's work answers record-unusable and goes on to load the
+	// policy, so the cleanup must wait for it before the workspace goes.
+	work := trackWatchdogWork(t)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	// The bound session's answer is read from the root copy, so that is the
 	// read that stalls.
 	prev := authorityReadCopy
 	authorityReadCopy = func(string, string) (authority.Record, bool, error) {
-		entered <- struct{}{}
+		signalEntered(entered)
 		<-release
 		return authority.Record{}, false, errors.New("released")
 	}
 	t.Cleanup(func() {
 		<-entered
 		close(release)
+		work.wait()
 		authorityReadCopy = prev
 	})
 	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustFail(t, 1)
