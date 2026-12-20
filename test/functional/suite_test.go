@@ -712,6 +712,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerWakeChecksSteps(ctx)
 	registerWakeLimitsSteps(ctx)
 	registerWakeLaunchSteps(ctx)
+	registerWakeAlertSteps(ctx)
 	registerRetaskUmaskSteps(ctx)
 	registerWaitHoldSteps(ctx)
 	registerModeCallerSteps(ctx)
@@ -822,6 +823,8 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 
 	// --- the keep record: holds, named files and the brief's time ---
 	registerKeepRecordSteps(ctx)
+	registerKeptSetSteps(ctx)
+	registerDiscardSteps(ctx)
 
 	// --- registry entries a destroy or config unset registry leaves ---
 	registerDestroyRegistrySteps(ctx)

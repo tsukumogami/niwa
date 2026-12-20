@@ -535,6 +535,55 @@ func TestValidateConfig_Invalid(t *testing.T) {
 	}
 }
 
+// TestValidateConfig_SourcedKeepsDir: the base config's sourced_keeps_dir
+// takes absolute and ~/ paths and reaches the walker's options; an overlay
+// list is ignored with a warning, and an entry that isn't a literal path is
+// invalid.
+func TestValidateConfig_SourcedKeepsDir(t *testing.T) {
+	base := RawLayer{Table: table("sourced_keeps_dir", list("/opt/env.sh", "~/.config/dev.sh"))}
+	p, _, err := ValidateConfig(base, RawLayer{}, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{"/opt/env.sh", "~/.config/dev.sh"}) {
+		t.Errorf("SourcedKeepsDir = %v", got)
+	}
+	// A repo-relative entry names a file in the line's repository.
+	rel := RawLayer{Table: table("sourced_keeps_dir", list(".env", "scripts/env.sh", "env.sh"))}
+	p, _, err = ValidateConfig(rel, RawLayer{}, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{".env", "scripts/env.sh", "env.sh"}) {
+		t.Errorf("repo-relative SourcedKeepsDir = %v", got)
+	}
+	overlay := RawLayer{Table: table("sourced_keeps_dir", list("/tmp/mine.sh"))}
+	p, w, err := ValidateConfig(base, overlay, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{"/opt/env.sh", "~/.config/dev.sh"}) {
+		t.Errorf("overlay changed SourcedKeepsDir to %v", got)
+	}
+	found := false
+	for _, s := range w {
+		if strings.Contains(s, "overlay [gate] sourced_keeps_dir") && strings.Contains(s, "only the base config") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("warnings %q, want one saying only the base config sets sourced_keeps_dir", w)
+	}
+	for _, bad := range []string{"./env.sh", "~other/env.sh", "/opt/*.sh", "/opt/env.sh ", "$HOME/env.sh",
+		"../env.sh", "scripts/../env.sh", "scripts/*.sh", "scripts/", "scripts//env.sh", ".", "/opt/../env.sh"} {
+		_, _, err := ValidateConfig(RawLayer{Table: table("sourced_keeps_dir", list(bad))}, RawLayer{}, MachineLayer{})
+		var ce *authority.ConfigError
+		if !errors.As(err, &ce) || ce.Problems[0].Key != "[gate] sourced_keeps_dir entry" {
+			t.Errorf("%q: err = %v, want an invalid sourced_keeps_dir entry", bad, err)
+		}
+	}
+}
+
 // TestValidateConfig_Overlay: the overlay narrows operations and adds list
 // entries that only gate more; a widening value or entry is dropped with a
 // warning naming the key, and the lower layer's value stands.

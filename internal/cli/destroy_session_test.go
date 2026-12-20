@@ -354,8 +354,9 @@ func TestRemoveOwningSessions_EveryOwnerOfTheInstance(t *testing.T) {
 }
 
 // TestRunDestroy_WorkspaceRemovesEveryOwningSession covers `niwa destroy
-// --workspace`: each instance's owning session is removed, with one listing,
-// before the workspace goes.
+// --workspace`: each instance's owning session is removed before the workspace
+// goes, with two listings whatever the number of instances: the preflight's
+// and the one right before the first removal.
 func TestRunDestroy_WorkspaceRemovesEveryOwningSession(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
 	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
@@ -374,8 +375,8 @@ func TestRunDestroy_WorkspaceRemovesEveryOwningSession(t *testing.T) {
 	if err := runDestroy(destroyCmd, nil); err != nil {
 		t.Fatalf("destroy --workspace: %v", err)
 	}
-	if fake.listCalls != 1 {
-		t.Errorf("listed %d times, want once", fake.listCalls)
+	if fake.listCalls != 2 {
+		t.Errorf("listed %d times, want twice", fake.listCalls)
 	}
 	if strings.Join(fake.removed, ",") != "11111111,22222222" {
 		t.Errorf("removed %v, want both sessions", fake.removed)

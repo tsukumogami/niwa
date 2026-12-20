@@ -146,11 +146,14 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     When I note the staged review of "acme/widget#1"
     When the reviewer commits in the noted review's pr-clone
     And I run "niwa watch discard --source github --yes" from the workspace root
-    Then the exit code is 0
-    And the output contains "the removal rule kept its instance"
+    Then the exit code is 1
+    And the output contains "discarded 0 of 1 staged reviews from github"
     And the output names the reviewer's commit
     And the noted review instance still exists
     And the review-head record of the noted review exists with mode 0600
+    When I run "niwa watch staged" from the workspace root
+    Then the exit code is 0
+    And the output contains "acme/widget#1"
 
   @review-heads
   Scenario: reap keeps a review whose review-head record is deleted

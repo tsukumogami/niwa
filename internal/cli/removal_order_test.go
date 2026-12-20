@@ -323,7 +323,7 @@ func TestStagedRemains_EveryJudgmentWithoutAPreludeKeepsTheInstance(t *testing.T
 		inst := filepath.Join(root, "alpha")
 		stage(t, inst)
 		env := removal.NewEnv(root, os.Getenv("HOME"), "")
-		v := handVerdict(context.Background(), env, root, inst, time.Now(), release.Set{}, nil)
+		v := handVerdict(context.Background(), env, root, inst, time.Now(), release.Set{}, nil, nil)
 		if v.Kind != removal.Keep {
 			t.Fatalf("verdict = %v, want a keep", v.Kind)
 		}

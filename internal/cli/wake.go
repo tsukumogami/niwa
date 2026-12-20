@@ -53,24 +53,51 @@ The wake pass is off on every host until a person runs niwa wake on.`,
 var wakeRunCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Run one wake pass",
-	Long: `Run one wake pass over the dispatched sessions of every registered workspace.
+	Long: `Run one wake pass over the dispatched sessions and niwa watch reviews of every
+registered workspace.
 
 For each session the pass asks the workspace's [session.answers.waits]
 command for its koto wait. A stopped session whose wait is in effect with a
 met item gets one turn through niwa retask's path, once per wait: the
 session's wake record, under ~/.niwa/wake/sessions/, says which wait was
-woken, and a later pass sends nothing more for it. A session still
-running, one whose instance lock another niwa command holds, and one whose
-wait can't be read are left as they are; a later pass tries again.
+woken, and a later pass sends nothing more for it. A session whose
+instance lock another niwa command holds, and one whose wait can't be read,
+are left as they are; a later pass tries again.
+
+The pass never stops a live session. One live and idle with a met item is
+held, with reason running, and sent nothing; once its process ends the next
+pass wakes it as any stopped session. Held running for the same wait for
+six minutes, three of the pass's two-minute intervals, it is marked
+running-overdue, and a person is alerted. A session busy mid-turn or
+waiting on a person is refused and nothing is held.
+
+The pass reads niwa watch reviews too, found through their watch mappings
+and the record niwa watch staged for each. The wake can't deliver to a
+review yet: one whose wait has a met item is held, with reason
+review-path-missing, and sent nothing; niwa watch continues it on its own
+trigger.
 
 The pass reads every session's wait first, then hands every due wake to
 retask's path, at most eight at the same time and never two at once for
 sessions of one instance, so each hold is recorded with its own reason. At
 most eight wakes are sent a pass: a wake takes a send just before it
 claims, so a held wake takes none. A session deferred by the last pass goes
-first, then the earliest met time item, and the sends go in that order; a
-wake that finds the eight sends taken is logged deferred and sent first by
-the next pass.
+first, then the earliest met time item, and the sends go in that order. A
+wake never waits for its send under the instance lock: while an earlier
+wake hasn't settled, it lets the lock go, waits, and runs again from the
+start, at most three times and 60 seconds in all; past that it takes any
+send left. A wake that finds all eight sends taken is logged deferred,
+reason pass-full, and sent first by the next pass.
+
+After every wake is delivered, outside every instance lock, the pass alerts
+a person over the route niwa observe alert set keeps, once per session,
+kind and key, for a session running-overdue, a wake lost (outcome-lost)
+and a session at the wake limit. The alert always withholds text: it names
+the short session id, the host, the wait id and the kind. A send that ends
+unreachable or timed-out is tried again on the next pass, up to three tries;
+any other fault isn't. With no route set nothing is sent or marked. The
+marks live under ~/.niwa/wake/alerts/, and a pass on a host whose files
+can't be locked sends no alert.
 
 A due wake is held, and nothing sent, when the session's unit is marked
 over (unit-over), a person stopped it with niwa stop and hasn't had a turn
@@ -88,7 +115,8 @@ met again with the same wait and reason isn't logged again.
 
 A checks item, which koto reads as unknown, is decided here from GitHub:
 it is met once every check it names has finished on its pull request, or
-the pull request is merged or closed. Only a ref of exactly
+the pull request is merged or closed. The name *, alone, stands for every
+check on the pull request. Only a ref of exactly
 https://github.com/<owner>/<repo>/pull/<n> in a repository the workspace
 declares is read, with the token GITHUB_TOKEN, GH_TOKEN or gh auth token
 gives. The forge is read only when the last pass that read it started 120
@@ -182,12 +210,15 @@ object per line, oldest first, with at, event, wait_id, session_id,
 workspace, reason, met and outcome.
 
 The events are held, delivered, sent-unconfirmed, refused, outcome-lost,
-cant-tell, unknown and deferred. A deferred line is a due wake the pass
-didn't send because it had sent its eight, with reason pass-full; the next
-pass sends it first. An unknown line is a session the pass didn't wake
-while a checks item of its wait couldn't be read; its reason is one word,
-such as repo-outside-workspace, no-token or rate-limited, and the same
-wait and reason aren't logged again.`,
+cant-tell, unknown, deferred and alerted. A deferred line is a due wake the
+pass didn't send because it had sent its eight, with reason pass-full; the
+next pass sends it first. An alerted line is one try of an alert to a
+person: its reason is the alert's kind (outcome-lost, wake-limit or
+running-overdue) and its outcome is sent or the fault the try ended with,
+and it never names the route's URL or token. An unknown line is a
+session the pass didn't wake while a checks item of its wait couldn't be
+read; its reason is one word, such as repo-outside-workspace, no-token or
+rate-limited, and the same wait and reason aren't logged again.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -212,15 +243,29 @@ var wakeStatusCmd = &cobra.Command{
 	Use:   "status",
 	Short: "Show the wake switch and each dispatched session's wake state",
 	Long: `Show whether the wake pass is on for this host, who turned it on and
-when, and one line for each dispatched session that has a wake record:
+when, and one line for each session that has a wake record:
 its state (held, claimed, delivered, sent-unconfirmed, spent, or unknown
 when the record can't be read), the reason, the wait and since when.
 
 A held line says what releases the hold: switch-off is sent by the first
-pass after a person runs niwa wake on; quiet-period gives the time the
-quiet period ends; stopped-on-purpose and wake-limit are released by a
-person's next turn in the session; and for unit-over the removal takes
-the unit.
+pass after a person runs niwa wake on; running says the session is still
+running and is woken once its process ends; running-overdue says what the
+owner can do (look at the session and end what keeps it running or let it
+go on, send the turn by hand with niwa retask, which stops the session and
+kills its background work, or end it with niwa stop); quiet-period gives
+the time the quiet period ends; stopped-on-purpose and wake-limit are
+released by a person's next turn in the session; for unit-over the
+removal takes the unit; and review-path-missing says the session is a
+niwa watch review, which the wake can't deliver to yet, and that niwa
+watch continues it on its own trigger. A spent outcome-lost line says niwa retask delivers
+the lost turn.
+
+A running-overdue, wake-limit or outcome-lost line then says how its alert
+to a person stands: alert sent at a time; alert failed with the fault, and
+isn't tried again; alert to be tried again, with the tries made of 3 and
+the fault; no alert sent because no alert route is set; or alert not sent
+yet, the next pass sends it. When the session's alert marks can't be read
+it says niwa can't tell whether the alert was sent.
 
 Then one line for each dispatched session whose last wake log line is
 unknown: a checks item of its wait niwa couldn't read, the reason word,
@@ -272,8 +317,14 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 		if f.Since != "" {
 			line += " since " + f.Since
 		}
-		if f.State == wake.StateHeld {
+		switch {
+		case f.State == wake.StateHeld:
 			line += wakeReleaseText(home, c.SessionID, f.Reason)
+		case f.State == wake.StateSpent && f.Reason == wakeReasonOutcomeLost:
+			line += "; the wake was lost, and niwa retask delivers the lost turn"
+		}
+		if rec, err := wake.ReadRecord(home, c.SessionID); err == nil {
+			line += wakeAlertStatus(home, c.SessionID, rec)
 		}
 		fmt.Fprintln(out, line)
 	}
@@ -315,6 +366,10 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	switch reason {
 	case wakeReasonSwitchOff:
 		return "; sent once niwa wake on is run"
+	case wakeReasonRunning:
+		return "; still running; woken once its process ends"
+	case wakeReasonRunningOverdue:
+		return "; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session"
 	case wakeReasonQuietPeriod:
 		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.QuietUntil != nil {
 			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after a person's last turn in it"
@@ -326,6 +381,8 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return fmt.Sprintf("; woken %d times since a person last typed in it, and their next turn in the session releases it", wakeLimit)
 	case wakeReasonUnitOver:
 		return "; its unit is marked over, and the removal takes the unit"
+	case wakeReasonReviewPathMissing:
+		return "; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger"
 	}
 	return ""
 }
@@ -408,11 +465,16 @@ var wakeResolve = resolveRetaskTarget
 type wakeCandidate struct {
 	Root      string
 	SessionID string
+	// Review is a niwa watch review, found through its watch mapping, and
+	// Instance the instance that mapping names. The wake holds a review with
+	// a met item review-path-missing and sends it nothing.
+	Review   bool
+	Instance string
 }
 
-// wakeCandidates are the dispatched sessions of every workspace the registry
-// under home names: each root's session mappings whose origin is dispatch,
-// ordered by root and session id. A registry that can't be read is an error;
+// wakeCandidates are the dispatched sessions and niwa watch reviews of every
+// workspace the registry under home names: each root's session mappings
+// whose origin is dispatch or watch, ordered by root and session id. A registry that can't be read is an error;
 // a root whose store can't be read is skipped with a line on errOut.
 func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 	gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
@@ -437,10 +499,15 @@ func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 			continue
 		}
 		for _, m := range maps {
-			if m.Origin != workspace.MappingOriginDispatch || !workspace.ValidSessionID(m.SessionID) {
+			if !workspace.ValidSessionID(m.SessionID) {
 				continue
 			}
-			out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID})
+			switch m.Origin {
+			case workspace.MappingOriginDispatch:
+				out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID})
+			case workspace.MappingOriginWatch:
+				out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID, Review: true, Instance: m.InstancePath})
+			}
 		}
 	}
 	return out, nil
@@ -506,22 +573,39 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 	}
 	deliverWakes(ctx, home, checks, &wakeSlots{left: wakeDeliveriesPerPass}, due, out)
 	checks.finish()
+	// The alerts go after every delivery, outside every instance lock, and
+	// only under the pass lock, which their marks' writes need: with nothing
+	// keeping two passes apart, two could send the same alert.
+	if locked {
+		sendWakeAlerts(ctx, home, wake.HeldPassLock(home), cands, os.Stderr)
+	} else if len(wakeAlertsDue(home, cands, nil)) > 0 {
+		fmt.Fprintln(os.Stderr, "niwa wake: this host's files can't be locked, so the pass sends no alert")
+	}
 	return nil
 }
 
-// wakeSlotWait bounds how long a wake waits for the wakes before it in the
-// pass's order to settle their slots; past it, the wake is deferred. A
-// variable so a test can shorten it.
+// wakeSlotWait bounds how long, in all, a wake waits for the wakes before it
+// in the pass's order to settle their slots; past it, the wake takes any
+// slot left out of order. A variable so a test can shorten it.
 var wakeSlotWait = wakePassBudget
+
+// wakeSlotReruns is the most times a delivery runs its wake again after
+// waiting for its slot. The last re-run takes out of order, so a wake never
+// ends still waiting.
+const wakeSlotReruns = 3
 
 // wakeSlots are the sends a pass has left, handed out in the pass's order.
 // Each due wake has its index in that order. A wake takes a slot at the last
 // step of PreDeliver, just before its claim, so only a wake about to send
-// takes one, and its take waits until every wake before it has resolved its
-// slot question: it took a slot, found none, or ended without reaching the
-// slot step (held, refused, can't tell, an error, or retaskCore refusing
-// before the hooks ran). So the eight sends go to the first eight in order
-// that reach the step, however the wakes in flight are timed.
+// takes one, and it takes one only once every wake before it has resolved
+// its slot question: it took a slot, found none, or ended without reaching
+// the slot step (held, refused, can't tell, an error, or retaskCore refusing
+// before the hooks ran). PreDeliver runs under the instance lock, so it
+// never waits for that: it refuses inside the pass, and the delivery waits
+// outside the lock and runs the wake again from the start (see
+// deliverWake). So the eight sends go to the first eight in order that reach
+// the step, however the wakes in flight are timed, as long as the earlier
+// ones settle within wakeSlotWait.
 //
 // A slot given back after a claim that sent nothing goes to whichever wake
 // still unresolved takes next, the earliest such by index since takes go in
@@ -575,11 +659,47 @@ func (s *wakeSlots) resolve(i int) {
 	s.mu.Unlock()
 }
 
-// take waits until every index before i is resolved, then takes a slot,
-// reporting false when none is left, and marks i resolved either way. A wait
-// past wakeSlotWait reports false: a stuck earlier wake can't hold the pass.
-func (s *wakeSlots) take(i int) bool {
-	timeout := time.NewTimer(wakeSlotWait)
+// slotAnswer is what a try for a send slot found.
+type slotAnswer int
+
+const (
+	// slotGot: the wake took a slot.
+	slotGot slotAnswer = iota
+	// slotNone: no slot is left, so the wake is deferred pass-full.
+	slotNone
+	// slotNotYet: a wake before this one in the pass's order hasn't
+	// resolved its slot question yet.
+	slotNotYet
+)
+
+// tryTake never waits: it is called under the instance lock. Once every
+// index before i is resolved it takes a slot, or finds none left, and marks
+// i resolved either way. While one isn't, it reports slotNotYet and leaves i
+// unresolved. force skips the order: a wake whose wait for the earlier ones
+// ran out takes whichever slot is left.
+func (s *wakeSlots) tryTake(i int, force bool) slotAnswer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !force && s.next < i {
+		return slotNotYet
+	}
+	ok := s.left > 0
+	if ok {
+		s.left--
+	}
+	s.resolveLocked(i)
+	if ok {
+		return slotGot
+	}
+	return slotNone
+}
+
+// wait blocks until every index before i is resolved, reporting true, or
+// until deadline passes or ctx ends, reporting false. The delivery calls it
+// outside every lock, so a wake waiting for its slot never holds its
+// instance's lock.
+func (s *wakeSlots) wait(ctx context.Context, i int, deadline time.Time) bool {
+	timeout := time.NewTimer(time.Until(deadline))
 	defer timeout.Stop()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -591,16 +711,13 @@ func (s *wakeSlots) take(i int) bool {
 			s.mu.Lock()
 		case <-timeout.C:
 			s.mu.Lock()
-			s.resolveLocked(i)
+			return false
+		case <-ctx.Done():
+			s.mu.Lock()
 			return false
 		}
 	}
-	ok := s.left > 0
-	if ok {
-		s.left--
-	}
-	s.resolveLocked(i)
-	return ok
+	return true
 }
 
 // give hands back a slot a wake took and then sent nothing with.
@@ -628,23 +745,40 @@ type dueWake struct {
 	index int
 }
 
+// readWakeView is the view of c the pass reads and wakes through: a
+// dispatched worker's from its launch record, a review's from the staged
+// record niwa watch wrote. A candidate with neither is skipped, said on out
+// when its view can't be built.
+func readWakeView(c wakeCandidate, out io.Writer) (workerView, bool) {
+	if c.Review {
+		v, err := wakeResolveReview(c.Root, c.SessionID, c.Instance)
+		if err != nil {
+			fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, safeText(err.Error()))
+			return workerView{}, false
+		}
+		return v, true
+	}
+	v, err := wakeResolve(c.Root, c.SessionID)
+	if err != nil {
+		fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, refusalWord(err))
+		return workerView{}, false
+	}
+	return v, v.Record != nil
+}
+
 // readWake reads one session's wait and reports whether it is due.
 func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) (dueWake, bool) {
 	// A workspace with no waits table has nothing for the pass to read.
 	if !gate.waitsConnected(c.Root) {
 		return dueWake{}, false
 	}
-	v, err := wakeResolve(c.Root, c.SessionID)
-	if err != nil {
-		fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, refusalWord(err))
-		return dueWake{}, false
-	}
-	if v.Record == nil {
+	v, ok := readWakeView(c, out)
+	if !ok {
 		return dueWake{}, false
 	}
 	m := observe.Marker{
 		SessionID:     v.running(),
-		DispatchID:    v.Record.DispatchID,
+		DispatchID:    v.dispatchID(),
 		WorkspaceRoot: c.Root,
 		Instance:      v.InstancePath,
 	}
@@ -784,15 +918,37 @@ func deliverWakes(ctx context.Context, home string, checks *wakeChecks, slots *w
 	}
 }
 
-// deliverWake wakes one due session through retaskCore.
+// deliverWake wakes one due session through retaskCore. A run whose
+// PreDeliver found a wake before it in the pass's order still unsettled
+// ended with nothing written; the delivery waits for the earlier wakes here,
+// outside every lock, and runs the wake again from the start with fresh
+// hooks, so every limit and the quiet period are read again. One deadline,
+// wakeSlotWait, bounds all its waits; once it has passed, or on the last of
+// wakeSlotReruns re-runs, the re-run takes any slot left out of order.
 func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wakeSlots, d dueWake, out io.Writer) {
 	// However the wake ends, its slot question is resolved, so no later
 	// wake waits on it.
 	defer slots.resolve(d.index)
 	c, v, a := d.c, d.v, d.a
-	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
-	w.slots, w.slotIndex = slots, d.index
-	res, err := wakeRetaskCore(ctx, v, w.caller(a))
+	var (
+		w        *wakeRun
+		res      retaskResult
+		err      error
+		deadline time.Time
+		force    bool
+	)
+	for reruns := 0; ; reruns++ {
+		w = newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.dispatchID(), WaitID: a.WaitID, Review: c.Review}, checks)
+		w.slots, w.slotIndex, w.slotForce = slots, d.index, force
+		res, err = wakeRetaskCore(ctx, v, w.caller(a))
+		if !w.slotNotYet {
+			break
+		}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(wakeSlotWait)
+		}
+		force = !slots.wait(ctx, d.index, deadline) || reruns+1 >= wakeSlotReruns
+	}
 	switch {
 	case err == nil && res.Outcome == retaskDelivered:
 		refreshActivityCheckpointAs(ctx, v.Root, v.SessionID, v.running(), "wake", io.Discard)

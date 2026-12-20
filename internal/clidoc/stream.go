@@ -52,6 +52,10 @@ const (
 	ExitIncomplete = 7
 )
 
+// ExitDraftUnreadable is niwa watch draft's alone: the review's draft is
+// there but can't be read. 7 is workspace make's and retry's.
+const ExitDraftUnreadable = 8
+
 // Steps returns every step word, in the order the reference page lists them.
 func Steps() []string {
 	return []string{StepConfig, StepRegister, StepClone, StepContent, StepState}
@@ -72,7 +76,7 @@ func CloneReasons() []string {
 // ExitStatuses returns every exit status the reference page's exit code table
 // lists, in its order.
 func ExitStatuses() []int {
-	return []int{ExitSuccess, ExitRefusal, ExitUsage, ExitIncomplete}
+	return []int{ExitSuccess, ExitRefusal, ExitUsage, ExitIncomplete, ExitDraftUnreadable}
 }
 
 // Progress is one niwa.create.progress/v1 line. Event says which other

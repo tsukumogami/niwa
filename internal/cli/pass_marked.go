@@ -81,6 +81,9 @@ type unitOutcome struct {
 	// Released is what a release let go when the pass removed the unit;
 	// empty for a unit it kept.
 	Released []release.Release
+	// KeptEntry is the kept-set entry the reap moved the unit's named files
+	// into, empty when it moved none.
+	KeptEntry string
 }
 
 // notReached reports whether the pass didn't reach the unit, or was cut
@@ -151,6 +154,9 @@ func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time
 // caller read, so a caller that acts on each mapped session judges exactly
 // the sessions it acts on.
 func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.SessionMapping, jobsDir string, at time.Time) (removal.Liveness, string) {
+	if why := unplacedMapping(mappings, t.InstancePath); why != "" {
+		return removal.LivenessUnreadable, why
+	}
 	var stopped []string
 	for _, m := range mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)] {
 		switch v, reason := sessionState(m.Agent, m.SessionID, jobsDir, t.InstancePath, at); v {
@@ -308,6 +314,9 @@ func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, keepWhy, *ma
 	if len(refused) > 0 {
 		return nil, heldWhy(refused[0]), nil
 	}
+	if why := runningHereWhy(rows, t.InstancePath, owners); why.Reason != "" {
+		return nil, why, nil
+	}
 	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
 		return nil, keepWhy{}, &markedVetRefusal{
 			Disagreement: removal.Disagreement{Step: markStepVet, Message: err.Error() + vetRemedy(err)},
@@ -328,8 +337,8 @@ const (
 // removal: the session store read again and a fresh claude agents listing.
 // Every mapped Claude session the listing holds must be one of chosen, the
 // sessions the session step chose to remove, listed under the same id and
-// still stopped. Anything else, or a store or listing that can't be read,
-// keeps the unit.
+// still stopped, and no other session may be running in the instance.
+// Anything else, or a store or listing that can't be read, keeps the unit.
 func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
@@ -356,7 +365,7 @@ func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow
 			return heldWhy(fmt.Sprintf("Claude session %s appeared in the listing during the pass", s.ID))
 		}
 	}
-	return keepWhy{}
+	return runningHereWhy(rows, t.InstancePath, owners)
 }
 
 // removeMarkedSessions runs one claude rm for each of chosen, in order. Each
@@ -400,10 +409,12 @@ func disagreementReason(d removal.Disagreement) string {
 // undone (restore_until) and the kept-set entry holding what the reap set
 // aside (kept_entry). It runs after the instance is gone, with the record
 // when the unit has one. It writes nothing yet: the kept set and the restore
-// window come later.
-func stampReaped(kind string, rec *workspace.LaunchRecord) {
+// window come later. keptEntry is the kept-set entry the move made, empty
+// when the unit's keep record named no files.
+func stampReaped(kind string, rec *workspace.LaunchRecord, keptEntry string) {
 	_ = kind
 	_ = rec
+	_ = keptEntry
 }
 
 // retireResult is what reapOneUnit did with its unit: removed, or kept with

@@ -196,7 +196,8 @@ func ReadRecord(home, sessionID string) (Record, error) {
 	return r, nil
 }
 
-// ensureTree makes ~/.niwa and the wake tree private directories.
+// ensureTree makes ~/.niwa and the wake tree private directories: the wake
+// directory, its records and its alert marks.
 func ensureTree(home string) error {
 	if home == "" {
 		return errors.New("no home directory to keep the wake pass's files in")
@@ -207,7 +208,10 @@ func ensureTree(home string) error {
 	if err := hostdir.EnsurePrivateDir(hostdir.WakeDir(home)); err != nil {
 		return err
 	}
-	return hostdir.EnsurePrivateDir(SessionsDir(home))
+	if err := hostdir.EnsurePrivateDir(SessionsDir(home)); err != nil {
+		return err
+	}
+	return hostdir.EnsurePrivateDir(AlertsDir(home))
 }
 
 // writePrivateFile writes data to path, a file in dir: 0600, written beside

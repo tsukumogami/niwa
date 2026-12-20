@@ -37,6 +37,9 @@ type wakePassFixture struct {
 	refusal error      // when set, passCore refuses with it and runs no hook
 	mu      sync.Mutex // guards cores, sent and prompts: the pass delivers at once
 	prompts []string   // the turn each sent wake carried
+	// state is the worker state passCore hands the hooks: stopped unless a
+	// test sets it. A live idle worker refused by PreStop gets no stop.
+	state workerState
 }
 
 const passWait = "w-1"
@@ -72,15 +75,28 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 		if f.refusal != nil {
 			return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, f.refusal
 		}
-		snap := workerSnapshot{View: v, State: stoppedWithEntry}
+		f.mu.Lock()
+		state := f.state
+		f.mu.Unlock()
+		if state == 0 {
+			state = stoppedWithEntry
+		}
+		snap := workerSnapshot{View: v, State: state}
 		var hr *retaskHookRefusal
 		if err := c.PreStop(ctx, snap); err != nil {
 			errors.As(err, &hr)
 			return retaskResult{Outcome: retaskRefused, State: hr.Reason}, err
 		}
+		if state != stoppedWithEntry {
+			// retaskCore's second guard: the wake never stops a live session.
+			return retaskResult{Outcome: retaskRefused, State: wakeReasonRunning}, &retaskHookRefusal{Reason: wakeReasonRunning}
+		}
 		if err := c.PreDeliver(ctx, snap); err != nil {
-			errors.As(err, &hr)
-			res := retaskResult{Outcome: retaskRefused, State: hr.Reason}
+			// The slot refusal inside the pass carries no reason word.
+			res := retaskResult{Outcome: retaskRefused}
+			if errors.As(err, &hr) {
+				res.State = hr.Reason
+			}
 			_ = c.PostCommit(ctx, snap, res)
 			return res, err
 		}
@@ -120,23 +136,25 @@ func (f *wakePassFixture) record(t *testing.T) wake.Record {
 	return rec
 }
 
-// wakeCandidates keeps only the sessions dispatch started: a watch review's
-// mapping is left out.
-func TestWakeCandidatesSkipsAWatchReview(t *testing.T) {
+// wakeCandidates keeps the sessions dispatch started and the niwa watch
+// reviews, each review marked with the instance its watch mapping names.
+func TestWakeCandidatesFindAWatchReview(t *testing.T) {
 	f := newWakePassFixture(t)
 	cands, err := wakeCandidates(f.home, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]bool{}
+	got := map[string]wakeCandidate{}
 	for _, c := range cands {
-		got[c.SessionID] = true
+		got[c.SessionID] = c
 	}
-	if got[passWatchSession] {
-		t.Error("the watch review is a wake candidate")
+	if r, ok := got[passWatchSession]; !ok || !r.Review || r.Instance != f.inst {
+		t.Errorf("the watch review's candidate = %+v (found %v), want a review naming %s", r, ok, f.inst)
 	}
-	if !got[answerTestSession] || !got[passNoRecordSession] {
-		t.Errorf("candidates = %+v, want both dispatched sessions", cands)
+	for _, sid := range []string{answerTestSession, passNoRecordSession} {
+		if c, ok := got[sid]; !ok || c.Review {
+			t.Errorf("dispatched session %s: candidate %+v (found %v), want one that isn't a review", sid, c, ok)
+		}
 	}
 }
 
@@ -252,13 +270,15 @@ func TestWakeStatus(t *testing.T) {
 	}
 }
 
-// A live idle worker handed to retaskCore as a wake is refused running, and
-// nothing is stopped, sent or recorded.
-func TestWakeRetaskCoreRefusesALiveIdleWorker(t *testing.T) {
+// A live idle worker with a met item handed to retaskCore as a wake is held
+// running, under the lock, with the wait and its met items, and nothing is
+// stopped or sent.
+func TestWakeRetaskCoreHoldsALiveIdleWorkerRunning(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
 	w := newWakeRun(rf.home, wakeTarget{Root: rf.root, SessionID: resumeTestSessionID, DispatchID: "d-1", WaitID: wakeTestWait}, nil)
 	w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, nil }
 	w.asks = func(observe.Marker) wake.Answer { return metTimeAnswer(wakeTestWait) }
+	noLimits(w)
 	res, err := retaskCore(context.Background(), observeView(t, rf), w.caller(metTimeAnswer(wakeTestWait)))
 	var hr *retaskHookRefusal
 	if !errors.As(err, &hr) || hr.Reason != wakeReasonRunning {
@@ -271,6 +291,30 @@ func TestWakeRetaskCoreRefusesALiveIdleWorker(t *testing.T) {
 	if got := ledgerOf(t, rf.root, resumeTestSessionID); len(got) != 0 {
 		t.Errorf("ledger = %+v, want none", got)
 	}
+	rec, err := wake.ReadRecord(rf.home, resumeTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != wake.StateHeld || rec.Reason != wakeReasonRunning || rec.WaitID != wakeTestWait || len(rec.Met) != 1 {
+		t.Fatalf("record = %+v, want held running for the wait", rec)
+	}
+}
+
+// A busy worker is still refused busy by retaskCore, before any hook runs:
+// nothing is held, stopped or sent.
+func TestWakeRetaskCoreRefusesABusyWorkerBusy(t *testing.T) {
+	rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+		s.Session.Status, s.Session.State, s.Session.Tempo = "busy", "working", "active"
+	})
+	w := newWakeRun(rf.home, wakeTarget{Root: rf.root, SessionID: resumeTestSessionID, DispatchID: "d-1", WaitID: wakeTestWait}, nil)
+	w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, nil }
+	w.asks = func(observe.Marker) wake.Answer { return metTimeAnswer(wakeTestWait) }
+	noLimits(w)
+	res, _ := retaskCore(context.Background(), observeView(t, rf), w.caller(metTimeAnswer(wakeTestWait)))
+	if res.Outcome != retaskRefused || res.State != retaskBusy || res.Stopped {
+		t.Fatalf("result = %+v, want refused busy with nothing stopped", res)
+	}
+	rf.assertNoAction(t)
 	if _, err := wake.ReadRecord(rf.home, resumeTestSessionID); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a wake record was written: %v", err)
 	}

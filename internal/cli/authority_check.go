@@ -115,10 +115,9 @@ withheld, once niwa authority change has withheld an authority. For a
 session niwa didn't dispatch, in an instance with no dispatch marker, the
 answer also gives this host's machine identity and the instance's created
 time, the two values a machine config's [[instance_roles]] entry names,
-and, for
-a session niwa didn't dispatch whose project directory is the instance
-root, the session's own id from its Claude Code session record and whether
-the root binding names it.
+and, for a session niwa didn't dispatch whose project directory is the
+instance root, the session's own id from its Claude Code session record
+and whether the root binding names it.
 
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":

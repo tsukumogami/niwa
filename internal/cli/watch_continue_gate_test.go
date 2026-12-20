@@ -473,10 +473,10 @@ func TestContinueReview_MissingDigestDefers(t *testing.T) {
 	before := f.recordBytes(t)
 
 	// The sweep.
-	if recordContinuable(defaultJobsDir(), rec, timeNow(), f.plan.sandbox) {
+	if recordContinuable(defaultJobsDir(), rec, timeNow(), f.plan.sandbox, nil) {
 		t.Error("recordContinuable accepted a record with no settings digest")
 	}
-	live, continuable, err := liveStagedSessions(f.root, f.plan.sandbox)
+	live, continuable, err := liveStagedSessions(t.Context(), f.root, f.plan.sandbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestContinueReview_SavedOptionsRecheck(t *testing.T) {
 		f := newWatchContinueFixture(t, true, nil)
 		reads := 0
 		recheck(t, func() bool { reads++; return reads > 1 })
-		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox) {
+		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox, nil) {
 			t.Fatal("the sweep refused the record; the first read should pass")
 		}
 		before := f.recordBytes(t)
@@ -558,7 +558,7 @@ func TestContinueReview_SavedOptionsRecheck(t *testing.T) {
 	t.Run("changed_after_stop", func(t *testing.T) {
 		f := newWatchContinueFixture(t, true, nil)
 		recheck(t, func() bool { return claudestub.Count(f.calls(t), "stop") > 0 })
-		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox) {
+		if !recordContinuable(defaultJobsDir(), f.loadRecord(t), timeNow(), f.plan.sandbox, nil) {
 			t.Fatal("the sweep refused the record before any stop")
 		}
 		before := f.recordBytes(t)
@@ -567,6 +567,62 @@ func TestContinueReview_SavedOptionsRecheck(t *testing.T) {
 		f.assertGateRefused(t, out, err, watchDeferSavedOptions, before)
 		if n := claudestub.Count(f.calls(t), "stop", watchCharShortID); n != 1 {
 			t.Errorf("stops = %d, want 1 (the change came after the stop)", n)
+		}
+	})
+}
+
+// TestContinueReview_DraftUnreadableDefers: a draft that is there but can't
+// be read defers the continuation with draft-unreadable before the pending
+// marker is written: no record write, no wake.
+func TestContinueReview_DraftUnreadableDefers(t *testing.T) {
+	t.Run("continueReview", func(t *testing.T) {
+		f := newWatchContinueFixture(t, false, nil)
+		writeReviewDraft(t, f.inst, "LGTM\n", timeNow())
+		failDraftReads(t)
+		before := f.recordBytes(t)
+
+		out, _, err := f.run(t)
+		f.assertGateRefused(t, out, err, watchDeferDraftUnreadable, before)
+	})
+
+	t.Run("preWake", func(t *testing.T) {
+		f := newWatchContinueFixture(t, false, nil)
+		writeReviewDraft(t, f.inst, "LGTM\n", timeNow())
+		failDraftReads(t)
+		before := f.recordBytes(t)
+		writes := 0
+		prev := saveStagedRecordFunc
+		saveStagedRecordFunc = func(root string, rec watch.StagedRecord) error {
+			writes++
+			return prev(root, rec)
+		}
+		t.Cleanup(func() { saveStagedRecordFunc = prev })
+
+		opts, err := readSavedOptionsFunc(defaultJobsDir(), watchCharSessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wc := &watchContinuation{
+			root: f.root, pr: watchCharPR, rec: f.loadRecord(t), inst: f.inst,
+			head:    github.PullHead{SHA: watchCharHeadSHA, CloneURL: watchCharCloneURL},
+			sandbox: f.plan.sandbox, stderr: io.Discard,
+		}
+		err = wc.preWake(t.Context(), workerSnapshot{Options: opts})
+		var de *watchDeferError
+		if !errors.As(err, &de) || de.State != watchDeferDraftUnreadable {
+			t.Fatalf("preWake = %v, want a %s refusal", err, watchDeferDraftUnreadable)
+		}
+		if wc.marked || writes != 0 {
+			t.Errorf("preWake marked the record pending (marked %v, %d writes)", wc.marked, writes)
+		}
+		if wc.draftBeforeDigest != "" || !wc.draftBeforeAt.IsZero() {
+			t.Errorf("preWake kept a delivery read: digest %q at %v", wc.draftBeforeDigest, wc.draftBeforeAt)
+		}
+		if got := f.recordBytes(t); string(got) != string(before) {
+			t.Errorf("preWake changed the staged record:\n before %s\n after  %s", before, got)
+		}
+		if strings.Contains(de.Reason, "LGTM") {
+			t.Errorf("the defer reason quotes the draft: %q", de.Reason)
 		}
 	})
 }

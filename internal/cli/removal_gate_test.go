@@ -3,10 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -651,12 +654,14 @@ func backstopBudgetInstances(t *testing.T, root string) {
 // never answers in time, and checks that three runs were cut by their timeout
 // and kept their instances, and the fourth kept its instance without running
 // because the step's time ran out. firstTimeout is what the first two lines
-// name; the third run's timeout is whatever was left of the budget.
-func checkBackstopBudget(t *testing.T, root, runLog, firstTimeout string, maxElapsed time.Duration) {
+// name; thirdTimeout is what the third names, or empty when whatever was left
+// of the budget on the real clock can't be known exactly.
+func checkBackstopBudget(t *testing.T, root, firstTimeout, thirdTimeout string, maxElapsed time.Duration) {
 	t.Helper()
 	destroyed := stubDestroyAll(t)
 	out := captureReapStderr(t)
 
+	before := configuredCommandStarts.Load()
 	start := time.Now()
 	n, err := reapBackstop(root, t.TempDir(), time.Now())
 	if err != nil {
@@ -680,6 +685,9 @@ func checkBackstopBudget(t *testing.T, root, runLog, firstTimeout string, maxEla
 			if i < 2 && !strings.HasSuffix(line, "timed out after "+firstTimeout) {
 				t.Errorf("line %d = %q, want it cut at %s", i, line, firstTimeout)
 			}
+			if i == 2 && thirdTimeout != "" && !strings.HasSuffix(line, "timed out after "+thirdTimeout) {
+				t.Errorf("line %d = %q, want it cut at the %s left of the budget", i, line, thirdTimeout)
+			}
 		case strings.Contains(line, "time ran out"):
 			ranOut++
 		default:
@@ -689,35 +697,174 @@ func checkBackstopBudget(t *testing.T, root, runLog, firstTimeout string, maxEla
 	if timedOut != 3 || ranOut != 1 || !strings.Contains(kept[3], "time ran out") {
 		t.Errorf("timed out %d, time ran out %d, want 3 then 1:\n%s", timedOut, ranOut, out.String())
 	}
-	if runs := onReapRuns(t, runLog); len(runs) != 3 {
-		t.Errorf("the command started %d times, want 3 (the fourth must not start)", len(runs))
+	if runs := configuredCommandStarts.Load() - before; runs != 3 {
+		t.Errorf("the command started %d times, want 3 (the fourth must not start)", runs)
 	}
 }
 
-// TestRemovalGate_BackstopBudget is the criterion as written: no timeout
-// declared, so each run gets the 10-second default, and four targets whose
-// command sleeps 12 seconds. The first three runs are cut and keep their
-// instances; the fourth doesn't start, since the 30-second budget is spent.
+// TestRemovalGate_BackstopBudget is the rule with nothing replaced: the real
+// clock, the real kill, the 30-second budget, and no timeout declared, so each
+// run gets the 10-second default. The first three runs are cut and keep their
+// instances; the fourth doesn't start, since the budget is spent. The command
+// is an exec, so a sleep that ended early would show as a signal or an exit
+// status on its own spare line rather than as a shell that carried on and
+// exited 0. A pass that ignored the budget would run all four for 10 seconds
+// each, which is where the limit on the elapsed time comes from.
 func TestRemovalGate_BackstopBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("takes 30 seconds")
 	}
 	root := setupHookWorkspace(t, true)
 	backstopBudgetInstances(t, root)
-	runLog := filepath.Join(t.TempDir(), "runs.log")
-	appendBeforeRemoveConfig(t, root, fmt.Sprintf(`command = "echo run >> '%s'; sleep 12; exit 0"`, runLog))
-	checkBackstopBudget(t, root, runLog, "10s", 33*time.Second)
+	appendBeforeRemoveConfig(t, root, `command = "exec sleep 300"`)
+	checkBackstopBudget(t, root, "10s", "", 40*time.Second)
 }
 
 // TestRemovalGate_BackstopBudgetScaled is the same rule at a scale fast
-// enough for every run: a 3-second budget and a 1-second timeout.
+// enough for every run: a 2.5-second budget and a 1-second timeout, so the
+// third run gets exactly the 500ms left. The budget is counted on a clock that
+// moves one timeout per started run, so how long niwa takes between the runs
+// on a loaded host can't use up a run's turn;
+// TestRemovalGate_BudgetCountsTimeBetweenRuns covers that time. The limit on
+// the elapsed time only tells a pass that cut its runs from one that waited
+// for a 300-second sleep.
 func TestRemovalGate_BackstopBudgetScaled(t *testing.T) {
 	prev := defaultRemovalGateBudget
-	defaultRemovalGateBudget = 3 * time.Second
+	defaultRemovalGateBudget = 2500 * time.Millisecond
 	t.Cleanup(func() { defaultRemovalGateBudget = prev })
+	base, before := time.Now(), configuredCommandStarts.Load()
+	stubRemovalGateClock(t, func() time.Time {
+		return base.Add(time.Duration(configuredCommandStarts.Load()-before) * time.Second)
+	})
 	root := setupHookWorkspace(t, true)
 	backstopBudgetInstances(t, root)
-	runLog := filepath.Join(t.TempDir(), "runs.log")
-	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = \"echo run >> '%s'; sleep 5; exit 0\"\ntimeout = \"1s\"", runLog))
-	checkBackstopBudget(t, root, runLog, "1s", 6*time.Second)
+	appendBeforeRemoveConfig(t, root, "command = \"exec sleep 300\"\ntimeout = \"1s\"")
+	checkBackstopBudget(t, root, "1s", "500ms", 60*time.Second)
+}
+
+// stubRemovalGateClock counts gates' budgets on now for the test.
+func stubRemovalGateClock(t *testing.T, now func() time.Time) {
+	t.Helper()
+	prev := removalGateNow
+	removalGateNow = now
+	t.Cleanup(func() { removalGateNow = prev })
+}
+
+// TestRemovalGate_BudgetCountsTimeBetweenRuns: the budget is wall time from
+// the pass's first run, so niwa's own work between two runs spends it too. The
+// first run allows its path at once; the clock then passes the budget with
+// nothing running, and the second path is kept without being asked about,
+// though the command would have allowed it.
+func TestRemovalGate_BudgetCountsTimeBetweenRuns(t *testing.T) {
+	now := time.Now()
+	stubRemovalGateClock(t, func() time.Time { return now })
+	root := setupHookWorkspace(t, true)
+	appendBeforeRemoveConfig(t, root, `command = "exit 0"`)
+	gate := newRemovalGate(root, removeStepReap, &bytes.Buffer{})
+
+	if allowed, reason := gate.check(filepath.Join(root, "test-ws-first"), nil); !allowed {
+		t.Fatalf("the first path was kept: %s", reason)
+	}
+	now = now.Add(defaultRemovalGateBudget)
+	before := configuredCommandStarts.Load()
+	allowed, reason := gate.check(filepath.Join(root, "test-ws-late"), nil)
+	if allowed || !strings.Contains(reason, "time ran out") {
+		t.Errorf("late path: allowed %v, reason %q; want it kept because the time ran out", allowed, reason)
+	}
+	if runs := configuredCommandStarts.Load() - before; runs != 0 {
+		t.Errorf("the command started %d times after the budget was spent, want 0", runs)
+	}
+}
+
+// TestRemovalGate_ExitZeroDuringTheKillKeeps: a shell that exits 0 while its
+// timeout's kill is under way never answered in time, so its instance is kept.
+// The stubbed kill lets the shell go, waits until it has exited and been
+// reaped, and then returns what a real kill can return at that point: nil when
+// its signal was sent just before the exit, ESRCH when the group was already
+// gone.
+func TestRemovalGate_ExitZeroDuringTheKillKeeps(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		killErr error
+	}{
+		{"signal sent", nil},
+		{"group already gone", syscall.ESRCH},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := setupHookWorkspace(t, true)
+			inst := backstopInstance(t, root, dispInstOld)
+			destroyed := stubDestroyAll(t)
+			out := captureReapStderr(t)
+			release := filepath.Join(t.TempDir(), "release")
+			appendBeforeRemoveConfig(t, root, fmt.Sprintf(
+				"command = \"while [ ! -e '%s' ]; do sleep 0.05; done; exit 0\"\ntimeout = \"1s\"", release))
+
+			var reaped atomic.Bool
+			prev := killConfiguredCommand
+			killConfiguredCommand = func(shellPid int) error {
+				if err := os.WriteFile(release, nil, 0o644); err != nil {
+					t.Error(err)
+				}
+				for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					if errors.Is(syscall.Kill(shellPid, 0), syscall.ESRCH) {
+						reaped.Store(true)
+						return c.killErr
+					}
+				}
+				return prev(shellPid)
+			}
+			t.Cleanup(func() { killConfiguredCommand = prev })
+
+			n, err := reapBackstop(root, t.TempDir(), time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reaped.Load() {
+				t.Fatal("the shell didn't exit during the kill, so this run shows nothing")
+			}
+			if n != 0 || len(*destroyed) != 0 {
+				t.Errorf("reclaimed %d, destroyed %v; want %s kept", n, *destroyed, inst)
+			}
+			if kept := keptLines(out.String()); len(kept) != 1 || !strings.Contains(kept[0], "timed out after 1s") {
+				t.Errorf("spare lines = %q, want one naming the timeout", kept)
+			}
+		})
+	}
+}
+
+// TestRemovalGate_TimeoutKillsTheGroup: the kill niwa ships leaves no process
+// of a timed-out run's group behind, the shell's background child included.
+// The wrapper only holds the kill until that child is up, so a loaded host
+// can't cut the run before there is a group to kill, and then calls the
+// shipped kill.
+func TestRemovalGate_TimeoutKillsTheGroup(t *testing.T) {
+	root := setupHookWorkspace(t, true)
+	up := filepath.Join(t.TempDir(), "up")
+	appendBeforeRemoveConfig(t, root, fmt.Sprintf(
+		"command = \"(: > '%s'; exec sleep 300) & exec sleep 300\"\ntimeout = \"1s\"", up))
+	var shell atomic.Int64
+	shipped := killConfiguredCommand
+	killConfiguredCommand = func(shellPid int) error {
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(up); err == nil {
+				shell.Store(int64(shellPid))
+				break
+			}
+		}
+		return shipped(shellPid)
+	}
+	t.Cleanup(func() { killConfiguredCommand = shipped })
+	gate := newRemovalGate(root, removeStepReap, &bytes.Buffer{})
+
+	if allowed, reason := gate.check(filepath.Join(root, "test-ws-slow"), nil); allowed || !strings.Contains(reason, "timed out after 1s") {
+		t.Errorf("allowed %v, reason %q; want it kept on the timeout", allowed, reason)
+	}
+	pgid := int(shell.Load())
+	if pgid == 0 {
+		t.Fatal("the background child never started, so this run shows nothing")
+	}
+	if !pgidGone(pgid) {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		t.Errorf("process group %d outlived the timeout", pgid)
+	}
 }

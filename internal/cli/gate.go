@@ -595,10 +595,14 @@ func newGateContext(dir, sessionID string) *gateContext {
 		// The machine config is read on its own here, since the setting
 		// for this case lives there. A missing file gives the default; one
 		// that exists and can't be read or parsed closes the reads, since
-		// it may hold "closed".
+		// it may hold "closed". A dangling symlink at the path exists too,
+		// though the load reads it as missing, so the path is checked with
+		// Lstat first.
 		g.failureMode = gate.PolicyFailureClosed
-		if global, gerr := config.LoadGlobalConfig(); gerr == nil && global != nil {
-			g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+		if path, perr := config.GlobalConfigPath(); perr == nil && !machineConfigDangling(path) {
+			if global, gerr := config.LoadGlobalConfigFrom(path); gerr == nil && global != nil {
+				g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+			}
 		}
 	} else {
 		if g.root == "" {
@@ -608,6 +612,11 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.failureMode = gate.PolicyFailureReads
 		if layers.global != nil {
 			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
+		}
+		// The layers read a dangling symlink at the machine config path as
+		// a missing file; it isn't one, and it may point at "closed".
+		if path, perr := config.GlobalConfigPath(); perr == nil && machineConfigDangling(path) {
+			g.failureMode = gate.PolicyFailureClosed
 		}
 		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
@@ -620,6 +629,29 @@ func newGateContext(dir, sessionID string) *gateContext {
 		}
 	}
 	return g
+}
+
+// machineConfigDangling reports whether something exists at path or at a
+// directory above it (a symlink, say) though it can't be followed: the load
+// would read the file as missing and give the default, but it may not be.
+// The directories are checked up to the account's home, or to the
+// filesystem root for a path outside it, so a dangling ~/.config or
+// $XDG_CONFIG_HOME counts as one at the file does.
+func machineConfigDangling(path string) bool {
+	home, _ := os.UserHomeDir()
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if home != "" && p == filepath.Clean(home) {
+			return false
+		}
+		if _, err := os.Lstat(p); err == nil {
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				return true
+			}
+		}
+		if parent := filepath.Dir(p); parent == p {
+			return false
+		}
+	}
 }
 
 // harnessEnvName is the variable niwa dispatch reads its harness from.
@@ -736,6 +768,29 @@ func (g *gateContext) policyFailure() gateRoute {
 	return gateRoute{failure: gate.FailurePolicy, cause: g.policyErr.Error()}
 }
 
+// parallelConfigDirs are the config directories GNU parallel would take
+// from the hook's environment, which is the session's: $PARALLEL_HOME,
+// $XDG_CONFIG_HOME/parallel and each $XDG_CONFIG_DIRS entry's parallel.
+// Relative and empty values are skipped.
+func parallelConfigDirs() []string {
+	var out []string
+	add := func(p string) {
+		if filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	add(os.Getenv("PARALLEL_HOME"))
+	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+		add(filepath.Join(x, "parallel"))
+	}
+	for _, d := range filepath.SplitList(os.Getenv("XDG_CONFIG_DIRS")) {
+		if filepath.IsAbs(d) {
+			add(filepath.Join(d, "parallel"))
+		}
+	}
+	return out
+}
+
 // pathEnv is what the protected-path resolver needs about this host.
 func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	niwaBin, _ := os.Executable()
@@ -748,15 +803,16 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	}
 	accountHome, _ := callerplace.AccountHome()
 	return gate.PathEnv{
-		AccountHome:     accountHome,
-		NiwaConfigDir:   niwaConfigDir,
-		WorkspaceRoot:   g.root,
-		Instance:        g.found.Instance,
-		Home:            userHomeDir(),
-		ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"),
-		PATH:            filepath.SplitList(os.Getenv("PATH")),
-		NiwaBin:         niwaBin,
-		Cwd:             cwd,
+		ParallelConfigDirs: parallelConfigDirs(),
+		AccountHome:        accountHome,
+		NiwaConfigDir:      niwaConfigDir,
+		WorkspaceRoot:      g.root,
+		Instance:           g.found.Instance,
+		Home:               userHomeDir(),
+		ClaudeConfigDir:    os.Getenv("CLAUDE_CONFIG_DIR"),
+		PATH:               filepath.SplitList(os.Getenv("PATH")),
+		NiwaBin:            niwaBin,
+		Cwd:                cwd,
 	}
 }
 
@@ -778,6 +834,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		opts := policy.ShellopsOptions()
 		opts.Identify = shellops.NewFileIdentify(os.Getenv("PATH"), cwd)
 		opts.Cwd = cwd
+		if len(opts.SourcedKeepsDir) > 0 {
+			opts.RepoRoot = gate.RepoRoot(cwd)
+		}
+		opts.Home = env.Home
+		opts.HomeOf = gate.LookupHome
 		opts.Shell = os.Getenv("CLAUDE_CODE_SHELL")
 		if opts.Shell == "" {
 			opts.Shell = os.Getenv("SHELL")
@@ -827,13 +888,21 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		if !ok {
 			return gateRoute{failure: gate.FailurePayload}
 		}
-		if gate.ProtectedWrite(p, env) {
+		// A path starting with ~ is expanded as the shell would; one whose
+		// tilde can't be expanded counts as protected. The path as given is
+		// checked too, against the working directory, since a tool may take
+		// it literally: a directory named ~ there is then where it writes.
+		expanded, known := gate.ExpandTilde(p, env)
+		if !known || gate.ProtectedWrite(expanded, env) || expanded != p && gate.ProtectedWrite(p, env) {
 			if g.policyErr != nil {
 				return g.policyFailure()
 			}
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
-			if gate.WakeWrite(p, env) {
+			switch {
+			case known && gate.WakeWrite(expanded, env):
 				op.Reason = gate.ReasonWakeFiles
+			case known && gate.ParallelConfigWrite(expanded, env):
+				op.Reason = gate.ReasonParallelConfig
 			}
 			in.Operations = []shellops.Operation{op}
 		}

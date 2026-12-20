@@ -56,6 +56,10 @@ type watchContinueSetup struct {
 	// with the stage's digest unless OmitDigest is set.
 	Record     watch.StagedRecord
 	OmitDigest bool
+	// OmitLaunchDigest leaves the record's launch options digest empty, as
+	// a record staged before niwa kept one; otherwise it is the digest of the
+	// session's saved options.
+	OmitLaunchDigest bool
 }
 
 // watchContinueFixture is a staged review whose session is live and idle at
@@ -179,6 +183,14 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 
 	if setup.Session.Respawn == nil {
 		setup.Session.Respawn = watchReviewLaunch(f.inst, watchContinueHandle, "p", "", sandbox, watchLaunchEnv(root, setup.Record.ReapKey)).Passthrough
+	}
+	// The launch options digest a stage records of the saved options, so a
+	// pass finds nothing to backfill and a record the pass leaves alone
+	// keeps every byte.
+	if setup.Record.LaunchOptionsDigest == "" && !setup.OmitLaunchDigest {
+		if d, err := watch.LaunchOptionsDigest(setup.Session.Respawn); err == nil {
+			setup.Record.LaunchOptionsDigest = d
+		}
 	}
 	if err := stub.AddSession(setup.Session); err != nil {
 		t.Fatal(err)

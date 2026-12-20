@@ -232,6 +232,10 @@ type Policy struct {
 	ProtectedBranches []string
 	// Tools is the tool-server table.
 	Tools Tools
+	// SourcedKeepsDir is the base config's [gate] sourced_keeps_dir: files
+	// that only set the environment when sourced, so the directory stays
+	// known after them. An overlay can't set it.
+	SourcedKeepsDir []string
 	// ExemptInstances lists the instance directory names whose merges the
 	// machine config exempts for sessions niwa didn't dispatch.
 	ExemptInstances []string
@@ -383,6 +387,7 @@ func (p Policy) ShellopsOptions() shellops.Options {
 		Scripts:           scripts,
 		ReleaseWorkflows:  append([]string(nil), p.ReleaseWorkflows...),
 		ProtectedBranches: append([]string(nil), p.ProtectedBranches...),
+		SourcedKeepsDir:   append([]string(nil), p.SourcedKeepsDir...),
 	}
 }
 

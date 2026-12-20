@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -351,9 +350,9 @@ func sessionWorkspaceRoot(verb, flag string, wsSet bool, wsValue string) (string
 	if wsSet {
 		return resolveWorkspaceFlag(wsValue)
 	}
-	cwd, err := os.Getwd()
+	cwd, err := resolvedCwd()
 	if err != nil {
-		return "", fmt.Errorf("niwa: error: getting working directory: %w", err)
+		return "", fmt.Errorf("niwa: error: %w", err)
 	}
 	class, err := workspace.ClassifyCwd(cwd)
 	if err != nil {

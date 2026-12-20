@@ -287,7 +287,9 @@ credentials it finds under your `HOME`.
 ### When the PR moves
 
 When the PR gets a new head and its review session is still live and idle,
-the pass continues the review in that same session. It reads the PR's
+the pass continues the review in that same session. Idle is retask's rule: a
+review whose job state still reads `working` after its turn counts when Claude
+Code's listing agrees that it's idle and nothing is in flight. It reads the PR's
 refreshed metadata and diff from GitHub first, so a GitHub failure leaves
 the session running and the pass tries again later. Then it stops the
 session, fetches the new head into `pr-clone/`, replaces `pr-context/`
@@ -329,6 +331,12 @@ you dismiss the session, then replaced by a fresh review if the PR still
 asks for yours. When GitHub's compare fails, so the pass can't tell which
 way the head moved, it prints an `unconfirmed-head` line, leaves the
 session alone and asks again on the next pass.
+
+Just before the wake the pass reads the review's draft, so it can later
+tell the resumed turn's draft from the one it was given. When the draft is
+there but can't be read, it prints a `draft-unreadable` line, writes
+nothing to the staged record, sends no prompt and tries again on the next
+pass.
 
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
@@ -452,6 +460,40 @@ it prints `nothing staged`. `--json` prints the same rows as one
 `niwa.watch.staged/v1` document; see
 [program results](program-results.md#niwawatchstagedv1).
 
+## Reading a review's draft
+
+`niwa watch draft` prints what a staged review drafted, without opening its
+instance or attaching to its session:
+
+```
+$ niwa watch draft watch_acme_widgets_45
+draft is out of date: it was written for 1f3c9a0e..., and the pull request's head is now 8d27b4c1... as of the last watch pass
+The retry loop in fetch.go never backs off...
+```
+
+Name the review by its handle, its Claude Code session id or its short id.
+Every registered workspace is searched, so it works from anywhere. A name
+that matches reviews in two workspaces is refused with `ambiguous-target`,
+naming both; pass the session id instead, since it names one session.
+
+The out-of-date line comes first when the last pass saw the pull request's
+head move past the commit the draft was written for. The draft was written
+by a session that read the pull request's own text, so niwa cleans it before
+printing: escape sequences, control characters other than newline and tab,
+bidi marks and zero-width characters are removed. It reads only a regular
+file inside the review's instance, with no link followed anywhere in its
+path, and at most its first 1 MiB. A review with no draft yet says so and
+exits 1. A draft that is there but can't be read is refused with
+`draft-unreadable` and exits 8, printing none of it, so it's never taken for
+no draft or an empty one; `niwa sessions --json` marks the same review with
+`draft_unreadable`.
+
+Like the list, it reads only niwa's records and the draft file: no network
+call, no koto call and no lock. `--json` prints one `niwa.watch.draft/v1`
+document; see [program results](program-results.md#niwawatchdraftv1).
+`niwa sessions <handle>` shows the review's mode and when a person last
+typed in it, and `niwa sessions <handle> --last-message` its last reply.
+
 ## Pausing staging
 
 `niwa watch pause` stops new staging in the workspace until
@@ -526,18 +568,35 @@ For each review, in that order, discard:
 1. takes the review instance's lock, so it never races a resume, destroy or
    reap acting on the instance;
 2. runs the workspace's pre-removal command (`[session.before_remove]`);
-3. stops the review's Claude Code session if it's running, then removes it
-   from the agent view with `claude rm`, never with the option that throws
-   away unpushed work;
-4. waits, for at most 10 seconds, for the stopped session's own processes
+3. asks niwa's removal rule about the instance and the session's job
+   directory, which `claude rm` deletes. Only the check for live processes
+   is left out, since the session may still be running;
+4. stops the review's Claude Code session if it's running and asks the rule
+   again, in case the session wrote something before it stopped;
+5. removes the session from the agent view with `claude rm`, never with the
+   option that throws away unpushed work;
+6. waits, for at most 10 seconds, for the stopped session's own processes
    to leave the instance (see below);
-5. destroys the instance and deletes the staged record, as a pass does for
-   a review whose session is gone.
+7. asks the whole rule once more, about the instance alone now that the job
+   directory is gone, destroys the instance and deletes the staged record, as
+   a pass does for a review whose session is gone.
 
 Nothing is forced. A review is kept, with its record, and reported with the
 reason when another niwa command holds its instance, its record holds no
-session id, the pre-removal command refuses it, or Claude Code won't stop or
-remove its session; discard goes on to the rest and exits 1 at the end.
+session id, the pre-removal command refuses it, the removal rule keeps it or
+can't be asked, or Claude Code won't stop or remove its session; discard goes
+on to the rest and exits 1 at the end. So a commit nobody pushed, in the
+instance or in the session's job directory, keeps the whole review. One kept
+at step 3 hasn't been touched, its session included. If another command
+removed the instance in the meantime and the job directory is still there,
+discard keeps the review too, since the rule can't judge that directory
+alone: take what you want from it and dismiss the session in `claude agents`,
+and the next pass removes the record.
+
+When the instance can't be destroyed, discard reports the error, keeps the
+staged record and the session's mapping, and exits 1. The session is already
+gone by then.
+
 Before anything is removed, each record's handle must be a safe handle and
 its instance must be one of the workspace's instances, so a hand-edited
 record can't point discard at another directory; a record that fails either
@@ -626,10 +685,10 @@ unchanged, and asked the same way after the wait:
 niwa watch: staged review for acme/api#12 (handle watch_acme_api_12): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
 ```
 
-When niwa's removal rule keeps an instance, the session is already gone, so
-the record is still deleted and the review counts as discarded; the line
-says the rule kept its instance, and the instance waits for the normal
-lifecycle to reap it.
+When only that last time keeps the instance, for a process still running in
+it, say, the session is already gone, so the record is still deleted and the
+review counts as discarded; the line says the rule kept its instance, and the
+instance waits for the normal lifecycle to reap it.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again. Once it gets a new head, a pass
@@ -1311,8 +1370,9 @@ no open time, so they rank after the ready pull requests that have one.
 `niwa watch discard --source documents` discards every undecided document
 session the way it discards reviews, and removes each one's koto store with
 its record. It leaves a decided one untouched, and the next pass cleans it
-up by its outcome. A session's decision can only be read once the session
-has stopped, so discard stops and removes the session first. If the store
+up by its outcome. The removal rule is asked first here too, so a session it
+keeps is left whole. A session's decision can only be read once the session
+has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded

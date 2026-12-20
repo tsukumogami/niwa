@@ -260,6 +260,13 @@ shows, dispatched or not, and records a session it didn't dispatch with
 Alerting covers only sessions the runner's listing shows: a Claude Code
 session that isn't in the listing gets no alert.
 
+The wake pass sends its own alerts over the same route, for a session
+still running past three passes with a met wait, a lost wake and the wake
+limit (see [waking a session whose wait came
+true](#waking-a-session-whose-wait-came-true)). Those always withhold text,
+whatever the route says, and each goes out once: no repeats and no cleared
+message. Their marks live under `~/.niwa/wake/alerts/`, not here.
+
 ### Testing and removing the route
 
 ```
@@ -433,6 +440,15 @@ The watcher reads, for each watched session:
   `rate_limit`, `server_error`, `invalid_request` or
   `authentication_failed` error line. Message text is never read, with one
   exception below.
+- **The pending tool calls**, for a live row waiting on a permission prompt or
+  a question dialog: the calls the transcript's last turn made that no result
+  answers. The last 64 KiB is read first. When that doesn't reach the start of
+  the last reply, twice as much is read, and so on up to 4 MiB; the startup
+  context ahead of a session's first reply is often a few hundred kilobytes.
+  All the reads are of the file as it stood when it was opened. Calls still
+  out of reach at 4 MiB are unreadable, never none. The watcher keeps the
+  answer while the file's size and modification time are unchanged, so a
+  session that waits for hours is read once.
 - **The relaunch note**, for a live row whose transcript grew since the last
   recorded pass. The runner writes no settle for a session whose process
   dies mid-run. When it relaunches the session under the same id, it writes
@@ -1486,10 +1502,11 @@ niwa placed you as a person. A marker that doesn't record a person reads as
 off. `niwa wake off`, open to every caller, removes it.
 
 **With the switch off.** A wake that's due for a stopped session isn't sent;
-it's held. A session still running is refused with `running` before the
-switch is read, so nothing is held for it. Under the instance's lock, the
-wake still reads the stopped session's wait, and when an item is
-met it writes the session's record as `held`, with the reason `switch-off`,
+it's held. A session still running never reaches the switch: a live idle
+one is held `running` (see "A session still running" below), and one
+mid-turn or waiting on a person is refused, with nothing held. Under the
+instance's lock, the wake still reads the stopped session's wait, and when
+an item is met it writes the session's record as `held`, with the reason `switch-off`,
 the wait id, the met items and `held_since`, the time it was first held. The
 wake log gets one `held` line, and a later pass that holds the same wait for
 the same reason adds none. A wait that isn't met, or can't be told, is refused
@@ -1510,7 +1527,7 @@ switch: off; nobody has turned the wake pass on for this host
 With the switch on, its first line names who turned it on, the principal and
 when. A marker that doesn't record a person reads `switch: off; the marker
 can't be read as a person's` with the reason. There's one line for each
-dispatched session that has a record: its state, the reason when there is
+session that has a record: its state, the reason when there is
 one, the wait id and the time of its last change. A held line ends with what
 releases the hold, as below.
 
@@ -1548,8 +1565,8 @@ wait: the session is left alone and the wake log gets a `cant-tell` line. The
 `needs.sh` wrapper above works here unchanged, since koto prints the same
 document for both reads.
 
-**What a pass does.** For every dispatched session of every registered
-workspace, the pass reads its wait. A wait in effect with a met item, whose
+**What a pass does.** For every dispatched session and `niwa watch` review
+of every registered workspace, the pass reads its wait. A wait in effect with a met item, whose
 record doesn't show it woken already, is handed to retask's core as caller
 `wake`. Under the instance's lock, the wake reads the session's record, its
 state, its wait, the limits (see [when a session is
@@ -1557,7 +1574,7 @@ held](#when-a-session-is-held) below) and the switch before it stops or sends
 anything, and reads the record, the wait, two of the limits and the switch
 once more just before the send, and only then claims the wait in the
 session's record. It wakes only a stopped session: one still running is left
-alone and never stopped (a live idle one is refused with `running`). A
+alone and never stopped (a live idle one is held `running`, as below). A
 session whose instance lock another niwa command holds is refused, with no
 record written, and a later pass tries again. The turn reads:
 
@@ -1655,6 +1672,57 @@ fails its strict read refuses the wake as `cant-tell`. A transcript that
 can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
 a turn that would release it.
 
+**A session still running.** The pass never stops a live session: a stop
+would kill whatever background work keeps it up. When the job listing shows
+a session live and idle and an item of its wait is met, the wake reads the
+wait under the instance's lock and holds the record `running`, with the
+wait id, the met items and `held_since`, and sends nothing. This comes where
+the state check is, after the record and the wait and before the limits
+above, so the switch isn't read for it. A wait that isn't met, has changed
+or can't be told is refused as usual, with no hold. A session busy mid-turn
+is still refused `busy`, and one waiting on a person is refused. Once the
+session's process ends and it reads as stopped, the next pass wakes it as
+any stopped session, under the same limits.
+
+A session held `running` for the same wait for six minutes or more since
+`held_since`, still live and idle with an item still met, is marked
+`running-overdue`. Six minutes is three times the pass's two-minute
+interval, a constant with no configuration key. It's time that decides, not
+a count of passes: two passes run back to back can't mark a session
+overdue, and a slower timer marks it on its first pass after the six
+minutes. The mark keeps the `running` hold's `held_since`, so the time shown
+is when the session was first held, and a later pass that still finds it
+live keeps it `running-overdue`. A newer wait id starts a new `running`
+hold, and a read that can't tell leaves the record as it stands. The owner
+can look at the session and end what keeps it running, or let it go on;
+send the turn by hand with `niwa retask`, which stops the session and kills
+its background work; or end the session with `niwa stop`. The pass alerts a
+person once about it, as below.
+
+**A niwa watch review.** The pass finds a review through its `watch`
+session mapping, and acts on it only through the record `niwa watch`
+staged when it started the review: a mapping that no staged record names,
+or whose instance isn't the record's, is skipped with a line and never
+reaches retask's core. The wake can't deliver a turn to a review yet, so a
+review whose wait has a met item is held `review-path-missing`, with the
+wait id, the met items and `held_since`, and sends nothing. It's handed to
+retask's core like any session, and the core's review guard runs first,
+before the instance lock: a staged record with no session id is refused
+`no-session-id`, one with no launch options digest or settings digest
+`invalid-record`, saved options that don't match the record's launch options
+digest `options-drift`, and instance settings that don't match its settings
+digest `settings-drift`, each with nothing sent. The wake makes no review call
+of its own. The hold comes after the guard, right after the wait is read, before the running hold, the limits and the
+switch: a stopped review and a live idle one are both held
+`review-path-missing`, and a review busy mid-turn is still refused `busy`.
+A wait that isn't met, has changed or can't be told is refused as usual.
+`niwa watch` continues the review on its own trigger, as it always has, and
+`niwa wake status` says so:
+
+```text
+4b1c0000-2222-4222-8222-222222222222: held (review-path-missing) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review, which the wake can't deliver to yet; niwa watch continues it on its own trigger
+```
+
 **Eight at once.** A pass reads every session's wait first, one at a time,
 and only then acts. Every due wake goes through retask's path, so each hold
 is written under the instance's lock with its own reason. At most eight run
@@ -1666,14 +1734,24 @@ a wake that ends up sending nothing hands its back. The order decides who
 sends: a session whose last log line is `deferred` for the same wait goes
 before every other, oldest line first; then the earliest met `time` item;
 then waits with no met `time` item, by session id. Wakes start in that
-order, and though they run at the same time, a wake waits to take its slot
-until every wake before it has taken one or ended without reaching that
+order, and though they run at the same time, a wake takes its slot only
+once every wake before it has taken one or ended without reaching that
 step, so the eight go to the first eight in order that get that far, however
-long each takes. A slot handed back goes to the next wake still waiting.
-A wake that finds the eight taken claims nothing, is logged `deferred` with
-the reason `pass-full`, gets a line on the pass's output, and goes first on
-the next pass. So does a wake still waiting on an earlier one after the
-pass's 60-second budget, so one stuck wake can't hold up the pass.
+long each takes. A slot handed back goes to the next wake that asks.
+
+A wake never waits for its slot under the instance's lock. When one reaches
+its slot while a wake before it hasn't settled, it ends that run inside the
+pass, writing no record and no log line, and lets go of the lock. It waits
+for the earlier wakes outside the lock, then runs again from the start, so
+the record, the wait, every limit and the quiet period are read again. It
+runs again at most three times, and waits at most the pass's 60-second
+budget in all. While it waits, another niwa command can take that
+instance's lock. Once the budget has run out, a wake still waiting takes a
+free slot out of order and sends, so one stuck wake can't hold up the pass
+or cost a later one its turn. A wake that finds all eight taken claims
+nothing, is logged `deferred` with the reason `pass-full`, gets a line on
+the pass's output, and goes first on the next pass. So `pass-full` always
+means all eight slots were taken.
 
 `niwa wake status` says what releases each hold, and shows a session whose
 last log line is a refusal or a deferral the record doesn't already show
@@ -1682,23 +1760,70 @@ past:
 ```text
 4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
 4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; a person stopped it with niwa stop, and their next turn in the session releases it
-4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it
+4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it; alert sent at 2026-12-18T10:06:14Z
 4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit
 4b1c0000-5555-4555-8555-555555555555: deferred (pass-full) for wait w-1a2b3c4d5e6f at 2026-12-18T10:06:13Z
+4b1c0000-6666-4666-8666-666666666666: held (running) for wait w-6a5b4c3d2e1f since 2026-12-18T10:06:12Z; still running; woken once its process ends
+4b1c0000-7777-4777-8777-777777777777: held (running-overdue) for wait w-7f6e5d4c3b2a since 2026-12-18T09:58:12Z; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session; alert to be tried again (1 of 3 tries, unreachable)
+4b1c0000-8888-4888-8888-888888888888: spent (outcome-lost) for wait w-8e7d6c5b4a39 since 2026-12-18T10:04:02Z; the wake was lost, and niwa retask delivers the lost turn; no alert sent: no alert route is set
 ```
 
 Every reason word a record or a `held`, `refused` or `deferred` line can
 carry is in the "Wake hold reasons" table of
-[program-results.md](program-results.md#wake-hold-reasons). No alert is sent
-for a hold yet.
+[program-results.md](program-results.md#wake-hold-reasons).
+
+**Alerting a person.** Three cases need a person, and the pass tells one
+through the route `niwa observe alert set` keeps (see [alerting a
+person](#alerting-a-person) above): a session still `running-overdue`; a
+wait spent `outcome-lost`, whose turn `niwa retask` delivers by hand; and a
+session held at the `wake-limit`, held until a person types in it. Each
+alert goes out once per session, kind and key, and is never repeated or
+cleared. The key is the wait id for `running-overdue` and `outcome-lost`.
+For `wake-limit` it's the record's `wakes_since`, so one alert covers a run
+of ten wakes, and after a person's turn starts the count again, the next run
+of ten gets one more. A wake alert always withholds text, whatever the route
+says: it names the first 8 characters of the session's id, the host, the
+wait id and the kind, never the session's label or an item's text.
+
+The pass sends the alerts due after every wake has been delivered, outside
+every instance lock, one at a time, with at most 5 seconds for one send and
+10 seconds for all of them; the rest wait for the next pass. A send that
+ends `unreachable` or `timed-out` is tried again on the next pass, at most
+three tries in all, and any other fault fails it and it isn't tried again.
+Each try logs one `alerted` line naming the kind, the wait id and its
+outcome, `sent` or the fault kind, never the route's URL or token. With no
+route set nothing is sent or marked, so the alert goes out on the first pass
+after a route is set, if the hold still stands. The wake keeps its own marks
+of what it sent, one small file per session under `~/.niwa/wake/alerts/`,
+written only while the pass holds the pass lock, never in the watcher's
+alert store, whose planner would send a cleared message for it. A pass on a
+host whose files can't be locked sends no alert, and says so on standard
+error: `niwa wake: this host's files can't be locked, so the pass sends no
+alert`.
+
+`niwa wake status` ends a `running-overdue`, `wake-limit` or
+`outcome-lost` line with how its alert stands, one of:
+
+```text
+; alert sent at <time>
+; alert failed (<fault>), and isn't tried again
+; alert to be tried again (<n> of 3 tries, <fault>)
+; no alert sent: no alert route is set
+; alert not sent yet: the next pass sends it
+; niwa can't tell whether the alert was sent: its alert marks can't be read
+```
+
+While a session's marks can't be read, the pass sends no alert for it and
+says so on standard error.
 
 **The wake log.** `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
 `niwa.wake.log/v1` object per line: `held`, `delivered`, `sent-unconfirmed`,
 `refused` (with the reason word), `outcome-lost`, `cant-tell`, `unknown`
-(with the reason word of a `checks` item that couldn't be read) and
-`deferred` (reason `pass-full`), each with the wait id, session id and
-workspace. A `refused`, `held`, `unknown` or `deferred` line isn't written
-again while its wait id and reason match the last line logged for that
+(with the reason word of a `checks` item that couldn't be read),
+`deferred` (reason `pass-full`) and `alerted` (the alert's kind as its
+reason, `sent` or the fault kind as its outcome), each with the wait id,
+session id and workspace. A `refused`, `held`, `unknown` or `deferred` line
+isn't written again while its wait id and reason match the last line logged for that
 session, so a session refused on every pass leaves one line, not one a
 pass.
 
@@ -1741,12 +1866,33 @@ included. The item is met once every name it lists is complete; a name still
 running leaves it not met, logs nothing, and the next pass looks again. A name
 nothing lists, or an item that lists no names, is unknown.
 
+A worker or a template that doesn't know the names can wait on every check
+with the reserved name `*`:
+
+```json
+{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["*"]}
+```
+
+That item is met once at least one check run or status is listed at the head
+and every one of them has finished, whatever the conclusions, so a failed
+check wakes the session too. Two runs of one name both count. While anything
+listed is unfinished the item is not met, and with nothing listed it's unknown
+`check-not-listed`. `*` has to be the only name in the list: beside another
+name the item is unknown `checks-invalid`, with no request made. There's no
+way to wait on a check whose own name is `*`.
+
+A `*` item can wake a session early. A check that only starts after the others
+finish isn't listed until then, so for a moment every listed check is
+finished. The woken session should read the checks itself, and wait again if
+more have started.
+
 A token that can't read check runs gets a 403 "Resource not accessible" for
 them. The pass then falls back to the Actions runs at the head
 (`actions/runs?head_sha=`), the jobs (`filter=latest`) of the first 10 of
 those runs, and the combined status. A job matches a check by its name, and a
 named check no job lists yet, while any run at the head is still in progress,
-counts as running rather than unknown. Every list is read at most 10 pages of
+counts as running rather than unknown. A `*` item isn't met while any run at
+the head is still in progress. Every list is read at most 10 pages of
 100.
 
 A woken session's turn names the pull request, built only from the
@@ -1847,7 +1993,8 @@ The words, and what to do about each:
 | `server-error` | Nothing; GitHub failed, and the next pass tries again |
 | `timeout` | Nothing, unless it keeps happening: the forge was slow, or the waits commands used up the pass's 60 seconds |
 | `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
-| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included |
+| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included, or use `["*"]` for every check. If the item already names `*`, the head has no check yet; if it stays that way, the repository runs none on this pull request, so wait on something else |
+| `checks-invalid` | Have the worker set its wait again with `*` as the only name, or with the real names and no `*` |
 | `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
 | `spacing-unavailable` | Read the error the pass printed on stderr. Make `~/.niwa/wake/` a 0700 directory of yours that you can write, and `~/.niwa/wake/forge.json` a 0600 regular file of yours, or remove the stamp and let the next pass that reads write a new one. On a host whose files can't be locked, `checks` items aren't read at all; wait on something else there |
 

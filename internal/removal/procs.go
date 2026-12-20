@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
 // listTimeout bounds the one process listing a pass takes. A variable so a
@@ -63,9 +65,10 @@ func (e *Env) ListProcesses(ctx context.Context) *Listing {
 	return &Listing{Procs: kept}
 }
 
-// dirForms is a directory as given, cleaned, plus its symlink-resolved form
-// when that differs, so a process path the OS reports through the resolved
-// form (macOS reports /private/var for /var) still matches.
+// dirForms is a directory as given, cleaned, plus its canonical form when that
+// differs, so a process path the OS reports through the resolved form (macOS
+// reports /private/var for /var, and every name in the case it is stored in)
+// still matches.
 type dirForms struct {
 	name  string
 	forms []string
@@ -77,7 +80,7 @@ func formsOf(dir string) (dirForms, bool) {
 	}
 	clean := filepath.Clean(dir)
 	d := dirForms{name: dir, forms: []string{clean}}
-	if r, err := filepath.EvalSymlinks(clean); err == nil && r != clean {
+	if r := filelock.CanonicalPath(clean); r != clean {
 		d.forms = append(d.forms, r)
 	}
 	return d, true

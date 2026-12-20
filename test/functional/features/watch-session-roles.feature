@@ -442,3 +442,330 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     When I run "niwa sessions --json" from the workspace root
     Then the exit code is 0
     And the sessions JSON has 0 rows with session_role "none" and no review
+
+  @critical
+  Scenario: niwa watch draft prints the draft cleaned, named by its handle, its session id or its short id
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged review of "acme/widget#7" has written a draft holding escape sequences, a carriage return, a bell and bidi and zero-width marks
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output is exactly:
+      """
+      Looks good.
+      Ship it.
+      """
+    When I run "niwa watch draft {session-id}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output is exactly:
+      """
+      Looks good.
+      Ship it.
+      """
+    When I run "niwa watch draft {short-id}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output is exactly:
+      """
+      Looks good.
+      Ship it.
+      """
+    When I run "niwa watch draft --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output is one JSON document of kind "niwa.watch.draft/v1"
+    And the JSON field "request" is "acme/widget#7"
+    And the JSON field "url" is "https://github.com/acme/widget/pull/7"
+    And the JSON field "title" is "Fix the widget"
+    And the JSON field "state" is "fresh"
+    And the JSON field "drafted_commit" is the first head
+    And the JSON field "head_commit" is the first head
+    And the JSON field "has_draft" is true
+    And the output contains '"text":"Looks good.\nShip it.\n"'
+    And the output does not contain "owned"
+    And the output does not contain "cut"
+
+  @critical
+  Scenario: niwa watch draft exits 1 for a review with no draft and 2 for a name no review has
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the output is empty
+    And the error output contains "has no draft yet"
+    When I run "niwa watch draft --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the output is one JSON document of kind "niwa.watch.draft/v1"
+    And the JSON field "request" is "acme/widget#7"
+    And the JSON field "has_draft" is false
+    And the JSON field "text" is ""
+    When I run "niwa watch draft watch_acme_widget_99" from the workspace root
+    Then the exit code is 2
+    And the output is empty
+    And the error output contains "no review niwa watch staged in a registered workspace has this handle, session id or short id"
+    When I run "niwa watch draft --json watch_acme_widget_99" from the workspace root
+    Then the exit code is 2
+    And the refusal reason is "unknown-target"
+
+  @critical
+  Scenario: niwa watch draft refuses a name that matches reviews in two registered workspaces
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged review of "acme/widget#7" has written a draft
+    And the staged record of "acme/widget#7" is copied into a second registered workspace
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 2
+    And the output is empty
+    And the error output contains "it names 2 reviews"
+    And the error output names both registered workspaces
+    When I run "niwa watch draft --json {session-id}" naming the staged review of "acme/widget#7"
+    Then the exit code is 2
+    And the refusal reason is "ambiguous-target"
+
+  @critical
+  Scenario: a draft replaced by a link out of the instance, a FIFO or a directory reads as no draft
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged review of "acme/widget#7" has written a draft
+    And the draft of the staged review of "acme/widget#7" is replaced by a symlink to a file outside the instance
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the output is empty
+    And the error output contains "has no draft yet"
+    And the error output does not contain "OUTSIDE-THE-INSTANCE"
+    When I run "niwa watch draft --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the JSON field "has_draft" is false
+    And the output does not contain "OUTSIDE-THE-INSTANCE"
+    Given the draft of the staged review of "acme/widget#7" is replaced by a FIFO
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the command finished within 10 seconds
+    And the error output contains "has no draft yet"
+    When I run "niwa watch draft --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the command finished within 10 seconds
+    And the JSON field "has_draft" is false
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | has_draft | false |
+    Given the draft of the staged review of "acme/widget#7" is replaced by a directory
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the error output contains "has no draft yet"
+    When I run "niwa watch draft --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 1
+    And the JSON field "has_draft" is false
+
+  @critical
+  Scenario: niwa watch draft says the draft is out of date once a pass sees the head move
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And the copy-rule claude stub is on PATH
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged review of "acme/widget#7" has written a draft
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output is exactly:
+      """
+      Looks good.
+      """
+    Given source repo "acme/widget" gains a commit on main and the fake GitHub moves every PR's head to it
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    When I run "niwa watch draft {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output's first line says the draft is out of date, naming the first head and the moved head
+    And the output contains "Looks good."
+    When I run "niwa watch draft --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the JSON field "state" is "stale"
+    And the JSON field "drafted_commit" is the first head
+    And the JSON field "head_commit" is the moved head
+    And the output does not contain "out of date"
+
+  @critical
+  Scenario: niwa sessions names a staged review by its handle, with the mode watch set and no last message to read
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    When I run "niwa sessions --json {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output is one JSON document of kind "niwa.session.facts/v1"
+    And the JSON field "mode.value" is "auto"
+    And the JSON field "mode.set_by" is "watch"
+    And the JSON field "wait" is null
+    And the JSON field "session.session_id" is the session id of the staged review of "acme/widget#7"
+    When I run "niwa sessions {handle}" naming the staged review of "acme/widget#7"
+    Then the exit code is 0
+    And the output contains "auto"
+    When I run "niwa sessions {handle} --last-message" naming the staged review of "acme/widget#7" at a terminal
+    Then the exit code is 1
+    And the output is empty
+    And the error output contains "transcript"
+    When I run "niwa sessions {handle} --last-message --json" naming the staged review of "acme/widget#7" at a terminal
+    Then the exit code is 1
+    And the refusal reason is "no-transcript"
+
+  @critical
+  Scenario: the listing, the review listing and the draft read the same with no network
+    Given a clean niwa environment
+    And a network namespace with only loopback can be made here
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged review of "acme/widget#7" has written a draft
+    Then each of these commands naming the staged review of "acme/widget#7" prints the same with no network as it does normally:
+      | niwa sessions                            |
+      | niwa sessions --session-role pr-reviewer |
+      | niwa watch draft {handle}                |
+      | niwa sessions --json                     |
+      | niwa watch draft --json {handle}         |

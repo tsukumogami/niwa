@@ -274,6 +274,97 @@ func TestPullChecksFallback(t *testing.T) {
 	})
 }
 
+// AllChecks asks about every check at the head: finished once at least one is
+// listed and none is unfinished, whatever the conclusions.
+func TestPullChecksAllChecks(t *testing.T) {
+	status := func(state string) http.HandlerFunc {
+		return jsonAnswer(`{"state":"` + state + `","statuses":[{"context":"ci/legacy","state":"` + state + `"}]}`)
+	}
+	for _, tc := range []struct {
+		name string
+		set  func(f *checksFake)
+		want CheckOutcome
+	}{
+		{"every run completed, conclusions failing", func(f *checksFake) {
+			f.runs = runsOf("build", "completed", "lint", "completed")
+		}, CheckFinished},
+		{"one in progress", func(f *checksFake) {
+			f.runs = runsOf("build", "completed", "lint", "in_progress")
+		}, CheckRunning},
+		{"one queued", func(f *checksFake) {
+			f.runs = runsOf("build", "queued")
+		}, CheckRunning},
+		{"a completed run and a later unfinished one of the same name", func(f *checksFake) {
+			f.runs = runsOf("build", "completed", "build", "in_progress")
+		}, CheckRunning},
+		{"an unfinished run and a later completed one of the same name", func(f *checksFake) {
+			f.runs = runsOf("build", "in_progress", "build", "completed")
+		}, CheckRunning},
+		{"runs completed, a status pending", func(f *checksFake) {
+			f.runs, f.status = runsOf("build", "completed"), status("pending")
+		}, CheckRunning},
+		{"only a failed status", func(f *checksFake) { f.status = status("failure") }, CheckFinished},
+		{"nothing listed", func(f *checksFake) {}, CheckUnlisted},
+		{"merged with a check running", func(f *checksFake) {
+			f.pull = jsonAnswer(`{"state":"closed","merged":true}`)
+			f.runs = runsOf("build", "in_progress")
+		}, CheckFinished},
+		{"unfinished on page 2", func(f *checksFake) {
+			f.runs = func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "1" {
+					runsOf("last", "queued")(w, r)
+					return
+				}
+				var pairs []string
+				for i := 0; i < 100; i++ {
+					pairs = append(pairs, fmt.Sprintf("job-%d", i), "completed")
+				}
+				runsOf(pairs...)(w, r)
+			}
+		}, CheckRunning},
+		{"fallback, all completed", func(f *checksFake) {
+			f.runs, f.actions, f.jobs = forbiddenNotAccessible, actionsRuns("completed"), jobsOf("build", "completed")
+		}, CheckFinished},
+		{"fallback, jobs completed and a run in progress", func(f *checksFake) {
+			f.runs, f.actions, f.jobs = forbiddenNotAccessible, actionsRuns("completed", "in_progress"), jobsOf("build", "completed")
+		}, CheckRunning},
+		{"fallback, a job unfinished", func(f *checksFake) {
+			f.runs, f.actions, f.jobs = forbiddenNotAccessible, actionsRuns("completed"), jobsOf("build", "queued")
+		}, CheckRunning},
+		{"fallback, nothing listed", func(f *checksFake) {
+			f.runs, f.actions = forbiddenNotAccessible, actionsRuns()
+		}, CheckUnlisted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChecksFake(t)
+			tc.set(f)
+			if got := f.evaluate(t, AllChecks); got != tc.want {
+				t.Fatalf("outcome = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// AllChecks beside another name is invalid and finishes nothing, even where
+// a check is really called that.
+func TestAllChecksStandsAlone(t *testing.T) {
+	for _, names := range [][]string{{"*", "build"}, {"build", "*"}, {"*", "*"}} {
+		if ValidCheckNames(names) {
+			t.Errorf("%q is valid", names)
+		}
+		f := newChecksFake(t)
+		f.runs = runsOf("build", "completed", "*", "completed")
+		if got := f.evaluate(t, names...); got != CheckUnlisted {
+			t.Errorf("%q: outcome = %v, want unlisted", names, got)
+		}
+	}
+	for _, names := range [][]string{nil, {"*"}, {"build"}, {"build", "lint*"}} {
+		if !ValidCheckNames(names) {
+			t.Errorf("%q is invalid", names)
+		}
+	}
+}
+
 // Every failure maps to its kind and leaves the item unknown.
 func TestPullChecksFailures(t *testing.T) {
 	for _, tc := range []struct {

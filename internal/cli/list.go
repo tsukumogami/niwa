@@ -21,9 +21,14 @@ func init() {
 	rootCmd.AddCommand(listCmd)
 	listCmd.Flags().BoolVar(&listJSON, "json", false,
 		"emit a JSON array of {name, path, ephemeral, accepts_session_messages[, keep_alive][, session_name][, authority][, unit][, state]} records, one per instance")
+	listCmd.Flags().BoolVar(&listKept, "kept", false,
+		"list the workspace's kept set: every entry by instance, moved time and due state, with each file's path and size")
 }
 
-var listJSON bool
+var (
+	listJSON bool
+	listKept bool
+)
 
 // The markers the human output appends to an instance's name. Keep-alive
 // comes first when both apply, so the "<name> (keep-alive)" prefix that
@@ -97,7 +102,22 @@ create is still running the label is "(being made)" and the state "being-made".
 An instance whose removal began and stopped is labeled "(half-removed)" and
 carries state "half-removed": a directory whose marker says removing, or one
 holding nothing but an empty .niwa/. Running "niwa destroy <name>" again
-finishes it. An instance that is none of these carries no label and no state key.`,
+finishes it. An instance that is none of these carries no label and no state key.
+
+The human output ends with "kept set: <n> entries, <m> due (niwa list
+--kept)": the files reaped units' keep records named and the ones a person
+discarded with niwa discard, moved into ~/.niwa/w-<key>/kept-files/ before
+their instances went. An entry is due
+while either of its parts (files/, discarded/) is past its due date; a pass
+removes a due part a day after it first showed it due. When the kept set is
+at or past its size limit ([session.removal] kept_set_max_gib, 5 GiB by
+default) a warning line follows, naming its size and the limit.
+
+With --kept, lists every kept-set entry by instance, moved time and due
+state, with each file's path in the unit and its size, never its contents.
+With --kept --json, emits the same as a JSON array of {instance, entry,
+path, moved, state[, files][, discarded][, error]} records, each part
+{due, state[, first_shown_due], files: [{path, bytes}]}.`,
 	Args: cobra.NoArgs,
 	RunE: runList,
 }
@@ -114,6 +134,10 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 	if class.Class == workspace.CwdOutside {
 		return fmt.Errorf("not inside a niwa workspace or instance")
+	}
+
+	if listKept {
+		return runListKept(cmd.OutOrStdout(), class.WorkspaceRoot, listJSON, time.Now())
 	}
 
 	records, err := workspace.EnumerateInstanceRecords(class.WorkspaceRoot)
@@ -149,6 +173,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	if len(records) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No instances found.")
+		keptListFooter(cmd.OutOrStdout(), class.WorkspaceRoot, now)
 		return nil
 	}
 	for _, r := range records {
@@ -185,6 +210,7 @@ func runList(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(cmd.OutOrStdout(), "  resume: %s\n", cmdline)
 		}
 	}
+	keptListFooter(cmd.OutOrStdout(), class.WorkspaceRoot, now)
 	return nil
 }
 

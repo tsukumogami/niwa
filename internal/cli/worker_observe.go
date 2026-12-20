@@ -50,7 +50,8 @@ const (
 	// activityAttached: the job state reads blocked, the classifier's
 	// awaiting-a-human class.
 	activityAttached
-	// activityIdle: the job state reads detached and idle.
+	// activityIdle: the job state reads detached and idle, or it reads
+	// working with the turn over and the session's own live row reads idle.
 	activityIdle
 	// activityUnrecognized: the job state's fields read as none of the
 	// above.
@@ -88,6 +89,9 @@ type workerObservation struct {
 	// Activity is what the worker is doing, from the listing's status and the
 	// job state; activityUnread when the job state isn't readable.
 	Activity workerActivity
+	// EndedWorking is whether Activity is activityIdle on the strength of the
+	// listing, over a job state that still reads working (niwa#1136).
+	EndedWorking bool
 	// Strays are the other sessions rooted at the instance.
 	Strays []claudeSessionRow
 }
@@ -113,7 +117,8 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 		obs.JobStateKind = jobStateReadable
 		obs.JobStopped = js.State.State == "stopped"
 		obs.JobActivity = jobActivityFromState(js.State)
-		obs.Activity = activityOf(obs.Row.Status, obs.JobActivity)
+		obs.Activity = activityOf(obs.Row, obs.JobActivity)
+		obs.EndedWorking = obs.Activity == activityIdle && obs.JobActivity.EndedWorking()
 	case errors.Is(js.Err, fs.ErrNotExist):
 		obs.JobStateKind = jobStateMissing
 		obs.JobStateErr = js.Err
@@ -126,14 +131,24 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 	return obs
 }
 
-// activityOf reads a worker's activity from its listing status and its job
-// state. A pending question in the job state comes first, and a row Claude
+// activityOf is the one answer to what a session is doing, from its own
+// listing row and its job state. Retask, review follow-ups, watch
+// continuations and the wake pass all decide through it. row is the row listed
+// under the session's full id, or the zero row when there is none.
+//
+// A pending question in the job state comes first, and a row Claude
 // Code lists as waiting (on a person's answer) reads the same. The listing's
 // own status counts on its own after that: a worker Claude Code reports busy
 // is busy even when its job state reads idle, and a status other than busy or
 // idle is reported as such. Only an empty or idle status leaves the answer to
 // the job state's classifier.
-func activityOf(status string, act watch.JobActivity) workerActivity {
+//
+// One job state the classifier reads as busy is idle here: state working with
+// the turn otherwise over (EndedWorking), when the row itself reads idle and
+// its process is running. Both have to say so. An empty status, a row with no
+// pid and a pid with no process behind it each leave the session busy.
+func activityOf(row claudeSessionRow, act watch.JobActivity) workerActivity {
+	status := row.Status
 	if act.AwaitingInput || status == "waiting" {
 		return activityAwaitingInput
 	}
@@ -142,6 +157,9 @@ func activityOf(status string, act watch.JobActivity) workerActivity {
 		return activityBusy
 	case status != "" && status != "idle":
 		return activityUnknownStatus
+	}
+	if act.EndedWorking() && status == "idle" && observeWorkerProcessFunc(row.PID).pid > 0 {
+		return activityIdle
 	}
 	switch watch.ClassifySessionActivity(act) {
 	case watch.ActivityDetachedIdle:
@@ -152,6 +170,48 @@ func activityOf(status string, act watch.JobActivity) workerActivity {
 		return activityBusy
 	}
 	return activityUnrecognized
+}
+
+// sessionRows is a Claude Code listing read at most once, and only when a
+// reader needs it, so a pass over many reviews runs one listing at most.
+type sessionRows struct {
+	ctx  context.Context
+	root string // the workspace root, whose scratch the listing runs from
+	read bool
+	rows []claudeSessionRow
+}
+
+func newSessionRows(ctx context.Context, root string) *sessionRows {
+	return &sessionRows{ctx: ctx, root: root}
+}
+
+// row is sessionID's row, or the zero row when it isn't listed, the listing
+// can't be read or s is nil.
+func (s *sessionRows) row(sessionID string) claudeSessionRow {
+	if s == nil {
+		return claudeSessionRow{}
+	}
+	if !s.read {
+		s.read = true
+		cc := newClaudeCalls(s.root)
+		defer cc.close()
+		if rows, err := listClaudeSessionsFunc(withClaudeCalls(s.ctx, cc)); err == nil {
+			s.rows = rows
+		}
+	}
+	row, _ := findSessionRow(s.rows, sessionID)
+	return row
+}
+
+// reviewSessionIdle reports whether a review session is detached and idle. A
+// job state the classifier reads that way needs no listing, as before. One
+// that reads working with the turn over is settled by activityOf over the row
+// rowOf returns; rowOf isn't called otherwise.
+func reviewSessionIdle(act watch.JobActivity, rowOf func() claudeSessionRow) bool {
+	if watch.ClassifySessionActivity(act) == watch.ActivityDetachedIdle {
+		return true
+	}
+	return act.EndedWorking() && activityOf(rowOf(), act) == activityIdle
 }
 
 // The outcomes of waiting for a stopped session's row to settle.
@@ -208,6 +268,11 @@ func observeWorkerProcess(pid int) workerProcess {
 	}
 	return workerProcess{pid: pid, start: start}
 }
+
+// observeWorkerProcessFunc is observeWorkerProcess as activityOf and retask's
+// checks before the stop read it. Tests replace it, since a stub's pids have
+// no process behind them.
+var observeWorkerProcessFunc = observeWorkerProcess
 
 // workerProcessAlive reports whether the process with pid, started at start,
 // still runs. Tests replace it.

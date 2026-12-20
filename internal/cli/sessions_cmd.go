@@ -110,10 +110,20 @@ With a target, it shows the facts of that one session instead: its current
 mode (interactive or auto), who set it and how, its wait (the hold niwa wait
 set records) and when a person was last active in it. The target names a
 session in the workspace --workspace names, or the working directory's, the
-way niwa stop takes one. Only a session niwa dispatch started has facts; any
-other is refused with not-dispatched. The mode reads from the session's state
-record once niwa mode set has changed it, and from the launch record until
-then. Activity is the latest prompt a person typed, or permission prompt a
+way niwa stop takes one. Only a session niwa dispatch started or a review
+niwa watch staged has facts; any other is refused with not-dispatched.
+
+A target can be a staged review's handle, its session id or its short id,
+looked up in the workspace --workspace names, or else in every registered
+workspace and the working directory's. A name that matches reviews in more
+than one workspace is refused with ambiguous-target, naming each one. A
+review's facts come from its staged record: the mode niwa watch set, auto
+set by watch, and no wait, since niwa wait set is for dispatched sessions.
+niwa mode set, niwa authority change and every other command still refuse a
+review with not-dispatched.
+
+A dispatched session's mode reads from its state record once niwa mode set
+has changed it, and from the launch record until then. Activity is the latest prompt a person typed, or permission prompt a
 person answered, read from the labels on the session's transcript; the
 prompts niwa itself delivers never count.
 

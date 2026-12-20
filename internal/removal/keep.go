@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -331,31 +332,99 @@ func keepHoldChecks(u Unit, p Policy, k *KeepRead) []Check {
 	return []Check{c}
 }
 
-// checkNamedFiles keeps a unit whose keep record names files: each file
-// that exists keeps it, named, until the kept-set move can take it, and so
-// does one that is missing. A path that fails to resolve for any other
-// reason is the records check's. No named file is ever let go here.
-func checkNamedFiles(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
+// keepNamesFiles reports whether the unit's keep record counts and names
+// files, so the reap moves it into the kept set with them.
+func (s *evalState) keepNamesFiles(u Unit) bool {
+	k := s.keepRead(u)
+	return k.Err == nil && k.Record != nil && len(k.Files) > 0
+}
+
+// namedFiles is the paths a unit's keep record names, as the record writes
+// them, or the ones a caller discards by name (Unit.Discarded). A walked path
+// is asked about by where the walk found it, never by its text alone: a file
+// in the instance can be called "job:x", and the record's "job:x" is the job
+// directory's x, not that file.
+type namedFiles map[string]bool
+
+// inInstance reports whether the record names the file at p, relative to the
+// instance. A path that starts with "job:" is never named: the record has no
+// way to write it.
+func (n namedFiles) inInstance(p string) bool {
+	return !strings.HasPrefix(p, jobPrefix) && n[p]
+}
+
+// inJobDir reports whether the record names the file at p, relative to the
+// unit's job directory.
+func (n namedFiles) inJobDir(p string) bool { return n[jobPrefix+p] }
+
+// namedFiles returns the paths the unit's keep record names. A record that
+// can't be read names nothing: the records check keeps the unit for it.
+func (s *evalState) namedFiles(u Unit) namedFiles {
 	k := s.keepRead(u)
 	if k.Err != nil {
 		return nil
 	}
-	var present, missing []string
+	n := make(namedFiles, len(k.Files))
 	for _, f := range k.Files {
-		switch {
-		case f.Err == nil:
-			present = append(present, f.Path)
-			s.classes.add(f.Path, ClassUnique, "")
-		case f.Missing():
-			missing = append(missing, f.Path)
+		n[f.Path] = true
+	}
+	return n
+}
+
+// checkNamedFiles judges the files a unit's keep record names. Each one is
+// opened through the named-file open, from the base's descriptor down, and
+// hashed from its descriptor: one that matches the SHA-256 the record holds
+// keeps nothing here, since the reap moves it into the kept set before the
+// instance goes and keeps the unit when that move doesn't finish. A file
+// that is missing, whose hash doesn't match, whose record gives no hash, or
+// that is anything but a regular file the user owns on the base's device
+// with one link keeps the unit, named. A missing file the workspace's kept
+// set already holds for this instance with the recorded hash (p.KeptHolds)
+// was moved by an earlier pass whose removal didn't finish, and keeps
+// nothing either, so this pass can finish it. A path that failed to resolve
+// for any other reason than a missing file is the records check's. The files
+// a discard record names are judged here too, by checkDiscardedFiles.
+func checkNamedFiles(_ context.Context, u Unit, p Policy, s *evalState) []Check {
+	discarded := checkDiscardedFiles(u, p, s)
+	k := s.keepRead(u)
+	if k.Err != nil {
+		return discarded
+	}
+	base := Base{Instance: u.InstancePath, JobDir: u.JobDir}
+	var order []string
+	byEvidence := map[string][]string{}
+	var held map[string]bool
+	for _, f := range k.Files {
+		if f.Err != nil && !f.Missing() {
+			continue
 		}
+		n, err := verifyNamed(base, f.Path, f.SHA256)
+		if err == nil {
+			n.close()
+			continue
+		}
+		if isNamedMissing(err) && p.KeptHolds != nil {
+			if held == nil {
+				named := make([]KeepFile, 0, len(k.Files))
+				for _, nf := range k.Files {
+					named = append(named, nf.KeepFile)
+				}
+				held = p.KeptHolds(u, named)
+			}
+			if held[f.Path] {
+				continue
+			}
+		}
+		ev := namedEvidence(byKeepRecord, err)
+		if _, ok := byEvidence[ev]; !ok {
+			order = append(order, ev)
+		}
+		byEvidence[ev] = append(byEvidence[ev], f.Path)
 	}
 	var keeps []Check
-	if len(present) > 0 {
-		keeps = append(keeps, Check{Paths: present, Class: KeepHeld, Evidence: "named by the keep record: " + nameSome(present)})
+	for _, ev := range order {
+		paths := byEvidence[ev]
+		keeps = append(keeps, Check{Paths: paths, Class: KeepHeld, Evidence: ev + ": " + nameSome(paths)})
 	}
-	if len(missing) > 0 {
-		keeps = append(keeps, Check{Paths: missing, Class: KeepHeld, Evidence: "named by the keep record and missing: " + nameSome(missing)})
-	}
-	return keeps
+	return append(keeps, discarded...)
 }

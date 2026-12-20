@@ -37,6 +37,9 @@ const (
 	watchDeferSettingsDigest = "settings-digest"
 	watchDeferMissingDigest  = "missing-digest"
 	watchDeferMarkerWrite    = "marker-write"
+	// The review's draft is there but can't be read, so the delivery
+	// couldn't record what the resumed turn was given.
+	watchDeferDraftUnreadable = "draft-unreadable"
 	// The PR's new head didn't advance from the dispatched one: it was
 	// rewound behind it, or force-pushed or rebased off it.
 	watchDeferStaleHead = "stale-head"
@@ -322,7 +325,7 @@ func shortSHA(sha string) string {
 // without writing: the staged record, liveness, the saved options and the
 // instance's settings (reviewWakePrecheck). Every refusal is a
 // *watchDeferError.
-func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error {
+func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) error {
 	// The core re-reads only a CLI caller's records, so the staged record is
 	// read again here, under the lock: another pass may have continued,
 	// halted or discarded it since this pass's sweep read it.
@@ -344,9 +347,10 @@ func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error 
 	}
 	// sessionLive and instanceHasLiveJob only see that the entry is there. A
 	// fresh checked read, classified again, catches a turn that started after
-	// the core's listing.
+	// the core's listing. The core reads the listing again right before it
+	// stops the session (recheckBeforeStop).
 	js, err := readJobStateChecked(jobsDir, sid)
-	if err != nil || watch.ClassifySessionActivity(jobActivityFromState(js)) != watch.ActivityDetachedIdle {
+	if err != nil || !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
 		return watchDefer(watchDeferLiveness, "the review session's job state doesn't read as detached and idle")
 	}
 
@@ -374,8 +378,8 @@ func savedOptionsReason(err error) string {
 
 // preWake runs under the lock, after the stop settled and before the core's
 // final re-read and wake. Its order is fixed: the instance as it stood before
-// anything is written, the head fetch, the gate, and last the pending marker.
-// Every refusal comes before the marker.
+// anything is written, the head fetch, the gate, the draft's time and digest,
+// and last the pending marker. Every refusal comes before the marker.
 func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) error {
 	// Taken first, so the digest comparison sees what the review session left
 	// behind and not what the gate re-applies.
@@ -417,6 +421,17 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	// while an edit by the session still shows up in the next pre-apply
 	// digest. The gate has already refused a post digest that differs from
 	// pre anywhere but .claude/settings.json.
+	//
+	// The draft is read before the marker, so a draft that is there but
+	// can't be read defers with nothing written and nothing sent: a
+	// delivery that recorded no digest for it would later read the old
+	// draft as the resumed turn's. The time is taken first, so a draft
+	// rewritten after the read is never older than the recorded delivery.
+	draftAt := timeNow()
+	draftDigest, err := reviewDraftDigest(wc.rec)
+	if err != nil {
+		return watchDefer(watchDeferDraftUnreadable, "the review's draft is there but can't be read, so the wake isn't sent")
+	}
 	nr := wc.rec
 	nr.ContinuationHalted = wc.head.SHA
 	nr.SettingsDigest = post
@@ -425,10 +440,8 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	}
 	wc.rec = nr
 	wc.marked = true
-	// The last read before the wake: the time first, so a draft rewritten
-	// after the read is never older than the recorded delivery.
-	wc.draftBeforeAt = timeNow()
-	wc.draftBeforeDigest = reviewDraftDigest(nr)
+	wc.draftBeforeAt = draftAt
+	wc.draftBeforeDigest = draftDigest
 	return nil
 }
 
