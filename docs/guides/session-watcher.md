@@ -1680,9 +1680,12 @@ wait id, the met items and `held_since`, and sends nothing. This comes where
 the state check is, after the record and the wait and before the limits
 above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
-is still refused `busy`, and one waiting on a person is refused. Once the
+is still refused `busy`, and so is one Claude Code lists as busy because a
+background task is running. One waiting on a person is refused. Once the
 session's process ends and it reads as stopped, the next pass wakes it as
-any stopped session, under the same limits.
+any stopped session, under the same limits. A session with nothing running
+can stay up long after its turn: see [How long an idle background session
+stays up](#how-long-an-idle-background-session-stays-up).
 
 A session held `running` for the same wait for six minutes or more since
 `held_since`, still live and idle with an item still met, is marked
@@ -2050,6 +2053,89 @@ The words, and what to do about each:
 
 [program-results.md](program-results.md#wake-unknown-reasons) lists the same
 words for programs.
+
+### How long an idle background session stays up
+
+The `running` hold and its six-minute overdue alert depend on how long
+Claude Code keeps a background session's process up once its turn has
+ended, and Claude Code doesn't document that. A probe measures it for three
+jobs that each end their turn cleanly: `idle` runs nothing, `shell` leaves
+a background shell running `sleep 1800`, and `monitor` leaves a `Monitor`
+watching a command that runs for 30 minutes. From the end of each job's
+turn, the probe reads the job every 10 seconds for 20 minutes, or until its
+process has ended and stays ended for two reads.
+
+A turn counts as over once the stand-in has served its last reply and the
+job state's tempo is `idle`. `idle` must also be listed `idle` with nothing
+in flight. `shell` and `monitor` must have exactly their one task in flight,
+and may be listed `busy`, `shell` or `idle`: Claude Code 2.1.353 goes on
+listing a session as `busy` after its turn while its task runs, and another
+version may differ.
+
+Each read records the listing row's pid and status, the job state's
+lifecycle fields, and the class retask's own classify gives the session,
+which is what the wake would do with it at that moment. The probe records no
+transcript text.
+
+The probe starts real background sessions, then stops and removes them, so
+run it only inside a local VM, never on a machine whose sessions matter:
+
+```sh
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
+  -run TestBackgroundProcessLifetime -v ./internal/cli/
+```
+
+Claude Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end, and a scripted stand-in answers for the
+model. So the VM needs no Claude Code login and no network, and the probe
+can't stop or outlast a session it didn't start. What it times is Claude
+Code's own process, but without a login or a network: if either changes how
+long an idle process is kept, these results don't show it.
+
+Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing, and on a
+Claude Code build older than the oldest one retask acts on it starts no
+session. A job whose one tool call didn't go through, because Claude Code
+didn't offer the tool or answered with an error, is reported as not
+observed.
+
+The probe prints the Claude Code version and one line per job: whether its
+process ended and how many seconds after the turn, or `still up at 20m0s`,
+and the classes and listing statuses it read, in order, with the time each
+was first read. A process still up at 20 minutes lasts at least that long;
+the probe doesn't show when it would end. The probe passes once all three
+jobs were read to the end, whatever they showed, and fails only when it
+couldn't observe a job. The other jobs' lines are printed and count even
+then. Run it again after each Claude Code version bump, since the behaviour
+can change with any release.
+
+Results on Claude Code 2.1.353, where all three jobs were read 120 times over
+the 20 minutes:
+
+| Job | Process after the turn | Listing status | In flight | Class, from the first read to the last |
+|---|---|---|---|---|
+| `idle` | still up at 20 minutes, so it lasts at least that long | `idle` | nothing | live idle |
+| `shell` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `local_bash` | busy |
+| `monitor` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `monitor` | busy |
+
+Nothing but the time changed between reads. The job state read `working` with
+tempo `idle` for all three, so on this version the state alone doesn't say a
+turn is over. After `claude stop`, all three were still listed, with no
+process and state `stopped`, which a pass reads as a stopped session.
+
+What that means for a pass:
+
+- **An idle session with nothing running stays up for at least 20 minutes.**
+  Its process doesn't end soon after its turn, so a met wait doesn't get it
+  woken. Each pass holds it `running`, and the first pass six minutes or more
+  after the first hold marks it `running-overdue` and alerts a person, if an
+  alert route is set. Expect those alerts for a session that is only idle.
+  They don't mean background work is stuck. Neither the hold nor the alert
+  reads the switch, so they come with the switch off too, on any host where
+  a pass runs. Send the turn by hand with `niwa retask`.
+- **A session with a background shell or a `Monitor` reads `busy`, not live
+  idle.** The pass refuses it `busy`, with no hold, so it's never marked
+  `running-overdue` and no such alert goes out. The refusal is in `niwa wake
+  log` and `niwa wake status`.
 
 ## Idle workers whose parent is gone
 
