@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -85,6 +86,43 @@ func TestGateHookHomeVariableWrites(t *testing.T) {
 		"echo x > ${HOME:-/x}/.claude/settings.json",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}
+
+// TestGateHookHomeVariableDotDotAfterALink pins that a .. after a link in a
+// path written with $HOME is read both ways, as it is in its ~ spelling: in
+// the path itself, and in the directory a cd -P goes to.
+func TestGateHookHomeVariableDotDotAfterALink(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	h := os.Getenv("HOME")
+	skills, work := filepath.Join(h, ".claude", "skills"), filepath.Join(h, "work", "sub")
+	for _, d := range []string{skills, work} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// l/.. is the home directory by name and ~/.claude to the system.
+	for name, target := range map[string]string{"l": skills, "w": work} {
+		if err := os.Symlink(target, filepath.Join(h, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for line, want := range map[string]string{
+		"echo x > ~/l/../settings.json":                    gate.VerdictDeny,
+		"cp x ~/l/../settings.json":                        gate.VerdictDeny,
+		"cd ~/l && echo x > ../settings.json":              gate.VerdictDeny,
+		"cd -P ~/l/.. && echo x > settings.json":           gate.VerdictDeny,
+		"cd -P ~/l/.. && cp x settings.json":               gate.VerdictDeny,
+		"cd -P ~/l/.. && cd skills && echo x > a":          gate.VerdictDeny,
+		"cd ~/l && cd -P .. && echo x > settings.json":     gate.VerdictDeny,
+		"echo x > ~/w/../notes.txt":                        gate.VerdictNone,
+		"cd -P ~/w/.. && echo x > notes.txt":               gate.VerdictNone,
+		"cd -P ~/l/.. && cd /tmp && echo x > settings.txt": gate.VerdictNone,
+	} {
+		for _, c := range []string{line, strings.ReplaceAll(line, "~/", "$HOME/"), strings.ReplaceAll(line, "~/", `"${HOME}"/`)} {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), want)
+		}
 	}
 }
 
