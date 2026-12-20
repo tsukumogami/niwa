@@ -292,7 +292,9 @@ two grant-addition bounds, deliberately, to `childShare`.
 Resolved inline.
 
 The right is given at dispatch and in place, only by a person, and removed by
-a person or the carrier's direct dispatcher. The flags should parse authority
+a person or the carrier's direct dispatcher. Parentless dispatch later adds
+one giver: a launcher may give a parentless session, at launch, the right for
+an authority it holds or may itself pass on. The flags should parse authority
 names the way `--grant` and `--add` do, and the refusals should slot into the
 change-in-place order.
 

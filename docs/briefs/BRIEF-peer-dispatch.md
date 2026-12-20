@@ -149,14 +149,19 @@ before any policy load or launch, and nothing is started.
   retire, where a session's workflow questions go, what its authority block
   says, and what the session watcher does when a launcher goes away) leaving a
   parentless session alone.
-- A mark in the records that no later rewrite drops, and that an older niwa
-  reads as an ordinary child.
+- A mark in the records, written on every new dispatch, that no later rewrite
+  drops. A mark niwa can't read makes the session read as parentless, so the
+  fault shows; records with no mark, from sessions running now, read as a
+  child.
+- Which session is the launcher: the calling session, which niwa identifies
+  itself wherever it runs, the workspace root included. A dispatch from inside
+  a session makes a child by default, `--no-parent` makes it parentless, and
+  a dispatch from outside any session makes a parentless one. `--parent-from`
+  is removed.
 - The dispatch skill's guidance on judging which kind fits, and on choosing a
   dispatch profile (niwa#601).
 - Reporting a mistyped dispatch option as a usage error, before the
   workspace's authority policy is read (niwa#876).
-- What shirabe's worker dispatch does when the host's niwa can't start a
-  parentless session.
 - The amendments niwa draft PR #827's documents need for a parentless
   session, proposed here and landed by that work's holder.
 
@@ -168,18 +173,23 @@ before any policy load or launch, and nothing is started.
   (`niwa authority change`); this feature decides only how it treats a
   parentless session.
 - Who may give a session the right to pass on an authority it doesn't hold.
-  That exists too, and only a person gives it.
+  That exists too, and only a person gives it, with one addition here: a
+  launcher may give a parentless session, at launch, the right for an
+  authority it holds or may itself pass on, which a successor needs.
 - A role-level or workspace-level switch restricting who may start
-  parentless sessions. Any session allowed to dispatch may start one; a
-  switch can follow if it's misused.
+  parentless sessions. Any session allowed to dispatch may start one, with no
+  restricting setting for now.
 - Editing niwa draft PR #827 itself.
 - Turning a running child into a parentless session or back, and a session
-  started from inside another with no launcher recorded.
+  started from inside another with no launcher recorded. A command that binds
+  a session to a parent is future work, not scoped here.
+- Anything kept only so an older niwa or older records keep working, apart
+  from reading records with no mark as a child. The work is before general
+  availability and builds forward.
 
 ## Downstream Artifacts
 
 - `docs/prds/PRD-peer-dispatch.md`: the requirements for parentless dispatch.
   The open framing details (the flag's name, how the record marks a parentless
-  session, what `niwa authority check` prints for one, whether koto changes,
-  and what shirabe's worker dispatch does on an older niwa) are settled there
-  and in the design.
+  session, what `niwa authority check` prints for one, and whether koto
+  changes) are settled there and in the design.

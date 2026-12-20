@@ -158,7 +158,9 @@ these requirements fix its behaviour.
   on, and a session adding the right to a child it dispatched. A caller placed
   as an unidentified agent or undecided is refused with `caller-unplaced`, as
   for any other change. Nothing is written and no session is launched or
-  retasked.
+  retasked. One exception, set by parentless dispatch: a session launching a
+  parentless session with `niwa dispatch --no-parent` may give it the right
+  for an authority the launcher holds or may itself pass on.
 - **R7. No session gives it to itself.** A session naming itself in
   `niwa authority change` to add the right is refused with `self-change`, as for
   any other change.
@@ -448,13 +450,16 @@ Records and readers:
 
 - **Parentless dispatch.** How a session started with `niwa dispatch
   --no-parent` is bounded belongs to that feature. There, this right counts
-  toward what the launcher may give at launch, and an authority given from it
-  stays when the right is removed.
+  toward what the launcher may give at launch, an authority given from it
+  stays when the right is removed, and the launcher may give the right itself
+  to the parentless session (the exception in R6).
 - **Giving a running session a caller key.** A session started without one
   still can't dispatch with authority from the workspace root; this right
   doesn't fix that.
-- **A session giving the right.** Only a person gives it (R6). Letting a
-  coordinator delegate it would make it more than one hop.
+- **A session giving the right.** Only a person gives it (R6), apart from a
+  launcher giving it to a parentless session at launch, which parentless
+  dispatch owns. Letting a coordinator delegate it to a child would make it
+  more than one hop.
 - **Passing on the level.** A child's level stays capped by its dispatcher's, so
   a child that should merge needs a coordinator at `autonomous`.
 - **Roles and the root share carrying the right.** Not in this feature (R22);
