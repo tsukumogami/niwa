@@ -52,7 +52,8 @@
 // (1 copies every wake), STOP_KEEPS_STATE (1 leaves the job state alone on a
 // stop), STOP_FAIL and RM_FAIL (1 makes the verb exit 1),
 // WAKE ("dead" leaves the woken row with no pid and no status, "vanish" drops
-// it from the listing), WAKE_RESPAWN (a JSON array of strings that replaces
+// it from the listing, "untrusted" refuses to start the session in a directory
+// Claude Code doesn't trust and exits 1), WAKE_RESPAWN (a JSON array of strings that replaces
 // the session's saved options when a wake continues it in place, the way
 // Claude Code writes the model a session resolved at startup into its own
 // respawnFlags), ARMED (1 makes a new session an armed keep-alive worker:
@@ -166,6 +167,9 @@ type Session struct {
 	// names each kind once however many tasks of it are in flight, so a worker
 	// with three self-wakes armed reads tasks 3 and kinds ["session_cron"].
 	Tasks int
+	// NothingInFlight writes an inFlight that says so, tasks 0 and queued 0,
+	// as Claude Code does. InFlight empty without it writes no inFlight at all.
+	NothingInFlight bool
 	// Respawn is the job's saved options (respawnFlags).
 	Respawn []string
 	// Process gives the session a real worker process, as the PROCESS knob
@@ -199,6 +203,9 @@ func (s *Stub) AddSession(sess Session) error {
 		respawn = []byte("[]")
 	}
 	extra := ""
+	if sess.NothingInFlight {
+		extra = `"inFlight":{"tasks":0,"queued":0,"kinds":[]}`
+	}
 	if len(sess.InFlight) > 0 {
 		kinds, _ := json.Marshal(sess.InFlight)
 		extra = fmt.Sprintf(`"inFlight":{"tasks":%d,"kinds":%s}`, sess.taskCount(), kinds)
@@ -246,6 +253,9 @@ func (s *Stub) AddSession(sess Session) error {
 	}
 	if sess.StartedAs != "" {
 		doc["resumeSessionId"] = sess.SessionID
+	}
+	if sess.NothingInFlight {
+		doc["inFlight"] = map[string]any{"tasks": 0, "queued": 0, "kinds": []string{}}
 	}
 	if len(sess.InFlight) > 0 {
 		doc["inFlight"] = map[string]any{"tasks": sess.taskCount(), "kinds": sess.InFlight}
@@ -410,10 +420,44 @@ func (s *Stub) Cwd(short string) (string, error) {
 	return string(data), err
 }
 
+// SetCwd changes the working directory the session short is listed in and its
+// job state names, for a test of what niwa does when those differ from the
+// directory its transcript belongs to.
+func (s *Stub) SetCwd(short, cwd string) error {
+	if err := os.WriteFile(filepath.Join(s.State, "sessions", short, "cwd"), []byte(cwd), 0o644); err != nil {
+		return err
+	}
+	// Under the fixture home, as in WriteJobState.
+	data, err := os.ReadFile(filepath.Join(s.Home, ".claude", "jobs", short, "state.json"))
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	doc["cwd"] = cwd
+	return s.WriteJobState(short, doc)
+}
+
 // LastWakeDir returns the working directory the last wake ran in.
 func (s *Stub) LastWakeDir() (string, error) {
 	data, err := os.ReadFile(filepath.Join(s.State, "last-wake-cwd"))
 	return string(data), err
+}
+
+// LaunchWakeVars returns, for each launch and wake in order, the
+// KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON values it ran with, separated by
+// a space, each "unset" when it had none.
+func (s *Stub) LaunchWakeVars() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(s.State, "launch-wake-vars"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n"), nil
 }
 
 // LastWakeModel returns the ANTHROPIC_MODEL the last wake ran with, empty when

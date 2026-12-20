@@ -14,8 +14,11 @@ const PolicySchemaV1 = "niwa.authority.policy/v1"
 // RoleView is one declared role as the policy report shows it.
 type RoleView struct {
 	Name           string
+	Layer          string      // base or overlay
 	Authorities    []Authority // the role's known authorities, R3 order
 	OutsideCeiling []Authority // those outside the effective grant ceiling
+	Commands       [][]string  // the command entries load kept
+	Writes         []string    // the writes entries load kept
 }
 
 // PolicyReport is what `niwa authority policy` prints: each layer's declared
@@ -48,7 +51,14 @@ func BuildPolicyReport(p Policy, warnings []string) PolicyReport {
 	sort.Strings(names)
 	roles := make([]RoleView, 0, len(names))
 	for _, name := range names {
-		v := RoleView{Name: name, Authorities: append([]Authority{}, p.Roles[name]...), OutsideCeiling: []Authority{}}
+		v := RoleView{Name: name, Layer: RoleLayerBase, Authorities: append([]Authority{}, p.Roles[name]...), OutsideCeiling: []Authority{}}
+		if r, ok := p.ResolvedRoles[name]; ok {
+			if r.Layer != "" {
+				v.Layer = r.Layer
+			}
+			v.Commands = r.Commands
+			v.Writes = r.Writes
+		}
 		for _, a := range v.Authorities {
 			if !in[a] {
 				v.OutsideCeiling = append(v.OutsideCeiling, a)
@@ -79,9 +89,26 @@ type policyLayerDoc struct {
 }
 
 type policyRoleDoc struct {
-	Name           string   `json:"name"`
-	Authorities    []string `json:"authorities"`
-	OutsideCeiling []string `json:"outside_ceiling"`
+	Name           string     `json:"name"`
+	Layer          string     `json:"layer"`
+	Authorities    []string   `json:"authorities"`
+	OutsideCeiling []string   `json:"outside_ceiling"`
+	Commands       [][]string `json:"commands"`
+	Writes         []string   `json:"writes,omitempty"`
+}
+
+// policyRoleDiagDoc is one role diagnostic in the policy document. rule is
+// the empty string when no command rule covered the entry. problem is set
+// only for a wrong-type overlay role and says what was wrong with it.
+type policyRoleDiagDoc struct {
+	Severity string `json:"severity"`
+	Layer    string `json:"layer"`
+	Role     string `json:"role"`
+	Command  string `json:"command"`
+	Reason   string `json:"reason"`
+	Rule     string `json:"rule"`
+	Problem  string `json:"problem,omitempty"`
+	Write    string `json:"write,omitempty"`
 }
 
 type policyNoFlagDoc struct {
@@ -104,19 +131,20 @@ func rootShareDoc(s RootShare) policyRootShareDoc {
 
 // policyDoc fixes the document's top-level key order.
 type policyDoc struct {
-	Schema             string             `json:"schema"`
-	Workspace          policyLayerDoc     `json:"workspace"`
-	Overlay            policyLayerDoc     `json:"overlay"`
-	Machine            policyLayerDoc     `json:"machine"`
-	LevelCeiling       string             `json:"level_ceiling"`
-	LevelCeilingSource string             `json:"level_ceiling_source"`
-	GrantCeiling       []string           `json:"grant_ceiling"`
-	GrantCeilingSource string             `json:"grant_ceiling_source"`
-	Roles              []policyRoleDoc    `json:"roles"`
-	NoFlagDispatch     policyNoFlagDoc    `json:"no_flag_dispatch"`
-	RootShare          policyRootShareDoc `json:"root_share"`
-	WatchRootShare     policyRootShareDoc `json:"watch_root_share"`
-	Warnings           []string           `json:"warnings"`
+	Schema             string              `json:"schema"`
+	Workspace          policyLayerDoc      `json:"workspace"`
+	Overlay            policyLayerDoc      `json:"overlay"`
+	Machine            policyLayerDoc      `json:"machine"`
+	LevelCeiling       string              `json:"level_ceiling"`
+	LevelCeilingSource string              `json:"level_ceiling_source"`
+	GrantCeiling       []string            `json:"grant_ceiling"`
+	GrantCeilingSource string              `json:"grant_ceiling_source"`
+	Roles              []policyRoleDoc     `json:"roles"`
+	RoleDiagnostics    []policyRoleDiagDoc `json:"role_diagnostics"`
+	NoFlagDispatch     policyNoFlagDoc     `json:"no_flag_dispatch"`
+	RootShare          policyRootShareDoc  `json:"root_share"`
+	WatchRootShare     policyRootShareDoc  `json:"watch_root_share"`
+	Warnings           []string            `json:"warnings"`
 }
 
 func names(list []Authority) []string {
@@ -153,6 +181,7 @@ func (r PolicyReport) MarshalJSON() ([]byte, error) {
 		GrantCeiling:       names(r.Effective.GrantCeiling),
 		GrantCeilingSource: string(r.Effective.GrantCeilingSource),
 		Roles:              []policyRoleDoc{},
+		RoleDiagnostics:    []policyRoleDiagDoc{},
 		NoFlagDispatch: policyNoFlagDoc{
 			Level:       r.NoFlagLevel.String(),
 			LevelSource: string(r.NoFlagLevelSource),
@@ -163,10 +192,22 @@ func (r PolicyReport) MarshalJSON() ([]byte, error) {
 		Warnings:       append([]string{}, r.Warnings...),
 	}
 	for _, role := range r.Roles {
+		cmds := [][]string{}
+		for _, words := range role.Commands {
+			cmds = append(cmds, append([]string{}, words...))
+		}
 		doc.Roles = append(doc.Roles, policyRoleDoc{
 			Name:           role.Name,
+			Layer:          role.Layer,
 			Authorities:    names(role.Authorities),
 			OutsideCeiling: names(role.OutsideCeiling),
+			Commands:       cmds,
+			Writes:         append([]string(nil), role.Writes...),
+		})
+	}
+	for _, d := range r.Policy.RoleDiagnostics {
+		doc.RoleDiagnostics = append(doc.RoleDiagnostics, policyRoleDiagDoc{
+			Severity: d.Severity, Layer: d.Layer, Role: d.Role, Command: d.Command, Reason: d.Reason, Rule: d.Rule, Problem: d.Problem, Write: d.Write,
 		})
 	}
 	return json.MarshalIndent(doc, "", "  ")
@@ -225,7 +266,27 @@ func (r PolicyReport) Text() string {
 			if len(parts) > 0 {
 				list = strings.Join(parts, ", ")
 			}
-			fmt.Fprintf(&b, "  %s: %s\n", role.Name, list)
+			name := role.Name
+			if role.Layer == RoleLayerOverlay {
+				name += " (overlay)"
+			}
+			if len(role.Commands) > 0 {
+				cmds := make([]string, len(role.Commands))
+				for i, words := range role.Commands {
+					cmds[i] = strings.Join(words, " ")
+				}
+				list += "; commands: " + strings.Join(cmds, ", ")
+			}
+			if len(role.Writes) > 0 {
+				list += "; writes: " + strings.Join(role.Writes, ", ")
+			}
+			fmt.Fprintf(&b, "  %s: %s\n", name, list)
+		}
+	}
+	if len(r.Policy.RoleDiagnostics) > 0 {
+		b.WriteString("role diagnostics:\n")
+		for _, d := range r.Policy.RoleDiagnostics {
+			fmt.Fprintf(&b, "  %s\n", d.String())
 		}
 	}
 	fmt.Fprintf(&b, "no-flag dispatch: level %s from %s; grant none\n", r.NoFlagLevel, r.NoFlagLevelSource)

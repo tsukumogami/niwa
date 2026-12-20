@@ -355,7 +355,16 @@ func theJobDirectoryIsGroupWritable(ctx context.Context, sessionID string) (cont
 	if err != nil {
 		return ctx, err
 	}
-	if err := os.Chmod(jobDirOf(s, sessionID), 0o775); err != nil {
+	// The vet accepts a write bit on a directory no other account can reach,
+	// and ~/.claude is mode 700, so the directories on the way are opened
+	// first. The job directory is then writable by others too, which no
+	// group test can pass, whatever group the host's account is in.
+	for _, d := range []string{filepath.Join(s.homeDir, ".claude"), filepath.Join(s.homeDir, ".claude", "jobs")} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			return ctx, err
+		}
+	}
+	if err := os.Chmod(jobDirOf(s, sessionID), 0o777); err != nil {
 		return ctx, err
 	}
 	if vs.outside != "" {
@@ -366,8 +375,9 @@ func theJobDirectoryIsGroupWritable(ctx context.Context, sessionID string) (cont
 
 // theJobDirectoryIsOnAnotherDevice mounts a small disk image the user can
 // attach without root at the job directory's path. Where that can't be
-// done the scenario is skipped with the reason printed; the vet's unit
-// tests cover the case through a stat seam either way.
+// done the scenario is skipped with a reason the skip record prints; the
+// vet's unit tests cover the case through a stat seam either way. hdiutil's
+// own output goes to stderr as a diagnostic, never into the reason.
 func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (context.Context, error) {
 	s, vs, err := vetState(ctx)
 	if err != nil {
@@ -375,13 +385,12 @@ func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (co
 	}
 	hdiutil, err := exec.LookPath("hdiutil")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: no hdiutil on this host, so no other filesystem can be attached without root\n")
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("no hdiutil on this host, so no other filesystem can be attached without root")
 	}
 	img := filepath.Join(s.sandbox, "jobdir.dmg")
 	if out, err := exec.Command(hdiutil, "create", "-quiet", "-size", "2m", "-fs", "HFS+", "-volname", "niwavet", img).CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: hdiutil create failed: %v %s\n", err, out)
-		return ctx, godog.ErrSkip
+		fmt.Fprintf(os.Stderr, "session vet: hdiutil create failed: %v %s\n", err, out)
+		return ctx, skipBecause("hdiutil could not create a disk image")
 	}
 	dir := jobDirOf(s, sessionID)
 	if err := os.RemoveAll(dir); err != nil {
@@ -391,8 +400,8 @@ func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (co
 		return ctx, err
 	}
 	if out, err := exec.Command(hdiutil, "attach", "-quiet", "-nobrowse", "-mountpoint", dir, img).CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: hdiutil attach failed: %v %s\n", err, out)
-		return ctx, godog.ErrSkip
+		fmt.Fprintf(os.Stderr, "session vet: hdiutil attach failed: %v %s\n", err, out)
+		return ctx, skipBecause("hdiutil could not attach the disk image")
 	}
 	vs.detach = dir
 	s.cleanups = append(s.cleanups, func() { _ = exec.Command(hdiutil, "detach", "-quiet", "-force", dir).Run() })
@@ -407,27 +416,25 @@ func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (co
 		return ctx, err
 	}
 	if a.Dev == b.Dev {
-		fmt.Fprintf(os.Stderr, "skipped: the attached image shares the jobs root's device\n")
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("the attached image shares the jobs root's device")
 	}
 	return ctx, nil
 }
 
 // theJobDirectoryIsOwnedByAnotherUID gives the job directory to another uid,
-// which needs root; without it the scenario is skipped with the reason
-// printed, and the vet's unit tests cover the case through a stat seam.
+// which needs root; without it the scenario is skipped with a reason the skip
+// record prints, and the vet's unit tests cover the case through a stat seam.
 func theJobDirectoryIsOwnedByAnotherUID(ctx context.Context, sessionID string) (context.Context, error) {
 	s, _, err := vetState(ctx)
 	if err != nil {
 		return ctx, err
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintf(os.Stderr, "skipped: giving a directory to another uid needs root, and this run is uid %d\n", os.Geteuid())
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("giving a directory to another uid needs root")
 	}
 	if err := os.Chown(jobDirOf(s, sessionID), 65534, 65534); err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: chown to uid 65534 failed: %v\n", err)
-		return ctx, godog.ErrSkip
+		fmt.Fprintf(os.Stderr, "session vet: chown to uid 65534 failed: %v\n", err)
+		return ctx, skipBecause("root could not give the job directory to another uid")
 	}
 	return ctx, nil
 }
@@ -475,6 +482,57 @@ func theSessionHasAnInnerRegularFile(ctx context.Context, sessionID string) (con
 	return innerEntry(ctx, sessionID, func(p string, _ *vetScenario) error {
 		return os.WriteFile(p, []byte("out\n"), 0o600)
 	})
+}
+
+// theJobDirectoryHoldsAnUnpushedCommit clones repo's origin into the
+// session's job directory and commits there on a branch it never pushes.
+func theJobDirectoryHoldsAnUnpushedCommit(ctx context.Context, sessionID, repo, branch string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	from, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return err
+	}
+	origin, err := proofGit(from, "remote", "get-url", "origin")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(jobDirOf(s, sessionID), "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return err
+	}
+	clone := filepath.Join(tmp, "app")
+	if _, err := proofGit(tmp, "clone", "-q", origin, clone); err != nil {
+		return err
+	}
+	// A file, not an empty commit: one that adds nothing to the default
+	// branch is no work to the rule.
+	if err := os.WriteFile(filepath.Join(clone, "work.txt"), []byte("work\n"), 0o600); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"-C", clone, "checkout", "-q", "-b", branch},
+		{"-C", clone, "add", "work.txt"},
+		{"-C", clone, "commit", "-q", "-m", "work"},
+	} {
+		if _, err := proofGit(tmp, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// theJobDirectoryStillHoldsTheBranch reads the branch from the clone the step
+// above made.
+func theJobDirectoryStillHoldsTheBranch(ctx context.Context, sessionID, branch string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	_, err := proofGit(filepath.Join(jobDirOf(s, sessionID), "tmp", "app"), "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+	return err
 }
 
 // aCopyTheWakeStartsHoldsALinkOutside has the copy-rule stub start a copy
@@ -663,6 +721,8 @@ func registerSessionVetSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session "([^"]*)" has an inner link to the outside directory$`, theSessionHasAnInnerLinkOutside)
 	ctx.Step(`^the session "([^"]*)" has an inner named pipe$`, theSessionHasAnInnerNamedPipe)
 	ctx.Step(`^the session "([^"]*)" has an inner regular file$`, theSessionHasAnInnerRegularFile)
+	ctx.Step(`^the job directory of session "([^"]*)" holds a clone of repo "([^"]*)" with an unpushed commit on branch "([^"]*)"$`, theJobDirectoryHoldsAnUnpushedCommit)
+	ctx.Step(`^the job directory of session "([^"]*)" still holds branch "([^"]*)"$`, theJobDirectoryStillHoldsTheBranch)
 	ctx.Step(`^a copy the wake starts holds a link to the outside directory$`, aCopyTheWakeStartsHoldsALinkOutside)
 	ctx.Step(`^the outside directory is unchanged$`, theOutsideDirectoryIsUnchanged)
 	ctx.Step(`^no claude call carries an override flag or runs in the workspace$`, noClaudeCallCarriesAnOverrideFlagOrRunsInTheWorkspace)

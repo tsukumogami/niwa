@@ -140,9 +140,12 @@ func newDiscardEnv(t *testing.T, prs []stagedPassPR) *discardEnv {
 	d.claude.install(t)
 	e.pass(t)
 	d.captureSessions(t)
-	prevTTY := IsStdinTTY
+	// Only standard input is left off a terminal, so a test that puts it on
+	// one is asked.
+	prevTTY, prevErrTTY := IsStdinTTY, IsStderrTTY
 	IsStdinTTY = func() bool { return false }
-	t.Cleanup(func() { IsStdinTTY = prevTTY })
+	IsStderrTTY = func() bool { return true }
+	t.Cleanup(func() { IsStdinTTY, IsStderrTTY = prevTTY, prevErrTTY })
 	return d
 }
 
@@ -287,15 +290,23 @@ func TestWatchDiscard_UnknownSourceNamesTheRegisteredOnes(t *testing.T) {
 func TestWatchDiscard_AsksAtATerminalAndRefusesWithoutOne(t *testing.T) {
 	d := newDiscardEnv(t, threeStagedPRs())
 
-	out, err := runDiscard(t, "github", false, "")
-	if err == nil || !strings.Contains(err.Error(), "--yes") {
-		t.Fatalf("no terminal, no --yes: %v\n%s", err, out)
-	}
-	if got := d.stagedNumbers(t); len(got) != 3 || len(d.claude.stops) != 0 {
-		t.Fatalf("the refusal changed something: staged %v, stops %v", got, d.claude.stops)
+	// Each of the two has to be a terminal.
+	var out string
+	var err error
+	for _, tty := range []struct{ in, err bool }{{false, true}, {true, false}, {false, false}} {
+		IsStdinTTY = func() bool { return tty.in }
+		IsStderrTTY = func() bool { return tty.err }
+		out, err = runDiscard(t, "github", false, "yes\n")
+		if err == nil || !strings.Contains(err.Error(), "--yes") || discardExit(err) != 2 {
+			t.Fatalf("stdin terminal %v, stderr terminal %v, no --yes: exit %d, %v\n%s", tty.in, tty.err, discardExit(err), err, out)
+		}
+		if got := d.stagedNumbers(t); len(got) != 3 || len(d.claude.stops) != 0 {
+			t.Fatalf("the refusal changed something: staged %v, stops %v", got, d.claude.stops)
+		}
 	}
 
 	IsStdinTTY = func() bool { return true }
+	IsStderrTTY = func() bool { return true }
 	for _, answer := range []string{"no\n", "y\n", ""} {
 		out, err = runDiscard(t, "github", false, answer)
 		if err != nil || !strings.Contains(out, "Discard these 3 staged reviews?") || !strings.Contains(out, "nothing was discarded") {
@@ -367,10 +378,10 @@ func TestWatchDiscard_RefusesARecordOutsideTheWorkspaceInstances(t *testing.T) {
 	if err == nil {
 		t.Fatalf("discard exited 0 with a refused record\n%s", out)
 	}
-	if !strings.Contains(out, "acme/widget#2 (handle "+rec.Handle+"): its instance path isn't one of this workspace's instances") {
+	if !strings.Contains(out, "acme/widget#2 (handle "+rec.Handle+"): held: its instance path isn't one of this workspace's instances") {
 		t.Errorf("no refusal for #2:\n%s", out)
 	}
-	if !strings.Contains(out, "kept staged record bad handle: its handle isn't one niwa will use") {
+	if !strings.Contains(out, "kept staged record bad handle: held: its handle isn't one niwa will use") {
 		t.Errorf("no refusal for the unsafe handle:\n%s", out)
 	}
 	if slices.Contains(d.claude.stops, rec.ShortID) || slices.Contains(*d.destroyed, elsewhere) {
@@ -416,10 +427,10 @@ func TestWatchDiscard_KeepsEachRecordThatARemovalStepRefuses(t *testing.T) {
 		t.Fatalf("discard exited 0 with kept records\n%s", out)
 	}
 	for _, want := range []string{
-		"acme/widget#1 (handle " + r1.Handle + "): claude stop " + r1.ShortID + " failed",
-		"acme/widget#2 (handle " + r2.Handle + "): claude rm refused it: ",
-		"acme/widget#3 (handle " + r3.Handle + "): its record holds no session id",
-		"acme/widget#4 (handle " + r4.Handle + "): reason from before_remove: \"review in use\"",
+		"acme/widget#1 (handle " + r1.Handle + "): could not check: claude stop " + r1.ShortID + " failed",
+		"acme/widget#2 (handle " + r2.Handle + "): held: claude rm refused it: ",
+		"acme/widget#3 (handle " + r3.Handle + "): held: its record holds no session id",
+		"acme/widget#4 (handle " + r4.Handle + "): held: reason from before_remove: \"review in use\"",
 		"discarded 1 of 5 staged reviews from github",
 	} {
 		if !strings.Contains(out, want) {
@@ -447,7 +458,7 @@ func TestWatchDiscard_KeepsARecordWhoseInstanceAnotherCommandHolds(t *testing.T)
 	t.Cleanup(func() { tryInstanceLockFunc = prevLock })
 
 	out, err := runDiscard(t, "github", true, "")
-	if err == nil || !strings.Contains(out, "acme/widget#2 (handle "+r2.Handle+"): another niwa command is acting on it") {
+	if err == nil || !strings.Contains(out, "acme/widget#2 (handle "+r2.Handle+"): could not check: another niwa command is acting on it") {
 		t.Fatalf("held instance: %v\n%s", err, out)
 	}
 	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) || slices.Contains(d.claude.stops, r2.ShortID) {
@@ -455,25 +466,30 @@ func TestWatchDiscard_KeepsARecordWhoseInstanceAnotherCommandHolds(t *testing.T)
 	}
 }
 
-func TestWatchDiscard_ARuleKeptInstanceStillRemovesTheRecord(t *testing.T) {
-	d := newDiscardEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
-	rec := d.recordFor(t, 1)
-	// A review draft is a file outside every repository, which the removal
+// A review the removal rule keeps is left whole, and discard goes on to the
+// rest.
+func TestWatchDiscard_AReviewTheRuleKeepsIsLeftWhole(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs())
+	rec := d.recordFor(t, 2)
+	// A file the session wrote outside every repository, which the removal
 	// rule keeps the instance for.
-	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	writeTestFile(t, filepath.Join(rec.InstancePath, "agent-notes.txt"), keptRestageDraft)
 
 	out, err := runDiscard(t, "github", true, "")
-	if err != nil {
-		t.Fatalf("a rule-kept instance failed discard: %v\n%s", err, out)
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept review:\n%s", out)
 	}
-	if !strings.Contains(out, "the removal rule kept its instance") || !strings.Contains(out, "discarded 1 of 1") {
+	if !strings.Contains(out, "held: outside check: ") || !strings.Contains(out, "agent-notes.txt") || !strings.Contains(out, "discarded 2 of 3") {
 		t.Fatalf("output:\n%s", out)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatal("the rule-kept instance was destroyed")
 	}
-	if got := d.stagedNumbers(t); len(got) != 0 || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
-		t.Fatalf("staged %v, rms %v", got, d.claude.rms)
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) {
+		t.Errorf("staged %v, want [2]", got)
+	}
+	if slices.Contains(d.claude.stops, rec.ShortID) || slices.Contains(d.claude.rms, rec.ShortID) {
+		t.Errorf("the kept review's session was touched: stops %v, rms %v", d.claude.stops, d.claude.rms)
 	}
 }
 
@@ -519,6 +535,11 @@ func TestWatchDiscard_APRCloneHoldingThePRHeadDoesNotKeepTheInstance(t *testing.
 		t.Fatal(err)
 	}
 	writePRClone(t, rec.InstancePath)
+	// The clone's commit is the PR head the stage recorded before its fetch.
+	head := strings.TrimSpace(passGitOut(t, filepath.Join(rec.InstancePath, watch.DefaultCloneRelDir), "rev-parse", "HEAD"))
+	if err := recordReviewHead(d.root, rec.InstancePath, head); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := runDiscard(t, "github", true, "")
 	if err != nil {
@@ -551,7 +572,10 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	if err := watch.SaveStagedRecord(d.root, r2); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(jobDir, 0o775); err != nil {
+	// Writable by others, not only by the group: a group-writable job
+	// directory passes on a Linux host whose group is the person's private
+	// group, as a CI runner's is, and others can always reach this one.
+	if err := os.Chmod(jobDir, 0o777); err != nil {
 		t.Fatal(err)
 	}
 	// claude rm as niwa makes it for #2: the job-directory check first,
@@ -573,8 +597,8 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	for _, want := range []string{
 		// The reason passes the evidence scrub, which can redact a
 		// test's temporary directory name, so only its end is matched.
-		"acme/widget#2 (handle " + r2.Handle + "): niwa's check before claude rm refused it: ",
-		"/.claude/jobs/" + r2.SessionID + " is writable by group or others (mode 775)",
+		"acme/widget#2 (handle " + r2.Handle + "): held: niwa's check before claude rm refused it: ",
+		"/.claude/jobs/" + r2.SessionID + " is writable by group or others (mode 777)",
 		"chmod go-w " + jobDir,
 		"discarded 2 of 3 staged reviews from github",
 		"left stopped, still listed in claude agents: " + r2.ShortID + " (acme/widget#2)",
@@ -589,10 +613,29 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	if strings.Contains(out, r1.ShortID+" (acme/widget#1)") {
 		t.Errorf("a removed session is listed as left stopped:\n%s", out)
 	}
-	if info, err := os.Lstat(jobDir); err != nil || info.Mode().Perm() != 0o775 {
+	if info, err := os.Lstat(jobDir); err != nil || info.Mode().Perm() != 0o777 {
 		t.Errorf("discard changed the job directory's mode: %v (%v)", info.Mode().Perm(), err)
 	}
 	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) {
 		t.Fatalf("staged after discard %v, want [2]", got)
+	}
+}
+
+// A session that still reads as running once claude stop returned and the
+// settle bound passed is a running session found: the record keeps as held.
+func TestWatchDiscard_ASessionThatDidntStopIsHeld(t *testing.T) {
+	d := newDiscardEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
+	d.pass(t)
+	d.captureSessions(t)
+	r1 := d.recordFor(t, 1)
+	stopSessionFunc = func(context.Context, string) error { return nil }
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept record\n%s", out)
+	}
+	want := "acme/widget#1 (handle " + r1.Handle + "): held: its session didn't stop after claude stop " + r1.ShortID
+	if !strings.Contains(out, want) {
+		t.Errorf("output lacks %q\n%s", want, out)
 	}
 }

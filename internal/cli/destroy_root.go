@@ -1,0 +1,385 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// A whole-workspace destroy (niwa destroy --workspace, and niwa destroy at a
+// root that lists no instance) judges everything under the root before it
+// removes the root: every listed instance as an unforced destroy of that
+// instance judges it, with its releases read, and every directory the root
+// holds that niwa doesn't list (workspace.UnlistedDirs) through the same rule.
+// A directory has no instance lock to take, so it is first renamed to a
+// holding name in the same directory (workspace.HoldUnlisted): a writer that
+// had it open keeps writing into the same directory and nothing new reaches
+// it by its own name. Any keep, or a directory that can't be read, renames
+// every held directory back and refuses, naming each kept instance or
+// directory; nothing is removed.
+
+// heldDir is an unlisted directory judged under a holding name.
+type heldDir struct {
+	// name is the directory's own name, the one a person knows it by.
+	name string
+	// path is where it is now: a holding name.
+	path string
+	// restorable is false for a holding directory whose name can't be read
+	// back into an original name; it is judged in place and left where it is.
+	restorable bool
+}
+
+// instanceRecordPlan is a listed instance whose removal lets a release go: the
+// removal record of those items is written before the first removal.
+type instanceRecordPlan struct {
+	dir     string
+	created time.Time
+	rels    []release.Release
+}
+
+// rootJudgment is what a whole-workspace destroy found: every refusal of a
+// kept instance or directory, the directories it holds under holding names,
+// and what a destroy that goes ahead lets go.
+type rootJudgment struct {
+	root  string
+	holds []*heldDir
+	kept  []*handRefusal
+
+	// letGo holds the "lets go" line of each released item the removal lets go.
+	letGo []string
+	// records holds the removal records to write, one per instance.
+	records []instanceRecordPlan
+}
+
+// newRootJudgment starts the judgment of the root at root.
+func newRootJudgment(root string) *rootJudgment { return &rootJudgment{root: root} }
+
+// destroyScanOptions returns the options every scan of a whole-workspace destroy
+// starts from: an unforced destroy's, as runDestroyInstance builds them.
+func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspace.RepositoryWalkFunc) []workspace.ScanOption {
+	return []workspace.ScanOption{
+		workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
+		workspace.WithRepositoryWalk(walk),
+		workspace.WithGitCommand(scanEnv.ScanCommand),
+		workspace.WithCaseTwins(removal.DropCaseTwins),
+		workspace.WithRemoteFetch(scanEnv.ScanFetch),
+	}
+}
+
+// judgeInstance judges one listed instance as an unforced destroy of it does:
+// the scan's findings and the rule's keeps are one refusal, and a released item
+// is let go by the scan or by the rule's repository check. scan already holds
+// the instance's releases (workspace.WithReleasesFor); findings and listed are
+// the worktrees' part of the scan. jobs is the job directories of the
+// instance's sessions that will be passed to claude rm.
+func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst string, scan workspace.InstanceScan,
+	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []doomedJobDir) {
+	verdict := handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+	released, rels := handReleased(scan, verdict)
+	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.listed)
+	if !refusal.empty() {
+		j.keep(ctx, env, refusal)
+		return
+	}
+	for _, r := range released {
+		j.letGo = append(j.letGo, cleanupReleasedLine("lets go", r))
+	}
+	if len(rels) > 0 {
+		j.records = append(j.records, instanceRecordPlan{dir: inst, created: created, rels: rels})
+	}
+}
+
+// keep adds a refusal, marking the untracked files the person's own git
+// status doesn't show first. It reads only, and changes nothing the scan
+// counts.
+func (j *rootJudgment) keep(ctx context.Context, env *removal.Env, r *handRefusal) {
+	r.deletedBy = workspaceDeletedBy
+	marked := []workspace.InstanceScan{r.scan}
+	markDestroyHidden(ctx, env, marked)
+	r.scan = marked[0]
+	j.kept = append(j.kept, r)
+}
+
+// holdUnlisted renames each unlisted directory to a holding name and judges it
+// there. A holding directory a crashed destroy left is judged where it is,
+// under the name it was made from. A rename that fails stops the destroy, with
+// the directories already held to be restored by the caller.
+func (j *rootJudgment) holdUnlisted(ctx context.Context, env *removal.Env, dirs []string) error {
+	for _, d := range dirs {
+		base := filepath.Base(d)
+		if strings.HasPrefix(base, workspace.HoldingPrefix) {
+			name, ok := workspace.ParseHoldingName(base)
+			if !ok {
+				name = base
+			}
+			j.holds = append(j.holds, &heldDir{name: name, path: d, restorable: ok})
+			continue
+		}
+		held, err := workspace.HoldUnlisted(j.root, base)
+		if err != nil {
+			return withAnswer(fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err), clidoc.AnswerCouldNotCheck)
+		}
+		j.holds = append(j.holds, &heldDir{name: base, path: held, restorable: true})
+	}
+	for _, h := range j.holds {
+		j.judgeHeld(ctx, env, h)
+	}
+	return nil
+}
+
+// judgeHeld judges the directory under its holding name through the scan and
+// the hand verdict. A directory that can't be read is a refusal naming it.
+func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldDir) {
+	if err := readableDir(h.path); err != nil {
+		scan := workspace.InstanceScan{InstanceName: h.name, InstanceDir: h.path, Repos: []workspace.RepoScan{{
+			Name:    h.name,
+			Skipped: fmt.Sprintf("the directory can't be read: %s", removal.ScrubEvidence(errText(err), 200)),
+		}}}
+		j.keep(ctx, env, newHandRefusal(h.name, scan, removal.Verdict{}).asUnlisted())
+		return
+	}
+	found := removal.FindWorktrees(ctx, h.path)
+	walk := cleanupScanWalk(destroyScanWalk(env), found)
+	scan, err := workspace.ScanDirectory(h.path, h.name, destroyScanOptions(ctx, env, walk)...)
+	if err != nil {
+		scan.Repos = append(scan.Repos, workspace.RepoScan{Name: h.name, Skipped: fmt.Sprintf("the scan couldn't finish: %s", removal.ScrubEvidence(err.Error(), 200))})
+	}
+	verdict := handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+	refusal := newHandRefusal(h.name, scan, verdict).asUnlisted()
+	if !refusal.empty() {
+		j.keep(ctx, env, refusal)
+	}
+}
+
+// readableDir reports whether the directory at dir can be opened and read.
+func readableDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
+// errText is the reason of an error without its operation and path prefix.
+func errText(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// handVerdictUnlisted is handVerdict for a directory with no instance record:
+// no creation time, no releases and no review heads, and the names the
+// workspace's configuration has provisioning write counted as provisioning
+// output (removal.Policy.ProvisionedNames), since there is no managed-files
+// record to say what niwa wrote. It has no job directory to judge: destroy
+// removes only the sessions mapped to a listed instance.
+func handVerdictUnlisted(ctx context.Context, env *removal.Env, workspaceRoot, name, dir string, judged []string) removal.Verdict {
+	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
+	policy := removalPolicy(cfg, env)
+	policy.ConfigError = cfgErr
+	policy.Now = time.Now()
+	policy.JudgedWorktrees = judged
+	policy.ProvisionedNames = provisionedNamesFromConfig(cfg)
+
+	ctx, cancel := context.WithTimeout(ctx, passDeadline)
+	defer cancel()
+	return removal.EvaluateHand(ctx, removal.Unit{Name: name, InstancePath: dir}, policy)
+}
+
+// provisionedNamesFromConfig is every path at an instance's top level (and
+// each group's) that provisioning writes under the workspace configuration:
+// the context files, the .claude directory, a group's context file and the
+// files the configuration's [instance.files] put at the root. A name ending in
+// "/" is a directory whose contents aren't read. Only a regular file or a real
+// directory with such a name counts as provisioning output, and only where the
+// directory has no managed-files record.
+//
+// This is the known limitation of reading a directory with no record: a file an
+// older configuration wrote, or a file in a directory this list skips, isn't
+// recognized here; the first keeps the root, the second isn't read.
+func provisionedNamesFromConfig(cfg *config.WorkspaceConfig) []string {
+	names := []string{
+		"CLAUDE.md", "AGENTS.md",
+		"workspace-context.md", "CLAUDE.overlay.md", "CLAUDE.global.md",
+		".claude/",
+	}
+	if cfg == nil {
+		return names
+	}
+	groups := make([]string, 0, len(cfg.Groups))
+	for g := range cfg.Groups {
+		groups = append(groups, g)
+	}
+	sort.Strings(groups)
+	for _, g := range groups {
+		if g == "" || strings.ContainsAny(g, `/\`) || g == "." || g == ".." {
+			continue
+		}
+		names = append(names, g+"/CLAUDE.md", g+"/AGENTS.md")
+	}
+	dests := make([]string, 0, len(cfg.Instance.Files))
+	for _, dest := range cfg.Instance.Files {
+		dests = append(dests, dest)
+	}
+	sort.Strings(dests)
+	for _, dest := range dests {
+		clean := path.Clean(filepath.ToSlash(dest))
+		if dest == "" || strings.HasSuffix(dest, "/") || path.IsAbs(clean) || clean == "." || strings.HasPrefix(clean, "../") {
+			continue
+		}
+		names = append(names, clean)
+	}
+	return names
+}
+
+// restore renames every held directory back to its own name, never replacing
+// what is there. A rename that fails is reported on w with both names and
+// joined into the returned error; the others are still attempted. A held
+// directory that is gone is not an error: the root's removal began.
+func (j *rootJudgment) restore(w io.Writer) error {
+	var errs []error
+	for _, h := range j.holds {
+		if !h.restorable {
+			continue
+		}
+		if _, err := os.Lstat(h.path); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if _, err := workspace.RestoreHeld(j.root, h.path); err != nil {
+			fmt.Fprintf(w, "niwa: warning: %v\n", err)
+			errs = append(errs, err)
+			continue
+		}
+	}
+	j.holds = nil
+	return errors.Join(errs...)
+}
+
+// heldPaths is the set of paths the destroy holds, for the check that
+// nothing else with a holding name is under the root.
+func (j *rootJudgment) heldPaths() map[string]bool {
+	m := make(map[string]bool, len(j.holds))
+	for _, h := range j.holds {
+		m[h.path] = true
+	}
+	return m
+}
+
+// appearedCheck wraps the guard a destroy runs once more before it removes
+// anything: the root is listed again, and a directory that is neither a listed
+// instance nor one this destroy holds refuses all of it, named, before the
+// guard's own checks run. Every unlisted directory present at the judgment is
+// under a holding name by now, so a directory at an ordinary name, or a
+// holding name this destroy didn't make, appeared since.
+func (j *rootJudgment) appearedCheck(guard func() error) func() error {
+	return func() error {
+		dirs, err := workspace.UnlistedDirs(j.root)
+		if err != nil {
+			return withAnswer(fmt.Errorf("enumerating directories: %w", err), clidoc.AnswerCouldNotCheck)
+		}
+		held := j.heldPaths()
+		for _, d := range dirs {
+			if !held[d] {
+				return withAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
+			}
+		}
+		return guard()
+	}
+}
+
+// writeRecords writes the removal record of each instance whose removal lets
+// a released item go, before the first removal. A record that can't be written
+// keeps everything.
+func (j *rootJudgment) writeRecords() error {
+	for _, rec := range j.records {
+		if _, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil); err != nil {
+			return withAnswer(&releaseRefusal{
+				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalRecordUnwritten,
+				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the workspace was kept with nothing removed: %v", err),
+			}, clidoc.AnswerCouldNotCheck)
+		}
+	}
+	return nil
+}
+
+// refusal is the error a whole-workspace destroy returns for what it kept, or
+// nil when nothing was kept.
+func (j *rootJudgment) refusal() error {
+	if len(j.kept) == 0 {
+		return nil
+	}
+	return &rootRefusalError{kept: j.kept}
+}
+
+// rootRefusalError is the refusal of a whole-workspace destroy that kept
+// something: the text of each kept instance's and directory's refusal, with
+// the steps a person takes. It never names --force or --discard-unpushed,
+// whatever the terminal: the whole workspace takes no waiver, and the steps of
+// a kept instance are the ones a destroy of that instance names without one.
+type rootRefusalError struct {
+	kept []*handRefusal
+	// restoreErr is set when a held directory couldn't be renamed back; the
+	// refusal then names both names, and the root is left in place.
+	restoreErr error
+}
+
+// RefusalAnswer is held when any kept instance or directory holds an item,
+// and could-not-check when every one was kept only because a check couldn't
+// run; RefusalChecks lists the checks that couldn't run.
+func (e *rootRefusalError) RefusalAnswer() string {
+	answers := make([]string, 0, len(e.kept))
+	for _, r := range e.kept {
+		answers = append(answers, r.answer())
+	}
+	return combineAnswers(answers...)
+}
+
+func (e *rootRefusalError) RefusalChecks() []clidoc.FailedCheck {
+	var out []clidoc.FailedCheck
+	for _, r := range e.kept {
+		out = append(out, r.failedChecks()...)
+	}
+	return out
+}
+
+func (e *rootRefusalError) Error() string {
+	parts := make([]string, 0, len(e.kept)+2)
+	for _, r := range e.kept {
+		parts = append(parts, r.Text(false))
+	}
+	parts = append(parts, "nothing was destroyed: the workspace root and everything under it were kept.")
+	if e.restoreErr != nil {
+		parts = append(parts, "a directory could not be renamed back, so it is still under its holding name; rename it back by hand:\n"+e.restoreErr.Error())
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// joinRestoreError adds a failed rename back to err: onto a refusal's text, or
+// after another error's.
+func joinRestoreError(err, restoreErr error) error {
+	var rr *rootRefusalError
+	if errors.As(err, &rr) {
+		rr.restoreErr = restoreErr
+		return err
+	}
+	return answerOr(fmt.Errorf("%w\na directory could not be renamed back, so it is still under its holding name; rename it back by hand:\n%v", err, restoreErr), clidoc.AnswerCouldNotCheck)
+}

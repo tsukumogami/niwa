@@ -209,7 +209,11 @@ func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, ins
 // the instance must lead into the workspace's host plugin store, where apply
 // links a shared marketplace. niwa's own name is held to more: a copy named
 // niwa inside the instance passes only as the real directory apply extracts
-// at .niwa/plugin/niwa.
+// at .niwa/plugin/niwa, and only while it holds exactly the tree this niwa
+// binary embeds. The worker can write that directory, so its place proves
+// nothing about its content; the embed is the reference because the worker
+// can't change the running binary, where a copy, manifest or hash on disk
+// would be the worker's to rewrite along with the tree.
 func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string]bool) launchPluginCopy {
 	c := launchPluginCopy{
 		name:          name,
@@ -223,6 +227,7 @@ func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string
 	}
 	if name == agentplan.NiwaPluginTreeName && root == workspace.NiwaPluginTreeRoot(instancePath) {
 		c.exempt = niwaOwnTreeResolved(instancePath)
+		c.matchEmbedded = true
 	}
 	return c
 }
@@ -230,10 +235,12 @@ func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string
 // hostPluginStoreDir is the workspace's host plugin store,
 // ~/.niwa/w-<key>/plugins, where apply holds a shared marketplace's release
 // and links each instance to it. It is empty when the home can't be found,
-// and then no link inside the instance is accepted.
+// and then no link inside the instance is accepted. The home comes from the
+// userHomeDir seam, so a test that points it at a fixture home finds the
+// store there.
 func hostPluginStoreDir(instancePath string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := userHomeDir()
+	if home == "" {
 		return ""
 	}
 	return pluginstore.Dir(home, filepath.Dir(filepath.Clean(instancePath)))

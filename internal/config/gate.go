@@ -28,13 +28,13 @@ func (o *WorkspaceOverlay) GateRawLayer() gate.RawLayer {
 	return gate.RawLayer{Table: o.Gate}
 }
 
-// GateMachineLayer returns the machine layer ([global]
-// gate_exempt_instances) for gate.ValidateConfig. A nil config is empty.
+// GateMachineLayer returns the machine layer ([global] gate_exempt_instances
+// and on_gate_policy_failure) for gate.ValidateConfig. A nil config is empty.
 func (g *GlobalConfig) GateMachineLayer() gate.MachineLayer {
 	if g == nil {
 		return gate.MachineLayer{}
 	}
-	return gate.MachineLayer{ExemptInstances: g.Global.GateExemptInstances, UnknownKeys: g.gateUnknownKeys}
+	return gate.MachineLayer{ExemptInstances: g.Global.GateExemptInstances, PolicyFailure: g.Global.OnGatePolicyFailure, UnknownKeys: g.gateUnknownKeys}
 }
 
 // GatePolicy builds the gate policy from the three layers: the base workspace

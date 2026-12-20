@@ -86,7 +86,7 @@ const keptRestageDraft = "the review agent's draft\n"
 // TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves pins
 // four passes over one PR. Pass 1 stages a review instance at head A and its
 // record save fails, so the rollback asks the removal rule, which keeps the
-// instance for pr-clone's commit and records head A as handled. Pass 2 at the
+// instance for the agent's draft and records head A as handled. Pass 2 at the
 // same head stages nothing. `niwa destroy --force` then removes the kept
 // instance and leaves the handled set byte for byte as it was, so a pass at
 // head A after the destroy still stages nothing. Pass 3, once the head moves
@@ -158,7 +158,7 @@ func TestRunWatchOnce_AKeptReviewInstanceIsStagedAgainOnlyOnceItsHeadMoves(t *te
 	assertCounts("pass 1", 1, 1, 1, watchCharHeadSHA)
 	kept := provisioned[0]
 	for _, want := range []string{
-		"niwa: kept " + filepath.Base(kept) + ": repository check: pr-clone: clone URL unreachable: no clone URL for this repository\n",
+		"niwa: kept " + filepath.Base(kept) + ": outside check: files outside every repository: " + watch.DefaultDraftRelPath + "\n",
 		"niwa watch: kept the failed stage's instance for acme/widget#7; its PR head " + watchCharHeadSHA + " won't be staged again until it moves\n",
 	} {
 		if !strings.Contains(stderr, want) {

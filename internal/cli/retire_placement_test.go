@@ -155,15 +155,21 @@ func TestRetire_APersonsKeptUnitNamesThePerson(t *testing.T) {
 }
 
 // A link the dispatcher only claimed grants nothing: the worker isn't in the
-// coordinator's subtree, so the coordinator is refused.
+// coordinator's subtree, so the coordinator is refused. The worker has no
+// verified dispatcher, and the coordinator may be the session that
+// dispatched it, so the refusal sends it to a person and never names "the
+// session that dispatched it" as who runs the command.
 func TestRetire_AnAgentOutsideTheSubtreeIsRefused(t *testing.T) {
 	for _, source := range []string{linksource.Handed, linksource.Mapped, linksource.Unverified} {
 		t.Run(source, func(t *testing.T) {
 			f := newRetireFixture(t, true)
 			f.asCoordinator(t, source)
 			doc, _ := f.refusal(t, "test-ws-pass")
-			if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, "ask a person") {
-				t.Fatalf("refusal %+v; want session-context telling the agent to ask a person", doc)
+			if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, outsideSubtreeNoDispatcher+"a person runs niwa retire test-ws-pass") {
+				t.Fatalf("refusal %+v; want session-context sending niwa retire to a person", doc)
+			}
+			if strings.Contains(doc.Detail, "the session that dispatched it") {
+				t.Fatalf("refusal %q names the session that dispatched it, which may be the caller", doc.Detail)
 			}
 			f.unmarked(t)
 		})
@@ -217,8 +223,8 @@ func TestRetire_AnAgentTreeWithItsVariablesGoneIsNotAPerson(t *testing.T) {
 }
 
 // Each caller that isn't a person or an identified agent over the target is
-// refused before anything is written, with a text that tells it to ask a
-// person.
+// refused before anything is written, with a text that names the niwa command
+// that retires it and who can run it.
 func TestRetire_CallersThatMayNotRetire(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -237,11 +243,46 @@ func TestRetire_CallersThatMayNotRetire(t *testing.T) {
 			if tc.place.Session != "" {
 				named = tc.place.Session
 			}
-			if doc.Reason != tc.want || !strings.Contains(doc.Detail, "ask a person") || !strings.Contains(doc.Detail, named) {
-				t.Fatalf("refusal %+v; want %s naming the evidence and telling it to ask a person", doc, tc.want)
+			if doc.Reason != tc.want || !strings.Contains(doc.Detail, "niwa retire test-ws-pass") || !strings.Contains(doc.Detail, named) {
+				t.Fatalf("refusal %+v; want %s naming the evidence and the niwa command that retires it", doc, tc.want)
+			}
+			// A manager dispatched before caller keys can't be dispatched
+			// again mid-lane, so the refusal doesn't send it there.
+			if strings.Contains(doc.Detail, "dispatch the session again") || strings.Contains(doc.Detail, "ask a person to retire") {
+				t.Errorf("refusal %q stops at asking a person or at a new dispatch", doc.Detail)
 			}
 			f.unmarked(t)
 		})
+	}
+}
+
+// An agent niwa can't place is told why no niwa command is left to it: a
+// manager dispatched before caller keys is placed by the records its dispatch
+// wrote and retires its own workers, this caller matched none, and niwa stop
+// and niwa cleanup refuse it too. So the refusal never sends it to a command
+// that refuses it in turn.
+func TestRetire_AnUnplacedAgentIsToldWhyOnlyAPersonIsLeft(t *testing.T) {
+	f := newRetireFixture(t, true)
+	retirePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}
+	}
+	doc, _ := f.refusal(t, "test-ws-pass")
+	assertUnplacedAgentRefusalExplains(t, doc.Detail)
+	f.unmarked(t)
+}
+
+// assertUnplacedAgentRefusalExplains checks the refusal of an agent niwa
+// can't place names the record route a dispatched manager has and says every
+// teardown verb refuses this caller.
+func assertUnplacedAgentRefusalExplains(t *testing.T, detail string) {
+	t.Helper()
+	for _, want := range []string{
+		"a manager niwa dispatched before caller keys is placed by its dispatch records",
+		"niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("refusal %q doesn't say %q", detail, want)
+		}
 	}
 }
 

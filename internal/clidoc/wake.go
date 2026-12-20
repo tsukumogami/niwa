@@ -1,0 +1,107 @@
+package clidoc
+
+// The reason words an unknown event in the wake log carries: why the wake
+// pass couldn't decide a checks item of a session's koto wait. They are a
+// closed set of their own, apart from the refusal reasons, though
+// config-unreadable is spelt the same as one. Adding a word here without
+// adding it to the "Wake unknown reasons" table of
+// docs/guides/program-results.md fails the page test.
+const (
+	WakeUnknownRefInvalid           = "ref-invalid"
+	WakeUnknownRepoOutsideWorkspace = "repo-outside-workspace"
+	WakeUnknownConfigUnreadable     = "config-unreadable"
+	WakeUnknownNoToken              = "no-token"
+	WakeUnknownRateLimited          = "rate-limited"
+	WakeUnknownForbidden            = "forbidden"
+	WakeUnknownNotFound             = "not-found"
+	WakeUnknownServerError          = "server-error"
+	WakeUnknownTimeout              = "timeout"
+	WakeUnknownResponseUnreadable   = "response-unreadable"
+	WakeUnknownCheckNotListed       = "check-not-listed"
+	WakeUnknownChecksInvalid        = "checks-invalid"
+	WakeUnknownReadLimit            = "read-limit"
+	WakeUnknownSpacingUnavailable   = "spacing-unavailable"
+)
+
+var wakeUnknownReasons = []Reason{
+	{WakeUnknownRefInvalid, "The item's ref isn't exactly https://github.com/<owner>/<repo>/pull/<n>"},
+	{WakeUnknownRepoOutsideWorkspace, "The pull request's repository isn't one the session's workspace declares"},
+	{WakeUnknownConfigUnreadable, "The session's workspace configuration can't be read, so its repositories can't be told"},
+	{WakeUnknownNoToken, "No GitHub token could be found on the host"},
+	{WakeUnknownRateLimited, "The forge's rate limit was reached, or the last answer left under 20% of it before its reset"},
+	{WakeUnknownForbidden, "The forge refused the read: a 401, a 403 that isn't a rate limit, or another 4xx"},
+	{WakeUnknownNotFound, "The forge answered 404 or 422 for the pull request or its head"},
+	{WakeUnknownServerError, "The forge answered 5xx, or the request failed before an answer"},
+	{WakeUnknownTimeout, "A request passed its 10 seconds, or the pass's 60-second budget was spent"},
+	{WakeUnknownResponseUnreadable, "An answer was over 8 MiB, didn't parse, or lacked what the read needs"},
+	{WakeUnknownCheckNotListed, "A check the item names isn't listed by the check runs, the jobs or the combined status, the item names none, or it names * and nothing is listed"},
+	{WakeUnknownChecksInvalid, "The item names * beside another check; * stands for every check and has to be the only name"},
+	{WakeUnknownReadLimit, "The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read"},
+	{WakeUnknownSpacingUnavailable, "The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked"},
+}
+
+// WakeUnknownReasons returns every unknown reason word with its meaning, in
+// the order the reference page lists them.
+func WakeUnknownReasons() []Reason {
+	return append([]Reason(nil), wakeUnknownReasons...)
+}
+
+// The reason words a wake record, or a held, refused or deferred line of the
+// wake log, carries when the word isn't one of retask's refusal words: why
+// the wake pass held, refused or put off a session's wake. A refused line
+// may also carry a retask refusal word, from the retask path the wake runs
+// through, and a niwa watch review's record and held line may carry one of
+// four: no-session-id, invalid-record, options-drift and settings-drift.
+// Adding a word here without adding it to the "Wake hold reasons" table of
+// docs/guides/program-results.md fails the page test.
+const (
+	WakeHoldSwitchOff        = "switch-off"
+	WakeHoldRunning          = "running"
+	WakeHoldRunningOverdue   = "running-overdue"
+	WakeHoldKeptUp           = "kept-up"
+	WakeHoldKeptUpOverdue    = "kept-up-overdue"
+	WakeHoldAlreadyWoken     = "already-woken"
+	WakeHoldOutcomeLost      = "outcome-lost"
+	WakeHoldWaitChanged      = "wait-changed"
+	WakeHoldNotMet           = "not-met"
+	WakeHoldCantTell         = "cant-tell"
+	WakeHoldRecordUnreadable = "record-unreadable"
+	WakeHoldStoppedOnPurpose = "stopped-on-purpose"
+	WakeHoldWakeLimit        = "wake-limit"
+	WakeHoldQuietPeriod      = "quiet-period"
+	WakeHoldUnitOver         = "unit-over"
+	WakeHoldPassFull         = "pass-full"
+	WakeHoldHeadMoved        = "head-moved"
+	WakeHoldPullClosed       = "pull-closed"
+	WakeHoldNotArmed         = "not-armed"
+	WakeHoldOwnTask          = "own-task"
+)
+
+var wakeHoldReasons = []Reason{
+	{WakeHoldSwitchOff, "The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake"},
+	{WakeHoldRunning, "The session is live and idle with a met item; the wake pass never stops it, and wakes it once its process ends. A live busy session, and a live waiting one whose dialog the wake may not clear, is refused with this word and holds nothing"},
+	{WakeHoldRunningOverdue, "The session has been held running for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on"},
+	{WakeHoldKeptUp, "The session's turn is over and only a background shell or Monitor keeps its process up, so Claude Code lists it busy; the wake pass never stops it, since the stop would kill that task, and wakes it once its process ends"},
+	{WakeHoldKeptUpOverdue, "The session has been held kept-up for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route while the wake switch is on"},
+	{WakeHoldAlreadyWoken, "The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent"},
+	{WakeHoldOutcomeLost, "A run claimed the wait and ended before it settled; the wait is spent and gets no wake"},
+	{WakeHoldWaitChanged, "Read again under the lock, the session's wait is no longer the one the pass read"},
+	{WakeHoldNotMet, "Read again under the lock, no item of the wait is met"},
+	{WakeHoldCantTell, "niwa can't tell something the wake needs: the wait, the stop note, when a person last typed in the session, or, for a niwa watch review, its pull request's head or the sandbox posture its settings are checked under"},
+	{WakeHoldRecordUnreadable, "The session's wake record can't be read or written"},
+	{WakeHoldStoppedOnPurpose, "A person stopped the session with niwa stop; their next turn in it releases the hold"},
+	{WakeHoldWakeLimit, "The session has been woken 10 times since a person last typed in it; their next turn releases the hold. A person is alerted over the alert route while the wake switch is on"},
+	{WakeHoldQuietPeriod, "A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn"},
+	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
+	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
+	{WakeHoldHeadMoved, "The session is a niwa watch review, and its pull request's head is past the commit the review was dispatched for; niwa watch continues the review at the new head"},
+	{WakeHoldPullClosed, "The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again"},
+	{WakeHoldNotArmed, "A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then"},
+	{WakeHoldOwnTask, "The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends"},
+}
+
+// WakeHoldReasons returns every wake hold reason word with its meaning, in
+// the order the reference page lists them.
+func WakeHoldReasons() []Reason {
+	return append([]Reason(nil), wakeHoldReasons...)
+}

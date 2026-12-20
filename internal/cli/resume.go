@@ -24,12 +24,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
-	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -44,8 +44,9 @@ func init() {
 }
 
 var resumeCmd = &cobra.Command{
-	Use:   "resume [--json] <target> [prompt]",
-	Short: "Bring a dispatched worker back in the posture it was dispatched with",
+	Use:         "resume [--json] <target> [prompt]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Bring a dispatched worker back in the posture it was dispatched with",
 	Long: `Resume a worker niwa dispatch launched, from the launch record dispatch
 wrote for it.
 
@@ -457,24 +458,23 @@ func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string
 
 // checkWorkerInstance is the instance check both verbs make once they hold
 // the instance's lock: whether the instance is there (present), refusing when
-// something else occupies its path, and whether the session's transcript is.
-func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID string) (bool, error) {
+// something else occupies its path, and where the session's transcript is
+// (findWorkerTranscript). sessionID is the id the session runs under, jobID
+// the one its job state is kept under.
+func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID, jobID string) (bool, sessiontranscript.Found, error) {
 	present, err := instancePresent(instancePath, instanceName)
 	if err != nil {
-		return false, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
+		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
 	}
 	home := userHomeDir()
 	if home == "" {
-		return false, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
+		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
 	}
-	transcript := sessionattach.TranscriptPath(home, instancePath, sessionID)
-	if _, err := os.Lstat(transcript); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return false, workerRefuse(verb, arg, retaskTranscriptGone, "the transcript of session %s is gone, so there is nothing to %s", sessionID, verb)
-		}
-		return false, workerRefuse(verb, arg, retaskTranscriptGone, "reading the transcript of session %s: %v", sessionID, err)
+	found, err := findWorkerTranscript(verb, arg, home, instancePath, sessionID, jobID)
+	if err != nil {
+		return false, found, err
 	}
-	return present, nil
+	return present, found, nil
 }
 
 func runResume(cmd *cobra.Command, args []string) error {
@@ -528,10 +528,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	defer release()
 
-	present, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID)
+	present, transcript, err := checkWorkerInstance(verbResume, arg, instancePath, rec.InstanceName, rec.SessionID, rec.SessionID)
 	if err != nil {
 		return refuse(err)
 	}
+	// Claude Code finds a session from the directory its transcript belongs
+	// to: the instance root, or the worktree its transcript was moved to.
+	launchDir := transcript.Dir
 	home := userHomeDir()
 
 	rows, err := listClaudeSessionsFunc(cmd.Context())
@@ -546,12 +549,8 @@ func runResume(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if r.running() {
-			attach := "claude attach <short id>"
-			if safeRetaskHandle(r.ID) {
-				attach = "claude attach " + r.ID
-			}
-			return refuse(resumeRefusal(verbResume, arg, "%s; attach to it with %s, or hand it its next task with niwa retask %s <prompt> once its turn ends",
-				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), attach, shellToken(arg)))
+			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
+				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -600,6 +599,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(restoreOut, "  %s\n", line)
 		}
 		fmt.Fprintln(restoreOut, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
+		// The instance's authority record went with it; the root copy
+		// still holds it, every change and its history included. It goes
+		// back before the notice step below, which then advances noticed
+		// in both copies, and before anything can roll the restore back.
+		restoreAuthorityRecord(stderr, root, instancePath, rec.DispatchID)
 	}
 	// rollback destroys the instance without asking the removal rule, unlike
 	// dispatch's rollback and watch's. That is safe because it only ever
@@ -616,6 +620,39 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// A change to the session's authority it hasn't been told of goes ahead
+	// of the prompt, or is the prompt when none was given, taken the way the
+	// retask core takes it: under the record's lock, inside the instance lock
+	// held above, advancing change.noticed in both copies. untell puts
+	// noticed back on every path that ends without a launched worker, so the
+	// notice stays pending for the next wake. A record that can't be read or
+	// rewritten costs the notice, not the resume. The root copy is read
+	// first, without the record's lock, so a record with nothing pending, or
+	// a dispatch that never wrote one, takes no lock and warns of nothing.
+	untell := func() {}
+	if authority.ValidDispatchID(rec.DispatchID) && authorityNoticePending(root, rec.DispatchID) {
+		room := maxArgStringBytes
+		if prompt != "" {
+			room -= len(prompt) + len("\n\n")
+		}
+		notice, undo, err := takeAuthorityNotice(root, instancePath, rec.DispatchID, room)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "niwa: warning: the authority change notice for session %s wasn't taken (%v), so it stays pending for the next wake\n", rec.SessionID, err)
+		case undo != nil:
+			untell = undo
+			if prompt == "" {
+				prompt = notice
+			} else {
+				prompt = notice + "\n\n" + prompt
+			}
+		}
+	}
+	undoLaunch := func() {
+		untell()
+		rollback()
+	}
+
 	current, _ := derivePermissionMode("", hostMode, posture, spec.Flags)
 	mode, downgraded := stricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
 	if downgraded {
@@ -626,8 +663,27 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// An agent with no hook to hand the session its authority block again
 	// gets it ahead of the prompt, rendered for the mode it relaunches with.
 	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
+	// A Claude session started at the instance root gets its block from the
+	// resume hook there. A retask wake shortly before may have left the
+	// marker that tells that hook to stay quiet, so the marker goes.
+	if !spec.AuthorityInPrompt {
+		_ = workspace.ClearWakeAuthority(root, rec.SessionID)
+		if launchDir != filepath.Clean(instancePath) {
+			// That hook is only in the instance root's settings, so a
+			// session started in a worktree gets no block from it. The
+			// prompt carries the block there instead, rendered for the mode
+			// it relaunches with. With no prompt there is nothing to carry
+			// it: sending the block alone would start a turn nobody asked
+			// for, so the person is told instead.
+			if sent != "" {
+				sent = dispatchAuthorityPrompt(spec, renderAuthorityBlock(root, instancePath, rec.DispatchID, mode)) + sent
+			} else {
+				fmt.Fprintf(stderr, "niwa: warning: session %s starts in %s, where no hook hands it its authority block, and there is no prompt to carry it; the session can read its grant with niwa authority check\n", rec.SessionID, launchDir)
+			}
+		}
+	}
 	if len(sent) > maxArgStringBytes {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
 	}
 
@@ -638,7 +694,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// resume-launch arguments before anything is restored.
 	argv := reentryResumeArgs(spec, resumeLaunch{
 		SessionID:      rec.SessionID,
-		Workdir:        instancePath,
+		Workdir:        launchDir,
 		PermissionMode: mode,
 		SessionName:    rec.SessionName,
 		Model:          rec.Model,
@@ -647,7 +703,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		Prompt:         sent,
 	})
 	if argv == nil {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "niwa can't build a resume command for a %s worker with this record", ag))
 	}
 
@@ -669,7 +725,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// The purpose the worker was launched with, checked above with the
 		// rest of the record's environment.
 		Purpose: rec.Env[config.DispatchPurposeEnv],
-		Created: time.Now().UTC(),
+		// The role the worker was dispatched in, from the record dispatch
+		// wrote, so a resumed session keeps it.
+		DispatchRole: rec.DispatchRole,
+		Created:      time.Now().UTC(),
 	}
 	prev, prevErr := workspace.ReadSessionMapping(root, rec.SessionID)
 	if prevErr == nil {
@@ -690,9 +749,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 		_ = workspace.DeleteSessionMapping(root, rec.SessionID)
 	}
 	if err := workspace.WriteSessionMapping(root, mapping); err != nil {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
+	// A mapped session is one a wake pass may have to end a wait for. A
+	// resume that is undone below leaves the stamp, which only starts a wake
+	// daemon that finds nothing and exits.
+	touchWakeNeeded(cmd.ErrOrStderr(), "niwa resume")
 
 	// A prompt goes into the transcript labelled like a person's typing, so
 	// it is recorded in the session-state ledger first, and a prompt that
@@ -705,7 +768,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		if err := workspace.AppendSessionLedger(ctx, root, rec.SessionID, "niwa resume", workspace.LedgerKindResume, time.Now()); err != nil {
 			unmap()
-			rollback()
+			undoLaunch()
 			if errors.Is(err, workspace.ErrSessionStateBusy) {
 				return refuse(workerRefuse(verbResume, arg, retaskConcurrency, "another niwa command held session %s's state lock, so the prompt couldn't be recorded and nothing was launched", rec.SessionID))
 			}
@@ -743,12 +806,19 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		rec.PermissionMode = mode
 	}
-	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
+	if err := resumeLaunchFunc(cmd.Context(), bin, argv, launchDir, env); err != nil {
 		unrecordMode()
 		unmap()
-		rollback()
+		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
+		if launchDir != filepath.Clean(instancePath) && strings.Contains(err.Error(), claudeNotTrusted) {
+			trust := fmt.Sprintf("Claude Code doesn't trust %s, the directory the session has to start in; to have it trusted, %s", launchDir, startDirTrustRemedy(instancePath, launchDir))
+			return refuse(&documentedError{
+				err:    fmt.Errorf("niwa: error: launching the resumed worker: %w\n%s", err, trust),
+				detail: "launching the resumed worker failed: " + trust,
+			})
+		}
 		return refuse(&documentedError{
 			err:    fmt.Errorf("niwa: error: launching the resumed worker: %w", err),
 			detail: "launching the resumed worker failed; the agent's own message is on standard error",
@@ -773,7 +843,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// stale.
 	shortID := ""
 	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
-	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, instancePath, resumeCaptureTimeout, nil, 0); err != nil {
+	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
 		if id != rec.SessionID {
@@ -807,6 +877,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 				// stays, under the recorded id, so the instance is still
 				// mapped and the next resume finds it.
 				left := withdrawResumedJob(ctx, root, id, handle)
+				untell()
 				if prevErr == nil {
 					unmap()
 				}
@@ -833,6 +904,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 					ctx = context.Background()
 				}
 				left := withdrawResumedJob(ctx, root, id, handle)
+				untell()
 				after := fmt.Sprintf("Its state was moved back to %s, and the session stays resumable under it", rec.SessionID)
 				if backErr := workspace.MoveSessionState(ctx, root, id, rec.SessionID, "niwa resume"); backErr != nil {
 					after = fmt.Sprintf("Its state couldn't be moved back to %s (%v), so it is still under %s", rec.SessionID, backErr, id)
@@ -931,9 +1003,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 // records for the record's session) and the dispatch id. When none matches,
 // a session id the dispatched session runs under after its agent resumed it
 // under a new id names that session's record (resumedLaunchRecord). No match
-// refuses naming the argument; more than one refuses listing them. The record it
-// returns has been read a second time, strictly (ReadLaunchRecordChecked),
-// from a store that passed CheckLaunchStore.
+// refuses naming the argument, as unknown-target, or as invalid-record when
+// the store holds records that fail their file checks
+// (uncheckedRecordsRefusal); more than one refuses listing them. The record
+// it returns has been read again just before it is acted on
+// (ReadLaunchRecordChecked), from a store that passed CheckLaunchStore.
 func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error) {
 	if err := workspace.CheckLaunchStore(root); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -993,6 +1067,9 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 	}
 	switch len(matches) {
 	case 0:
+		if err := uncheckedRecordsRefusal(verb, arg, uncheckedRecords(entries)); err != nil {
+			return workspace.LaunchRecord{}, err
+		}
 		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskUnknownTarget, "no launch record names it")
 	case 1:
 	default:
@@ -1030,7 +1107,7 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 }
 
 // strictReadRefusal is the invalid-record refusal by verb naming arg when the
-// strict second read (ReadLaunchRecordChecked) of the launch record
+// second read (ReadLaunchRecordChecked) of the launch record
 // dispatchID fails with err. Its text is err's, as it always has been, and
 // may quote the record's schema or dispatch id; the detail its --json
 // document carries quotes neither. dispatchID is the store's file name, which
@@ -1042,6 +1119,72 @@ func strictReadRefusal(verb, arg, dispatchID string, err error) error {
 		State:     retaskInvalidRecord,
 		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
 		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes when it reads the record again before acting on it", dispatchID, verb),
+	}
+}
+
+// uncheckedRecord is a launch store file the listing refused before reading
+// it (ErrLaunchRecordUnchecked): id is its file name without ".json", err
+// the check it failed.
+type uncheckedRecord struct {
+	id  string
+	err error
+}
+
+// uncheckedRecords is every entry the listing refused before reading it, in
+// listing order.
+func uncheckedRecords(entries []workspace.LaunchRecordEntry) []uncheckedRecord {
+	var bad []uncheckedRecord
+	for _, e := range entries {
+		if errors.Is(e.Err, workspace.ErrLaunchRecordUnchecked) {
+			bad = append(bad, uncheckedRecord{strings.TrimSuffix(e.Name, ".json"), e.Err})
+		}
+	}
+	return bad
+}
+
+// uncheckedRecordRefusal is the invalid-record refusal by verb naming arg for
+// the one launch record bad, which the listing refused before reading it. Its
+// text is the failed check's, which quotes nothing from inside the record;
+// the detail its --json document carries says the record fails the checks
+// made before any read.
+func uncheckedRecordRefusal(verb, arg string, bad uncheckedRecord) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", bad.id, bad.err),
+		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes before reading a record", bad.id, verb),
+	}
+}
+
+// uncheckedRecordsRefusal is the invalid-record refusal for an argument no
+// checked launch record names while the store holds the records bad, which
+// failed the file checks (uncheckedRecords). The listing never reads such a
+// record's contents, so the caller can't tell whether it is the one arg
+// names; it refuses naming them rather than saying no record names arg,
+// which would hide a record left unsafe to read. One such record gives
+// uncheckedRecordRefusal; several are listed by dispatch id. It returns nil
+// when bad is empty.
+func uncheckedRecordsRefusal(verb, arg string, bad []uncheckedRecord) error {
+	switch len(bad) {
+	case 0:
+		return nil
+	case 1:
+		return uncheckedRecordRefusal(verb, arg, bad[0])
+	}
+	var detail, doc strings.Builder
+	fmt.Fprintf(&detail, "no launch record that passes its checks names it, and %d launch records fail them:", len(bad))
+	fmt.Fprintf(&doc, "no launch record that passes its checks names it, and %d launch records fail the checks niwa %s makes before reading a record:", len(bad), verb)
+	for _, b := range bad {
+		fmt.Fprintf(&detail, "\n  launch record %s: %v", b.id, b.err)
+		fmt.Fprintf(&doc, " %s", b.id)
+	}
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    detail.String(),
+		DocDetail: doc.String(),
 	}
 }
 
@@ -1253,6 +1396,17 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			}
 			if _, ok := env[config.KotoDispatcherAnchorEnv]; !ok {
 				return fmt.Errorf("environment variable %s is set, but %s isn't", n, config.KotoDispatcherAnchorEnv)
+			}
+		case n == config.KotoWakeWatcherEnv:
+			if v != config.KotoWakeWatcherNiwa {
+				return fmt.Errorf("environment variable %s is %q; niwa sets it only to %q", n, v, config.KotoWakeWatcherNiwa)
+			}
+		case n == config.KotoWakeWatcherOnEnv:
+			if !recordedWakeWatcherOnShape(v) {
+				return fmt.Errorf("environment variable %s isn't the absolute path of a wake switch marker (.niwa/wake/on)", n)
+			}
+			if env[config.KotoWakeWatcherEnv] != config.KotoWakeWatcherNiwa {
+				return fmt.Errorf("environment variable %s is set, but %s isn't %q", n, config.KotoWakeWatcherEnv, config.KotoWakeWatcherNiwa)
 			}
 		case n == config.DispatchPurposeEnv:
 			if !lineage.ValidPurpose(v) {
@@ -1518,6 +1672,15 @@ func displayMode(m string) string {
 	return m
 }
 
+// recordedWakeWatcherOnShape reports whether v has the shape of the
+// KOTO_WAKE_WATCHER_ON value a launch sets: an absolute, clean path koto
+// would record, ending in .niwa/wake/on. Its home isn't compared with the one
+// a resume runs under, for the reason recordedSessionStateDirShape gives: the
+// record is relaunched as written, and its settings carry the same value.
+func recordedWakeWatcherOnShape(v string) bool {
+	return config.ValidWakeWatcherOn(v) && hostdir.IsWakeOnPathShape(v)
+}
+
 // resumeEnv is the resumed worker's environment: the parent's, less the
 // workspace's unset names, the reap key and an inherited compaction window,
 // with the recorded names set to their recorded values. A recorded window
@@ -1528,7 +1691,7 @@ func displayMode(m string) string {
 // and a record that names none (or, written before dispatch set the prefix,
 // names the anchor alone) gets nothing from the shell that resumes it.
 func resumeEnv(base, unset []string, recorded map[string]string) []string {
-	return resumeEnvShaped(base, launchEnvShape{Unset: unset, KotoDispatcher: true}, recorded)
+	return resumeEnvShaped(base, launchEnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: wakeWatcherOnPath()}, recorded)
 }
 
 // resumeEnvShaped is resumeEnv with the shaping of base given whole, for a
@@ -1585,23 +1748,23 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 		return fmt.Sprintf("Claude Code lists session %s under another short id than %s, so niwa didn't stop it", newID, handle)
 	}
 	if err := stopSessionFunc(ctx, handle); err != nil {
-		return "claude stop failed on it"
+		return "Claude Code's stop failed on it"
 	}
 	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
 	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
 	case waitTimedOut:
 		return "its stop didn't settle"
 	case waitSettled:
-		if out, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
-			return "claude rm failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
+		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
+			return claudeRemovalFailed(err)
 		}
 	}
 	rows, err = listClaudeSessionsFunc(ctx)
 	if err != nil {
-		return "Claude Code's sessions could not be listed after claude rm"
+		return "Claude Code's sessions could not be listed after its removal"
 	}
 	if _, still := findSessionRow(rows, newID); still {
-		return "Claude Code still lists it after claude rm"
+		return "Claude Code still lists it after its removal"
 	}
 	return ""
 }
@@ -1615,10 +1778,11 @@ func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left, after string)
 	if left == "" {
 		detail += "; the resumed job was stopped and removed"
 	} else {
-		detail += fmt.Sprintf("; the resumed job was left running because %s. Stop and remove it, then resume again", left)
+		detail += fmt.Sprintf("; the resumed job was left running because %s. No niwa command reaches it, since no session record names its new id, so a person stops and removes it in Claude Code", left)
 		if safeRetaskHandle(handle) {
-			detail += fmt.Sprintf(": claude stop %s; claude rm %s", handle, handle)
+			detail += fmt.Sprintf(" (short id %s)", handle)
 		}
+		detail += ", then resumes again"
 	}
 	if after != "" {
 		detail += ". " + after

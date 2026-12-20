@@ -308,11 +308,13 @@ func TestVerdictOver_TheJSONFormDecodesStrictly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Schema string `json:"schema"`
-		Units  []struct {
+		Schema   string   `json:"schema"`
+		Judgment []string `json:"judgment"`
+		Units    []struct {
 			Instance string              `json:"instance"`
 			Verdict  string              `json:"verdict"`
 			Reached  bool                `json:"reached"`
+			Answer   string              `json:"removal_answer"`
 			Checks   json.RawMessage     `json:"checks"`
 			Paths    json.RawMessage     `json:"paths"`
 			Trim     json.RawMessage     `json:"trim"`

@@ -67,6 +67,42 @@ ceiling = ["merge-pr", "close-issue", "cut-release"]
 [authority.roles.coordinator]
 authorities = ["merge-pr", "close-issue", "cut-release"]
 `,
+	// A role carrying one command and no authority, under the ask rule
+	// that covers it.
+	"role-commands": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.upkeep]
+authorities = []
+commands = ["claude plugin list"]
+
+[gate.commands]
+ask = ["claude"]
+`,
+	// Two roles for niwa authority change: reviewer grants merge-pr and
+	// closer grants close-issue.
+	"change-two-roles": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.reviewer]
+authorities = ["merge-pr"]
+
+[authority.roles.closer]
+authorities = ["close-issue"]
+`,
+	// change-two-roles with merge-pr moved from reviewer to closer.
+	"change-two-roles-moved": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.reviewer]
+authorities = ["close-issue"]
+
+[authority.roles.closer]
+authorities = ["merge-pr", "close-issue"]
+`,
 	// A coordinator role narrower than the ceiling: it lands merges and
 	// closes, and a release takes a grant of its own.
 	"coordinator-lands": `[authority]
@@ -137,6 +173,9 @@ func manyRolesFixture() string {
 func registerDispatchAuthoritySteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a config repo "([^"]*)" exists with authority fixture "([^"]*)"$`, aConfigRepoWithAuthorityFixture)
 	ctx.Step(`^the niwa machine config global table holds '([^']*)'$`, theMachineConfigGlobalTableHolds)
+	// Single quotes, for an expected text that itself holds double quotes
+	// (a quoted reason, a JSON member).
+	ctx.Step(`^the output contains '([^']*)'$`, theOutputContains)
 	ctx.Step(`^I remember the workspace before the next dispatch$`, iRememberTheWorkspaceBeforeTheNextDispatch)
 	ctx.Step(`^I dispatch with "([^"]*)" from the workspace root under a pty$`, iDispatchWithFlagsUnderAPTY)
 	ctx.Step(`^I dispatch with "([^"]*)" from inside the dispatch instance$`, iDispatchFromInsideTheDispatchInstance)
@@ -549,8 +588,19 @@ func theDispatchInstancesAuthorityRecordIsReplacedWith(ctx context.Context, body
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
 	}
-	path := filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json")
-	return ctx, os.WriteFile(path, []byte(body), 0o600)
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded")
+	}
+	paths, err := dispatchRecordPaths(s)
+	if err != nil {
+		return ctx, err
+	}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
 }
 
 // theWorkspaceRootsConfigBecomes rewrites the workspace root's own config

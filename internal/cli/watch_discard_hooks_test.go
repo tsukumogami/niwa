@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/removal"
+)
+
+// Like the reproduction beside them, these tests start real processes in a
+// staged review's instance, found by the real listing and attribution read.
+
+// setHookWait shortens discard's wait for the session's own processes.
+func setHookWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	prevWait, prevPoll := sessionHookWait, sessionHookPoll
+	sessionHookWait, sessionHookPoll = wait, 50*time.Millisecond
+	t.Cleanup(func() { sessionHookWait, sessionHookPoll = prevWait, prevPoll })
+}
+
+func TestWatchDiscard_AHookOfTheSessionThatOutlivesTheWaitKeepsTheInstance(t *testing.T) {
+	setHookWait(t, 300*time.Millisecond)
+	d, rec := stagedReview(t)
+	pid := hookIn(t, rec.InstancePath, "60", removal.SessionEnvVar+"="+rec.SessionID)
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil {
+		t.Errorf("discard exited 0 with a kept review:\n%s", out)
+	}
+	want := fmt.Sprintf("discard waited 300ms for pid %d in the instance, a process of the review's own session, and it is still running", pid)
+	if !strings.Contains(out, want) {
+		t.Fatalf("no line naming the hook it waited for (%q):\n%s", want, out)
+	}
+	if !strings.Contains(out, "the removal rule kept its instance") || !strings.Contains(out, fmt.Sprintf("pid %d", pid)) {
+		t.Fatalf("the rule didn't keep the instance for the running hook:\n%s", out)
+	}
+	if slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatal("the instance was destroyed with the hook still running")
+	}
+	// Nothing but the live process keeps it, which is read only once the
+	// session is gone. The record stays with the instance (issue 1335).
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{1}) || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
+		t.Errorf("staged %v, rms %v", got, d.claude.rms)
+	}
+}
+
+// A process niwa can't tie to the review's session keeps the instance
+// exactly as before, and discard doesn't wait for it.
+func TestWatchDiscard_AProcessNotTheSessionsOwnKeepsTheInstanceWithoutAWait(t *testing.T) {
+	cases := map[string][]string{
+		"another session": {removal.SessionEnvVar + "=0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"},
+		"no session id":   nil,
+	}
+	for name, env := range cases {
+		t.Run(name, func(t *testing.T) {
+			setHookWait(t, 30*time.Second)
+			d, rec := stagedReview(t)
+			pid := hookIn(t, rec.InstancePath, "60", env...)
+
+			began := time.Now()
+			out, err := runDiscard(t, "github", true, "")
+			if err == nil || !slices.Equal(d.stagedNumbers(t), []int{1}) {
+				t.Errorf("discard: %v, staged %v; want exit 1 and the record kept\n%s", err, d.stagedNumbers(t), out)
+			}
+			if took := time.Since(began); took >= 15*time.Second {
+				t.Errorf("discard took %s; it shouldn't wait for a process it can't tie to the session", took)
+			}
+			if !strings.Contains(out, fmt.Sprintf("discard didn't wait for pid %d in the instance: niwa can't tie it to the review's session", pid)) {
+				t.Fatalf("no line saying why discard didn't wait for pid %d:\n%s", pid, out)
+			}
+			if !strings.Contains(out, "the removal rule kept its instance") {
+				t.Fatalf("the instance wasn't kept:\n%s", out)
+			}
+			if slices.Contains(*d.destroyed, rec.InstancePath) {
+				t.Fatal("the instance was destroyed")
+			}
+		})
+	}
+}
+
+// A process whose environment niwa can't read is never waited on and keeps
+// the instance. A real one belongs to another user, which a test can't start,
+// so the read is stood in for.
+func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing.T) {
+	setHookWait(t, 30*time.Second)
+	prev := sessionOwnsProcessFunc
+	sessionOwnsProcessFunc = func(removal.Process, []string) (removal.Ownership, string) {
+		return removal.NotOwned, "its environment can't be read: permission denied"
+	}
+	t.Cleanup(func() { sessionOwnsProcessFunc = prev })
+	d, rec := stagedReview(t)
+	pid := hookIn(t, rec.InstancePath, "60", removal.SessionEnvVar+"="+rec.SessionID)
+
+	began := time.Now()
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil || !slices.Equal(d.stagedNumbers(t), []int{1}) {
+		t.Errorf("discard: %v, staged %v; want exit 1 and the record kept\n%s", err, d.stagedNumbers(t), out)
+	}
+	if took := time.Since(began); took >= 15*time.Second {
+		t.Errorf("discard took %s waiting on an unreadable process", took)
+	}
+	if !strings.Contains(out, fmt.Sprintf("discard didn't wait for pid %d in the instance: niwa can't tie it to the review's session: its environment can't be read", pid)) {
+		t.Fatalf("no line naming the unreadable process:\n%s", out)
+	}
+	if !strings.Contains(out, "the removal rule kept its instance") || slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("the instance wasn't kept:\n%s", out)
+	}
+}
+
+// With nothing running in the instance, discard doesn't wait at all.
+func TestWatchDiscard_NoProcessInTheInstanceMeansNoWait(t *testing.T) {
+	setHookWait(t, 30*time.Second)
+	d, rec := stagedReview(t)
+	began := time.Now()
+	out, err := runDiscard(t, "github", true, "")
+	if err != nil {
+		t.Fatalf("discard: %v\n%s", err, out)
+	}
+	if took := time.Since(began); took >= 15*time.Second {
+		t.Errorf("discard took %s with nothing to wait for", took)
+	}
+	if !slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("the instance wasn't destroyed:\n%s", out)
+	}
+}

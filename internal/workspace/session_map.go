@@ -80,11 +80,20 @@ type SessionMapping struct {
 	// on-disk instance directory. omitempty keeps it absent when unset.
 	Label string `json:"label,omitempty"`
 	// Origin records which write path produced this mapping. The dispatch
-	// command sets it to "dispatch"; hook-written and developer-written
-	// mappings leave it absent, which decodes to "". It is informational
-	// provenance only -- the reaper ignores it, so reclamation eligibility
-	// is unchanged. omitempty keeps legacy mappings byte-identical.
+	// command sets it to "dispatch" and a niwa watch pass sets it to "watch"
+	// for a staged review's session; hook-written and developer-written
+	// mappings leave it absent, which decodes to "". Every behaviour reserved
+	// for dispatched sessions is gated on the word "dispatch", so any other
+	// origin reads as not dispatched. omitempty keeps legacy mappings
+	// byte-identical.
 	Origin string `json:"origin,omitempty"`
+	// ReapKey is the reap key a niwa watch review was launched with, copied
+	// from its staged record onto its "watch" mapping, so a reader that finds
+	// the review's session through the mapping store hands the workspace's
+	// on-reap command the key the session carries. Empty on every other
+	// mapping, whose key is its dispatch id or session id. omitempty keeps
+	// those byte-identical.
+	ReapKey string `json:"reap_key,omitempty"`
 	// KeepAlive records that the dispatch armed a keep-alive self-wake on
 	// this session (the resolved opt-in AND remote control on, so the arming
 	// actually happened). Like Origin it is informational only: it powers
@@ -132,6 +141,12 @@ type SessionMapping struct {
 	// its lineage entry records it; "" when it has none, and for a mapping
 	// written before dispatch set it. Display-only, never read by the reaper.
 	Purpose string `json:"purpose,omitempty"`
+	// DispatchRole is the role the dispatch was given with --dispatch-role,
+	// "director", "manager" or "worker"; "" when it was given none, and for a
+	// mapping written before dispatch recorded roles. Only dispatch and
+	// resume (from the launch record) write it, so nothing the session does
+	// after launch changes it. Display-only, never read by the reaper.
+	DispatchRole string `json:"dispatch_role,omitempty"`
 	// OnReapFailures counts the on-reap runs that failed, timed out or were
 	// skipped for this session after it was removed. The mapping is kept while
 	// the count is below the limit, so a later reap runs the command again;
@@ -147,6 +162,28 @@ type SessionMapping struct {
 	// before dispatch minted keys byte-identical; such a session carries no
 	// key.
 	CallerKeySHA256 string `json:"caller_key_sha256,omitempty"`
+
+	// PathUnread is why InstancePath couldn't be resolved, "" when it could
+	// be or names nothing on disk. The readers below set it and it is never
+	// written. A mapping with it set can't be matched to an instance, so
+	// MayName says which instances it might still name.
+	PathUnread string `json:"-"`
+
+	// recordedPath is InstancePath as the record on disk spells it, set when
+	// placeUnder gave it another spelling, and placedPath is that spelling.
+	// WriteSessionMapping uses them to put the record's own back.
+	recordedPath, placedPath string
+}
+
+// MayName reports whether m's path couldn't be resolved and m might still
+// name the instance directory called name: its recorded path ends in that
+// name, or its instance name is that name. Nothing may be read from m about
+// such an instance, its session's state included; a removal keeps it.
+func (m SessionMapping) MayName(name string) bool {
+	if m.PathUnread == "" {
+		return false
+	}
+	return strings.EqualFold(filepath.Base(filepath.Clean(m.InstancePath)), name) || strings.EqualFold(m.InstanceName, name)
 }
 
 // MappingOriginDispatch is the Origin `niwa dispatch` writes. A mapping with
@@ -154,6 +191,12 @@ type SessionMapping struct {
 // and what keeps `niwa instance from-hook` from replacing the mapping, so the
 // writer and every reader use this one spelling.
 const MappingOriginDispatch = "dispatch"
+
+// MappingOriginWatch is the Origin a niwa watch pass writes for a staged
+// review's session. The mapping lets the review's session be found by its
+// session id and reap key; it never marks the session dispatched, and
+// `niwa instance from-hook` leaves it in place as it does a dispatch one.
+const MappingOriginWatch = "watch"
 
 // sessionsDirName is the directory under the config dir that holds the session
 // mapping store. It is a named constant because two places must agree on it:
@@ -220,6 +263,11 @@ func WriteSessionMapping(workspaceRoot string, m SessionMapping) error {
 	if m.Created.IsZero() {
 		m.Created = time.Now().UTC()
 	}
+	// A mapping that was read, changed and written back keeps the spelling it
+	// was recorded under: an older niwa on this machine matches it as text.
+	if m.recordedPath != "" && m.InstancePath == m.placedPath {
+		m.InstancePath = m.recordedPath
+	}
 
 	// The lock file sits in workspaceRoot. Creating the root here keeps a
 	// write to a root that doesn't exist yet working as before, when the
@@ -268,7 +316,97 @@ func ReadSessionMapping(workspaceRoot, sessionID string) (SessionMapping, error)
 	if err := json.Unmarshal(data, &m); err != nil {
 		return SessionMapping{}, fmt.Errorf("parsing session mapping %s: %w", sessionID, err)
 	}
+	m.placeUnder(workspaceRoot)
 	return m, nil
+}
+
+// placeUnder respells m's instance path under workspaceRoot (PathUnderRoot)
+// and records why when it couldn't be resolved.
+func (m *SessionMapping) placeUnder(workspaceRoot string) {
+	p, err := PathUnderRoot(workspaceRoot, m.InstancePath)
+	if p != m.InstancePath {
+		m.recordedPath, m.placedPath = m.InstancePath, p
+	}
+	m.InstancePath = p
+	if err != nil {
+		m.PathUnread = err.Error()
+	}
+}
+
+// PathUnderRoot returns a recorded instance path spelled as a child of
+// workspaceRoot when it names one, whichever spelling it was recorded under (a
+// symlink, another letter case where the file system finds either), and
+// unchanged otherwise. A record keeps the spelling of the command that wrote
+// it, while its readers match it against instances listed under the root as
+// they were given it; unmatched, an instance reads as one no session owns. The
+// two directories are compared by file identity, never by text.
+//
+// A path that names nothing on disk is no error: the instance is gone. Any
+// other failure to resolve it is one, returned with the path unchanged, since
+// the path may name an instance that is still there.
+func PathUnderRoot(workspaceRoot, instancePath string) (string, error) {
+	if instancePath == "" || !filepath.IsAbs(instancePath) {
+		return instancePath, nil
+	}
+	root, clean := filepath.Clean(workspaceRoot), filepath.Clean(instancePath)
+	if filepath.Dir(clean) == root {
+		if linked, err := isLink(clean); err != nil {
+			return instancePath, err
+		} else if !linked {
+			return childOnDisk(root, filepath.Base(clean)), nil
+		}
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return instancePath, err
+	}
+	// The recorded parent first: it still names the root once the instance
+	// is removed. Then the path's own target, for a record that reached the
+	// instance through a link, beside the instance in the root or elsewhere.
+	if info, err := os.Stat(filepath.Dir(clean)); err == nil && os.SameFile(info, rootInfo) {
+		if linked, err := isLink(clean); err != nil {
+			return instancePath, err
+		} else if !linked {
+			return childOnDisk(root, filepath.Base(clean)), nil
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return instancePath, err
+	}
+	real, err := filepath.EvalSymlinks(clean)
+	if os.IsNotExist(err) {
+		return instancePath, nil
+	}
+	if err != nil {
+		return instancePath, err
+	}
+	if info, err := os.Stat(filepath.Dir(real)); err != nil {
+		return instancePath, err
+	} else if os.SameFile(info, rootInfo) {
+		return childOnDisk(root, filepath.Base(real)), nil
+	}
+	return instancePath, nil
+}
+
+// isLink reports whether p is itself a symlink. A path that isn't there is not
+// one.
+func isLink(p string) (bool, error) {
+	info, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode()&os.ModeSymlink != 0, nil
+}
+
+// childOnDisk is root's child name in the letter case the directory is stored
+// under, and as given when there is none.
+func childOnDisk(root, name string) string {
+	if stored := filepath.Base(CanonicalPath(filepath.Join(root, name))); strings.EqualFold(stored, name) {
+		name = stored
+	}
+	return filepath.Join(root, name)
 }
 
 // ListSessionMappings returns every session mapping recorded under the
@@ -305,6 +443,7 @@ func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
 		if err := json.Unmarshal(data, &m); err != nil {
 			continue
 		}
+		m.placeUnder(workspaceRoot)
 		out = append(out, m)
 	}
 

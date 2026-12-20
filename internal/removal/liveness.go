@@ -145,14 +145,15 @@ func RootedReason(guardReason string) string {
 // same evidence.
 func readTree(procs *Listing, instancePath string) (Tree, []Check) {
 	if procs == nil {
-		return TreeUnreadable, []Check{{Evidence: "no process listing was taken"}}
+		return TreeUnreadable, []Check{{Class: KeepCouldNotCheck, Evidence: "no process listing was taken"}}
 	}
 	if procs.Err != nil {
-		return TreeUnreadable, []Check{{Evidence: "the process listing failed: " + procs.Err.Error()}}
+		return TreeUnreadable, []Check{{Class: KeepCouldNotCheck, Evidence: "the process listing failed: " + procs.Err.Error()}}
 	}
 	var busy []Check
 	for _, pr := range procs.CwdWithin(instancePath) {
 		busy = append(busy, Check{
+			Class:    KeepHeld,
 			Paths:    []string{relOrSelf(instancePath, pr.Cwd)},
 			Evidence: fmt.Sprintf("a live process has its working directory in the instance: pid %d in %s", pr.PID, relOrSelf(instancePath, pr.Cwd)),
 		})
@@ -283,7 +284,8 @@ func SessionListed(jobsDir, sessionID string) bool {
 // still be alive (a long-lived worker, or one whose mapping is absent). A
 // dispatched worker launches with its instance as its working directory, so
 // its job-state cwd records exactly that path; this scans every job entry and
-// returns true when any job's cwd equals instancePath or is nested under it.
+// returns true when any job's cwd equals instancePath or is nested under it,
+// both canonical, so a cwd recorded under another spelling still counts.
 //
 // An empty jobsDir (HOME unresolved) or an unreadable jobs tree yields false:
 // with no evidence of a live job the guard does not spare, so the caller falls
@@ -293,7 +295,7 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 	if jobsDir == "" || instancePath == "" {
 		return false
 	}
-	instance := filepath.Clean(instancePath)
+	instance := NormalizePath(instancePath)
 
 	entries, err := os.ReadDir(jobsDir)
 	if err != nil {
@@ -307,7 +309,7 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 		if !ok || js.Cwd == "" {
 			continue
 		}
-		if PathWithin(filepath.Clean(js.Cwd), instance) {
+		if PathWithin(NormalizePath(js.Cwd), instance) {
 			return true
 		}
 	}
@@ -329,7 +331,7 @@ func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool 
 	if jobsDir == "" || instancePath == "" {
 		return false
 	}
-	instance := filepath.Clean(instancePath)
+	instance := NormalizePath(instancePath)
 	entries, err := os.ReadDir(jobsDir)
 	if err != nil {
 		return false
@@ -339,7 +341,7 @@ func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool 
 			continue
 		}
 		js, ok := jobstate.Decode(filepath.Join(jobsDir, e.Name(), "state.json"))
-		if !ok || js.Cwd == "" || !PathWithin(filepath.Clean(js.Cwd), instance) {
+		if !ok || js.Cwd == "" || !PathWithin(NormalizePath(js.Cwd), instance) {
 			continue
 		}
 		if !jobOfAny(e.Name(), js.SessionID, stopped) {

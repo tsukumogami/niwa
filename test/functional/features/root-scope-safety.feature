@@ -1,3 +1,4 @@
+@root-scope
 Feature: apply and destroy never take the whole workspace's scope by accident
   destroy acts on every instance when run at the workspace root, and so does
   apply when asked with --cascade. They used to get that scope from any

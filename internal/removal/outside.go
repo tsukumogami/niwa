@@ -14,20 +14,40 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
+
+// stateTempPrefix starts the name of the temp file the instance marker is
+// written through before it is renamed over instance.json
+// (workspace.StateTempPrefix; this package keeps its own copy of the literal
+// and each package's tests pin it). A temp file a kill left behind is niwa's own, so it never holds an
+// instance on "files outside every repository".
+const stateTempPrefix = "instance.json.tmp-"
+
+// niwaGeneratedName reports whether name, an entry directly under an
+// instance's .niwa directory, is one niwa itself writes.
+func niwaGeneratedName(name string) bool {
+	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix)
+}
 
 // niwaGenerated are the entries niwa itself writes directly under an
 // instance's .niwa directory: its state and records, the plugin and
 // marketplace trees it links there, its locks and spill files, the retire
-// mark and the unit record. Anything else found there is unique, like any
-// other loose file. The mark is niwa's record of an answer, not work: whether
-// it counts is the mark reader's question, and a unit holding one is no less
-// disposable for it. The unit record is the pass's own note of what it found.
+// mark, the unit record and the discard record. Anything else found there is
+// unique, like any other loose file. A discard record is niwa's whoever wrote
+// it: what it releases is its reader's question. The mark is niwa's record of
+// an answer, not work: whether it counts is the mark reader's question, and a
+// unit holding one is no less disposable for it. The unit record is the
+// pass's own note of what it found.
 // The pid records in pids are judged one by one in checkOutside: a regular
 // file named <pid>.json is generated and anything else there is unique.
 var niwaGenerated = map[string]bool{
 	MarkName:               true,
 	UnitName:               true,
+	DiscardName:            true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
 	"authority.json":       true,
@@ -53,10 +73,51 @@ func dispatchCapture(name string) bool {
 	return ok && program != "" && !strings.ContainsAny(program, "./") && (stream == "out" || stream == "err")
 }
 
-// rootGeneratedDirs are the plugin trees niwa delivers at the instance root
-// for an agent that reads skills from a directory.
-var rootGeneratedDirs = map[string]bool{
-	".codex/skills": true,
+// niwaSkillsDelivery is where apply delivers plugin trees into the Codex
+// skills directory of the instance, and the owner line its copies carry: the
+// directory relative to the instance, and the sentinel owner. It reads both
+// from the plan apply itself writes from, not from a list of its own. Apply
+// delivers niwa's own plugin there and every plugin the workspace
+// configures, each as a direct child of the directory.
+func niwaSkillsDelivery(instance string) (dir, owner string, ok bool) {
+	tree := workspace.NiwaPluginTreeRoot(instance)
+	plan, err := agentplan.For(agent.AgentCodex).NiwaPluginPlan(agentplan.NiwaPluginInputs{Dir: instance, Source: tree})
+	if err != nil || len(plan.Entries) != 1 {
+		return "", "", false
+	}
+	r, err := filepath.Rel(instance, plan.Entries[0].Path)
+	if err != nil {
+		return "", "", false
+	}
+	return path.Dir(filepath.ToSlash(r)), plan.Entries[0].Owner, true
+}
+
+// applyDelivered reports whether the entry at p, a direct child of the
+// skills directory, is one of apply's deliveries (niwa's own plugin or a
+// configured one) by shape, as apply itself recognizes its
+// own (deliverPlanTree): a link, which only apply plants there and which
+// removing leaves its target alone, or a real directory carrying the owner
+// sentinel. Only that is generated. A real directory without the sentinel is
+// a person's own and is walked, so what is inside it is named.
+// A link a person made there also reads as generated: removing it drops the
+// link only, and a target inside the instance is judged in its own place.
+func applyDelivered(p, owner string, d fs.DirEntry) bool {
+	if d.IsDir() {
+		return workspace.DeliveredTreeCopyIsNiwas(p, owner)
+	}
+	return d.Type()&fs.ModeSymlink != 0
+}
+
+// provisionedClaudeFiles are the files niwa writes inside the provisioned
+// .claude directory, read where the instance has no managed-files record.
+// The directory is walked, not skipped: a person's own skills, commands,
+// agents or hooks there are not niwa's.
+// Without a record there is no hash to check, so these three are generated
+// on name and type alone.
+var provisionedClaudeFiles = map[string]bool{
+	".claude/settings.json":              true,
+	".claude/settings.local.json":        true,
+	".claude/rules/workspace-imports.md": true,
 }
 
 // maxIgnoreBytes bounds the instance-root .gitignore niwa writes.
@@ -107,6 +168,12 @@ func (s *evalState) generated(instance string) func(rel string) bool {
 		key := filepath.ToSlash(rel)
 		mf, ok := m.files[key]
 		if !ok {
+			return false
+		}
+		if mf.stat != nil && !statMatches(filepath.Join(mf.base, filepath.FromSlash(mf.rel)), *mf.stat) {
+			// The size or the time differs from the record's, so the bytes
+			// can't be the ones recorded: not generated, without reading
+			// the file.
 			return false
 		}
 		b, err := s.readManagedFile(mf)
@@ -232,17 +299,37 @@ func (m *managedRead) refuse(rel string, err error) {
 			return
 		}
 	}
-	m.failures = append(m.failures, Check{Paths: []string{rel}, Evidence: fmt.Sprintf("unreadable: managed file %q: %s", rel, err.Error())})
+	m.failures = append(m.failures, Check{Paths: []string{rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: managed file %q: %s", rel, err.Error())})
 }
 
 // instanceStateRecord is the instance's state file under .niwa.
 const instanceStateRecord = "instance.json"
 
 // managedFile is one managed_files entry that ResolveRecorded accepted: the
-// hash niwa recorded, the instance path it was resolved under, and its path
-// relative to that, slash separated.
+// hash niwa recorded, the instance path it was resolved under, its path
+// relative to that, slash separated, and the size and time recorded with the
+// hash, when there are any.
 type managedFile struct {
 	hash, base, rel string
+	stat            *managedStat
+}
+
+// managedStat is the size and modification time, in nanoseconds since the
+// Unix epoch, recorded with a managed file's hash.
+// It mirrors workspace.FileStat, which writes the record; the two
+// are tied by their JSON keys, since removal doesn't import workspace.
+type managedStat struct {
+	Size    int64 `json:"size"`
+	MtimeNS int64 `json:"mtime_ns"`
+}
+
+// statMatches reports whether the file at p, not following a link there,
+// has the size and modification time st records. A match only lets the
+// hash be read; it never makes a file generated on its own, since a time can
+// be set by hand.
+func statMatches(p string, st managedStat) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.Mode().IsRegular() && info.Size() == st.Size && info.ModTime().UnixNano() == st.MtimeNS
 }
 
 // managedRead is what one evaluation read of managed_files: each entry
@@ -251,6 +338,11 @@ type managedFile struct {
 type managedRead struct {
 	files    map[string]managedFile
 	failures []Check
+	// recorded is set when the instance has a state file at all, whether or
+	// not it parsed or listed anything. An instance without one has no record
+	// of what niwa wrote in it (an unlisted directory), and the outside check
+	// reads Policy.ProvisionedNames instead.
+	recorded bool
 }
 
 // managedFiles reads managed_files once per evaluation, so the repository
@@ -284,20 +376,22 @@ func (s *evalState) readManaged(instance string) *managedRead {
 	if !present {
 		return m
 	}
+	m.recorded = true
 	var b []byte
 	if err == nil {
 		b, err = s.niwa.read(instanceStateRecord, maxStateBytes)
 	}
 	if err != nil {
 		rel := niwaDirName + "/" + instanceStateRecord
-		m.failures = append(m.failures, Check{Paths: []string{rel}, Evidence: "unreadable: " + rel + ": " + errText(err)})
+		m.failures = append(m.failures, Check{Paths: []string{rel}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + rel + ": " + errText(err)})
 		return m
 	}
 	out := m.files
 	var st struct {
 		ManagedFiles []struct {
-			Path string `json:"path"`
-			Hash string `json:"hash"`
+			Path string       `json:"path"`
+			Hash string       `json:"hash"`
+			Stat *managedStat `json:"stat"`
 		} `json:"managed_files"`
 	}
 	if json.Unmarshal(b, &st) != nil {
@@ -324,12 +418,12 @@ func (s *evalState) readManaged(instance string) *managedRead {
 			// A generated file the agent deleted loses nothing.
 			continue
 		case err != nil:
-			m.failures = append(m.failures, Check{Paths: []string{rel}, Evidence: "unreadable: managed file " + err.Error()})
+			m.failures = append(m.failures, Check{Paths: []string{rel}, Class: KeepCouldNotCheck, Evidence: "unreadable: managed file " + err.Error()})
 			continue
 		}
 		// The hash is read later, from a descriptor for base, not through
 		// the path ResolveRecorded checked: see readManagedFile.
-		out[rel] = managedFile{hash: mf.Hash, base: base, rel: strings.TrimSuffix(rel, "/")}
+		out[rel] = managedFile{hash: mf.Hash, base: base, rel: strings.TrimSuffix(rel, "/"), stat: mf.Stat}
 	}
 	return m
 }
@@ -359,8 +453,50 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
+	named := s.namedFiles(u)
+	discarded := namedFiles{}
+	for _, d := range u.Discarded {
+		discarded[path.Clean(d)] = true
+	}
+	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
+
+	// skillsDir is empty when there is no delivery plan, and nothing under
+	// .codex/skills is then treated as niwa's.
+	skillsDir, delOwner, _ := niwaSkillsDelivery(u.InstancePath)
+
+	// A non-nil list, even an empty one, marks a hand caller that judged the
+	// worktrees itself; nil is reap, which counts .niwa/worktrees whole.
+	handJudged := p.JudgedWorktrees != nil
+	judged := map[string]bool{}
+	judgedAncestor := map[string]bool{}
+	for _, w := range p.JudgedWorktrees {
+		w = path.Clean(filepath.ToSlash(w))
+		if !strings.HasPrefix(w, ".niwa/worktrees/") {
+			continue
+		}
+		judged[w] = true
+		for dir := path.Dir(w); dir != ".niwa/worktrees" && dir != "."; dir = path.Dir(dir) {
+			judgedAncestor[dir] = true
+		}
+	}
 
 	var unique []string
+	discards := s.discards(u, p).inInstance()
+	// uniqueAt counts the unique path at slash, a directory whole, unless
+	// the unit's discard record releases it.
+	uniqueAt := func(slash string, isDir bool) error {
+		class := ClassDiscarded
+		if !discards.loose(slash, isDir) {
+			class = ClassUnique
+			unique = append(unique, slash)
+		}
+		if isDir {
+			s.classes.add(dirPath(slash), class, "")
+			return filepath.SkipDir
+		}
+		s.classes.add(slash, class, "")
+		return nil
+	}
 	var unreadable []Check
 	err := filepath.WalkDir(u.InstancePath, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -379,7 +515,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			// the repository check's walk saw: it may have turned
 			// unreadable between the two.
 			s.classes.add(slash, ClassUnique, "")
-			unreadable = append(unreadable, Check{Paths: []string{slash}, Evidence: fmt.Sprintf("unreadable: %s: %s", slash, errText(err))})
+			unreadable = append(unreadable, Check{Paths: []string{slash}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", slash, errText(err))})
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -397,7 +533,25 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			}
 			return nil
 		}
+		if matchAny(p.Unique, slash, isDir) {
+			// A workspace unique pattern wins over every other reading of
+			// the path, niwa's own and generated names included.
+			return uniqueAt(slash, isDir)
+		}
 		top, inNiwa := strings.CutPrefix(slash, ".niwa/")
+		if inNiwa && isDir && handJudged {
+			// A hand caller that judges the linked worktrees itself: the
+			// worktrees directory and the directories leading to a judged
+			// one are walked, and a judged one is skipped. Anything else
+			// under it falls through and is unique. d.IsDir is false for a
+			// link, so a link named like a judged worktree is unique.
+			switch {
+			case top == "worktrees" || judgedAncestor[slash]:
+				return nil
+			case judged[slash]:
+				return filepath.SkipDir
+			}
+		}
 		switch {
 		case slash == ".niwa" && isDir:
 			return nil
@@ -421,25 +575,65 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			}
 			s.classes.add(slash, ClassUnique, "")
 			return nil
+		case inNiwa && top == keepName && !isDir && d.Type().IsRegular() && s.keepNamesFiles(u):
+			// A keep record that names files goes into the kept set with
+			// them, rewritten, when the reap moves them.
+			s.classes.add(slash, ClassKept, "")
+			return nil
 		case inNiwa:
 			name, _, _ := strings.Cut(top, "/")
-			class := ClassUnique
-			if niwaGenerated[name] || dispatchCapture(name) {
-				class = ClassGenerated
+			// A whole entry directly under .niwa is classed by its name and
+			// not read inside: .niwa is niwa's own directory, holding its
+			// state, extracted trees and records, and nothing in the
+			// instance's layout invites a person to put work there.
+			// Everything else under .niwa is unique.
+			if !niwaGeneratedName(name) && !dispatchCapture(name) {
+				return uniqueAt(slash, isDir)
 			}
-			if class == ClassUnique {
-				unique = append(unique, slash)
+			if name == DiscardName && !d.Type().IsRegular() {
+				// Only a regular file can be a discard record, so
+				// niwa didn't make this one and it may be work.
+				return uniqueAt(slash, isDir)
 			}
 			if isDir {
-				s.classes.add(dirPath(slash), class, "")
+				s.classes.add(dirPath(slash), ClassGenerated, "")
 				return filepath.SkipDir
 			}
-			s.classes.add(slash, class, "")
+			s.classes.add(slash, ClassGenerated, "")
 			return nil
 		}
-		if rootGeneratedDirs[slash] && isDir {
-			s.classes.add(dirPath(slash), ClassGenerated, "")
-			return filepath.SkipDir
+		if skillsDir != "" && pathDir(slash) == skillsDir && applyDelivered(path, delOwner, d) {
+			// A delivery of apply's, vouched for by its shape, and nothing
+			// else under .codex/skills.
+			if isDir {
+				s.classes.add(dirPath(slash), ClassGenerated, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(slash, ClassGenerated, "")
+			return nil
+		}
+		// A directory with no managed-files record: the names the workspace
+		// configuration has provisioning write. A regular file counts, and
+		// so does a real directory where provisioning writes one. A link
+		// (d.IsDir is false for it, and it isn't regular), or a directory
+		// where provisioning writes a file, is not provisioning output and
+		// is unique, named, whatever it holds.
+		if provDirs[slash] && isDir {
+			// No record says what niwa wrote under it, so the directory is
+			// walked and only the files niwa is known to write count.
+			return nil
+		}
+		if !isDir && d.Type().IsRegular() && provisionedClaudeFiles[slash] && provDirs[".claude"] {
+			s.classes.add(slash, ClassGenerated, "")
+			return nil
+		}
+		if provFiles[slash] && !isDir && d.Type().IsRegular() {
+			s.classes.add(slash, ClassGenerated, "")
+			return nil
+		}
+		if provFiles[slash] || (provDirs[slash] && !isDir) {
+			// A file or link where provisioning writes a directory is not its output.
+			return uniqueAt(slash, isDir)
 		}
 		if slash == ".gitignore" && !isDir && patternsOnly(path) {
 			s.classes.add(slash, ClassGenerated, "")
@@ -457,19 +651,26 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			return nil
 		}
 		switch {
+		case named.inInstance(slash) && d.Type().IsRegular():
+			// A file the keep record names: the named-files check judges
+			// it, and the reap moves it into the kept set.
+			s.classes.add(slash, ClassKept, "")
+		case discarded.inInstance(slash) && d.Type().IsRegular():
+			// A file the person asked to discard by name. A link at the
+			// path is not d.Type().IsRegular() and falls through.
+			s.classes.add(slash, ClassDisposable, "")
 		case matchAny(pats, slash, false):
 			s.classes.add(slash, ClassDisposable, "")
 		case gen(slash):
 			s.classes.add(slash, ClassGenerated, "")
 		default:
-			s.classes.add(slash, ClassUnique, "")
-			unique = append(unique, slash)
+			return uniqueAt(slash, false)
 		}
 		return nil
 	})
 	var keeps []Check
 	if err != nil {
-		keeps = append(keeps, Check{Evidence: fmt.Sprintf("the walk outside the repositories stopped: %v", err)})
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk outside the repositories stopped: %v", err)})
 	}
 	keeps = append(keeps, unreadable...)
 	// A managed-files record the rule couldn't read keeps the unit here,
@@ -481,9 +682,30 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		keeps = append(keeps, c)
 	}
 	if len(unique) > 0 {
-		keeps = append(keeps, Check{Paths: unique, Evidence: "files outside every repository: " + nameSome(unique)})
+		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "files outside every repository: " + nameSome(unique)})
 	}
-	return append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
+	s.briefCandidates = append(s.briefCandidates, unique...)
+	keeps = append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
+	return append(keeps, briefFreshness(u, s, s.briefCandidates)...)
+}
+
+// provisionedSets splits Policy.ProvisionedNames into the files and the
+// directories (names ending in "/") provisioning writes. Both are empty when
+// the instance has a managed-files record: the record says what niwa wrote,
+// and the names are read only where there is none.
+func provisionedSets(names []string, noRecord bool) (files, dirs map[string]bool) {
+	files, dirs = map[string]bool{}, map[string]bool{}
+	if !noRecord {
+		return files, dirs
+	}
+	for _, n := range names {
+		if d, ok := strings.CutSuffix(n, "/"); ok {
+			dirs[path.Clean(d)] = true
+		} else if n != "" {
+			files[path.Clean(n)] = true
+		}
+	}
+	return files, dirs
 }
 
 // checkJobDir classes everything in the unit's job directory: Claude Code's
@@ -502,10 +724,10 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return []Check{{Paths: []string{jobPrefix}, Evidence: "the job directory could not be read: " + errText(err)}}
+		return []Check{{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: "the job directory could not be read: " + errText(err)}}
 	case !info.IsDir():
 		s.classes.add(jobPrefix, ClassUnique, "")
-		return []Check{{Paths: []string{jobPrefix}, Evidence: "the job directory is not a directory"}}
+		return []Check{{Paths: []string{jobPrefix}, Class: KeepHeld, Evidence: "the job directory is not a directory"}}
 	}
 	// Job scratch is disposable only in a unit with no handoff brief, and
 	// only while the workspace configuration says so. Until the records
@@ -518,7 +740,9 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	case briefPossible(s):
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
 	}
-	var unique, unreadable []string
+	named := s.namedFiles(u)
+	discards := s.discards(u, p).inJobDir()
+	var unique, matched, unreadable []string
 	walkErr := filepath.WalkDir(u.JobDir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -552,6 +776,19 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			}
 			return nil
 		}
+		if matchAny(p.Unique, slash, isDir) {
+			class := ClassDiscarded
+			if !discards.loose(name, isDir) {
+				class = ClassUnique
+				matched = append(matched, name)
+			}
+			if isDir {
+				s.classes.add(dirPath(name), class, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(name, class, "")
+			return nil
+		}
 		if isDir {
 			switch {
 			case emptyTree(path, 0):
@@ -564,10 +801,14 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			return nil
 		}
 		switch {
+		case named.inJobDir(slash) && d.Type().IsRegular():
+			s.classes.add(name, ClassKept, "")
 		case !strings.Contains(slash, "/") && jobGenerated[slash]:
 			s.classes.add(name, ClassGenerated, "")
 		case matchAny(pats, slash, false):
 			s.classes.add(name, ClassDisposable, "")
+		case scratchUnique && discards.file(name):
+			s.classes.add(name, ClassDiscarded, "")
 		case scratchUnique:
 			s.classes.add(name, ClassUnique, "")
 			unique = append(unique, name)
@@ -578,15 +819,19 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	})
 	var keeps []Check
 	if walkErr != nil {
-		keeps = append(keeps, Check{Paths: []string{jobPrefix}, Evidence: fmt.Sprintf("the job directory walk stopped: %v", walkErr)})
+		keeps = append(keeps, Check{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the job directory walk stopped: %v", walkErr)})
 	}
 	for _, msg := range unreadable {
 		name, _, _ := strings.Cut(msg, ": ")
-		keeps = append(keeps, Check{Paths: []string{name}, Evidence: "unreadable: " + msg})
+		keeps = append(keeps, Check{Paths: []string{name}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + msg})
+	}
+	if len(matched) > 0 {
+		keeps = append(keeps, Check{Paths: matched, Class: KeepHeld, Evidence: "files the workspace counts as unique in the job directory: " + nameSome(matched)})
 	}
 	if len(unique) > 0 {
-		keeps = append(keeps, Check{Paths: unique, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})
+		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})
 	}
+	s.briefCandidates = append(s.briefCandidates, unique...)
 	return keeps
 }
 
@@ -626,3 +871,6 @@ func emptyTree(dir string, depth int) bool {
 	}
 	return true
 }
+
+// pathDir is the slash-separated parent of rel.
+func pathDir(rel string) string { return path.Dir(rel) }

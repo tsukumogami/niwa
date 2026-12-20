@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
 // listTimeout bounds the one process listing a pass takes. A variable so a
@@ -63,9 +65,10 @@ func (e *Env) ListProcesses(ctx context.Context) *Listing {
 	return &Listing{Procs: kept}
 }
 
-// dirForms is a directory as given, cleaned, plus its symlink-resolved form
-// when that differs, so a process path the OS reports through the resolved
-// form (macOS reports /private/var for /var) still matches.
+// dirForms is a directory as given, cleaned, plus its canonical form when that
+// differs, so a process path the OS reports through the resolved form (macOS
+// reports /private/var for /var, and every name in the case it is stored in)
+// still matches.
 type dirForms struct {
 	name  string
 	forms []string
@@ -77,7 +80,7 @@ func formsOf(dir string) (dirForms, bool) {
 	}
 	clean := filepath.Clean(dir)
 	d := dirForms{name: dir, forms: []string{clean}}
-	if r, err := filepath.EvalSymlinks(clean); err == nil && r != clean {
+	if r := filelock.CanonicalPath(clean); r != clean {
 		d.forms = append(d.forms, r)
 	}
 	return d, true
@@ -196,12 +199,10 @@ func (l *Listing) Within(dir string) []Process {
 // NewWithin returns the processes the later listing finds within laterDir
 // (the working directory or an open file there) that the earlier listing
 // didn't find within any of earlierDirs, told apart by PID and start time.
-// The directories are the same unit before and after a rename: a process
-// the earlier listing found in the instance and the later one finds in its
-// tombstone is the same process and not new. earlierDirs names the
-// instance in every form the earlier listing could report it in (as given
-// and with its links resolved), since once it is renamed its resolved form
-// can no longer be read. A later listing that is missing or failed is an
+// earlierDirs names the instance in every form the earlier listing could
+// report it in (as given and with its links resolved), so a process found
+// there is the same process and not new whichever form the later listing
+// reports it under. A later listing that is missing or failed is an
 // error, and so is an earlier one: no process can be said to be absent
 // from it.
 func NewWithin(earlier *Listing, earlierDirs []string, later *Listing, laterDir string) ([]Process, error) {

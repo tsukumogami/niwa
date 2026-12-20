@@ -15,7 +15,8 @@ import (
 // saved and no session mapping naming it.
 
 // TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved pins what
-// `niwa reap --verdict-only` lists for a review instance today, as text and
+// `niwa reap --verdict-only` lists for a review instance, kept on its staged
+// record, as text and
 // as a niwa.verdicts/v1 document, and that the listing removes nothing: the
 // instance, pr-clone, the draft, the agent's file and the staged record are
 // all still there after it.
@@ -35,12 +36,14 @@ func TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved(t *testing.T
 		t.Fatalf("verdict-only reap of %s: %v\n%s", name, err, errOut)
 	}
 	const wantText = "test-ws+watch-acme-widget-7-0a1b2c3d: keep\n" +
-		"  liveness check: no session mapping names it, so there is no session whose liveness could be read\n" +
+		"  liveness check: it is the staged review for acme/widget#7 (handle watch-acme-widget-7); niwa watch discard watch-acme-widget-7 removes it\n" +
 		"  repository check: pr-clone: clone URL unreachable: no clone URL for this repository\n" +
 		"    pr-clone\n" +
 		"  outside check: files outside every repository: agent-notes.txt, watch-review-draft.md\n" +
 		"    agent-notes.txt\n" +
 		"    watch-review-draft.md\n" +
+		"  scan check: pr-clone: branch pr: 1 commit not on any remote default branch; no remote branch holds them (no remote default branch found to compare against)\n" +
+		"    pr-clone\n" +
 		"  paths:\n" +
 		"    .niwa/ generated\n" +
 		"    agent-notes.txt unique\n" +
@@ -67,7 +70,7 @@ func TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved(t *testing.T
 	for _, c := range u.Checks {
 		checks = append(checks, c.Check+"="+strings.Join(c.Paths, ","))
 	}
-	if got, want := strings.Join(checks, " "), "liveness= repository=pr-clone outside=agent-notes.txt,watch-review-draft.md"; got != want {
+	if got, want := strings.Join(checks, " "), "liveness= repository=pr-clone outside=agent-notes.txt,watch-review-draft.md scan=pr-clone"; got != want {
 		t.Errorf("checks %q, want %q", got, want)
 	}
 	classes := map[string]string{}

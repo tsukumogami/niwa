@@ -151,7 +151,7 @@ func TestRecordAdvisory_AnswersUnchanged(t *testing.T) {
 }
 
 func TestRecordAdvisory_Text(t *testing.T) {
-	text := advisoryRecord().Text()
+	text := advisoryRecord().Text("")
 	for _, line := range []string{
 		"parent session source: observed\n",
 		"principal: dana@example.com, source inherited, trust observed\n",
@@ -162,7 +162,7 @@ func TestRecordAdvisory_Text(t *testing.T) {
 	}
 	r := goldenRecord()
 	r.Principal = &PrincipalDoc{Source: "none", Trust: "observed"}
-	if !strings.Contains(r.Text(), "principal: none, source none, trust observed\n") {
-		t.Errorf("nameless principal:\n%s", r.Text())
+	if !strings.Contains(r.Text(""), "principal: none, source none, trust observed\n") {
+		t.Errorf("nameless principal:\n%s", r.Text(""))
 	}
 }

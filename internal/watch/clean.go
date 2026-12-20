@@ -1,0 +1,153 @@
+package watch
+
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+// MaxTitleBytes is the most bytes of a pull request's title a staged record
+// keeps, after cleaning.
+const MaxTitleBytes = 1024
+
+// CleanTitle is the one cleaner a review's title goes through before niwa
+// stores it or prints it. A title is text the pull request's author wrote, so
+// it can hold anything a terminal or a reader would act on. CleanTitle:
+//
+//   - deletes every escape sequence whole: CSI (ESC [ or the 8-bit CSI) up to
+//     its final byte, OSC, DCS, SOS, PM and APC strings up to their
+//     terminator, and the two- and three-byte ESC forms;
+//   - removes every C0 and C1 control character, DEL included, so a tab or a
+//     carriage return goes too;
+//   - removes the bidi marks and the zero-width characters;
+//   - drops bytes that aren't valid UTF-8;
+//   - cuts what is left to MaxTitleBytes on a UTF-8 boundary, with no marker.
+//
+// The rest of the text is kept as it was.
+func CleanTitle(s string) string {
+	return cleanText(s, MaxTitleBytes, false)
+}
+
+// CleanDraft is the cleaner a review's draft goes through before niwa prints
+// it. A draft is written by a session that read pull-request author content,
+// so it is as untrusted as a title. CleanDraft does what CleanTitle does with
+// two differences: it keeps newline and tab, since a draft is many lines, and
+// it cuts nothing (the reader bounds how much it reads). A carriage return is
+// removed like any other control character.
+func CleanDraft(s string) string {
+	return cleanText(s, -1, true)
+}
+
+// cleanText is the one loop behind CleanTitle and CleanDraft. limit is the
+// most bytes kept, or negative for no limit; keepLines keeps newline and tab.
+func cleanText(s string, limit int, keepLines bool) string {
+	var b strings.Builder
+	if limit >= 0 {
+		b.Grow(min(len(s), limit))
+	} else {
+		b.Grow(len(s))
+	}
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size <= 1:
+			i++
+			continue
+		case r == 0x1b:
+			i += escapeLen(s[i:])
+			continue
+		case r == 0x9b:
+			// The 8-bit CSI: its parameters and final byte go with it.
+			i += size + csiBodyLen(s[i+size:])
+			continue
+		case r == 0x90 || r == 0x98 || r == 0x9d || r == 0x9e || r == 0x9f:
+			// The 8-bit DCS, SOS, OSC, PM and APC: a string up to its
+			// terminator.
+			i += size + stringBodyLen(s[i+size:])
+			continue
+		case keepLines && (r == '\n' || r == '\t'):
+		case dropRune(r):
+			i += size
+			continue
+		}
+		if limit >= 0 && b.Len()+size > limit {
+			break
+		}
+		b.WriteString(s[i : i+size])
+		i += size
+	}
+	return b.String()
+}
+
+// dropRune reports whether r is a control character, a bidi mark or a
+// zero-width character.
+func dropRune(r rune) bool {
+	switch {
+	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+		return true
+	case r == 0x061c, r == 0x200e, r == 0x200f,
+		r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	case r == 0x200b, r == 0x200c, r == 0x200d, r == 0x2060, r == 0xfeff, r == 0x180e:
+		return true
+	}
+	return false
+}
+
+// escapeLen is the length of the escape sequence at the start of s, which
+// starts with ESC. An ESC at the end of the text is one byte.
+func escapeLen(s string) int {
+	if len(s) < 2 {
+		return len(s)
+	}
+	switch s[1] {
+	case '[':
+		return 2 + csiBodyLen(s[2:])
+	case ']', 'P', 'X', '^', '_':
+		return 2 + stringBodyLen(s[2:])
+	}
+	// ESC, any intermediate bytes (0x20-0x2f), then one final byte.
+	n := 1
+	for n < len(s) && s[n] >= 0x20 && s[n] <= 0x2f {
+		n++
+	}
+	if n < len(s) && s[n] >= 0x30 && s[n] <= 0x7e {
+		n++
+	}
+	return n
+}
+
+// csiBodyLen is the length of a CSI's parameter and intermediate bytes and
+// its final byte at the start of s. A sequence cut off by the end of the text
+// takes the rest of it; one broken by a byte outside the CSI ranges ends
+// before that byte.
+func csiBodyLen(s string) int {
+	for n := 0; n < len(s); n++ {
+		c := s[n]
+		switch {
+		case c >= 0x30 && c <= 0x3f, c >= 0x20 && c <= 0x2f:
+			continue
+		case c >= 0x40 && c <= 0x7e:
+			return n + 1
+		default:
+			return n
+		}
+	}
+	return len(s)
+}
+
+// stringBodyLen is the length of a control string's body and its terminator
+// at the start of s: BEL, ESC \ or the 8-bit ST. A string with no terminator
+// takes the rest of the text.
+func stringBodyLen(s string) int {
+	for n := 0; n < len(s); n++ {
+		switch {
+		case s[n] == 0x07:
+			return n + 1
+		case s[n] == 0x1b && n+1 < len(s) && s[n+1] == '\\':
+			return n + 2
+		case strings.HasPrefix(s[n:], "\u009c"):
+			return n + len("\u009c")
+		}
+	}
+	return len(s)
+}

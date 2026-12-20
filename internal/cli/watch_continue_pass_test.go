@@ -249,7 +249,7 @@ func TestContinueReview_PendingMarker(t *testing.T) {
 		if got := p.handledHead(t); got != watchCharOldSHA {
 			t.Errorf("handled head = %q, want the old head %q", got, watchCharOldSHA)
 		}
-		if !recordContinuable(defaultJobsDir(), after, timeNow(), p.plan.sandbox) {
+		if !recordContinuable(defaultJobsDir(), after, timeNow(), p.plan.sandbox, nil) {
 			t.Error("recordContinuable refused the record after a refusal before the wake")
 		}
 
@@ -275,7 +275,7 @@ func TestContinueReview_PendingMarker(t *testing.T) {
 		if rec.ContinuationHalted != watchCharHeadSHA {
 			t.Errorf("continuation_halted on disk = %q, want the new head %q", rec.ContinuationHalted, watchCharHeadSHA)
 		}
-		if recordContinuable(defaultJobsDir(), rec, timeNow(), p.plan.sandbox) {
+		if recordContinuable(defaultJobsDir(), rec, timeNow(), p.plan.sandbox, nil) {
 			t.Error("recordContinuable accepted a record still halted")
 		}
 
@@ -497,7 +497,7 @@ func TestLiveStagedSessions_SavedOptionsMismatchDefers(t *testing.T) {
 	before := p.recordBytes(t)
 	id := watch.HandledIdentity("acme", "widget", 7)
 
-	live, continuable, err := liveStagedSessions(p.root, p.plan.sandbox)
+	live, continuable, err := liveStagedSessions(t.Context(), p.root, p.plan.sandbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +653,7 @@ func TestContinueReview_NextPassAfterGateRefusal(t *testing.T) {
 
 			// Pass 3: the cause is gone, and the stopped review is continued.
 			clear(t, p)
-			if !recordContinuable(defaultJobsDir(), p.loadRecord(t), timeNow(), p.plan.sandbox) {
+			if !recordContinuable(defaultJobsDir(), p.loadRecord(t), timeNow(), p.plan.sandbox, nil) {
 				t.Fatal("recordContinuable refused the stopped review once the cause was gone")
 			}
 			out, err = p.pass(t)

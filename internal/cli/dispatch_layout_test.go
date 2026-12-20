@@ -512,6 +512,7 @@ var excusedAgentNamingFiles = map[string]string{
 	// convenience, and each excusal is a claim a reader can check.
 	"instance_from_hook.go": "serves the session-start hook behind EphemeralSessions (row 17), declared AgentCannotReceive for the other agent, and reads the context document only that agent's session would load",
 	"destroy_session.go":    "removes, at destroy, the background session one agent's harness lists in its agents view, through that agent's own listing and rm verbs; the other agent's harness has no such listing or verb, so its mappings are skipped at run time rather than routed through a declaration (the ephemeral provisioning that writes most of these mappings is EphemeralSessions, row 17, AgentCannotReceive for the other agent)",
+	"destroy_root.go":       "lists, for a workspace destroy's judgment of a directory with no managed-files record, the context file names provisioning writes at a root or group level for either agent (RootContextFileName in internal/agent gives each its own); both names are counted as generated output and neither is a delivery to make",
 	"repo_resolve.go":       "skips one agent's own directory when enumerating a workspace's repositories; the name is a directory to ignore rather than a delivery to make, and ignoring one that is not there costs nothing",
 	"watch.go":              "the review continuation is that agent's harness surface throughout -- RemoteControl (row 20) is declared NoSuchConcept for the other, and the sensitive-location guard reasons about that agent's own home directory",
 	// Split out of watch.go with the continuation it holds, so it carries
@@ -531,7 +532,14 @@ var excusedAgentNamingFiles = map[string]string{
 
 	// Kept to its own file so the excusal covers the activity read and not
 	// the rest of the session facts.
-	"session_activity.go": "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
+	"session_activity.go":     "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
+	"session_last_message.go": "reads a session's last message from the transcript one agent's harness writes, at the same path session_activity.go reads (DispatchLaunch, row 22); niwa knows no transcript for the other agent, so its sessions read agent-unsupported rather than being routed through a declaration",
+
+	// Kept to its own file so the excusal covers the hook check and not the
+	// rest of retask and resume.
+	"start_dir_hooks.go": "reads the settings files one agent's harness loads hooks from, in a directory a session is continued in because its transcript is kept there; only that agent's harness keeps transcripts by working directory, at the path its records make derivable (DispatchLaunch, row 22), so no other agent's session reaches the check",
+
+	"start_dir_trust.go": "reads one agent's user configuration for whether its harness will start a session in a directory, and whether the workspace has that agent on for the repo; asked at the same place as start_dir_hooks.go, which only that agent's sessions reach (DispatchLaunch, row 22)",
 
 	// niwa wait finds the session it acts on from the session-id variable
 	// one agent's launch declaration names (CLAUDE_CODE_SESSION_ID).

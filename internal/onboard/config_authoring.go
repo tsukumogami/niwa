@@ -518,22 +518,29 @@ func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
 
 // WriteLocalPointer is the site-2 driver: it registers repo as the
 // personal-overlay source in the operator-local
-// ~/.config/niwa/config.toml, reusing config.LoadGlobalConfig /
-// config.SaveGlobalConfigTo (the same writer `niwa config set global`
-// uses) rather than a second serialization path. Not a git repo, so there
-// is no commit/push posture -- the write either lands or it doesn't.
+// ~/.config/niwa/config.toml, through config.UpdateGlobalConfigAt (the same
+// locked writer `niwa config set global` uses) rather than a second
+// serialization path. Not a git repo, so there is no commit/push posture --
+// the write either lands or it doesn't.
 func WriteLocalPointer(repo string) (WriteResult, error) {
-	cfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return WriteResult{}, fmt.Errorf("loading global config: %w", err)
-	}
-
 	path, err := config.GlobalConfigPath()
 	if err != nil {
 		return WriteResult{}, fmt.Errorf("resolving global config path: %w", err)
 	}
 
-	if cfg.GlobalConfig.Repo == repo {
+	changed := false
+	if err := config.UpdateGlobalConfigAt(path, func(cfg *config.GlobalConfig) error {
+		if cfg.GlobalConfig.Repo == repo {
+			return config.ErrSkipGlobalConfigWrite
+		}
+		changed = true
+		cfg.GlobalConfig = config.GlobalConfigSource{Repo: repo}
+		return nil
+	}); err != nil {
+		return WriteResult{}, fmt.Errorf("saving global config: %w", err)
+	}
+
+	if !changed {
 		return WriteResult{
 			Site:     SiteLocalPointer,
 			Landed:   LandedOperatorLocal,
@@ -541,11 +548,6 @@ func WriteLocalPointer(repo string) (WriteResult, error) {
 			Changed:  false,
 			Message:  fmt.Sprintf("operator-local: %s already points at %s; no change", path, repo),
 		}, nil
-	}
-
-	cfg.GlobalConfig = config.GlobalConfigSource{Repo: repo}
-	if err := config.SaveGlobalConfigTo(path, cfg); err != nil {
-		return WriteResult{}, fmt.Errorf("saving global config: %w", err)
 	}
 
 	return WriteResult{

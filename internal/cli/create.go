@@ -2,7 +2,9 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -50,8 +53,9 @@ type createResult struct {
 }
 
 var createCmd = &cobra.Command{
-	Use:   "create [workspace-name]",
-	Short: "Create a new workspace instance",
+	Use:         "create [workspace-name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Create a new workspace instance",
 	Long: `Create a new workspace instance from a workspace configuration.
 
 Without arguments, discovers .niwa/workspace.toml by walking up from the
@@ -105,6 +109,54 @@ func computeInstanceName(configName, customName, sep, workspaceRoot string) (str
 			fmt.Fprintf(os.Stderr, "warning: skipping %s: directory exists but is not a valid niwa instance\n", candidateDir)
 		}
 	}
+}
+
+// maxInstanceNameClaims bounds claimInstanceName's retries, so a root where
+// every mkdir keeps losing (or keeps failing with ErrExist for some other
+// reason) ends with an error instead of spinning.
+const maxInstanceNameClaims = 100
+
+// claimInstanceName is computeInstanceName for a caller about to create the
+// instance. A numbered name (customName == "") is only a guess until its
+// directory exists: two creates that scan the root at the same moment both see
+// the same free slot, and Applier.CreateWith's MkdirAll accepts a directory
+// that is already there, so both would build one instance together (issue
+// #1030). claimInstanceName creates the numbered directory with os.Mkdir,
+// which only one process can win, and scans again when another process got
+// there first; the next scan sees that directory and moves past it. The
+// returned name's directory exists, empty, and CreateWith populates it (and
+// removes it on failure). A custom name is returned unclaimed, as
+// computeInstanceName returns it: each caller already decides what an
+// existing directory under that name means.
+//
+// Before it scans, a numbered claim removes the directories killed creates
+// left (reclaimDeadClaims), and the directory it claims gets a marker naming
+// this process (writeClaimMarker); create_claim.go says why removing one is
+// safe only on that marker's proof (issue #1094).
+//
+// claimed reports whether this call created the directory.
+func claimInstanceName(configName, customName, sep, workspaceRoot string) (name string, claimed bool, err error) {
+	if customName != "" {
+		name, err := computeInstanceName(configName, customName, sep, workspaceRoot)
+		return name, false, err
+	}
+	reclaimDeadClaims(configName, workspaceRoot)
+	for i := 0; i < maxInstanceNameClaims; i++ {
+		name, err := computeInstanceName(configName, customName, sep, workspaceRoot)
+		if err != nil {
+			return "", false, err
+		}
+		dir := filepath.Join(workspaceRoot, name)
+		err = os.Mkdir(dir, 0o755)
+		if err == nil {
+			writeClaimMarker(dir)
+			return name, true, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", false, fmt.Errorf("creating instance directory: %w", err)
+		}
+	}
+	return "", false, fmt.Errorf("could not claim an instance name under %s after %d tries: another process took each one first", workspaceRoot, maxInstanceNameClaims)
 }
 
 func runCreate(cmd *cobra.Command, args []string) error {
@@ -207,15 +259,30 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	if customName != "" {
 		sep = "+"
 	}
-	instanceName, err := computeInstanceName(configName, customName, sep, workspaceRoot)
+	instanceName, claimed, err := claimInstanceName(configName, customName, sep, workspaceRoot)
 	if err != nil {
 		return err
 	}
 
-	// Check if the computed instance directory already exists.
+	// The create holds the instance's lock from the claim until the instance
+	// is ready, so nothing else acts on the directory while it is built, and
+	// `niwa list` can tell a create that is running from one that was killed.
+	// A removal of an earlier instance of this name may still hold the lock,
+	// so the take waits a short while before it refuses.
 	instanceDir := filepath.Join(workspaceRoot, instanceName)
-	if _, err := os.Stat(instanceDir); err == nil {
-		return fmt.Errorf("instance directory already exists: %s", instanceDir)
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "create")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
+
+	// A --name instance is not claimed: refuse one whose directory already
+	// exists. A claimed numbered directory exists because this create just
+	// made it.
+	if !claimed {
+		if _, err := os.Stat(instanceDir); err == nil {
+			return fmt.Errorf("instance directory already exists: %s", instanceDir)
+		}
 	}
 	// A release file left by an earlier instance of the same name is bound
 	// to that instance's creation time, so it never applies to this one;
@@ -223,6 +290,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// be removed is only warned about.
 	if err := release.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the release file a removed instance %s left couldn't be removed: %v\n", instanceName, err)
+	}
+	if err := reviewhead.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the review-head record a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
 
 	// Wire the plugin auto-installer so the rank-2 overlay notice

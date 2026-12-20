@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,10 +11,11 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -88,8 +88,14 @@ func sweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 		if now.Sub(rec.WrittenAt) < launchRecordGrace {
 			continue
 		}
-		transcript := sessionattach.TranscriptPathIn(claudeDir, filepath.Join(workspaceRoot, rec.InstanceName), rec.SessionID)
-		if _, err := os.Lstat(transcript); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		// Only a session with no file at all loses its record. One niwa can't
+		// read, or doesn't accept as this worker's, isn't proof the
+		// transcript is gone.
+		_, err := sessiontranscript.Find(sessiontranscript.Query{
+			ClaudeDir: claudeDir, Instance: filepath.Join(workspaceRoot, rec.InstanceName), SessionID: rec.SessionID, Deep: true,
+		})
+		var missing *sessiontranscript.NotFoundError
+		if !errors.As(err, &missing) || len(missing.Rejected) > 0 {
 			continue
 		}
 		if err := workspace.RemoveLaunchRecord(workspaceRoot, rec.DispatchID); err != nil {
@@ -110,11 +116,16 @@ func validInstanceName(name string) bool {
 }
 
 // dispatchPlace places niwa dispatch's caller for the launch record, so the
-// dispatch mode records who chose it as a later change records its setter.
-// It only records: dispatch's own rules read the walk and the caller key
-// directly and don't change with it. A variable so tests can fix the
-// placement.
-var dispatchPlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+// dispatch mode records who chose it as a later change records its setter,
+// and for --pass-on, which only a person may give, and so a manager
+// dispatched before caller keys is recorded as the session that dispatched
+// the worker (launchRecordParentDispatch). It places the caller as niwa stop
+// and niwa cleanup do, by caller key or, for a keyless dispatched session, by
+// its Claude Code session record. Beyond that, dispatch's own rules, the
+// lineage links and the authority cap among them, read the walk and the
+// caller key directly and don't change with it. A variable so tests can fix
+// the placement.
+var dispatchPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // evidenceUnrecordablePlacement is the evidence dispatch records when its
 // caller's placement can't stand in a record.
@@ -130,4 +141,27 @@ func launchRecordAttribution(root string) *attribution.Attribution {
 		a = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordablePlacement}
 	}
 	return &a
+}
+
+// launchRecordParentDispatch is the dispatch id the launch record keeps as
+// the dispatching session's, for a caller placed by its Claude Code session
+// record, or "" for any other caller. Such a caller is a keyless
+// manager niwa dispatched: its lineage links are recorded as stripped or
+// none, since no caller key identified it, so without this nothing ties the
+// worker to it, and niwa stop, cleanup and retire would refuse the manager
+// its own worker. The id comes from the manager's session mapping, which
+// must be dispatch-written, hold no caller key hash and name a dispatch
+// other than self, the worker's own. callerplace.ReadLinks applies the same
+// rule when it follows the link; change the two together.
+func launchRecordParentDispatch(root, self string, a *attribution.Attribution) string {
+	if a == nil || a.Kind != attribution.Agent || a.Session == "" ||
+		!strings.HasPrefix(a.Evidence, callerplace.EvidenceSessionRecordPrefix) {
+		return ""
+	}
+	m, err := workspace.ReadSessionMapping(root, a.Session)
+	if err != nil || m.Origin != workspace.MappingOriginDispatch || m.CallerKeySHA256 != "" ||
+		!authority.ValidDispatchID(m.DispatchID) || m.DispatchID == self {
+		return ""
+	}
+	return m.DispatchID
 }

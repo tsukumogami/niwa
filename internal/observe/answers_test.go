@@ -6,16 +6,16 @@ import (
 	"time"
 )
 
-// TestAnswerWordsCarryTheirDecisions pins the word table: a failed,
-// timed-out or undecided run and a command's hold are leave, and an answer or
-// configuration that couldn't be read is cant-tell. The guide renders the
+// TestAnswerWordsCarryTheirDecisions pins the word table: a
+// command's hold is leave, and a failed, timed-out or undecided run, an answer or
+// a configuration that couldn't be read is cant-tell. The guide renders the
 // same rows (TestGuideTablesMatchTheCode).
 func TestAnswerWordsCarryTheirDecisions(t *testing.T) {
 	want := map[DecisionReason]Decision{
 		WhyWorkspaceHeld:           DecisionLeave,
-		WhyAnswerFailed:            DecisionLeave,
-		WhyAnswerTimeout:           DecisionLeave,
-		WhyAnswerUndecided:         DecisionLeave,
+		WhyAnswerFailed:            DecisionCantTell,
+		WhyAnswerTimeout:           DecisionCantTell,
+		WhyAnswerUndecided:         DecisionCantTell,
 		WhyAnswerUnreadable:        DecisionCantTell,
 		WhyAnswersConfigUnreadable: DecisionCantTell,
 	}

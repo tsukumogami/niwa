@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -60,13 +61,17 @@ func newStopFixture(t *testing.T) *stopFixture {
 
 	savedHome, savedList, savedStop, savedLock := userHomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc
 	savedBound, savedPoll, savedAlive := retaskSettleBound, retaskSettlePoll, workerProcessAlive
+	savedPlace := stopPlace
 	t.Cleanup(func() {
 		userHomeDir, listClaudeSessionsFunc, stopSessionFunc, tryInstanceLockFunc = savedHome, savedList, savedStop, savedLock
 		retaskSettleBound, retaskSettlePoll, workerProcessAlive = savedBound, savedPoll, savedAlive
+		stopPlace = savedPlace
 	})
 	// The listed pids are made up; whatever runs under them on the host is
 	// not the worker.
 	workerProcessAlive = func(int, int64) bool { return false }
+	// A person at a terminal unless a test places the caller otherwise.
+	stopPlace = func(string) attribution.Attribution { return testPerson }
 	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
 		if f.listErr != nil {

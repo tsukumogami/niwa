@@ -168,8 +168,8 @@ func TestRecordWithoutReasonKeysReadsNone(t *testing.T) {
 			t.Errorf("entry %v, want reason \"\" and reason_source none", e)
 		}
 	}
-	if !strings.Contains(r.Text(), "reason merge-pr: not given (none)\nreason close-issue: not given (none)\n") {
-		t.Errorf("text lacks the none reason lines:\n%s", r.Text())
+	if !strings.Contains(r.Text(""), "reason merge-pr: not given (none)\nreason close-issue: not given (none)\n") {
+		t.Errorf("text lacks the none reason lines:\n%s", r.Text(""))
 	}
 }
 
@@ -326,8 +326,8 @@ func TestCheckBoundReasons(t *testing.T) {
 	if !strings.Contains(d.Text(), lines) {
 		t.Errorf("check text lacks\n%s\nin\n%s", lines, d.Text())
 	}
-	if !strings.Contains(reasonedRecord().Text(), strings.TrimSuffix(lines, "level: ")+"dispatch: ") {
-		t.Errorf("show text lacks the reason lines:\n%s", reasonedRecord().Text())
+	if !strings.Contains(reasonedRecord().Text(""), strings.TrimSuffix(lines, "level: ")+"dispatch: ") {
+		t.Errorf("show text lacks the reason lines:\n%s", reasonedRecord().Text(""))
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -66,8 +67,18 @@ type passScope struct {
 // on-reap command for.
 type passUnit struct {
 	reapTarget
-	never    string
-	backstop bool
+	never string
+	// neverHeld is true when never names something found about the instance
+	// (no ephemeral session mapping: a developer's instance the reap leaves
+	// alone), and false when it names a read that failed (the jobs root).
+	neverHeld bool
+	// asDestroy is true for an instance no session mapping names, and for
+	// one a non-ephemeral mapping names. A verdict-only pass judges it as an
+	// unforced destroy does: the session listing, the process tree and the
+	// other checks decide, not the selection class. The reap's own pass
+	// still leaves it alone.
+	asDestroy bool
+	backstop  bool
 }
 
 // keptUnit is a unit the pass kept: by the rule, with the check that decided
@@ -77,6 +88,30 @@ type keptUnit struct {
 	Name   string
 	Check  removal.Check
 	Reason string
+	// Class is the unit's removal answer, held or could-not-check, set where
+	// the keep is made. Empty reads as held for a refusal's Reason, and as
+	// the check's own class for a Check.
+	Class string
+}
+
+// answer is the removal answer the kept unit gives: held, or could-not-check
+// when what kept it was a check that couldn't run.
+func (k keptUnit) answer() string {
+	switch {
+	case k.Class != "":
+		return k.Class
+	case k.Reason == "" && !k.Check.Held():
+		return clidoc.AnswerCouldNotCheck
+	}
+	return clidoc.AnswerHeld
+}
+
+// keptWord is the word a kept line starts with after the name.
+func keptWord(answer string) string {
+	if answer == clidoc.AnswerCouldNotCheck {
+		return "could not check"
+	}
+	return "held"
 }
 
 // passResult is what a pass did.
@@ -112,9 +147,10 @@ type passResult struct {
 // random order, and for each, under the instance's lock, re-reads liveness
 // and asks removal.Evaluate for a verdict. Only a unit the rule lets go goes
 // on to the workspace's [session.before_remove] gate and the acting steps
-// pass_act.go describes: the re-read, the on-reap command, the rename to a
-// tombstone and the check there, and the removal. A tombstone an
-// interrupted pass left is renamed back first, when no pass holds it.
+// pass_act.go describes: the flip of the instance's marker to removing, the
+// re-read after it, and the removal in place, then the on-reap command. A
+// tombstone an older niwa's interrupted pass left is renamed back first,
+// when no pass holds it.
 //
 // The whole pass runs under one deadline. A unit the pass can't reach before
 // it is left in place, and the next pass asks again; the random order keeps
@@ -168,13 +204,33 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// instance's name before selection, so the pass judges it as usual.
 		// The verdict-only mode leaves it where it is.
 		recoverTombstones(workspaceRoot, &res)
+		// A directory a removal left holding nothing but an empty .niwa/ has
+		// no marker to judge; its last steps are finished here.
+		finishLeftovers(workspaceRoot, &res)
 	}
 	var targets []passUnit
 	var stored []workspace.SessionMapping
+	// A staged review's instance is kept from every route below, read once:
+	// its staged record names it, or a record that can't be read or a watch
+	// mapping with no record makes niwa keep it rather than guess.
+	keeps, err := passReviewKeeps(workspaceRoot)
+	if err != nil {
+		return res, err
+	}
 	if verdictOnly {
 		units, err := selectVerdictUnits(workspaceRoot, scope.Instance)
 		if err != nil {
 			return res, err
+		}
+		for i := range units {
+			if keep, ok := keeps.keeps(units[i].InstancePath); ok {
+				units[i].never, units[i].neverHeld = keep.Reason, keep.Answer != clidoc.AnswerCouldNotCheck
+				// A staged review's keep is a liveness keep the question
+				// adds, not a selection class it judges as destroy does:
+				// the unit's missing or non-ephemeral mapping doesn't
+				// override it.
+				units[i].asDestroy = false
+			}
 		}
 		if scope.JobsErr != nil {
 			// With no jobs root no session's liveness can be read: every
@@ -192,6 +248,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			return res, err
 		}
 		for _, t := range selected {
+			if _, ok := keeps.keeps(t.InstancePath); ok {
+				continue
+			}
 			targets = append(targets, passUnit{reapTarget: t})
 		}
 		stored, err = selectStoredMappingTargets(workspaceRoot, jobsDir, now)
@@ -199,6 +258,10 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			return res, err
 		}
 		reportSparedInstances(os.Stderr, unreadable)
+		// The stored mappings go first, on a share of the pass of their own,
+		// so the mapped units can't use all of it pass after pass and leave
+		// them waiting for a later reap that never has time either.
+		settleStoredMappings(ctx, workspaceRoot, jobsDir, stored)
 	}
 
 	// The rule's environment and the process listing are taken once for the
@@ -229,6 +292,14 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		if err != nil {
 			return res, err
 		}
+		kept := stopped[:0]
+		for _, u := range stopped {
+			if _, ok := keeps.keeps(u.InstancePath); ok {
+				continue
+			}
+			kept = append(kept, u)
+		}
+		stopped = kept
 		ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
 		// The units a pass reached longest ago go first, so a unit the
 		// deadline cuts off is first in line at the next pass.
@@ -278,7 +349,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
-	// verdict-only pass sets up neither: no unit goes on to them.
+	// verdict-only pass sets up neither for acting: no unit goes on to them.
+	// Its question asks the pre-removal command itself (askQuestion), within
+	// the same deadline.
 	deadline, _ := ctx.Deadline()
 	var onReap *onReapStep
 	var steps unitSteps
@@ -320,8 +393,8 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// every agent and not only one whose liveness is read from activity,
 		// and the two guards that spare an instance a worker is rooted in.
 		// The rule runs under the same lock, and the lock is held through the
-		// removal gate, the re-read, the on-reap command, the tombstone and
-		// its removal and the mapping's settlement, so no other niwa command
+		// removal gate, the flip, the re-read, the removal and then the
+		// on-reap command and the mapping's settlement, so no other niwa command
 		// can act on the instance between the rule's verdict and the
 		// instance being gone.
 		//
@@ -330,8 +403,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// target is left exactly as it was, mapping and on-reap failure count
 		// included.
 		//
-		// A verdict-only pass takes the same lock and makes the same re-read
-		// and evaluation, records the verdict, and stops there.
+		// A verdict-only pass makes the same re-read and evaluation, reading
+		// the lock without taking it (except for a workspace with an over
+		// command), records the verdict, and stops there.
 		take := a.takeUnit(t, steps)
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
 		res.Trimmed += take.trimmed
@@ -356,7 +430,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 	if !verdictOnly {
@@ -378,16 +452,18 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// rule's re-read never sees one change.
 	a.recordUnits(res.Outcomes)
 
+	// The kept set's due entries: each part due is shown due once and
+	// removed at the first acting pass a day after that, once its files
+	// match entry.json. It runs on every acting pass, after the units, under
+	// the kept-set lock, whatever time the pass has left; its lock wait is
+	// bounded on its own.
+	expireKeptSet(context.Background(), workspaceRoot, cfg, time.Now(), reapStderr)
+
 	// After the mapped units, the deadline decides what starts, not how long
-	// it runs. Every stored mapping is still visited, but its on-reap run gets
-	// no time past the deadline: one with none left is kept with the usual
-	// skip warning, so every session still gets its line. The launch-record
-	// sweep and the backstop start only while time is left and take no
-	// deadline once started. Whatever is left waits for the next pass, which
-	// finds it the same way.
-	for _, m := range stored {
-		settleStoredMapping(workspaceRoot, jobsDir, m, onReap)
-	}
+	// it runs. The stored mappings were settled before the units, on their
+	// own share. The launch-record sweep and the backstop start only while
+	// time is left and take no deadline once started. Whatever is left waits
+	// for the next pass, which finds it the same way.
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -409,7 +485,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// It runs after the primary reclamation so the existing sweep keeps ownership
 	// of every mapped instance (DESIGN Decision 4). It starts only while the
 	// pass has time left, and each candidate goes through the same lock,
-	// rule, gate, re-read, tombstone and removal as a mapped unit.
+	// rule, gate, flip, re-read and removal as a mapped unit.
 	if err := a.backstop(now, &res); err != nil {
 		return res, err
 	}
@@ -417,14 +493,14 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 }
 
 // backstopTargetDeadline bounds the work on one backstop candidate: its
-// evaluation, re-read, tombstone check and removal. A variable so a test can
+// evaluation, flip, re-read and removal. A variable so a test can
 // shorten it.
 var backstopTargetDeadline = 30 * time.Second
 
 // backstop gathers the unmapped dispatch instances past the age backstop
 // and takes each through the rule under its instance's lock, with its
 // liveness read from the two rooted-worker guards, then through the gate
-// under step reap-backstop, the re-read, the tombstone and the removal. An
+// under step reap-backstop, the flip, the re-read and the removal. An
 // unmapped instance has no session, so no on-reap command runs and no
 // mapping is settled.
 //
@@ -438,6 +514,20 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		return err
 	}
 	reportSparedInstances(os.Stderr, spared)
+	// A staged review's instance is never a backstop target, however old:
+	// its staged record keeps it until niwa watch discard removes it.
+	// niwa reap prints the keep (reportReviewKeeps).
+	keeps, err := passReviewKeeps(a.root)
+	if err != nil {
+		return err
+	}
+	kept := targets[:0]
+	for _, t := range targets {
+		if _, ok := keeps.keeps(t.InstancePath); !ok {
+			kept = append(kept, t)
+		}
+	}
+	targets = kept
 	if len(targets) == 0 {
 		return nil
 	}
@@ -468,7 +558,7 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 	return nil
@@ -510,10 +600,10 @@ func keepAllOnJobsRoot(workspaceRoot string, jobsErr error) (passResult, error) 
 		}
 		k := keptUnit{
 			Name:  reapTargetName(u.reapTarget),
-			Check: removal.Check{Name: removal.CheckLiveness, Evidence: jobsRootReason(jobsErr)},
+			Check: removal.Check{Name: removal.CheckLiveness, Class: removal.KeepCouldNotCheck, Evidence: jobsRootReason(jobsErr)},
 		}
 		res.Kept = append(res.Kept, k)
-		reportKeptUnit(reapStderr, k)
+		reportReapKept(reapStderr, k)
 	}
 	return res, nil
 }
@@ -547,6 +637,9 @@ func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.
 	if err != nil {
 		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
 	}
+	if why := unplacedMapping(mappings, t.InstancePath); why != "" {
+		return removal.LivenessUnreadable, why
+	}
 	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
 	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
 	case sessionIsLive:
@@ -570,10 +663,33 @@ func reportKeptUnit(w io.Writer, k keptUnit) {
 			removal.ScrubEvidence(k.Reason, 400))
 		return
 	}
-	fmt.Fprintf(w, "niwa: kept %s: %s check: %s\n",
+	fmt.Fprintf(w, "niwa: kept %s: %s\n",
 		removal.ScrubEvidence(k.Name, 80),
-		k.Check.Name,
-		removal.ScrubEvidence(k.Check.Evidence, 400))
+		keptCheckLine(k.Check))
+}
+
+// reportReapKept is reportKeptUnit for niwa reap's own kept lines: the name
+// is followed by the unit's answer, held or could not check, then the
+// evidence or reason. The count line splits the kept units by the same
+// answer.
+func reportReapKept(w io.Writer, k keptUnit) {
+	if k.Reason != "" {
+		fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+			removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
+			removal.ScrubEvidence(k.Reason, 400))
+		return
+	}
+	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+		removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
+		keptCheckLine(k.Check))
+}
+
+// keptCheckLine is "<check> check: <evidence>" for one keeping check, the
+// evidence scrubbed and bounded as every unit-sourced line is. niwa reap's
+// kept line is "niwa: kept <name>: " followed by this, and destroy's refusal
+// prints the same text for each check that keeps the instance.
+func keptCheckLine(c removal.Check) string {
+	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, 400))
 }
 
 // selectVerdictUnits is every instance of the workspace a verdict-only pass
@@ -606,10 +722,12 @@ func selectVerdictUnits(workspaceRoot, instance string) ([]passUnit, error) {
 		u := passUnit{reapTarget: reapTarget{InstancePath: rec.Path}}
 		switch {
 		case !mapped:
-			u.never = "no session mapping names it, so there is no session whose liveness could be read"
+			u.never, u.neverHeld = "no session mapping names it, so it isn't a unit the reap judges", true
+			u.asDestroy = true
 		case !rec.Ephemeral || !mapping.Ephemeral:
 			u.Mapping = mapping
-			u.never = "it isn't an ephemeral instance, and the mapped reap removes only those"
+			u.never, u.neverHeld = "it isn't an ephemeral instance, and the mapped reap removes only those", true
+			u.asDestroy = true
 		default:
 			u.reapTarget = reapTarget{
 				SessionID:    mapping.SessionID,
@@ -640,9 +758,13 @@ func removalPolicy(cfg *config.WorkspaceConfig, env *removal.Env) removal.Policy
 	r := cfg.Session.Removal
 	p.IgnoredUnique = r.IgnoredUnique()
 	p.JobScratchUnique = r.JobScratchUnique()
+	p.WaitKeep = r.WaitKeepDuration()
 	p.ProofRemotes = append([]string(nil), r.ProofRemotes...)
 	for _, d := range r.Disposable {
 		p.Disposable = append(p.Disposable, d.Pattern)
+	}
+	for _, u := range r.Unique {
+		p.Unique = append(p.Unique, u.Pattern)
 	}
 	trees := map[string][]string{}
 	for name, o := range cfg.Repos {
@@ -753,4 +875,59 @@ func cloneURLListFromConfig(cfg *config.WorkspaceConfig) []string {
 	}
 	sort.Strings(urls)
 	return slices.Compact(urls)
+}
+
+// storedMappingShareDivisor sets the share of a pass the stored mappings get
+// before the mapped units: passDeadline divided by it.
+const storedMappingShareDivisor = 3
+
+// storedShareRanOut is what a stored mapping's skip line says ran out when
+// its share, rather than the whole pass, is what ended.
+const storedShareRanOut = "the share of this reap's time kept for stored session records ran out"
+
+// settleStoredMappings settles every mapping selectStoredMappingTargets
+// chose, at the start of a pass, on an on-reap step of their own whose runs
+// get no time past the earlier of the pass's deadline and a share of the
+// pass (passDeadline / storedMappingShareDivisor) from now. Running them
+// first, capped, is what keeps a pass whose mapped units use all its time
+// from skipping them every time: the mapped units get the rest of the pass,
+// on a step and budget of their own.
+//
+// They go fewest failed runs first, then oldest first. A run that starts
+// either succeeds, and its mapping goes, or fails and raises its count,
+// which moves it behind the mappings that haven't run, so the order moves
+// on from pass to pass and every mapping gets a run within a bounded number
+// of passes. A skip changes nothing, the count included, so a mapping that
+// is skipped keeps its place for the next pass.
+func settleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping) {
+	if len(stored) == 0 {
+		return
+	}
+	orderStoredMappings(stored)
+	onReap := newOnReapStep(workspaceRoot, reapStderr)
+	passEnd, _ := ctx.Deadline()
+	onReap.deadline = passEnd
+	if share := time.Now().Add(passDeadline / storedMappingShareDivisor); passEnd.IsZero() || share.Before(passEnd) {
+		onReap.deadline = share
+		onReap.deadlineReason = storedShareRanOut
+	}
+	for _, m := range stored {
+		settleStoredMapping(workspaceRoot, jobsDir, m, onReap)
+	}
+}
+
+// orderStoredMappings sorts stored mappings for settleStoredMappings: fewest
+// failed on-reap runs first, then the oldest mapping, then by session id so
+// the order is the same every time.
+func orderStoredMappings(stored []workspace.SessionMapping) {
+	sort.SliceStable(stored, func(i, j int) bool {
+		a, b := stored[i], stored[j]
+		if a.OnReapFailures != b.OnReapFailures {
+			return a.OnReapFailures < b.OnReapFailures
+		}
+		if !a.Created.Equal(b.Created) {
+			return a.Created.Before(b.Created)
+		}
+		return a.SessionID < b.SessionID
+	})
 }

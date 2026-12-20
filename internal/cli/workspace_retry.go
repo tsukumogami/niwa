@@ -16,7 +16,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -29,8 +28,9 @@ const (
 
 func newWorkspaceRetryCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "retry [--json] [--workspace <root|name>] <instance> <repo>",
-		Short: "Clone a repository an instance recorded as not cloned",
+		Use:         "retry [--json] [--workspace <root|name>] <instance> <repo>",
+		Annotations: map[string]string{applyPipelineAnnotation: "true"},
+		Short:       "Clone a repository an instance recorded as not cloned",
 		Long: `Clone one repository into an existing instance that records it as not
 cloned, as niwa workspace make leaves a repository whose clone failed, and
 leave every other repository as it is.
@@ -186,9 +186,12 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	if err != nil {
 		return err
 	}
-	release, err := takeInstanceLock(instancePath, verbWorkspaceRetry)
+	// The one take of the instance's lock for the whole retry: nothing below
+	// takes it again, since the lock isn't reentrant. It waits a short while
+	// for a removal or an apply to end before it refuses.
+	release, err := takeInstanceLockWait(instancePath, verbWorkspaceRetry)
 	if err != nil {
-		return workspaceRefuse(clidoc.ReasonInstanceLocked, "instance %q: %s", instanceName, removal.ScrubEvidence(instanceLockReason(err), 200))
+		return workspaceRefuse(clidoc.ReasonInstanceLocked, "%s", busyInstanceError(instancePath, err).Error())
 	}
 	defer release()
 
@@ -197,6 +200,12 @@ func retryRepository(cmd *cobra.Command, sink progressSink, out io.Writer, jsonO
 	state, err := workspace.LoadState(instancePath)
 	if err != nil {
 		return workspaceRefuse(clidoc.ReasonInstanceUnknown, "the state of instance %q can't be read", instanceName)
+	}
+	// A retry clones into the instance and writes its state, so it refuses a
+	// marker that isn't ready: it must never write a ready marker over a
+	// removing one.
+	if !state.IsReady() {
+		return workspaceRefuse(clidoc.ReasonInstanceLocked, "%s", notReadyInstanceError(instancePath, state).Error())
 	}
 	niwaDir := filepath.Join(root, workspace.StateDir)
 	configPath := filepath.Join(niwaDir, workspace.WorkspaceConfigFile)

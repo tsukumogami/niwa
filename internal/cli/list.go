@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -19,10 +20,15 @@ import (
 func init() {
 	rootCmd.AddCommand(listCmd)
 	listCmd.Flags().BoolVar(&listJSON, "json", false,
-		"emit a JSON array of {name, path, ephemeral, accepts_session_messages[, keep_alive][, session_name][, authority][, unit]} records, one per instance")
+		"emit a JSON array of {name, path, ephemeral, accepts_session_messages[, keep_alive][, session_name][, authority][, unit][, state]} records, one per instance")
+	listCmd.Flags().BoolVar(&listKept, "kept", false,
+		"list the workspace's kept set: every entry by instance, moved time and due state, with each file's path and size")
 }
 
-var listJSON bool
+var (
+	listJSON bool
+	listKept bool
+)
 
 // The markers the human output appends to an instance's name. Keep-alive
 // comes first when both apply, so the "<name> (keep-alive)" prefix that
@@ -30,6 +36,15 @@ var listJSON bool
 const (
 	keepAliveMarker              = " (keep-alive)"
 	acceptsSessionMessagesMarker = " (accepts session messages)"
+)
+
+// The labels the human output ends an instance's name with when its create
+// didn't finish. They come last, after the markers above, so those
+// keep their place. A ready instance has none.
+const (
+	halfMadeLabel    = " (half-made)"
+	beingMadeLabel   = " (being made)"
+	halfRemovedLabel = " (half-removed)"
 )
 
 var listCmd = &cobra.Command{
@@ -77,7 +92,32 @@ pass found: a stopped unit's time stopped, size and over answer, what keeps a
 retired or kept unit, and whether the last pass reached it. With --json the
 same instance carries unit, an object read from the record the pass left
 (state, kept_by and the rest; see docs/guides/program-results.md). A record
-niwa didn't write is reported as unreadable, never as a state.`,
+niwa didn't write is reported as unreadable, never as a state.
+
+An instance whose create didn't finish is labeled "(half-made)" in the human
+output and carries state "half-made" with --json: the create that began it was
+stopped, and "niwa destroy <name>" removes it under the same keep rules as any
+instance (a clone holding a commit nothing else holds keeps it). While that
+create is still running the label is "(being made)" and the state "being-made".
+An instance whose removal began and stopped is labeled "(half-removed)" and
+carries state "half-removed": a directory whose marker says removing, or one
+holding nothing but an empty .niwa/. Running "niwa destroy <name>" again
+finishes it. An instance that is none of these carries no label and no state key.
+
+The human output ends with "kept set: <n> entries, <m> due (niwa list
+--kept)": the files reaped units' keep records named and the ones a person
+discarded with niwa discard, moved into ~/.niwa/w-<key>/kept-files/ before
+their instances went. An entry is due
+while either of its parts (files/, discarded/) is past its due date; a pass
+removes a due part a day after it first showed it due. When the kept set is
+at or past its size limit ([session.removal] kept_set_max_gib, 5 GiB by
+default) a warning line follows, naming its size and the limit.
+
+With --kept, lists every kept-set entry by instance, moved time and due
+state, with each file's path in the unit and its size, never its contents.
+With --kept --json, emits the same as a JSON array of {instance, entry,
+path, moved, state[, files][, discarded][, error]} records, each part
+{due, state[, first_shown_due], files: [{path, bytes}]}.`,
 	Args: cobra.NoArgs,
 	RunE: runList,
 }
@@ -96,12 +136,17 @@ func runList(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("not inside a niwa workspace or instance")
 	}
 
+	if listKept {
+		return runListKept(cmd.OutOrStdout(), class.WorkspaceRoot, listJSON, time.Now())
+	}
+
 	records, err := workspace.EnumerateInstanceRecords(class.WorkspaceRoot)
 	if err != nil {
 		return fmt.Errorf("enumerating instances: %w", err)
 	}
 	now := time.Now()
 	resume := annotateFromSessionMappings(records, class.WorkspaceRoot, defaultJobsDir(), now)
+	markBeingMade(records)
 	// The unit records the removal pass leaves, each matched against the
 	// instance's ledger on the machine, so a record niwa didn't write is
 	// never read as a state.
@@ -128,6 +173,7 @@ func runList(cmd *cobra.Command, args []string) error {
 
 	if len(records) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No instances found.")
+		keptListFooter(cmd.OutOrStdout(), class.WorkspaceRoot, now)
 		return nil
 	}
 	for _, r := range records {
@@ -138,6 +184,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		if r.AcceptsSessionMessages {
 			line += acceptsSessionMessagesMarker
 		}
+		line += listStateLabel(r.State)
 		fmt.Fprintln(cmd.OutOrStdout(), line)
 		// What the last removal pass found, from the unit record it left.
 		for _, l := range unitStateLines(removal.ReadUnit(ledger, r.Path), now) {
@@ -163,7 +210,47 @@ func runList(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(cmd.OutOrStdout(), "  resume: %s\n", cmdline)
 		}
 	}
+	keptListFooter(cmd.OutOrStdout(), class.WorkspaceRoot, now)
 	return nil
+}
+
+// listStateLabel is the label the human output puts after a name for a list
+// state, "" for none.
+func listStateLabel(state string) string {
+	switch state {
+	case workspace.ListStateHalfMade:
+		return halfMadeLabel
+	case workspace.ListStateBeingMade:
+		return beingMadeLabel
+	case workspace.ListStateHalfRemoved:
+		return halfRemovedLabel
+	}
+	return ""
+}
+
+// markBeingMade turns each half-made record whose instance lock is held into
+// a being-made one. A create holds the lock from its claim until the instance
+// is ready, and the OS drops the lock when the create dies, so a lock that is
+// free says the create stopped. The probe is one non-blocking try, released at
+// once. A lock that can't be probed (no flock here, no home directory) leaves
+// the record half-made. The claim file's pid is not used: it is removed before
+// the clones start.
+func markBeingMade(records []workspace.InstanceRecord) {
+	for i := range records {
+		if records[i].State != workspace.ListStateHalfMade {
+			continue
+		}
+		release, err := tryInstanceLockFunc(records[i].Path, instanceLockHolder("list"))
+		if err == nil {
+			if release != nil {
+				release()
+			}
+			continue
+		}
+		if errors.Is(err, workspace.ErrLockHeld) {
+			records[i].State = workspace.ListStateBeingMade
+		}
+	}
 }
 
 // annotateFromSessionMappings joins the instance records against the

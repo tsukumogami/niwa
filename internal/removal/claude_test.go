@@ -83,11 +83,12 @@ func TestVetJobDirPassesAPlainJobDirectory(t *testing.T) {
 	}
 }
 
-func TestVetJobDirNamesAMissingJobDirectory(t *testing.T) {
+func TestVetJobDirPassesAMissingJobDirectory(t *testing.T) {
+	// No job directory: nothing on disk for claude rm to remove, so the vet
+	// passes and the instance's other checks decide.
 	f := newVetFixture(t)
-	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "99999999", "99999999"))
-	if want := filepath.Join(f.jobs, "99999999"); ve.Path != want || !strings.Contains(ve.Reason, want) {
-		t.Fatalf("missing job directory named %q (%s); want %q", ve.Path, ve.Reason, want)
+	if err := VetJobDir(context.Background(), f.jobs, f.home, "99999999", "99999999"); err != nil {
+		t.Fatalf("a missing job directory refused: %v", err)
 	}
 }
 
@@ -139,7 +140,7 @@ func TestVetJobDirRefusesAnAmbiguousLeadingSlice(t *testing.T) {
 		}
 	}
 	ve = vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, full, f.id))
-	if ve.Path != f.jobDir || !strings.Contains(ve.Reason, f.jobDir+", where claude rm "+f.id+" acts, is missing") {
+	if ve.Path != f.jobDir || !strings.Contains(ve.Reason, f.jobDir+", where Claude Code's removal of "+f.id+" acts, is missing") {
 		t.Fatalf("only a directory under the full id, claude rm given the short id: %q (%s); want %s named missing", ve.Path, ve.Reason, f.jobDir)
 	}
 	if err := VetJobDir(context.Background(), f.jobs, f.home, full, full); err != nil {
@@ -358,8 +359,8 @@ func TestVetJobDirRefusesALinkAtEachLevel(t *testing.T) {
 			}
 			// The jobs root's link is met on the chain to it; the job
 			// directory's in checkDir. Both name the same way out.
-			want := "niwa won't pass a job directory reached through a symbolic link to claude rm. " +
-				"Run niwa destroy --keep-session, check where the link points, then run claude rm abcdef12 yourself."
+			want := "niwa won't hand a job directory reached through a symbolic link to Claude Code's removal. " +
+				"Only a person can go on: run niwa destroy --keep-session, check where the link points, then remove session abcdef12 in Claude Code."
 			if ve.Remedy != want || VetRemedy(err) != want {
 				t.Fatalf("the link at %s named the way out %q; want %q", at, ve.Remedy, want)
 			}
@@ -402,9 +403,17 @@ func TestVetJobDirChecksAConfigDirectoryOutsideTheHomeFromItsOwnRoot(t *testing.
 }
 
 func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
-	for _, mode := range []os.FileMode{0o720, 0o702, 0o777} {
+	// A write bit passes when no other account can reach the directory, so
+	// the directories on the way are open to search here, and the bits are
+	// others' (no group test can pass them) or a group that isn't private.
+	for _, mode := range []os.FileMode{0o757, 0o777, 0o775} {
 		for _, level := range []string{"jobs root", "job directory"} {
 			f := newVetFixture(t)
+			for _, d := range []string{filepath.Join(f.home, ".claude"), f.jobs} {
+				if err := os.Chmod(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 			at := f.jobs
 			if level == "job directory" {
 				at = f.jobDir
@@ -412,7 +421,9 @@ func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
 			if err := os.Chmod(at, mode); err != nil {
 				t.Fatal(err)
 			}
-			ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
+			v := defaultJobDirVet()
+			v.groupIsPrivate = func(uint32) (bool, error) { return false, nil }
+			ve := vetErr(t, v.run(context.Background(), f.jobs, f.home, f.id, f.id))
 			if ve.Path != at || !strings.Contains(ve.Reason, "writable by group or others") {
 				t.Errorf("%s at mode %o: vet named %q (%s)", level, mode, ve.Path, ve.Reason)
 			}
@@ -435,7 +446,7 @@ func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
 // other write names a directory to tighten.
 func TestVetWritablePathIsEmptyForOtherRefusals(t *testing.T) {
 	f := newVetFixture(t)
-	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "no-such-session-id", "no-such-session-id"))
+	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "../x", "../x"))
 	if got := VetWritablePath(ve); got != "" {
 		t.Errorf("VetWritablePath = %q for %q; want empty", got, ve.Reason)
 	}
@@ -576,9 +587,9 @@ func TestVetJobDirKeepsOnARealLinkAndPipeInside(t *testing.T) {
 }
 
 // inDirWayOut is the way out a refused link inside the job directory names.
-const inDirWayOut = "niwa passes a job directory to claude rm only when each symbolic link in it ends at a regular file inside it. " +
-	"Remove what holds this link (a scratch clone, say) from the job directory and run this again, " +
-	"or check where the link points, then run niwa destroy --keep-session and claude rm abcdef12 yourself."
+const inDirWayOut = "niwa hands a job directory to Claude Code's removal only when each symbolic link in it ends at a regular file inside it. " +
+	"Remove what holds this link (a scratch clone, say) from the job directory and run this again. " +
+	"Otherwise only a person can go on: check where the link points, run niwa destroy --keep-session, then remove session abcdef12 in Claude Code."
 
 // TestVetJobDirPassesALinkToARegularFileInside: a link that ends, on disk,
 // at a regular file inside the job directory passes the vet, and neither
@@ -794,20 +805,27 @@ func TestVetJobDirRefusesARootThatIsntTheCheckedJobDirectory(t *testing.T) {
 }
 
 // TestVetJobDirsWayOutNeverSendsToClaudeRmFirst: each way out a link
-// refusal names checks where the link points before it names claude rm,
-// and an id claude rm can't take isn't printed as one.
+// refusal names checks where the link points before it names the session's
+// removal in Claude Code, says only a person can go on, names no claude
+// command, and an id that can't name a session isn't printed as one.
 func TestVetJobDirsWayOutNeverSendsToClaudeRmFirst(t *testing.T) {
 	for _, place := range []linkPlace{linkInJobDir, linkOnTheWay} {
 		r := linkRemedy(place, "abcdef12")
-		check, rm := strings.Index(r, "check where"), strings.Index(r, "claude rm abcdef12")
+		check, rm := strings.Index(r, "check where"), strings.Index(r, "remove session abcdef12 in Claude Code")
 		if check < 0 || rm < 0 || rm < check {
-			t.Errorf("place %d: the way out %q doesn't check the link before claude rm", place, r)
+			t.Errorf("place %d: the way out %q doesn't check the link before the removal", place, r)
+		}
+		if !strings.Contains(r, "only a person can go on") && !strings.Contains(r, "Only a person can go on") {
+			t.Errorf("place %d: the way out %q doesn't say only a person can go on", place, r)
+		}
+		if strings.Contains(r, "claude rm") {
+			t.Errorf("place %d: the way out %q names claude rm", place, r)
 		}
 		if !strings.Contains(r, "niwa destroy --keep-session") {
 			t.Errorf("place %d: the way out %q doesn't name --keep-session", place, r)
 		}
 		for _, bad := range []string{"", "a/b", ".."} {
-			if r := linkRemedy(place, bad); !strings.Contains(r, "claude rm on the session") {
+			if r := linkRemedy(place, bad); !strings.Contains(r, "remove the session in Claude Code") {
 				t.Errorf("place %d, id %q: the way out is %q", place, bad, r)
 			}
 		}

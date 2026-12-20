@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/onboard"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -157,6 +158,34 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			// The transcript is a worktree's that isn't there.
+			name: "transcript-dir-gone", word: retaskTranscriptDirGone,
+			before: func(t *testing.T, rf *retaskFixture) {
+				wt := filepath.Join(rf.instancePath(), ".niwa", "worktrees", "niwa-abcd1234")
+				moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
+			// The transcript is a worktree's that has none of the hooks the
+			// workspace declares.
+			name: "hooks-missing", word: retaskHooksMissing,
+			before: func(t *testing.T, rf *retaskFixture) {
+				declareStartDirGate(t, rf.root)
+				wt := addGitWorktree(t, rf.instancePath(), filepath.Join(rf.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+				moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
+			// The transcript is a worktree's whose repository Claude Code
+			// doesn't trust.
+			name: "dir-not-trusted", word: retaskDirNotTrusted,
+			before: func(t *testing.T, rf *retaskFixture) {
+				wt := addGitWorktree(t, rf.instancePath(), filepath.Join(rf.instancePath(), ".niwa", "worktrees", "app-abcd1234"))
+				untrust(t, rf.root)
+				moveTranscript(t, rf.home, rf.instancePath(), wt, resumeTestSessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), wt))
+			},
+		},
+		{
 			name: "job-entry-gone", word: retaskJobEntryGone,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) { s.Session = nil },
 		},
@@ -173,6 +202,17 @@ func retaskGoldenCases() []retaskGoldenCase {
 			name: "held-for-person", word: retaskHeldForPerson,
 			mod: func(t *testing.T, rf *retaskFixture, _ *retaskSetup) {
 				writeHoldRecord(t, rf.root, resumeTestSessionID, "need the API key", holdTestSetAt)
+			},
+		},
+		{
+			name: "hold-unreadable", word: retaskHoldUnreadable,
+			mod: func(t *testing.T, rf *retaskFixture, _ *retaskSetup) {
+				if err := os.MkdirAll(workspace.HoldDir(rf.root), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(workspace.HoldDir(rf.root), resumeTestSessionID+".json"), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			},
 		},
 		{
@@ -364,9 +404,10 @@ func retaskGoldenText(code int, stdout, stderr string) string {
 	return fmt.Sprintf("exit: %d\n-- stdout --\n%s-- stderr --\n%s", code, stdout, stderr)
 }
 
-// normalizeGolden writes the scratch workspace root as $ROOT and the scratch
-// home as $HOME.
+// normalizeGolden writes the scratch workspace root as $ROOT, or as
+// $ENCODED_ROOT in a project folder's name, and the scratch home as $HOME.
 func (rf *retaskFixture) normalizeGolden(s string) string {
+	s = strings.ReplaceAll(s, claudeconfig.EncodeProjectDir(rf.root), "$ENCODED_ROOT")
 	s = strings.ReplaceAll(s, rf.root, "$ROOT")
 	s = strings.ReplaceAll(s, rf.home, "$HOME")
 	// A hold's age grows with the clock.

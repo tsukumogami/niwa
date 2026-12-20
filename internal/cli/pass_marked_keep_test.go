@@ -109,7 +109,7 @@ func TestPassMarked_TheFourStoppedClaudeUnits(t *testing.T) {
 			}
 
 			// The pass: kept by the one hold, the mark still valid.
-			f.kept(t, res, "niwa: kept test-ws-pass: hold check: "+evidence+"\n")
+			f.kept(t, res, "niwa: kept test-ws-pass: held: hold check: "+evidence+"\n")
 			if st := f.mark(); st.Kind != removal.MarkValid {
 				t.Fatalf("mark = %s %q; want the fact, set before it, to leave it valid", st.Kind, st.Reason)
 			}

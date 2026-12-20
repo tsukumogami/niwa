@@ -94,6 +94,31 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.Facts.Wait.Value = true
 			in.Attempts = MaxAttempts
 		}, DecisionLeave, WhyHeld},
+		{"needs unreadable", func(in *DecideInput) {
+			in.NeedsConnected, in.Case = true, CaseUnreadable
+		}, DecisionCantTell, WhyNeedsUnreadable},
+		{"interactive comes before needs unreadable", func(in *DecideInput) {
+			in.Facts.Mode.Value = ModeInteractive
+			in.NeedsConnected, in.Case = true, CaseUnreadable
+		}, DecisionLeave, WhyInteractive},
+		{"a blocking need stands", func(in *DecideInput) {
+			in.Class = ClassQuestionDialog
+			in.NeedsConnected, in.Case = true, CaseBlocking
+		}, DecisionLeave, WhyBlockingNeed},
+		{"a blocking need with attempts used gives blocking-need", func(in *DecideInput) {
+			in.NeedsConnected, in.Case = true, CaseBlocking
+			in.Attempts = MaxAttempts
+		}, DecisionLeave, WhyBlockingNeed},
+		{"with needs connected a held untagged dialog moves", func(in *DecideInput) {
+			in.Class = ClassQuestionDialog
+			in.Facts.Wait.Value = true
+			in.NeedsConnected, in.Case = true, CaseUntagged
+		}, DecisionWouldAct, WhyNobodyThere},
+		{"with needs connected a held non-blocking dialog moves", func(in *DecideInput) {
+			in.Class = ClassQuestionDialog
+			in.Facts.Wait.Value = true
+			in.NeedsConnected, in.Case = true, CaseNonBlocking
+		}, DecisionWouldAct, WhyNobodyThere},
 		{"two attempts go on", func(in *DecideInput) { in.Attempts = MaxAttempts - 1 }, DecisionWouldAct, WhyNobodyThere},
 		{"three attempts", func(in *DecideInput) { in.Attempts = MaxAttempts }, DecisionLeave, WhyAttemptsUsed},
 		{"attempts used and daily limit gives attempts-used", func(in *DecideInput) {

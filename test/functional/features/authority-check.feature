@@ -43,11 +43,13 @@ Feature: niwa authority check tells a dispatched session from any other session 
               "dispatch"
             ],
             "reason": "",
-            "reason_source": "none"
+            "reason_source": "none",
+            "since": "<time>"
           }
         ],
         "level": "autonomous",
         "level_source": "workspace",
+        "level_since": "<time>",
         "grant_ceiling_source": "workspace",
         "dispatch": "allowed",
         "dispatch_source": "root-share",
@@ -60,7 +62,13 @@ Feature: niwa authority check tells a dispatched session from any other session 
             "point": "merge-pr",
             "decider": "session",
             "author_exclusion": "off",
-            "source": "workspace"
+            "source": "workspace",
+            "operations": [
+              {
+                "operation": "pr-merge",
+                "decider": "session"
+              }
+            ]
           }
         ]
       }
@@ -154,6 +162,9 @@ Feature: niwa authority check tells a dispatched session from any other session 
       }
       """
 
+  # The check reads the copy at the workspace root of the dispatch the mapping
+  # names; that dispatch has none, so the record is missing, whatever the
+  # instance copy names.
   Scenario: a mapping naming another dispatch than the record makes the record unusable
     Given a config repo "ws" exists with authority fixture "r8a-example"
     When I run niwa init from config repo "ws"
@@ -168,7 +179,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
       {
         "schema": "niwa.authority.check/v1",
         "state": "record-unusable",
-        "reason": "record-other-dispatch",
+        "reason": "record-missing",
         "dispatch_id": "<dispatch-id>",
         "session": {
           "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -309,3 +320,20 @@ Feature: niwa authority check tells a dispatched session from any other session 
     Then the exit code is 0
     And the output contains " (mapping)"
     And the output contains "grant: none"
+    And the output does not contain "Roles:"
+
+  Scenario: a worker dispatched with a role reads the role and its commands back
+    Given a config repo "ws" exists with authority fixture "role-commands"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --role upkeep" from the workspace root
+    Then the exit code is 0
+    When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {instance}"
+    Then the exit code is 0
+    And the output contains '"source": "launch record"'
+    And the output contains '"claude plugin list"'
+    And the output does not contain "root_session"
+    When I run the check "niwa authority check --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {instance}"
+    Then the exit code is 0
+    And the output contains 'Roles: upkeep from launch record: "claude plugin list"'

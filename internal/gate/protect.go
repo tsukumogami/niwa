@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -23,7 +24,41 @@ type PathEnv struct {
 	PATH            []string
 	NiwaBin         string
 	Cwd             string
+	// CwdUp: the session's directory was given with a .. in it, which Cwd may
+	// no longer show. Past a link, Cwd may then be another directory than the
+	// session's, so no role lifts a write, one to an absolute path included.
+	CwdUp bool
+	// NiwaConfigDir is the directory niwa reads its machine config from,
+	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
+	// tree beside ~/.config/niwa, which stays protected either way.
+	NiwaConfigDir string
+	// AccountHome is the current account's home from the system's user
+	// database, which dispatch reads the machine config and Claude Code's
+	// session records from whatever HOME says. Its .config/niwa and
+	// .claude/sessions are protected beside Home's.
+	AccountHome string
+	// ParallelConfigDirs are the config directories GNU parallel takes from
+	// the hook's environment: $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel and
+	// each $XDG_CONFIG_DIRS entry's parallel.
+	ParallelConfigDirs []string
+	// noParallel leaves GNU parallel's configuration out of the protected
+	// paths, so ParallelConfigWrite can tell what else protects one.
+	noParallel bool
+	// WorktreeRepo maps the name of a directory under the instance's
+	// .niwa/worktrees/ to the instance-relative checkout of the repository
+	// niwa's worktree record says it is a worktree of. Nil, or false for a
+	// name no record names, maps nothing.
+	WorktreeRepo func(name string) (string, bool)
+	// built is this host's anchors when they're built already: they don't
+	// depend on Cwd, so ResolveWrites builds them once for all its targets.
+	// They hold parallel's configuration, so noParallel builds its own.
+	built *anchors
 }
+
+// maxRecordCopies bounds the entries read from a launch record copy
+// directory for the hard-link check, apart from maxAnchorFiles. Only a copy
+// with more than one link is compared. A variable so a test can lower it.
+var maxRecordCopies = 100000
 
 // Work bounds, counted so a verdict doesn't depend on the host's speed.
 const (
@@ -51,43 +86,132 @@ var claudeDirs = []string{"hooks", "skills", "commands", "agents"}
 // or a directory holding any of these. A relative p resolves against
 // env.Cwd; with no Cwd it is matched by pattern only. The path is compared
 // as written and with every symlink resolved (the final component
-// included), with case folded, and an existing file is also compared by
-// identity against the concrete protected files, so a hard link doesn't
-// hide one.
+// included), a .. after a link read both ways (see pathReadings), with case
+// folded, and an existing file is also compared by identity against the
+// concrete protected files, so a hard link doesn't hide one.
 func ProtectedWrite(p string, env PathEnv) bool {
 	if p == "" {
 		return false
 	}
-	if !filepath.IsAbs(p) {
-		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
-			return patternProtected(splitFold(filepath.Clean(p)))
-		}
-		p = filepath.Join(env.Cwd, p)
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		cs := splitFold(filepath.Clean(p))
+		return patternProtected(cs) || !env.noParallel && parallelNamed(cs)
 	}
-	p = filepath.Clean(p)
 	a := newAnchors(env)
-	resolved := resolvePath(p)
-	for _, q := range []string{p, resolved} {
-		if patternProtected(splitFold(q)) || a.covers(q) {
+	if patternProtected(splitFold(written)) || a.covers(written) {
+		return true
+	}
+	for _, r := range resolved {
+		if patternProtected(splitFold(r)) || a.covers(r) || holdsProtected(r) || a.sameFile(r) {
 			return true
 		}
 	}
-	if holdsProtected(resolved) {
-		return true
+	return false
+}
+
+// pathReadings returns the paths a write to p can mean: p made absolute from
+// cwd and cleaned, and that with its symlinks resolved. A shell's cd and a
+// tool that cleans its paths take a .. off by name; the system goes up from
+// where a link before it leads. So resolved holds the cleaned path's answer
+// and, when it differs, the answer for p as given. ok is false for a
+// relative p with no absolute cwd.
+func pathReadings(p, cwd string) (written string, resolved []string, ok bool) {
+	if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(cwd) {
+			return "", nil, false
+		}
+		p = joinRaw(cwd, p)
 	}
-	return a.sameFile(resolved)
+	written = filepath.Clean(p)
+	byName, exact := resolveReadings(p)
+	resolved = []string{byName}
+	if exact != byName {
+		resolved = append(resolved, exact)
+	}
+	return written, resolved, true
+}
+
+// joinRaw joins dir and p without cleaning, so a .. in p still comes after
+// the link it follows.
+func joinRaw(dir, p string) string {
+	return strings.TrimSuffix(dir, string(filepath.Separator)) + string(filepath.Separator) + p
+}
+
+// ParallelConfigWrite reports whether p is a path ProtectedWrite protects
+// only because it is, holds or is a hard link to GNU parallel's
+// configuration. One protected for another reason too isn't.
+func ParallelConfigWrite(p string, env PathEnv) bool {
+	if !ProtectedWrite(p, env) {
+		return false
+	}
+	env.noParallel = true
+	return !ProtectedWrite(p, env)
+}
+
+// WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
+// wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
+// marker (on), its needed stamp, its records under sessions/ or its log. It
+// is matched as written and with every symlink resolved, through the same
+// readings as ProtectedWrite. A relative p resolves against env.Cwd, as
+// ProtectedWrite does.
+func WakeWrite(p string, env PathEnv) bool {
+	if p == "" {
+		return false
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return inWakeTree(splitFold(filepath.Clean(p)))
+	}
+	for _, q := range append(resolved, written) {
+		if inWakeTree(splitFold(q)) {
+			return true
+		}
+	}
+	return false
+}
+
+var fWake = foldKey("wake")
+
+// inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
+// under it.
+func inWakeTree(cs []string) bool {
+	for i := 0; i+1 < len(cs); i++ {
+		if cs[i] == fNiwa && cs[i+1] == fWake {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveWrites returns a gate-write operation for each write target that is
 // a protected path, and for each glob target whose expansion reaches one or
-// runs past the expansion bounds. A target's relative path resolves against
+// runs past the expansion bounds. One only $HOME gave (WriteTarget.HomeVar)
+// counts past the bounds only where the directory it is in is a protected
+// path, under one or above one. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
-// Dir is unknown is matched by pattern only.
-func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation {
+// Dir is unknown is matched by pattern only. line reads the line ws came from
+// for a role's lift (shellops.LiftLine); it is asked at most once, and only
+// when a role could lift one of ws, as given or written in full, or one is an
+// existing directory, whose refusal may say to name the file instead. An
+// operation a role can lift then carries the lift paths of every path the
+// line's command writes, not only its own, and one only a .. or a link on the
+// way keeps from a lift carries them as LiftFull. No role lifts a glob.
+func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
+	all := sync.OnceValue(func() lineLift {
+		ts, stop := line()
+		if stop != "" {
+			return lineLift{stop: stop}
+		}
+		return liftLinePaths(ts, env)
+	})
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
+		}
+		if env.built == nil {
+			env.built = newAnchors(env)
 		}
 		e := env
 		switch {
@@ -96,28 +220,135 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		case filepath.IsAbs(w.Dir):
 			e.Cwd = w.Dir
 		case env.Cwd != "":
-			e.Cwd = filepath.Join(env.Cwd, w.Dir)
+			e.Cwd = joinRaw(env.Cwd, w.Dir)
 		default:
 			e.Cwd = ""
 		}
-		hit := false
+		hit, wakeHit, parallelHit, encloses := false, false, false, false
+		var lifts, full []string
+		stop := ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
-			hit = over
+			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
 			for _, m := range matches {
 				if hit {
 					break
 				}
 				hit = ProtectedWrite(m, e)
+				wakeHit = hit && WakeWrite(m, e)
+				parallelHit = hit && ParallelConfigWrite(m, e)
+				if hit && !wakeHit && !parallelHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
+					stop = stopGlob
+				}
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
+			wakeHit = hit && WakeWrite(w.Path, e)
+			parallelHit = hit && ParallelConfigWrite(w.Path, e)
+			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
+			if hit && !wakeHit && !parallelHit && !encloses {
+				own := LiftPath(w.Path, e)
+				asGiven := own != ""
+				if !asGiven && isDir(w.Path, e) {
+					if l := all(); l.held[absIn(w.Path, e)] {
+						if stop = l.stop; stop == "" {
+							stop = stopInto
+						}
+					}
+				}
+				if !asGiven && stop == "" {
+					own = FullLiftPath(w.Path, e, false)
+				}
+				if own != "" {
+					l := all()
+					if stop = l.stop; stop == "" {
+						var paths []string
+						if !l.dirs[own] {
+							paths = append(paths, own)
+						}
+						paths = append(paths, l.paths...)
+						// own as given must lift too, not only the line's
+						// own reading of it.
+						if asGiven && !l.full {
+							lifts = paths
+						} else {
+							full = paths
+						}
+					}
+				}
+			}
 		}
 		if hit {
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via})
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts, LiftFull: full}
+			switch {
+			case wakeHit:
+				op.Reason = ReasonWakeFiles
+			case parallelHit:
+				op.Reason = ReasonParallelConfig
+			}
+			out = append(out, op)
 		}
 	}
 	return out
+}
+
+// enclosesProtected reports whether p, a path ProtectedWrite protects, is
+// protected only because it holds a protected path: an existing directory
+// that no pattern protects, inside no protected tree, holding a protected
+// directory or file below it (. at an instance or workspace root). It
+// decides only the reason's wording, never whether the write is denied.
+func enclosesProtected(p string, env PathEnv) bool {
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return false
+	}
+	a := newAnchors(env)
+	for _, q := range append([]string{written}, resolved...) {
+		if patternProtected(splitFold(q)) || a.inside(q) {
+			return false
+		}
+	}
+	for i, r := range resolved {
+		if info, err := os.Stat(r); err != nil || !info.IsDir() {
+			continue
+		}
+		// The first is the written path's own answer.
+		if holdsProtected(r) || a.holdsBelow(r) || i == 0 && a.holdsBelow(written) {
+			return true
+		}
+	}
+	return false
+}
+
+// inside reports whether q lies in a protected tree or is a protected file
+// or niwa directory itself.
+func (a *anchors) inside(q string) bool {
+	t := splitFold(q)
+	for _, tr := range a.trees {
+		if within(t, splitFold(tr)) {
+			return true
+		}
+	}
+	for _, f := range append(append([]string{}, a.files...), a.niwaDirs...) {
+		if ft := splitFold(f); len(ft) == len(t) && within(t, ft) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsBelow reports whether a protected tree, file or niwa directory lies
+// strictly below q.
+func (a *anchors) holdsBelow(q string) bool {
+	t := splitFold(q)
+	for _, group := range [][]string{a.trees, a.files, a.niwaDirs} {
+		for _, f := range group {
+			if ft := splitFold(f); len(ft) > len(t) && within(ft, t) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // globWriters are the write-capable commands whose operands GlobWrites
@@ -126,6 +357,7 @@ var globWriters = map[string]bool{
 	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
 	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
 	"cp": true, "install": true,
+	"link": false, "gln": false, "gcp": true, "touch": false, "shred": false,
 }
 
 // GlobWrites returns write targets for the glob operands of write-capable
@@ -184,15 +416,51 @@ var (
 	fClaude     = foldKey(".claude")
 	fNiwa       = foldKey(".niwa")
 	fWorktrees  = foldKey("worktrees")
+	fBriefs     = foldKey("dispatch-briefs")
 	fNiwaLaunch = foldKey(".niwa-launch")
-	fMCP        = foldKey(".mcp.json")
-	fGit        = foldKey(".git")
-	fHooks      = foldKey("hooks")
-	fConfig     = foldKey("config")
-	fSettings   = foldKey("settings")
-	fJSON       = foldKey(".json")
-	fNiwaBin    = foldKey("niwa")
+	// fRecordCopies is the workspace root's directory of launch record
+	// copies (workspace.AuthorityCopyDirName), which niwa resume and niwa
+	// reset restore into an instance, and which the gate's binding and the
+	// grant resolver read.
+	fRecordCopies = foldKey(".niwa-lineage-authority")
+	// fLineage is the workspace root's lineage store
+	// (workspace.LineageDirName). niwa stop, cleanup and retire walk the
+	// dispatch subtree from every entry in it, ended dispatches included,
+	// and the grant resolver reads it to find a session's dispatcher, so a
+	// rewritten entry could move another dispatch's sessions into a caller's
+	// subtree or hand a session another dispatcher. niwa writes the entries
+	// itself.
+	fLineage  = foldKey(".niwa-lineage")
+	fMCP      = foldKey(".mcp.json")
+	fGit      = foldKey(".git")
+	fHooks    = foldKey("hooks")
+	fConfig   = foldKey("config")
+	fSettings = foldKey("settings")
+	fJSON     = foldKey(".json")
+	fNiwaBin  = foldKey("niwa")
+	// GNU parallel's config names: it reads options from config and
+	// profiles in ~/.parallel and $XDG_CONFIG_HOME/parallel, and from
+	// ~/.parallelrc.
+	fParallel    = foldKey(".parallel")
+	fParallelRC  = foldKey(".parallelrc")
+	fDotConfig   = foldKey(".config")
+	fParallelDir = foldKey("parallel")
+	fWillCite    = foldKey("will-cite")
 )
+
+// parallelWorkDirs are the directories under ~/.parallel where parallel
+// keeps its own working files. They hold no configuration, and people clean
+// them up.
+var parallelWorkDirs = []string{"tmp", "semaphores"}
+
+func isParallelWorkDir(c string) bool {
+	for _, d := range parallelWorkDirs {
+		if c == foldKey(d) {
+			return true
+		}
+	}
+	return false
+}
 
 func isClaudeDir(c string) bool {
 	for _, d := range claudeDirs {
@@ -207,10 +475,45 @@ func isSettings(c string) bool {
 	return strings.HasPrefix(c, fSettings) && strings.HasSuffix(c, fJSON)
 }
 
+// parallelNamed matches the names of GNU parallel's configuration: a
+// .parallel directory, a .parallelrc file and a .config/parallel directory.
+// It is only for a relative path whose directory niwa doesn't know, which
+// could be home; a path that can be placed is judged by the anchors, since
+// parallel reads nothing from a repo's own directory of that name.
+func parallelNamed(cs []string) bool {
+	last := len(cs) - 1
+	for i, c := range cs {
+		switch {
+		case c == fParallel && i < last && isParallelWorkDir(cs[i+1]):
+			return false
+		case c == fParallel, c == fDotConfig && i < last && cs[i+1] == fParallelDir:
+			dir := i
+			if c == fDotConfig {
+				dir++
+			}
+			return !parallelMarker(cs, dir+1)
+		case c == fParallelRC && i == last:
+			return true
+		}
+	}
+	return false
+}
+
+// parallelMarker reports whether cs names will-cite directly inside a config
+// directory of n components: the marker parallel --citation leaves, which is
+// no configuration.
+func parallelMarker(cs []string, n int) bool {
+	return len(cs) == n+1 && cs[n] == fWillCite
+}
+
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
-// .niwa/worktrees/; every .niwa-launch directory; every .mcp.json; and a
+// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every
+// .niwa-lineage-authority directory, where the workspace root keeps the
+// launch record copies a resume or reset restores and the gate binds from;
+// every .niwa-lineage directory, the lineage store the dispatch subtree is
+// walked from; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -222,11 +525,13 @@ func patternProtected(cs []string) bool {
 			}
 		case fNiwa:
 			// .niwa/worktrees/<checkout>/... is a repo checkout like any
-			// other; the directories above it are niwa's.
-			if i == last || cs[i+1] != fWorktrees || i+1 == last {
+			// other, and .niwa/dispatch-briefs/... holds task briefs, which
+			// nothing the gate trusts reads; the directories themselves
+			// and the rest of .niwa are niwa's.
+			if i == last || !openNiwaDir(cs[i+1]) || i+1 == last {
 				return true
 			}
-		case fNiwaLaunch:
+		case fNiwaLaunch, fRecordCopies, fLineage:
 			return true
 		case fMCP:
 			if i == last {
@@ -241,17 +546,41 @@ func patternProtected(cs []string) bool {
 	return false
 }
 
+// openNiwaDir reports whether c, a folded component directly under a .niwa
+// directory, names one whose contents aren't the gate's: worktrees/ (repo
+// checkouts) and dispatch-briefs/ (the briefs /dispatch writes and standing
+// sessions keep current).
+func openNiwaDir(c string) bool {
+	return c == fWorktrees || c == fBriefs
+}
+
 // anchors are the concrete protected paths for one host.
 type anchors struct {
 	env PathEnv
 	// trees are directories whose whole contents are protected.
 	trees []string
+	// parallelTrees are GNU parallel's config directories: protected like
+	// trees, except for the will-cite marker directly inside one and what
+	// parallelWork opens. The hard-link check reads them on their own
+	// budget, so a large one doesn't crowd the trees out.
+	parallelTrees []string
+	// parallelWork are parallel's working directories under ~/.parallel
+	// (parallelWorkDirs), open with all they hold, unless a config
+	// directory lies inside one.
+	parallelWork []string
 	// niwaDirs are the workspace root's and the instance's .niwa
 	// directories: protected like trees, except the checkouts under their
-	// worktrees/ directory, whose contents are repo files.
+	// worktrees/ directory, whose contents are repo files, and the briefs
+	// under their dispatch-briefs/ directory.
 	niwaDirs []string
 	// files are single protected files.
 	files []string
+	// copyDirs are the workspace root's launch record copy directory and
+	// its lineage store, flat directories nothing prunes.
+	// Their names protect them (patternProtected); for the hard-link check
+	// they're read on their own budget (maxRecordCopies), not the trees',
+	// since nothing removes copies and they would crowd the trees out.
+	copyDirs []string
 	// settingsDirs are directories whose settings*.json are protected
 	// (Claude Code's user directory when it isn't named .claude).
 	settingsDirs []string
@@ -261,6 +590,9 @@ type anchors struct {
 }
 
 func newAnchors(env PathEnv) *anchors {
+	if env.built != nil && !env.noParallel {
+		return env.built
+	}
 	a := &anchors{env: env}
 	addTree := func(base string, parts ...string) {
 		if base != "" && filepath.IsAbs(base) {
@@ -272,9 +604,16 @@ func newAnchors(env PathEnv) *anchors {
 			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
 		}
 	}
+	if r := env.WorkspaceRoot; r != "" && filepath.IsAbs(r) {
+		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority"), filepath.Join(r, ".niwa-lineage")})
+	}
 	h := env.Home
 	addTree(h, ".niwa")
 	addTree(h, ".config", "niwa")
+	// The machine config niwa actually reads, which XDG_CONFIG_HOME can put
+	// outside home: its [[instance_roles]] give roles, so it is guarded
+	// wherever it is, and home's stays guarded too.
+	addTree(env.NiwaConfigDir)
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
 	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
@@ -282,13 +621,62 @@ func newAnchors(env PathEnv) *anchors {
 	// places rather than only the one claudeconfig.Dir would pick.
 	addTree(h, ".claude", "plugins")
 	addTree(h, ".claude", "shell-snapshots")
+	// Claude Code's per-process session records, which niwa places a
+	// caller by: a planted record would name another session.
+	addTree(h, ".claude", "sessions")
+	// The account's home from the user database, which dispatch reads the
+	// machine config and the session records from whatever the hook's HOME
+	// says: both are guarded there too.
+	addTree(env.AccountHome, ".config", "niwa")
+	addTree(env.AccountHome, ".claude", "sessions")
+	// GNU parallel prepends the options in /etc/parallel/config, in config
+	// in each of its config directories and in ~/.parallelrc to every run,
+	// and -J reads a profile from those directories: words there that
+	// aren't options are put before the command's words, and an -I or
+	// --rpl there rewrites them. Its config directories
+	// are $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel, each $XDG_CONFIG_DIRS
+	// entry's parallel (the hook's environment gives ParallelConfigDirs) and
+	// ~/.parallel; with XDG_CONFIG_HOME unset it looks in /parallel.
+	if !env.noParallel {
+		addParallel := func(base string, parts ...string) {
+			if base != "" && filepath.IsAbs(base) {
+				a.parallelTrees = append(a.parallelTrees, filepath.Join(append([]string{base}, parts...)...))
+			}
+		}
+		addParallel("/etc", "parallel")
+		addParallel("/parallel")
+		for _, home := range []string{h, env.AccountHome} {
+			addParallel(home, ".parallel")
+			addParallel(home, ".config", "parallel")
+			addFile(home, ".parallelrc")
+		}
+		if d := env.NiwaConfigDir; d != "" {
+			addParallel(filepath.Dir(d), "parallel")
+		}
+		for _, d := range env.ParallelConfigDirs {
+			addParallel(d)
+		}
+		// Only ~/.parallel is followed through a link here: a working
+		// directory that is itself a link opens its own name and not the
+		// place it leads to.
+		for _, home := range []string{h, env.AccountHome} {
+			if home == "" || !filepath.IsAbs(home) {
+				continue
+			}
+			for _, pd := range withResolved([]string{filepath.Join(home, ".parallel")}) {
+				for _, d := range parallelWorkDirs {
+					a.parallelWork = append(a.parallelWork, filepath.Join(pd, d))
+				}
+			}
+		}
+	}
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
 	for _, f := range startupFiles {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots"}, claudeDirs...) {
+		for _, d := range append([]string{"plugins", "shell-snapshots", "sessions"}, claudeDirs...) {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")
@@ -310,6 +698,7 @@ func newAnchors(env PathEnv) *anchors {
 	// Each anchor is also kept with its symlinks resolved, so a home or
 	// temporary directory reached through a link still matches.
 	a.trees = withResolved(a.trees)
+	a.parallelTrees = withResolved(a.parallelTrees)
 	a.niwaDirs = withResolved(a.niwaDirs)
 	a.files = withResolved(a.files)
 	a.settingsDirs = withResolved(a.settingsDirs)
@@ -320,8 +709,12 @@ func newAnchors(env PathEnv) *anchors {
 func withResolved(ps []string) []string {
 	out := append([]string(nil), ps...)
 	for _, p := range ps {
-		if r := resolvePath(filepath.Clean(p)); r != p {
+		r, e := resolveReadings(p)
+		if r != p {
 			out = append(out, r)
+		}
+		if e != r && e != p {
+			out = append(out, e)
 		}
 	}
 	return out
@@ -352,14 +745,21 @@ func (a *anchors) covers(q string) bool {
 			return true
 		}
 	}
+	for _, tr := range a.parallelTrees {
+		at := splitFold(tr)
+		if within(at, t) || within(t, at) && !parallelMarker(t, len(at)) && !a.inParallelWork(t, at) {
+			return true
+		}
+	}
 	for _, nd := range a.niwaDirs {
 		at := splitFold(nd)
 		if within(at, t) {
 			return true
 		}
-		// .niwa/worktrees/<checkout>/... is a repo checkout; the patterns
-		// still match its own .claude and .git files.
-		if within(t, at) && !(len(t) > len(at)+1 && t[len(at)] == fWorktrees) {
+		// .niwa/worktrees/<checkout>/... is a repo checkout and
+		// .niwa/dispatch-briefs/... holds briefs; the patterns still match
+		// a .claude or .git under either.
+		if within(t, at) && !(len(t) > len(at)+1 && openNiwaDir(t[len(at)])) {
 			return true
 		}
 	}
@@ -391,6 +791,19 @@ func (a *anchors) covers(q string) bool {
 	return false
 }
 
+// inParallelWork reports whether the folded path t is one of parallel's
+// working directories or lies in one, seen from the config directory at. A
+// config directory inside a working directory (PARALLEL_HOME set there) stays
+// protected.
+func (a *anchors) inParallelWork(t, at []string) bool {
+	for _, d := range a.parallelWork {
+		if w := splitFold(d); within(t, w) && !within(at, w) {
+			return true
+		}
+	}
+	return false
+}
+
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
@@ -404,7 +817,7 @@ func holdsProtected(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".mcp.json", ".git"} {
+	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"} {
 		if exists(filepath.Join(dir, n)) {
 			return true
 		}
@@ -427,6 +840,43 @@ func (a *anchors) sameFile(p string) bool {
 	for _, f := range a.concreteFiles() {
 		if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
 			return true
+		}
+	}
+	return a.linkedCopy(info)
+}
+
+// linkedCopy reports whether info is one of the launch record copies under
+// another name. Each copy directory is flat: its entries are read on their
+// own budget, and only a regular file with more than one link is compared.
+// Past the budget niwa can't tell which copy a multiply-linked target
+// shares its inode with, so such a target counts as one (fails closed); a
+// target with one link is no copy's other name.
+func (a *anchors) linkedCopy(info os.FileInfo) bool {
+	for _, d := range a.copyDirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		if len(entries) > maxRecordCopies {
+			if n, ok := linkCount(info); !ok || n > 1 {
+				return true
+			}
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if n, ok := linkCount(fi); ok && n < 2 {
+				continue
+			}
+			if os.SameFile(info, fi) {
+				return true
+			}
 		}
 	}
 	return false
@@ -458,11 +908,29 @@ func (a *anchors) concreteFiles() []string {
 	for _, d := range a.pathDirs {
 		out = append(out, filepath.Join(d, "niwa"))
 	}
+	out = append(out, treeFiles(a.trees, nil)...)
+	work := func(tree, dir string) bool { return a.inParallelWork(splitFold(dir), splitFold(tree)) }
+	for _, f := range treeFiles(a.parallelTrees, work) {
+		if splitFold(filepath.Base(f))[0] != fWillCite {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// treeFiles lists the regular files under trees, in order, stopping after
+// maxAnchorFiles entries in all. A directory skip reports true for, given
+// the tree and the directory, isn't read; nil skips none.
+func treeFiles(trees []string, skip func(tree, dir string) bool) []string {
+	var out []string
 	budget := maxAnchorFiles
-	for _, tr := range a.trees {
+	for _, tr := range trees {
 		_ = filepath.WalkDir(tr, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
+			}
+			if skip != nil && d.IsDir() && skip(tr, p) {
+				return filepath.SkipDir
 			}
 			budget--
 			if budget <= 0 {
@@ -490,8 +958,33 @@ func joinIf(base string, parts ...string) string {
 // resolvePath resolves every symlink in the absolute, cleaned path p, the
 // final component included, without requiring the path to exist: the part
 // past the first missing component is appended as written. A link loop or a
-// path past maxLinkHops stops resolution where it got to.
+// path past maxLinkHops stops resolution where it got to. A .. inside a
+// link's own target is taken off by name.
 func resolvePath(p string) string {
+	r, _ := resolveLinks(p, true)
+	return r
+}
+
+// resolveReadings returns what the absolute path p resolves to with every ..
+// taken off by name, as resolvePath reads the cleaned p, and with each .. in
+// p or in a link's target going up from where the links before it lead, as
+// the system's own lookup does. The two can only differ where there is a ..,
+// so without one p is resolved once.
+func resolveReadings(p string) (byName, exact string) {
+	byName, dots := resolveLinks(filepath.Clean(p), true)
+	if !dots && !HasDotDot(p) {
+		return byName, byName
+	}
+	exact, _ = resolveLinks(p, false)
+	return byName, exact
+}
+
+// lstatLink is how resolveLinks looks at a path; a test counts its calls.
+var lstatLink = os.Lstat
+
+// resolveLinks resolves p's symlinks, taking a .. in a link's target off by
+// name with cleanTargets. dots reports that a target it followed holds one.
+func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 	vol := filepath.VolumeName(p)
 	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := vol + string(filepath.Separator)
@@ -506,9 +999,9 @@ func resolvePath(p string) string {
 			continue
 		}
 		next := filepath.Join(cur, c)
-		info, err := os.Lstat(next)
+		info, err := lstatLink(next)
 		if err != nil {
-			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
+			return filepath.Join(append([]string{next}, rest[i+1:]...)...), dots
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
 			cur = next
@@ -517,44 +1010,83 @@ func resolvePath(p string) string {
 		hops++
 		target, err := os.Readlink(next)
 		if err != nil || hops > maxLinkHops {
-			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
+			return filepath.Join(append([]string{next}, rest[i+1:]...)...), dots
 		}
+		dots = dots || HasDotDot(target)
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(cur, target)
+			target = joinRaw(cur, target)
 		}
-		target = filepath.Clean(target)
+		if cleanTargets {
+			target = filepath.Clean(target)
+		}
 		tv := filepath.VolumeName(target)
 		parts := strings.Split(strings.TrimPrefix(target[len(tv):], string(filepath.Separator)), string(filepath.Separator))
 		rest = append(parts, rest[i+1:]...)
 		cur = tv + string(filepath.Separator)
 		i = -1
 	}
-	return cur
+	return cur, dots
 }
 
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 
+// globBase is the directory the pattern p's first glob character is in, not
+// cleaned: . when it is in p's first component.
+func globBase(p string) string {
+	i := strings.LastIndexByte(p[:strings.IndexAny(p, "*?[")], filepath.Separator)
+	switch {
+	case i < 0:
+		return "."
+	case i == 0:
+		return p[:1]
+	}
+	return p[:i]
+}
+
 // expandGlob expands a glob path against the filesystem the way a shell
 // would, with case folded and leading dots matched (both only widen the
 // set). over is set when it reads more than MaxGlobEntries directory
-// entries or finds more than MaxGlobMatches matches.
+// entries or finds more than MaxGlobMatches matches. A pattern holding a ..
+// is expanded as written, the .. going up from where a link leads, and
+// cleaned, with the bounds applied to each.
 func expandGlob(pattern, cwd string) (matches []string, over bool) {
 	if !filepath.IsAbs(pattern) {
-		pattern = filepath.Join(cwd, pattern)
+		pattern = joinRaw(cwd, pattern)
 	}
-	pattern = filepath.Clean(pattern)
+	clean := filepath.Clean(pattern)
+	matches, over = expandGlobPath(clean)
+	if over || !HasDotDot(pattern) {
+		return matches, over
+	}
+	raw, over := expandGlobPath(pattern)
+	return append(matches, raw...), over
+}
+
+// HasDotDot reports a .. component in p.
+func HasDotDot(p string) bool {
+	for _, c := range strings.Split(p, string(filepath.Separator)) {
+		if c == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// expandGlobPath expands one absolute pattern, its .. components kept in the
+// matches.
+func expandGlobPath(pattern string) (matches []string, over bool) {
 	vol := filepath.VolumeName(pattern)
 	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := []string{vol + string(filepath.Separator)}
 	entries := 0
 	for _, c := range parts {
-		if c == "" {
+		if c == "" || c == "." {
 			continue
 		}
 		var next []string
 		if !hasGlob(c) {
 			for _, d := range cur {
-				next = append(next, filepath.Join(d, c))
+				next = append(next, joinRaw(d, c))
 			}
 			cur = next
 			continue
@@ -572,7 +1104,7 @@ func expandGlob(pattern, cwd string) (matches []string, over bool) {
 			for _, e := range list {
 				ok, err := filepath.Match(fc, foldKey(e.Name()))
 				if err != nil || ok {
-					next = append(next, filepath.Join(d, e.Name()))
+					next = append(next, joinRaw(d, e.Name()))
 					if len(next) > MaxGlobMatches {
 						return nil, true
 					}

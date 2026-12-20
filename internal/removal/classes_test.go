@@ -69,7 +69,11 @@ func classFixture(t *testing.T) fixture {
 	if err := os.MkdirAll(filepath.Join(f.instance, ".codex", "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(f.instance, ".codex", "skills", "niwa")); err != nil {
+	own := filepath.Join(f.instance, ".niwa", "plugin", "niwa")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, filepath.Join(f.instance, ".codex", "skills", "niwa")); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -133,7 +137,7 @@ func TestEvaluateGivesEveryPathOneClass(t *testing.T) {
 	wantClass(t, v, ".niwa/instance.json", ClassGenerated, "")
 	wantClass(t, v, ".niwa/dispatch-claude.out", ClassGenerated, "")
 	wantClass(t, v, ".gitignore", ClassGenerated, "")
-	wantClass(t, v, ".codex/skills/", ClassGenerated, "")
+	wantClass(t, v, ".codex/skills/niwa", ClassGenerated, "")
 	wantClass(t, v, "job:state.json", ClassGenerated, "")
 	wantClass(t, v, "job:timeline.jsonl", ClassGenerated, "")
 	wantClass(t, v, "job:scratch.md", ClassDisposable, NoticeJobScratch)

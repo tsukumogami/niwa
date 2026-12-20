@@ -52,7 +52,9 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW, when it has one, at
 // $HOME/dispatch-launch-compact-window, for the dispatch-profile scenarios,
 // and its PATH at $HOME/dispatch-launch-path, for the launch-environment
-// scenarios.
+// scenarios. It appends its KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON, each
+// "unset" when absent, as one line to $HOME/launch-wake-vars, which keeps
+// every launch rather than the last.
 //
 // Every --bg also records the launch argv twice: the joined line at
 // $HOME/dispatch-launch-argv, which the substring steps read, and the same
@@ -113,6 +115,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
   rm -f "$HOME/dispatch-launch-otel"; [ "${OTEL_RESOURCE_ATTRIBUTES+set}" = set ] && printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" > "$HOME/dispatch-launch-otel"
   rm -f "$HOME/dispatch-launch-compact-window"; [ "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+set}" = set ] && printf '%s' "$CLAUDE_CODE_AUTO_COMPACT_WINDOW" > "$HOME/dispatch-launch-compact-window"
   printf '%s' "$PATH" > "$HOME/dispatch-launch-path"
+  printf '%s %s\n' "${KOTO_WAKE_WATCHER-unset}" "${KOTO_WAKE_WATCHER_ON-unset}" >> "$HOME/launch-wake-vars"
   # If the prompt is a spill pointer, resolve it from / rather than from the
   # instance dir. An instance-relative path would resolve here and must not.
   spill=$(printf '%s' "$*" | sed -n 's/^file: \(.*\)$/\1/p' | head -1)
@@ -244,7 +247,15 @@ func installDispatchFakeClaude(s *testState, behaviour string) error {
 		return fmt.Errorf("mkdir fake-claude-bin: %w", err)
 	}
 	scriptPath := filepath.Join(binDir, "claude")
-	if err := os.WriteFile(scriptPath, []byte(dispatchFakeClaudeScript(behaviour)), 0o755); err != nil {
+	// A detached launch from an earlier dispatch may still be exec'ing the
+	// old script, and writing a file the kernel is exec'ing fails with
+	// "text file busy". Renaming a new file over it never touches the one in
+	// use.
+	tmp := scriptPath + ".new"
+	if err := os.WriteFile(tmp, []byte(dispatchFakeClaudeScript(behaviour)), 0o755); err != nil {
+		return fmt.Errorf("writing fake claude script: %w", err)
+	}
+	if err := os.Rename(tmp, scriptPath); err != nil {
 		return fmt.Errorf("writing fake claude script: %w", err)
 	}
 	s.pathPrefix = binDir
@@ -313,8 +324,8 @@ func iRunCommandFromTheWorkspaceRoot(ctx context.Context, command string) (conte
 // steps can assert on it without hardcoding the random name suffix. It is a
 // no-op for any other command.
 //
-// Two steps call it: `I run "..." from the workspace root` and its pty twin.
-// They have to agree, or a later assertion reads whichever instance some
+// Three steps call it: `I run "..." from the workspace root`, its pty twin
+// and its "with no controlling terminal" one. They have to agree, or a later assertion reads whichever instance some
 // earlier step happened to find. Every other step that can run a dispatch
 // records nothing -- the two stdin-driving ones, the spill step built on the
 // first, the parallel step, and `I run "..." from workspace root`, which
@@ -510,6 +521,33 @@ func theDispatchSessionHasExited(ctx context.Context, sessionID string) (context
 	return ctx, nil
 }
 
+// theDispatchSessionIsResumedAs ends the first session and lists the second as
+// a live one in the same directory, as Claude Code does when a resume gives a
+// session a new id. The first one's job entry and mapping stay.
+func theDispatchSessionIsResumedAs(ctx context.Context, oldID, newID string) (context.Context, error) {
+	ctx, err := theDispatchSessionHasExited(ctx, oldID)
+	if err != nil {
+		return ctx, err
+	}
+	s := getState(ctx)
+	jobs := filepath.Join(s.homeDir, ".claude", "jobs")
+	state, err := os.ReadFile(filepath.Join(jobs, oldID[:8], "state.json"))
+	if err != nil {
+		return ctx, fmt.Errorf("reading the first session's job state: %w", err)
+	}
+	if !strings.Contains(string(state), oldID) {
+		return ctx, fmt.Errorf("the job state of %s doesn't name it: %s", oldID, state)
+	}
+	job := filepath.Join(jobs, newID[:8])
+	if err := os.MkdirAll(job, 0o755); err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(filepath.Join(job, "state.json"), []byte(strings.ReplaceAll(string(state), oldID, newID)), 0o644); err != nil {
+		return ctx, err
+	}
+	return ctx, os.WriteFile(filepath.Join(job, "running"), nil, 0o644)
+}
+
 // iDestroyTheDispatchInstanceFromTheWorkspaceRoot runs `niwa destroy <name>`
 // at the workspace root for the instance the last dispatch created, with any
 // extra flags. The name is read from the instance's own state, since the
@@ -534,6 +572,27 @@ func iDestroyTheDispatchInstanceFromTheWorkspaceRoot(ctx context.Context, flags 
 	}
 	command := strings.TrimSpace("niwa destroy " + flags + " " + st.InstanceName)
 	return ctx, runNiwa(s, s.workspaceRoot, command)
+}
+
+// iRunFromALinkToTheWorkspaceRoot runs a niwa command from a symlink to the
+// workspace root, so every path niwa builds from where it stands is spelled
+// differently from the ones the dispatch recorded.
+func iRunFromALinkToTheWorkspaceRoot(ctx context.Context, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	link := s.workspaceRoot + "-link"
+	if err := os.Symlink(s.workspaceRoot, link); err != nil && !os.IsExist(err) {
+		return ctx, err
+	}
+	if strings.Contains(command, "{instance}") {
+		if s.lastDispatchInstancePath == "" {
+			return ctx, fmt.Errorf("no dispatch instance recorded")
+		}
+		command = strings.ReplaceAll(command, "{instance}", filepath.Base(s.lastDispatchInstancePath))
+	}
+	return ctx, runNiwa(s, link, command)
 }
 
 // theFakeClaudeRemovedSession asserts `claude rm <short id>` was run, and
@@ -783,7 +842,9 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^no dispatch-origin mapping remains$`, noDispatchOriginMappingRemains)
 	ctx.Step(`^the dispatch session "([^"]*)" is deleted from the Agent View$`, theDispatchSessionIsDeleted)
 	ctx.Step(`^the dispatch session "([^"]*)" has exited$`, theDispatchSessionHasExited)
+	ctx.Step(`^the dispatch session "([^"]*)" is resumed as "([^"]*)"$`, theDispatchSessionIsResumedAs)
 	ctx.Step(`^I destroy the dispatch instance from the workspace root with "([^"]*)"$`, iDestroyTheDispatchInstanceFromTheWorkspaceRoot)
+	ctx.Step(`^I run "([^"]*)" from a link to the workspace root$`, iRunFromALinkToTheWorkspaceRoot)
 	ctx.Step(`^the fake claude removed session "([^"]*)"$`, theFakeClaudeRemovedSession)
 	ctx.Step(`^the fake claude removed no session$`, theFakeClaudeRemovedNoSession)
 	ctx.Step(`^the dispatch session "([^"]*)" is still listed$`, theDispatchSessionIsStillListed)

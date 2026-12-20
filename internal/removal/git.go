@@ -110,7 +110,8 @@ type Env struct {
 	// order they're built, with the directories the call names. It is a seam
 	// for tests, which record the calls to check their order; nothing else
 	// sets it.
-	observe func(r repoDirs, args []string)
+	observe   func(r repoDirs, args []string)
+	observeMu sync.Mutex
 
 	mu       sync.Mutex
 	lsRemote map[string]lsRemoteResult
@@ -119,6 +120,13 @@ type Env struct {
 	// scan, by their objects directory: the only alternates a scan's call
 	// may name.
 	scanStores map[string]*store
+
+	// readOnlyScan makes a scan's merge-tree write into a scratch copy of
+	// the repository's objects (see EnableReadOnlyScan); scanCopies are the
+	// copies made, by the repository's objects directory.
+	readOnlyScan bool
+	scanCopyMu   sync.Mutex
+	scanCopies   map[string]string
 }
 
 // lsRemoteResult is one URL's ls-remote answer, cached for the pass: the
@@ -400,6 +408,13 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 	for _, kv := range gitOverrides {
 		argv = append(argv, "-c", kv)
 	}
+	if args[0] == "status" {
+		// A repository's own core.ignorecase=true makes git treat a
+		// directory named .Git, .GIT and the like as a git directory and
+		// leave what is under it out of the status. Only the command line
+		// overrides it, and nothing is written to the repository.
+		argv = append(argv, "-c", "core.ignorecase=false")
+	}
 	if o.excludesUnset {
 		argv = append(argv, "-c", "core.excludesFile=")
 	}
@@ -415,7 +430,11 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 	}
 
 	if e.observe != nil {
+		// Repositories are read concurrently; the observer sees one call
+		// at a time.
+		e.observeMu.Lock()
 		e.observe(r, args)
+		e.observeMu.Unlock()
 	}
 	cmd := exec.CommandContext(ctx, e.Git, argv...)
 	cmd.Env = e.gitEnv()
@@ -678,6 +697,16 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 		return nil, err
 	}
 	cmd.Env = append(cmd.Env, env...)
+	// Any future scan call that writes objects (merge-tree is the only one
+	// today) must be routed through the scratch copy here too, or the
+	// read-only mode's guarantee no longer holds.
+	if e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree" {
+		copied, err := e.scanObjectsCopy(ctx, r, dir)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "GIT_OBJECT_DIRECTORY="+copied)
+	}
 	return cmd, nil
 }
 
@@ -1198,8 +1227,8 @@ func tipSet(refs []lsRef) map[string]bool {
 }
 
 // cachedLsRemote returns the pass's answer for url, made once per URL per
-// pass by call and shared by every evaluation in the pass, the tombstone
-// re-check's included.
+// pass by call and shared by every evaluation in the pass, the check after
+// the flip's included.
 func (e *Env) cachedLsRemote(ctx context.Context, url string, call func() ([]lsRef, error)) lsRemoteResult {
 	e.mu.Lock()
 	if res, ok := e.lsRemote[url]; ok {
@@ -1277,10 +1306,13 @@ func (e *Env) lsRemoteRefs(ctx context.Context, r repoDirs, dir, url string) ([]
 	return parseLsRemoteRefs(out)
 }
 
-// statusEntry is one git status --porcelain=v2 entry: its kind and path.
+// statusEntry is one git status --porcelain=v2 entry: its kind and path, and
+// for a "changed" one its two state letters, the index's then the work
+// tree's ("." for unchanged).
 type statusEntry struct {
-	Kind string // "changed", "renamed", "unmerged" or "untracked"
+	Kind string // "changed", "renamed", "unmerged", "untracked" or "ignored"
 	Path string
+	XY   string
 }
 
 // parseStatus reads git status --porcelain=v2 -z output. A record that
@@ -1319,7 +1351,11 @@ func parseStatus(out []byte) ([]statusEntry, error) {
 		if len(parts) != fields+1 || parts[fields] == "" {
 			return nil, fmt.Errorf("status has a record that does not parse: %q", rec)
 		}
-		entries = append(entries, statusEntry{Kind: kind, Path: parts[fields]})
+		en := statusEntry{Kind: kind, Path: parts[fields]}
+		if kind == "changed" {
+			en.XY = parts[1]
+		}
+		entries = append(entries, en)
 		if rec[0] == '2' {
 			// A rename's original path is the next NUL-terminated field.
 			i++

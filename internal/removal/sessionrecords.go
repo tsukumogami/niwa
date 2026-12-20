@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
@@ -514,15 +515,17 @@ func InstanceHasRecordedSessionBesides(home string, lookupEnv func(string) strin
 	return "", false
 }
 
-// NormalizePath resolves symlinks then cleans path so two spellings of the same
-// directory compare equal. EvalSymlinks fails on a path that does not exist --
-// a stale record's working directory, say -- and in that case Clean alone is
-// enough for the candidate to simply not match rather than to fail the pass.
+// NormalizePath is path's canonical form (filelock.CanonicalPath), so two
+// spellings of the same directory compare equal. A path that doesn't exist, a
+// stale record's working directory, say, is resolved as far as it does, which
+// still places a deleted directory inside the instance it was in. A relative
+// or empty path names no directory niwa can place and is only cleaned, so it
+// never reads as niwa's own working directory.
 func NormalizePath(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return filepath.Clean(resolved)
+	if !filepath.IsAbs(path) {
+		return filepath.Clean(path)
 	}
-	return filepath.Clean(path)
+	return filelock.CanonicalPath(path)
 }
 
 // PathWithin reports whether path is at or below base. Both are expected to be

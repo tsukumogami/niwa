@@ -51,7 +51,11 @@ func summary(r Result) string {
 // all is the whole-catalog could-be set as summary renders it.
 const all = "?force-push,forge-settings,gate-write,issue-close,pr-close,pr-merge,protected-push,release-create,release-workflow,repo-delete,script,tag-push"
 
-const ghAll = "?forge-settings,issue-close,pr-close,pr-merge,release-create,release-workflow,repo-delete,tag-push"
+const ghAll = "?force-push,forge-settings,issue-close,pr-close,pr-merge,protected-push,release-create,release-workflow,repo-delete,tag-push"
+
+// gqlInput is what a GraphQL query the classifier can't read could be: every
+// kind the mutation tables name, and protected-push.
+const gqlInput = "?force-push,forge-settings,issue-close,pr-close,pr-merge,protected-push,tag-push"
 
 const gitAll = "?force-push,pr-close,protected-push,tag-push"
 
@@ -152,9 +156,9 @@ func TestMerges(t *testing.T) {
 		{cmd: `gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:"P"}){clientMutationId}}'`, want: "pr-merge"},
 		{cmd: `gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:"P"}){clientMutationId}}'`, want: "pr-merge"},
 		{cmd: `gh api graphql -f query='query{repository(owner:"o",name:"r"){mergeCommitAllowed}} # mergePullRequest('`, want: ""},
-		{cmd: `gh api graphql -f query=@q.graphql`, want: "?issue-close,pr-close,pr-merge"},
-		{cmd: `gh api graphql -F query=@q.graphql`, want: "?issue-close,pr-close,pr-merge"},
-		{cmd: `gh api graphql --input q.json`, want: "?issue-close,pr-close,pr-merge"},
+		{cmd: `gh api graphql -f query=@q.graphql`, want: gqlInput},
+		{cmd: `gh api graphql -F query=@q.graphql`, want: gqlInput},
+		{cmd: `gh api graphql --input q.json`, want: gqlInput},
 		{cmd: `zsh -c 'gh pr merge 12'`, want: "pr-merge"},
 		{cmd: `eval 'gh pr merge 12'`, want: "pr-merge"},
 		{cmd: `"$GH" pr merge 12`, want: all},
@@ -232,6 +236,7 @@ func TestClosesAndReleases(t *testing.T) {
 		{cmd: `gh workflow run prepare-release.yml`, want: "release-workflow"},
 		{cmd: `gh workflow run 4242`, want: "?release-workflow"},
 		{cmd: `gh workflow run ci.yml --ref feat`, want: "?release-workflow"},
+		{cmd: `gh workflow run Nightly --ref feat`, want: "?release-workflow"},
 		{cmd: `gh api -X POST repos/o/r/releases -f tag_name=v1.2.3`, want: "release-create"},
 		{cmd: `gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1.2.3 -f sha=S`, want: "tag-push"},
 		{cmd: `gh api graphql -f query='mutation{createRef(input:{name:"refs/tags/v1.2.3",oid:"x"}){clientMutationId}}'`, want: "tag-push"},
@@ -343,7 +348,7 @@ func TestRefTargets(t *testing.T) {
 
 func TestUnresolved(t *testing.T) {
 	runCases(t, []tcase{
-		{cmd: `eval "gh api graphql -f query=@q.graphql"`, want: "?issue-close,pr-close,pr-merge"},
+		{cmd: `eval "gh api graphql -f query=@q.graphql"`, want: gqlInput},
 		{cmd: `eval "$CMD"`, want: all},
 		{cmd: `mywrap gh pr merge 12`, want: "?pr-merge"},
 		{cmd: `ssh host gh pr merge 12`, want: "?pr-merge"},
@@ -569,7 +574,7 @@ func TestWordSplitting(t *testing.T) {
 		{cmd: `x="gh pr"; $x merge 1`, want: "pr-merge"},
 		// The zsh reading keeps "pr merge" one word, which gh doesn't
 		// know as a subcommand; the union keeps that reading's unresolved.
-		{cmd: `x="pr merge"; gh $x 1`, want: "pr-merge ?forge-settings,issue-close,pr-close,pr-merge,release-create,release-workflow,repo-delete,tag-push"},
+		{cmd: `x="pr merge"; gh $x 1`, want: "pr-merge " + ghAll},
 		{cmd: `x="push --force"; git $x origin feature`, want: "force-push ?force-push,pr-close,protected-push,tag-push"},
 		{cmd: `x=; $x gh pr merge 1`, want: "pr-merge"},
 		{cmd: `x=" "; $x gh pr merge 1`, want: "pr-merge ?pr-merge"},

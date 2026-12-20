@@ -44,14 +44,15 @@ const (
 	watchCharCloneURL  = "https://github.com/acme/widget.git"
 	watchCharPRURL     = "https://github.com/acme/widget/pull/7"
 
-	// The settings document the stage launch carries: its reap key and
-	// nothing else, since the fixture workspace declares no
+	// The settings document the stage launch carries: its reap key and the
+	// wake launch variables (the home shown as <home>), and nothing else,
+	// since the fixture workspace declares no
 	// [session.dispatch_env]. A fresh stage mints its key from the pinned
 	// random source.
-	watchCharStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab"}}`
+	watchCharStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"}}`
 	// A sandboxed stage's document adds the strictAllowlist setting, so a
 	// request to a host off the allowlist is refused rather than asked about.
-	watchCharSandboxedStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab"},"sandbox":{"network":{"strictAllowlist":true}}}`
+	watchCharSandboxedStageSettings = `{"env":{"NIWA_REAP_KEY":"abababab-abab-4bab-abab-abababababab","KOTO_WAKE_WATCHER":"niwa","KOTO_WAKE_WATCHER_ON":"<home>/.niwa/wake/on"},"sandbox":{"network":{"strictAllowlist":true}}}`
 )
 
 var watchCharPR = github.PRRef{Owner: "acme", Repo: "widget", Number: 7, URL: watchCharPRURL}
@@ -198,6 +199,17 @@ func setupWatchCharEnv(t *testing.T) (root, home string) {
 	return root, home
 }
 
+// homeAsPlaceholder returns argv with each occurrence of home written as
+// <home>, so launches made under different sandbox homes compare equal. The
+// home reaches a launch through KOTO_WAKE_WATCHER_ON.
+func homeAsPlaceholder(argv []string, home string) []string {
+	out := make([]string, len(argv))
+	for i, el := range argv {
+		out[i] = strings.ReplaceAll(el, home, "<home>")
+	}
+	return out
+}
+
 func newWatchCharCmd() (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
 	cmd := &cobra.Command{}
@@ -307,7 +319,7 @@ func TestWatchCharacterization_StageReview(t *testing.T) {
 				t.Fatalf("launches = %d, want 1", len(fakes.launches))
 			}
 			launch := fakes.launches[0]
-			if !reflect.DeepEqual(launch.Passthrough, tc.wantPassthrough) {
+			if got := homeAsPlaceholder(launch.Passthrough, home); !reflect.DeepEqual(got, tc.wantPassthrough) {
 				t.Errorf("passthrough = %q, want %q", launch.Passthrough, tc.wantPassthrough)
 			}
 			assertSingleNameValue(t, launch.Passthrough, "watch_acme_widget_7")

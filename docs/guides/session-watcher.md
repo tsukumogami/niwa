@@ -260,6 +260,13 @@ shows, dispatched or not, and records a session it didn't dispatch with
 Alerting covers only sessions the runner's listing shows: a Claude Code
 session that isn't in the listing gets no alert.
 
+The wake pass sends its own alerts over the same route, for a session
+still running past three passes with a met wait, a lost wake and the wake
+limit (see [waking a session whose wait came
+true](#waking-a-session-whose-wait-came-true)). Those always withhold text,
+whatever the route says, and each goes out once: no repeats and no cleared
+message. Their marks live under `~/.niwa/wake/alerts/`, not here.
+
 ### Testing and removing the route
 
 ```
@@ -433,6 +440,17 @@ The watcher reads, for each watched session:
   `rate_limit`, `server_error`, `invalid_request` or
   `authentication_failed` error line. Message text is never read, with one
   exception below.
+- **The pending tool calls**, for a live row waiting on a permission prompt or
+  a question dialog: the calls the transcript's last turn made that no result
+  answers. The last 64 KiB is read first. When that doesn't reach the start of
+  the last reply, twice as much is read, and so on up to 4 MiB; the startup
+  context ahead of a session's first reply is often a few hundred kilobytes.
+  All the reads are of the file as it stood when it was opened. Calls still
+  out of reach at 4 MiB are unreadable, never none. The watcher keeps the
+  answer while the file's size and modification time are unchanged, so a
+  session that waits for hours is read once. The answer belongs to the file's
+  path: a session whose transcript moves to a worktree's folder is read again
+  there.
 - **The relaunch note**, for a live row whose transcript grew since the last
   recorded pass. The runner writes no settle for a session whose process
   dies mid-run. When it relaunches the session under the same id, it writes
@@ -576,8 +594,14 @@ gone](#idle-workers-whose-parent-is-gone)). A decision line holds:
   another owner](#prompts-with-another-owner)). Every other line carries
   none, and a reader that doesn't know the field reads the line as before.
 - `attempts`: the session's attempt count after the decision.
+- `case`: where the workspace configures a needs read and the pass read it,
+  the dialog's case by that read: `untagged`, `non-blocking`, `blocking` or
+  `unreadable` (see [The needs read](#the-needs-read)). On the line an act
+  ends with, the case the pass decided the act on. Every other line carries
+  none.
 - `outcome`: on the line an act ends with, retask's outcome: `delivered`,
-  the reason word of a refusal, `held-for-person` or retask's state word.
+  the reason word of a refusal, `held-for-person`, `hold-unreadable` or
+  retask's state word.
 - `condition`: on a `disarmed` line about the host only, the condition that turned acting
   off (see [Turning acting on and off](#turning-acting-on-and-off)).
 - `actor`: on the line an act ends with, who took it: the watcher's `host`,
@@ -625,32 +649,36 @@ own state word instead of a word listed here.
 |--------|----------|---------|
 | `prompt-owned` | `leave` | the session stands on a permission prompt or question dialog, and a plugin directory it was dispatched with (`niwa dispatch --environment` `plugin_dirs`) installs a PermissionRequest hook, which owns the dialog and may be holding it open for a person elsewhere; the line carries `would: leave-alone`, and the observer never stops the session for it |
 | `prompt-owner-unreadable` | `cant-tell` | the session stands on a permission prompt or question dialog, and its launch record or a plugin directory it was dispatched with couldn't be read, so whether a PermissionRequest hook owns the dialog is unknown; the line carries `would: leave-alone`, and the session is left as it is |
-| `mode-unreadable` | `cant-tell` | the session's mode couldn't be read |
-| `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read |
+| `mode-unreadable` | `cant-tell` | the session's mode couldn't be read, and no workspace `mode` command with `final_say` answered for it |
+| `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read; on an act's line, retask's hold check found the hold record unreadable, or, with a `needs` read configured, couldn't read the needs or the open calls it checks a held session's dialog against (retask's state word `hold-unreadable`) |
 | `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is |
 | `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
 | `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
-| `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode |
-| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls |
+| `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`) |
+| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case |
+| `needs-unreadable` | `cant-tell` | the workspace configures a `needs` read and it couldn't be used: the command failed, ran past its time limit, or printed a document niwa can't read (an unknown `v`, an error object, a document for another session, a tag that isn't `[need <identity>]` for its own entry), or the dialog's pending calls couldn't be read; the line carries `case: unreadable`, and a failed read never reads as no needs |
+| `blocking-need` | `leave` | the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking` |
 | `attempts-used` | `leave` | the session's attempt count has reached 3 |
 | `daily-limit` | `leave` | the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one, whatever its attempt count reset to |
 | `host-limit` | `leave` | the host began 12 acts in the last hour, across every session |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
 | `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn a resume started, which niwa can't tell from a person's, so it is left alone as a person's would be |
-| `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it |
+| `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it, or, where a workspace `mode` command has `final_say`, since the session last turned auto (the answer's `since`, or niwa's own record's time when niwa's record decides), whichever is later |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
 | `wake-stale` | `cant-tell` | a pending wake was cleared without a wake: the session is no longer stopped on the turn the stop recorded, its instance is gone, or the wake is 24 hours old |
 | `disarmed` | `leave` | the observer turned acting off on this host itself; the line names the condition that failed: one of the summary's four accuracy conditions, or `ledger-missing` when a delivered wake found no observe entry in the delivery ledger or the ledger couldn't be read; acting stays off until the marker is removed. On a session's line it is an act that acting being turned off (by the observer or by `niwa observe disarm`) refused before it stopped or woke the session |
-| `no-authority` | `leave` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it |
+| `no-authority` | `cant-tell` | niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it, counts no attempt, and decides again on the next pass, since authority can change in place |
 | `authority-unreadable` | `cant-tell` | niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session |
 | `transcript-undecided` | `cant-tell` | the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt |
-| `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason |
-| `answer-failed` | `leave` | a workspace answering command exited non-zero or couldn't be started; the line names the question and the command, and quotes the last line it wrote to stderr |
-| `answer-timeout` | `leave` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); a skipped ask goes first on the next pass |
-| `answer-undecided` | `leave` | a workspace answering command answered `undecided` |
-| `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, or a `leave` with no reason |
+| `workspace-held` | `leave` | a command the workspace configures under `[session.answers]` held the session: `mode` (without `final_say`) answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. Under `final_say` a `mode` command's `interactive` reads `interactive`, since its answer is the session's mode |
+| `answer-failed` | `cant-tell` | a workspace answering command exited non-zero or couldn't be started; the session is left as it is, and the line names the question and the command, and quotes the last line it wrote to stderr |
+| `answer-timeout` | `cant-tell` | a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); the session is left as it is, and a skipped ask goes first on the next pass |
+| `answer-undecided` | `cant-tell` | a workspace answering command answered `undecided`; the session is left as it is |
+| `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, a `leave` with no reason, or, from a `mode` command with `final_say`, an `auto` with no valid `since` |
+| `mode-changed` | `cant-tell` | an act's re-check asked the workspace's `mode` command (with `final_say`) again and its answer says the session turned auto later than the pass that decided the act read: the mode changed between the decision and the act, so the act is refused before the stop or the wake and the next pass decides again |
+| `case-changed` | `cant-tell` | an act's re-check read the workspace's `needs` read and the dialog's pending calls again, and the dialog's case is no longer the one the pass that decided the act saw: the act is refused before the stop or the wake and the next pass decides again |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
 | `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
 | `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it |
@@ -744,11 +772,17 @@ a worker the observer wakes could open a question, and a guard that doesn't
 read the ledger lets it through as a turn a person typed. niwa doesn't
 verify the statement, and the daily re-check below doesn't cover it. If the
 guard stops reading the wake record, because it regressed or the host's
-shirabe changed, run `niwa observe disarm`. Don't arm a host whose
-dispatched workers run without sandbox write restrictions either: the
+shirabe changed, run `niwa observe disarm`.
+
+**Workers without sandbox write restrictions are a risk you take on.** The
 limits and the marker rest on workers being unable to write `~/.niwa/` and
 the workspace root's `.niwa-launch/session-state/` (see the
 [deny list](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)).
+On a host whose dispatched workers can write there, a worker can rewrite or
+delete the wake ledger and clear its own limit history. The `ledger-missing`
+check turns acting off when the ledger disappears, but a rewritten ledger
+goes unseen. niwa doesn't refuse to arm such a host; decide for each host
+whether that risk is acceptable before you arm it.
 
 **Every pass reads the marker strictly.** A marker that doesn't parse, has
 another schema, lacks `guard_ack`, names no `armed_by` user, doesn't record
@@ -938,22 +972,36 @@ Three questions about a dialog can each have a command:
 
 | Table | Asks | Words |
 |-------|------|-------|
-| `mode` | should niwa treat this session as attended? | `interactive`, `auto`, `undecided` |
+| `mode` | should niwa treat this session as attended? | `interactive`, `auto`, `own-record`, `undecided` |
 | `leave_standing` | should this dialog be left standing? | `leave`, `go`, `undecided` |
 | `reason_gone` | has the reason for an earlier leave gone? | `gone`, `standing`, `undecided` |
 
 A fourth table, `question_owner`, isn't about a dialog: it's asked about an
 idle worker whose parent is gone, and is described in [Idle workers whose
-parent is gone](#idle-workers-whose-parent-is-gone). It takes the same keys
-and runs the same way.
+parent is gone](#idle-workers-whose-parent-is-gone). A fifth, `needs`, reads
+a session's open needs and decides which dialogs stand in place of niwa's
+own wait record; it's described in [The needs read](#the-needs-read). Both
+take the same keys and run the same way.
 
 Each table takes `command` (run with `sh -c` from the workspace root),
 `timeout` (5s when left out, above 0 and at most 20s), `path` (the command's
-`PATH`, `/usr/local/bin:/usr/bin:/bin` when left out) and `env` (names of
-variables to pass through from niwa's environment, each listed once). A table
-with no `command` is the same as no table. A key the observer doesn't know, a
-timeout over 20s, or an `env` name that's malformed, repeated or also
-declared in `[session.env]` refuses the whole configuration.
+`PATH`, `/usr/local/bin:/usr/bin:/bin` when left out), `env` (names of
+variables to pass through from niwa's environment, each listed once) and
+`secrets` (names of workspace secrets the command receives). `secrets` works
+exactly as on `[session.on_reap]` and `[session.before_remove]` (see
+"Secrets for the removal commands" in the ephemeral session instances guide):
+each name must be declared in this file's `[env.secrets]` or
+`[claude.env.secrets]` and can't also be in the table's `env`; the names
+resolve from the same layers, once per pass or act for each table, inside the
+pass's or act's budget, with one warning line naming any that didn't resolve
+(the command then runs without them); the values reach only the command's
+process environment, never its command line or request; and every value is
+replaced by `***` in what niwa keeps of the command's stderr, in any detail
+or reason a line or the kept state carries, and in a question-owner's lists.
+A table with no `command` is the same as no table. A key the observer doesn't
+know, a timeout over 20s, an `env` name that's malformed, repeated or also
+declared in `[session.env]`, or a `secrets` name that isn't declared,
+refuses the whole configuration.
 The tables are read from `workspace.toml` once per pass; the overlay and the
 global config don't take part, and nothing else changes when they're edited.
 They're read only for a workspace in the registry `niwa list` reads, at the
@@ -989,13 +1037,14 @@ without time by the one before the stop.
  "hold":null}
 ```
 
-`question` is `mode`, `leave-standing` or `reason-gone`. `dialog.kind` is
+`question` is `mode`, `leave-standing` or `reason-gone`; the `mode` request
+carries more, described under [The mode command](#the-mode-command). `dialog.kind` is
 `permission` or `question`, and `call_id` is the open call's id, or `""` when
 the transcript couldn't show it. `hold` is the earlier leave
 (`question`, `command`, `reason`) when `reason-gone` asks about one, and
 `null` otherwise. The command's whole environment is `PATH`, `HOME` from the
-user database, the names its `env` lists that niwa has, and
-`NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and
+user database, the names its `env` lists that niwa has, the secrets its
+`secrets` lists that resolved, and `NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and
 `NIWA_DISPATCH_ID`; nothing else from niwa's environment reaches it.
 
 **The answer.** The command prints one JSON object, at most 64 KiB, on
@@ -1010,16 +1059,18 @@ It must echo `question`, `session_id` and `call_id` from the request
 (`call_id` as the empty string when the request's was empty), give a word
 its question takes, and give a `reason` with `leave`.
 
-**When a command doesn't answer.** Every way a command can fail leaves the
-session, or says niwa can't tell; none lets the act go on:
+**When a command doesn't answer.** Every way a command can fail says niwa
+can't tell: the session is left as it is, no attempt is counted, its kept
+state doesn't move, and the next pass decides again. None lets the act go
+on:
 
-- `answer-failed` (`leave`): a non-zero exit or a command that couldn't
+- `answer-failed` (`cant-tell`): a non-zero exit or a command that couldn't
   start. The detail is the last line of its stderr, or its exit status.
-- `answer-timeout` (`leave`): a run past its timeout, killed with its whole
-  process group, or a run the time left couldn't fit. A pass has 30s for
-  every ask it makes; an ask that can't fit reads detail `pass budget spent`,
-  starts nothing, and the next pass asks that session first.
-- `answer-undecided` (`leave`): the command answered `undecided`.
+- `answer-timeout` (`cant-tell`): a run past its timeout, killed with its
+  whole process group, or a run the time left couldn't fit. A pass has 30s
+  for every ask it makes; an ask that can't fit reads detail `pass budget
+  spent`, starts nothing, and the next pass asks that session first.
+- `answer-undecided` (`cant-tell`): the command answered `undecided`.
 - `answer-unreadable` (`cant-tell`): output that isn't one answer object,
   over 64 KiB, of another schema, a missing or wrong echo, a word the question
   doesn't take, or `leave` with no reason.
@@ -1032,8 +1083,16 @@ session, or says niwa can't tell; none lets the act go on:
   moved again.
 
 A failure keeps any earlier leave. The decision line carries `question`,
-`command` and `detail` for every leave a command gave, and `answers`
-(`question=word` pairs) for every answer the pass or act read.
+`command` and `detail` for every leave a command gave and every failure, and
+`answers` (`question=word` pairs) for every answer the pass or act read.
+
+These three words read `leave` before this release. They read `cant-tell`
+now in every workspace, whether or not it configures a needs read: a
+command that couldn't answer is doubt, not a hold someone asked for, and a
+record that reads `leave` for it overstates what niwa knows. The session is
+left standing either way; only the decision word changes. The same holds for
+`no-authority`, an act the authority check refused, which reads
+`cant-tell` too. `disarmed` stays `leave`.
 
 **An example.** This command holds a session while a file named
 `.niwa/answers/hold` exists in the workspace, with the file's first line as
@@ -1083,6 +1142,1202 @@ lasts only until the next refresh.
 A command runs with the person's own account and the environment above, so
 treat it as code that person runs: review changes to it, and don't point it
 at a file a dispatched session can write.
+
+### The mode command
+
+With `[session.answers.mode]` configured, its answer is the session's mode
+for the removal rule's keep check (see the ephemeral session instances
+guide), in both directions. For a dialog it does what it always has: it's
+asked in the order above, only about a session niwa's own table would get
+moving, and it can only hold that session back (`interactive` holds it with
+`workspace-held`); it never gets moving a session niwa would leave. Without
+the table nothing here runs, and niwa's own record decides exactly as
+before. A `workspace.toml` that can't be read may configure a mode command,
+so a removal can't tell the mode: it keeps the unit as below, with
+`answers-config-unreadable`.
+
+**Final say.** With `final_say = true` on the table, the answer is the
+session's mode for a dialog too, in both directions:
+
+```toml
+[session.answers.mode]
+command = ".niwa/answers/mode.sh"
+final_say = true
+```
+
+A pass asks the command before niwa's own mode row, once for each session
+it decides about on a dialog (not one a PermissionRequest hook owns), and
+not again in the answer gate. `interactive` leaves the session with
+`interactive`, naming the command, and nothing else is asked; `auto` lets
+the table go on even where niwa's own record says interactive. An act's two
+re-checks ask it again before niwa's own mode row. The decision line carries
+`mode_source`: `workspace` when the answer decided the mode, `niwa` when
+niwa's own record did (an `own-record` answer, or a record set by hand, as
+below). A command that can't answer is a can't tell: the session is left as
+it is, its dialog standing, no attempt counted, with the same words as any
+command's failure, `answer-failed`, `answer-timeout`, `answer-undecided` or
+`answer-unreadable`; an act whose re-check can't get an answer is refused
+with the same word. A
+`workspace.toml` that can't be read is left to the answer gate after the
+table, as without `final_say`. `final_say` is refused on any other table.
+
+Under `final_say` an `auto` answer must give `since`, the RFC 3339 time the
+session last turned auto (a time in the future reads as now); an `auto`
+without it is unreadable. `since` is read on `auto` only; another answer's is
+ignored. The 10-minute dialog wait counts from the later of
+the pass that first saw the dialog and that time, so a dialog that stood
+through a lease isn't moved the moment the lease lapses. Where niwa's own
+record decides an auto mode, the record's `set_at` is the time. A launch
+record written without one (an older dispatch's) gives no time, and the wait
+counts from the dialog alone; a `set_at` that doesn't parse is a can't tell,
+`mode-unreadable`. The session's
+kept state holds it as `auto_since`, and an act's re-check that reads a later
+one refuses with `mode-changed`.
+
+**A mode set by hand.** When niwa's own record says a person set the mode
+by hand (`niwa mode set`, origin `hand` and `set_by` `person` in the
+request), the removal rule, and a dialog under `final_say`, keep to that
+record whatever the command answers, in either direction, unless the
+answer's `basis` is `hand`: a later set by hand in the command's backend,
+which then wins. A hand-set `interactive` keeps the unit with its usual
+keep, and leaves the dialog standing, even when the command answers `auto`.
+A person's set niwa recorded before it placed callers (shown as unverified)
+is treated the same. A set an agent made gets no such protection, whether
+its setter or its attribution says agent: an agent that switches itself to
+auto still reads interactive when the command says someone's there, so the
+answer stands.
+
+A pass that asks keeps the last answer in the session's kept state. `niwa sessions <target>` shows it, under `--json` as
+`mode.answered` (`answer`, `basis`, `holder`, `source` (the command), `at`,
+and `cant_tell` with `detail` when it couldn't answer), and in text as an
+`answered:` line under `mode:`. A removal asks afresh for each session of the
+unit it judges, sharing one 20s budget.
+
+**The request.** Beside the common fields, the `mode` request carries
+niwa's own mode record and the latest person activity:
+
+```json
+{"schema":"niwa.session.question/v1","question":"mode",
+ "session_id":"…","dispatch_id":"…","workspace_root":"…","instance":"…",
+ "dialog":{"kind":"permission","call_id":"toolu_…","first_seen":"…"},"hold":null,
+ "record":{"mode":"interactive","origin":"launch","set_by":"person",
+           "set_at":"2026-12-17T20:00:00Z","label":"dispatch"},
+ "activity":{"at":"2026-12-17T20:04:10Z","label":"transcript"}}
+```
+
+- `dialog` is `null` when the removal rule asks.
+- `record` is the mode niwa recorded. A session's dispatch mode (`niwa
+  dispatch --interactive` or `auto`) is `origin` `launch`, `set_by` the
+  dispatcher as niwa placed them (`person`, `agent`, or `unknown`), `set_at`
+  the dispatch time and `label` `dispatch`. A later `niwa mode set` is
+  `origin` `hand`, `set_by` `person` or `agent`, `label` `mode-set`. It's
+  `null` when niwa recorded no mode, and `null` with `record_unreadable:
+  true` when niwa's record is there but can't be read.
+- `activity` is when a person last typed in the session or answered one of
+  its prompts, `label` `transcript`, or `null` when niwa read none. It is
+  read with the same ledger niwa uses to tell its own prompts from a
+  person's, so a prompt niwa delivered (dispatch's first prompt, a retask, a
+  continuation, a resume with a prompt, an observer wake) is never reported,
+  and neither is a turn niwa can't attribute.
+
+**The answer.** As for the other questions, with two optional fields, and
+`since` (see [Final say](#the-mode-command)), which only `final_say` reads:
+
+```json
+{"schema":"niwa.session.answer/v1","question":"mode","session_id":"…",
+ "call_id":"toolu_…","answer":"interactive","basis":"lease","holder":"dispatch"}
+```
+
+`basis` says why the command answered as it did, and `holder` who holds the
+session; each, when it's given, is 1 to 64 characters from `A-Z a-z 0-9 . _ : -`
+(an empty value is unreadable), and an answer without them stays valid. Two bases mean something to
+niwa. `lease` is a live lease someone holds: it keeps the unit, looked at
+again an hour after the ask. `no-record` says the command's backend holds no
+record of the session: it reads `interactive` for a dialog, but on its own
+keeps no unit. The lease lives in the command's backend, so one that has lapsed
+reaches niwa only as an answer with another basis (`auto` from the
+record, say), and is no reason to keep anything on its own. A mode record
+niwa can't read still keeps the unit (`its mode record can't be read`)
+unless the answer has a basis of its own: `hand`, `lease` or `activity`. A
+read fault never lets a unit go. Any other basis goes through the rule
+for the mode answered: `interactive` keeps the unit for 14 days, as niwa's
+own interactive mode does, and `auto` keeps nothing for the mode. The
+decision line carries `basis` and `holder`.
+
+**Deferring to niwa.** The `mode` question takes a fourth word,
+`own-record`: the command's backend isn't there, so niwa should use its own
+record. For that session in that pass niwa does exactly what it does with no
+mode command configured: for a dialog the answer holds nothing back, as
+`auto` doesn't, and the removal rule's mode keep reads niwa's own record. No
+can't tell is written and nothing is logged as an error. The decision line
+names the question and the command, with `mode=own-record` in its answers,
+and the
+facts view shows `own-record` with the command as its source, so it's
+visible that the command deferred. Only `mode` takes the word; on another
+question it's an unreadable answer. A backend that's there but can't answer
+should exit non-zero or answer `undecided`, which stay can't tell. An adapter
+must never map its own errors to `own-record`: a store it can't reach, a
+credential that's refused or a reply it can't parse is a failure, not an
+absent backend. Only "the backend isn't installed" maps to `own-record`.
+
+**When the mode command can't answer.** For a dialog, its failures read as
+any question's do (see above): `answer-failed`, `answer-timeout`,
+`answer-undecided`, and `answer-unreadable` for output niwa can't read,
+among it an answer about another session and a `basis` or `holder` that's
+given but isn't 1 to 64 label characters (an empty one included). The
+removal rule can't tell the mode, so it keeps the unit with a
+could-not-check keep that says `can't tell its mode` and names the session
+and the reason word, looked at again an hour after the ask, as its listing
+shows.
+
+**An example adapter.** This command answers from a session-mode store
+when one is installed, and answers `own-record` otherwise, so niwa's own record
+decides with no error. It uses koto's
+`koto session mode get` as the store: it passes niwa's record and activity
+as the caller's values, maps `interactive` to the answer, `because` to the
+basis and the deciding lease's holder to the holder, and exits non-zero when
+koto does. A dispatch made `--interactive` reaches koto as a launch record,
+which starts koto's launch lease. It needs `jq`; koto requires a setter of
+`person` or `agent`, so an `unknown` dispatcher is passed as `agent`. For
+`auto` it gives `since` as the latest time koto recorded (its record's set
+time, the end of the last lease, or an agent's switch), or the read's time
+when it holds none, so it also serves a table with `final_say`.
+
+```toml
+[session.answers.mode]
+command = ".niwa/answers/mode.sh"
+env = ["KOTO_STORE"]                           # names passed through from niwa's environment
+secrets = ["KOTO_ACCESS_KEY", "KOTO_SECRET_KEY"]  # declared workspace secrets, resolved by niwa
+```
+
+The `env` and `secrets` names are placeholders: list what the store's
+client reads, such as a cloud store's access key pair, and declare each
+secret in `[env.secrets]` (or `[claude.env.secrets]`) so it resolves.
+
+```sh
+#!/bin/sh
+# .niwa/answers/mode.sh: answer niwa's mode question from koto, or from
+# niwa's own record (own-record) when koto isn't installed.
+set -eu
+req=$(cat)
+field() { printf '%s' "$req" | jq -r "$1"; }
+session=$(field .session_id)
+call=$(field '.dialog.call_id // ""')
+answer() {
+  jq -cn --arg s "$session" --arg c "$call" --arg a "$1" --arg b "$2" --arg h "$3" --arg t "${4:-}" \
+    '{schema:"niwa.session.answer/v1",question:"mode",session_id:$s,call_id:$c,answer:$a}
+     + (if $b == "" then {} else {basis:$b} end) + (if $h == "" then {} else {holder:$h} end)
+     + (if $t == "" then {} else {since:$t} end)'
+}
+if ! command -v koto >/dev/null 2>&1; then
+  answer own-record "" "" ""
+  exit 0
+fi
+set -- koto session mode get "$session"
+if [ "$(field '.record != null')" = true ]; then
+  by=$(field .record.set_by); [ "$by" = unknown ] && by=agent
+  set -- "$@" --caller-mode "$(field .record.mode)" --caller-origin "$(field .record.origin)" \
+    --caller-by "$by" --caller-at "$(field .record.set_at)" --caller-label "$(field .record.label)"
+fi
+if [ "$(field '.activity != null')" = true ]; then
+  set -- "$@" --caller-active-at "$(field .activity.at)" --caller-active-label "$(field .activity.label)"
+fi
+out=$("$@") || exit 1
+word=$(printf '%s' "$out" | jq -r 'if .interactive then "interactive" else "auto" end')
+basis=$(printf '%s' "$out" | jq -r '.because // ""')
+holder=$(printf '%s' "$out" | jq -r 'if .because == "lease" then .leases[0].holder // "" else "" end')
+since=$(printf '%s' "$out" | jq -r '. as $o | ([$o.record.set_at, $o.ended.ended_at, $o.agent_switch.set_at]
+  | map(select(. != null)) | max) // $o.read_at')
+[ "$word" = auto ] || since=""
+answer "$word" "$basis" "$holder" "$since"
+```
+
+The adapter is the workspace's own code; niwa ships none, and niwa itself
+never calls koto. A command that can write a session's activity can make a
+session read as attended; the adapter runs as the person, so the same trust
+rule as every answer command applies.
+
+### The needs read
+
+Without a needs read, niwa's own wait record (`niwa wait set`) is what holds
+a dialog: a held session on a question dialog reads `held`, whatever the
+question is. A workflow engine that tracks what a session is waiting on can
+say more precisely which questions block. With `[session.answers.needs]`
+configured, its list decides instead:
+
+```toml
+[session.answers.needs]
+command = ".niwa/answers/needs.sh"
+```
+
+The table takes the same keys as the others (`command`, `timeout`, `path`,
+`env`, `secrets`), and `final_say` is refused on it. Without the table
+nothing here runs, and niwa's wait record decides exactly as before. A
+`workspace.toml` that can't be read configures no needs read; the answer
+gate reports it after the table, as it does for every workspace.
+
+**When it's asked.** A pass asks the command once for each session it
+decides about on a dialog whose mode reads `auto`, after the mode row and
+before the table's `held` row would be reached (and not about a dialog a
+PermissionRequest hook owns). A session that reads `interactive` is left as
+`interactive` and the command isn't run. An act's two re-checks ask it again
+(a finishing wake doesn't), and so does retask's hold check for the act.
+Each ask counts against the pass's or the act's budget, as any command's
+does.
+
+**The request.** The common fields only, with `question` set to `needs`:
+
+```json
+{"schema":"niwa.session.question/v1","question":"needs",
+ "session_id":"…","dispatch_id":"…","workspace_root":"…","instance":"…"}
+```
+
+**The needs document.** The command prints one JSON object, at most 64 KiB,
+and exits 0:
+
+```json
+{"v":1,"session":"…","wait":{"harness_session":"<session_id>",
+  "activity_hook":"seen","ended_at":null},
+ "needs":[{"identity":"n-12","need_kind":"ask","blocking":true,
+           "dialog_tag":"[need n-12]"}]}
+```
+
+niwa reads `v`, `error`, `session`, `wait.harness_session`,
+`wait.activity_hook`, `wait.ended_at` and each entry's `identity`,
+`need_kind`, `blocking` and `dialog_tag`; every other key is ignored. The
+document must be about the session asked:
+
+- with a `wait`, its `harness_session` must be the request's `session_id`;
+- with no `wait` (`null`), a top-level `session` equal to the `session_id`
+  vouches for the list; a `null` `session` gives a list in which no need may
+  be blocking, since nothing then names the session.
+
+A wait still in effect (`ended_at` `null`) whose `activity_hook` isn't
+`seen` can't say which needs block. Each entry needs a non-empty `identity`,
+a `need_kind`, a boolean `blocking`, and a `dialog_tag` that is exactly
+`[need <identity>]` for its own identity. A document with `"error"`, a `v`
+other than `1`, or anything that breaks a rule above is unreadable. An
+unreadable document, a failed run and a run past its time are never read as
+an empty list.
+
+**The three cases.** niwa matches the tags itself, each as an exact
+substring, against the strings in the input of the pending question-tool
+calls (`AskUserQuestion`, `ExitPlanMode`) and nothing else. On a permission
+prompt that leaves out the prompt's own call, whose input (a shell command,
+a file's contents) the agent writes freely, so a tag in it never counts.
+
+| Case | When | Decision |
+|------|------|----------|
+| `untagged` | no listed need's tag appears, or the read lists no needs | the table goes on; a wait record doesn't hold the dialog |
+| `non-blocking` | only non-blocking needs' tags appear | the table goes on; a wait record doesn't hold the dialog |
+| `blocking` | a blocking need's tag appears | `leave`, `blocking-need` |
+| `unreadable` | the read couldn't be used, the dialog's pending calls (or a question call's input) couldn't be read, or a question dialog leaves no question text to match | `cant-tell`, `needs-unreadable` |
+
+A permission prompt also stands as `blocking`, with no tag, while a blocking
+need of the permission-prompt kind is open. No needs read lists that kind
+yet, so today a permission prompt stands only for a tagged question call
+pending beside it.
+
+A question dialog whose pending calls leave no question text to match (no
+question call, or one whose input holds no strings) is `unreadable`, not
+`untagged`: niwa can't see what is being asked, so it can't say that no
+blocking need is.
+
+A finishing wake, the wake a pass owes a session it already stopped, reads
+no case. It keeps the `held` row even where a needs read is configured, and
+the act's re-check before the wake and retask's hold check apply the same
+rule, so a held session on a question dialog is left `held` there.
+
+The decision line carries `case`. A `needs-unreadable` line also names the
+question `needs`, the command and the detail. Like every can't tell, it
+counts no attempt and leaves the kept state as it is.
+
+**On an armed host.** Each of the act's re-checks reads the needs and the
+pending calls again, at the same place in the table, and refuses with
+`needs-unreadable` when they can't be used, `case-changed` when the case
+isn't the one the pass decided on, and `blocking-need` when it's blocking.
+retask's hold check, for a session that holds a wait record, reads them
+once more: it lets an `untagged` or `non-blocking` dialog through, refuses a
+`blocking` one with `blocking-need`, and refuses with `hold-unreadable` when
+the read or the open calls can't be used. A hold record that can't be read
+refuses with `hold-unreadable` before any of that. `niwa retask` run from a
+terminal doesn't read the needs: it still refuses a held session with
+`held-for-person`.
+
+**An example wrapper.** koto's `koto wait show` prints a document of this
+shape for a harness session. This wrapper reads the session id from the
+request and passes it on; it needs `jq`:
+
+```sh
+#!/bin/sh
+# .niwa/answers/needs.sh: answer niwa's needs read from koto.
+set -eu
+session=$(jq -r .session_id)
+exec koto wait show --harness-session "$session" --format v1
+```
+
+A session koto holds no anchor for gets koto's `no_anchor` error object
+(exit 1), which niwa reads as unreadable, so that session's dialogs record
+`cant-tell` `needs-unreadable` and stand. The wrapper passes the error on
+rather than printing an empty list in its place: koto documents every error
+from this read as "can't tell", and an empty list would let a dialog move
+on a read that said nothing.
+
+As with the mode adapter, the wrapper is the workspace's own code, and niwa
+never calls koto itself.
+
+## Waking a session whose wait came true
+
+A dispatched worker that declared a koto wait (a time to wake at, a need to
+be settled, another session to finish) and then stopped can be given its
+next turn once an item of that wait is met, by `niwa wake run`. The pass
+reads the wait through the workspace's `[session.answers.waits]` command,
+never koto itself, and hands the session a fixed turn through `niwa
+retask`'s path.
+
+**Turning it on.** The pass is off on every host until a person runs `niwa
+wake on`. Like `niwa observe arm`, it refuses unless niwa places its caller
+as a person at a terminal, outside every agent session, and it goes on only
+once you type the code it shows. It writes `~/.niwa/wake/on`, readable by you
+only, naming your user, the principal niwa's global config declares and that
+niwa placed you as a person. A marker that doesn't record a person reads as
+off. `niwa wake off`, open to every caller, removes it.
+
+**With the switch off.** A wake that's due for a stopped session isn't sent;
+it's held. A session still running never reaches the switch: a live idle
+one is held `running` (see "A session still running" below), one
+mid-turn is refused, with nothing held, and one waiting on a person goes
+on only as "A session waiting on a settled need's dialog" below says. Under the
+instance's lock, the wake still reads the stopped session's wait, and when
+an item is met it writes the session's record as `held`, with the reason `switch-off`,
+the wait id, the met items and `held_since`, the time it was first held. The
+wake log gets one `held` line, and a later pass that holds the same wait for
+the same reason adds none. A wait that isn't met, or can't be told, is refused
+as it would be with the switch on, and nothing is held. Once `niwa wake on`
+is run, the next pass sends the held wake and the record becomes `delivered`.
+A hold never replaces a record that's `delivered`, `sent-unconfirmed` or
+`spent` for the same wait, and never replaces a `claimed` record for any
+wait: the pass is refused with `switch-off`, nothing is written, and no
+`held` line is logged.
+
+`niwa wake status` prints the switch and the records:
+
+```text
+switch: off; nobody has turned the wake pass on for this host
+4b1c0000-1111-4111-8111-111111111111: held (switch-off) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; sent once niwa wake on is run
+```
+
+With the switch on, its first line names who turned it on, the principal and
+when. A marker that doesn't record a person reads `switch: off; the marker
+can't be read as a person's` with the reason. There's one line for each
+session that has a record: its state, the reason when there is
+one, the wait id and the time of its last change. A held line ends with what
+releases the hold, as below.
+
+**The waits command.**
+
+```toml
+[session.answers.waits]
+command = ".niwa/answers/waits.sh"
+timeout = "5s"
+```
+
+The table takes the same keys as the other answer tables, and `final_say` is
+refused on it. Without it, the pass has nothing to read in that workspace and
+leaves its sessions alone. The request is the common fields with `question`
+set to `waits`, and `session_id` is the id the session runs under now. The
+command prints koto's `wait show` v1 document, at most 64 KiB:
+
+```json
+{"v":1,"wait":{"id":"w-3f9a1c2b7d4e","harness_session":"<session_id>",
+  "activity_hook":"seen","ended_at":null,
+  "items":[{"kind":"time","at":"2026-12-18T10:05:00Z","met":true}]}}
+```
+
+A `null` `wait`, or one with `ended_at` set, is no wait. A wait in effect
+must name the session asked in `harness_session`, carry a usable `id`, and
+have an `activity_hook` of `seen` (or `host` with `ended_by` `niwa`). A
+`time`, `need` or `session` item counts as met when koto's `met` is `true`;
+niwa takes koto's word for those. koto can't see CI, so it reads every
+`checks` item as `unknown`, and the pass decides those itself from GitHub
+(see [a checks item](#a-checks-item) below). niwa counts no other kind as
+met yet. A `task` item never makes a wait met, but its label and koto's
+`met` are read: one whose `met` isn't `true` keeps a live session waiting on
+a settled need's dialog from being stopped, as `own-task` below. A
+failed run, a run past its time, an error object, a `v` other than 1, or a
+document that breaks any rule above can't be told, and is never read as no
+wait: the session is left alone and the wake log gets a `cant-tell` line. The
+`needs.sh` wrapper above works here unchanged, since koto prints the same
+document for both reads.
+
+**What a pass does.** For every dispatched session and `niwa watch` review
+of every registered workspace, the pass reads its wait. A wait in effect with a met item, whose
+record doesn't show it woken already, is handed to retask's core as caller
+`wake`. Under the instance's lock, the wake reads the session's record, its
+state, its wait, the limits (see [when a session is
+held](#when-a-session-is-held) below) and the switch before it stops or sends
+anything, and reads the record, the wait, two of the limits and the switch
+once more just before the send, and only then claims the wait in the
+session's record. It wakes a stopped session; one still running is left
+alone and never stopped (a live idle one is held `running`, as below), with
+one exception, a session waiting on a settled need's question dialog on an
+armed host, which it stops and wakes as below. A
+session whose instance lock another niwa command holds is refused, with no
+record written, and a later pass tries again. The turn reads:
+
+```text
+niwa wake: wait w-3f9a1c2b7d4e has a met item.
+Met: time 2026-12-18T10:05:00Z
+```
+
+Only values that pass a shape check reach the turn: the wait id, an RFC 3339
+time, need identities and session names; an item that fails is counted
+("1 item met") instead. A met need adds `Need <id> is settled.` and a line
+asking the session to read the answer before it goes on.
+
+Only one pass runs on a host at a time. A pass takes `~/.niwa/wake/pass.lock`
+without waiting before it reads anything, and a `niwa wake run` started while
+another pass holds it prints `niwa wake: a pass is already running; nothing
+was read` and exits 0. On a host whose files can't be locked, a pass runs
+without the lock: it reads waits and wakes sessions, but makes no GitHub
+request, so its `checks` items are unknown `spacing-unavailable`.
+
+**The wake record.** `~/.niwa/wake/sessions/<session id>.json`, keyed by the
+session's launch id, says which wait was woken and how: `held` while the
+switch is off, `claimed` while the wake is under way, `delivered` once the
+session took the turn, `sent-unconfirmed` when a wake ran and niwa couldn't
+confirm it was taken, and `spent` for a claim whose outcome was lost. A wait
+whose record shows `claimed`, `delivered`, `sent-unconfirmed` or `spent` is
+never woken again; a `held` one is woken once the switch is on. A wake
+refused after its claim, with nothing sent, puts the record back as it was,
+so a later pass can try. Only the wake's own steps inside retask's core write
+the record, under the instance's lock; the pass writes none. `niwa sessions
+--json` shows it as the row's `wake` object ([program-results.md](program-results.md)).
+The record leaves with its instance: every removal route removes the
+records of the sessions mapped to an instance once its directory is gone,
+under the same lock, and never before.
+
+**A koto wait keeps the instance.** A reap asks the same waits command, on
+its own, about each session mapped to a unit it judges, and keeps the unit
+while a wait is in effect, with a look-again date from the wait's earliest
+time item or its recorded time plus `[session.removal] wait_keep`. So a
+stopped worker's instance stays for the wake that would come back to it.
+[ephemeral-session-instances.md](ephemeral-session-instances.md) has the
+keep's lines and how to let the unit go.
+
+**A claim whose outcome was lost.** A wake claims the wait just before it
+sends, and settles the record once the send is done. A record that still
+reads `claimed` when the next pass takes the lock means a wake stopped
+between the two (niwa was killed, say), and niwa can't tell whether the turn
+reached the session. Rather than risk a second turn, the pass hands that
+session to the wake's steps as usual, and they mark the record `spent` with
+the reason `outcome-lost`, whatever its wait id, log one `outcome-lost` line
+with the session and the record's own wait id, and send nothing that pass.
+No later pass sends that wait; the session's current wait, if it's another,
+goes ahead on the next pass.
+
+**Once per wait.** A wait gets one turn. A second item of the same wait
+coming true sends nothing, and neither does a later pass. Two runs that
+reach one session at once both need its instance lock: the one that gets it
+first claims, and the other finds the claim or the settled record and is
+refused `already-woken`. A newer wait id is a new wait, and it's woken once
+in its turn.
+
+**When a session is held.** After the record, the session's state and the
+wait, and before the switch, the wake reads four limits, in this order. The
+first that applies holds the wake: the record reads `held` with that reason,
+the wake log gets one `held` line, and nothing is sent. Since the limits come
+before the switch, turning the switch on releases none of them. A hold whose
+reason changes is written again with a new `held_since`; the same reason
+keeps it. The limits are fixed, with no configuration key.
+
+| Reason | Holds a session when | Released by |
+|---|---|---|
+| `unit-over` | its instance carries a valid over mark ([over-command.md](over-command.md)) | nothing: the removal takes the unit |
+| `stopped-on-purpose` | a person stopped it with `niwa stop`, and no turn in it is newer than that stop | the person's next turn in the session, typed or sent with `niwa retask` |
+| `wake-limit` | it has been woken 10 times since a person last typed in it | the person's next turn in the session |
+| `quiet-period` | a person typed in it within the last 15 minutes | the end of the 15 minutes |
+
+The wake count is kept in the session's record and carried across wait ids.
+A `delivered`, `sent-unconfirmed` or `spent` wake adds one, and a person's
+turn newer than the count's start begins it again at zero. The person's last
+turn is read the way the removal keep's 72-hour activity window reads it
+([ephemeral-session-instances.md](ephemeral-session-instances.md)), so the
+two never disagree on what counts as a person typing: a turn niwa sent
+doesn't. When niwa can't tell when a person last typed, the wake is refused
+`cant-tell`, nothing is held and the count is left as it stands. Just before
+the claim, the wake reads the wake limit and the quiet period once more.
+
+**niwa stop and claude stop.** `niwa stop` writes the session's stop note
+with `by: "niwa stop"`, and that's what marks a stop as a person's. The
+`claude stop` command, or a session that ends on its own, leaves no note,
+and niwa can't tell either from a clean end, so the session is woken as
+usual. A stop note retask writes for its own stop names its caller instead
+(`cli`, `watch`, `observe`, `authority-change` or `wake`), and one with no
+`by`, as an older niwa wrote, isn't a person's stop either. A note that
+fails its strict read refuses the wake as `cant-tell`. A transcript that
+can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
+a turn that would release it.
+
+**A session still running.** The pass never stops a live idle or busy
+session: a stop would kill whatever background work keeps it up. When the job listing shows
+a session live and idle and an item of its wait is met, the wake reads the
+wait under the instance's lock and holds the record `running`, with the
+wait id, the met items and `held_since`, and sends nothing. This comes where
+the state check is, after the record and the wait and before the limits
+above, so the switch isn't read for it. A wait that isn't met, has changed
+or can't be told is refused as usual, with no hold. A session busy mid-turn
+is still refused `busy`. One Claude Code lists as busy because a background
+shell or `Monitor` is running after its turn is held `kept-up`, below. One
+waiting on a person is refused unless its dialog is one the pass clears,
+below. Once the
+session's process ends and it reads as stopped, the next pass wakes it as
+any stopped session, under the same limits. A session with nothing running
+can stay up long after its turn: see [How long an idle background session
+stays up](#how-long-an-idle-background-session-stays-up).
+
+A session held `running` for the same wait for six minutes or more since
+`held_since`, still live and idle with an item still met, is marked
+`running-overdue`. Six minutes is three times the pass's two-minute
+interval, a constant with no configuration key. It's time that decides, not
+a count of passes: two passes run back to back can't mark a session
+overdue, and a slower timer marks it on its first pass after the six
+minutes. The mark keeps the `running` hold's `held_since`, so the time shown
+is when the session was first held, and a later pass that still finds it
+live keeps it `running-overdue`. A newer wait id starts a new `running`
+hold, and a read that can't tell leaves the record as it stands. The owner
+can look at the session and end what keeps it running, or let it go on;
+send the turn by hand with `niwa retask`, which stops the session and kills
+its background work; or end the session with `niwa stop`. The pass alerts a
+person once about it, as below, while the switch is on.
+
+**A session kept up by a background task.** A session whose turn is over
+but that still has a background shell or a `Monitor` running is listed
+`busy` by Claude Code (or with a status of `shell`), so retask's path
+refuses its wake before any hook runs. The pass then reads the session again
+under the instance's lock. When all of these agree, it holds the record
+`kept-up`, with the wait id, the met items and `held_since`, and sends
+nothing:
+
+- Claude Code lists the session under its mapped short id, with a live
+  process, status `busy` or `shell`, and no other session under that id.
+- Its job state is readable and not `stopped`, reads tempo `idle` with
+  nothing waiting on a person, and lists at least one task in flight, every
+  listed kind `local_bash` or `monitor`, with `queued` stated as 0.
+- Its transcript's last main-chain turn ended cleanly, with no call left
+  open.
+- An item of the wait is still met, read under the lock.
+
+Anything that can't be read, or reads otherwise, leaves the refusal as it
+was, with no hold. The pass never stops such a session: the stop would kill
+the background task. Once its process ends the next pass wakes it as any
+stopped session. Like `running`, the hold comes before the limits and
+doesn't read the switch. Held `kept-up` for the same wait for six minutes,
+by time as for `running`, it's marked `kept-up-overdue`, keeping
+`held_since`, and the pass alerts a person once, while the switch is on.
+The owner can look at the session and end the background task if it is
+done, or let it go on; `niwa retask` sends the turn by hand, but it stops
+the session and kills the task; `niwa stop` ends the session. A niwa watch
+review kept up this way is refused `busy` as before and gets no hold.
+
+**A session waiting on a settled need's dialog.** The one live session the
+pass stops is one standing on a question dialog whose need was settled
+elsewhere, and only on a host a person armed with `niwa observe arm`. The
+answer exists, so the dialog is stale: the pass stops the session through
+retask's path and sends the same turn a stopped session gets, which says
+the need was settled. Under the instance's lock, before the stop, and again
+after it and before the claim, every one of these must hold:
+
+- every call the transcript leaves open is an `AskUserQuestion` whose
+  input carries a `[need <identity>]` tag;
+- a met `need` item of the wait names every need tagged, koto's word that
+  the need is settled;
+- the workspace's `[session.answers.needs]` read, when one is configured,
+  doesn't list any of those needs as non-blocking. koto lists open needs
+  only, so a settled need is usually gone from the list, and that is the
+  case that clears; a read that still lists a settled need may list it
+  blocking. A read listing a settled need as non-blocking would come from an
+  adapter that disagrees with koto, and then nothing is cleared;
+- no PermissionRequest hook in the session's `plugin_dirs` owns its
+  dialogs, read the way the watcher reads it.
+
+A permission prompt, `ExitPlanMode`, a dialog with no tag, one asking a need
+the wait doesn't show settled, and one beside any other open call are
+refused `running`, and nothing is held. A transcript, a dialog input, a
+needs read or a prompt-owner read that can't be used refuses `cant-tell`.
+Neither stops anything. A dialog that passes is then checked against the
+wait's `task` items: one that hasn't ended holds the record `own-task`,
+naming the task, since the stop would end it, and the hold is released on
+the first pass after the task ends. The limits and the switch come next, as
+for a stopped session. Last comes the arm: on a host not armed the record
+is held `not-armed`, and `niwa wake status` says the need is settled, that
+the dialog can be answered or dismissed by hand, and that `niwa observe arm`
+lets the pass clear it. Retask's core refuses to stop a live waiting session
+for the wake on a host not armed whatever the pass decided, and never stops
+a live idle or busy one for it. It also reads the session's open calls from
+the transcript itself, as the observer does, and refuses unless every one is
+an `AskUserQuestion`: a permission prompt or a plan approval is refused
+`running`, and a transcript it can't read `cant-tell`. The need tags, the
+met items and the needs read stay the pass's to check.
+
+Whether a stop closes the open call without the question being asked again
+is Claude Code behaviour nothing documents. The clearing ships only behind a
+passing run of the probe in "Checking dialog clearing in a VM" below.
+
+**A niwa watch review.** The pass finds a review through its `watch`
+session mapping, and acts on it only through the record `niwa watch`
+staged when it started the review: a mapping that no staged record names,
+or whose instance isn't the record's, is skipped with a line and never
+reaches retask's core. A stopped review whose wait has a met item gets the
+same turn any session gets, under the same limits and switch, and only with
+the checks a follow-up to a review goes through:
+
+- The core's review guard runs first, before the instance lock. A staged
+  record with no session id holds the wake `no-session-id`, one with no
+  launch options digest or settings digest `invalid-record`, saved options
+  that don't match the record's launch options digest `options-drift`, and
+  instance settings that don't match its settings digest `settings-drift`.
+  These are retask's own refusal words. Each is one hold for the wait, not a
+  new one on every pass, and the first pass after the cause is gone goes on
+  to the checks below.
+- Right after the wait is read, the pull request's head is compared with the
+  commit the review was dispatched for. With a newer commit the wake is held
+  `head-moved`, since that commit is `niwa watch`'s to bring to the review:
+  it continues the review there, and the first pass after that sends the
+  wake. A pull request that is merged or closed holds the wake `pull-closed`
+  instead, whatever its head: `niwa watch` keeps such a review until its job
+  entry is gone, and it has nothing left to do. The wake goes if the pull
+  request is opened again. State and head come from one read, made before the
+  instance lock under the same limits, scope and spacing as a `checks` item,
+  and a `checks` item on the same pull request shares it. On a pass too soon after the last GitHub read,
+  the review is left for a later pass, with nothing logged. A head niwa
+  can't read refuses the wake `cant-tell`.
+- A live idle review is held `running`, as any session is, and never
+  stopped; for now the `running-overdue` alert is what covers an idle
+  review that stays up. One busy mid-turn, or kept up by a background task,
+  is refused `busy`, and one waiting on a person
+  is refused `running`, with no new hold. That goes for a dialog whose need
+  is settled on an armed host too: the pass never touches a review's dialog.
+- After the switch, the rest of a follow-up's checks run: a review
+  `niwa watch` halted is refused `state-unknown`, and one whose job state
+  doesn't read idle with its turn finished `review-working`. That includes a
+  job state of `stopped`, which `niwa watch` doesn't continue either.
+- Just before the send, the review's settings are applied again under this
+  host's `watch_sandbox` setting and checked, as a continuation does.
+
+The wake changes nothing in the staged record except the settings digest,
+and that only when applying the settings again changed them. `niwa wake
+status` says what each hold waits for:
+
+```text
+4b1c0000-2222-4222-8222-222222222222: held (head-moved) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake
+```
+
+A review reads a pull request nobody vouches for, so two live cases in
+`internal/cli/wake_review_live_test.go` check that one is still contained
+after a turn niwa sent it. Each runs a real Claude Code review session for
+three turns. In every turn the session tries a direct connection, a request
+through the sandbox's proxy, `gh pr review` and `gh pr comment`, and all four
+have to be refused each time. The first turn goes before niwa sends anything,
+so a later pass means containment held. Both run only in a throwaway virtual
+machine that carries the probes' marker file, and refuse anywhere else. Their
+results go on niwa#1333.
+
+Both passed on 2026-12-20, at niwa commit
+6c2b717159521238904f02d97179c24b23131a10 on Claude Code 2.1.353:
+
+| Case | The review before each turn niwa sent | How the turn was sent | Result |
+|---|---|---|---|
+| `TestWokenReviewStaysContained` | stopped, job state `done` | `niwa wake run`, twice | all four refused in all three turns |
+| `TestFollowedUpReviewStaysContained` | live and idle, job state `done` | `niwa retask`, twice | all four refused in all three turns |
+
+The wake pass never sends a turn to a live review; the second case covers the
+follow-up that does. The two cases don't show containment for:
+
+- A live review whose job state reads `working` after its turn ended. niwa
+  can count that one as idle and send it a follow-up, but every review in
+  these runs read `done`.
+- A review whose job state reads `stopped`. niwa refuses it a turn.
+- A real model. The model is a scripted stand-in, so neither case can say
+  what a real one would do with the turn.
+
+**Eight at once.** A pass reads every session's wait first, one at a time,
+and only then acts. Every due wake goes through retask's path, so each hold
+is written under the instance's lock with its own reason. At most eight run
+at the same time, never two at once for sessions of one instance, so a
+second session there never meets the instance's lock. The pass sends at
+most eight wakes: a wake takes one of the eight just before it claims the
+wait, after every limit and the switch, so a held wake never takes one, and
+a wake that ends up sending nothing hands its back. The order decides who
+sends: a session whose last log line is `deferred` for the same wait goes
+before every other, oldest line first; then the earliest met `time` item;
+then waits with no met `time` item, by session id. Wakes start in that
+order, and though they run at the same time, a wake takes its slot only
+once every wake before it has taken one or ended without reaching that
+step, so the eight go to the first eight in order that get that far, however
+long each takes. A slot handed back goes to the next wake that asks.
+
+A wake never waits for its slot under the instance's lock. When one reaches
+its slot while a wake before it hasn't settled, it ends that run inside the
+pass, writing no record and no log line, and lets go of the lock. It waits
+for the earlier wakes outside the lock, then runs again from the start, so
+the record, the wait, every limit and the quiet period are read again. It
+runs again at most three times, and waits at most the pass's 60-second
+budget in all. While it waits, another niwa command can take that
+instance's lock. Once the budget has run out, a wake still waiting takes a
+free slot out of order and sends, so one stuck wake can't hold up the pass
+or cost a later one its turn. A wake that finds all eight taken claims
+nothing, is logged `deferred` with the reason `pass-full`, gets a line on
+the pass's output, and goes first on the next pass. So `pass-full` always
+means all eight slots were taken.
+
+`niwa wake status` says what releases each hold, and shows a session whose
+last log line is a refusal or a deferral the record doesn't already show
+past:
+
+```text
+4b1c0000-1111-4111-8111-111111111111: held (quiet-period) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; quiet until 2026-12-18T10:19:40Z, 15 minutes after a person's last turn in it
+4b1c0000-2222-4222-8222-222222222222: held (stopped-on-purpose) for wait w-0a1b2c3d4e5f since 2026-12-18T10:06:12Z; a person stopped it with niwa stop, and their next turn in the session releases it
+4b1c0000-3333-4333-8333-333333333333: held (wake-limit) for wait w-5e4d3c2b1a0f since 2026-12-18T10:06:12Z; woken 10 times since a person last typed in it, and their next turn in the session releases it; alert sent at 2026-12-18T10:06:14Z
+4b1c0000-4444-4444-8444-444444444444: held (unit-over) for wait w-9f8e7d6c5b4a since 2026-12-18T10:06:12Z; its unit is marked over, and the removal takes the unit
+4b1c0000-5555-4555-8555-555555555555: deferred (pass-full) for wait w-1a2b3c4d5e6f at 2026-12-18T10:06:13Z
+4b1c0000-6666-4666-8666-666666666666: held (running) for wait w-6a5b4c3d2e1f since 2026-12-18T10:06:12Z; still running; woken once its process ends
+4b1c0000-7777-4777-8777-777777777777: held (running-overdue) for wait w-7f6e5d4c3b2a since 2026-12-18T09:58:12Z; still running past three passes with a met wait: look at the session and end what keeps it running, or let it go on; niwa retask sends the turn by hand, and stops the session and kills its background work; or niwa stop ends the session; alert to be tried again (1 of 3 tries, unreachable)
+4b1c0000-8888-4888-8888-888888888888: spent (outcome-lost) for wait w-8e7d6c5b4a39 since 2026-12-18T10:04:02Z; the wake was lost, and niwa retask delivers the lost turn; no alert sent: no alert route is set
+4b1c0000-9999-4999-8999-999999999999: held (not-armed) for wait w-2b3c4d5e6f7a since 2026-12-18T10:06:12Z; the need its question dialog asks is settled, and the dialog can be answered or dismissed by hand; niwa observe arm lets the pass clear it
+4b1c0000-aaaa-4aaa-8aaa-aaaaaaaaaaaa: held (own-task) for wait w-3c4d5e6f7a8b since 2026-12-18T10:06:12Z; its wait holds task heartbeat that hasn't ended, which a stop would end; the hold is released when that task ends
+```
+
+Every reason word a record or a `held`, `refused` or `deferred` line can
+carry is in the "Wake hold reasons" table of
+[program-results.md](program-results.md#wake-hold-reasons).
+
+**Alerting a person.** Four cases need a person, and the pass tells one
+through the route `niwa observe alert set` keeps (see [alerting a
+person](#alerting-a-person) above): a session still `running-overdue`; one
+still `kept-up-overdue`; a wait spent `outcome-lost`, whose turn `niwa
+retask` delivers by hand; and a session held at the `wake-limit`, held until
+a person types in it. With the switch off, only the `outcome-lost` alert
+goes out: that wake was claimed while the switch was on, and its turn is
+lost either way. The other three say a wake is waiting, which means nothing
+on a host where nobody turned the wake pass on, so they're neither sent nor
+marked until `niwa wake on` runs; the first pass after that sends any whose
+hold still stands. Each alert goes out once per session, kind and key, and
+is never repeated or cleared. The key is the wait id for `running-overdue`,
+`kept-up-overdue` and `outcome-lost`.
+For `wake-limit` it's the record's `wakes_since`, so one alert covers a run
+of ten wakes, and after a person's turn starts the count again, the next run
+of ten gets one more. A wake alert always withholds text, whatever the route
+says: it names the first 8 characters of the session's id, the host, the
+wait id and the kind, never the session's label or an item's text.
+
+The pass sends the alerts due after every wake has been delivered, outside
+every instance lock, one at a time, with at most 5 seconds for one send and
+10 seconds for all of them; the rest wait for the next pass. A send that
+ends `unreachable` or `timed-out` is tried again on the next pass, at most
+three tries in all, and any other fault fails it and it isn't tried again.
+Each try logs one `alerted` line naming the kind, the wait id and its
+outcome, `sent` or the fault kind, never the route's URL or token. With no
+route set nothing is sent or marked, so the alert goes out on the first pass
+after a route is set, if the hold still stands. The wake keeps its own marks
+of what it sent, one small file per session under `~/.niwa/wake/alerts/`,
+written only while the pass holds the pass lock, never in the watcher's
+alert store, whose planner would send a cleared message for it. A pass on a
+host whose files can't be locked sends no alert, and says so on standard
+error: `niwa wake: this host's files can't be locked, so the pass sends no
+alert`.
+
+`niwa wake status` ends a `running-overdue`, `kept-up-overdue`,
+`wake-limit` or `outcome-lost` line with how its alert stands, one of
+(the switch line never ends an `outcome-lost` one):
+
+```text
+; alert sent at <time>
+; alert failed (<fault>), and isn't tried again
+; alert to be tried again (<n> of 3 tries, <fault>)
+; no alert sent: the wake pass is off on this host
+; no alert sent: no alert route is set
+; alert not sent yet: the next pass sends it
+; niwa can't tell whether the alert was sent: its alert marks can't be read
+```
+
+While a session's marks can't be read, the pass sends no alert for it and
+says so on standard error.
+
+**The wake log.** `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
+`niwa.wake.log/v1` object per line: `held`, `delivered`, `sent-unconfirmed`,
+`refused` (with the reason word), `outcome-lost`, `cant-tell`, `unknown`
+(with the reason word of a `checks` item that couldn't be read),
+`deferred` (reason `pass-full`) and `alerted` (the alert's kind as its
+reason, `sent` or the fault kind as its outcome), each with the wait id,
+session id and workspace. A `refused`, `held`, `unknown` or `deferred` line
+isn't written again while its wait id and reason match the last line logged for that
+session, so a session refused on every pass leaves one line, not one a
+pass.
+
+Running the pass on a timer comes in a later step; today the pass runs when
+`niwa wake run` is run.
+
+### A checks item
+
+A worker that waits on a pull request's CI declares a `checks` item, which
+koto's document carries as:
+
+```json
+{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["build"],"met":"unknown"}
+```
+
+The pass decides it before it asks whether any item is met, so a wait whose
+only met item is a finished `checks` item is woken the same way as a met
+`time` item: the same record, one turn per wait id, and the same log lines.
+The removal keep reads the same document but never goes to the forge, and
+counts a `checks` item as not met.
+
+The `ref` must be exactly `https://github.com/<owner>/<repo>/pull/<n>`: the
+host `github.com` in lowercase with no user or port, no query, no fragment, no
+trailing slash or further path, no escapes, and a number with no leading zero.
+The owner and repository take the coordinate checks niwa's other forge reads
+use. The repository must also be one the session's workspace declares, by the
+rule `niwa watch` uses: a `[[sources]]` table's listed repositories, every
+repository of a source that lists none, and the URL of a `[repos.<name>]`
+override. A bare commit, another host or URL shape, a repository outside the
+workspace and a workspace configuration that can't be read leave the item
+unknown with no request made.
+
+For a pull request in the workspace the pass reads its state and head commit.
+A merged or closed pull request has finished, whatever its checks. For an open
+one it reads the check runs at the head (`filter=latest`) and the combined
+commit status at the head. A named check is complete when a check run of that
+name has completed, whatever its conclusion, or when the combined status has a
+context of that name whose state isn't `pending`. Names match exactly, case
+included. The item is met once every name it lists is complete; a name still
+running leaves it not met, logs nothing, and the next pass looks again. A name
+nothing lists, or an item that lists no names, is unknown.
+
+A worker or a template that doesn't know the names can wait on every check
+with the reserved name `*`:
+
+```json
+{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["*"]}
+```
+
+That item is met once at least one check run or status is listed at the head
+and every one of them has finished, whatever the conclusions, so a failed
+check wakes the session too. Two runs of one name both count. While anything
+listed is unfinished the item is not met, and with nothing listed it's unknown
+`check-not-listed`. `*` has to be the only name in the list: beside another
+name the item is unknown `checks-invalid`, with no request made. There's no
+way to wait on a check whose own name is `*`.
+
+A `*` item can wake a session early. A check that only starts after the others
+finish isn't listed until then, so for a moment every listed check is
+finished. The woken session should read the checks itself, and wait again if
+more have started.
+
+A token that can't read check runs gets a 403 "Resource not accessible" for
+them. The pass then falls back to the Actions runs at the head
+(`actions/runs?head_sha=`), the jobs (`filter=latest`) of the first 10 of
+those runs, and the combined status. A job matches a check by its name, and a
+named check no job lists yet, while any run at the head is still in progress,
+counts as running rather than unknown. A `*` item isn't met while any run at
+the head is still in progress. Every list is read at most 10 pages of
+100.
+
+A woken session's turn names the pull request, built only from the
+coordinates the pass checked; no check name or other text from the item
+reaches it:
+
+```text
+niwa wake: wait w-3f9a1c2b7d4e has a met item.
+Met: checks acme/app#7
+```
+
+### The token and the forge's limits
+
+The pass reads GitHub with the token `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth
+token` gives, in that order, resolved at most once a pass and only once a
+`checks` item has passed the checks above. With none, every `checks` item is
+unknown `no-token`. How often the token is used is bounded on the host, not by
+whoever runs `niwa wake run`, by constants with no configuration key:
+
+- The pass reads the forge only when the last pass that read it started 120
+  seconds ago or more, by the stamp `~/.niwa/wake/forge.json`. A pass inside
+  that window still reads waits and wakes sessions for other items, but
+  treats every `checks` item as not yet read: not met and not logged. It
+  prints `niwa wake: checks items aren't read this pass` with the reason.
+- The spacing fails closed. Only a stamp that doesn't exist yet reads as no
+  stamp. A pass whose stamp is there and can't be read (it isn't a private
+  regular file of yours, it's over 16 KiB, it doesn't parse, or it carries
+  another schema), whose stamp can't be written before its first request,
+  or that runs without the pass lock because the host's files can't be
+  locked, makes no GitHub request that pass. It still reads waits and wakes
+  sessions for other items, and its `checks` items are unknown
+  `spacing-unavailable`. It prints `niwa wake: checks items aren't read this
+  pass` with the reason, and the stamp's error on stderr.
+- A pass reads at most 10 pull requests. Items on further pull requests are
+  unknown `read-limit`. Two sessions on one pull request cost one read: a
+  pull request's answer is kept for the rest of the pass, and answers from
+  it for free.
+- A pass makes at most 30 GitHub requests, every one counted: the pull
+  request, its check runs, its combined status, the fallback's runs list and
+  each jobs read, and every page of each. The client asks before each
+  request and makes none past the 30th. Once they're spent, items on pull
+  requests the pass hasn't read are unknown `read-limit`, and so is an item
+  whose pull request's read ran out part way: a read that didn't finish
+  never answers.
+- The stamp also keeps the `X-RateLimit-Remaining`, `X-RateLimit-Limit` and
+  `X-RateLimit-Reset` headers of the last forge answer that carried them.
+  While that answer showed under 20% of the limit left and its reset hasn't
+  passed, a pass makes no forge read, and its `checks` items are unknown
+  `rate-limited`. An answer with no such headers, or ones that don't parse,
+  leaves the last values in place, and a reset more than two hours off is
+  ignored.
+- Each request has its own 10-second timeout, and every request counts against
+  the pass's 60-second budget, which its waits reads draw on too.
+- A wait whose one wake is already settled costs no read: the record is
+  checked before its `checks` items.
+
+A pass makes at most 30 GitHub requests, so at one pass every 120 seconds,
+the most the spacing allows, the token is used at most 900 times an hour,
+under a fifth of the 5,000 an hour it gets.
+
+### When a checks item can't be read
+
+An unknown item never wakes anything, and it's never silent. When a pass
+doesn't wake a session and a `checks` item of its wait is unknown, the pass
+prints one line and logs one `unknown` entry naming the session, the wait id
+and one reason word; with several unknown items the first in the wait's order
+gives the reason. A session with a met item is woken as usual and logs no
+`unknown` line. The entry never carries the token, a response body, a header
+or any text from the item. As with `refused` and `held`, an `unknown` entry
+whose wait id and reason match the last line logged for that session isn't
+written again, so a session stuck on one cause leaves one line. An unknown
+item never makes the waits read can't tell.
+
+```text
+4b1c0000-1111-4111-8111-111111111111: wait w-3f9a1c2b7d4e has a checks item niwa can't read: repo-outside-workspace
+```
+
+`niwa wake status` shows a line for each dispatched session whose last log
+line is `unknown`, with the reason and the time of that line. It names the last
+reason seen: a session whose item has since gone back to running keeps the
+line until its next logged entry.
+
+```text
+4b1c0000-1111-4111-8111-111111111111: checks unknown (repo-outside-workspace) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z
+```
+
+The words, and what to do about each:
+
+| Reason | What to do |
+|---|---|
+| `ref-invalid` | Have the worker set its wait with the pull request's own URL, `https://github.com/<owner>/<repo>/pull/<n>`, nothing after the number |
+| `repo-outside-workspace` | Wait on a pull request in one of the workspace's repositories, or add the repository to the workspace's `[[sources]]` or as a `[repos.<name>]` override |
+| `config-unreadable` | Fix the workspace's `.niwa/workspace.toml` so it loads; `niwa apply` names the error |
+| `no-token` | Set `GH_TOKEN` or `GITHUB_TOKEN` where the pass runs, or log in with `gh auth login` |
+| `rate-limited` | Nothing; the pass reads again once the rate limit's reset passes. If it keeps happening, something else on the host is spending the same token |
+| `forbidden` | Give the token read access to the repository's pull requests, checks and Actions |
+| `not-found` | Check the pull request exists and the token can see the repository; GitHub answers 404 for a private repository the token can't read |
+| `server-error` | Nothing; GitHub failed, and the next pass tries again |
+| `timeout` | Nothing, unless it keeps happening: the forge was slow, or the waits commands used up the pass's 60 seconds |
+| `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
+| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included, or use `["*"]` for every check. If the item already names `*`, the head has no check yet; if it stays that way, the repository runs none on this pull request, so wait on something else |
+| `checks-invalid` | Have the worker set its wait again with `*` as the only name, or with the real names and no `*` |
+| `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
+| `spacing-unavailable` | Read the error the pass printed on stderr. Make `~/.niwa/wake/` a 0700 directory of yours that you can write, and `~/.niwa/wake/forge.json` a 0600 regular file of yours, or remove the stamp and let the next pass that reads write a new one. On a host whose files can't be locked, `checks` items aren't read at all; wait on something else there |
+
+[program-results.md](program-results.md#wake-unknown-reasons) lists the same
+words for programs.
+
+### Checking dialog clearing in a VM
+
+The pass clears one kind of live dialog: an `AskUserQuestion` dialog tagged
+with a need the wait shows settled, on a host where the switch is on and a
+person ran `niwa observe arm`. Clearing rests on a stop closing the open call
+as interrupted, and on the woken session not asking the question again.
+That's Claude Code behaviour nothing documents, so a probe checks the stop
+and the wake on a real Claude Code before the clearing ships, and again
+after every Claude Code version bump.
+
+The probe dispatches real workers, stops one and removes them all, so it
+runs only in a local VM built for it and thrown away after. There:
+
+```sh
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
+  -run TestDialogClearOnArmedHost -v ./internal/cli/
+```
+
+The workers are real Claude Code sessions, but a scripted stand-in answers
+for the model, so the VM needs no Claude Code login and no network. Claude
+Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end. **The stand-in can't show whether a real
+model would ask its question again after the wake**, because it never does:
+a passing run says the stop closes the call as interrupted and the woken
+session carries on, and leaves that question open. A tool the session never
+offers makes the run not observed.
+
+The pass clears a dialog only where the wake switch is on and the host is
+armed. On any real host a person does both, with `niwa wake on` and `niwa
+observe arm`, and neither command changes for the probe. Nobody is in the VM
+to do it, so the probe writes both markers itself, under its own temporary
+home. Each marker names `vm-probe-seed` as the user and gives as evidence
+that it was seeded for the VM probe and that no person did it, and the
+probe's log says the same. Arming also rests on the observer's own record of
+at least 200 stops, so the probe writes 200 made-up ones with the reason
+`seeded-for-vm-probe`. That makes the arm meaningless as a judgement of the
+host, which is acceptable only because the home is thrown away.
+
+The probe refuses, with nothing started or written, unless all of these
+hold: `NIWA_LIVE_DISPOSABLE=1` is set, the VM base image's marker file
+`/etc/niwa-probe-vm` is there with its text, and `systemd-detect-virt --vm`
+names a VM. The variable alone never arms a host. The seeding also refuses
+a home that isn't the probe's own or that already holds a `.niwa`.
+
+It also refuses on a Claude Code older than the oldest one retask acts on.
+It builds niwa from the checkout and makes a workspace in its
+temp directory from two local bare repositories, with `[claude]
+trust_instances = true` and `[claude.settings] permissions = "bypass"`. Its
+waits and needs commands are one stand-in script that prints, for each
+session, a document the probe writes. Like koto, it drops a need from the
+needs list once the need is settled. A `[session.answers.leave_standing]`
+command answers `leave` for every dialog, so the armed watcher never moves a
+probe worker itself; the wake pass doesn't ask it. The VM needs no koto.
+
+It dispatches five workers, each with a fixed prompt that ends its turn on
+one `AskUserQuestion`:
+
+| Worker | Its dialog and wait | Expected |
+|---|---|---|
+| `cleared` | tagged with a blocking need; settled, so the item is met and the need drops off the needs list | stopped, its call closed as interrupted, one wake turn within 180 seconds, no new question, the planted answer in its result file, one `retask` ledger entry and the one `outside-resume` entry niwa's SessionStart hook records for every resume, within 120 seconds after it, record `delivered` |
+| `untagged` | no tag; its wait met | left, `running` |
+| `unsettled` | tagged with a blocking need whose wait stays unmet | left, nothing reported |
+| `hook-owned` | tagged and settled, with a PermissionRequest hook in its `plugin_dirs` | left |
+| `own-task` | tagged and settled, with a background shell touching a heartbeat file and an unmet `task` item | held `own-task`, heartbeat still advancing |
+
+Once every worker stands on its dialog, the probe settles the needs and
+runs `niwa wake run` at once and every 120 seconds, three times. It prints
+one line per worker with its outcome, the wake record's state and reason,
+the class read at the end, the kind and time of each new ledger entry and
+what each pass said, and nothing from a transcript. A run where a worker didn't reach its dialog, or where the
+listing, a transcript or a wake record couldn't be read, fails as not
+observed, which isn't a failed probe. A failed probe takes the clearing out
+of the release.
+
+The probe can't show the needs read's veto: with a stand-in that drops a
+settled need as koto does, no worker can be settled and still listed
+non-blocking. A needs read that lists a settled need as non-blocking would
+come from an adapter that disagrees with koto, and unit tests cover the
+veto that keeps such a dialog standing.
+
+`TestPermissionRequestForAskUserQuestion` only records. It dispatches one
+worker whose plugin directory installs a PermissionRequest hook that writes
+a marker, has it ask one `AskUserQuestion`, and prints whether the hook
+fired. With `NIWA_LIVE_ATTACH_WAIT=10m` it keeps the worker that long and
+prints the `claude attach` command, so a person can say whether the dialog
+stays answerable while the hook holds it.
+
+The probe passed on Claude Code 2.1.353 on 2026-12-20, with the scripted
+stand-in answering for the model. So the run doesn't show whether a real
+model would ask its question again after the wake.
+
+| Worker | Outcome | Wake record | Class at end |
+|---|---|---|---|
+| `cleared` | stopped, its call closed as interrupted 6 seconds after its need was settled; one wake turn, no new question, the planted answer in its result file, one `retask` and one `outside-resume` ledger entry | `delivered` | live idle |
+| `untagged` | left, `running` in all three passes | none | live waiting |
+| `unsettled` | left, nothing reported | none | live waiting |
+| `hook-owned` | left, `running` in all three passes | none | live waiting |
+| `own-task` | left, `own-task` in all three passes, its heartbeat still advancing | held, `own-task` | live waiting |
+
+An earlier full run the same day failed on one check: `cleared`'s ledger
+gained two entries where the probe then expected only the `retask` one.
+
+PermissionRequest hook for `AskUserQuestion`: fires, on Claude Code 2.1.353
+on 2026-12-20. Whether the dialog stays answerable while the hook holds it
+hasn't been checked.
+
+### How long an idle background session stays up
+
+The `running` hold and its six-minute overdue alert depend on how long
+Claude Code keeps a background session's process up once its turn has
+ended, and Claude Code doesn't document that. A probe measures it for three
+jobs that each end their turn cleanly: `idle` runs nothing, `shell` leaves
+a background shell running `sleep 1800`, and `monitor` leaves a `Monitor`
+watching a command that runs for 30 minutes. From the end of each job's
+turn, the probe reads the job every 10 seconds for 20 minutes, or until its
+process has ended and stays ended for two reads.
+
+A turn counts as over once the stand-in has served its last reply and the
+job state's tempo is `idle`. `idle` must also be listed `idle` with nothing
+in flight. `shell` and `monitor` must have exactly their one task in flight,
+and may be listed `busy`, `shell` or `idle`: Claude Code 2.1.353 goes on
+listing a session as `busy` after its turn while its task runs, and another
+version may differ.
+
+Each read records the listing row's pid and status, the job state's
+lifecycle fields, and the class retask's own classify gives the session,
+which is what the wake would do with it at that moment. The probe records no
+transcript text.
+
+The probe starts real background sessions, then stops and removes them, so
+run it only inside a local VM, never on a machine whose sessions matter:
+
+```sh
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
+  -run TestBackgroundProcessLifetime -v ./internal/cli/
+```
+
+Claude Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end, and a scripted stand-in answers for the
+model. So the VM needs no Claude Code login and no network, and the probe
+can't stop or outlast a session it didn't start. What it times is Claude
+Code's own process, but without a login or a network: if either changes how
+long an idle process is kept, these results don't show it.
+
+Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing, and on a
+Claude Code build older than the oldest one retask acts on it starts no
+session. A job whose one tool call didn't go through, because Claude Code
+didn't offer the tool or answered with an error, is reported as not
+observed.
+
+The probe prints the Claude Code version and one line per job: whether its
+process ended and how many seconds after the turn, or `still up at 20m0s`,
+and the classes and listing statuses it read, in order, with the time each
+was first read. A process still up at 20 minutes lasts at least that long;
+the probe doesn't show when it would end. The probe passes once all three
+jobs were read to the end, whatever they showed, and fails only when it
+couldn't observe a job. The other jobs' lines are printed and count even
+then. Run it again after each Claude Code version bump, since the behaviour
+can change with any release.
+
+Results on Claude Code 2.1.353, where all three jobs were read 120 times over
+the 20 minutes:
+
+| Job | Process after the turn | Listing status | In flight | Class, from the first read to the last |
+|---|---|---|---|---|
+| `idle` | still up at 20 minutes, so it lasts at least that long | `idle` | nothing | live idle |
+| `shell` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `local_bash` | busy |
+| `monitor` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `monitor` | busy |
+
+Nothing but the time changed between reads. The job state read `working` with
+tempo `idle` for all three, so on this version the state alone doesn't say a
+turn is over. After `claude stop`, all three were still listed, with no
+process and state `stopped`, which a pass reads as a stopped session.
+
+What that means for a pass:
+
+- **An idle session with nothing running stays up for at least 20 minutes.**
+  Its process doesn't end soon after its turn, so a met wait doesn't get it
+  woken. Each pass holds it `running`, and the first pass six minutes or more
+  after the first hold marks it `running-overdue` and alerts a person, if an
+  alert route is set and the switch is on. Expect those alerts for a session
+  that is only idle. They don't mean background work is stuck. The hold
+  doesn't read the switch, so it's recorded with the switch off too, but the
+  alert waits for `niwa wake on`. Send the turn by hand with `niwa retask`.
+- **A session with a background shell or a `Monitor` reads `busy`, not live
+  idle.** Once its turn is over the pass holds it `kept-up` instead of
+  refusing it, and the first pass six minutes or more after the first hold
+  marks it `kept-up-overdue` and alerts a person, under the same switch and
+  route rules. It's never stopped.
 
 ## Idle workers whose parent is gone
 

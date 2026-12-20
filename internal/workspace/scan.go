@@ -76,6 +76,12 @@ const (
 	// repo's .git/worktrees/ will be removed when the instance is
 	// wiped, leaving it orphaned-as-a-worktree.
 	LossExternalWorktree LossKind = "external-wt"
+
+	// LossHeld: a keeping check of the removal rule, such as a hold marker
+	// or a running session, rather than a finding of this scan. The scan
+	// never reports it; a hand removal's refusal does, so it is listed here
+	// with every other word a refusal's loss kind can carry.
+	LossHeld LossKind = "held"
 )
 
 // Loss is one finding for one ref-or-state in one repo.
@@ -84,6 +90,20 @@ type Loss struct {
 	Branch string // branch name; "" for stash/dirty/untracked
 	Detail string // human summary: "3 modified", "2 commits", "1 stash"
 	Path   string // worktree path if not the primary working tree
+
+	// Files are the paths a dirty or untracked finding counted, relative to
+	// its working tree's root; empty for every other kind.
+	Files []string
+	// Hidden are the Files the person's own `git status` doesn't show,
+	// because only their per-user ignore file ignores them: the scan reads
+	// status without that file, so such a file still counts. The scan never
+	// sets it; a caller that asked git with the person's ignore file does
+	// (MarkHidden).
+	Hidden []string
+	// HiddenUnchecked is why asking which Files the person's own ignore
+	// file hides couldn't be done, one line; empty when it was asked, or
+	// never asked. Set only by MarkHidden.
+	HiddenUnchecked string
 }
 
 // RepoScan groups Losses for one repo (a primary working tree plus any
@@ -95,6 +115,12 @@ type RepoScan struct {
 	Name    string // path relative to the instance dir
 	Losses  []Loss
 	Skipped string // non-empty if the scan failed; treat as dirty
+
+	// Kind is the kind of finding a Skipped entry is, for a linked
+	// worktree's finding (dirty for changes its status lists, scan-error
+	// for one it can't read or won't remove on its own). Empty for a
+	// repository's Skipped, which is always scan-error.
+	Kind LossKind
 
 	// Released are the items the scan would have listed as losses but that
 	// a release made for their current commit lets go (WithReleases). A
@@ -153,7 +179,30 @@ func ScanInstance(instanceDir string, opts ...ScanOption) (InstanceScan, error) 
 		}}
 		return scan, nil
 	}
-	scan.InstanceName = state.InstanceName
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(instanceDir)
+	}
+	return scanTree(instanceDir, state.InstanceName, cfg)
+}
+
+// ScanDirectory is ScanInstance for a directory with no instance record: an
+// unlisted directory under a workspace root. It reads no state file, so it
+// never lists the directory as an orphan instance, and goes straight to the
+// repositories in it. name is what the scan calls the directory; it has no
+// releases unless WithReleases gives some.
+func ScanDirectory(dir, name string, opts ...ScanOption) (InstanceScan, error) {
+	cfg := newScanConfig(opts)
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(dir)
+	}
+	return scanTree(dir, name, cfg)
+}
+
+// scanTree is the scan of instanceDir once the caller has its name and its
+// configuration.
+func scanTree(instanceDir, name string, cfg scanConfig) (InstanceScan, error) {
+	var err error
+	scan := InstanceScan{InstanceDir: instanceDir, InstanceName: name}
 
 	// With a walk, it runs before any git call and names every repository
 	// the scan reads, submodules and nested repositories each on their own;
@@ -350,7 +399,7 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 		if p := relPath(tree); p != "" {
 			name = filepath.ToSlash(p)
 		}
-		losses, released := scanWorkingTree(tree, relPath(tree), filepath.ToSlash(rel), name, remotes, cfg)
+		losses, released := scanWorkingTree(tree, relPath(tree), filepath.ToSlash(rel), name, nestedTrees(tree, trees), remotes, cfg)
 		scan.Losses = append(scan.Losses, losses...)
 		scan.Released = append(scan.Released, released...)
 	}
@@ -364,10 +413,35 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 	} else if n > 0 {
 		scan.Losses = append(scan.Losses, Loss{
 			Kind:   LossStash,
-			Detail: fmt.Sprintf("%d stash entries", n),
+			Detail: stashEntries(n),
 		})
 	}
 	return scan
+}
+
+// nestedTrees is, for the working tree tree, every other tree of trees (one
+// repository's working trees, resolved) inside it, as the untracked entry
+// git's status writes for it from tree: its slash path relative to tree with
+// a trailing slash, since git lists a directory holding a .git file as one
+// entry and never reads into it. Only an entry exactly naming such a tree is
+// matched, so a file beside it, or under it in another directory, still
+// counts.
+func nestedTrees(tree string, trees []string) map[string]bool {
+	var out map[string]bool
+	for _, t := range trees {
+		if t == tree || !isInside(tree, t) {
+			continue
+		}
+		rel, err := filepath.Rel(tree, t)
+		if err != nil || rel == "." {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[filepath.ToSlash(rel)+"/"] = true
+	}
+	return out
 }
 
 // scanWorkingTree runs the per-working-tree checks for a single working tree
@@ -377,13 +451,25 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 // unreadable tree never reads as clean. repo is the repository's slash path
 // inside the instance and name the worktree's, as a detached release names
 // them: a detached HEAD a release covers at its current commit comes back
-// among the released items instead of as a loss.
-func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo, cfg scanConfig) ([]Loss, []release.Release) {
+// among the released items instead of as a loss. nested is the untracked
+// entries, as git writes them, that are other working trees of the same
+// repository inside this one (nestedTrees): each is scanned as a tree of its
+// own, so it isn't an untracked file of this one.
+func scanWorkingTree(treeDir, treePath, repo, name string, nested map[string]bool, remotes []*remoteInfo, cfg scanConfig) ([]Loss, []release.Release) {
 	var losses []Loss
 	var released []release.Release
 
 	// 1. status --porcelain: dirty + untracked.
 	dirty, untracked, err := scanStatus(cfg, treeDir)
+	if len(nested) > 0 {
+		kept := untracked[:0]
+		for _, u := range untracked {
+			if !nested[u] {
+				kept = append(kept, u)
+			}
+		}
+		untracked = kept
+	}
 	if err != nil {
 		losses = append(losses, Loss{
 			Kind:   LossScanError,
@@ -391,18 +477,20 @@ func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo
 			Path:   treePath,
 		})
 	}
-	if dirty > 0 {
+	if len(dirty) > 0 {
 		losses = append(losses, Loss{
 			Kind:   LossWorkingTreeDirty,
-			Detail: fmt.Sprintf("%d modified or staged", dirty),
+			Detail: fmt.Sprintf("%d modified or staged", len(dirty)),
 			Path:   treePath,
+			Files:  dirty,
 		})
 	}
-	if untracked > 0 {
+	if len(untracked) > 0 {
 		losses = append(losses, Loss{
 			Kind:   LossUntracked,
-			Detail: fmt.Sprintf("%d untracked", untracked),
+			Detail: fmt.Sprintf("%d untracked", len(untracked)),
 			Path:   treePath,
+			Files:  untracked,
 		})
 	}
 
@@ -423,26 +511,56 @@ func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo
 	return losses, released
 }
 
-// scanStatus parses `git status --porcelain=v1` output, counting modified/
-// staged lines and untracked lines separately. The builder adds the rest of
-// the status's flags: a builder from WithGitCommand adds
-// --ignore-submodules=all and --untracked-files=all, so git never starts a
-// status of its own inside a submodule and every untracked file is listed,
-// and the plain builder asks for untracked files explicitly, so a repo's
-// status.showUntrackedFiles=no can't hide them.
-func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked int, err error) {
-	out, err := gitOutput(cfg, treeDir, "status", "--porcelain=v1")
+// scanStatus parses `git status --porcelain=v1 -z` output into the paths of
+// modified or staged entries and of untracked files, each relative to the
+// working tree's root, as git wrote them. A rename or copy entry is one
+// entry, under its new path. The builder adds the rest of the status's flags:
+// a builder from WithGitCommand adds --ignore-submodules=all and
+// --untracked-files=all, so git never starts a status of its own inside a
+// submodule and every untracked file is listed, and the plain builder asks
+// for untracked files explicitly, so a repo's status.showUntrackedFiles=no
+// can't hide them.
+func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked []string, err error) {
+	out, err := gitOutput(cfg, treeDir, "status", "--porcelain=v1", "-z")
 	if err != nil {
-		return 0, 0, err
+		return nil, nil, err
 	}
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if line == "" {
+	dirty, untracked, err = parsePorcelainV1Z(out)
+	if err != nil || len(untracked) == 0 {
+		return dirty, untracked, err
+	}
+	// A tracked file whose case differs only on disk is no untracked file.
+	// An index that can't be read drops nothing.
+	if cfg.caseTwins == nil {
+		return dirty, untracked, nil
+	}
+	if idx, ierr := gitOutput(cfg, treeDir, "ls-files", "-z"); ierr == nil {
+		untracked = cfg.caseTwins(treeDir, parseTrackedPaths(idx), untracked)
+	}
+	return dirty, untracked, nil
+}
+
+// parsePorcelainV1Z splits `git status --porcelain=v1 -z` output: each entry
+// is "XY <path>" ended by NUL, and a rename or copy (X or Y of R or C) is
+// followed by one more NUL-ended field, the original path, which is skipped.
+func parsePorcelainV1Z(out string) (dirty, untracked []string, err error) {
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "??") {
-			untracked++
-		} else {
-			dirty++
+		if len(f) < 4 || f[2] != ' ' {
+			return nil, nil, fmt.Errorf("git status wrote an entry that does not parse: %q", f)
+		}
+		xy, path := f[:2], f[3:]
+		if xy == "??" {
+			untracked = append(untracked, path)
+			continue
+		}
+		dirty = append(dirty, path)
+		if strings.ContainsAny(xy, "RC") {
+			i++
 		}
 	}
 	return dirty, untracked, nil
@@ -745,4 +863,15 @@ func FormatScans(scans []InstanceScan, w io.Writer, workspaceName string) {
 	if workspaceName != "" {
 		fmt.Fprintf(w, `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", workspaceName)
 	}
+}
+
+// parseTrackedPaths splits git ls-files -z output into its paths.
+func parseTrackedPaths(out string) []string {
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }

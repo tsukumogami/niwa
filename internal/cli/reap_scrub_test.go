@@ -43,8 +43,8 @@ func TestOnReap_WarningAndOutputAreScrubbed(t *testing.T) {
 	appendOnReapConfig(t, root, `command = "printf 'closed token=hunter2\\n'; printf 'bad Authorization: Bearer abc.def\\n' >&2; exit 1"`)
 	var buf bytes.Buffer
 	step := newOnReapStep(root, &buf)
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) {
-		t.Fatal("a failed run reported success")
+	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
+		t.Fatal("a failed run did not report a failed run")
 	}
 	want := "niwa: on-reap for session " + reapDeadSessionID + ": closed token=[redacted]\n" +
 		"niwa: warning: on-reap for session " + reapDeadSessionID + ": exited with status 1: bad Authorization: Bearer [redacted]\n"
@@ -68,7 +68,7 @@ func TestReportSparedInstances_ScrubsNamesAndReasons(t *testing.T) {
 		{Name: "a-" + reapScrubToken, Reason: "held by token=one"},
 		{Name: "b", Reason: "held by token=two"},
 	})
-	want := "niwa: kept 2 instance(s) this sweep would not reclaim (a-[redacted], b): held by token=[redacted]\n" +
+	want := "niwa: kept 2 instance(s) this sweep would not reclaim (a-[redacted], b): held: held by token=[redacted]\n" +
 		"niwa: reclaim one with `niwa destroy <name>` when you are done with its session\n"
 	if buf.String() != want {
 		t.Fatalf("report %q; want %q", buf.String(), want)

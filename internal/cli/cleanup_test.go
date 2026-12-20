@@ -10,11 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -67,11 +69,18 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	}
 
 	savedHome, savedList, savedRm := userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
-	savedLock, savedProcs, savedVet := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc
+	savedLock, savedProcs, savedVet, savedPlace := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace
 	t.Cleanup(func() {
 		userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
-		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc = savedLock, savedProcs, savedVet
+		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
+	// No process is above niwa, so a listed pid never happens to be one of the
+	// test run's own ancestors.
+	savedParent := helperParentPID
+	t.Cleanup(func() { helperParentPID = savedParent })
+	helperParentPID = func() int { return 1 }
+	// A person at a terminal unless a test places the caller otherwise.
+	cleanupPlace = func(string) attribution.Attribution { return testPerson }
 	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
 		if f.listErr != nil {
@@ -252,7 +261,15 @@ func assertCleanupRefused(t *testing.T, out string, err error, target, word stri
 	if errors.As(err, &ur) {
 		t.Fatalf("error = %v, a usage error; want a refusal that exits 1", err)
 	}
-	wr := tgtRefusal(t, err)
+	// The unpushed-work refusal is destroy's refusal; it is read here as the
+	// refusal fields every other cleanup refusal carries.
+	var wr *workerRefusal
+	var he *handRefusalError
+	if errors.As(err, &he) {
+		wr = &workerRefusal{Verb: verbCleanup, Target: target, State: he.RefusalReason(), Detail: he.Error(), DocDetail: he.RefusalDetail()}
+	} else {
+		wr = tgtRefusal(t, err)
+	}
 	if wr.Verb != verbCleanup || wr.Target != target || wr.State != word {
 		t.Errorf("refusal = %s %q %q (%s), want %s %q %q", wr.Verb, wr.Target, wr.State, wr.Detail, verbCleanup, target, word)
 	}
@@ -595,10 +612,11 @@ func TestCleanupRecordFaultsUseStopsWords(t *testing.T) {
 	}
 }
 
-// The session's own state is read before anything else is asked: a running
-// session refuses session-running, pointing at niwa stop; a state that can't
-// be read refuses state-unknown; another session working in the instance
-// refuses instance-shared. Nothing is listed or removed.
+// The session's own state comes first in the refusal: a running session
+// refuses session-running, pointing at niwa stop; a state that can't be read
+// refuses state-unknown; another session working in the instance refuses
+// instance-shared. The gate isn't asked, the processes are still listed once,
+// and nothing is removed.
 func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -620,6 +638,12 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 		{"another session working in the instance", func(t *testing.T, f *cleanupFixture) {
 			f.rows = append(f.rows, claudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
 		}, cleanupInstanceShared},
+		{"a short id another session has too", func(t *testing.T, f *cleanupFixture) {
+			f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: "eeeeeeee-0000-4000-8000-000000000005"})
+		}, stopShortIDShared},
+		{"a session listed under another short id", func(t *testing.T, f *cleanupFixture) {
+			f.rows = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
+		}, retaskStateUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -637,13 +661,34 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 				t.Errorf("detail %q carries the listing's own error", wr.Detail)
 			}
 			assertCleanupKeptAll(t, f, tgtAlpha)
-			if f.procCalls != 0 {
-				t.Errorf("processes listed %d times before the session's state was settled", f.procCalls)
+			if f.procCalls != 1 {
+				t.Errorf("processes listed %d times, want once", f.procCalls)
 			}
-			if got := readCleanupLog(t, gateLog); got != "" {
-				t.Errorf("the gate was asked: %q", got)
-			}
+			assertGateNotAsked(t, readBlockers(t, out), gateLog)
 		})
+	}
+}
+
+// A running session whose job directory is writable by group keeps the
+// instance as session-running: the job directory's mode is no reason to
+// answer anything else, and nothing about it is asked or changed.
+func TestCleanupLiveSessionInAGroupWritableJobDirectoryIsSessionRunning(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	jobDir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+	if err := os.Chmod(jobDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, _ := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupSessionRunning)
+	if strings.Contains(wr.Detail, "chmod") || strings.Contains(wr.Detail, "writable by group") {
+		t.Errorf("the refusal talks about the job directory's mode: %q", wr.Detail)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+	if info, serr := os.Lstat(jobDir); serr != nil || info.Mode().Perm() != 0o775 {
+		t.Errorf("the job directory's mode changed: %v (%v)", info, serr)
 	}
 }
 
@@ -705,12 +750,15 @@ func TestCleanupInstanceSharedLeavesAnUncheckedSessionIDOut(t *testing.T) {
 	})
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupInstanceShared)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
 	if strings.Contains(out, badSID) || strings.Contains(wr.Error(), badSID) {
 		t.Errorf("the refusal quotes the unchecked session id %q: %s / %s", badSID, out, wr.Error())
 	}
-	if !strings.HasPrefix(wr.Detail, "another session also uses instance") || !strings.HasPrefix(doc.Detail, "another session also uses instance") {
+	if !strings.HasPrefix(wr.Detail, "niwa can't read the state of another session") || !strings.HasPrefix(doc.Detail, "niwa can't read the state of another session") {
 		t.Errorf("detail %q (document %q), want it to say another session", wr.Detail, doc.Detail)
+	}
+	if wr.Detail != "" && (strings.Contains(wr.Detail, "unpushed") || strings.Contains(wr.Detail, "--force") || strings.Contains(wr.Detail, "discard")) {
+		t.Errorf("could-not-check detail %q names held work", wr.Detail)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
@@ -733,8 +781,8 @@ func TestCleanupReadsAnActivityAgentThroughReapsRule(t *testing.T) {
 	out, _, err := f.run(t, "--json", tgtDelta.sessionID)
 	assertCleanupRefused(t, out, err, tgtDelta.sessionID, retaskStateUnknown)
 	assertCleanupKeptAll(t, f, tgtDelta)
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times", f.procCalls)
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times, want once", f.procCalls)
 	}
 }
 
@@ -798,8 +846,8 @@ func TestCleanupAsksTheGateWithTheDestroyStep(t *testing.T) {
 	if got := readCleanupLog(t, gateLog); got != want {
 		t.Errorf("gate log = %q, want %q", got, want)
 	}
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times after the gate refused", f.procCalls)
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times after the gate refused, want once", f.procCalls)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }
@@ -852,7 +900,7 @@ func TestCleanupLeavesAGoneSharingSessionAlone(t *testing.T) {
 // scan's git calls.
 func cleanupCloneInto(t *testing.T, inst string) string {
 	t.Helper()
-	scanFileRemotes(t)
+	fileRemoteRemovalEnv(t)
 	remote := filepath.Join(canonicalTempDir(t), "app.git")
 	passGit(t, inst, "init", "-q", "--bare", "-b", "main", remote)
 	src := filepath.Join(canonicalTempDir(t), "seed")
@@ -862,7 +910,10 @@ func cleanupCloneInto(t *testing.T, inst string) string {
 	passGit(t, src, "commit", "-q", "-m", "init")
 	passGit(t, src, "push", "-q", remote, "main")
 	clone := filepath.Join(inst, "app")
-	passGit(t, inst, "clone", "-q", remote, clone)
+	passGit(t, inst, "clone", "-q", "file://"+remote, clone)
+	// The removal rule that cleanup runs next to its scan recognizes the
+	// clone's remote as the repository's own once the workspace declares it.
+	declareRepoURL(t, filepath.Dir(inst), "app", "file://"+remote)
 	return clone
 }
 
@@ -941,9 +992,10 @@ func assertHumanTextListsLosses(t *testing.T, err error, verb string, losses []c
 	}
 }
 
-// Without --json the unpushed-work refusal lists the work it found, one line
-// each, after its sentence, as the help says. Under --json the document's
-// detail is the sentence alone, and losses still lists the work.
+// Without --json the unpushed-work refusal is destroy's: a line for each
+// check that kept the instance, then the work the scan found under "destroy
+// counted:". Under --json the document's detail is the sentence alone, and
+// losses lists the scan's findings and then the held ones.
 func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
@@ -956,32 +1008,34 @@ func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
 	if out != "" {
 		t.Errorf("standard output = %q, want nothing without --json", out)
 	}
-	wr := tgtRefusal(t, err)
-	if wr.State != cleanupUnpushedWork {
-		t.Fatalf("refusal %q, want %s", wr.State, cleanupUnpushedWork)
+	var he *handRefusalError
+	if !errors.As(err, &he) {
+		t.Fatalf("error = %v (%T), want the hand refusal", err, err)
 	}
-	losses := cleanupRefusalLosses(t, err)
+	if he.RefusalReason() != cleanupUnpushedWork {
+		t.Fatalf("refusal %q, want %s", he.RefusalReason(), cleanupUnpushedWork)
+	}
+	losses := he.RefusalLosses()
 	if !cleanupHasLoss(losses, "app", string(workspace.LossUntracked)) || !cleanupHasLoss(losses, "app", string(workspace.LossWorkingTreeDirty)) {
 		t.Fatalf("losses = %+v, want untracked and dirty work in app", losses)
 	}
-	assertHumanTextListsLosses(t, err, cleanupVerbFound, losses)
-	if strings.Contains(wr.Detail, cleanupVerbDiscarded) {
-		t.Errorf("human text %q says the work was discarded; nothing was removed", wr.Detail)
+	for _, want := range []string{"repository check: app: untracked files: more.txt, notes.txt", "destroy counted:", "app: 1 modified or staged file: README"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal text lacks %q:\n%s", want, err.Error())
+		}
+	}
+	if strings.Contains(err.Error(), cleanupVerbDiscarded) {
+		t.Errorf("refusal text says the work was discarded:\n%s", err.Error())
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 
 	out, _, err = f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
-	if doc.Detail != wr.DocDetail || strings.Contains(doc.Detail, "niwa: ") {
-		t.Errorf("document detail = %q, want the sentence %q with no loss lines", doc.Detail, wr.DocDetail)
+	if doc.Detail != he.RefusalDetail() || strings.Contains(doc.Detail, "\n") {
+		t.Errorf("document detail = %q, want the sentence %q", doc.Detail, he.RefusalDetail())
 	}
-	if len(doc.Losses) != len(losses) {
-		t.Fatalf("document losses = %+v, want %+v", doc.Losses, losses)
-	}
-	for i := range losses {
-		if doc.Losses[i] != losses[i] {
-			t.Errorf("document loss %d = %+v, want %+v", i, doc.Losses[i], losses[i])
-		}
+	if !reflect.DeepEqual(doc.Losses, losses) {
+		t.Errorf("document losses = %+v, want %+v", doc.Losses, losses)
 	}
 }
 
@@ -1059,7 +1113,7 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
 	}
 	for i := range want {
-		if losses[i] != want[i] {
+		if !reflect.DeepEqual(losses[i], want[i]) {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
 	}
@@ -1083,6 +1137,9 @@ func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	// The refusal's held losses are the rule's keeps; this test is about
+	// what the scan finds.
+	doc.Losses = scanLossesOnly(doc.Losses)
 	want := map[string]string{
 		string(workspace.LossWorkingTreeDirty): "wt",
 		string(workspace.LossUntracked):        "wt",
@@ -1109,7 +1166,7 @@ func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
 func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Losses: []workspace.Loss{
 		{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt"},
-		{Kind: workspace.LossStash, Detail: "1 stash entries"},
+		{Kind: workspace.LossStash, Detail: "1 stash entry"},
 		{Kind: workspace.LossExternalWorktree, Detail: "linked worktree outside instance", Path: "/elsewhere/wt"},
 		// A worktree path that can't be printed leaves repo out; it isn't
 		// filled with the repository's name, whose own tree may be clean.
@@ -1125,7 +1182,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	}}}}
 	want := []clidoc.Loss{
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
-		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entries"},
+		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entry"},
 		{Repo: "app", Kind: string(workspace.LossExternalWorktree), Detail: "linked worktree outside instance: /elsewhere/wt"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
@@ -1135,7 +1192,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
 	}
 	for i := range want {
-		if losses[i] != want[i] {
+		if !reflect.DeepEqual(losses[i], want[i]) {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
 	}
@@ -1315,7 +1372,7 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 			cleanupRecordInstance:   cleanupNotAttempted,
 			cleanupRecordSession:    cleanupNotAttempted,
 		}, false, 1},
-		{"the instance", failInstanceRemovalAtSecondListing, map[string]string{
+		{"the instance", failInstanceRemovalAtThirdListing, map[string]string{
 			cleanupRecordAgentEntry: cleanupRemoved,
 			cleanupRecordInstance:   cleanupFailed,
 			cleanupRecordSession:    cleanupNotAttempted,
@@ -1369,13 +1426,19 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 	}
 }
 
-// failInstanceRemovalAtSecondListing makes the instance stop being one at
-// the second process listing, after the scan and before claude rm, so its
-// removal fails.
-func failInstanceRemovalAtSecondListing(t *testing.T, f *cleanupFixture) {
+// failInstanceRemovalAtThirdListing makes the instance stop being one at
+// the process listing the re-read after the flip makes, before claude rm, so
+// its removal fails.
+func failInstanceRemovalAtThirdListing(t *testing.T, f *cleanupFixture) {
 	f.procs = func(n int) *removal.Listing {
-		if n == 2 {
+		if n == 3 {
 			if err := os.Remove(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+				t.Error(err)
+			}
+			// With the marker gone an instance holding nothing else reads as
+			// a half-removed leftover, which the removal finishes; a file
+			// beside .niwa/ keeps it an instance whose marker is lost.
+			if err := os.WriteFile(filepath.Join(f.inst, "stray.txt"), []byte("x\n"), 0o644); err != nil {
 				t.Error(err)
 			}
 		}
@@ -1393,7 +1456,7 @@ func TestCleanupIncompleteListsTheDiscardedWork(t *testing.T) {
 		setup func(t *testing.T, f *cleanupFixture)
 		want  map[string]string
 	}{
-		{"the instance removal fails", failInstanceRemovalAtSecondListing, map[string]string{
+		{"the instance removal fails", failInstanceRemovalAtThirdListing, map[string]string{
 			cleanupRecordAgentEntry: cleanupRemoved,
 			cleanupRecordInstance:   cleanupFailed,
 			cleanupRecordSession:    cleanupNotAttempted,
@@ -1446,7 +1509,7 @@ func TestCleanupIncompleteNamesTheDiscardedWorkWithoutJSON(t *testing.T) {
 		{"the session record fails", func(t *testing.T, f *cleanupFixture) {
 			appendOnReapConfig(t, f.root, `command = "exit 1"`)
 		}, cleanupVerbDiscarded},
-		{"the instance removal fails", failInstanceRemovalAtSecondListing, cleanupVerbMaybeGone},
+		{"the instance removal fails", failInstanceRemovalAtThirdListing, cleanupVerbMaybeGone},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1592,7 +1655,7 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	}
 	// Why it refused: the guard's own listing found the row running. That
 	// refusal returns before the vet, so no vet ran either.
-	if len(guardErrs) != 1 || guardErrs[0] == nil || !strings.HasSuffix(guardErrs[0].Error(), " is still running right before claude rm") {
+	if len(guardErrs) != 1 || guardErrs[0] == nil || !strings.HasSuffix(guardErrs[0].Error(), " is still running right before its removal") {
 		t.Fatalf("the guard returned %v, want one refusal of the running row at its listing", guardErrs)
 	}
 	got := cleanupOutcomes(doc.Records)
@@ -1664,7 +1727,7 @@ func TestCleanupIncompleteReportsAnAgentEntryAlreadyGone(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.sessionID[:8])); err != nil {
 		t.Fatal(err)
 	}
-	failInstanceRemovalAtSecondListing(t, f)
+	failInstanceRemovalAtThirdListing(t, f)
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
@@ -1738,9 +1801,15 @@ func TestCleanupRefusesAWorktreeRecheckBeforeRemovingAnything(t *testing.T) {
 	f.seed(t, tgtAlpha)
 	scanFileRemotes(t)
 	clone, wt := workspaceWorktreeInstance(t, f.root, tgtAlpha.instanceName, "wt")
+	// The removal rule cleanup runs next to its scan admits only a remote
+	// URL the workspace declares for the repository.
+	remote := strings.TrimSpace(passGitOut(t, clone, "config", "--get", "remote.origin.url"))
+	passGit(t, clone, "remote", "set-url", "origin", "file://"+remote)
+	declareRepoURL(t, f.root, "app", "file://"+remote)
+	fileRemoteRemovalEnv(t)
 	// The worktree's second porcelain status, the recheck's fresh one after
 	// the scan's, first breaks the repository's configuration, so it fails.
-	breakConfigGitWrapper(t, "wt", filepath.Join(clone, ".git", "config"))
+	breakConfigGitWrapperOn(t, "wt", filepath.Join(clone, ".git", "config"), 3)
 	var removed []string
 	prev := worktreeRemover
 	worktreeRemover = recordingRemover{asked: &removed}
@@ -2000,7 +2069,9 @@ func TestCleanupLeavesALinksTargetAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+	// The link is a file outside every repository, which the removal rule
+	// keeps the instance for; --discard-unpushed lets it go.
+	if _, _, err := f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID); err != nil {
 		t.Fatalf("cleanup: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
@@ -2203,14 +2274,17 @@ func countCleanupAsideRenames(t *testing.T) *int {
 
 // assertCleanupRefusalMembers checks out's refusal document carries only the
 // members a cleanup-incomplete refusal carried before worktrees were moved
-// aside.
-func assertCleanupRefusalMembers(t *testing.T, out string) {
+// aside, and those in also.
+func assertCleanupRefusalMembers(t *testing.T, out string, also ...string) {
 	t.Helper()
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
-	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true}
+	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true, "removal_answer": true}
+	for _, k := range also {
+		allowed[k] = true
+	}
 	for k := range raw {
 		if !allowed[k] {
 			t.Errorf("refusal document carries member %q", k)
@@ -2433,7 +2507,7 @@ func TestCleanupPutsTheWorktreeBackWhenClaudeRmFails(t *testing.T) {
 	assertCleanupRefusalMembers(t, out)
 	assertCleanupFailedAtTheEntry(t, doc)
 	assertCleanupWorktreeBack(t, f, wt)
-	for _, want := range []string{"back in place", "claude rm " + tgtAlpha.handle, "niwa cleanup"} {
+	for _, want := range []string{"back in place", "niwa cleanup " + tgtAlpha.handle} {
 		if !strings.Contains(wr.Detail, want) || !strings.Contains(doc.Detail, want) {
 			t.Errorf("detail %q doesn't say %q", doc.Detail, want)
 		}
@@ -2497,7 +2571,7 @@ func TestCleanupPutsTheWorktreeBackAfterAClaudeRmTimeLimit(t *testing.T) {
 	wr, doc := assertCleanupRefused(t, out.String(), err, tgtAlpha.sessionID, cleanupIncomplete)
 	assertCleanupFailedAtTheEntry(t, doc)
 	assertCleanupWorktreeBack(t, f, wt)
-	for _, want := range []string{"back in place", "claude rm " + tgtAlpha.handle, "niwa cleanup"} {
+	for _, want := range []string{"back in place", "niwa cleanup " + tgtAlpha.handle} {
 		if !strings.Contains(wr.Detail, want) {
 			t.Errorf("detail %q doesn't say %q", wr.Detail, want)
 		}
@@ -2638,6 +2712,17 @@ func TestCleanupRefusesAMoveThatFails(t *testing.T) {
 	})
 }
 
+// scanLossesOnly is losses without the ones of kind held.
+func scanLossesOnly(losses []clidoc.Loss) []clidoc.Loss {
+	var out []clidoc.Loss
+	for _, l := range losses {
+		if l.Kind != string(workspace.LossHeld) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // assertCleanupNothingAttempted checks the refusal's records: the agent
 // entry, the instance and the session record all not attempted.
 func assertCleanupNothingAttempted(t *testing.T, doc clidoc.Refusal) {
@@ -2672,7 +2757,9 @@ func TestCleanupNeverReplacesWhatIsAtTheAsideName(t *testing.T) {
 				assertCleanupPath(t, wt, false)
 			}
 
-			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			// What sits at the aside name is a file outside every
+			// repository, which the rule keeps the instance for.
+			out, _, err := f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
 			assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
 			assertCleanupPath(t, filepath.Join(wt, "README"), true)
 			if kind == "file" {
@@ -2788,7 +2875,8 @@ func TestCleanupRefusesAJournalPairItCantPutBack(t *testing.T) {
 
 			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
-			assertCleanupRefusalMembers(t, out)
+			// It comes before every check, so the document names them.
+			assertCleanupRefusalMembers(t, out, "blockers", "not_checked")
 			assertCleanupNothingAttempted(t, doc)
 			assertCleanupKeptAll(t, f, tgtAlpha)
 			if pairs := readCleanupAsideJournal(t, f); len(pairs) != 1 || pairs[0] != bad {

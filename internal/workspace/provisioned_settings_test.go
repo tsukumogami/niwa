@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// The commands that provision an instance (dispatch, the session-start hook,
-// watch) record the instance-root .claude/settings.local.json the plugin
+// Every command that makes an instance records, at the end of
+// Applier.CreateWith, the instance-root .claude/settings.local.json the plugin
 // pre-warm wrote, so the removal rule counts it as niwa's while it holds
 // those bytes. These tests check that a later apply neither deletes that
 // file nor keeps a record that no longer matches it.
@@ -225,7 +225,7 @@ func TestProvisionedSettingsUnchanged_ALinkSwappedInIsNeverJudgedNiwas(t *testin
 	checks := 0
 	for time.Now().Before(deadline) {
 		checks++
-		if provisionedSettingsUnchanged(path, want) {
+		if _, ok := provisionedFileUnchanged(path, want); ok {
 			stop.Store(true)
 			wg.Wait()
 			t.Fatalf("a link swapped in for the pre-warmed file was judged niwa's (check %d, %d swaps)", checks, swaps.Load())

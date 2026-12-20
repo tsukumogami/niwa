@@ -8,8 +8,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 )
 
-// The reason seam returns none for every authority of the resolved grant,
-// whatever the request and the policy hold, until a route is wired in.
+// With no role reason in the policy and no --grant-reason on the request, the
+// reason seam returns none for every authority of the resolved grant.
 func TestGrantReasonsSeamReturnsNone(t *testing.T) {
 	ceiling := []authority.Authority{authority.MergePR, authority.CloseIssue, authority.CutRelease}
 	policy := authority.Policy{BaseCeiling: &ceiling, Roles: map[string][]authority.Authority{"coordinator": {authority.MergePR, authority.CloseIssue}}}

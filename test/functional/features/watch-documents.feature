@@ -191,6 +191,100 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And the document state records "docs/briefs/BRIEF-alpha.md" as "staged"
     And the fake claude's last launch passed the plugin directories "fixture-flow"
 
+  # The staging rule isn't BRIEF-only: any kind the layout marks watched
+  # stages the next stage when one of its documents is accepted and no later
+  # kind's document for its topic exists.
+  @critical
+  Scenario: an accepted PRD stages the next stage when the layout watches the PRD kind
+    Given stand-ins for the OS sandbox and a koto in the document session range are on PATH
+    And the niwa machine config global table contains:
+      """
+      watch_sandbox = "required"
+      """
+    And the repo "acme/mkt" has the file ".claude-plugin/marketplace.json" with:
+      """
+      {"name":"wf-market","plugins":[{"name":"fixture-flow","source":"./plugins/fixture-flow"}]}
+      """
+    And the repo "acme/mkt" has the file "plugins/fixture-flow/.claude-plugin/plugin.json" with:
+      """
+      {"name":"fixture-flow","version":"0.1.0"}
+      """
+    And the repo "acme/mkt" has the file "plugins/fixture-flow/skills/next-stage/SKILL.md" with:
+      """
+      ---
+      name: next-stage
+      ---
+      """
+    And the repo "acme/app" has the file "docs/prds/PRD-gamma.md" with:
+      """
+      ---
+      status: Draft
+      ---
+      # Gamma
+      """
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [claude]
+      plugins = ["fixture-flow@wf-market"]
+
+      [[claude.marketplaces]]
+      source = "repo:mkt/.claude-plugin/marketplace.json"
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [repos.mkt]
+      url = "{repo:acme/mkt}"
+      group = "tools"
+
+      [watch]
+      documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "DESIGN-"
+      directories = ["docs/designs"]
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "recorded the baseline for acme/app"
+    And the document state records "docs/prds/PRD-gamma.md" as "observed"
+    And 0 document sessions were staged
+    Given the repo "acme/app" has the file "docs/prds/PRD-gamma.md" with:
+      """
+      ---
+      status: Accepted
+      ---
+      # Gamma
+      """
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "niwa watch: staged document session for acme/app:docs/prds/PRD-gamma.md"
+    And 1 document session was staged
+    And the document state records "docs/prds/PRD-gamma.md" as "staged"
+    And the fake claude's last launch passed the plugin directories "fixture-flow"
+
   @critical
   Scenario: a workspace that doesn't declare the workflow plugin refuses the stage, naming the plugin
     Given stand-ins for the OS sandbox and a koto in the document session range are on PATH

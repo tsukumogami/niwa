@@ -272,7 +272,7 @@ func TestRetaskCopyLeftNoChmodLine(t *testing.T) {
 			if strings.Contains(msg, "chmod") {
 				t.Errorf("message carries a chmod line:\n%s", msg)
 			}
-			if !strings.Contains(msg, "\nclaude stop c0de0001\nclaude rm c0de0001") {
+			if !strings.Contains(msg, "a person stops and removes it in Claude Code:\nshort id c0de0001") {
 				t.Errorf("message lacks the stop and rm lines:\n%s", msg)
 			}
 		})
@@ -381,17 +381,20 @@ func TestRetaskCopyLeftNamesNiwasCheck(t *testing.T) {
 	retaskWakeFunc = func(ctx context.Context, bin string, args []string, d string, env []string, stderr io.Writer) error {
 		err := prevWake(ctx, bin, args, d, env, stderr)
 		if err == nil {
-			err = os.Chmod(dir, 0o775)
+			// The jobs root is $CLAUDE_CONFIG_DIR/jobs, behind a link.
+			cfgJobs := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "jobs")
+			openChainAbove(t, filepath.Join(cfgJobs, "c0de0001"))
+			err = os.Chmod(dir, 0o777)
 		}
 		return err
 	}
 	t.Cleanup(func() { retaskWakeFunc = prevWake })
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 	msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
-	if !strings.Contains(msg, "niwa's check before claude rm refused it") || !strings.Contains(msg, "writable by group or others") {
+	if !strings.Contains(msg, "niwa's check before asking Claude Code to remove it refused it") || !strings.Contains(msg, "writable by group or others") {
 		t.Errorf("reason doesn't name niwa's check:\n%s", msg)
 	}
-	if strings.Contains(msg, "claude rm failed on it") {
+	if strings.Contains(msg, "removal failed on it") {
 		t.Errorf("reason blames claude rm:\n%s", msg)
 	}
 }

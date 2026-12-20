@@ -84,11 +84,39 @@ func readCappedAt(dirfd int, name string, max int64) ([]byte, error) {
 	return readFD(fd, filepath.Base(name), max)
 }
 
+// findingError is a read refusal that is itself something found: a link, a
+// file of another owner, a file that isn't a regular one, one over its cap,
+// or a path that changed while it was opened. A read that failed (an open,
+// stat or read that returned an error) is not one.
+type findingError struct{ msg string }
+
+func (e *findingError) Error() string { return e.msg }
+
+func findingf(format string, args ...any) error {
+	return &findingError{msg: fmt.Sprintf(format, args...)}
+}
+
+// isFinding reports whether err says something was found, as opposed to a
+// read that couldn't be made.
+func isFinding(err error) bool {
+	var f *findingError
+	return errors.As(err, &f)
+}
+
+// readClass is the class of a keep made from a failed read: held when the
+// error names something found, could-not-check when the read itself failed.
+func readClass(err error) KeepClass {
+	if isFinding(err) {
+		return KeepHeld
+	}
+	return KeepCouldNotCheck
+}
+
 // openError names why a record couldn't be opened. O_NOFOLLOW fails with
 // ELOOP on a link, which is named as one.
 func openError(label string, err error) error {
 	if errors.Is(err, unix.ELOOP) {
-		return fmt.Errorf("%s is a symlink", label)
+		return findingf("%s is a symlink", label)
 	}
 	return &fs.PathError{Op: "open", Path: label, Err: err}
 }
@@ -105,7 +133,7 @@ func readFD(fd int, label string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	if st.Size > max {
-		return nil, fmt.Errorf("%s is larger than %d bytes", label, max)
+		return nil, findingf("%s is larger than %d bytes", label, max)
 	}
 	var out bytes.Buffer
 	buf := make([]byte, 32<<10)
@@ -122,7 +150,7 @@ func readFD(fd int, label string, max int64) ([]byte, error) {
 		}
 		out.Write(buf[:n])
 		if int64(out.Len()) > max {
-			return nil, fmt.Errorf("%s is larger than %d bytes", label, max)
+			return nil, findingf("%s is larger than %d bytes", label, max)
 		}
 	}
 	return out.Bytes(), nil
@@ -132,10 +160,10 @@ func readFD(fd int, label string, max int64) ([]byte, error) {
 // user.
 func ownedRegular(label string, st *unix.Stat_t) error {
 	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
-		return fmt.Errorf("%s is not a regular file", label)
+		return findingf("%s is not a regular file", label)
 	}
 	if int64(st.Uid) != int64(currentUID()) {
-		return fmt.Errorf("%s is not owned by the current user", label)
+		return findingf("%s is not owned by the current user", label)
 	}
 	return nil
 }
@@ -146,12 +174,12 @@ func ownedDir(label string, st *unix.Stat_t) error {
 	switch uint32(st.Mode) & unix.S_IFMT {
 	case unix.S_IFDIR:
 	case unix.S_IFLNK:
-		return fmt.Errorf("%s is a symlink", label)
+		return findingf("%s is a symlink", label)
 	default:
-		return fmt.Errorf("%s is not a directory", label)
+		return findingf("%s is not a directory", label)
 	}
 	if int64(st.Uid) != int64(currentUID()) {
-		return fmt.Errorf("%s is not owned by the current user", label)
+		return findingf("%s is not owned by the current user", label)
 	}
 	return nil
 }
@@ -215,7 +243,7 @@ func openNiwaDir(instance string) niwaDir {
 	}
 	if !sameFile(&lst, &st) {
 		unix.Close(fd)
-		return niwaDir{err: fmt.Errorf("%s changed while it was opened", niwaDirName)}
+		return niwaDir{err: findingf("%s changed while it was opened", niwaDirName)}
 	}
 	return niwaDir{fd: fd, opened: true}
 }
@@ -289,7 +317,7 @@ func (d *niwaDir) checkDir(name string) error {
 		return fmt.Errorf("%s: %v", label, err)
 	}
 	if !sameFile(&lst, &st) {
-		return fmt.Errorf("%s changed while it was opened", label)
+		return findingf("%s changed while it was opened", label)
 	}
 	return nil
 }
@@ -348,7 +376,10 @@ func readRecordAt(d *niwaDir, name string, max int64, schema string, v any) erro
 // later restore starts from: a marked unit with none keeps with "no launch
 // record", and one whose record exists but can't be read strictly keeps with
 // the record named. A unit whose session was deleted needs no record.
-func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
+//
+// A keep or discard record that names a path through a link or with ".."
+// keeps the unit with that path named.
+func checkRecords(_ context.Context, u Unit, p Policy, s *evalState) []Check {
 	var keeps []Check
 	if u.Marked {
 		if c, ok := checkLaunchRecord(u.LaunchRecord); ok {
@@ -359,12 +390,13 @@ func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
 		return keeps
 	}
 	if err := s.niwa.usable(); err != nil {
-		return append(keeps, Check{Paths: []string{niwaDirName}, Evidence: "records could not be read: " + errText(err)})
+		return append(keeps, Check{Paths: []string{niwaDirName}, Class: readClass(err), Evidence: "records could not be read: " + errText(err)})
 	}
 	if err := s.niwa.checkDir("pids"); err != nil {
-		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Evidence: "records could not be read: " + errText(err)})
+		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Class: readClass(err), Evidence: "records could not be read: " + errText(err)})
 	}
-	return keeps
+	keeps = append(keeps, keepRecordChecks(s.keepRead(u))...)
+	return append(keeps, discardRecordChecks(s.discardRead(u, p))...)
 }
 
 // EvidenceNoLaunchRecord is the evidence a marked unit with no launch record
@@ -376,15 +408,15 @@ const EvidenceNoLaunchRecord = "no launch record"
 func checkLaunchRecord(r LaunchRecordState) (Check, bool) {
 	switch {
 	case !r.Checked:
-		return Check{Evidence: "the launch record was not looked up"}, true
+		return Check{Class: KeepCouldNotCheck, Evidence: "the launch record was not looked up"}, true
 	case r.Unreadable != "":
 		// The kept line names the record, so the person can find it.
 		if r.Path == "" {
-			return Check{Evidence: "launch record could not be read: " + r.Unreadable}, true
+			return Check{Class: KeepCouldNotCheck, Evidence: "launch record could not be read: " + r.Unreadable}, true
 		}
-		return Check{Paths: []string{r.Path}, Evidence: "launch record " + r.Path + " could not be read: " + r.Unreadable}, true
+		return Check{Paths: []string{r.Path}, Class: KeepCouldNotCheck, Evidence: "launch record " + r.Path + " could not be read: " + r.Unreadable}, true
 	case !r.Present:
-		return Check{Evidence: EvidenceNoLaunchRecord}, true
+		return Check{Class: KeepHeld, Evidence: EvidenceNoLaunchRecord}, true
 	}
 	return Check{}, false
 }

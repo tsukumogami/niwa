@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Issue 1034: niwa's plugin pre-warm writes .claude/settings.local.json at
@@ -41,6 +44,12 @@ func provisionWithPrewarm(t *testing.T) {
 			return res, err
 		}
 		writePrewarmLocalSettings(t, res.Path)
+		// The stand-in writes after the real provisioner returned, so it
+		// records what it wrote as Create's own record does for the real
+		// pre-warm.
+		if err := workspace.RecordProvisionedFiles(res.Path); err != nil {
+			t.Fatal(err)
+		}
 		return res, nil
 	}
 	t.Cleanup(func() { provisionInstanceFunc = prev })
@@ -79,16 +88,22 @@ func prewarmedReview(t *testing.T) (*discardEnv, watch.StagedRecord) {
 	return d, rec
 }
 
-// assertDiscardKept runs discard and checks the instance was kept, with the
-// kept line naming want.
+// assertDiscardKept runs discard and checks the whole review was kept, its
+// session and record included, with the kept line naming want.
 func assertDiscardKept(t *testing.T, d *discardEnv, rec watch.StagedRecord, want string) string {
 	t.Helper()
 	out, err := runDiscard(t, "github", true, "")
-	if err != nil {
-		t.Fatalf("discard: %v\n%s", err, out)
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept review:\n%s", out)
 	}
-	if !strings.Contains(out, "the removal rule kept its instance") {
-		t.Fatalf("the rule didn't keep the instance:\n%s", out)
+	if !strings.Contains(out, "discarded 0 of 1 staged reviews from github") {
+		t.Fatalf("the rule didn't keep the review:\n%s", out)
+	}
+	if len(d.claude.stops) != 0 || len(d.claude.rms) != 0 {
+		t.Errorf("the kept review's session was touched: stops %v, rms %v", d.claude.stops, d.claude.rms)
+	}
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{rec.Number}) {
+		t.Errorf("staged records %v, want [%d]", got, rec.Number)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the kept instance was destroyed:\n%s", out)
@@ -120,15 +135,34 @@ func TestWatchDiscard1034_AnInstanceHoldingOnlyNiwasFilesIsRemoved(t *testing.T)
 	}
 }
 
-// TestWatchDiscard1034_AChangedNiwaFileKeepsTheInstance: once the session
-// changes the file niwa wrote, it is the session's work, and the instance
-// is kept on it.
-func TestWatchDiscard1034_AChangedNiwaFileKeepsTheInstance(t *testing.T) {
+// TestWatchDiscard1034_AChangedNiwaFileGoesWithTheInstance: the settings file
+// niwa wrote is in the digest taken at staging, so once it is changed discard
+// names it and deletes it with the instance. Every other removal still keeps
+// the instance on it.
+func TestWatchDiscard1034_AChangedNiwaFileGoesWithTheInstance(t *testing.T) {
 	d, rec := prewarmedReview(t)
 	writeTestFile(t, filepath.Join(rec.InstancePath, filepath.FromSlash(prewarmedLocalSettingsRel)),
 		"{\n  \"enabledPlugins\": {\n    \"tool@market\": true\n  },\n  \"permissions\": {\n    \"allow\": [\"Bash(make:*)\"]\n  }\n}\n")
 
-	assertDiscardKept(t, d, rec, prewarmedLocalSettingsRel)
+	if !keptByRule(io.Discard, d.root, rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}) {
+		t.Error("a removal that isn't discard doesn't keep the instance on the changed file")
+	}
+	assertDiscardNamedEdit(t, d, rec, prewarmedLocalSettingsRel)
+}
+
+// assertDiscardNamedEdit runs discard and checks that it named the edited
+// file rel before the removal and after it, and destroyed the instance.
+func assertDiscardNamedEdit(t *testing.T, d *discardEnv, rec watch.StagedRecord, rel string) {
+	t.Helper()
+	out, err := runDiscard(t, "github", true, "")
+	if err != nil || !slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("instance wasn't destroyed: %v, %v\n%s", err, *d.destroyed, out)
+	}
+	for _, want := range []string{"go with it: " + rel, "removed edited settings files " + rel} {
+		if !strings.Contains(out, want) {
+			t.Errorf("discard's output lacks %q:\n%s", want, out)
+		}
+	}
 }
 
 // TestWatchDiscard1034_AReplacedNiwaFileKeepsTheInstance: a link put where
@@ -148,13 +182,17 @@ func TestWatchDiscard1034_AReplacedNiwaFileKeepsTheInstance(t *testing.T) {
 	assertDiscardKept(t, d, rec, prewarmedLocalSettingsRel)
 }
 
-// TestWatchDiscard1034_ASessionDraftStillKeepsTheInstance: niwa's file no
-// longer counts, but the review's draft, a file outside every repository
-// the session wrote, still keeps the instance, and the kept line names the
-// draft alone.
-func TestWatchDiscard1034_ASessionDraftStillKeepsTheInstance(t *testing.T) {
+// TestWatchDiscard1034_ALinkAtTheDraftPathStillKeepsTheInstance: niwa's
+// file no longer counts, and discard removes a regular draft with the
+// instance (issue 1209), but a link at the draft's path is not the review's
+// draft: it still keeps the instance, and the kept line names it alone.
+func TestWatchDiscard1034_ALinkAtTheDraftPathStillKeepsTheInstance(t *testing.T) {
 	d, rec := prewarmedReview(t)
-	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	target := filepath.Join(t.TempDir(), "notes.md")
+	writeTestFile(t, target, keptRestageDraft)
+	if err := os.Symlink(target, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)); err != nil {
+		t.Fatal(err)
+	}
 
 	out := assertDiscardKept(t, d, rec, watch.DefaultDraftRelPath)
 	if strings.Contains(out, prewarmedLocalSettingsRel) {

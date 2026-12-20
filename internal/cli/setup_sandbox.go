@@ -208,12 +208,21 @@ func runSetupSandboxLinux(ctx context.Context, cmd *cobra.Command) error {
 		// Remediation is needed. Say why, then show exactly what will run as
 		// root before elevating.
 		note := "bwrap is installed but cannot create a network namespace"
+		moves := false
 		if hasProfile && !sandboxbin.Covers(installed, bwrapPath) {
-			note = sandboxbin.Uncovered{Profile: apparmorProfilePath, Attachment: installed, Resolved: bwrapPath}.Error()
+			uncovered := sandboxbin.Uncovered{Profile: apparmorProfilePath, Attachment: installed, Resolved: bwrapPath}
+			note = uncovered.Error()
+			moves = !uncovered.SameInstall()
 		} else if hardenedUsernsRestricted() {
 			note = "this host restricts unprivileged user namespaces (apparmor_restrict_unprivileged_userns=1)"
 		}
 		fmt.Fprintf(out, "setup-sandbox: %s.\n", note)
+		if moves {
+			// The profile holds one attachment: installing it for this bwrap
+			// takes it away from the one it covers now. Say so before the
+			// privileged step, so the person can stop here.
+			fmt.Fprintf(out, "Going on moves the profile: %s stops being covered, and a niwa that resolves a bwrap there can no longer use the sandbox. To keep it, stop here and run the niwa whose bwrap the profile covers.\n\n", installed)
+		}
 	}
 	fmt.Fprintf(out, "The fix is an AppArmor profile granting bwrap the userns capability. It is root-only.\n\n")
 	fmt.Fprintf(out, "It will write %s with:\n\n%s\n", apparmorProfilePath, apparmorBwrapProfile(attachment))

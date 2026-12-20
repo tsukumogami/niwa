@@ -221,26 +221,45 @@ func readTail(path string, max int64, what string) ([]byte, error) {
 // so lines before the returned tail weren't read. A last line longer than max
 // returns no data, cut.
 func readTailCut(path string, max int64, what string) ([]byte, bool, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	f, info, err := openOwned(path, what)
 	if err != nil {
-		return nil, false, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
+		return nil, false, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	return tailAt(f, info.Size(), max, what)
+}
+
+// openOwned opens path to read: a regular file the user owns, never through
+// a symlink and without blocking. info is the open file's. The caller closes
+// it.
+func openOwned(path, what string) (f *os.File, info os.FileInfo, err error) {
+	f, err = os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, false, fmt.Errorf("inspecting %s: %w", what, err)
+		return nil, nil, fmt.Errorf("opening %s (only a regular file is read, never through a symlink): %w", what, err)
 	}
-	if !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%s is not a regular file", what)
+	info, err = f.Stat()
+	switch {
+	case err != nil:
+		err = fmt.Errorf("inspecting %s: %w", what, err)
+	case !info.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a regular file", what)
+	case !hostdir.OwnedByUser(info):
+		err = fmt.Errorf("%s is not owned by the current user", what)
 	}
-	if !hostdir.OwnedByUser(info) {
-		return nil, false, fmt.Errorf("%s is not owned by the current user", what)
+	if err != nil {
+		f.Close()
+		return nil, nil, err
 	}
-	start := info.Size() - max
+	return f, info, nil
+}
+
+// tailAt is readTailCut over the first size bytes of an open file.
+func tailAt(f io.ReaderAt, size, max int64, what string) ([]byte, bool, error) {
+	start := size - max
 	if start < 0 {
 		start = 0
 	}
-	data, err := io.ReadAll(io.LimitReader(io.NewSectionReader(f, start, max), max))
+	data, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
 	if err != nil {
 		return nil, false, fmt.Errorf("reading %s: %w", what, err)
 	}

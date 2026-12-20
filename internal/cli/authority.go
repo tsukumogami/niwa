@@ -66,11 +66,13 @@ var authorityPolicyCmd = &cobra.Command{
 the overlay and the machine config, each declared level and ceiling (or "not
 set"); the effective level ceiling and grant ceiling with the layer each came
 from; each role with its authorities, marking those outside the effective
-ceiling; and what a dispatch with no authority flags would resolve to.
+ceiling, and the command entries load kept; each role diagnostic (a role
+entry, role or role_liftable list load dropped, with its severity and
+reason); and what a dispatch with no authority flags would resolve to.
 
 Warnings (an authority name this niwa doesn't know, dropped; an overlay or
-machine ceiling naming an authority the workspace ceiling lacks; an overlay
-roles table, which has no effect) go to stderr.
+machine ceiling naming an authority the workspace ceiling lacks; each role
+diagnostic) go to stderr. A role diagnostic never fails the command.
 
 Exit codes: 0 printed, 1 a config error or outside a workspace, 2 usage.`,
 	Args: usageArgs(cobra.NoArgs),
@@ -92,13 +94,15 @@ func loadAuthorityPolicy(dir string) (authority.Policy, []string, error) {
 	return p, warnings, nil
 }
 
-// policyLayers are the three config layers a policy is built from, and the
-// workspace root they were found under.
+// policyLayers are the three config layers a policy is built from, the
+// workspace root they were found under and the directory the overlay was read
+// from, empty without one.
 type policyLayers struct {
 	cfg           *config.WorkspaceConfig
 	overlay       *config.WorkspaceOverlay
 	global        *config.GlobalConfig
 	workspaceRoot string
+	overlayDir    string
 }
 
 // loadPolicyLayers finds the workspace containing dir and loads its base
@@ -109,7 +113,7 @@ func loadPolicyLayers(dir string) (policyLayers, error) {
 	if err != nil {
 		return policyLayers{}, fmt.Errorf("not inside a niwa workspace: %w", err)
 	}
-	result, err := config.Load(configPath)
+	result, err := config.LoadForPolicy(configPath)
 	if err != nil {
 		return policyLayers{}, fmt.Errorf("loading %s: %w", configPath, err)
 	}
@@ -122,11 +126,11 @@ func loadPolicyLayers(dir string) (policyLayers, error) {
 	if err != nil {
 		return policyLayers{}, err
 	}
-	overlay, err := workspace.ResolveAuthorityOverlay(workspaceRoot, sourceURL)
+	overlay, overlayDir, err := workspace.ResolveOverlayDir(workspaceRoot, sourceURL)
 	if err != nil {
 		return policyLayers{}, err
 	}
-	return policyLayers{cfg: result.Config, overlay: overlay, global: globalCfg, workspaceRoot: workspaceRoot}, nil
+	return policyLayers{cfg: result.Config, overlay: overlay, global: globalCfg, workspaceRoot: workspaceRoot, overlayDir: overlayDir}, nil
 }
 
 func runAuthorityPolicy(cmd *cobra.Command, args []string) error {

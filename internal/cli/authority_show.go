@@ -23,6 +23,7 @@ import (
 // watchdog; tests replace them to stall a read or count the mapping reads.
 var (
 	authorityReadRecord         = workspace.ReadAuthorityRecord
+	authorityReadCopy           = workspace.ReadAuthorityCopy
 	authorityReadSessionMapping = workspace.ReadSessionMapping
 	authorityReadLaunchRecord   = workspace.ReadLaunchRecordChecked
 	authorityWatchdog           = 2 * time.Second
@@ -331,6 +332,12 @@ show reads the record: it prints the level as recorded, never narrowed by a
 config change made since the dispatch. "niwa authority check" gives the live
 answer a gate acts on.
 
+For a record "niwa authority change" changed, show also prints what the
+session holds now (held now, read as check reads it), the roles it holds,
+what a change withheld, what dispatch resolved, and every change, oldest
+first, with when, who and what, and how many older changes were dropped.
+--json carries the same in the record's change member.
+
 ` + selectorHelp + `
 
 With no record, the plain output starts with "dispatch record: none" and shows
@@ -361,8 +368,9 @@ watchdog, 2 usage.`,
 func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	if !jsonOut {
 		if ans.Found {
-			fmt.Fprint(w, ans.Record.Text())
+			fmt.Fprint(w, ans.Record.Text(showHeldNow(ans)))
 			if ans.Record.NewerVersion == "" {
+				fmt.Fprint(w, authority.MayPassOnText(showPassable(ans)))
 				fmt.Fprintln(w, authority.PermissionModeText(showLaunchPermission(ans)))
 			}
 		} else {
@@ -373,7 +381,11 @@ func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	var b []byte
 	var err error
 	if ans.Found {
-		b, err = ans.Record.MarshalJSON()
+		if ans.Record.NewerVersion == "" {
+			b, err = ans.Record.ShowJSON(showPassable(ans))
+		} else {
+			b, err = ans.Record.MarshalJSON()
+		}
 	} else {
 		b, err = authority.NoRecordJSON(ans.Level, ans.LevelSource)
 	}
@@ -382,6 +394,50 @@ func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	}
 	fmt.Fprintf(w, "%s\n", b)
 	return nil
+}
+
+// showHeldNow is the "held now" line show prints for a changed record, or
+// for one with a grant entry sourced pass-on: what the dispatch holds under
+// the policy as it stands and its dispatchers' caps, as niwa authority check
+// reads it. A pass-on entry holds only while a dispatcher still passes the
+// authority on, so a worker whose carrier lost the right reads as not
+// holding it. Any other record gets no line, so its output is as it always
+// was; a workspace whose config can't be read says so rather than failing
+// show, which answers from the record.
+func showHeldNow(ans dispatchAnswer) string {
+	if (ans.Record.Change == nil && !authority.HasPassOnSource(ans.Record)) || ans.Record.NewerVersion != "" {
+		return ""
+	}
+	found, ok, err := workspace.FindInstance(ans.Instance)
+	if err != nil || !ok {
+		return "unknown (the instance's workspace can't be found)"
+	}
+	p, _, err := loadAuthorityPolicy(ans.Instance)
+	if err != nil {
+		return "unknown (the workspace config can't be read)"
+	}
+	return authority.GrantListText(grantResolver{root: found.WorkspaceRoot, policy: p}.grant(ans.Record))
+}
+
+// showPassable is the live passable set of the shown dispatch: what it may
+// pass on to the sessions it dispatches without holding it, as niwa authority
+// check reads it (grantResolver.passable, from the workspace-root copy, never
+// the record's stored pass_on member). It is empty when the instance's
+// workspace or its config can't be read, so nothing reads as passable that
+// check wouldn't confirm.
+func showPassable(ans dispatchAnswer) []authority.Authority {
+	if !ans.Found || ans.Record.NewerVersion != "" {
+		return nil
+	}
+	found, ok, err := workspace.FindInstance(ans.Instance)
+	if err != nil || !ok {
+		return nil
+	}
+	p, _, err := loadAuthorityPolicy(ans.Instance)
+	if err != nil {
+		return nil
+	}
+	return grantResolver{root: found.WorkspaceRoot, policy: p}.passable(ans.Record.DispatchID, map[string]bool{})
 }
 
 // showLaunchPermission reads the permission mode the shown dispatch's worker

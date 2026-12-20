@@ -275,6 +275,76 @@ type repoMaterializeInputs struct {
 	Context context.Context
 }
 
+// mergeDiscoveredHooks merges the hook scripts discovered under configDir
+// (DiscoverHooks) beneath the ones the configuration declares; explicit config
+// entries run first per event. The install and the check of an installed
+// directory (DeclaredPreToolUseHooks) both build their hooks here.
+func mergeDiscoveredHooks(configDir string, discovered, declared config.HooksConfig) (config.HooksConfig, error) {
+	if len(discovered) == 0 {
+		return declared, nil
+	}
+	merged := make(config.HooksConfig, len(discovered)+len(declared))
+	// Start with discovered hooks (converted to relative paths).
+	for event, entries := range discovered {
+		var relEntries []config.HookEntry
+		for _, entry := range entries {
+			relScripts := make([]string, 0, len(entry.Scripts))
+			for _, absPath := range entry.Scripts {
+				rel, err := filepath.Rel(configDir, absPath)
+				if err != nil {
+					return nil, fmt.Errorf("materializer hooks: computing relative path for %s: %w", absPath, err)
+				}
+				relScripts = append(relScripts, rel)
+			}
+			relEntries = append(relEntries, config.HookEntry{
+				Matcher: entry.Matcher,
+				Scripts: relScripts,
+			})
+		}
+		merged[event] = relEntries
+	}
+	// Explicit config runs before discovered hooks for the same event
+	// and must not silently discard user-authored discovered hooks.
+	//
+	// Dedup by resolved script path: a script present in BOTH a declared
+	// [[claude.hooks.<event>]] entry AND auto-discovered under
+	// hooks/<event>/ must register exactly once, keeping the declared
+	// entry (which carries the matcher). Without this, the same script
+	// materializes twice and the discovered copy — having no matcher —
+	// fires on every tool call.
+	for event, entries := range declared {
+		existing, ok := merged[event]
+		if !ok {
+			merged[event] = entries
+			continue
+		}
+		// Collect the resolved paths declared for this event.
+		declaredPaths := make(map[string]bool)
+		for _, e := range entries {
+			for _, s := range e.Scripts {
+				declaredPaths[resolveHookScriptPath(configDir, s)] = true
+			}
+		}
+		// Keep only discovered scripts not already declared.
+		deduped := make([]config.HookEntry, 0, len(existing))
+		for _, de := range existing {
+			kept := make([]string, 0, len(de.Scripts))
+			for _, s := range de.Scripts {
+				if !declaredPaths[resolveHookScriptPath(configDir, s)] {
+					kept = append(kept, s)
+				}
+			}
+			if len(kept) > 0 {
+				deduped = append(deduped, config.HookEntry{Matcher: de.Matcher, Scripts: kept})
+			}
+		}
+		// Declared entries first (retaining their matcher), then any
+		// discovered entries that weren't also declared.
+		merged[event] = append(append([]config.HookEntry(nil), entries...), deduped...)
+	}
+	return merged, nil
+}
+
 // runRepoMaterializers runs the given materializers for a single repo against
 // in.RepoDir. It merges discovered hooks beneath explicit config (matching the
 // apply pipeline), builds the MaterializeContext, and skips the hooks/settings
@@ -283,70 +353,11 @@ type repoMaterializeInputs struct {
 // instance apply pipeline and ApplyToWorktree.
 func runRepoMaterializers(materializers []Materializer, in repoMaterializeInputs) ([]string, []string, error) {
 	effective := MergeOverrides(in.Cfg, in.RepoName)
-
-	// Merge discovered hooks as base; explicit config entries run first per event.
-	if len(in.DiscoveredHooks) > 0 {
-		merged := make(config.HooksConfig, len(in.DiscoveredHooks)+len(effective.Claude.Hooks))
-		// Start with discovered hooks (converted to relative paths).
-		for event, entries := range in.DiscoveredHooks {
-			var relEntries []config.HookEntry
-			for _, entry := range entries {
-				relScripts := make([]string, 0, len(entry.Scripts))
-				for _, absPath := range entry.Scripts {
-					rel, err := filepath.Rel(in.ConfigDir, absPath)
-					if err != nil {
-						return nil, nil, fmt.Errorf("materializer hooks: computing relative path for %s: %w", absPath, err)
-					}
-					relScripts = append(relScripts, rel)
-				}
-				relEntries = append(relEntries, config.HookEntry{
-					Matcher: entry.Matcher,
-					Scripts: relScripts,
-				})
-			}
-			merged[event] = relEntries
-		}
-		// Explicit config runs before discovered hooks for the same event
-		// and must not silently discard user-authored discovered hooks.
-		//
-		// Dedup by resolved script path: a script present in BOTH a declared
-		// [[claude.hooks.<event>]] entry AND auto-discovered under
-		// hooks/<event>/ must register exactly once, keeping the declared
-		// entry (which carries the matcher). Without this, the same script
-		// materializes twice and the discovered copy — having no matcher —
-		// fires on every tool call.
-		for event, entries := range effective.Claude.Hooks {
-			existing, ok := merged[event]
-			if !ok {
-				merged[event] = entries
-				continue
-			}
-			// Collect the resolved paths declared for this event.
-			declaredPaths := make(map[string]bool)
-			for _, e := range entries {
-				for _, s := range e.Scripts {
-					declaredPaths[resolveHookScriptPath(in.ConfigDir, s)] = true
-				}
-			}
-			// Keep only discovered scripts not already declared.
-			deduped := make([]config.HookEntry, 0, len(existing))
-			for _, de := range existing {
-				kept := make([]string, 0, len(de.Scripts))
-				for _, s := range de.Scripts {
-					if !declaredPaths[resolveHookScriptPath(in.ConfigDir, s)] {
-						kept = append(kept, s)
-					}
-				}
-				if len(kept) > 0 {
-					deduped = append(deduped, config.HookEntry{Matcher: de.Matcher, Scripts: kept})
-				}
-			}
-			// Declared entries first (retaining their matcher), then any
-			// discovered entries that weren't also declared.
-			merged[event] = append(append([]config.HookEntry(nil), entries...), deduped...)
-		}
-		effective.Claude.Hooks = merged
+	hooks, err := mergeDiscoveredHooks(in.ConfigDir, in.DiscoveredHooks, effective.Claude.Hooks)
+	if err != nil {
+		return nil, nil, err
 	}
+	effective.Claude.Hooks = hooks
 
 	mctx := &MaterializeContext{
 		Config:                in.Cfg,
@@ -639,6 +650,13 @@ func FindRepoGroup(instanceRoot, repoName string) (string, error) {
 // WorktreeApplyOptions carries the inputs ApplyToWorktree needs that are not
 // derivable from the worktree path alone.
 type WorktreeApplyOptions struct {
+	// BeforeWorktreeHooks, when non-nil, is called once niwa has finished
+	// installing into the worktree (git excludes recorded) and before the
+	// first workspace worktree-hook script runs. An error it returns fails
+	// the apply there, and no script runs. The WorktreeCreate hook uses it
+	// to fingerprint the worktree, so a rollback after a failing script can
+	// tell what the script wrote from what niwa installed.
+	BeforeWorktreeHooks func() error
 	// Exempt, when non-nil, receives the paths this apply refused to write
 	// because the worktree checkout commits its own file at one of niwa's
 	// names. The instance apply path passes one so its managed-file cleanup
@@ -711,6 +729,14 @@ type WorktreeApplyOptions struct {
 	// change that makes any of this fatal puts that teardown back in reach
 	// immediately; see niwa#285.
 	Setup *SetupResult
+	// DeliveredSkills, when non-nil, receives every plugin-skill path step 1b
+	// delivered into the worktree: a link to the plugin tree, or a copied
+	// tree where links aren't available. It is an output sink like Setup.
+	// These paths are not in the returned written list, whose consumers hash
+	// each path as a regular file into managed_files; a re-sync caller passes
+	// them to worktree.RefreshIgnoredBaseline so the worktree's record knows
+	// a re-delivered skill as niwa's.
+	DeliveredSkills *[]string
 	// Reporter, when non-nil, is where setup-script output is announced and
 	// streamed. It takes precedence over Stderr: a caller that supplies one
 	// gets it, a caller that supplies only Stderr gets a Reporter wrapping
@@ -845,6 +871,9 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 		}
 		skillReports = append(skillReports, skills.Warnings...)
 		contentExcludes = append(contentExcludes, skills.Excludes...)
+		if opts.DeliveredSkills != nil {
+			*opts.DeliveredSkills = append(*opts.DeliveredSkills, skills.Delivered...)
+		}
 	}
 	reportWorktreeWarnings(opts.Stderr, worktreePath, skillReports)
 
@@ -970,6 +999,11 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    executed against the worktree, with worktree context in the env.
 	//    These are the workspace's own lifecycle scripts, not an agent's, so
 	//    no agent's gate decides whether they run.
+	if opts.BeforeWorktreeHooks != nil {
+		if err := opts.BeforeWorktreeHooks(); err != nil {
+			return nil, fmt.Errorf("recording the worktree before its hook scripts run: %w", err)
+		}
+	}
 	// The hook runner streams its scripts' output through the same scrubbing
 	// choke point setup scripts use. It did not before: it piped cmd.Stdout
 	// straight to the writer with no redactor at all, on these same surfaces,

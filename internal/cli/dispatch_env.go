@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -138,6 +141,40 @@ type launchEnvShape struct {
 	// tools read, a set no list here could name in advance. Workspace values
 	// never enter base, so they are held to the allowlist on the file side.
 	WithholdCredentials bool
+	// WakeWatcherOn is the absolute path of the wake switch marker,
+	// ~/.niwa/wake/on (wakeWatcherOnPath). When it has koto's shape
+	// (config.ValidWakeWatcherOn), KOTO_WAKE_WATCHER is set to "niwa" and
+	// KOTO_WAKE_WATCHER_ON to it, in both halves, whether or not the switch
+	// is on. An inherited value of either is removed on every launch, a
+	// passthrough declaration included, so the only values a session sees are
+	// the ones niwa sets. Every launch fills it: dispatch, a watch review,
+	// resume and a retask's wake.
+	WakeWatcherOn string
+}
+
+// wakeWatcherOnPath is the value KOTO_WAKE_WATCHER_ON gets: the wake switch
+// marker under the developer's home, or "" when the home can't be found, in
+// which case a launch sets neither wake variable.
+func wakeWatcherOnPath() string {
+	home := userHomeDir()
+	if home == "" {
+		return ""
+	}
+	return hostdir.WakeOnPath(home)
+}
+
+// touchWakeNeeded touches ~/.niwa/wake/needed after a launch wrote a session
+// mapping, so a later niwa command knows a wake daemon should run. A failure
+// is a warning only: the stamp is a hint for starting the daemon, and the
+// launch has already happened.
+func touchWakeNeeded(w io.Writer, cmdName string) {
+	home := userHomeDir()
+	if home == "" {
+		return
+	}
+	if err := hostdir.TouchWakeNeeded(home, time.Now()); err != nil {
+		fmt.Fprintf(w, "%s: warning: couldn't mark that a wake pass should run: %v\n", cmdName, err)
+	}
 }
 
 // withheldEnvNames lists, sorted and once each, the names in base that a
@@ -300,6 +337,10 @@ func loadDispatchEnvLists(workspaceRoot string) (passthrough, unset []string) {
 // mode and the dispatch purpose. A name set to an empty string is
 // set; one absent from base is skipped without a word.
 //
+// KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON are dropped from base on every
+// launch and, when WakeWatcherOn is a valid switch path, set to "niwa" and
+// that path in both halves, after any passthrough value.
+//
 // The gate is the agent's settings flag, not a capability-table row of its
 // own: the "env" object is part of the settings document itself, so an agent
 // that takes the document takes the object, and the one value that does
@@ -335,7 +376,7 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 
 // shapeLaunchEnv computes both halves of applyLaunchEnv. See there.
 func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true, config.ResumedFromEnv: true, config.StagedSessionEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true, config.ResumedFromEnv: true, config.StagedSessionEnv: true, config.KotoWakeWatcherEnv: true, config.KotoWakeWatcherOnEnv: true}
 	if shape.KotoHome != "" {
 		drop[config.KotoHomeEnv] = true
 	}
@@ -449,6 +490,11 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 			proc = append(proc, config.KotoDispatcherPrefixEnv+"="+shape.DispatcherPrefix)
 			env.Set(config.KotoDispatcherPrefixEnv, shape.DispatcherPrefix)
 		}
+	}
+	if config.ValidWakeWatcherOn(shape.WakeWatcherOn) {
+		proc = append(proc, config.KotoWakeWatcherEnv+"="+config.KotoWakeWatcherNiwa, config.KotoWakeWatcherOnEnv+"="+shape.WakeWatcherOn)
+		env.Set(config.KotoWakeWatcherEnv, config.KotoWakeWatcherNiwa)
+		env.Set(config.KotoWakeWatcherOnEnv, shape.WakeWatcherOn)
 	}
 	if config.ValidProfileName(shape.Profile) {
 		names := make([]string, 0, len(shape.ProfileEnv))

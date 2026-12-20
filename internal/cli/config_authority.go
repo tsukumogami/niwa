@@ -50,13 +50,12 @@ func runConfigSetAuthorityLevel(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid authority-level %q; accepted values are %s", raw, accepted)
 	}
 
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.AuthorityLevel = level.String()
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	globalCfg.Global.AuthorityLevel = level.String()
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Authority level set to %s in %s\n", level, cfgPath)
 	return nil
@@ -87,17 +86,16 @@ func runConfigSetAuthorityCeiling(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
-	if err != nil {
-		return err
-	}
 	names := make([]string, len(ceiling))
 	for i, a := range ceiling {
 		names[i] = string(a)
 	}
-	globalCfg.Global.AuthorityCeiling = names
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.AuthorityCeiling = names
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	shown := "none (nothing grantable)"
 	if len(names) > 0 {
@@ -141,16 +139,30 @@ func parseCeilingArgs(args []string) ([]authority.Authority, error) {
 	return ordered, nil
 }
 
-func loadGlobalConfigForWrite() (*config.GlobalConfig, string, error) {
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return nil, "", fmt.Errorf("loading global config: %w", err)
-	}
+// updateGlobalConfigFile applies change to the user's niwa config under its
+// lock, reading the file again once the lock is held, and returns the
+// config's path. change returns config.ErrSkipGlobalConfigWrite to leave the
+// file alone; any other error it returns comes back unwrapped.
+func updateGlobalConfigFile(change func(*config.GlobalConfig) error) (string, error) {
 	cfgPath, err := config.GlobalConfigPath()
 	if err != nil {
-		return nil, "", fmt.Errorf("determining global config path: %w", err)
+		return "", fmt.Errorf("determining global config path: %w", err)
 	}
-	return globalCfg, cfgPath, nil
+	// changeErr tells change's own error, which goes back as it is so its
+	// message reads as the command's, from a lock, read or write failure,
+	// which gets the "updating global config" prefix.
+	var changeErr error
+	err = config.UpdateGlobalConfigAt(cfgPath, func(c *config.GlobalConfig) error {
+		changeErr = change(c)
+		return changeErr
+	})
+	if err != nil {
+		if changeErr != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("updating global config: %w", err)
+	}
+	return cfgPath, nil
 }
 
 var configUnsetAuthorityLevelCmd = &cobra.Command{
@@ -181,18 +193,21 @@ same as "niwa config set authority-ceiling none", which lets nothing be granted.
 // checked, not the accessor: unset is the way out of an invalid value, so it
 // must not refuse one.
 func unsetGlobalAuthorityKey(cmd *cobra.Command, what string, key func(*config.GlobalSettings) *any) error {
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
-	if err != nil {
+	wasSet := false
+	if _, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		slot := key(&globalCfg.Global)
+		if *slot == nil {
+			return config.ErrSkipGlobalConfigWrite
+		}
+		wasSet = true
+		*slot = nil
+		return nil
+	}); err != nil {
 		return err
 	}
-	slot := key(&globalCfg.Global)
-	if *slot == nil {
+	if !wasSet {
 		fmt.Fprintf(cmd.OutOrStdout(), "No %s set.\n", what)
 		return nil
-	}
-	*slot = nil
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s removed.\n", strings.ToUpper(what[:1])+what[1:])
 	return nil

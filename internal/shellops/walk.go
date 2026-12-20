@@ -2,6 +2,7 @@ package shellops
 
 import (
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,12 +24,37 @@ const (
 
 // classifier holds the state of one Classify call.
 type classifier struct {
-	opts   Options
-	zsh    bool // the walk is in zsh's grammar
-	ops    []Operation
-	opSeen map[string]bool
-	cmds   []Command
-	writes []WriteTarget
+	opts Options
+	zsh  bool // the walk is in zsh's grammar
+	// probing: the walk is a probe (probeWrites), where a shell's -c text
+	// sees its positional parameters bound to the words after it, and a
+	// positional parameter nothing binds, or a variable read fills, stands
+	// for the matched file.
+	probing bool
+	// probeRead are the names read filled in a probe, or that copy the
+	// match, each with the scope it was filled in. probeHold counts the
+	// statements being walked that may not run, or not in that scope
+	// (walkStmt): no assignment inside one ends a copy.
+	probeRead map[string]*scope
+	probeHold int
+	// lostRead: the shell text being walked read a positional parameter
+	// the walker can't place, so unplacedWrites probes it (shell).
+	lostRead bool
+	ops      []Operation
+	opSeen   map[string]bool
+	cmds     []Command
+	// captured counts the pipes' left sides, substitutions, compound
+	// commands with an output redirect and lists after a bare exec with
+	// one, that the walk is inside: a command's output there is read by the
+	// line (Emits).
+	captured int
+	// funcEmits is the text each defined function's body writes, kept for
+	// a call whose output is redirected; curFunc is the key the body being
+	// walked collects under, and funcDepth numbers those keys.
+	funcEmits map[string]string
+	curFunc   string
+	funcDepth int
+	writes    []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -40,13 +66,17 @@ type classifier struct {
 	contentPaths      map[string]bool
 	contentBases      map[string]bool
 	contentBasesNoDir map[string]bool
-	refs              []RefTarget
-	steps             int
-	tripped           bool
-	scripts           map[string]bool
-	relWF             map[string]bool
-	prot              map[string]bool
-	ro                map[string]bool
+	// physDirs gives, for a directory a cd -P reached through a .., the
+	// path as written, for the gate to resolve: addWrite records a relative
+	// target in both.
+	physDirs map[string]string
+	refs     []RefTarget
+	steps    int
+	tripped  bool
+	scripts  map[string]bool
+	relWF    map[string]bool
+	prot     map[string]bool
+	ro       map[string]bool
 	// ifsSet records that the line may assign IFS somewhere. bash splits an
 	// unquoted expansion at IFS characters, so under a changed IFS
 	// `X=gh_pr_merge_12; $X` runs gh pr merge 12. Classify then walks the
@@ -93,28 +123,84 @@ type classifier struct {
 	// funcNames the functions the line defines (settleIFS).
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
-	declAssoc bool // assign is reading a declare -A argument
+	// funcCalls holds, for each function the line defines, the command
+	// names its body calls, and funcCallers the reverse; defining holds
+	// the functions whose bodies are being walked, innermost last.
+	// funcReach holds, for each name, the reason a call to it leaves the
+	// caller's directory unfollowed: the strongest reason among the bodies
+	// it reaches through calls to functions the line defines (funcMoved,
+	// addFuncCall, defineFunc). It is kept up to date as the line is
+	// walked, so a function defined after the one that calls it counts, at
+	// any depth, and a call reads it in constant time.
+	funcCalls   map[string]map[string]bool
+	funcCallers map[string]map[string]bool
+	funcReach   map[string]string
+	defining    []string
+	// shiftDefined: the walk read a function named shift, anywhere in the
+	// text, a subshell, a function body or a sub-call's text included.
+	// shiftFunc: an earlier walk of the line did, so every shift on it
+	// leaves the positional parameters unknown (see run).
+	shiftDefined bool
+	shiftFunc    bool
+	declAssoc    bool // assign is reading a declare -A argument
+	// firstCalls are the calls that can be a line's First command, one per
+	// reading of the line (firstCall); inFirst is set while walkCall is in
+	// one of them and no Command has been recorded for it yet.
+	firstCalls map[*syntax.CallExpr]bool
+	inFirst    bool
+	// rewritable is set while the walk dispatches a command GNU parallel
+	// runs; every Command recorded then is marked Rewritable.
+	rewritable bool
 	// xtrace: the line turns set -x on; heldPS4 the PS4 values assigned
 	// before it did (see setXtrace).
 	xtrace  bool
 	heldPS4 []pendingPS4
+	// chain is the list of plain commands joined by && alone that the walk
+	// is in (plainAndList), or nil. A move in it keeps cd - and popd
+	// followed: the commands after it on the list run only once it
+	// succeeded. cond counts the conditions the walk is in (an if or while
+	// condition, the left of && or ||, a negation); a list in one is no
+	// chain.
+	chain *syntax.BinaryCmd
+	cond  int
+	// lead holds while the walk is in the line's leading segment: every
+	// command so far was a cd, pushd or popd of literal words, quoted or
+	// not (quotedLit), or a trusted
+	// source (keepsDir), with no assignment or redirection, outside any
+	// compound command but an && or || list. Only a source there keeps
+	// the directory: nothing before it can have written the file.
+	lead bool
+	// envSource is set while walkCall dispatches such a source: the file
+	// sets the environment but not HOME, so ~ and $HOME stay known after it.
+	envSource bool
+	// readHome: the words being read are a path on the line itself, so a
+	// plain $HOME is the home directory (withHome). homeUnsure: the line may
+	// have changed HOME where the walk doesn't follow it, so no later $HOME
+	// is read (noteHome).
+	readHome   bool
+	homeUnsure bool
 }
 
 func newClassifier(opts Options) *classifier {
 	c := &classifier{
-		opts:       opts,
-		opSeen:     map[string]bool{},
-		scripts:    map[string]bool{},
-		relWF:      map[string]bool{},
-		prot:       map[string]bool{},
-		ro:         map[string]bool{},
-		arithUses:  map[string]bool{},
-		substNames: map[string]bool{},
-		ifsNames:   map[string]bool{},
-		valueRefs:  map[string][]*nameSet{},
-		intNames:   map[string]bool{},
-		ifsCalls:   map[string]bool{},
-		funcNames:  map[string]bool{},
+		opts:        opts,
+		opSeen:      map[string]bool{},
+		scripts:     map[string]bool{},
+		relWF:       map[string]bool{},
+		prot:        map[string]bool{},
+		ro:          map[string]bool{},
+		arithUses:   map[string]bool{},
+		substNames:  map[string]bool{},
+		ifsNames:    map[string]bool{},
+		valueRefs:   map[string][]*nameSet{},
+		intNames:    map[string]bool{},
+		ifsCalls:    map[string]bool{},
+		funcNames:   map[string]bool{},
+		funcEmits:   map[string]string{},
+		funcCalls:   map[string]map[string]bool{},
+		funcCallers: map[string]map[string]bool{},
+		funcReach:   map[string]string{},
+		lead:        true,
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -137,14 +223,20 @@ func newClassifier(opts Options) *classifier {
 func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
-		Commands: dedupe(c.cmds, func(x Command) string {
-			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via
+		Commands:   dedupe(c.cmds, commandKey),
+		Writes: dedupe(c.writes, func(x WriteTarget) string {
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar)
 		}),
-		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
 		}),
 	}
+}
+
+// commandKey identifies a command for de-duplication. A glob word is
+// NonLiteral in Argv, so Patterns is what tells rm a/* from rm b/*.
+func commandKey(x Command) string {
+	return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Patterns, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
 }
 
 func dedupe[T any](xs []T, key func(T) string) []T {
@@ -217,6 +309,31 @@ func (c *classifier) grow(cur, n int) bool {
 		c.tripped = true
 	}
 	return !c.tripped
+}
+
+// joinEmits adds the text b writes to the text a already holds, for a
+// command's Emits or a function body's kept text. Text a already holds
+// isn't added again, so a body calling the same function twice, level on
+// level, keeps it once instead of doubling it. Added text is charged to
+// the expansion budget (see grow): past it the walk stops and the line is
+// unresolved for the limit, rather than read with its text cut short.
+func (c *classifier) joinEmits(a, b string) string {
+	// Held as whole space-separated text, so b's words stay words: b is
+	// never taken as held because it sits inside a longer word of a.
+	holds := func(x, y string) bool { return strings.Contains(" "+x+" ", " "+y+" ") }
+	switch {
+	case b == "" || holds(a, b):
+		return a
+	case a == "" || holds(b, a):
+		if !c.grow(len(a), len(b)-len(a)) {
+			return a
+		}
+		return b
+	}
+	if !c.grow(len(a), len(b)+1) {
+		return a
+	}
+	return a + " " + b
 }
 
 // nameSet is the set of names one assigned text mentions. One set is shared
@@ -395,13 +512,23 @@ func (c *classifier) catalog() []Kind { return catalogFor(c.opts) }
 
 // scope is the shell state the walker tracks while it reads a line.
 type scope struct {
-	vars     map[string]string // literal assignments still usable
-	broken   bool              // a statement off the allowlist ran: no $NAME resolves any more
+	vars   map[string]string // literal assignments still usable
+	broken bool              // a statement off the allowlist ran: no $NAME resolves any more
+	// posFrom, when not 0, is the first positional parameter the walker
+	// can't place: a word of unknown field count was bound before it
+	// (bindPositional), or a shift it didn't follow ran (losePositional,
+	// which makes it 1). It, a later one, $@ or $* may be any of the words
+	// the shell was given (lostPositional, unplacedWrites).
+	posFrom  int
 	aliases  map[string]*alias
 	dir      string
 	dirKnown bool
-	tags     map[string]bool // tags the line creates with git tag
-	gitCfg   map[string]string
+	// homeAt is where a cd or pushd to a $HOME directory left the line, set
+	// while dirKnown is false: a relative write target is recorded there too
+	// (addHomeAt). Any other move clears it.
+	homeAt string
+	tags   map[string]bool // tags the line creates with git tag
+	gitCfg map[string]string
 	// cfgUnknown: git may run with configuration this scope can't see, as
 	// in a function body the line calls after setting GIT_CONFIG_*.
 	cfgUnknown bool
@@ -418,6 +545,63 @@ type scope struct {
 	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
 	// later command name means what it says (see taintLookup).
 	lookupUnknown bool
+	// ghMoved: the line wrote a name that can move gh to another repository
+	// or host (see noteWrite), ran env with any option, or ran a program
+	// that switches user (switchesUser). A written name reaches gh even
+	// unexported when it is inherited, as HOME always is, so any write
+	// counts. It is set up the chain too, so it errs toward naming no
+	// repository.
+	ghMoved bool
+	// homeWritten: the line wrote HOME, or a name the walker can't name, so
+	// a bare ~ or cd reads HOME's value in this scope (homeDir) rather than
+	// Options.Home. Like ghMoved it is set up the chain, so a write in a
+	// function body or a subshell errs toward a home that isn't known.
+	homeWritten bool
+	// pwdWritten: the line wrote PWD, or a name the walker can't name, so ~+
+	// (the shell's $PWD) no longer names the directory the walker follows.
+	// It is set up the chain, as homeWritten is.
+	pwdWritten bool
+	// sourced: the reason a relative write target is unresolved, not
+	// matched by pattern only as one after cd "$X" is: the line sourced a
+	// file (ReasonSourced), or ran eval text, a trap handler or a function
+	// that changes directory or sources a file (ReasonMovedDir), or made a
+	// move past what it went through (backToUnfollowed), and no cd to a
+	// known directory has come since. "" when none holds.
+	sourced string
+	// sourcedEver: the first such reason since the line started, never
+	// cleared. cd -, cd ~-, popd and a pushd that rotates the stack go back
+	// to a directory the walker doesn't follow, which may be the one the
+	// move went to, so they set sourced from it again.
+	sourcedEver string
+	// moved: text walked in this scope changes directory or sources a file
+	// (cd, chdir, pushd, popd, source, .), and movedWhy the reason of the
+	// last move the walker didn't follow (loseDir). eval, a trap, a
+	// function definition and walkCall read them from the scope they walked
+	// text in. clone doesn't copy them: they say what that text did.
+	moved    bool
+	movedWhy string
+	// old is the directory a cd - goes back to, when oldSet: a cd, pushd or
+	// popd the walker saw set it. oldWritten: the line wrote OLDPWD, or a
+	// name the walker can't name, so cd - no longer reads old; it is set up
+	// the chain, as homeWritten is.
+	old        dirState
+	oldSet     bool
+	oldWritten bool
+	// stack is the directory stack the line built with pushd, top last, and
+	// popd goes back through it. stackBroken: a plain cd or a move the
+	// walker didn't follow came since, so the stack popd reads isn't known.
+	// stackWritten: the line wrote DIRSTACK (or dirstack), or a name the
+	// walker can't name, so popd no longer reads stack; it is set up the
+	// chain, as oldWritten is.
+	stack        []dirState
+	stackBroken  bool
+	stackWritten bool
+	// prefixEnv: this is the environment of one command while its prefix
+	// assignments (HOME=/x cmd) are applied. A HOME written by one stops
+	// here: the line's own words and later commands still see the line's
+	// HOME. walkCall clears it once they are applied, so a write by what the
+	// command then runs (eval text) reaches the line.
+	prefixEnv bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -436,6 +620,7 @@ func (s *scope) setVar(name, v string) {
 	if s.written != nil {
 		s.written[name] = true
 	}
+	s.noteWrite(name)
 }
 
 // unsetVar forgets name's value: it is assigned, but not to a known value.
@@ -444,11 +629,116 @@ func (s *scope) unsetVar(name string) {
 	if s.written != nil {
 		s.written[name] = true
 	}
+	s.noteWrite(name)
+}
+
+// noteWrite is where every write to a variable is seen: an assignment,
+// declare, a for loop, unset, an arithmetic target, let, and the names
+// read, printf -v and getopts fill. Writing a name that can move gh to
+// another repository or host (movesGHTarget), or one the walker can't
+// name (""), drops the target the gate would look up. An inherited name
+// reaches gh whether or not it's exported, so no write is exempt. sc may
+// be nil where a caller has no scope.
+func (s *scope) noteWrite(name string) {
+	if s != nil && (name == "" || movesGHTarget(name)) {
+		s.markGHMoved()
+	}
+	if s != nil && (name == "" || name == "HOME") {
+		for p := s; p != nil; p = p.up {
+			p.homeWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
+	if s != nil && (name == "" || name == "PWD") {
+		for p := s; p != nil; p = p.up {
+			p.pwdWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
+	if s != nil && (name == "" || name == "OLDPWD") {
+		for p := s; p != nil; p = p.up {
+			p.oldWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
+	// bash's DIRSTACK and zsh's dirstack are the stack itself: writing
+	// either, whole or one element, changes where popd goes.
+	if s != nil && (name == "" || name == "DIRSTACK" || name == "dirstack") {
+		for p := s; p != nil; p = p.up {
+			p.stackWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
+}
+
+// noteEnvSource records a sourced file that only sets the environment
+// (keepsDir): it may write any variable but HOME.
+func (s *scope) noteEnvSource() {
+	s.markGHMoved()
+	for _, name := range []string{"PWD", "OLDPWD", "DIRSTACK"} {
+		s.noteWrite(name)
+	}
+}
+
+// markGHMoved sets ghMoved here and in every scope this one was copied
+// from.
+func (s *scope) markGHMoved() {
+	for p := s; p != nil; p = p.up {
+		p.ghMoved = true
+	}
 }
 
 type alias struct {
 	value   string
 	literal bool
+}
+
+// dirState is where a scope's directory stands: dir when known, and the
+// reason a relative write target is unresolved when it isn't (sourced).
+type dirState struct {
+	dir     string
+	known   bool
+	sourced string
+}
+
+func (s *scope) here() dirState {
+	return dirState{s.dir, s.dirKnown, s.sourced}
+}
+
+func (s *scope) goTo(d dirState) {
+	s.dir, s.dirKnown, s.sourced = d.dir, d.known, d.sourced
+}
+
+// goBack is a cd -, cd ~- or popd to d, a directory the line was in. One
+// the walker never knew (after cd "$X") is a move past what it followed.
+func (s *scope) goBack(d dirState) {
+	if !d.known && d.sourced == "" {
+		s.backToUnfollowed(true)
+		return
+	}
+	s.goTo(d)
+}
+
+// forgetMoves drops the previous directory and the stack: text the walker
+// doesn't follow (a sourced file, eval text, a function) may have changed
+// either.
+func (s *scope) forgetMoves() {
+	s.oldSet, s.stackBroken = false, true
+}
+
+// startChain begins a list of plain commands joined by &&: no previous
+// directory, and an empty stack the list's pushd builds, so cd - and popd
+// go back only through the list's own moves.
+func (s *scope) startChain() {
+	s.oldSet, s.stack, s.stackBroken = false, nil, false
 }
 
 func newScope(cwd string) *scope {
@@ -472,12 +762,17 @@ func newScope(cwd string) *scope {
 func (s *scope) childScope() *scope {
 	n := s.clone()
 	n.vars = map[string]string{}
+	n.posFrom = 0 // a new shell gets its own positional parameters
 	for k, v := range s.vars {
 		if s.exported[k] {
 			n.vars[k] = v
 		}
 	}
 	n.aliases = map[string]*alias{}
+	// A new process starts with an empty stack and an OLDPWD the walker
+	// doesn't follow.
+	n.oldSet, n.stack, n.stackBroken = false, nil, false
+	n.homeAt = "" // only the line's own writes are read there
 	return n
 }
 
@@ -517,6 +812,12 @@ func (s *scope) spent() *scope {
 		cfgUnknown:    true,
 		exported:      map[string]bool{},
 		lookupUnknown: true,
+		ghMoved:       true,
+		homeWritten:   true,
+		pwdWritten:    true,
+		oldWritten:    true,
+		stackBroken:   true,
+		stackWritten:  true,
 		up:            s,
 	}
 }
@@ -530,6 +831,7 @@ func (s *scope) clone() *scope {
 		aliases:  make(map[string]*alias, len(s.aliases)),
 		dir:      s.dir,
 		dirKnown: s.dirKnown,
+		homeAt:   s.homeAt,
 		// Tags are shared, not copied: a tag a subshell or a prefixed
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
@@ -539,7 +841,20 @@ func (s *scope) clone() *scope {
 		exported:      make(map[string]bool, len(s.exported)),
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
-		up:            s,
+		ghMoved:       s.ghMoved,
+		homeWritten:   s.homeWritten,
+		pwdWritten:    s.pwdWritten,
+		sourced:       s.sourced,
+		sourcedEver:   s.sourcedEver,
+		old:           s.old,
+		oldSet:        s.oldSet,
+		oldWritten:    s.oldWritten,
+		// Shared: pushd appends to a copy (see pushDir).
+		stack:        s.stack,
+		stackBroken:  s.stackBroken,
+		stackWritten: s.stackWritten,
+		posFrom:      s.posFrom,
+		up:           s,
 	}
 	for k := range s.exported {
 		n.exported[k] = true
@@ -573,7 +888,10 @@ func (s *scope) lookup(name string) (string, bool) {
 	// A run-time word is written back into re-parsed text as runTimeVar
 	// (see joinShell), so the name never resolves, whatever the line
 	// assigns it and however it spells the assignment.
-	if s.broken || name == runTimeVar {
+	if name == runTimeVar {
+		return "", false
+	}
+	if s.broken {
 		return "", false
 	}
 	v, ok := s.vars[name]
@@ -612,12 +930,36 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.unresolved(ReasonDepth, c.catalog(), nil, sc, via)
 		return
 	}
+	// Text a command runs (eval, alias text, a trap) isn't part of the
+	// && list that command is on: its own moves aren't the list's.
+	// Nor is it a path on the line, where $HOME is read.
+	outerChain, outerHome := c.chain, c.readHome
+	c.chain, c.readHome = nil, false
+	defer func() { c.chain, c.readHome = outerChain, outerHome }()
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
+	// Each reading starts in the leading segment the text started in, and
+	// what follows the text is in it only while every reading left it so.
+	startLead, endLead := c.lead, true
+	defer func() { c.lead = endLead && c.lead }()
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
+		c.lead = startLead
+		defer func() { endLead = endLead && c.lead }()
+		if depth == 0 && via == "" {
+			// The line itself, not text a command runs: its first call
+			// may be First. A line holding a carriage return has none:
+			// the shells split and print it in ways the reading doesn't
+			// mirror, so a role never lifts it.
+			if call := firstCall(f); call != nil && !strings.Contains(text, "\r") {
+				if c.firstCalls == nil {
+					c.firstCalls = map[*syntax.CallExpr]bool{}
+				}
+				c.firstCalls[call] = true
+			}
+		}
 		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
@@ -641,8 +983,19 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		bf, berr := parse(text, syntax.LangBash)
 		switch {
 		case zerr == nil && berr == nil:
+			// A write the zsh reading marks up the chain (HOME, PWD,
+			// OLDPWD, see noteWrite) reaches what follows the text, not
+			// the bash reading's start, where a ~ or cd - before the write
+			// still reads as it would.
+			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			walk(zf, true, c.copy(sc))
+			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
+			sc.homeWritten = sc.homeWritten || zh
+			sc.pwdWritten = sc.pwdWritten || zp
+			sc.oldWritten = sc.oldWritten || zo
+			sc.stackWritten = sc.stackWritten || zs
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -696,11 +1049,45 @@ func hasEdgeBrace(f *syntax.File) bool {
 }
 
 func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via string) {
+	execs := 0
+	defer func() { c.captured -= execs }()
 	for _, s := range stmts {
 		if c.tripped {
 			return
 		}
 		c.walkStmt(s, sc, depth, via, nil)
+		if execRedirect(s) {
+			// exec >f sends every later command's output to f.
+			c.captured++
+			execs++
+		}
+	}
+}
+
+// plainAndList reports whether b is a list of plain commands joined by &&
+// alone: no ||, no pipe, and each command a simple one, not negated, not in
+// the background, not a group, subshell, loop or condition. It walks the
+// list's left spine once, so it costs the list's length.
+func plainAndList(b *syntax.BinaryCmd) bool {
+	plain := func(s *syntax.Stmt) bool {
+		if s == nil || s.Negated || s.Background || s.Coprocess {
+			return false
+		}
+		_, ok := s.Cmd.(*syntax.CallExpr)
+		return ok
+	}
+	for {
+		if b.Op != syntax.AndStmt || !plain(b.Y) {
+			return false
+		}
+		if b.X == nil || b.X.Negated || b.X.Background || b.X.Coprocess {
+			return false
+		}
+		next, ok := b.X.Cmd.(*syntax.BinaryCmd)
+		if !ok {
+			return plain(b.X)
+		}
+		b = next
 	}
 }
 
@@ -708,6 +1095,9 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 type stdin struct {
 	text    string
 	literal bool
+	// findPaths are the paths a find on the left of the pipe searches: the
+	// names it prints are under them (pipeOutput).
+	findPaths []arg
 }
 
 // walkStmt walks one statement. in is the standard input a pipeline feeds
@@ -715,6 +1105,20 @@ type stdin struct {
 func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	if s == nil || !c.step() {
 		return
+	}
+	// The leading segment holds plain calls and && or || lists of them,
+	// with no redirection; anything else ends it (classifier.lead).
+	if len(s.Redirs) > 0 || s.Negated || s.Background || s.Coprocess {
+		c.lead = false
+	}
+	switch cmd := s.Cmd.(type) {
+	case *syntax.CallExpr:
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.AndStmt && cmd.Op != syntax.OrStmt {
+			c.lead = false
+		}
+	default:
+		c.lead = false
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
@@ -724,14 +1128,21 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	for _, r := range s.Redirs {
 		// stdinFd: the redirect is on standard input (no number, or 0).
 		stdinFd := r.N == nil || r.N.Value == "0"
+		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
+			// {NAME}>f sets NAME to the descriptor bash opens.
+			c.noteHome(strings.Trim(r.N.Value, "{}"))
+		}
 		switch r.Op {
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
-				if info.literal && v != "" {
+				if info.tilde {
+					c.tildeUnresolved(sc, pickVia(via, info.via))
+				} else if info.literal && v != "" {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
+				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
 			if r.Op == syntax.RdrInOut && stdinFd {
 				// <> opens the file for reading too: its contents aren't
@@ -754,9 +1165,12 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		case syntax.DplOut:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
-				if info.literal && v != "" && v != "-" && !isDigits(v) {
+				if info.tilde {
+					c.tildeUnresolved(sc, pickVia(via, info.via))
+				} else if info.literal && v != "" && v != "-" && !isDigits(v) {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
+				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.Hdoc, syntax.DashHdoc:
 			if r.Hdoc != nil {
@@ -778,11 +1192,80 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	}
 
+	// A compound command whose output is redirected sends everything its
+	// body writes there.
+	if _, simple := s.Cmd.(*syntax.CallExpr); !simple && stdoutRedirected(s.Redirs) {
+		c.captured++
+		defer func() { c.captured-- }()
+	}
+	// A negated statement is a condition.
+	if s.Negated {
+		c.cond++
+		defer func() { c.cond-- }()
+	}
+
+	if in != nil && len(in.findPaths) > 0 {
+		// A compound command reading a find's names (find | while read f;
+		// do rm "$f"; done) writes under its paths when it writes a name
+		// it read. A simple command (xargs, parallel) reads them itself.
+		switch s.Cmd.(type) {
+		case nil, *syntax.CallExpr, *syntax.BinaryCmd:
+		default:
+			if c.probeWrites(func(sub *classifier) {
+				sub.walkStmt(s, sub.copy(sc), depth, via, nil)
+			}) {
+				c.addLiteralWrites(in.findPaths, sc, via)
+			}
+		}
+	}
+
+	// Anything but a plain command or a { } group, run in the foreground,
+	// may not run, or runs elsewhere (see probeRead).
+	plain := !s.Negated && !s.Background && !s.Coprocess
+	switch s.Cmd.(type) {
+	case nil, *syntax.CallExpr, *syntax.Block:
+	default:
+		plain = false
+	}
+	if !plain {
+		c.probeHold++
+		defer func() { c.probeHold-- }()
+	}
 	switch cmd := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
+		n := len(c.cmds)
 		c.walkCall(cmd, sc, depth, via, in)
+		if len(c.cmds) > n && len(cmd.Args) > 0 {
+			cm := &c.cmds[n]
+			cm.Emits = emitted(s, cmd, c.captured > 0)
+			// A function's body was walked where it was defined; when
+			// the call's output goes to a file or a pipe, what the body
+			// writes goes there too.
+			if body := c.funcEmits[cmd.Args[0].Lit()]; body != "" && (c.captured > 0 || stdoutRedirected(s.Redirs)) {
+				cm.Emits = c.joinEmits(cm.Emits, body)
+			}
+		}
+		if c.curFunc != "" {
+			// Inside a function body, a writer's text is kept as if its
+			// output were redirected, for a call that redirects it.
+			e := emitted(s, cmd, true)
+			if len(cmd.Args) > 0 {
+				// A function it calls writes for it too.
+				e = c.joinEmits(e, c.funcEmits[cmd.Args[0].Lit()])
+			}
+			c.funcEmits[c.curFunc] = c.joinEmits(c.funcEmits[c.curFunc], e)
+		}
 	case *syntax.BinaryCmd:
+		if c.chain == nil && c.cond == 0 && !s.Background && !s.Coprocess && plainAndList(cmd) {
+			// A move before the list isn't one the list's cd - or popd may
+			// go back through: only the list's own moves count.
+			c.chain = cmd
+			sc.startChain()
+			c.walkBinary(cmd, sc, depth, via, in)
+			c.chain = nil
+			break
+		}
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
 		c.walkStmts(cmd.Stmts, sc, depth, via)
@@ -790,13 +1273,17 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
 	case *syntax.IfClause:
 		for cl := cmd; cl != nil; cl = cl.Else {
+			c.cond++
 			c.walkStmts(cl.Cond, sc, depth, via)
+			c.cond--
 			c.walkStmts(cl.Then, sc, depth, via)
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
 		c.loop(sc, func(sc *scope) {
+			c.cond++
 			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.cond--
 			c.walkStmts(cmd.Do, sc, depth, via)
 		})
 	case *syntax.ForClause:
@@ -806,6 +1293,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
 			c.noteValue(wi.Name.Value, c.itemsText(wi, sc))
 		}
+		// Before the loop's walk, which may forget the variables the items
+		// and the probe read.
+		c.forItemWrites(cmd, sc, depth, via)
 		c.loop(sc, func(sc *scope) {
 			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
 				if wi.Name.Value == "IFS" {
@@ -832,13 +1322,48 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
-			c.funcNames[cmd.Name.Value] = true
+			c.defineFunc(cmd.Name.Value)
+			c.shiftDefined = c.shiftDefined || foldName(cmd.Name.Value) == "shift"
 		}
 		for _, n := range cmd.Names {
-			c.funcNames[n.Value] = true
+			c.defineFunc(n.Value)
+			c.shiftDefined = c.shiftDefined || foldName(n.Value) == "shift"
 		}
 		if cmd.Body != nil {
-			c.walkStmt(cmd.Body, c.funcScope(sc), depth, via, nil)
+			var names []string
+			if cmd.Name != nil {
+				names = append(names, cmd.Name.Value)
+			}
+			for _, n := range cmd.Names {
+				names = append(names, n.Value)
+			}
+			prev := c.curFunc
+			c.funcDepth++
+			c.curFunc = "\x00func" + strconv.Itoa(c.funcDepth)
+			c.funcEmits[c.curFunc] = ""
+			fs := c.funcScope(sc)
+			saved := c.defining
+			c.defining = append(append([]string(nil), saved...), names...)
+			c.walkStmt(cmd.Body, fs, depth, via, nil)
+			c.defining = saved
+			body := c.funcEmits[c.curFunc]
+			delete(c.funcEmits, c.curFunc)
+			c.curFunc = prev
+			c.funcDepth--
+			for _, n := range names {
+				c.funcEmits[n] = body
+			}
+			if prev != "" {
+				// A function defined inside another writes for it too.
+				c.funcEmits[prev] = c.joinEmits(c.funcEmits[prev], body)
+			}
+			// A call runs the body in the caller's shell, so a body
+			// that changes directory or sources a file moves the caller.
+			if why := movedBy(fs); why != "" {
+				for _, n := range names {
+					c.funcMoved(n, why)
+				}
+			}
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
@@ -865,6 +1390,90 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		// Their substitutions ran in the sweep.
 	default:
 		c.unmodelled(sc, via)
+	}
+}
+
+// forItemWrites records the items of a for loop whose body writes the
+// loop variable's value: for f in .niwa/*; do rm "$f"; done writes what the
+// glob matches. The body is probed with the variable standing for a matched
+// file. A loop with no in iterates the positional parameters, each one a
+// shell's -c text binds (bindPositional). A literal item is a write
+// target, and a glob item is one for the gate to expand.
+func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, via string) {
+	wi, ok := cmd.Loop.(*syntax.WordIter)
+	if !ok || wi.Name == nil || c.tripped {
+		return
+	}
+	var items []arg
+	// A bare for loop after a shift the walker didn't follow iterates
+	// words it can't place.
+	lost := !wi.InPos.IsValid() && sc.posFrom > 0
+	if wi.InPos.IsValid() {
+		items = c.evalArgs(wi.Items, sc)
+	} else {
+		// $1 to $# as bound, skipping one only known at run time, or, with
+		// $# unknown, $1 and on until one isn't bound; and $@ when it holds
+		// the match. In a probe with $@ unbound (find -exec sh -c ... {} +,
+		// the match as $0), the parameters are the matched files.
+		count := -1
+		if v, ok := sc.lookup("#"); ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				count = n
+			}
+		}
+		for k := 1; count >= 0 && k <= count || count < 0; k++ {
+			v, ok := sc.lookup(strconv.Itoa(k))
+			if !ok {
+				if count < 0 {
+					break
+				}
+				continue
+			}
+			items = append(items, arg{val: v, literal: true})
+		}
+		at, atOK := sc.lookup("@")
+		switch {
+		case atOK && strings.Contains(at, findMatch):
+			items = append(items, arg{val: at, literal: true})
+		case !atOK && c.probing:
+			items = append(items, arg{val: findMatch, literal: true})
+		}
+	}
+	if len(items) == 0 && !lost {
+		return
+	}
+	name := wi.Name.Value
+	sub := c.probeMatch(func(sub *classifier) {
+		bsc := sub.copy(sc)
+		bsc.setVar(name, findMatch)
+		// Held as a name read fills is, so it stands for the match in a
+		// scope an earlier call broke too.
+		sub.probeRead[name] = bsc
+		sub.walkStmts(cmd.Do, bsc, depth, via)
+	})
+	if c.probing {
+		// A probe around this one fills in the words an item holding the
+		// match may be (unplacedWrites), so it gets the body's globs of the
+		// variable with that item in its place: rm "$f"/*.
+		var held []arg
+		for _, it := range items {
+			if strings.Contains(it.val, findMatch) {
+				held = append(held, it)
+			}
+		}
+		c.fillGlobs(sub.cmds, held)
+	}
+	writes := sub.writesMatch()
+	if lost && (writes || slices.ContainsFunc(sub.cmds, globsMatch)) {
+		c.lostRead = true
+	}
+	if !writes {
+		return
+	}
+	for _, it := range items {
+		if it.literal || it.glob {
+			c.addWrite(it.val, sc, via)
+		}
 	}
 }
 
@@ -909,6 +1518,54 @@ func (c *classifier) loop(sc *scope, body func(*scope)) {
 	sc.written = outer
 }
 
+// loseDir records a directory change the walker doesn't follow, for reason
+// (ReasonSourced, ReasonMovedDir or ReasonMovedJoined, each of which
+// moveRank ranks): the directory is unknown, and a later
+// relative write target is unresolved until a cd to a known directory. The
+// move may also have changed the previous directory and the stack.
+func (s *scope) loseDir(reason string) {
+	s.dirKnown, s.sourced, s.moved, s.movedWhy = false, reason, true, reason
+	if s.sourcedEver == "" {
+		s.sourcedEver = reason
+	}
+	s.homeAt = ""
+	s.forgetMoves()
+}
+
+// backToUnfollowed is a move past what the line itself went through: a cd
+// - or cd ~- with no previous directory the walker saw set, a popd past the
+// stack the line built, a rotating pushd, or zsh's cd +N and -N. It goes to
+// a directory the walker doesn't know, which may be any the line was in, a
+// protected one included. A later relative write target is unresolved: for the first
+// sourced file or other unfollowed move earlier in the line when there was
+// one, and otherwise for ReasonMovedJoined when the move follows another on
+// one list of plain commands joined by && (classifier.chain, oldSet), or
+// ReasonMovedDir.
+func (s *scope) backToUnfollowed(joined bool) {
+	why := s.sourcedEver
+	switch {
+	case why != "":
+	case joined:
+		why = ReasonMovedJoined
+	default:
+		why = ReasonMovedDir
+	}
+	s.loseDir(why)
+}
+
+// movedBy reads the scope eval text, a trap handler or a function body was
+// walked in: the reason its run leaves the caller's directory unfollowed, or
+// "" when the text neither changes directory nor sources a file.
+func movedBy(walked *scope) string {
+	switch {
+	case walked.movedWhy != "":
+		return walked.movedWhy
+	case walked.moved:
+		return ReasonMovedDir
+	}
+	return ""
+}
+
 // forgetChanges makes dst forget what after changed relative to entry.
 func forgetChanges(dst, entry, after *scope) {
 	if after.broken {
@@ -919,6 +1576,23 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
 		dst.dirKnown = false
+	}
+	if after.homeAt != entry.homeAt {
+		dst.homeAt = ""
+	}
+	// A pass that changes the previous directory or the stack leaves either
+	// unknown for the next pass and after the loop.
+	if after.oldSet != entry.oldSet || after.old != entry.old {
+		dst.oldSet = false
+	}
+	if after.stackBroken != entry.stackBroken || !slices.Equal(after.stack, entry.stack) {
+		dst.stackBroken = true
+	}
+	if after.oldWritten {
+		dst.oldWritten = true
+	}
+	if after.stackWritten {
+		dst.stackWritten = true
 	}
 	for k, v := range after.gitCfg {
 		if ev, ok := entry.gitCfg[k]; !ok || ev != v {
@@ -937,6 +1611,27 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.allexport {
 		dst.allexport = true
+	}
+	if after.ghMoved {
+		dst.ghMoved = true
+	}
+	if after.homeWritten {
+		dst.homeWritten = true
+	}
+	if after.pwdWritten {
+		dst.pwdWritten = true
+	}
+	if after.sourced != "" {
+		dst.sourced = after.sourced
+	}
+	if after.sourcedEver != "" && dst.sourcedEver == "" {
+		dst.sourcedEver = after.sourcedEver
+	}
+	if after.moved {
+		dst.moved = true
+	}
+	if after.movedWhy != "" {
+		dst.movedWhy = after.movedWhy
 	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
@@ -958,39 +1653,168 @@ func (c *classifier) itemsText(wi *syntax.WordIter, sc *scope) string {
 // funcScope is the scope a function body is walked in. The body runs at a
 // call, with the variables, directory and git configuration of that point,
 // which the text may change after the definition, so no variable from the
-// definition's scope resolves and the directory is unknown. Assignments in
-// the body itself still resolve for later uses in the body.
+// definition's scope resolves and the directory is unknown. HOME is one of
+// those variables, and a call may set it (HOME=/x f), so the body's home
+// isn't known either. Assignments in the body itself still resolve for
+// later uses in the body.
 func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.vars = map[string]string{}
 	n.broken = false
 	n.dirKnown = false
+	n.homeAt = ""
+	n.homeWritten = true
+	n.pwdWritten = true
 	if c.funcCfgUnknown {
 		n.cfgUnknown = true
 	}
 	return n
 }
 
+// pipeFilters pass the lines they read on, some of them, in another order or
+// cut down: what a find prints still names files under its paths after them.
+var pipeFilters = map[string]bool{
+	"sort": true, "uniq": true, "grep": true, "egrep": true, "fgrep": true, "rg": true,
+	"head": true, "tail": true, "tee": true, "cat": true, "tac": true, "sed": true,
+	"cut": true, "tr": true,
+}
+
 // walkBinary walks a list (&&, ||) or a pipeline.
 func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via string, in *stdin) {
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
+		c.captured++
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
-		out := c.pipeOutput(b.X, sc)
-		c.walkStmt(b.Y, c.copy(sc), depth, via, out)
+		c.captured--
+		out := c.pipeOutput(b.X, sc, in)
+		last := c.copy(sc)
+		c.walkStmt(b.Y, last, depth, via, out)
+		// zsh runs a pipeline's last command in this shell (bash does
+		// under lastpipe), so a directory it changes may be the line's.
+		if why := movedBy(last); why != "" {
+			sc.loseDir(why)
+		}
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()
 		}
 	default:
+		// The left of && and || is a condition: a list there is no chain.
+		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
+		c.cond--
 		c.walkStmt(b.Y, sc, depth, via, nil)
 	}
+}
+
+// emitted is Command.Emits for the simple command call of statement s:
+// the source text an echo, print or printf writes (after any command,
+// builtin or exec prefix), or the here-document and here-string bodies any
+// command reads, when that output goes to a file, a pipe or a substitution
+// (captured, or an output redirect of s), or "" otherwise. A command
+// reading a body counts as writing it out too when it has an operand,
+// which could name the file it writes (tee "$F", dd of="$F",
+// cp /dev/stdin "$F").
+func emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
+	args := call.Args
+	for len(args) > 0 && prefixWords[args[0].Lit()] {
+		args = args[1:]
+		for len(args) > 0 && strings.HasPrefix(args[0].Lit(), "-") {
+			args = args[1:]
+		}
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	name := args[0].Lit()
+	if name == "" {
+		return ""
+	}
+	out := captured || stdoutRedirected(s.Redirs)
+	var words []syntax.Node
+	switch foldName(path.Base(name)) {
+	case "echo", "print", "printf":
+		for _, a := range args[1:] {
+			words = append(words, a)
+		}
+	}
+	bodies := false
+	for _, r := range s.Redirs {
+		switch {
+		case (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil:
+			words, bodies = append(words, r.Hdoc), true
+		case r.Op == syntax.WordHdoc && r.Word != nil:
+			words, bodies = append(words, r.Word), true
+		}
+	}
+	if bodies {
+		for _, a := range args[1:] {
+			if !strings.HasPrefix(a.Lit(), "-") {
+				out = true
+				break
+			}
+		}
+	}
+	if !out || len(words) == 0 {
+		return ""
+	}
+	p := syntax.NewPrinter()
+	var b strings.Builder
+	for i, w := range words {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		// Writing to a strings.Builder can't fail.
+		_ = p.Print(&b, w)
+	}
+	return b.String()
+}
+
+// prefixWords run the words after them (and their options) as the command.
+var prefixWords = map[string]bool{"command": true, "builtin": true, "exec": true, "nocorrect": true, "noglob": true}
+
+// stdoutRedirected reports whether rs send standard output anywhere but
+// the terminal: to a file (>, >>, >|, &>, <>) or to another descriptor
+// (>&3).
+func stdoutRedirected(rs []*syntax.Redirect) bool {
+	for _, r := range rs {
+		if r.N != nil && r.N.Value != "1" {
+			continue
+		}
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
+			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob, syntax.DplOut:
+			return true
+		}
+	}
+	return false
+}
+
+// execRedirect reports whether s is a bare exec whose redirects send
+// standard output elsewhere: every command after it in the list writes
+// there.
+func execRedirect(s *syntax.Stmt) bool {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	return ok && len(call.Args) == 1 && call.Args[0].Lit() == "exec" && stdoutRedirected(s.Redirs)
 }
 
 // pipeOutput is what the left side of a pipeline writes, when it is literal
 // text: echo or printf with literal words, or cat of a literal
 // here-document. Anything else is unknown output.
-func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
+//
+// The text is only approximated (words joined with a space, only \n
+// converted), so output whose run-time form could differ from it is unknown
+// too: printf whose format holds a % directive or a backslash escape other
+// than \n, and echo or print output holding any backslash, which bash's
+// xpg_echo, sh's echo, zsh's echo and print can read as an escape. Without
+// that, printf 'gh pr m%s 1' erge | sh would be read as the two halves.
+//
+// The names a find prints are only known at run time, but they are under
+// the paths it searches (findPaths), and a filter stage after it (sort,
+// grep, head, tee, ...) passes them on: in is what the stage reads.
+func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
+		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
+	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return &stdin{literal: false}
@@ -1000,12 +1824,15 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 		return &stdin{literal: false}
 	}
 	name := foldName(path.Base(argv[0].val))
+	if pipeFilters[name] && in != nil && len(in.findPaths) > 0 {
+		return &stdin{literal: false, findPaths: in.findPaths}
+	}
 	switch name {
 	case "echo", "print":
 		var parts []string
 		lit := true
 		for _, a := range argv[1:] {
-			if !a.literal {
+			if !a.literal || strings.Contains(a.val, `\`) {
 				lit = false
 			}
 			if strings.HasPrefix(a.val, "-") && len(parts) == 0 && len(a.val) <= 3 {
@@ -1017,13 +1844,22 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 	case "printf":
 		var parts []string
 		lit := true
-		for _, a := range argv[1:] {
+		args := argv[1:]
+		if len(args) > 0 && args[0].literal && args[0].val == "--" {
+			args = args[1:]
+		}
+		if len(args) == 0 || !args[0].literal || !plainPrintfFormat(args[0].val) {
+			lit = false
+		}
+		for _, a := range args {
 			if !a.literal {
 				lit = false
 			}
 			parts = append(parts, a.val)
 		}
 		return &stdin{text: strings.ReplaceAll(strings.Join(parts, " "), `\n`, "\n"), literal: lit}
+	case "find", "gfind":
+		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
 		if len(argv) == 1 {
 			for _, r := range s.Redirs {
@@ -1041,6 +1877,16 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 	return &stdin{literal: false}
 }
 
+// plainPrintfFormat reports whether printf prints format as it stands, apart
+// from \n: no % directive and no other backslash escape. An option (-v, or a
+// format starting with -) isn't plain either.
+func plainPrintfFormat(format string) bool {
+	if strings.HasPrefix(format, "-") || strings.Contains(format, "%") {
+		return false
+	}
+	return !strings.Contains(strings.ReplaceAll(format, `\n`, ""), `\`)
+}
+
 // sweep walks every command and process substitution in the statement's own
 // words: arguments, assignment values, redirect targets, unquoted
 // here-document bodies, case subjects and patterns, loop words, arithmetic
@@ -1054,10 +1900,14 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 		case *syntax.Stmt:
 			return x == s
 		case *syntax.CmdSubst:
+			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.captured--
 			return false
 		case *syntax.ProcSubst:
+			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.captured--
 			return false
 		case *syntax.ParamExp:
 			// zsh flags that evaluate text: (e) expands the value again,
@@ -1084,12 +1934,30 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 				(x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull) {
 				c.paramAssign(x, sc, depth, via)
 			}
+			// A positional parameter the walker can't place may hold any
+			// of the words the shell was given: whether the text writes
+			// one is asked once it's read (unplacedWrites).
+			if x.Param != nil && lostPositional(sc, x.Param.Value) {
+				c.lostRead = true
+			}
 			// ${!x} reads the variable x's value names, subscript and all.
 			// An unknown x stays unresolved by design: its value may name
 			// a($(cmd)). ${!a[@]} and ${!prefix*} list names instead.
 			if x.Excl && x.Param != nil && x.Names == 0 && x.Index == nil {
-				if v, ok := sc.lookup(x.Param.Value); !ok || hasSubstText(v) {
+				// x naming $# (n=#; ${!n}) is unresolved as ${!#} is when
+				// the count isn't known, and with an operator.
+				v, ok := sc.lookup(x.Param.Value)
+				if !ok || hasSubstText(v) {
 					c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+				} else if v == "#" {
+					if _, ok := c.paramValue(x, sc); !ok {
+						c.unresolved(ReasonEvalSink, c.catalog(), nil, sc, via)
+					}
+				} else if _, plain := indirectName(x, sc); positionalName(v) && (!plain || lostPositional(sc, v)) {
+					// x naming a positional parameter reads it, and with an
+					// operator (${!n:-x}) the walker gives no value for it,
+					// so it isn't placed either.
+					c.lostRead = true
 				}
 			}
 			// An indexed array's subscript and a slice are arithmetic.
@@ -1274,6 +2142,8 @@ func (c *classifier) arithTarget(t syntax.ArithmExpr, sc *scope, via string) {
 	}
 	if isName(name) {
 		c.specialAssign(name, sc, via)
+	} else {
+		sc.noteWrite("")
 	}
 }
 
@@ -1511,6 +2381,7 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 	// A quoted or expanded NAME=value can set any variable, IFS included.
 	// A literal one ("v=text") assigns its text, for arithVerdict.
 	c.ifsSet = true
+	c.noteHome(v)
 	if name, val, ok := strings.Cut(v, "="); ok && info.literal {
 		name, _, _ = strings.Cut(name, "[")
 		c.noteValue(name, val)
@@ -1675,6 +2546,21 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	} else {
 		sc.unsetVar(name)
 	}
+	if c.probing {
+		// A copy of the matched file (g=$f, f="$1") is still the match
+		// once read or shift breaks the scope's values, as the name read
+		// filled is. Only a literal value without it, assigned where it
+		// surely runs (probeHold) in the scope the copy was made in, ends
+		// the copy: one in a subshell, a pipeline, a $( ), a condition, an
+		// and-or list, a case arm, a loop or a function body may not run
+		// or doesn't reach the copy, and an unknown value may be the match.
+		switch {
+		case strings.Contains(v, findMatch):
+			c.probeRead[name] = sc
+		case info.literal && c.probeHold == 0 && c.probeRead[name] == sc:
+			delete(c.probeRead, name)
+		}
+	}
 	c.execVar(name, v, info, sc, depth, via)
 }
 
@@ -1783,6 +2669,7 @@ type arg struct {
 	val     string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
+	tilde   bool // see wordInfo.tilde
 	via     string
 	// base is the file-name part (after the last /) and baseLit whether it
 	// is literal even when the directory part isn't.
@@ -1794,6 +2681,13 @@ type arg struct {
 	hasQual bool
 	// procSubst: see wordInfo.
 	procSubst bool
+	// oneField: the word is one word whatever its run-time parts hold: a
+	// literal, or one whose expansions are all quoted and none of them
+	// makes several words ("$X", not $X, "$@" or $(cmd)).
+	oneField bool
+	// last: find's {} before +, one or more matched files that end the
+	// command's words.
+	last bool
 }
 
 type wordInfo struct {
@@ -1809,6 +2703,36 @@ type wordInfo struct {
 	// procSubst: the word holds a process substitution, <(...) or >(...),
 	// which names a pipe carrying text the line makes.
 	procSubst bool
+	// tilde: the word starts with a ~ prefix tilde expansion couldn't
+	// expand, or is an argument with a ~ after NAME= (assignTilde). Where
+	// the word is a write target, write operand or cd target, that is
+	// unresolved (tildeUnresolved); anywhere else it is read as written.
+	tilde bool
+	// fields: the word holds a quoted expansion that makes any number of
+	// words ("$@", "${a[@]}", "${!p@}"), see quotedFields. split: it holds
+	// an unquoted expansion or substitution the walker can't resolve, which
+	// the shell splits into any number of words.
+	fields bool
+	split  bool
+}
+
+// quotedFields reports whether double-quoted parts hold an expansion that
+// makes any number of words, none included: "$@", "${@:2}", "${a[@]}" and
+// "${!prefix@}". "$*" and "${a[*]}" make one.
+func quotedFields(parts []syntax.WordPart) bool {
+	for _, p := range parts {
+		x, ok := p.(*syntax.ParamExp)
+		if !ok || x.Length {
+			continue
+		}
+		if x.Names != 0 || x.Param != nil && x.Param.Value == "@" && x.Index == nil {
+			return true
+		}
+		if w, ok := x.Index.(*syntax.Word); ok && w.Lit() == "@" {
+			return true
+		}
+	}
+	return false
 }
 
 // evalArgs evaluates a command's words. A word with an unquoted brace
@@ -1819,6 +2743,9 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
 		v, active, info := c.wordParts(w, sc)
+		if c.opts.HomeOf != nil && assignTilde(v, active) {
+			info.tilde = true
+		}
 		// An unquoted expansion that comes out empty makes no word, in
 		// bash and zsh alike: `x=; $x gh pr merge 1` runs gh.
 		if v == "" && !info.fixed {
@@ -1897,7 +2824,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
-		out = append(out, arg{val: v, glob: true, via: info.via})
+		out = append(out, arg{val: v, glob: true, tilde: info.tilde, via: info.via})
 	default:
 		out = append(out, finishArg(v, active, info, c.zsh))
 	}
@@ -1906,7 +2833,9 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 
 func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	info.glob = info.glob || scanGlob(v, active, zsh)
-	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via, procSubst: info.procSubst}
+	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, tilde: info.tilde, via: info.via, procSubst: info.procSubst}
+	// An unquoted run-time part may split into several words or none.
+	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
 	}
@@ -1926,7 +2855,136 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 		info.glob = true
 	}
 	a := finishArg(v, active, info, c.zsh)
-	return a.val, wordInfo{literal: a.literal, glob: a.glob, via: a.via, base: a.base, baseLit: a.baseLit}
+	return a.val, wordInfo{literal: a.literal, glob: a.glob, tilde: a.tilde, via: a.via, base: a.base, baseLit: a.baseLit}
+}
+
+// tildePrefix expands the tilde prefix that starts s, a word's first literal
+// part with its active mask, and returns the home it names and the length
+// of the prefix (the ~ and the name after it, up to the first /). only says
+// the part is the word's only one, so a prefix with no / ends at the word's
+// end. A bare ~ is the line's home (homeDir) and ~+ the current directory
+// when it is known and the line hasn't written PWD. It reports false when tilde expansion is off
+// (Options.HomeOf nil) or the prefix can't be expanded: a quoted or escaped
+// character in it, a prefix running into a later part, ~-, ~N, a name HomeOf
+// doesn't know, or a home that isn't known or isn't an absolute path.
+func (c *classifier) tildePrefix(s string, mask []bool, only bool, sc *scope) (string, int, bool) {
+	if c.opts.HomeOf == nil {
+		return "", 0, false
+	}
+	n := strings.IndexByte(s, '/')
+	if n < 0 {
+		if !only {
+			return "", 0, false
+		}
+		n = len(s)
+	}
+	for _, m := range mask[:n] {
+		if !m {
+			return "", 0, false
+		}
+	}
+	name := s[1:n]
+	var home string
+	switch {
+	case name == "":
+		h, ok := c.homeDir(sc)
+		if !ok {
+			return "", 0, false
+		}
+		home = h
+	case name == "+":
+		// ~+ is the shell's $PWD, which is the directory the walker follows
+		// until the line writes PWD.
+		if sc == nil || !sc.dirKnown || sc.pwdWritten {
+			return "", 0, false
+		}
+		home = sc.dir
+	case validLoginName(name):
+		h, ok := c.opts.HomeOf(name)
+		if !ok {
+			return "", 0, false
+		}
+		home = h
+	default:
+		return "", 0, false
+	}
+	if !path.IsAbs(home) {
+		return "", 0, false
+	}
+	home = path.Clean(home)
+	if home == "/" && n < len(s) {
+		// ~/x with a home of / is /x, not //x.
+		home = ""
+	}
+	return home, n, true
+}
+
+// homeDir is the directory a bare ~ or cd names in sc: Options.Home until
+// the line writes HOME, then HOME's value in sc when it is a known absolute
+// path. ok is false when tilde expansion is off or the home isn't known.
+func (c *classifier) homeDir(sc *scope) (string, bool) {
+	if c.opts.HomeOf == nil {
+		return "", false
+	}
+	home := c.opts.Home
+	if sc != nil && sc.homeWritten {
+		v, ok := sc.lookup("HOME")
+		if !ok {
+			return "", false
+		}
+		home = v
+	}
+	if !path.IsAbs(home) {
+		return "", false
+	}
+	return path.Clean(home), true
+}
+
+// tildeUnresolved records a write target, write operand or cd target whose
+// ~ prefix can't be expanded (arg.tilde).
+func (c *classifier) tildeUnresolved(sc *scope, via string) {
+	c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonTilde, Dir: sc.dirOrEmpty(), Via: via})
+}
+
+// assignTilde reports whether v, an argument word with its active mask,
+// reads as NAME=value with an active ~ right after the = or after an active
+// : in the value. bash expands such a ~ in any argument and zsh doesn't
+// (without magic_equal_subst), so the word's value isn't one both agree on.
+func assignTilde(v string, active []bool) bool {
+	eq := strings.IndexByte(v, '=')
+	if eq < 1 || !isName(v[:eq]) {
+		return false
+	}
+	for i := 0; i <= eq; i++ {
+		if !active[i] {
+			return false
+		}
+	}
+	for i := eq + 1; i < len(v); i++ {
+		if v[i] == '~' && active[i] && (v[i-1] == '=' || v[i-1] == ':' && active[i-1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// validLoginName reports whether name can be a login name after ~: a letter,
+// digit or underscore first (so ~+, ~- and a leading - are out), then
+// letters, digits, ., _ and -, and not all digits (zsh reads ~N as a
+// directory-stack entry).
+func validLoginName(name string) bool {
+	if name == "" || isDigits(name) {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		case (r == '.' || r == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // wordParts concatenates a word's parts. active marks the bytes the shell
@@ -1960,11 +3018,24 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			// a long literal can be copied far past its own size.
 			c.grow(0, len(x.Value))
 			s, mask := unescapeUnquoted(x.Value)
-			b.WriteString(s)
-			active = append(active, mask...)
 			if i == 0 && len(mask) > 0 && mask[0] && s[0] == '~' {
+				if home, n, ok := c.tildePrefix(s, mask, len(w.Parts) == 1, sc); ok {
+					// The expanded home is text, never syntax: a glob
+					// character in it doesn't expand.
+					c.grow(0, len(home))
+					write(home, false)
+					b.WriteString(s[n:])
+					active = append(active, mask[n:]...)
+					continue
+				} else if c.opts.HomeOf != nil {
+					// Unresolved only where the word is a write target,
+					// write operand or cd target (tildeUnresolved).
+					info.tilde = true
+				}
 				info.glob = true // tilde expansion
 			}
+			b.WriteString(s)
+			active = append(active, mask...)
 		case *syntax.SglQuoted:
 			c.grow(0, len(x.Value))
 			if x.Dollar {
@@ -1980,6 +3051,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				write(x.Value, false)
 			}
 		case *syntax.DblQuoted:
+			if quotedFields(x.Parts) {
+				info.fields = true
+			}
 			v, sub := c.dblValue(x.Parts, sc)
 			if !sub.literal {
 				info.literal = false
@@ -1998,6 +3072,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 				continue
 			}
 			info.literal = false
+			info.split = true
 			write(NonLiteral, false)
 		case *syntax.ExtGlob:
 			info.glob = true
@@ -2013,6 +3088,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		case *syntax.CmdSubst, *syntax.ArithmExp:
 			// Run-time text; the sweep walks what it runs.
 			info.literal = false
+			info.split = true
 			write(NonLiteral, false)
 		default:
 			c.unmodelled(sc, "")
@@ -2162,12 +3238,114 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 // distribute the value, so it doesn't stand for one word: they are
 // non-literal (zshPrefixed), like any other expansion with an operator.
 func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
-	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
-		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
-		zshPrefixed(p) {
+	if c.probing {
+		if v, ok := c.probeParam(p, sc); ok {
+			return v, true
+		}
+	}
+	if t, ok := indirectName(p, sc); ok {
+		return sc.lookup(t)
+	}
+	name, ok := plainName(p)
+	if !ok {
 		return "", false
 	}
-	return sc.lookup(p.Param.Value)
+	if v, ok := sc.lookup(name); ok {
+		return v, true
+	}
+	if c.readHome && name == "HOME" {
+		return c.homeDir(sc)
+	}
+	return "", false
+}
+
+// probeParam is what a parameter stands for in a probe (probeWrites): a
+// positional parameter nothing binds ($2 under find -exec ... {} +, $1
+// after shift) or a variable read filled is the matched file, and so is
+// any expansion of one, or of a variable holding the match, that still
+// names a file (${1%.x}, ${f#./}). So is ${!n} with an operator (${!n:-x})
+// where n names a positional parameter, bound or not, since the walker
+// gives no value for one. A length, a set test or a list of names is no
+// file.
+func (c *classifier) probeParam(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if t, ok := indirectName(p, sc); ok {
+		return c.probeName(t, sc)
+	}
+	if p.Excl && p.Param != nil && p.Names == 0 && p.Index == nil {
+		if v, ok := sc.lookup(p.Param.Value); ok && positionalName(v) {
+			return findMatch, true
+		}
+	}
+	if p.Param == nil || p.Excl || p.Length || p.IsSet || p.Names != 0 {
+		return "", false
+	}
+	return c.probeName(p.Param.Value, sc)
+}
+
+// indirectName returns the parameter a plain ${!name} reads: name's value,
+// when that is a known parameter name ($#, a digit string, @, * or an
+// identifier). Any operator, subscript or a value that isn't such a name
+// gives false, and the expansion stays an eval sink.
+func indirectName(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if !p.Excl || p.Param == nil || p.Names != 0 || p.Index != nil || p.Length || p.Width || p.IsSet ||
+		p.Flags != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil || len(p.Modifiers) > 0 || zshPrefixed(p) {
+		return "", false
+	}
+	v, ok := sc.lookup(p.Param.Value)
+	if !ok || !isParamName(v) {
+		return "", false
+	}
+	return v, true
+}
+
+// isParamName reports a parameter name ${!x} may hold: digits, #, @, * or
+// an identifier.
+func isParamName(v string) bool {
+	switch {
+	case v == "#" || v == "@" || v == "*":
+		return true
+	case v != "" && isDigits(v):
+		return true
+	}
+	for i, r := range v {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return v != ""
+}
+
+// probeName is probeParam for the parameter name.
+func (c *classifier) probeName(name string, sc *scope) (string, bool) {
+	v, ok := sc.lookup(name)
+	switch {
+	case c.probeRead[name] != nil, !ok && positionalName(name):
+		return findMatch, true
+	case ok && strings.Contains(v, findMatch):
+		return v, true
+	}
+	return "", false
+}
+
+// lostPositional reports a positional parameter, or $#, the walker can't
+// place (scope.posFrom).
+func lostPositional(sc *scope, name string) bool {
+	if sc.posFrom == 0 {
+		return false
+	}
+	switch {
+	case name == "#" || name == "@" || name == "*":
+		return true
+	case name != "" && isDigits(name):
+		n, err := strconv.Atoi(name)
+		return err != nil || n >= sc.posFrom
+	}
+	return false
+}
+
+// positionalName reports $1, $2, ..., $@ and $*.
+func positionalName(name string) bool {
+	return name == "@" || name == "*" || name != "0" && name != "" && isDigits(name)
 }
 
 // zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes, a nested
@@ -2400,4 +3578,73 @@ func pickVia(outer, inner string) string {
 		return outer
 	}
 	return inner
+}
+
+// firstCall returns the call that runs first on a parsed line when nothing
+// can run before it: the leftmost call of the first statement, followed
+// through the left side of &&, || and a pipeline only. It returns nil when
+// that call has an assignment prefix or no words, when the first statement
+// or any statement on the way is a coprocess or carries a redirect whose
+// word or here-document expands (its substitution runs first), or when
+// the leftmost command is anything but a call (a loop, a group, a
+// subshell, an if, a function, time, an arithmetic command and the rest).
+func firstCall(f *syntax.File) *syntax.CallExpr {
+	if f == nil || len(f.Stmts) == 0 {
+		return nil
+	}
+	s := f.Stmts[0]
+	for {
+		if s == nil || s.Coprocess {
+			return nil
+		}
+		for _, r := range s.Redirs {
+			if !plainWord(r.Word) || !plainWord(r.Hdoc) {
+				return nil
+			}
+		}
+		switch cmd := s.Cmd.(type) {
+		case *syntax.CallExpr:
+			if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 || equalsWord(cmd.Args[0]) {
+				return nil
+			}
+			return cmd
+		case *syntax.BinaryCmd:
+			s = cmd.X
+		default:
+			return nil
+		}
+	}
+}
+
+// equalsWord reports whether w opens with a literal "=", zsh's =cmd, which
+// zsh replaces with the path it finds cmd at: the word as typed is not the
+// bare name a role entry names.
+func equalsWord(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) == 0 {
+		return false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	return ok && strings.HasPrefix(lit.Value, "=")
+}
+
+// plainWord reports whether w, when present, expands nothing: it is made
+// only of literal text, single-quoted text and double-quoted literal text.
+func plainWord(w *syntax.Word) bool {
+	if w == nil {
+		return true
+	}
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, q := range p.Parts {
+				if _, ok := q.(*syntax.Lit); !ok {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

@@ -126,6 +126,29 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     And the dispatch instance's authority record holds '"applied_by": "dispatch"'
     And the dispatch instance's authority record holds '"source": "workspace"'
 
+  # With no terminal, no agent variable and no caller key, niwa can't tell a
+  # scheduled job from a process an agent session detached. The dispatch runs
+  # and holds nothing; asking for a role by name is refused. The machine
+  # setting that lets such a caller through is read from the account's own
+  # home, which the sandbox's HOME isn't, so a unit test covers it.
+  @critical
+  Scenario: a dispatch from a caller with no terminal runs and holds no authority
+    Given a config repo "ws" exists with authority fixture "root-share"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --role closer" from the workspace root with no controlling terminal
+    Then the exit code is not 0
+    And the error output contains "no controlling terminal"
+    And the error output contains "[global] unattended_person_commands"
+    When I run "niwa dispatch hello-task --detach" from the workspace root with no controlling terminal
+    Then the exit code is 0
+    And the error output contains "the dispatch holds no authority"
+    And the error output contains "[global] unattended_person_commands"
+    And the dispatch instance's authority record holds '"level": "strict"'
+    And the dispatch instance's authority record holds '"parent_session_source": "stripped"'
+    And the worker's resource attributes hold "niwa.authority.level=strict,niwa.authority.grant=none"
+
   Scenario Outline: a dispatch refused at authority resolution leaves nothing behind
     Given a config repo "ws" exists with authority fixture "<fixture>"
     When I run niwa init from config repo "ws"
@@ -301,7 +324,7 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
       | r8a    | strict     |
       | strict | autonomous |
 
-  Scenario: the record survives apply, a machine config change and another dispatch, and goes with reset
+  Scenario: the record survives apply, a machine config change and another dispatch, and comes back after reset
     Given a config repo "ws" exists with authority fixture "r8a"
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -320,7 +343,7 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     And the remembered authority record is byte-for-byte unchanged
     When I run "niwa reset {instance} --force" against the remembered instance
     Then the exit code is 0
-    And the remembered instance has no authority record
+    And the remembered authority record is byte-for-byte unchanged
 
   Scenario: a grant or a level changes nothing a dispatch writes into its instance
     Given a config repo "ws" exists with authority fixture "r8a"

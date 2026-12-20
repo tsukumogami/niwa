@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -109,6 +109,7 @@ type testState struct {
 	gitServer           *localGitServer      // local bare-repo server for offline clone tests
 	repoURLs            map[string]string    // name → file:// URL for repos created by localGitServer
 	githubFake          *tarballFakeServer   // GitHub API fake (per-scenario; spawned lazily)
+	reviewFake          *reviewFakeGitHub    // the review-request GitHub fake, when a scenario started one
 	infisicalFake       *infisicalFakeServer // Infisical management REST double (per-scenario; spawned lazily)
 	pathPrefix          string               // dir prepended to $PATH for niwa subprocesses (e.g. a fake claude)
 	sharedBinDir        string               // dir always prepended to $PATH holding hermetic stubs (e.g. a fake infisical)
@@ -178,6 +179,14 @@ type testState struct {
 	// retask is what the retask scenarios remember between steps; see
 	// retask_steps_test.go.
 	retask *retaskScenario
+
+	// authorityChangeNoted holds the worker's two authority record copies
+	// as a niwa authority change scenario noted them; see
+	// authority_change_steps_test.go.
+	authorityChangeNoted map[string][]byte
+	// authorityChangeKeys are the caller keys a scenario bound to kept
+	// dispatches' sessions, by kept name.
+	authorityChangeKeys map[string]string
 
 	// authority is what the dispatch-authority scenarios remember between
 	// steps; see dispatch_authority_steps_test.go.
@@ -273,14 +282,32 @@ func setState(ctx context.Context, s *testState) context.Context {
 	return context.WithValue(ctx, stateKey, s)
 }
 
-// TestFeatures is the godog entry point. It's skipped when NIWA_TEST_BINARY
-// isn't set so plain `go test ./...` doesn't try to invoke a missing binary;
-// the Makefile's test-functional target sets NIWA_TEST_BINARY after building.
-func TestFeatures(t *testing.T) {
+// functionalBinary returns NIWA_TEST_BINARY for a test that runs the niwa
+// binary. With it unset, the test can't run a scenario: under CI (CI or
+// GITHUB_ACTIONS set) that fails the test, so a CI command that runs the
+// package without the binary can't pass as if the suite had run; elsewhere
+// the test skips with a line saying the suite didn't run, so a developer's
+// `go test ./...` stays green without hiding it. The CI unit commands and
+// make test-authority's unit step leave the binary tests out by name with
+// -skip, since the functional jobs run them with the binary.
+func functionalBinary(t *testing.T) string {
+	t.Helper()
 	binPath := os.Getenv("NIWA_TEST_BINARY")
-	if binPath == "" {
-		t.Skip("NIWA_TEST_BINARY not set; run via 'make test-functional'")
+	if binPath != "" {
+		return binPath
 	}
+	if runningInCI() {
+		t.Fatal("no functional scenario ran: NIWA_TEST_BINARY unset; run the suite with 'make test-functional'")
+	}
+	t.Skip("functional suite not run: NIWA_TEST_BINARY unset")
+	return ""
+}
+
+// TestFeatures is the godog entry point. Without NIWA_TEST_BINARY it fails
+// under CI and skips elsewhere (functionalBinary); the Makefile's
+// test-functional target sets NIWA_TEST_BINARY after building.
+func TestFeatures(t *testing.T) {
+	binPath := functionalBinary(t)
 
 	absBin, err := filepath.Abs(binPath)
 	if err != nil {
@@ -288,27 +315,55 @@ func TestFeatures(t *testing.T) {
 	}
 	binPath = absBin
 
+	// NIWA_TEST_PATHS is a colon-joined list of feature files, each of which
+	// may carry a godog line filter (features/a.feature:12). A malformed value
+	// stops the test here, before godog runs a scenario.
 	paths := []string{"features"}
 	if p := os.Getenv("NIWA_TEST_PATHS"); p != "" {
-		paths = strings.Split(p, string(os.PathListSeparator))
+		parsed, err := parseFeaturePaths(p)
+		if err != nil {
+			t.Fatalf("NIWA_TEST_PATHS: %v", err)
+		}
+		paths = parsed
 	}
 
+	// Strict fails a scenario on an undefined or pending step, which godog
+	// otherwise lets pass. The live-agent gates skip with a reason instead of
+	// going pending, so Strict trips only on a step that really didn't run.
 	opts := &godog.Options{
 		Format:   "pretty",
 		Paths:    paths,
 		TestingT: t,
+		Strict:   true,
 	}
 	if tags := os.Getenv("NIWA_TEST_TAGS"); tags != "" {
 		opts.Tags = tags
 	}
 
+	record := newRunRecord(exemptions, expectedSkips)
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			// First, so a scenario whose own Before hook fails is counted.
+			record.hooks(ctx)
 			initializeScenario(ctx, binPath)
 		},
 		Options: opts,
 	}
-	if suite.Run() != 0 {
+	code := suite.Run()
+	// The records go to stdout unindented, so `grep '^exempt:'` and
+	// `grep '^skipped:'` find them in a -v log; t.Log would prefix each line.
+	// Only a run with no path or tag filter selects every scenario, so only
+	// it can call an entry whose scenario wasn't selected stale.
+	reportOpts := reportOptions{
+		full:   os.Getenv("NIWA_TEST_PATHS") == "" && os.Getenv("NIWA_TEST_TAGS") == "",
+		ci:     runningInCI(),
+		goos:   runtime.GOOS,
+		getenv: os.Getenv,
+	}
+	for _, problem := range record.report(os.Stdout, reportOpts) {
+		t.Error(problem)
+	}
+	if code != 0 {
 		t.Fatal("functional tests failed")
 	}
 }
@@ -454,6 +509,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// Commands
 	ctx.Step(`^I run "([^"]*)"$`, iRun)
 	ctx.Step(`^I run "([^"]*)" from workspace "([^"]*)"$`, iRunFromWorkspace)
+	ctx.Step(`^I run "([^"]*)" from workspace "([^"]*)" with no terminal$`, iRunFromWorkspaceWithNoTerminal)
 	ctx.Step(`^I run "([^"]*)" from workspace root$`, iRunFromWorkspaceRoot)
 	ctx.Step(`^I source the bash wrapper and run "([^"]*)" from workspace "([^"]*)"$`, iSourceWrapperAndRunFromWorkspace)
 	ctx.Step(`^I source the bash wrapper and run "([^"]*)"$`, iSourceWrapperAndRun)
@@ -652,6 +708,12 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerLaunchEnvironmentSteps(ctx)
 	registerLaunchPluginsSteps(ctx)
 	registerRetaskSteps(ctx)
+	registerWakePassSteps(ctx)
+	registerWakeChecksSteps(ctx)
+	registerWakeLimitsSteps(ctx)
+	registerWakeDialogSteps(ctx)
+	registerWakeLaunchSteps(ctx)
+	registerWakeAlertSteps(ctx)
 	registerRetaskUmaskSteps(ctx)
 	registerWaitHoldSteps(ctx)
 	registerModeCallerSteps(ctx)
@@ -660,6 +722,10 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerWatchDocumentReviewSteps(ctx)
 	registerWatchDecideSteps(ctx)
 	registerWatchStagingSteps(ctx)
+	registerWatchSessionRolesSteps(ctx)
+	registerReviewHeadSteps(ctx)
+	registerHandRemovalSteps(ctx)
+	registerUnlistedDirSteps(ctx)
 	registerSessionVetSteps(ctx)
 	registerDispatchAuthoritySteps(ctx)
 	registerLineageStoreSteps(ctx)
@@ -667,9 +733,14 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerAuthorityResumeSteps(ctx)
 	registerAuthorityGateSteps(ctx)
 	registerAuthorityCheckSteps(ctx)
+	registerAuthorityPassOnSteps(ctx)
 	registerAuthorityCaptureSteps(ctx)
 	registerAuthorityBlockSteps(ctx)
 	registerAuthorityNeverWiderSteps(ctx)
+	registerAuthorityChangeSteps(ctx)
+	registerAuthorityChangeDispatcherSteps(ctx)
+	registerAuthorityChangeNoticeSteps(ctx)
+	registerAuthorityChangeRestoreSteps(ctx)
 	registerKeepAliveSteps(ctx)
 
 	// --- vault failure handling: seeding and counting the shared infisical
@@ -738,6 +809,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// workspace check, sessions and --json on dispatch, retask and resume
 	// print ---
 	registerProgramResultsSteps(ctx)
+	registerRetryableRemovalSteps(ctx)
 
 	// --- niwa workspace make: the progress stream, the generated
 	// configuration and the clones it leaves ---
@@ -749,4 +821,12 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 
 	// --- the over command's contract, answered by stub commands ---
 	registerOverCommandSteps(ctx)
+
+	// --- the keep record: holds, named files and the brief's time ---
+	registerKeepRecordSteps(ctx)
+	registerKeptSetSteps(ctx)
+	registerDiscardSteps(ctx)
+
+	// --- registry entries a destroy or config unset registry leaves ---
+	registerDestroyRegistrySteps(ctx)
 }

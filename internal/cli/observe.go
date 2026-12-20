@@ -18,13 +18,14 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -315,8 +316,10 @@ also refuses without --guard-reads-wake-record, your statement that
 shirabe's question guard on this host reads niwa's wake record. niwa
 doesn't verify that statement. Don't arm before the guard reads the wake
 record, and disarm if it stops reading it: a woken worker could otherwise
-open a question the guard lets through as a typed turn. Don't arm a host
-whose dispatched workers run without sandbox write restrictions either.
+open a question the guard lets through as a typed turn. On a host whose
+dispatched workers run without sandbox write restrictions, a worker can
+rewrite the wake ledger and clear its own limit history; arm doesn't
+refuse such a host, so decide whether that risk is acceptable first.
 
 When the record and the flag pass, arm shows a code on the controlling
 terminal and goes on only once you type it. Then it writes
@@ -436,13 +439,13 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // observerConfig is the watcher's configuration without its runner: the
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
-// Transcript names a session's transcript the way attach names it; JobsDir
+// Transcript finds a session's transcript (transcriptPathFor); JobsDir
 // and DaemonLog are the runner's files in Claude Code's config directory,
 // under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
-	answers := &observerAnswers{home: home}
+	answers := &observerAnswers{home: home, log: log}
 	jobsDir := jobsDirFor(home)
 	orphan := newOrphanFacts(jobsDir)
 	return observe.Config{
@@ -452,7 +455,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Log:   log,
 		Trees: observerTrees(home, pathEnv),
 		Transcript: func(m observe.Marker) string {
-			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
+			// Not Deep: this runs for every session on every pass, so it
+			// never lists Claude Code's project folders. The watcher makes
+			// its own checks on the path it gets.
+			return transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
@@ -469,10 +475,15 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		WakeLedgered: observerWakeLedgered,
 		// The workspace's answering commands (answers.go), asked only
 		// about a session the table would get moving.
-		Answers:       answers.decide,
-		AnswersActive: answers.active,
-		PassBegin:     answers.begin,
-		PassEnd:       answers.end,
+		Answers: answers.decide,
+		Mode:    answers.mode,
+		// The workspace's needs read, asked before the table about a
+		// session whose mode reads auto (answers_needs.go).
+		Needs:          answers.needs,
+		NeedsConnected: answers.needsConnected,
+		AnswersActive:  answers.active,
+		PassBegin:      answers.begin,
+		PassEnd:        answers.end,
 		// The orphan path's facts for an idle worker (observe_orphan.go)
 		// and the workspace's question-owner command (answers.go). They
 		// only read: the orphan path records what it would send and sends

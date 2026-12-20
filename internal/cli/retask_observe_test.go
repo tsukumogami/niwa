@@ -313,7 +313,7 @@ func TestRetaskObserveAdmitHeldPrompt(t *testing.T) {
 		permissionPrompt(rf, s)
 		writeHoldRecord(t, rf.root, resumeTestSessionID, "waiting on the owner's answer", holdTestSetAt)
 	}
-	admit := func() retaskCaller { c := observeCaller(); c.AdmitHeldPrompt = true; return c }
+	admit := func() retaskCaller { c := observeCaller(); c.AdmitHeld = admitNoQuestion; return c }
 
 	t.Run("a held session on a permission prompt is retasked", func(t *testing.T) {
 		rf := newRetaskFixture(t, held)
@@ -376,7 +376,7 @@ func TestRetaskObserveAdmitHeldPrompt(t *testing.T) {
 		rf.assertNoAction(t)
 	})
 
-	t.Run("an unreadable hold refuses held-for-person", func(t *testing.T) {
+	t.Run("an unreadable hold refuses hold-unreadable", func(t *testing.T) {
 		rf := newRetaskFixture(t, permissionPrompt)
 		rf.writeTranscriptLines(t, promptLines()...)
 		if err := os.MkdirAll(workspace.HoldDir(rf.root), 0o700); err != nil {
@@ -386,7 +386,7 @@ func TestRetaskObserveAdmitHeldPrompt(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := retaskCore(context.Background(), observeView(t, rf), admit())
-		assertRefusal(t, err, resumeTestSessionID, retaskHeldForPerson)
+		assertRefusal(t, err, resumeTestSessionID, retaskHoldUnreadable)
 		rf.assertNoAction(t)
 	})
 }

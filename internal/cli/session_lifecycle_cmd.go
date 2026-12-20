@@ -233,13 +233,19 @@ func runSessionCreate(cmd *cobra.Command, args []string) error {
 	// install failure is surfaced but does not unwind the worktree (it can
 	// be re-synced later).
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, cmd.ErrOrStderr())
+	written, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, nil, cmd.ErrOrStderr())
 	if err != nil {
+		// No baseline is recorded: the worktree holds part of niwa's install,
+		// and a removal keeps it until a re-sync records one.
 		return fmt.Errorf("niwa: error: installing content into worktree %s (the worktree exists; re-sync it later): %w", sessionID, err)
 	}
 	// Reported on stderr so --json mode's stdout object stays the only thing
 	// on stdout, exactly as the content-file lines below are suppressed there.
 	reportWorktreeSetup(cmd.ErrOrStderr(), worktreePath, &setup)
+
+	// Record the ignored files niwa just installed, as the WorktreeCreate
+	// hook does, so a removal reads them as niwa's.
+	recordIgnoredBaseline(cmd.ErrOrStderr(), instanceRoot, sessionID, worktreePath)
 
 	// --json mode emits a single stable object and suppresses the human
 	// summary / content-file lines. The landing-path side effects below still
@@ -264,6 +270,8 @@ func runSessionCreate(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "session: created %s at %s\n", sessionID, worktreePath)
 		printWorktreeContentFiles(cmd, written)
 	}
+
+	noticeWorktreeSwitch(cmd.ErrOrStderr(), worktreePath)
 
 	if err := validateLandingPath(worktreePath); err != nil {
 		return err
@@ -317,11 +325,13 @@ func runSessionApply(cmd *cobra.Command, args []string) error {
 	}
 
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(instanceRoot, state.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, cmd.ErrOrStderr())
+	var delivered []string
+	written, err := applyContentToWorktree(instanceRoot, state.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, nil, cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("niwa: error: re-syncing content into worktree %s: %w", sessionID, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), state.WorktreePath, &setup)
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), instanceRoot, sessionID, state.WorktreePath, slices.Concat(written, delivered))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "session: applied %s at %s\n", sessionID, state.WorktreePath)
 	printWorktreeContentFiles(cmd, written)
@@ -366,7 +376,7 @@ func reportWorktreeSetup(stderr io.Writer, worktreePath string, result *workspac
 	}
 }
 
-func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch string, setup *workspace.SetupResult, stderr io.Writer) ([]string, error) {
+func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch string, setup *workspace.SetupResult, delivered *[]string, beforeHooks func() error, stderr io.Writer) ([]string, error) {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
@@ -389,7 +399,7 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 	// or setup diagnostic reaches the same place every other message from the
 	// command does -- and can be observed by a test rather than escaping to the
 	// process's own stderr.
-	opts := workspace.WorktreeApplyOptions{Stderr: stderr, Setup: setup}
+	opts := workspace.WorktreeApplyOptions{Stderr: stderr, Setup: setup, DeliveredSkills: delivered, BeforeWorktreeHooks: beforeHooks}
 
 	// Decision 9: record the same worktree-delegation configuration the clone
 	// carries, so a worktree's settings do not drift from its clone's. The
@@ -590,10 +600,25 @@ func canonicalizeWorktreePath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return filepath.Clean(resolved)
 	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return filepath.Clean(abs)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
 	}
-	return filepath.Clean(path)
+	// A path that is gone resolves through its nearest existing ancestor,
+	// so it is spelled as the same directory was while it existed.
+	var rest []string
+	for dir := filepath.Clean(abs); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		rest = append([]string{filepath.Base(dir)}, rest...)
+		if resolved, rerr := filepath.EvalSymlinks(parent); rerr == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...)
+		}
+		dir = parent
+	}
+	return filepath.Clean(abs)
 }
 
 func runSessionDestroy(cmd *cobra.Command, args []string) error {
@@ -689,7 +714,7 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 				filepath.Clean(target.mapping.InstancePath), target.mapping.SessionID)
 			return nil
 		}
-		return destroySessionWorktrees(cmd, instanceDir, *target.mapping, worktree.StdGitInvoker{})
+		return destroySessionWorktrees(cmd, instanceDir, *target.mapping)
 	}
 
 	return destroyOneWorktree(cmd, scope.instanceDir, target.worktreeID)
@@ -700,9 +725,18 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 // session-resolved teardown prints the enriched one, because only there does
 // a caller need to know which worktrees of which instance were removed.
 //
-// It passes the discarding remover, as before, except on a forced destroy of
-// an Active session whose worktree directory is already gone. There
-// judgeGoneWorktree first judges the session branch against the proof
+// Without --force, an Active session whose worktree directory is confirmed
+// gone (handleGoneActive) is settled first: its record is ended with no
+// verdict and no git call, and its branch and admin directory stay. An
+// unreadable path keeps the record and exits 1. This is separate from the
+// forced "already gone" path below. Otherwise the worktree is judged by the
+// removal rule (worktreeVerdict): a kept worktree prints its kept line and
+// stays, its record Active, and the command exits 1; otherwise DestroySession
+// runs with the SweptWorktree the rule returned as git invoker and remover.
+//
+// The forced path passes the discarding remover, as before, except on a
+// forced destroy of an Active session whose worktree directory is already
+// gone. There judgeGoneWorktree first judges the session branch against the proof
 // remotes and keeps it, with the record Active, unless it is fully held,
 // git positively answers that it doesn't exist, or the session's repository
 // is positively absent from the instance. Those go on with
@@ -715,12 +749,51 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		return err
 	}
 	gone := judged.gone
-	var remover worktree.WorktreeRemover = worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}}
-	if gone {
-		remover = worktree.GoneWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{},
-			BranchAbsent: judged.branchAbsent, RepoAbsent: judged.repoAbsent}
+	var state worktree.SessionLifecycleState
+	// Without --force an active worktree whose directory is confirmed gone
+	// is ended by handleGoneActive below, before any verdict. Otherwise it
+	// is judged by the removal rule
+	// first and removed through what the rule judged; a kept one stays with
+	// its record active. A terminal record (or one that can't be read) goes
+	// on to DestroySession below, which returns it unchanged (or the read
+	// error) with no git call, as before.
+	var active *worktree.SessionLifecycleState
+	if !sessionDestroyForce {
+		if st, readErr := worktree.ReadSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), sessionID); readErr == nil && st.Status == worktree.SessionStatusActive {
+			active = &st
+		}
 	}
-	state, err := worktree.DestroySession(context.Background(), instanceRoot, sessionID, sessionDestroyForce, worktree.StdGitInvoker{}, remover)
+	if active != nil {
+		if verr := worktree.ValidateRecordFields(instanceRoot, active.WorktreePath, active.EffectiveBranchName()); verr != nil {
+			return fmt.Errorf("niwa: error: destroying session %s: %w", sessionID, verr)
+		}
+		switch handleGoneActive(cmd.ErrOrStderr(), instanceRoot, *active) {
+		case goneEnded:
+			if sessionDestroyJSON {
+				return clidoc.Encode(cmd.OutOrStdout(), worktreeDestroyDoc{
+					Schema:    clidoc.KindWorktreeDestroy,
+					SessionID: cleanOrEmpty(sessionID),
+				})
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s\n", sessionID)
+			return nil
+		case goneKept:
+			return &sessionattach.ExitCodeError{Code: 1}
+		}
+		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceRoot, *active, recordedFingerprints(*active), worktreeVerdictDeadline)
+		if swept == nil {
+			return &sessionattach.ExitCodeError{Code: 1}
+		}
+		state, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false, swept, swept)
+		done()
+	} else {
+		var remover worktree.WorktreeRemover = worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}}
+		if gone {
+			remover = worktree.GoneWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{},
+				BranchAbsent: judged.branchAbsent, RepoAbsent: judged.repoAbsent}
+		}
+		state, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, sessionDestroyForce, worktree.StdGitInvoker{}, remover)
+	}
 	if err != nil || (gone && state.BranchDeleteError != "") {
 		// Nothing a release let go was deleted, so its record goes too.
 		takeBackGoneRecord(cmd.ErrOrStderr(), judged)

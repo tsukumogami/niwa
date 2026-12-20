@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -52,6 +54,10 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		return nil, true
 	}
 	review := watchReviewNames(root)
+	// The workspace's mode command, when one is configured, answers for
+	// each session's mode in place of niwa's own record; one gate for the
+	// unit, so the configuration is read once and every ask shares a budget.
+	gate := newAnswerGate(userHomeDir(), answerActBudget)
 	var facts []removal.SessionFacts
 	for _, c := range joinSessionCandidates(workspace.CanonicalPath(root), mine, checkedLaunchRecords(root)) {
 		if ctx.Err() != nil {
@@ -60,20 +66,87 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		if c.Mapping == nil || review[c.Mapping.SessionID] || (c.Mapping.Handle != "" && review[c.Mapping.Handle]) {
 			continue
 		}
-		act := sessionActivity(c, now)
+		// The person's last turn is the read the wake pass's quiet period
+		// and wake limit use, so the two can't disagree on who typed.
+		act := activityDoc(lastPersonTurn(c, now))
+		own := sessionModeFact(c.WorkspaceRoot, c)
+		mode := removalMode(own)
+		deleted := sessionDeleted(jobsDir, c)
+		var koto removal.KotoWait
+		if !deleted {
+			// A deleted session keeps nothing, so neither its mode nor its
+			// wait is asked.
+			m := observe.Marker{SessionID: c.SessionID, DispatchID: c.DispatchID, WorkspaceRoot: c.WorkspaceRoot, Instance: c.InstancePath}
+			mode.Answer = removalModeAnswer(gate.mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
+			koto = removalKotoWait(gate, c, now)
+		}
 		facts = append(facts, removal.SessionFacts{
 			ID:                   c.SessionID,
-			Deleted:              sessionDeleted(jobsDir, c),
-			Mode:                 removalMode(sessionModeFact(c.WorkspaceRoot, c)),
+			Deleted:              deleted,
+			Mode:                 mode,
 			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
 			Activity:             removalActivity(act),
 			UnattributedActivity: removalUnattributed(act),
 			// Only an ambiguous claim keeps: the turn it hides read as a
 			// person's, and kept, before resumes were claimed.
 			UnattributedUnreadable: act.UnattributedReason == clidoc.ActivityReasonAmbiguousClaim,
+			KotoWait:               koto,
 		})
 	}
 	return facts, true
+}
+
+// removalKotoWait asks the workspace's waits command about session c's koto
+// wait, as the wake pass does: by the id the session runs under now, the id
+// koto records its wait under. It is asked afresh at each judgment and never
+// taken from the pass's last read. A workspace whose configuration loads and
+// has no waits table asks nothing and keeps nothing, so niwa's own wait
+// record decides as it did before; one whose configuration can't be read is
+// can't tell, which keeps. The ask shares the unit's answer gate, so a gate
+// already spent reads as can't tell too.
+func removalKotoWait(gate *answerGate, c sessionCandidate, now time.Time) removal.KotoWait {
+	if l := gate.load(c.WorkspaceRoot); l.err == nil && !l.cfg.Waits.Configured() {
+		return removal.KotoWait{}
+	}
+	m := observe.Marker{
+		SessionID:     resumedRunningID(c.SessionID, c.InstancePath, c.WorkspaceRoot),
+		DispatchID:    c.DispatchID,
+		WorkspaceRoot: c.WorkspaceRoot,
+		Instance:      c.InstancePath,
+	}
+	return kotoWaitFact(gate.waits(m), now)
+}
+
+// kotoWaitFact is the removal rule's form of a waits read asked at now. The
+// earliest time item's time dates a wait that has one; a time item whose
+// time doesn't parse leaves the wait with no date it can trust, as does a
+// recorded time that doesn't parse.
+func kotoWaitFact(a wake.Answer, now time.Time) removal.KotoWait {
+	switch a.Kind {
+	case wake.NoWait:
+		return removal.KotoWait{}
+	case wake.CantTell:
+		return removal.KotoWait{State: removal.KotoWaitCantTell, Reason: a.Reason, AskedAt: now}
+	}
+	w := removal.KotoWait{State: removal.KotoWaitInEffect, WaitID: a.WaitID, AskedAt: now}
+	if t, err := time.Parse(time.RFC3339, a.RecordedAt); err == nil {
+		w.RecordedAt = t
+	}
+	for _, it := range a.Items {
+		if it.Kind != "time" {
+			continue
+		}
+		w.HasTime = true
+		t, err := time.Parse(time.RFC3339, it.At)
+		if err != nil {
+			w.TimeBad = true
+			continue
+		}
+		if w.TimeAt.IsZero() || t.Before(w.TimeAt) {
+			w.TimeAt = t
+		}
+	}
+	return w
 }
 
 // unitSessionFactsFunc is unitSessionFacts, called through a variable so a

@@ -28,7 +28,8 @@ func ParseCommandRule(s string) (CommandRule, bool) {
 
 // CommandMatch is a command rule that matched a command.
 type CommandMatch struct {
-	// Decision is Deny or Ask: the list the rule came from.
+	// Decision is Deny or Ask, the list the rule came from, or the
+	// authority a [gate.commands.authority] rule names.
 	Decision Decision
 	// Rule is the matched entry's text.
 	Rule string
@@ -74,23 +75,86 @@ func (p Policy) CommandRule(argv []string) (CommandMatch, bool) {
 var BuiltinDenyRules = mustRules("niwa release add", "niwa release withdraw")
 
 // MatchCommand returns every rule the command matches, deny rules first:
-// the declared deny rules, then BuiltinDenyRules, then the ask rules, each
-// list in declared order. A rule that matches only through a glob word comes
-// back with Possible set; one that matches through a run-time word comes
-// back certain (see CommandMatch.Possible).
+// the declared deny rules, then BuiltinDenyRules, then the ask rules, then
+// the authority rules ([gate.commands.authority]), each list in declared
+// order. A rule that matches only through a glob word comes back with
+// Possible set; one that matches through a run-time word comes back certain
+// (see CommandMatch.Possible).
+//
+// An ask rule is left out when an authority rule certainly matches the
+// command and the ask rule's words are the authority rule's words or a
+// leading part of them: with "claude" an ask rule and "claude plugin list"
+// mapped to an authority, claude plugin list is decided by the grant and
+// claude -p by the ask. A deny rule is never left out.
 func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
 	var out []CommandMatch
 	for _, list := range []struct {
 		d     Decision
 		rules []CommandRule
-	}{{Deny, p.Commands.Deny}, {Deny, BuiltinDenyRules}, {Ask, p.Commands.Ask}} {
+	}{{Deny, p.Commands.Deny}, {Deny, BuiltinDenyRules}} {
 		for _, r := range list.rules {
 			if ok, possible := r.match(cmd.Argv, cmd.Patterns); ok {
 				out = append(out, CommandMatch{Decision: list.d, Rule: r.Text, Possible: possible})
 			}
 		}
 	}
-	return out
+	var granted []CommandMatch
+	var grantedRules []CommandRule
+	for _, ar := range p.Commands.Authority {
+		if ok, possible := ar.Rule.match(cmd.Argv, cmd.Patterns); ok {
+			granted = append(granted, CommandMatch{Decision: Decision(ar.Authority), Rule: ar.Rule.Text, Possible: possible})
+			if !possible && ar.Rule.literalMatch(cmd.Argv) {
+				grantedRules = append(grantedRules, ar.Rule)
+			}
+		}
+	}
+	for _, r := range p.Commands.Ask {
+		if coveredBy(r, grantedRules) {
+			continue
+		}
+		if ok, possible := r.match(cmd.Argv, cmd.Patterns); ok {
+			out = append(out, CommandMatch{Decision: Ask, Rule: r.Text, Possible: possible})
+		}
+	}
+	return append(out, granted...)
+}
+
+// literalMatch reports whether the rule matches argv through literal words
+// alone. A run-time word (an expansion, or what xargs adds) matches every
+// rule, so claude "$X" matches claude plugin list; such a match may let the
+// grant decide, but it must not take the command out of an ask rule.
+func (r CommandRule) literalMatch(argv []string) bool {
+	lit := make([]string, len(argv))
+	for i, w := range argv {
+		if w == shellops.NonLiteral {
+			// A word no rule word equals, and not NonLiteral itself.
+			w = shellops.NonLiteral + "\x01"
+		}
+		lit[i] = w
+	}
+	ok, possible := r.match(lit, nil)
+	return ok && !possible
+}
+
+// coveredBy reports whether the ask rule's words, compared with case
+// folded, are the leading words of one of the authority rules.
+func coveredBy(ask CommandRule, rules []CommandRule) bool {
+	for _, r := range rules {
+		if len(ask.Words) > len(r.Words) {
+			continue
+		}
+		same := true
+		for i, w := range ask.Words {
+			if !strings.EqualFold(w, r.Words[i]) {
+				same = false
+				break
+			}
+		}
+		if same {
+			return true
+		}
+	}
+	return false
 }
 
 // Match reports whether the rule certainly matches argv. A
@@ -363,4 +427,44 @@ func CouldBeGated(res shellops.Result, tool string) bool {
 		}
 	}
 	return false
+}
+
+// NiwaDiagnostic reports whether a Bash or Monitor command, classified as
+// CouldBeGated classifies it, only asks niwa why the gate decides as it
+// does: its first simple command is `niwa version` or `niwa gate explain
+// ...`, run with nothing before it, no assignment prefix and every word
+// literal, named as the bare word niwa or as niwaBin (the niwa the gate
+// itself resolves), and every other command in the line is one
+// CouldBeGated would let through (a filter such as jq or head). The line
+// holds no operation and no ref. The caller still fails a line that writes.
+// Neither niwa command changes anything, so a policy that can't load lets
+// them through: they are how a session blocked by that policy reads why.
+func NiwaDiagnostic(res shellops.Result, niwaBin string) bool {
+	if len(res.Operations) > 0 || len(res.Refs) > 0 || len(res.Commands) == 0 {
+		return false
+	}
+	c := res.Commands[0]
+	if !c.First || c.Via != "" || len(c.Assigns) > 0 || len(c.Argv) < 2 {
+		return false
+	}
+	for _, w := range c.Argv {
+		if w == shellops.NonLiteral {
+			return false
+		}
+	}
+	for _, p := range c.Patterns {
+		if p != "" {
+			return false
+		}
+	}
+	if c.Argv[0] != "niwa" && (niwaBin == "" || c.Argv[0] != niwaBin) {
+		return false
+	}
+	switch {
+	case c.Argv[1] == "version":
+	case len(c.Argv) >= 3 && c.Argv[1] == "gate" && c.Argv[2] == "explain":
+	default:
+		return false
+	}
+	return !CouldBeGated(shellops.Result{Commands: res.Commands[1:]}, "Bash")
 }

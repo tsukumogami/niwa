@@ -26,7 +26,12 @@ const (
 	cloneReasonSection = "## Clone reasons"
 	unitStateSection   = "## Unit states"
 	overStateSection   = "## Over states"
+	itemKindSection    = "## Verdict item kinds"
 	exitCodeSection    = "## Exit codes"
+	// wakeUnknownSection is read apart from the reason words, since
+	// config-unreadable is both a refusal word and an unknown reason.
+	wakeUnknownSection = "## Wake unknown reasons"
+	wakeHoldSection    = "## Wake hold reasons"
 )
 
 // pageExitRow matches an exit code table row, whose first cell is the code.
@@ -223,6 +228,55 @@ func TestTheMeaningCheckReportsADifference(t *testing.T) {
 	}
 }
 
+// The wake log's unknown reasons are the page's "Wake unknown reasons"
+// table, word for word and meaning for meaning.
+func TestPageListsEveryWakeUnknownReason(t *testing.T) {
+	lines := pageSection(t, readPage(t), wakeUnknownSection)
+	var pkg []string
+	for _, r := range WakeUnknownReasons() {
+		pkg = append(pkg, r.Word)
+	}
+	compareSets(t, "wake unknown reason", pkg, tableWords(lines))
+	if len(pkg) != 14 {
+		t.Errorf("%d wake unknown reasons, want the 14 the wake pass gives", len(pkg))
+	}
+	onPage := pageRowMeanings(lines)
+	for _, r := range WakeUnknownReasons() {
+		if row, ok := onPage[r.Word]; ok && normalizeMeaning(row) != normalizeMeaning(r.Meaning) {
+			t.Errorf("wake unknown reason %q means %q in internal/clidoc but %q on %s", r.Word, normalizeMeaning(r.Meaning), normalizeMeaning(row), pagePath)
+		}
+	}
+}
+
+// The wake hold reasons are the page's "Wake hold reasons" table, word for
+// word and meaning for meaning, and none is also a retask refusal word.
+func TestPageListsEveryWakeHoldReason(t *testing.T) {
+	lines := pageSection(t, readPage(t), wakeHoldSection)
+	var pkg []string
+	for _, r := range WakeHoldReasons() {
+		pkg = append(pkg, r.Word)
+	}
+	compareSets(t, "wake hold reason", pkg, tableWords(lines))
+	if len(pkg) != 20 {
+		t.Errorf("%d wake hold reasons, want the 20 a wake record or log line can carry", len(pkg))
+	}
+	onPage := pageRowMeanings(lines)
+	for _, r := range WakeHoldReasons() {
+		if row, ok := onPage[r.Word]; ok && normalizeMeaning(row) != normalizeMeaning(r.Meaning) {
+			t.Errorf("wake hold reason %q means %q in internal/clidoc but %q on %s", r.Word, normalizeMeaning(r.Meaning), normalizeMeaning(row), pagePath)
+		}
+	}
+	refusal := map[string]bool{}
+	for _, r := range Reasons() {
+		refusal[r.Word] = true
+	}
+	for _, w := range pkg {
+		if refusal[w] {
+			t.Errorf("wake hold reason %q is also a retask refusal word", w)
+		}
+	}
+}
+
 func TestPageListsEveryRowState(t *testing.T) {
 	page := readPage(t)
 	compareSets(t, "row state", RowStates(), tableWords(pageSection(t, page, rowStateSection)))
@@ -251,6 +305,10 @@ func TestPageListsEveryOverState(t *testing.T) {
 	compareSets(t, "over state", OverStates(), tableWords(pageSection(t, readPage(t), overStateSection)))
 }
 
+func TestPageListsEveryVerdictItemKind(t *testing.T) {
+	compareSets(t, "verdict item kind", VerdictItemKinds(), tableWords(pageSection(t, readPage(t), itemKindSection)))
+}
+
 // The "Each over object:" table on the page lists the over object's JSON
 // fields, no more and no fewer.
 func TestPageListsEveryOverField(t *testing.T) {
@@ -272,6 +330,56 @@ func TestPageListsEveryOverField(t *testing.T) {
 		}
 	}
 	compareSets(t, "over field", jsonFields(reflect.TypeOf(VerdictOver{})), onPage)
+}
+
+// The niwa.watch.draft/v1 section's table lists the document's JSON fields,
+// no more and no fewer, in the struct's order.
+func TestPageListsEveryWatchDraftField(t *testing.T) {
+	checkKindFields(t, KindWatchDraft, jsonFields(reflect.TypeOf(WatchDraft{})))
+}
+
+// The niwa.watch.discard/v1 section's tables list the document's fields, then
+// a review's, and the section names every step and outcome word.
+func TestPageListsEveryWatchDiscardFieldAndWord(t *testing.T) {
+	section := checkKindFields(t, KindWatchDiscard,
+		append(jsonFields(reflect.TypeOf(WatchDiscard{})), jsonFields(reflect.TypeOf(WatchDiscardReview{}))...))
+	for _, word := range append(WatchDiscardSteps(), WatchDiscarded, WatchKept) {
+		if !strings.Contains(section, "`"+word+"`") {
+			t.Errorf("the %s section doesn't name `%s`", KindWatchDiscard, word)
+		}
+	}
+}
+
+// checkKindFields checks that the tables of kind's section list exactly the
+// fields want, in that order, and returns the section's text.
+func checkKindFields(t *testing.T, kind string, want []string) string {
+	t.Helper()
+	lines := strings.Split(readPage(t), "\n")
+	start := -1
+	for i, l := range lines {
+		if l == "### "+kind {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the reference page has no %s section", kind)
+	}
+	var onPage, section []string
+	for _, l := range lines[start:] {
+		if strings.HasPrefix(l, "#") {
+			break
+		}
+		section = append(section, l)
+		if m := regexp.MustCompile("^\\| `([a-z_]+)` \\|").FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+		}
+	}
+	compareSets(t, kind+" field", want, onPage)
+	if strings.Join(want, " ") != strings.Join(onPage, " ") {
+		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
+	}
+	return strings.Join(section, "\n")
 }
 
 // jsonFields is the JSON name of every field of the struct type t.
@@ -445,5 +553,231 @@ func TestRowStatesAreReadApartFromReasons(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("the row-state section doesn't list %q", RowOK)
+	}
+}
+
+// pageRowStarting is the page's table row whose first cell is the backticked
+// word, among those that also contain with.
+func pageRowStarting(page, word, with string) (string, bool) {
+	for _, l := range strings.Split(page, "\n") {
+		if strings.HasPrefix(l, "| `"+word+"` |") && strings.Contains(l, with) {
+			return l, true
+		}
+	}
+	return "", false
+}
+
+// The held loss's check, evidence and paths are each documented in a row that
+// says they appear only on a held loss.
+func TestPageDocumentsTheHeldLossFields(t *testing.T) {
+	page := readPage(t)
+	loss := reflect.TypeOf(Loss{})
+	for _, name := range []string{"Check", "Evidence", "Paths"} {
+		f, ok := loss.FieldByName(name)
+		if !ok {
+			t.Fatalf("Loss has no field %s", name)
+		}
+		word := strings.Split(f.Tag.Get("json"), ",")[0]
+		if _, ok := pageRowStarting(page, word, "Only on a `held` loss"); !ok {
+			t.Errorf("the page has no row for `%s` saying it is only on a `held` loss", word)
+		}
+	}
+	if !strings.Contains(page, "| `held` |") {
+		t.Error("the page's loss kinds don't list `held`")
+	}
+}
+
+// The removal record's waived member is documented, with each field of a
+// waived item named in its row.
+func TestPageDocumentsTheRemovalRecordsWaivedField(t *testing.T) {
+	page := readPage(t)
+	row, ok := pageRowStarting(page, "waived", "")
+	if !ok {
+		t.Fatal("the page has no row for the removal record's `waived` member")
+	}
+	for _, word := range jsonFields(reflect.TypeOf(Waived{})) {
+		if !strings.Contains(row, "`"+word+"`") {
+			t.Errorf("the `waived` row doesn't name its `%s` field:\n%s", word, row)
+		}
+	}
+}
+
+// answerSection is the page's table of the answer each reason that keeps
+// an instance stands for.
+const answerSection = "## Removal answers by reason"
+
+// pageAnswerText is how the page words an answer: the caller-supplied one
+// lists both.
+func pageAnswerText(answer string) string {
+	if answer == AnswerByCaller {
+		return "`" + AnswerHeld + "` or `" + AnswerCouldNotCheck + "`"
+	}
+	return "`" + answer + "`"
+}
+
+// Every reason the code's table maps to an answer is a row of the page's
+// answer table with the same answer, and the page has no other.
+func TestPageListsEveryReasonAnswer(t *testing.T) {
+	lines := pageSection(t, readPage(t), answerSection)
+	var pkg []string
+	for _, r := range ReasonAnswers() {
+		pkg = append(pkg, r.Reason)
+	}
+	compareSets(t, "reason answer", pkg, tableWords(lines))
+	onPage := pageRowMeanings(lines)
+	for _, r := range ReasonAnswers() {
+		if row, ok := onPage[r.Reason]; ok && strings.TrimSpace(row) != pageAnswerText(r.Answer) {
+			t.Errorf("reason %q answers %s in internal/clidoc but %s on %s", r.Reason, pageAnswerText(r.Answer), strings.TrimSpace(row), pagePath)
+		}
+	}
+}
+
+// reasonsThatKeepNothing are the reasons of the commands that remove an
+// instance (cleanup and destroy) that don't keep one: adding a reason to the
+// page's cleanup or destroy rows without an answer or a place here fails
+// TestEveryKeepingReasonHasAnAnswer.
+var reasonsThatKeepNothing = map[string]bool{
+	"usage":             true,
+	ReasonFailed:        true,
+	"agent-unsupported": true,
+	"workspace-unknown": true,
+	"unknown-target":    true,
+	"ambiguous-target":  true,
+	ReasonNotDispatched: true,
+	"invalid-record":    true,
+	"instance-gone":     true,
+	"instance-occupied": true,
+	"transcript-gone":   true,
+	"job-entry-gone":    true,
+	// A wake that can't start.
+	"transcript-dir-gone": true,
+	"hooks-missing":       true,
+	"dir-not-trusted":     true,
+	// A folder or workspace the command couldn't start in.
+	ReasonFolderMissing:    true,
+	ReasonMidRefresh:       true,
+	ReasonNotWorkspaceRoot: true,
+	ReasonNotInWorkspace:   true,
+	ReasonConfigUnreadable: true,
+	ReasonConfigSyntax:     true,
+	ReasonConfigInvalid:    true,
+	// Who the caller is, decided before the instance is looked at.
+	ReasonUnboundSession: true,
+	ReasonSessionContext: true,
+	ReasonCallerUnplaced: true,
+	// Reasons of commands that don't remove an instance but list cleanup
+	// among their commands for the session checks.
+	"held-for-person": true,
+}
+
+// Every reason the page gives to cleanup or destroy has an answer in the
+// code's table, or is named as keeping nothing: a reason added for either
+// command can't skip the decision.
+func TestEveryKeepingReasonHasAnAnswer(t *testing.T) {
+	for _, l := range pageSection(t, readPage(t), reasonSection) {
+		m := pageRowWord.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		cells := strings.Split(strings.Trim(strings.TrimSpace(l), "|"), "|")
+		if len(cells) < 3 {
+			continue
+		}
+		cmds := cells[1]
+		if !strings.Contains(cmds, "cleanup") && !strings.Contains(cmds, "destroy") && !strings.Contains(cmds, "every command") {
+			continue
+		}
+		word := m[1]
+		if _, ok := AnswerOfReason(word); ok {
+			continue
+		}
+		if a, _ := AnswerOfReason(word); a == AnswerByCaller {
+			continue
+		}
+		if !reasonsThatKeepNothing[word] {
+			t.Errorf("reason %q is given to cleanup or destroy on %s but has no answer in internal/clidoc's reason table; add it there and to the %q table, or to reasonsThatKeepNothing", word, pagePath, answerSection)
+		}
+	}
+}
+
+// A reason removed from the code's table, or a row removed from the page,
+// is reported.
+func TestTheAnswerCheckReportsAMissingRow(t *testing.T) {
+	msgs := setDifferences("reason answer", []string{"unpushed-work", "check-failed"}, []string{"unpushed-work"})
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "check-failed") {
+		t.Errorf("a row missing from the page was reported as %v", msgs)
+	}
+	msgs = setDifferences("reason answer", []string{"unpushed-work"}, []string{"unpushed-work", "check-failed"})
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "check-failed") {
+		t.Errorf("a word missing from the code was reported as %v", msgs)
+	}
+	if a, decided := AnswerOfReason("unpushed-work"); a != AnswerHeld || !decided {
+		t.Errorf("unpushed-work answers %q (decided %v), want held", a, decided)
+	}
+	if a, decided := AnswerOfReason("removal-gate"); a != AnswerByCaller || decided {
+		t.Errorf("removal-gate answers %q (decided %v), want the caller's", a, decided)
+	}
+	if _, decided := AnswerOfReason("usage"); decided {
+		t.Error("usage keeps no instance but has an answer")
+	}
+}
+
+// The session listing's dispatch_role row names every word the field takes,
+// and no other.
+func TestPageListsEveryDispatchRole(t *testing.T) {
+	var row string
+	for _, l := range pageSection(t, readPage(t), "## Kinds") {
+		if strings.HasPrefix(l, "| `dispatch_role` |") {
+			row = l
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("%s has no dispatch_role row", pagePath)
+	}
+	// The code spans in the value cell: every odd piece of a split on
+	// backticks.
+	parts := strings.Split(strings.TrimPrefix(row, "| `dispatch_role` |"), "`")
+	var words []string
+	for i := 1; i < len(parts); i += 2 {
+		words = append(words, parts[i])
+	}
+	compareSets(t, "dispatch role", DispatchRoles(), words)
+}
+
+// The session listing's session_role row names every word the field takes,
+// and no other.
+func TestPageListsEverySessionRole(t *testing.T) {
+	var row string
+	for _, l := range pageSection(t, readPage(t), "## Kinds") {
+		if strings.HasPrefix(l, "| `session_role` |") {
+			row = l
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("%s has no session_role row", pagePath)
+	}
+	parts := strings.Split(strings.TrimPrefix(row, "| `session_role` |"), "`")
+	var words []string
+	for i := 1; i < len(parts); i += 2 {
+		words = append(words, parts[i])
+	}
+	compareSets(t, "session role", SessionRoles(), words)
+}
+
+// The page documents --session-role and its two words, and holds neither
+// stale passage, whatever its line breaks.
+func TestPageSessionRoleFilter(t *testing.T) {
+	page := strings.Join(strings.Fields(readPage(t)), " ")
+	for _, p := range StalePassagesAboutReviews {
+		if strings.Contains(page, p) {
+			t.Errorf("%s still holds %q", pagePath, p)
+		}
+	}
+	for _, w := range SessionRoles() {
+		if !strings.Contains(page, "`--session-role "+w+"`") {
+			t.Errorf("%s doesn't document --session-role %s", pagePath, w)
+		}
 	}
 }

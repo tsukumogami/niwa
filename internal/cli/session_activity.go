@@ -10,7 +10,6 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -42,18 +41,41 @@ import (
 // an outside-resume entry claimed (activity.Unattributed), as
 // last_unattributed_at, or the reason it can't tell as unattributed_reason:
 // the same reason as the person's when there is no transcript to read.
+//
+// It is lastPersonTurn in the facts document's form.
 func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
+	return activityDoc(lastPersonTurn(c, now))
+}
+
+// lastPersonTurn is the one read of when a person last typed in session c,
+// or answered a permission prompt there, at now, with the latest
+// unattributed turn the same read found beside it. sessionActivity, the
+// removal keep's activity window and the wake pass's quiet period and wake
+// limit all read it, so none of them can disagree with another on what
+// counts as a person typing. A turn the session-state ledger claims, a wake
+// or a retask among them, is never a person's.
+//
+// An agent other than Claude reads unknown with agent-unsupported; a
+// transcript that isn't there or can't be read, unknown with no-transcript;
+// both for the unattributed turn too.
+func lastPersonTurn(c sessionCandidate, now time.Time) (person, unattributed activity.Activity) {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
-		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported, UnattributedReason: clidoc.ActivityReasonAgentUnsupported}
+		u := activity.Activity{State: activity.StateUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
+		return u, u
 	}
-	noTranscript := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript, UnattributedReason: clidoc.ActivityReasonNoTranscript}
 	res, ok := scanSessionTranscript(c)
 	if !ok {
-		return noTranscript
+		u := activity.Activity{State: activity.StateUnknown, Reason: clidoc.ActivityReasonNoTranscript}
+		return u, u
 	}
 	st, err := workspace.ReadSessionState(c.WorkspaceRoot, c.SessionID)
 	known := err == nil || errors.Is(err, fs.ErrNotExist)
-	a, u := resolveActivity(res, now, st, known)
+	return resolveActivity(res, now, st, known)
+}
+
+// activityDoc is the facts document's form of a person's activity a and the
+// latest unattributed turn u.
+func activityDoc(a, u activity.Activity) clidoc.Activity {
 	var doc clidoc.Activity
 	switch a.State {
 	case activity.StateAt:
@@ -80,7 +102,7 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 	if c.InstancePath == "" {
 		return activity.Result{}, false
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""), activity.MaxRead)
 	if err != nil {
 		return activity.Result{}, false
 	}
@@ -263,7 +285,7 @@ func sessionPersonTyped(c sessionCandidate, now time.Time) bool {
 	if c.InstancePath == "" {
 		return false
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID), activity.MaxRead)
+	res, err := activity.Scan(sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, ""), activity.MaxRead)
 	if err != nil {
 		return false
 	}

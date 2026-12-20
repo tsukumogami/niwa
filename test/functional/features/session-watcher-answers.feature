@@ -70,7 +70,7 @@ Feature: a workspace's answer commands can hold a session the watcher would move
     Then the session watcher's next pass decides "would-act" with reason "nobody-there" for session "a5a5a5a5-0000-4000-8000-000000000001" on "waiting on a permission prompt"
 
   @critical
-  Scenario: a leave_standing command that fails leaves the session
+  Scenario: a leave_standing command that fails can't tell and leaves the session standing
     Given a fake claude for dispatch with session "a5a5a5a5-0000-4000-8000-000000000002"
     When I run "niwa dispatch fail-me --detach" from the workspace root
     Then the exit code is 0
@@ -90,7 +90,7 @@ Feature: a workspace's answer commands can hold a session the watcher would move
     And the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "too-soon" for session "a5a5a5a5-0000-4000-8000-000000000002" on "waiting on a permission prompt"
     When the session watcher is restarted with 10 minutes passed since session "a5a5a5a5-0000-4000-8000-000000000002"'s dialog was first seen
-    Then the session watcher's next pass decides "leave" with reason "answer-failed" for session "a5a5a5a5-0000-4000-8000-000000000002" on "waiting on a permission prompt"
+    Then the session watcher's next pass decides "cant-tell" with reason "answer-failed" for session "a5a5a5a5-0000-4000-8000-000000000002" on "waiting on a permission prompt"
     And the newest decision for session "a5a5a5a5-0000-4000-8000-000000000002" names the command ".niwa/answers/down.sh" with detail "the engine is down"
 
   Scenario: a leave_standing command whose answer can't be read is can't tell

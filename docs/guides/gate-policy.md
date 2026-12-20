@@ -75,10 +75,12 @@ the `~/.niwa/` protection below.
 |---|---|
 | `[gate.operations]` | Each catalog operation mapped to an authority (`merge-pr`, `close-issue`, `cut-release`) or a fixed `deny`, `ask` or `allow` |
 | `[gate.commands] deny`, `ask` | Command rules: literal word sequences matched against the start of a command's argv |
+| `[gate.commands.authority]` | Command rules a grant decides, each mapped to an authority (none by default; see [Letting a grant decide a command](#letting-a-grant-decide-a-command)) |
 | `[gate.scripts]` | Script entry points by the authority a run of one needs |
 | `[gate.release] workflows` | The workflows, by file name or display name, that count as release workflows |
 | `[gate.branches] protected` | Branches a push to which is `protected-push` |
 | `[gate.tools]` | Tool-server entries by operation, plus `forge_servers` and `read` |
+| `[gate] sourced_keeps_dir` | Files that only set the environment, so sourcing one keeps the directory a relative write is checked in (base config only) |
 
 How the entries match:
 
@@ -105,6 +107,734 @@ How the entries match:
 - A tool on a `forge_servers` server that matches no gated entry and no
   `read` entry is unresolved.
 
+### Letting a grant decide a command
+
+An ask from a command rule has no authority behind it, so for a dispatched
+session in a mode that doesn't prompt (every detached worker) it's always a
+deny, and no grant can lift it. `[gate.commands.authority]` is the opt-out:
+it maps a command rule to an authority, and a command that rule matches is
+then decided by the session's grant, the way an operation mapped to that
+authority is (the table in [The verdicts](#the-verdicts), by the authority's
+column).
+
+```toml
+[gate.commands.authority]
+"niwa apply"         = "cut-release"
+"claude plugin list" = "cut-release"
+```
+
+With this, a release session holding `cut-release` runs
+`niwa apply --cascade --no-pull` and `claude plugin list --json` under
+`bypassPermissions`. Everything else stays as it was:
+
+- A command an authority rule matches is taken out of each `ask` rule whose
+  words are the same as the authority rule's or a leading part of them, so
+  `"claude"` in `ask` no longer holds `claude plugin list`, but still holds
+  `claude -p ...` and `claude plugin install ...`. An `ask` rule that's
+  longer or different still applies, and every `deny` rule, the built-in
+  ones included, still applies.
+- Only a match through literal words takes a command out of an `ask` rule.
+  `claude "$X"` matches every `claude` rule, so it's still held by the
+  `claude` ask. A match only through a glob word is unresolved, as for any
+  rule, except that a bound session holding the rule's authority gets the
+  grant's decision for it, since its grant covers the command whether or not
+  it matches. It still doesn't take the command out of an `ask` rule.
+- A session without the authority, a record-unusable one, and one whose
+  point is settled by a person or the dispatcher get that column's cell, and
+  the ask rule still turns an ask there to deny.
+- A session niwa didn't dispatch is asked, as the `ask` rule would.
+- The values are authority names only, never `allow`, `ask` or `deny`: the
+  decision stays tied to a grant. With no table, nothing changes.
+
+### Letting a role run an exact command
+
+A role can carry exact command lines beside its authorities. A dispatched
+session holding the role runs each of those lines without being asked, even
+where an `ask` rule covers it:
+
+```toml
+[authority.roles.upkeep]
+authorities = []
+commands    = ["claude plugin list"]
+
+[gate.commands]
+ask = ["claude"]
+```
+
+A session dispatched with `niwa dispatch --role upkeep` runs
+`claude plugin list` with no prompt, and `niwa gate explain` reports it as
+`none` with rule `role:upkeep` and a reason naming the entry. Everything else
+under `claude` is still asked:
+
+| Command | Verdict | Why |
+|---|---|---|
+| `claude plugin list` | `none`, rule `role:upkeep` | the entry, word for word |
+| `claude plugin list --json` | `ask` | an extra word |
+| `claude Plugin list` | `ask` | words compare byte for byte, case included |
+| `/usr/bin/claude plugin list` | `ask` | the command word must be bare, with no path |
+| `X=1 claude plugin list` | `ask` | an environment assignment on the command |
+| `env claude plugin list`, `sh -c 'claude plugin list'` | `ask` | a wrapper or shell text decides what runs |
+| `claude plugin $X`, `claude plugin l*` | `ask` | a word known only at run time |
+| `cd /tmp && claude plugin list`, `true; claude plugin list` | `ask` | something runs before the command |
+| `claude plugin list` with a carriage return anywhere on the line | `ask` | a CR can hide what the line shows |
+| `=claude plugin list` | `ask` | zsh expands `=cmd` to a path |
+
+A role entry matches only the whole command line it names, and only when it
+is the line's first command with nothing run before it: the leftmost command
+of the first statement, reached through `&&`, `||` and the first pipeline
+stage only. A command inside a loop, a function, a subshell, a `{ }` group,
+an `if` or `time`, a later pipeline stage, a command after `;`, `&`, `&&` or
+`||`, and a command whose statement carries a redirect that expands (such as
+`> $(...)`) are asked. Whatever runs earlier on a line can change what a bare
+name runs, in more ways than any list could name, so nothing earlier is
+trusted. It never matches through a word the shell expands, a word `xargs`
+adds, an assignment prefix or a wrapper either. `claude plugin list` and
+`claude plugin list; echo done` lift the first command; `true; claude plugin
+list` doesn't. The rule is about what runs before the command on the line:
+it doesn't see what an earlier command in the session did to `PATH`, the
+working directory or variables such as `NODE_OPTIONS`, `BASH_ENV` and `ENV`
+that change what a program loads, so don't name a command whose behavior one
+of those can change. In a compound line each command is decided on
+its own and the most restrictive verdict wins, so
+`claude plugin list && curl x` is still asked (or denied) for `curl`.
+
+A role entry answers only an `ask` rule. A `deny` rule, the built-in deny
+rules, a `[gate.commands.authority]` rule, an operation such as
+`gh run rerun` or a push, and the unresolved rule decide exactly as they
+would for a session with no role.
+A session that doesn't hold the role, a session whose record can't be used,
+and a session niwa didn't dispatch get no lift, except the one session bound
+at an instance root (see below). The role's commands are read
+from the current config on every call, so removing an entry takes it away
+from a running session at once. Once `niwa authority change` withholds any
+authority from a session, the session keeps its roles but none of their
+commands: the change command can't take a role away, so withholding is how a
+person narrows a running session, and the narrowing covers role commands
+too.
+
+Name only commands that read state. A lifted command still runs whatever it
+runs: an entry that starts configured processes or loads code from the
+working tree lets the session do that unasked. The entry's command word is a
+bare name, and the gate matches the name, not a program: a lifted line runs
+whatever program the session's `PATH` and working directory resolve that name
+to when the line runs, the working directory counting through any relative
+`PATH` entry such as `.`. A session that puts a program of that name earlier
+on its `PATH`, or works in a directory a relative entry finds one in, runs
+that program unasked.
+
+niwa 0.61.0 is the first version that reads a role's `commands`. niwa 0.60.0
+and older refuse a workspace config that holds the key, with
+`invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
+rather than widening anything. niwa 0.62.0 adds the rule that a dispatcher
+hands out only roles it holds, and the machine config's `[[instance_roles]]`
+(see below). On 0.61.0 a session holding no role can still dispatch a worker
+with any declared role, and so with its commands, so update every host to
+0.62.0 before you add one. `niwa authority check` lists the roles a session
+holds and the commands each gives it (see [Roles, the machine and the root
+session](authority-grants.md#roles-the-machine-and-the-root-session)). A
+niwa 0.61.0 `check` has none of those members; a later release adds them.
+
+#### Entries refused at load
+
+niwa checks every role entry once, when it loads the policy, and drops the
+ones that are unsafe or would do nothing. A dropped entry never reaches a
+session, and the rest of the policy still loads: a bad entry never makes a
+gated command fail. Each drop is a diagnostic with a severity and a reason.
+`niwa apply`, `niwa authority policy` and `niwa gate explain` print the
+diagnostics on stderr, and `niwa authority policy` also lists them in its
+output (`role_diagnostics` in `--json`):
+
+```
+warning: base role upkeep entry "gh pr view 1" dropped (error: authority-covered, rule "gh pr view")
+```
+
+| Reason | Severity | The entry |
+|---|---|---|
+| `shell-syntax` | error | holds a word outside `[A-Za-z0-9._,:=@/+-]+`, or a word starting with `~` or `#` (`echo $X`, `ls *`, `gh "pr" checks`, `cat ~/x`) |
+| `apply-pipeline` | error | starts with `niwa`, in any case, and names a command that reaches the apply pipeline (`apply`, `create`, `init`, `reset`, `dispatch`, `watch`, `from-hook`, `resume`, `make`, `retry`), as any later word |
+| `deny-covered` | error | is covered by a `deny` rule or a built-in deny rule (`niwa release add`) |
+| `authority-covered` | error | is covered by a `[gate.commands.authority]` rule; the diagnostic names the rule |
+| `not-liftable` | warning | is in an overlay role and isn't word for word a base `role_liftable` entry |
+| `uncovered` | warning | is covered by no `ask` rule, so it would change nothing |
+| `base-role-redefined` | warning | (a whole role) is an overlay role with a base role's name; the overlay's copy is ignored and the base role stands |
+| `role-liftable-in-overlay` | warning | (a whole list) is a `role_liftable` list in an overlay, which is ignored |
+| `wrong-type` | warning | (a whole role) is an overlay role with a value of the wrong type, such as `commands = 5`, or the overlay's `[authority.roles]` isn't a table; the role is ignored, the diagnostic says what was wrong, and the base roles and the overlay's other roles still load |
+
+A command that reaches the apply pipeline fetches config someone else
+controls and runs repo setup scripts, so no role may run it unasked. That
+covers `niwa dispatch`, `niwa watch`, `niwa resume`, `niwa instance
+from-hook`, `niwa workspace make` and `niwa workspace retry` as well as the
+four apply commands, since each can provision an instance. The check reads an
+annotation on niwa's own commands. A test type-checks the cli package, walks
+what each command's run calls, and fails when a command that can reach the
+pipeline's entry points lacks the annotation, so a new command can't slip
+past it. The walk follows functions kept in struct fields, a run assigned
+after the command is declared, and workspace functions that call the entry
+points themselves. A second test type-checks every other package and fails
+when one uses an entry point, under any import name, and a third fails when
+the built-in list above names a command that doesn't carry the annotation.
+The check matches the command's name as any word after `niwa`, so it
+also drops an entry that only mentions one of those words; that errs on the
+side of asking.
+
+A base role of the wrong type still fails the whole policy, as any invalid
+base value does; only an overlay role is dropped with a warning, so a broken
+overlay can't take the workspace's own roles down.
+
+#### Overlay roles and `role_liftable`
+
+An overlay may add roles of its own under `[authority.roles]`, with
+authorities and commands. It can't change a base role: an overlay role with a
+base role's name is ignored whole. An overlay role's command entries lift
+only when the base config allows them, word for word, in its
+`role_liftable` list:
+
+```toml
+# workspace.toml
+[gate.commands]
+ask           = ["claude"]
+role_liftable = ["claude mcp list", "claude doctor"]
+
+# the overlay
+[authority.roles.fleet]
+authorities = []
+commands    = ["claude mcp list", "claude MCP list"]
+```
+
+`fleet` lifts `claude mcp list`. `claude MCP list` is dropped as
+`not-liftable`, since case counts. Only the base config may set
+`role_liftable`; an overlay's list is ignored with a warning, so an overlay
+can't allow its own entries. Each `role_liftable` entry gets the error checks
+above, and an entry that fails one is dropped from the list. Base roles
+aren't limited by the list: a base role entry an `ask` rule covers lifts
+whether or not `role_liftable` names it.
+
+Role names compare exactly: `niwa dispatch --role Upkeep` is refused when the
+config declares `upkeep`. A personal config (`~/.config/niwa/config.toml`)
+can't add roles or rules: an `authority`, `gate` or `instance_roles` key under
+its `[global]` or `[workspaces.<name>]` is ignored with a warning naming the
+key.
+
+#### Roles for the session bound at an instance root
+
+A session niwa didn't dispatch, such as a chat a person opened at an
+instance root, holds no role. The machine config can give one such session,
+and only one per instance root, the commands of roles the workspace declares.
+Two things have to agree: an `[[instance_roles]]` entry in
+`config.toml`, edited by hand, and a binding a person makes at a terminal.
+
+```toml
+# ~/.config/niwa/config.toml (or $XDG_CONFIG_HOME/niwa/config.toml)
+[[instance_roles]]
+instance         = "/home/me/ws/inst-1"
+instance_created = 2026-03-04T05:06:07Z
+host             = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0"
+roles            = ["upkeep"]
+```
+
+`instance` is the instance root. `instance_created` is the `created` time in
+that root's `.niwa/instance.json`, so an instance made later at the same path
+doesn't inherit the entry. `host` is this host's identity: `gethostuuid` on
+macOS, `/etc/machine-id` on Linux. Elsewhere niwa reads no identity, and no
+entry ever matches. To fill in `host` and `instance_created`, run `niwa
+authority check --json` from a session niwa didn't dispatch at the instance
+root: its `machine` member prints `identity` and `instance_created` as the
+entry needs them. An answer in a dispatched instance has no `machine`.
+`roles` names roles the workspace declares; a role no layer declares is
+skipped with an `unknown-role` warning, and the entry's other roles stand.
+Anything else wrong with the table, in any entry (a missing key,
+an unknown key, a relative path, a value of the wrong type), drops the whole
+table with one `instance-roles-invalid` warning, and the rest of the policy
+loads as before. `niwa config set instance-roles` and `niwa config unset
+instance-roles` only refuse: the table is hand-edited, and every other
+`niwa config` setter keeps its entries when it rewrites the file.
+
+Then, from the instance root, at a terminal:
+
+```
+niwa authority bind-root --session 3c9e8f1a-2b4d-4e6f-8a1b-2c3d4e5f6a7b
+```
+
+It prints the id and binds it only when you type the same id back. It needs a
+terminal on standard input and output, `--session` is required (niwa never
+picks the session itself), and it refuses anywhere but an instance root. The
+binding is `.niwa/root-session.json`, schema `niwa.root-session/v1`, with the
+session id, `bound_at` and the host identity. `niwa authority bind-root
+--clear` removes it.
+
+The bound session gets its roles' commands, lifted past `ask` rules as a
+dispatched session's are, with rule `role:upkeep` and a reason naming the
+machine setting. It gets the commands only, never the roles' authorities. It
+gets them when every one of these holds: the hook payload's session id is the
+bound id, the session carries no dispatch marker (no `NIWA_DISPATCH_MODE` and
+no launch record in the instance), `CLAUDE_PROJECT_DIR` resolves to the
+instance root (an unset one never falls back to the working directory), an
+entry names that root, its `instance_created` and `host` match, and the
+binding's host is this host. niwa reads the binding, `instance.json` and the
+host identity only once the marker, project directory and entry checks pass,
+so a dispatched session, or one at a root no entry names, reads none of them.
+The binding is read only when `.niwa` is a real directory and the file is a
+regular file, not a symlink, owned by you and at most 4 KiB.
+
+The gate denies `niwa authority bind-root` to every session, whatever it
+holds, with rule `builtin:bind-root`. It looks twice. The parsed check finds
+niwa (by file name, in any case) followed by `bind-root`, or by a word that is
+or could be `authority` and then one that could be `bind-root`, so
+`niwa --instance x authority bind-root`, `env -i X=1 niwa ...`,
+`sh -c '...'`, `xargs niwa bind-root` and `niwa $X authority bind-root` are
+all denied. That search stops once a literal word fixes the subcommand path
+somewhere else, since cobra picks the subcommand at the first word that isn't
+a flag. A known top-level subcommand other than `authority` as niwa's first
+word, or a known `authority` subcommand other than `bind-root` right after a
+literal `authority`, means the line can't be `bind-root`, so
+`niwa authority check --session "$SID"`, `niwa gate explain -C $I` and
+`niwa sessions $X` aren't denied by it. The known words are read from niwa's
+own command tree, names and aliases both. A known word after a word that could
+be a flag fixes nothing, since it could be that flag's value:
+`niwa --instance gate authority $Y` is still denied. The bare word `niwa`
+behind a wrapper that runs its words as one program's arguments (`timeout`,
+`env`, `nice`, `nohup`, `stdbuf`, `ionice`, `time`, `command`, `exec`,
+`xargs`) is read the same way from there, when no `authority` comes before it
+and nothing after it holds shell syntax or another `niwa`, so
+`timeout 30 niwa authority check --session "$SID"` isn't denied by it. Behind
+any other wrapper, or written as a path, it isn't. A command GNU `parallel`
+runs gets no such reading: parallel's configuration files can make any of its
+words a replace string, so every word could be anything, and
+`parallel niwa authority check $Y ::: a` is denied. A `parallel` line naming
+`authority` whose options can't be read is denied too, and the reason for
+either says to run niwa directly or through `xargs`, not `parallel`.
+parallel's options can't be read when the line sets a variable parallel
+reads its options, config or shell from (`PARALLEL`, `PARALLEL_HOME`,
+`PARALLEL_CSH`, `PARALLEL_SHELL`, `SHELL`, `XDG_CONFIG_HOME`,
+`XDG_CONFIG_DIRS`, `HOME`), names a `-J` profile, gives an option parallel
+doesn't have or a word starting with `+`, attaches anything but a number to
+`-l` or `-H` (`-l1I`), or gives an option that runs code or re-runs
+parallel: a `{= =}` string, `--rpl`, `--parens`, `--filter`, `--limit`,
+`--ssh`, an `-S` or `--sshlogin` value holding a space, `--sshloginfile`,
+the compress and decompress programs, and `--shebang`. Without `-q`
+parallel joins its command's words with spaces and runs the result in a
+shell, so the gate reads them the same way, as shell text with each replace
+string standing for one input: `parallel echo 'x;gh pr merge 1' ::: a` is
+read as running `gh pr merge`, and a word it can't read there makes the
+line unresolved. Any other command whose
+words could become a niwa line at run
+time is held to the same rule: `authority` followed by a run-time word, as
+in `x authority bind-$X` or `x authority $X`, is denied. The word check
+denies any line holding `bind-root` as a whole word in any case, which
+catches wrappers the classifier doesn't see through (`script`, `timeout`,
+`setsid`, `stdbuf`), and any line where `authority` is followed by a word
+that's only the start of it (`bind-`, `bind-ro`), as in
+`printf 'niwa authority bind-%s' root | sh`. A split shorter than that
+(`printf 'niwa authority b%s' ind-root | sh`) is caught another way: text a
+shell runs is unresolved when printf's format holds a `%` directive or an
+escape other than `\n`, or echo's words hold a backslash, and a line that
+names `authority` and runs unresolved shell text is denied by
+`builtin:bind-root`. Shell text built at run time counts the same: a process
+substitution (`sh <(printf 'niwa authority b%s' ind-root)`) and text `eval`
+runs, on a line that names `authority`, are denied by `builtin:bind-root`
+for every session, not asked as the unresolved rule would ask a session no
+dispatch started. A run that could only be a script file (`sh f`,
+`sh "$F"`, `. "$F"`) is denied the same way only when another command of the
+line writes text naming `authority` where the line could run it: the words
+of an `echo`, `print` or `printf` (after any `command`, `builtin`, `exec`,
+`nocorrect` or `noglob` in front of it), or a here-document or here-string
+any command reads when that command has an output redirect or an operand
+(`cat > "$F" <<EOF`, `tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with
+that output going to a file, another descriptor, a pipe or a substitution
+(`printf ... > f; sh f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`,
+`echo ... >&3 3>"$F"`).
+Standard error is another descriptor, so `>&2` counts: `echo "authority
+check failed" >&2; sh "$SCRIPT"` is denied, and so is a message naming
+`authority` sent with `>&2` on a line whose command word is a variable. The
+output counts as going there when the redirect is on the writer itself, on
+a `{ ...; }`, `( ... )`, `if`, `for`, `while` or `case` around it, on a
+call to a function whose body writes it, or on a bare `exec >"$F"` earlier
+in the same list. That text is read as
+written, so a word in it that expands at run time still counts. `authority`
+in any other command is prose and doesn't count: `git commit -m "fix
+authority check"; "$GO" test ./...`, `echo authority; sh "$SCRIPT"` and
+`gh pr view 1 --json title | grep authority; sh "$SCRIPT"` keep their
+verdicts. A command word a substitution or a variable makes (`$(printf
+...)`, the same in backticks, `x=$(printf ...); $x`, `$X authority b$Z`) is
+denied when `authority` is a whole word of that command before a literal
+word fixes its path and a later word of it is a run-time word or holds
+`bind`, or when another command writes text holding `authority` as a
+space-separated part, as the `printf` format does. So `$GREP authority
+docs`, `$EDITOR authority` and `"$NIWA" authority check` keep their
+verdicts. `authority` as a path component doesn't count either, so `"$GO"
+test ./internal/authority/...` and `$EDITOR internal/authority/check.go`
+keep theirs, and so does `./bin/$X test authority`, whose command word has
+a literal file name. That cost is stated: a line whose command word is a
+variable and that has `authority` followed by a run-time word goes from ask
+to deny for a session no dispatch started, and a line that writes text
+naming `authority` and runs a script goes from none to deny, since such a
+line passed with no verdict before. Writes text here means any of the
+forms above: to a file, a pipe, a substitution, standard error (`>&2`) or
+another descriptor, or a here-document or here-string read by a command
+with an operand. That includes harmless lines such as `echo "see authority
+docs" > notes.txt; sh "$SCRIPT"` and `echo "authority check failed" >&2; sh
+"$SCRIPT"`: they're denied because the gate can't tell the script from the
+text just written. Split such a line into two Bash calls, or run the script
+by a literal path. It also denies
+`grep bind-root docs`, and a line that pipes formatted text naming
+`authority` into a shell; that's the cost of reading the line as written.
+
+These checks don't see every split. A split of the word `authority` itself,
+with the subcommand word split too so no whole or leading part of it shows,
+isn't seen. Nor is `authority` built from a run-time word's source text
+(`$X "$Y"authority b$Z`), or a command word the shell splits on an `IFS` the
+line sets (`IFS=/; Y=niwa/authority/b$Z; $Y`, or `IFS=:` before a
+`$(printf ...)`). These fall to the unresolved rule, which denies a
+dispatched session and asks one no dispatch started, so a person still
+answers. A split word written into a script file by a writer the gate
+doesn't read (`printf -v`, `sed`, `base64 -d`, `rev`, a split `$'...'`)
+and then run as `sh "$F"` is different: the script run alone gives a
+session no dispatch started no verdict at all, not an ask. A writer named by
+a variable (`$ECHO`) gets the unresolved rule's ask for its command word,
+but not the bind deny. The command's own placement check below is the
+backstop for all of these.
+
+The gate reads command lines. What inline interpreter code or a script file
+does is outside what it reads, as it is for every command it guards. So the
+denial above keeps a session from binding itself only as far as the gate can
+read the line. Beyond that, the command's own caller check is what's left: it
+reads the process tree and the environment, so a process detached from the
+agent's tree can pass it.
+
+bind-root stays denied while the policy can't load. None of these checks
+reads the policy, so a `[gate]` table with an error still gives
+`builtin:bind-root` for the command, rather than the failure verdict.
+
+The command doesn't rely on the gate alone. It refuses a caller it places
+as an agent, by an agent's session variables or the caller key, or by a
+`claude` or `codex` process above it, even when standard input and output
+are a terminal, as `script -q /dev/null` gives them. It refuses a caller it
+can't place as a person too, such as one with an ancestor whose process or
+environment couldn't be read, since that ancestor could be an agent; the
+refusal names what niwa saw. The
+binding, the `.niwa` directory holding it, the instance directory and the
+machine config's directory are all gate-write. So are the account home's
+`.config/niwa` and `.claude/sessions`, read from the user database as
+dispatch reads them, even when the hook's `HOME` names somewhere else. See
+[authority-grants.md](authority-grants.md) for which sessions get nothing and
+what a resumed session keeps.
+
+### Letting a role write under a repository's `.niwa`
+
+A repository can keep a `.niwa/` directory of its own, as dot-niwa keeps the
+hooks and config it ships. Every `.niwa/` is a protected path, so a session
+editing that repository's checkout gets `gate-write` on each change. A role's
+`writes` list lets a session holding the role write there:
+
+```toml
+[authority.roles.config-edit]
+authorities = []
+writes      = ["public/dot-niwa/.niwa/hooks/**"]
+```
+
+A session dispatched with `--role config-edit` (or bound at an instance root
+with it through `[[instance_roles]]`) then writes
+`public/dot-niwa/.niwa/hooks/pre.sh` through Bash or the edit tools, and
+`niwa gate explain` reports the write as `none` with rule `role:config-edit`
+and a reason naming the entry. The hook logs it too, though it logs no other
+allowed call (see [The verdict log](#the-verdict-log)).
+
+An entry is a path relative to the instance root, `/`-separated. `*` stands
+for one whole component and `**`, as the last component only, for any
+number of them. Components compare without case, as the protected paths do.
+Each entry must name a `.niwa` component with a path under it, and every
+component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
+an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
+wildcard there would reach a `.niwa` in any repository the instance clones
+later. An entry that's empty, absolute, starts with `~`, names `.` or `..`,
+an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
+any name on the list below is refused at load with a warning naming the
+entry and why, and the rest of the role is kept. Only the base
+`workspace.toml` gives a role `writes`: an overlay role's list is dropped
+with a warning saying so, and older niwa versions (0.64.0 and before) refuse
+a config holding the key, which refuses dispatch rather than widening
+anything.
+
+An entry naming a repository's checkout also covers that repository's niwa
+worktrees under `.niwa/worktrees/`, matched through niwa's own worktree
+record (`.niwa/sessions/`, an active record whose repository is that
+checkout), never by the directory's name. So the entry above lifts
+`.niwa/worktrees/dot-niwa-<id>/.niwa/hooks/pre.sh` too, but not the same path
+in a worktree of another repository, nor in a directory dropped into
+`.niwa/worktrees/` by hand.
+
+A writes entry lifts only a write that is protected by being under a
+repository's `.niwa/` and by nothing else. These are never lifted, whatever
+an entry says, and their reason says no role lifts them:
+
+- anything an anchored protected path covers: the instance's and the
+  workspace root's own `.niwa/`, the home directory's trees, the settings
+  files, the niwa binaries on `PATH`;
+- any `.claude`, `.mcp.json`, `.git` (its config and hooks), `.niwa-launch`,
+  `.niwa-lineage` or `.niwa-lineage-authority` component, and a `.niwa`'s
+  `wake`, `sessions`, `attach.state` or `attach.lock`, at any depth;
+- any `.niwa` component after the first (a worktree's path mapped to its
+  checkout first): a `.niwa` nested inside the lifted one, such as
+  `public/dot-niwa/.niwa/hooks/d/.niwa/x`, is never lifted, and an entry that
+  names one is refused at load;
+- a file that is a hard link to a protected file. Under the instance's and
+  the workspace root's own `.niwa/`, only `authority.json` and
+  `workspace.toml` are compared, so a hard link to another file there isn't
+  noticed;
+- a directory holding any protected name, a symbolic link, or such a hard
+  link anywhere below it, or more than 10,000 entries;
+- a glob, since the shell expands it by its own rules when the line runs;
+- a path with a `..` in it or a symbolic link on its way (see below);
+- an edit tool's path that starts with `~` or has space around it (a
+  no-break space or a byte order mark included), wherever the session stands,
+  since the tool may write somewhere other than the path as given. Where the
+  path without the space is one a role could lift, the reason says to remove
+  the space, and `niwa gate explain` shows it as `path-space`;
+- a write the gate can't place below the instance root.
+
+A path is lifted only when it can mean one place. No part of it below the
+instance root may be a symbolic link, the last name included, and there may
+be no `..` in the path, in the directory the session stands in or in one a
+`cd` on the line names. The same goes for what `mv` moves and for each name a
+copy into a directory creates there. The instance root itself has to be
+written with its links followed. When `/home/me/ws` is a link to `/data/ws`,
+write `/data/ws/inst/public/dot-niwa/.niwa/hooks/pre.sh`: the same path under
+`/home/me/ws` is refused, and so is a relative path from a directory there.
+
+So `../pre.sh` is refused, and so is any path through a link, even where the
+file is one the role could write. The reason then says to write the file's
+full path, with no `..` and no link on the way. A link itself is never
+changed: after `ln -s pre.sh hooks/post.sh`, `rm hooks/post.sh` and a second
+`ln -sf` there are refused, so a person removes or repoints it.
+
+**Use the Write and Edit tools.** They name the one path they write, so a
+role lifts them wherever its entries allow. From Bash, only a short, closed
+list of forms is lifted, because the gate doesn't know every path that an
+arbitrary program, or an option it hasn't listed, can write. Every path
+the command writes has to be under the role's entries, even one nothing else
+protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
+
+| Command | Options | Operands |
+|---------|---------|----------|
+| `tee` | `-a` | paths |
+| `touch` | none | paths |
+| `mkdir` | `-p` | paths |
+| `rm` | `-f`, `-r`, `-R` | paths |
+| `rmdir` | none | paths |
+| `chmod` | `-R` | an octal mode, or a symbolic one starting with `u`, `g`, `o`, `a` or `+`; then paths |
+| `cp` | `-p`, `-f`, `-v`, `-r`, `-R`, `-a` | sources, then the destination |
+| `mv` | `-f`, `-v` | sources, under the entries too since they're removed; then the destination |
+| `install` | `-m MODE`, `-v` | sources, then the destination |
+| `ln` | `-s`, `-f`, `-v` | one source, then the destination |
+| a redirect (`>`, `>>` or `>\|`) | | one path, with no command, or from `echo`, `printf`, `cat`, `jq`, `head`, `tail`, `cut`, `tr` or `grep` |
+
+- The call is that one command. Only `cd <literal directory>` may come before
+  it, joined by `&&`. A second statement, a pipeline, `&`, a compound
+  command, a wrapper such as `env`, a substitution or an assignment means no
+  lift. Run `mkdir -p` as a call of its own first.
+- Options are single letters, separate or grouped, before the operands.
+  `install`'s mode is a word of its own.
+- A path is one fixed word: literal or quoted text with nothing for the shell
+  to expand, or that after a leading `~/`. A glob isn't lifted, as a target
+  or a source: name the files. Quote a name that ends in `~`.
+- The redirect is the command's only write, so `2> err.log` beside it isn't
+  lifted, nor is any output redirect on the commands above it in the table.
+  `2>&1`, `<` and here documents are fine.
+- A variable on the line is a plain `$X` or `${X}`. `printf`'s format is
+  literal text, in single or double quotes, whose only conversions are `%s`,
+  `%b`, `%q` and `%%`. A shell
+  may run code to work out any other form.
+- A copy with one source may name it as one quoted word, such as `"$SRC"`
+  (not for `mv`), when the destination is written as a file, not a directory.
+  A word that starts with a variable needs a `--` before it, since the
+  variable could hold an option. Several sources are each a fixed word, with
+  plain ASCII names, no two the same, and without `-r`, `-R` or `-a`.
+- A copy into an existing directory is judged on each path it creates there
+  (the directory, then the source's name), not on the directory itself, so
+  `hooks/**` covers a copy into `hooks`. A directory source written with a
+  trailing slash may put its contents straight there, so then the entries
+  have to name the directory too. The gate doesn't look at the names inside a
+  directory being copied, or at what `"$SRC"` holds.
+- A directory holding a symbolic link or a protected name isn't lifted as a
+  destination, and nor is a `.niwa` itself. After `ln -s pre.sh
+  hooks/post.sh`, `cp a.sh hooks/` is refused; name the destination file
+  instead, as in `cp a.sh hooks/a.sh`.
+
+With the role above, each of these is lifted as a call of its own:
+
+```bash
+echo 'exit 0' > public/dot-niwa/.niwa/hooks/pre.sh
+printf '%s\n' "$LINE" >> public/dot-niwa/.niwa/hooks/pre.sh
+printf "%s\n" "$X" > public/dot-niwa/.niwa/hooks/a
+jq . a.json > public/dot-niwa/.niwa/hooks/a.json
+tee public/dot-niwa/.niwa/hooks/a.sh < a.sh
+touch public/dot-niwa/.niwa/hooks/a.sh
+mkdir -p public/dot-niwa/.niwa/hooks/n
+cp a.sh public/dot-niwa/.niwa/hooks/
+cp a.sh b.sh public/dot-niwa/.niwa/hooks/
+cp a.sh public/dot-niwa/.niwa/hooks/n/a.sh
+cp -R tmpl public/dot-niwa/.niwa/hooks/new
+cp -- "$SRC" public/dot-niwa/.niwa/hooks/pre.sh
+install -m 755 a.sh public/dot-niwa/.niwa/hooks/a.sh
+ln -s pre.sh public/dot-niwa/.niwa/hooks/post.sh
+mv public/dot-niwa/.niwa/hooks/pre.sh public/dot-niwa/.niwa/hooks/old.sh
+chmod +x public/dot-niwa/.niwa/hooks/pre.sh
+rm public/dot-niwa/.niwa/hooks/pre.sh
+cd public/dot-niwa && cp ../../a.sh .niwa/hooks/
+cd public/dot-niwa/.niwa/hooks && cp ../../../../a.sh .
+```
+
+And each of these is refused:
+
+```bash
+# a glob, or mkdir on the same line
+rm public/dot-niwa/.niwa/hooks/*.sh
+chmod +x public/dot-niwa/.niwa/hooks/*.sh
+cp *.sh public/dot-niwa/.niwa/hooks/
+cp "$D"/*.sh public/dot-niwa/.niwa/hooks/
+mkdir -p public/dot-niwa/.niwa/hooks/n && cp a.sh public/dot-niwa/.niwa/hooks/n/
+# a variable source with no --, into a directory, or beside another
+cp "$SRC" public/dot-niwa/.niwa/hooks/pre.sh
+cp -- "$SRC" public/dot-niwa/.niwa/hooks/
+cp -- "$A" "$B" public/dot-niwa/.niwa/hooks/
+# a variable or printf format that isn't plain
+echo "${X:-y}" > public/dot-niwa/.niwa/hooks/a.sh
+printf '%d\n' "$N" > public/dot-niwa/.niwa/hooks/a.sh
+# a name ending in ~ without quotes, and output redirected more than one way
+rm public/dot-niwa/.niwa/hooks/pre.sh public/dot-niwa/.niwa/hooks/pre.sh~
+echo x &> public/dot-niwa/.niwa/hooks/a.sh
+echo x > public/dot-niwa/.niwa/hooks/a.sh 2> err.log
+# a program or option off the list, and a move from outside the entries
+python3 gen.py > public/dot-niwa/.niwa/hooks/a.sh
+sed -i 's/a/b/' public/dot-niwa/.niwa/hooks/pre.sh
+cp -t public/dot-niwa/.niwa/hooks/ a.sh
+mv a.sh public/dot-niwa/.niwa/hooks/
+```
+
+The refusal of any other Bash write names the option, program or form that
+stopped it and gives this list, the edit tools first. A write refused for
+its path names what would lift it: the declared role whose entry names it, or
+the base `[authority.roles.<name>] writes` key when no entry does, or that no
+role lifts it. A link one command makes doesn't exist yet when the gate
+decides, which is why each write is a call of its own: the gate then decides
+each one against what the earlier one left.
+
+A lifted write is a change to a working tree, not to a live config: since
+`niwa apply` binds the workspace root's config from its source, a hook a
+session edits in a checkout or worktree isn't installed until the change is
+merged and applied from the source. The exception is a config source that
+is a local path or a `file://` URL: `niwa apply` binds that checkout's
+`HEAD`, so a commit there reaches the live config with no review. Don't
+point a workspace's config source at a checkout a role can write. The role's entries are read from the
+current config on every call, as its commands are, and a session judged
+record-unusable gets no lift. A session `niwa authority change` has withheld
+an authority from keeps no writes, as it keeps no role commands.
+
+### Help forms
+
+A command an `ask` rule or a `[gate.commands.authority]` rule would stop
+isn't stopped when it is a help form, in every session, with or without
+roles. The verdict names the rule `help-form`. Deny rules, operations (a
+re-run, a push, a merge) and the unresolved rule are never lifted by one:
+`curl --help` is still denied under a `curl` deny rule.
+
+For niwa's own commands, the check reads niwa's command definitions, so it
+knows which flags take a value and which subcommands exist:
+
+- `--help` or `-h` is a help form when it's a literal word before any `--`
+  and not the value of the flag before it. `niwa apply --help`, `niwa apply
+  -h` and `niwa apply --instance x --help` aren't asked; `niwa apply
+  --instance --help` (where `--help` is the instance name), `niwa apply --
+  --help` and `niwa apply --help=x` are.
+- `--dry-run` is a help form only on a command marked as having a dry run
+  that writes nothing. Today that's `niwa watch schedule install`. Its dry
+  run writes no file, installs no timer and skips the `gh auth token`
+  check. It still does the following:
+  - On Linux it runs the scheduler probe, `systemctl --user
+    show-environment`. On macOS it runs nothing to pick launchd.
+  - It reads the global config, the workspace and the environment it
+    would capture, and looks `niwa` and `gh` up on `PATH`.
+  - Like every niwa command but the gate, it passes through niwa's start-up
+    check. That check starts the session watcher (`niwa observe run`,
+    detached) when a dispatched session's marker has no watcher running, and
+    may print the watch failure notice. A help form doesn't, since `--help`
+    is answered before that check runs.
+
+  A `--dry-run` on any other command is decided as before.
+- A line that gives the help or dry-run flag a value (`--help=`, `-h=` or
+  `--dry-run=`, in any position) or names it twice (`--help --help`, `-h
+  --help`, `--dry-run --dry-run`) is no help form. The flag parser keeps the
+  last value it sees, so `niwa apply --help --help=false` would run `niwa
+  apply` itself; the gate doesn't work the final value out.
+- The subcommand is read from the words right after `niwa`. A flag before a
+  subcommand word, any argument to a command that has subcommands, an
+  unknown flag, a cluster of short flags (`-ji`), and a command that parses
+  no flags of its own all give no help form, since cobra could run a
+  different command than the one the gate read.
+
+For any other tool, the only help form is the two-word line `<tool>
+--help`: `claude --help` isn't asked, but `claude plugin --help`, `claude
+-h`, `claude --model x --help` and `claude --help=x` are. After a positional
+word a launcher passes `--help` on to the program it starts (`docker run img
+--help`, `python x.py --help`), so that form would run the program unasked.
+
+As with a role entry, the command has to be written plainly: a bare command
+word, the first command on the line, with no prefix assignment (`X=1 niwa
+...`), wrapper (`env niwa ...`), `sh -c` text, path (`./niwa`) or word known
+only at run time (`niwa apply $H`). Any of those is decided as before.
+
+Every niwa command that defines `--dry-run` carries the
+`niwa.dry-run-safe` or `niwa.dry-run-unsafe` annotation, and a test fails,
+naming the command, when one has neither. Another test runs each safe dry run
+against a temporary home and workspace on cron, systemd and launchd, and
+fails when any file there changes or an install call is made.
+
+### The verdict-only reap
+
+One `niwa reap` line gets past a `niwa reap` deny rule:
+
+```sh
+niwa reap --verdict-only
+```
+
+It reads every instance's removal verdict and why each one is kept, and
+removes nothing, so a session can ask why instances are kept without being
+able to remove any. The verdict names the rule `reap-verdict-only`. It
+applies in every session, bound or not, under the floor's `niwa reap` rule
+and under a workspace's own `[gate.commands] deny` entry `niwa reap` alike.
+
+The line has to be exactly those three words, with single spaces, and
+nothing else on it; only blank space before or after the line is ignored.
+Each of these is still denied:
+
+- `niwa reap` alone, or with any other flag or argument: `--json`, an
+  instance name, `--no-progress`, `--help`;
+- `--verdict-only` given twice, or given a value (`--verdict-only=true`,
+  `--verdict-only=false`);
+- a word known only at run time or a glob (`niwa reap $F`, `niwa reap
+  --verdict-only *`), quoting, a comment or a line continuation;
+- a second command on the line, before or after it, a pipe or a
+  redirection (`niwa reap --verdict-only > out`);
+- a prefix assignment, a wrapper (`env`, `sudo`, `xargs`, `parallel`,
+  `bash -c`, `eval`) or a path to the binary (`./niwa`).
+
+Only a deny rule whose words are `niwa reap` is lifted. A workspace that
+denies `niwa` outright, or denies `niwa reap --verdict-only` itself, keeps
+the line denied, and an `ask` rule naming `niwa reap` or `niwa` still asks.
+
+A verdict-only reap does ask the workspace's own commands their questions:
+the `[session.before_remove]` command, under the `destroy` step a destroy's
+preflight uses, and the `[session.over]` command. Those are the workspace's
+own commands, so "removes nothing" is a promise about niwa, not about
+what a workspace's command does when asked. niwa itself writes nothing on
+their answers, deletes no instance, trims no build tree and runs no
+`[session.on_reap]` command. A test runs the line against a workspace an
+acting reap clears and fails when niwa removes or changes anything there;
+the only thing a verdict-only pass may leave behind is the empty working
+directory `~/.niwa/w-<key>/scratch` it judges in. A second test runs it
+against a kept unit with an idle build tree an acting reap trims, and
+fails when the tree goes.
+
 ### Layers
 
 The base table, from `workspace.toml`, declares. An overlay's `[gate]` may
@@ -112,7 +842,11 @@ only narrow: an operation can go from `allow` to anything, from `ask` to
 `deny` and from an authority to `deny`, and lists only gain entries. An
 overlay value that would widen is dropped with a warning and the lower
 layer's value stands. The overlay's `[gate.tools] read` list is dropped with
-a warning too, since a read entry lets a call through.
+a warning too, since a read entry lets a call through, and so is any
+`[gate.commands.authority]` entry the base doesn't already map the same way,
+since it would let a grant decide a command an `ask` rule holds. An
+overlay's `sourced_keeps_dir` is dropped with a warning for the same reason:
+the base config alone may set it (see [Protected paths](#protected-paths)).
 
 The machine config, `~/.config/niwa/config.toml`, carries one gate key, the
 exemption described below.
@@ -132,6 +866,18 @@ makes nothing invalid.
 how a workspace pulls the fix. `niwa gate` treats a policy that can't load
 as a failure for any call that could be gated (below).
 
+The gate reads the whole `workspace.toml`, not only `[gate]`, so a problem
+anywhere in the file that stops it loading fails the policy too. One kind of
+problem doesn't: an unknown key in a table where `niwa apply` refuses unknown
+keys only to protect another command (`[session.answers]` and the document
+source's layout under `[watch]`). The gate, `niwa authority check` and
+`niwa authority policy` take such a key as a warning, because a key this niwa
+doesn't know can't change a verdict it decides. That keeps an instance whose
+settings pin an older niwa (`NIWA_BIN`) working after the workspace config
+gains a key a newer niwa added. An unknown key under `[gate]` or
+`[authority]` still fails, since it may be a narrowing the older niwa can't
+read.
+
 ## The operation catalog
 
 | Operation | What it is | Floor mapping | Undispatched default |
@@ -140,7 +886,7 @@ as a failure for any call that could be gated (below).
 | `pr-close` | `gh pr close`, a `gh api` write setting `state=closed` on a pull request, the close mutations, and deleting a remote branch (`git push --delete`, a `:<branch>` refspec, a `gh api` DELETE on `.../git/refs/heads/...`) | `close-issue` | allow |
 | `issue-close` | `gh issue close`, `gh issue transfer`, a `gh api` write setting `state=closed` on an issue, the close and transfer mutations | `close-issue` | ask |
 | `release-create` | `gh release create`, `gh release edit --draft=false`, a `gh api` POST to `.../releases` or a PATCH there setting `draft=false` | `cut-release` | ask |
-| `release-workflow` | `gh workflow run` naming a listed release workflow, a `gh api` POST to that workflow's `dispatches` endpoint | `cut-release` | ask |
+| `release-workflow` | `gh workflow run` naming a listed release workflow, a `gh api` POST to that workflow's `dispatches` endpoint, a re-run of one of its runs (see [Re-runs](#re-runs)) | `cut-release` | ask |
 | `tag-push` | any push of a tag: a `refs/tags/` refspec, `--tags`, `--follow-tags`, `--mirror`, `push.followTags`, a bare name the repository holds as a tag, a `gh api` write creating a tag ref | `cut-release` | allow |
 | `protected-push` | a push naming a `[gate.branches] protected` branch as its destination | `allow` | allow |
 | `force-push` | `--force`, `-f`, `--force-with-lease` or a `+` refspec | `ask` | ask |
@@ -166,8 +912,12 @@ and the like are unresolved operations, covered by the unresolved rule.
 ### Protected paths
 
 A write to the gate's own surface is `gate-write`, denied to every session,
-bound or not, with no binding read. The surface is matched by pattern, so no repo, worktree or
-instance is missed:
+bound or not, with one exception: a write under a repository's own `.niwa/`
+that a `writes` entry of a role the session holds names (see [Letting a role
+write under a repository's
+`.niwa`](#letting-a-role-write-under-a-repositorys-niwa)). The session's
+binding is read only for a write such an entry could lift. The surface is
+matched by pattern, so no repo, worktree or instance is missed:
 
 - any `.claude/settings*.json` and anything under a `.claude/hooks/`,
   `.claude/skills/`, `.claude/commands/` or `.claude/agents/` directory, under
@@ -175,22 +925,344 @@ instance is missed:
   `CLAUDE_CONFIG_DIR`), `~/.claude.json`, every `.mcp.json`, and the plugin
   cache under `~/.claude/plugins/`;
 - every `.niwa/` directory under the workspace root, except the checkouts
-  under `.niwa/worktrees/`, every `.niwa-launch/` directory, `~/.niwa/` (the
-  verdict log included) and `~/.config/niwa/`;
+  under `.niwa/worktrees/` and the briefs under `.niwa/dispatch-briefs/`,
+  every `.niwa-launch/` directory, every `.niwa-lineage-authority/`
+  directory (where the workspace root keeps the copy of each dispatch's
+  launch record: `check` and the gate decide a bound session from it, and
+  `niwa resume` and `niwa reset` restore it, so a session can't add a role
+  to either), every `.niwa-lineage/` directory (the workspace root's lineage
+  store, which `niwa stop`, `niwa cleanup` and `niwa retire` walk the
+  dispatch subtree from and the grant resolver reads, so a session can't
+  rewrite an entry to move another dispatch's sessions into its own subtree;
+  niwa writes the entries itself), `~/.niwa/` (the verdict log included),
+  `~/.config/niwa/` and, when `XDG_CONFIG_HOME` puts the machine config
+  elsewhere, `$XDG_CONFIG_HOME/niwa/` too, and `.config/niwa/` under the
+  account's home from the user database when the hook's `HOME` differs;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots and the shell startup files.
+  shell snapshots, Claude Code's per-process session records
+  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
+  `.claude/`, which niwa places a caller by) and the shell startup files;
+- GNU parallel's configuration, since parallel puts the words there that
+  aren't options before the command it runs, and an `-I` or `--rpl` there
+  rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the
+  profiles `-J` names), `~/.parallelrc` and `~/.config/parallel/`, each
+  under the hook's `HOME` and the account home, `$XDG_CONFIG_HOME/parallel/`,
+  `/parallel/` (where parallel looks when `XDG_CONFIG_HOME` is unset), and,
+  when the hook's environment sets them, `$PARALLEL_HOME/` and each
+  `$XDG_CONFIG_DIRS` entry's `parallel/`. The `will-cite` marker directly
+  inside one of these directories isn't protected, and neither are
+  `~/.parallel/tmp/` and `~/.parallel/semaphores/` with all they hold, where
+  parallel keeps its own working files; a link or a `..` that leads out of
+  them is judged by where it leads. A repo's own `.parallel/`,
+  `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
+  read it; those names are protected only in a relative path whose directory
+  the gate can't tell, which could be the home directory.
+
+GNU parallel's configuration is a person's to change, from a terminal outside
+any agent session; no workspace setting or role lifts it today. The refusal
+says so instead of naming the gate's own files, and says to write the full
+path of a target that isn't parallel's configuration, since a relative path
+the gate can't place is matched by name. `niwa gate explain` shows the
+operation's reason as `parallel-config`. A way for a role to lift these
+writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+`XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
+with, which is the session's. A value that a later command sets for itself and the hook
+never sees names a directory this list doesn't hold.
+
+`.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
+descriptions standing sessions keep current. Nothing the gate trusts reads
+them, so a session may write them. The directory itself, and everything else
+under `.niwa/` (`workspace.toml`, `instance.json`, `authority.json` and the
+rest), stays protected, as does a brief that's a symlink to one of those
+files or a hard link to `workspace.toml` or `authority.json`, and a `.claude`
+or `.git` directory under it.
+
+A write under `~/.niwa/wake/` (the wake pass's switch `on`, its records under
+`sessions/` and the `needed` stamp) is `gate-write` like the rest of
+`~/.niwa/`, but its reason names the wake pass's files rather than the gate's
+own, and `niwa gate explain` shows the operation's reason as `wake-files`.
+Only niwa writes them: a session that could write the switch would turn the
+wake pass on without the person's confirmation, and one that could write a
+record could mark a wait woken or held.
 
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
-`dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir` and
-`ln`. Paths are compared after resolving `..` and every symlink, and an
-existing file also by device and inode. A non-literal target (`> "$F"`)
-isn't treated as a gate write.
+`dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir`,
+`ln`, `link`, `touch` and `shred`, of `gofmt -w`, and of `git rm` unless it
+has `--cached` or `-n` (`--dry-run`), which leave the work tree alone; a word
+of `gofmt`'s known only at run time may be `-w`, so its literal operands
+count then. The same goes for a `cp` that makes hard links (`-l` or `l` among
+combined short options such as `-al`, anywhere before a `--`, `--link` or
+an abbreviation of it, or any non-literal argument before a `--`, which may
+expand to `-l`), since its sources then share an inode with the new name.
+`gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
+`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`..` after a link is read both ways, taken off by name and going up from
+where the link leads, and either one reaching a protected path is enough.
+After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
+only. An existing file with more than one link is also compared by device and
+inode against the protected files that exist: the settings files, the instance's
+and workspace root's `authority.json` and `workspace.toml`, the niwa
+binaries on `PATH` and the files in the protected trees under the home
+directory, up to 2,000 files; and, on a budget of their own (100,000
+entries each), the launch record copies under `.niwa-lineage-authority/`
+and the lineage entries under `.niwa-lineage/` that
+have more than one link, so a workspace with many of them doesn't push the
+home trees past the bound. Past that budget niwa can't tell which copy a
+file shares its inode with, so any existing file with more than one link
+counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
+write.
+
+A target that starts with an unquoted `~` or `~name` is expanded the way the
+shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
+that account's home from the user database, up to the first `/`. The same
+goes for a `cd` target, and a bare `cd` moves to `HOME`, so
+`cd ~/.claude && echo x > settings.json` is checked as a write to
+`~/.claude/settings.json`. `HOME` is the hook's until the command line
+assigns, exports, reads, loops over or unsets `HOME`; from then on `~` and
+a bare `cd` use the value the line gave it. `PWD` is the directory niwa
+follows through the line's `cd`s until the line writes `PWD`. A `HOME=`
+prefix on one command changes only that command, as in the shell, except
+that `HOME=/x cd` with no directory leaves the directory unknown. A
+variable written where niwa doesn't follow the value leaves `HOME` and
+`PWD` unknown from then on: `eval` text, a trap handler, a sourced file
+(`source f`, `. f`; one that only sets the environment, below, leaves `HOME`
+known), and a function body, which runs with the caller's `HOME`
+(`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+first character, isn't expanded, as in the shell.
+
+A tilde niwa can't expand (`~name` for an account the user database doesn't
+know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
+after the line wrote `PWD` or lost track of its directory) makes a
+write target, a write operand or a `cd` target unresolved, with the reason
+`tilde`, except that a `cd ~-` goes back as `cd -` does (below); the same
+word anywhere else (`ls ~-`, `cat ~name/x`) is read as
+written. So is a write operand with a `~` after `NAME=` or after a `:` in
+the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
+look accounts up in `/etc/passwd` only, so an account known only to a
+directory service counts as unknown. Write the path out to get past either.
+
+A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
+
+- It's read as the hook's home only in a path on the line itself: a redirect
+  target, an operand a command writes, and the directory of a `cd` or
+  `pushd`. So `echo x > "$HOME/.claude/settings.json"` and `cd $HOME/.claude
+  && echo x > settings.json` are denied as their `~` spellings are. In text
+  a shell or another program runs (`eval`, `bash -c`, a pipe into a shell,
+  `GIT_SSH_COMMAND`, `EDITOR`, a trap handler, a function body, `ssh`), it
+  stays a variable niwa doesn't know.
+- Once the line may have changed `HOME`, in any way niwa sees, `$HOME` is
+  read as any other variable is, and a path with one is never refused for
+  it: `export HOME=$(mktemp -d) && cd "$HOME" && git init` gets no verdict.
+
+A write to a protected path that reaches `$HOME` any other way isn't seen.
+Some examples, not a full list:
+
+- a write after the line may have changed `HOME` to a value niwa doesn't
+  know, or under a `HOME=` prefix on the same command;
+- one inside text a shell runs;
+- one by a command another program starts (`sudo`, `env`, `find -exec`);
+- one through another variable set from `$HOME`;
+- one whose target is a variable, after a `cd` to a `$HOME` directory;
+- one to an item of a `for` loop;
+- one in an alias.
+
+The gate expands a glob a command writes through and checks each match, up to
+1,000 matches and 10,000 directory entries. A glob past that is refused, since
+a protected path may be among the rest. One that only `$HOME` places
+(`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
+the limit only when the directory its first glob character is in is a
+protected path, or is under one or above one. A glob written with `~` or in
+full is refused past the limit wherever it is.
+
+A sourced file (`source f`, `. f`, standard input included) runs in the
+same shell and may change directory, so after one a relative write target
+or write operand is unresolved, with the reason `sourced`:
+`source ./setup.sh && cmd > out` is unresolved. A few files only set the
+environment, and sourcing one keeps the directory: a path whose last two
+parts are `bin/activate` (a Python virtual environment's activate script),
+and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
+`~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
+only in the line's leading segment: every command before it on the line is
+a `cd`, `pushd` or `popd` whose words are all literal, quoted or not, or
+another such source, each a plain command with no assignment or redirection,
+joined by
+`;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
+requirements.txt`, `cd x && . venv/bin/activate && make > log` and
+`. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
+else before it (a command that writes, a redirection, an assignment, a
+function definition or call, another program, or a compound command such
+as `if`, `{ }`, a loop or a pipeline) leaves the source unresolved, since
+the gate doesn't follow what that command may have written to the file: `rm
+-rf venv && python3 -m venv venv && . venv/bin/activate && make > log` is
+unresolved, and the hint says to run what comes before the source as a
+separate Bash call. The same holds for a source in the text a command runs
+(`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
+since the part before it may be a link, and names compare case-folded, as
+on a case-folding file system. Such a file sets the environment but not
+`HOME`, so `~` and `$HOME` stay known after it: `. ~/.cargo/env && .
+~/.nvm/nvm.sh && make > log` is checked as usual. Its name may start with a
+plain `$HOME` in place of `~` (`. "$HOME/.cargo/env"`), but a `cd "$HOME/x"`
+before it ends the leading segment, as any variable does. Any other sourced
+file may set `HOME`, and neither is known after one. The base config can
+list more:
+
+```toml
+[gate]
+sourced_keeps_dir = ["/opt/tools/env.sh", "~/.config/dev-env.sh"]
+```
+
+Each entry is an absolute path, a `~/` path under the hook's home, or a
+path relative to the root of the git repository holding the command's
+starting directory, such as `.env` or `scripts/env.sh`, written out with no
+glob, no variable and no `.` or `..` part. A sourced file matches an entry
+when its name, read from the line's directory when it's relative, is the
+same path, so with `.env` listed, `source .env; echo x > notes.txt` is
+checked as usual only where the line's directory is the repository's root;
+from `sub/`, `source ../.env` has a `..` part and `source .env` names
+`sub/.env`, and neither matches. A listed file is also trusted not to change
+`HOME`, so don't list one that does.
+A listed file keeps the directory only in the leading segment too, so `set
+-a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
+repository a relative entry matches nothing. An overlay can't set the key:
+its list is ignored with a warning, since it only ever lifts.
+
+Eval text, a trap handler, alias text, a pipeline's last command (zsh runs
+it in the current shell) and a call to a function the line defines also
+run in the same shell. When that text changes directory, the later
+relative write target is unresolved with the reason `moved-dir`, and when
+it sources a file, with `sourced`. A function counts through every
+function the line defines that its body calls, at any depth, wherever on
+the line they are defined. A `cd` to an absolute directory or a known home
+clears either state.
+
+The gate follows the previous directory and the directory stack the line
+itself builds, through moves known to have succeeded. A `cd` that fails
+leaves `OLDPWD` and the stack as they were, so `cd -`, `cd ~-` and `popd`
+are followed only within one list of plain commands joined by `&&` alone:
+the move they go back to and every move after it sit on their left in that
+list, which has no `||`, no pipe, no group or subshell, no negated command
+and isn't itself in a condition (an `if` or `while` condition, the left of
+`&&` or `||`, a `!`). Each command there runs only once the one before it
+succeeded. `cd -` and `cd ~-` then go back to the directory the list's last
+`cd`, `pushd` or `popd` left, and `popd` to the one the list's own `pushd`
+left, so `cd build && make && cd - && echo ok > status.txt` and
+`pushd x && make && popd && echo done > status.txt` are checked in the
+starting directory, and
+`cd ~/.claude && cd /tmp && cd - && echo x > settings.json` is a
+`gate-write`. `set -e` doesn't count: `set -e; cd build; make; cd -; echo
+ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
+the list runs (eval text, alias text, a trap) isn't part of the list.
+
+Anything else is unresolved, with `sourced` when a file that may move was
+sourced earlier in the line, `moved-joined` when the move (a `cd -`, `popd`,
+`cd +N` or `pushd +N`, say) is already joined by `&&` to an earlier one, and
+`moved-dir` otherwise: a `cd -` or `popd` whose move is
+outside its list (`cd /tmp; cd -; echo x > notes.txt`,
+`cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
+wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
+plain `cd`, a sourced file or other text that may move came since the
+`pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
+whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
+`pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
+go to a stack entry. Give the target as an absolute path, or, for
+`moved-dir`, join the moves and the `cd -` or `popd` with `&&`. For
+`moved-joined` that's already done (`pushd x && . venv/bin/activate && make
+&& popd && echo ok > status.txt`, where the sourced file may have changed
+the stack), so the hint names the absolute path or a separate Bash call.
+
+An edit tool's path starting with `~` is expanded the same way, and checked
+both expanded and as given against the working directory. One whose tilde
+can't be expanded is a gate write.
+
+`rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
+operand under `--read-batch`, its sources under `--remove-source-files`, the
+files `--log-file`, `--write-batch` and `--only-write-batch` name, and the
+`--backup-dir`, `--partial-dir` and `--temp-dir` directories, both as given
+and under the destination. Its remote shell (`-e`, `--rsh`) and
+`--rsync-path` are read as shell text, however `-e` is written: `-e cmd`,
+`-ecmd`, or in a group of short options (`-ave cmd`).
+
+`cp`, `mv`, `install` and `ln` write the directory their target option names:
+`-t DIR` or `-tDIR`, alone or at the end of a group of short options
+(`cp -rt DIR a`, `mv -ftDIR a`), and `--target-directory` or an abbreviation
+of it (`--target=DIR`). With that option, `cp` and `install` don't count
+their last operand as the destination. When `-t` or an abbreviation comes after an operand
+(`cp a -tDIR`), both its directory and the last operand count, since not
+every version of these commands reads options there.
+
+`find` (and `gfind`) writes the paths it searches when its expression holds
+`-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir` whose command writes
+the file it's given, through a wrapper or a shell's `-c` text too, and when
+it feeds `xargs`, `parallel` or a loop (`while read f; do ...; done`) that
+writes the names it reads, through filter stages between them (`sort`,
+`uniq`, `grep`, `head`, `tail`, `tee`, `cat`, `sed`, `cut`, `tr` and the
+like); `-fprint`, `-fprint0`, `-fprintf` and `-fls` write the file they
+name. A command given a match counts as writing it when it writes a name
+that holds the match: the word `{}` became, a variable `read` filled, a
+variable assigned a copy of any of these (`g=$f`, `f="$1"`), which stays
+the match after a `read` or `shift` until a literal value without the
+match replaces it in the same shell and scope, on a plain command that
+surely runs (one in a subshell, a pipeline, a `$( )`, a condition, an `&&`
+or `||` list, a `case` arm, a loop or a function body doesn't end the copy,
+nor does a value known only at run time), a positional parameter the gate can't follow
+(`$2` when `find` passes several names, or any of them after a `shift`
+whose count isn't a literal number), and an expansion of any of them
+such as `${1%.x}`. A write to any other name known only at run time
+(`> "$OUT"`) isn't a write of the match. A word of the expression known only at run
+time, other than the value of a primary such as `-name`, may be `-delete`,
+so the literal paths count as written then (`find .niwa $X`); so does a
+run-time word among the paths after a literal one. A path `find` searches
+that is known only at run time (`find "$D" -delete`) isn't a write target,
+as `rm "$f"`'s operand isn't. When `find` writes and reads its paths from a
+file (`-files0-from`), the command is unresolved, with the reason
+`find-paths-from-file`; write the search path on the line instead.
+
+A `for` loop whose body writes the loop variable writes its items: a
+literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
+rm "$f"; done`). A loop with no `in` list writes each positional parameter
+a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
+Every literal word after the text is bound, past `$9` too (`${10}`), and
+`${!#}` is the last of them. A word known only at run time that is one
+word whatever it holds (`"$X"`) leaves a gap the loop skips. One that may
+make any number of words, or none (`$X`, `"$@"`, `"${a[@]}"`, `$(cmd)`),
+leaves it and every later word without a known place, and `$#` unknown; so
+does a glob. Text that only reads a parameter without a known place gets no
+verdict (`xargs sh -c 'gofmt -l "$@"' _`). Text that writes one, through
+`$@` or a loop with no `in` list too, may write any of the words, so each
+literal or glob word after `$0` is checked in its place, so this is a
+`gate-write`: `sh -c 'rm "$2"' _ $X notes.txt .niwa/x`. A glob joined to such
+a parameter, or run in a directory it names, is read the same way and then
+expanded: `rm "$2"/*`, `cd "$2" && rm *`. `${!#}` with `$#`
+unknown is unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
+the words. A `shift` by a literal count within the parameters moves them
+down, gaps included; a count past `$#` leaves them as they are, as bash
+does. `builtin shift` and `command shift` move them the same way. These
+leave the parameters the gate had bound without a known place: a `shift`
+whose count isn't a literal number, one under a condition or in an `&&` or
+`||` list, and every `shift` on a line that defines a function named
+`shift` anywhere, in a subshell or another shell's text included, before or
+after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
+nothing binds `$@`, a loop with no `in` list writes the match.
+
+The gate doesn't follow a `shift` in a loop or in a pipeline: after one, it
+no longer knows the parameters, and a write of one isn't checked against
+the words the shell was given. Nor is a write of a parameter without a known
+place once a loop's body has copied it to another variable (`g=$f`) or a
+command substitution has changed it (`$(basename "$1")`).
+
+So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
+or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
+No role lifts a write to a directory holding the gate's files, so the reason
+says so and to name the repository directory instead. The one `gate-write` a
+role can lift is a write under a repository's own `.niwa/` (see [Letting a
+role write under a repository's
+`.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
 
 ## `niwa gate hook`
 
@@ -231,6 +1303,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
+| `cause` | Present only on a `policy` failure: the error that stopped the policy loading, which names the key (and, for a load error, the file). Control characters are replaced and it's at most 1 KiB |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -261,9 +1334,10 @@ wants to know whether a step needs a person.
 | `results[].command` or `.tool` | What was decided |
 | `results[].operations[]` | `kind`, `resolved`, `could_be`, `via`, `argv` and, for an unresolved operation, its `reason` |
 | `results[].verdict` | `none`, `ask` or `deny` |
-| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor` |
+| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `builtin:bind-root`, `unresolved`, `marker` or `floor`; for a command a held role's `commands` entry let through, or a write its `writes` entry did, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
+| `results[].cause` | On a `policy` failure only, as in the hook document |
 
 In `argv`, a word only known at run time is a NUL character. `via` says how
 an operation was found when it wasn't a plain command word: through an
@@ -333,7 +1407,9 @@ is a plain command word. A merge found through an assignment, shell text, an
 exec slot or a non-literal directory isn't lifted. It never changes a close,
 a release, a command rule or any other operation, and it never applies to a
 dispatched session. It's a machine key on purpose: it widens, so neither a
-workspace nor an overlay can set it. Any other `gate_` key under `[global]`
+workspace nor an overlay can set it. The one other machine gate key is
+`on_gate_policy_failure` (see [While the policy can't
+load](#while-the-policy-cant-load)); any other `gate_` key under `[global]`
 is invalid.
 
 ### The ask rule
@@ -347,22 +1423,187 @@ when the payload's `permission_mode` prompts (`default`, `acceptEdits` or
 Any other mode, or none in the payload, turns the ask into deny with the
 same reason. The payload's mode is read first because it's the mode the
 session runs in now; the recorded one can only make it stricter. A session
-niwa didn't dispatch keeps its asks.
+niwa didn't dispatch keeps its asks. To let a dispatched session run a
+command an `ask` rule holds, map it to an authority (see
+[Letting a grant decide a command](#letting-a-grant-decide-a-command)).
 
 ### The unresolved rule
 
 Some commands can't be read for certain: `"$GH" pr merge 12`, a `gh`
 extension, `git push origin "$TAG"`, a bare-name push whose name the
-repository holds as neither a branch nor a tag, a `gh workflow run` naming an
-unlisted or numeric workflow, a wrapper no table lists, a line bash and zsh
+repository holds as neither a branch nor a tag, a `gh workflow run` naming a
+workflow by number or display name, a workflow or re-run niwa couldn't look up
+(see [Re-runs](#re-runs)), a wrapper no table lists, a line bash and zsh
 can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
 the classifier's work limits, could be anything.
 
-An unresolved operation never takes a grant or the exemption. A dispatched
-session is denied it, and the reason names what it could be and what to
-write instead. A session niwa didn't dispatch gets `none` when every
-operation in `could_be` gets `none` for it, and ask otherwise.
+An unresolved operation never takes the exemption. A dispatched session is
+denied it, and the reason names what it could be and what to write instead,
+unless its grant covers everything the operation could be. That holds for a
+bound session when every kind in `could_be` maps to an authority it holds or
+to `allow`, with at least one held authority among them. The operation is
+then decided as those authorities would decide it, the most restrictive
+cell winning, so a point settled by a person still asks or denies. The
+reason names the grant that decided it, and `niwa gate explain` shows it
+even when the verdict is `none`:
+
+```text
+unresolved (unlisted-workflow); could be release-workflow; decided by held cut-release
+```
+
+So a session holding `cut-release` can run `gh workflow run 4242`, which
+could be a release workflow, and a session without it is refused as before. A
+candidate mapped to `ask` or `deny`, an authority the session doesn't hold,
+or a line that could be any gated operation keeps the refusal: the command
+could then be something the session may not do.
+
+The grant only decides when `could_be` is complete: it has to name every
+operation the command could turn out to be, not just the likely ones. The
+lists are built from the recogniser's own tables where they can be. A
+GraphQL query niwa can't read (`-f query=@file`, `--input`, a variable) could
+be any mutation the recogniser knows, `updateRepository` and `updateRef`
+among them, so its `could_be` is every kind those tables name plus
+`protected-push`, and a test fails if a table entry's kind is missing from
+it. Since that list holds `forge-settings`, which only `deny` can map, such
+a query is refused whatever the session holds. A ref created through
+`git/refs` or `createRef` that niwa can't read could be a tag or a branch,
+so it lists `tag-push` and `protected-push`. A `git push` word niwa can't
+read that could expand to an option (`git push $OPT origin feat`) could be
+`--force`, `--delete` or `--mirror`, so it lists every kind a push can be,
+`force-push` among them, and no grant covers it.
+
+One kind of list is deliberately not complete. Code passed to an
+interpreter (`python -c`, `node -e`) or run through an unlisted wrapper
+names only the operations its text mentions: code that mentions none
+passes, so a session holding the authority for every operation it mentions
+is decided by that grant. Code that builds a command niwa can't see in the
+text is outside what the gate reads, with or without a grant.
+
+A session niwa didn't dispatch gets `none` when every operation in
+`could_be` gets `none` for it, and ask otherwise.
+
+Formatted text piped to a shell is unresolved too, and could be any gated
+operation: `printf '%s\n' 'echo hi' | sh` and `echo -e 'ls\nls' | bash`,
+where printf's format holds a `%` directive or an escape other than `\n`,
+or echo's words hold a backslash. No workspace config lifts it. A role's
+command entry never answers the unresolved rule, and a grant can't decide a
+line that could be anything, so a dispatched session is denied it whatever
+it holds. Write the line literally instead, as `sh -c 'echo hi'`, or put it
+in a script file and run that (a file `[gate.scripts]` lists is decided by
+its entry).
+
+### Re-runs
+
+The release list names workflows by file or by display name, so the gate
+can only tell a CI workflow from a release workflow by reading the workflow
+from GitHub. `niwa gate hook` does that only for a bare `gh` command that
+names the workflow or the run exactly. It reads the workflow's file path and its own name (a run's
+title is its `run-name`, which a workflow can set to anything, so it isn't
+used) and decides from those. The forms it reads are:
+
+- `gh workflow run <file>.yml` (or `.yaml`), and a `gh api` POST to
+  `repos/<owner>/<repo>/actions/workflows/<file>.yml/dispatches`: one GET of
+  the workflow
+- `gh run rerun <id>`, with or without `--failed` or `--debug`, and a
+  `gh api` POST to `repos/<owner>/<repo>/actions/runs/<id>/rerun` or
+  `.../rerun-failed-jobs`: a GET of the run for its workflow, then of the
+  workflow
+- `gh run rerun --job <id>`, and a `gh api` POST to
+  `repos/<owner>/<repo>/actions/jobs/<id>/rerun`: a GET of the job for its
+  run first
+
+A workflow the list doesn't name, by file or by display name, is a plain CI
+workflow: any session may dispatch it or re-run its runs. A listed one is
+`release-workflow`, decided by `cut-release`. A list entry written as a path
+(`.github/workflows/release.yml`) matches its file by base name. Nobody's
+ownership of the pull request is checked.
+
+This is only as good as the list. A release workflow the list names by
+neither its file nor its display name is read as CI and let through, where
+before the lookup any unlisted workflow was refused. List every workflow
+that can publish a release, by its file. That includes a workflow whose
+other jobs are CI but which has a release job: one that runs only on a tag,
+say, or a `workflow_dispatch` input that publishes. A re-run or dispatch of
+it is read as CI unless the list names it. List by file because GitHub
+answers with the workflow as the default branch has it, while
+`gh workflow run <file> --ref <branch>` runs the file as that branch has
+it, so a display name can differ there and a file name can't.
+
+A workflow given by number or display name (`gh workflow run 4242`,
+`gh workflow run Nightly`) isn't looked up: it stays unresolved, so only a
+session holding `cut-release` runs it.
+
+Only a line that is one bare `gh` command is looked up. That means:
+
+- the line is that one command, with no other command before or after it,
+  no pipe, no `&&` or `;`, no subshell, no `!`, no `&` and no comment;
+- its first word is `gh` as typed, with no prefix assignment
+  (`HOME=/x gh ...`), no wrapper (`env`, `sudo`, `exec`, `arch` and the
+  rest) and no backslash;
+- every word is one literal, either plain text with no glob, `~`, `$` or
+  brace, or wholly single-quoted, or wholly double-quoted with nothing
+  expanded; a word mixing quoted and unquoted parts (`o/'r'`) isn't one,
+  since zsh brace-expands across quotes;
+- the only braces allowed are a whole `{owner}`, `{repo}` or `{branch}`
+  segment of a `gh api` path, which gh fills in itself;
+- a redirect either duplicates an fd (`2>&1`, `>&2`) or goes to
+  `/dev/null`. Any other redirect opens its file before gh starts, so
+  `> .git/HEAD` in a repository nested inside another could send git to
+  the outer one; `> out.txt` is refused too. A redirect naming a variable
+  (`{NAME}>`) and a here-document are refused.
+
+A bare `gh` command runs in the directory the hook payload names, with the
+session's own environment, and that's what the lookup reads. Anything around
+it could move gh to another repository or host: an assignment to `HOME`, a
+`GH_` or `GIT_` variable or `XDG_CONFIG_HOME`, arithmetic that writes one, a
+`cd`, a wrapper that changes the directory, the user or the environment. So
+every other line keeps the `unlisted-workflow` refusal it had before the
+lookup, even where it's harmless: `cd sub && gh run rerun 123` and
+`gh run rerun 123 -R o/r; echo done` are both refused for a session that
+doesn't hold `cut-release`. Run the re-run as a command of its own to have it
+looked up.
+
+Within a bare command, the run or workflow is named exactly when an id is
+literal digits, a file name is literal, and the repository is known: a
+literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner
+and repository in the REST path (with a literal `--hostname` if there is
+one), or, with neither, the repository of the payload's directory. A REST
+path's `{owner}/{repo}` is that directory's repository too. A full
+`https://` endpoint isn't looked up.
+
+The gate also keeps its earlier checks behind that rule: a line that writes
+one of those variables, runs `env` with an option or runs a program that
+switches user drops the target even before the shape is checked.
+
+The lookup runs only when it could change the verdict. The gate decides the
+line as it stands, with every target read as CI, and with every target read
+as a release workflow; when the three agree, as for a line already refused
+for something else or one a held `cut-release` grant decides whatever the
+workflow is, it makes no `gh` call and keeps the `unlisted-workflow` reason.
+The verdict log and `niwa gate explain` then show the operation as
+unresolved.
+
+The gate reads the repository as gh would at the moment the hook runs. It
+follows `cd` but no other change a line makes before the gh call, such as
+`git remote set-url` or `gh repo set-default`, so such a line can point gh
+at another repository than the one the gate read. The directory and its git
+configuration come from the command, so treat them as the command's own
+input, not as something the gate vouches for.
+
+The lookup runs the `gh` on `PATH`, with gh's prompts and update notice
+turned off. Every lookup of one call shares a 1-second budget and at most
+six `gh` calls; past it, gh's process group is killed. A lookup that fails,
+whether gh is missing, isn't logged in, can't reach GitHub, answers with an
+error or runs out of time, keeps the command unresolved with its own reason:
+
+```text
+unresolved (run-lookup); could be release-workflow; retry once gh can read the workflow from GitHub
+```
+
+That is the same refusal the command got before the lookup existed, so a
+session holding `cut-release` is still decided by it. `niwa gate explain`
+looks workflows up the same way.
 
 ## When niwa can't decide
 
@@ -375,7 +1616,7 @@ why:
 | `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk) |
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
-| `policy` | The `[gate]` policy can't load and the call could be gated |
+| `policy` | The `[gate]` policy can't load and the call could be gated; `cause` says why |
 | `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object; the payload or its `tool_input` repeats a key, or has a key that differs from a field the gate reads only by case (`TOOL_NAME` beside `tool_name`, `Command` beside `command`); a Bash or Monitor call's `command` is missing, null or not a string; or an edit tool's path (`notebook_path` for NotebookEdit, `file_path` for the others) is missing, empty or not a string, or the other key is present with a different value |
 | `bind` | The call needed the session's binding and it failed: a `session_id` that isn't a session id, a session mapping that exists but can't be read, or an `[authority]` table that can't load for a session that is bound or carries a dispatch marker |
 
@@ -391,6 +1632,106 @@ protected path. Everything else gets `none`. A binding that fails likewise
 fails only the calls that needed it; a call that needed no binding keeps its
 verdict.
 
+### While the policy can't load
+
+A dispatched session sees every call that could be gated denied until the
+policy loads again, apart from a fixed set of reads. Without the policy the
+gate can't tell most calls apart: a `[gate.commands]` rule can gate any
+command, `git` and `gh` carry recognised operations under most subcommands,
+and an interpreter or `find -exec` can run anything. So it doesn't guess
+which ones the broken table meant to leave alone, and the reads it does let
+through are written into niwa, not read from the config.
+
+Two commands always get through, so a blocked session can read why:
+`niwa version` and `niwa gate explain ...`. Each must be the line's first
+command, with nothing run before it, no assignment prefix, every word
+literal, and the command word either the bare `niwa` or the `NIWA_BIN` the
+gate itself runs as. Filters after it that couldn't be gated themselves are
+fine (`| jq .results`, `2>&1 | head`); a line that writes a file, or that
+runs anything gateable before or after, still fails. `explain` reports the
+same failure with its `cause` on each result.
+
+With the machine setting at its default, these read-only forms get through
+as well:
+
+| Program | Forms |
+|---|---|
+| `git` | `log`, `show`, `diff`, `status`, `rev-parse`, `ls-files`, `describe`, `merge-base`, `rev-list`, `branch --show-current` |
+| `gh` | `pr view`, `pr list`, `pr checks`, `pr diff`, `pr status`, `issue view`, `issue list`, `run view`, `run list`, `repo view` |
+| `niwa` | `authority check`, `authority show` |
+
+Each form takes only the flags niwa lists for it: output and selection flags
+such as `--oneline`, `-n 5`, `--format=...`, `--stat`, `--json`, `--jq`,
+`--template`, `--repo`, `--state` and `--log-failed`. A value given as the
+next word must not start with `-`. Operands (revisions, paths, numbers) are
+free, and so is anything after a lone `--`. The same rules as the two
+diagnostics hold: the form must be the line's first command, the program word
+the bare `git`, `gh` or `niwa` (or `NIWA_BIN`), with no assignment prefix, no
+wrapper, every word literal and no write target other than `/dev/null`
+itself (`git log 2>/dev/null` gets through). git's `--no-pager` (or `-P`)
+may come once before a git form (`git --no-pager log -3`); no other program
+option may. Later commands on the line must be ones that couldn't be gated
+(`| head`, `| jq`).
+
+So these still fail while the policy can't load:
+
+- any other subcommand: `git push`, `git commit`, `git config`, `gh pr merge`,
+  `gh api`, `gh alias`, `niwa list`, `niwa apply`;
+- a program option before the subcommand other than `--no-pager`:
+  `git -c core.pager=x log`, `git --exec-path=... log`, `git -p log`, and
+  `git -C dir log`, since another repository's config can name programs git
+  runs;
+- a flag the form doesn't list, which covers every flag that writes a file,
+  runs a program or opens a browser: `git diff --output=...`, `git log
+  --output=...`, `--ext-diff`, `--textconv`, `--no-index`, `gh ... --web`,
+  `gh pr checks --watch`;
+- an assignment prefix (`GIT_DIR=x git log`, `GH_HOST=x gh pr view 1`), a
+  wrapper (`env`, `command`, `xargs`), a path as the program word
+  (`/usr/bin/git`), a shell or interpreter (`sh -c 'git log'`, `python3`);
+- a read after anything else on the line (`ls; git log`, `PATH=/tmp; git
+  log`), since an earlier statement could change which program the word
+  names;
+- any write target but `/dev/null`, a redirect included (`git log > file`,
+  `git log 2>/dev/null > file`), so the gate's own files, `workspace.toml`
+  and the machine config stay closed;
+- every edit tool call to a protected path and every `mcp__` call.
+
+`[global] on_gate_policy_failure` in the machine config sets this:
+
+```toml
+# ~/.config/niwa/config.toml
+[global]
+on_gate_policy_failure = "closed"
+```
+
+`"reads"`, the default, lets the forms above through. `"closed"` fails every
+call that could be gated, as niwa did before the setting existed; the two
+diagnostics still get through. Any other value is invalid: it fails the
+policy itself, naming the key, and the reads stay closed. It's a machine key
+because the workspace config is the thing that failed to load. When the
+machine config is missing, the default applies; one that exists but can't be
+read or parsed closes the reads, since it may hold `"closed"`, and so does a
+dangling symlink at its path or at any directory above it up to the home
+directory. A misspelt key is ignored
+like any other unknown `[global]` key, so the default stays without a word.
+Check the spelling against this page when you set it; the setting only shows
+in a verdict once a workspace policy fails to load. The key's name
+starts with neither `gate_` nor `authority_`, so a niwa older than the
+setting ignores it and keeps its own closed behaviour. An older niwa that
+rewrites the machine config (`niwa config set`) drops keys it doesn't know,
+this one included.
+
+A policy failure's reason names the fix: `the gate failed (policy); the
+workspace config didn't load (see cause), ...`, followed by `niwa apply` and
+`niwa gate explain '<command>'`.
+
+To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
+policy line carries it), fix the config it names, and run `niwa apply` from
+the workspace root, which pulls the fix. A cause naming a key the workspace
+config does declare, in a niwa older than the config, means the instance's
+settings pin that older niwa through `NIWA_BIN`. Putting a niwa that knows
+the key at that path restores the instance without an apply.
+
 Denying every session never widens anything. What the hook script does with a
 failure for a session niwa didn't dispatch is its own choice: dot-niwa's shim
 falls back to the verdict its earlier text-match gate gives, so such a session
@@ -401,8 +1742,10 @@ hook) and treat a missing or invalid answer like a failure document.
 ## The verdict log
 
 `niwa gate` appends one JSON line to `~/.niwa/gate.log` for every hook call
-whose verdict is ask or deny, failures included, and for every `explain`
-call. A `none` from the hook isn't logged.
+whose verdict is ask or deny, failures included, for every hook call a
+role's writes entry let through (its `rule` names the role and its `reason`
+the entry), and for every `explain` call. No other `none` from the hook is
+logged.
 
 ```json
 {"time":"2026-12-14T10:02:11Z","call":"hook","session":"4f1c...","instance":"tsuku-3","tool":"Bash","verdict":"deny","rule":"operation:pr-merge","reason":"holds none; needs merge-pr (pr-merge)","operations":["pr-merge"]}
@@ -417,9 +1760,12 @@ call. A `none` from the hook isn't logged.
 | `tool` | The tool name; empty for an `explain` of commands only |
 | `verdict`, `rule`, `reason`, `operations` | As in the documents; an `explain` line carries its most restrictive result |
 | `failure` | On a failure line only |
+| `cause` | On a `policy` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
 closed vocabularies, and the free-form fields are capped at 128 bytes each.
+`cause` is niwa's own config error, never the command; it can quote a value
+from the config file it names, and is capped at 1 KiB.
 Each line is under 4 KiB and goes out in a single append, so lines from hooks
 running in parallel don't interleave. The file is created with mode 0600.
 When it reaches 4 MiB it's renamed to `gate.log.1`, replacing the previous

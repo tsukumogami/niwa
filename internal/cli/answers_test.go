@@ -341,8 +341,8 @@ func TestAnswerGateFailureWords(t *testing.T) {
 		reason   string
 		detail   string
 	}{
-		{"exit 1", "echo 'engine is down' >&2\nexit 1\n", "", "leave", "answer-failed", "engine is down"},
-		{"exit 1 silent", "exit 3\n", "", "leave", "answer-failed", "exited with status 3"},
+		{"exit 1", "echo 'engine is down' >&2\nexit 1\n", "", "cant-tell", "answer-failed", "engine is down"},
+		{"exit 1 silent", "exit 3\n", "", "cant-tell", "answer-failed", "exited with status 3"},
 		{"garbage", "echo 'not json at all'\n", "", "cant-tell", "answer-unreadable", ""},
 		{"two objects", answerJSON(echo+`,"answer":"go"`) + answerJSON(echo+`,"answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer is more than one JSON value"},
 		{"over 64 KiB", "head -c 66560 /dev/zero | tr '\\0' ' '\n" + answerJSON(echo+`,"answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer is over 64 KiB"},
@@ -352,10 +352,10 @@ func TestAnswerGateFailureWords(t *testing.T) {
 		{"no call echo", answerJSON(`"question":"leave-standing","session_id":"` + answerTestSession + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the call id"},
 		{"another question", answerJSON(`"question":"mode","session_id":"` + answerTestSession + `","call_id":"` + answerTestCall + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the question"},
 		{"leave with no reason", answerJSON(echo + `,"answer":"leave","reason":" "`), "", "cant-tell", "answer-unreadable", "a leave answer gives no reason"},
-		{"undecided", answerJSON(echo + `,"answer":"undecided"`), "", "leave", "answer-undecided", ""},
-		{"missing program", "", "", "leave", "answer-failed", ""},
-		{"timeout", "sleep 30 &\necho $! > .niwa/answers/child.pid\nsleep 5\n", `timeout = "1s"`, "leave", "answer-timeout", "timed out after 1s"},
-		{"default timeout", "sleep 7\n", "", "leave", "answer-timeout", "timed out after 5s"},
+		{"undecided", answerJSON(echo + `,"answer":"undecided"`), "", "cant-tell", "answer-undecided", ""},
+		{"missing program", "", "", "cant-tell", "answer-failed", ""},
+		{"timeout", "sleep 30 &\necho $! > .niwa/answers/child.pid\nsleep 5\n", `timeout = "1s"`, "cant-tell", "answer-timeout", "timed out after 1s"},
+		{"default timeout", "sleep 7\n", "", "cant-tell", "answer-timeout", "timed out after 5s"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -413,7 +413,8 @@ printf '%s\n' "$req" > ".niwa/answers/last-$NIWA_QUESTION.json"
 echo "$NIWA_QUESTION" >> .niwa/answers/asked
 call=$(printf '%s' "$req" | sed -n 's/.*"call_id":"\([^"]*\)".*/\1/p')
 word=$(cat ".niwa/answers/$NIWA_QUESTION.word")
-printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"held by %s"}\n' "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call" "$word" "$NIWA_QUESTION"
+extra=$(cat ".niwa/answers/$NIWA_QUESTION.extra" 2>/dev/null)
+printf '{"schema":"niwa.session.answer/v1","question":"%s","session_id":"%s","call_id":"%s","answer":"%s","reason":"held by %s"%s}\n' "$NIWA_QUESTION" "$NIWA_SESSION_ID" "$call" "$word" "$NIWA_QUESTION" "$extra"
 `
 
 // setWord sets the word question's wordScript answers with.
@@ -423,6 +424,35 @@ func (f *answerFixture) setWord(t *testing.T, question, word string) {
 		t.Fatal(err)
 	}
 }
+
+// setExtra sets the JSON fields wordScript adds to question's answer, such
+// as `,"since":"…"`; "" adds none.
+func (f *answerFixture) setExtra(t *testing.T, question, fields string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.root, ".niwa", "answers", question+".extra"), []byte(fields), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setAutoSince sets the kept state's auto_since, as a pass under a mode
+// command with final_say would have.
+func (f *answerFixture) setAutoSince(t *testing.T, at time.Time) {
+	t.Helper()
+	st := f.state(t)
+	st.AutoSince = at
+	if err := observe.WriteUnstickState(f.home, answerTestSession, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// modeFinalSay is a mode table with final_say set, running cmd.
+func modeFinalSay(cmd string) string {
+	return answersTable("mode", cmd, "final_say = true")
+}
+
+// oldSince is a since well before any fixture's dialog, so the dialog wait
+// still counts from the dialog's first sighting.
+const oldSince = `,"since":"2020-01-01T00:00:00Z"`
 
 // asked returns the questions wordScript was asked, in order, and forgets
 // them.
@@ -524,35 +554,73 @@ func TestAnswerGateKeptHold(t *testing.T) {
 	})
 }
 
-// TestAnswerGateMode is step 4: mode is asked first; interactive holds the
-// session with workspace-held and asks nothing else, and auto lets the other
-// questions run.
+// TestAnswerGateMode is step 4. Without final_say the mode command is asked
+// by the answer gate after the table and can only hold a session back:
+// interactive holds it with workspace-held and asks nothing else, auto lets
+// the other questions run, and a session niwa's own row leaves isn't asked
+// about. With final_say it is asked first, before niwa's own mode row, and
+// its answer is the session's mode in both directions: interactive leaves
+// the session as niwa's interactive row does, naming the command, and auto
+// lets the other questions run even where niwa's own record says
+// interactive.
 func TestAnswerGateMode(t *testing.T) {
-	f := newAnswerFixture(t, "")
-	cmd := f.script(t, "word.sh", wordScript)
-	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
-	f.setWord(t, "mode", "interactive")
-	f.setWord(t, "leave-standing", "go")
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "mode", "command": cmd, "detail": "answered interactive", "answers": "[mode=interactive]"})
-	if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
-		t.Errorf("asked %v, want mode alone", got)
-	}
-	if st := f.state(t); st.AnswerHold != nil {
-		t.Errorf("interactive recorded a hold: %+v", st.AnswerHold)
-	}
+	t.Run("without final_say the answer only holds back", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
+		f.setWord(t, "mode", "interactive")
+		f.setWord(t, "leave-standing", "go")
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "mode", "command": cmd, "detail": "answered interactive", "answers": "[mode=interactive]"}, "mode_source")
+		if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
+			t.Errorf("asked %v, want mode alone", got)
+		}
+		if st := f.state(t); st.AnswerHold != nil {
+			t.Errorf("interactive recorded a hold: %+v", st.AnswerHold)
+		}
 
-	f.setWord(t, "mode", "auto")
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"})
-	if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
-		t.Errorf("asked %v, want mode then leave-standing", got)
-	}
+		f.setWord(t, "mode", "auto")
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"}, "mode_source")
+		if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
+			t.Errorf("asked %v, want mode then leave-standing", got)
+		}
 
-	// niwa's own interactive row comes first: the command isn't asked.
-	f.facts.Mode.Value = observe.ModeInteractive
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
-	if got := f.asked(t); len(got) != 0 {
-		t.Errorf("asked %v about a session niwa leaves", got)
-	}
+		// niwa's own interactive row comes first: the command isn't asked.
+		f.facts.Mode.Value = observe.ModeInteractive
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
+		if got := f.asked(t); len(got) != 0 {
+			t.Errorf("asked %v about a session niwa leaves", got)
+		}
+	})
+
+	t.Run("with final_say the answer is the mode", func(t *testing.T) {
+		f := newAnswerFixture(t, "")
+		cmd := f.script(t, "word.sh", wordScript)
+		f.writeConfig(t, modeFinalSay(cmd)+answersTable("leave_standing", cmd))
+		f.setWord(t, "mode", "interactive")
+		f.setWord(t, "leave-standing", "go")
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=interactive]", "mode_source": "workspace"})
+		if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
+			t.Errorf("asked %v, want mode alone", got)
+		}
+		if st := f.state(t); st.AnswerHold != nil {
+			t.Errorf("interactive recorded a hold: %+v", st.AnswerHold)
+		}
+
+		f.setWord(t, "mode", "auto")
+		f.setExtra(t, "mode", oldSince)
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]", "mode_source": "workspace"})
+		if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
+			t.Errorf("asked %v, want mode then leave-standing", got)
+		}
+
+		// niwa's own record says interactive, but the command is asked
+		// first and its auto is the session's mode.
+		f.facts.Mode.Value = observe.ModeInteractive
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]", "mode_source": "workspace"})
+		if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
+			t.Errorf("asked %v about a session niwa's own record calls interactive, want mode then leave-standing", got)
+		}
+	})
 }
 
 // appendAnswersConfig adds tables to the workspace configuration under root,
@@ -759,19 +827,26 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 	})
 }
 
-// TestActAnswersFinishAsksModeOnly: a finishing act's gate asks mode and
-// nothing else, and the act path never writes the kept state.
+// TestActAnswersFinishAsksModeOnly: a finishing act asks mode (actMode, before
+// niwa's own mode row) where it has final_say, and its gate's answers ask nothing else, and the act path never writes the kept state.
 func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "word.sh", wordScript)
-	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
+	f.writeConfig(t, modeFinalSay(cmd)+answersTable("leave_standing", cmd))
 	f.setWord(t, "mode", "auto")
+	f.setExtra(t, "mode", oldSince)
+	f.setAutoSince(t, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	f.setWord(t, "leave-standing", "leave")
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
 	before := f.state(t)
 
-	v, err := actAnswers(newActAnswerGate(f.home, true), m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
-	if err != nil || v.Leave || fmt.Sprint(v.Answers) != "[mode=auto]" {
+	g := newActAnswerGate(f.home, true)
+	mode, err := actMode(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	if err != nil || mode.Mode != "auto" || fmt.Sprint(mode.Answers) != "[mode=auto]" {
+		t.Fatalf("finish: mode %+v, err %v", mode, err)
+	}
+	v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	if err != nil || v.Leave || len(v.Answers) != 0 {
 		t.Fatalf("finish: verdict %+v, err %v", v, err)
 	}
 	if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
@@ -853,7 +928,7 @@ func TestAnswerGatePassBudget(t *testing.T) {
 		t.Fatalf("first pass asked about %v", got)
 	}
 	wantLine(t, last(answerTestSession), map[string]any{"decision": "leave", "reason": "workspace-held", "detail": "engine says wait"})
-	wantLine(t, last(second), map[string]any{"decision": "leave", "reason": "answer-timeout", "question": "leave-standing", "command": cmd, "detail": "pass budget spent"})
+	wantLine(t, last(second), map[string]any{"decision": "cant-tell", "reason": "answer-timeout", "question": "leave-standing", "command": cmd, "detail": "pass budget spent"})
 	if st, err := observe.ReadUnstickState(f.home, second); err != nil || st.AnswerHold != nil {
 		t.Errorf("a skipped ask recorded a hold: %+v, %v", st.AnswerHold, err)
 	}
@@ -865,7 +940,7 @@ func TestAnswerGatePassBudget(t *testing.T) {
 		t.Fatalf("second pass asked about %v, want the skipped session first", got)
 	}
 	wantLine(t, last(second), map[string]any{"decision": "leave", "reason": "workspace-held", "detail": "engine says wait"})
-	wantLine(t, last(answerTestSession), map[string]any{"decision": "leave", "reason": "answer-timeout", "detail": "pass budget spent"})
+	wantLine(t, last(answerTestSession), map[string]any{"decision": "cant-tell", "reason": "answer-timeout", "detail": "pass budget spent"})
 	// A kept hold survives a pass that couldn't ask about it.
 	if st := f.state(t); st.AnswerHold == nil {
 		t.Error("a budget skip dropped the first session's kept hold")

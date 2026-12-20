@@ -46,7 +46,9 @@ const (
 	// chat, an imported session or one dispatched before niwa minted caller
 	// keys, and a session whose key matches a mapping that isn't
 	// dispatch-written under its own id. That holds even when the session
-	// variable is set and names a session.
+	// variable is set and names a session. A caller with no controlling
+	// terminal and no other mark is the second case too, at the root or in an
+	// instance: it may be a process an agent session left behind.
 	SourceStripped = linksource.Stripped
 	// SourceKeyed is a link niwa came by through a caller key match (see
 	// linksource.Keyed). Like every source but observed it reads as not

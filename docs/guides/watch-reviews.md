@@ -287,7 +287,9 @@ credentials it finds under your `HOME`.
 ### When the PR moves
 
 When the PR gets a new head and its review session is still live and idle,
-the pass continues the review in that same session. It reads the PR's
+the pass continues the review in that same session. Idle is retask's rule: a
+review whose job state still reads `working` after its turn counts when Claude
+Code's listing agrees that it's idle and nothing is in flight. It reads the PR's
 refreshed metadata and diff from GitHub first, so a GitHub failure leaves
 the session running and the pass tries again later. Then it stops the
 session, fetches the new head into `pr-clone/`, replaces `pr-context/`
@@ -329,6 +331,12 @@ you dismiss the session, then replaced by a fresh review if the PR still
 asks for yours. When GitHub's compare fails, so the pass can't tell which
 way the head moved, it prints an `unconfirmed-head` line, leaves the
 session alone and asks again on the next pass.
+
+Just before the wake the pass reads the review's draft, so it can later
+tell the resumed turn's draft from the one it was given. When the draft is
+there but can't be read, it prints a `draft-unreadable` line, writes
+nothing to the staged record, sends no prompt and tries again on the next
+pass.
 
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
@@ -406,10 +414,14 @@ part.
 
 ### Dismissing a review
 
-When you no longer need a review, dismiss its session in `claude agents` or
-with `claude rm <short id>`. The next pass cleans up after it. To dismiss
-every staged review at once, see
-[Discarding a source's staged reviews](#discarding-a-sources-staged-reviews).
+When you no longer need a review, run `niwa watch discard <handle>`, which
+removes its session, its instance and its record at once; see
+[Discarding staged reviews](#discarding-staged-reviews), also for every
+review of a source. Dismissing its session in `claude agents`, or with
+`claude rm <short id>`, works too: the next pass cleans up after it. Doing it
+that way deletes the session's job directory, `~/.claude/jobs/<short id>/`,
+and niwa doesn't check it for unpushed work first, as discard does. Save
+anything you want from it before you dismiss the session.
 
 ## Listing staged reviews
 
@@ -451,6 +463,40 @@ lock, so it works offline and while a pass is running. With nothing staged
 it prints `nothing staged`. `--json` prints the same rows as one
 `niwa.watch.staged/v1` document; see
 [program results](program-results.md#niwawatchstagedv1).
+
+## Reading a review's draft
+
+`niwa watch draft` prints what a staged review drafted, without opening its
+instance or attaching to its session:
+
+```
+$ niwa watch draft watch_acme_widgets_45
+draft is out of date: it was written for 1f3c9a0e..., and the pull request's head is now 8d27b4c1... as of the last watch pass
+The retry loop in fetch.go never backs off...
+```
+
+Name the review by its handle, its Claude Code session id or its short id.
+Every registered workspace is searched, so it works from anywhere. A name
+that matches reviews in two workspaces is refused with `ambiguous-target`,
+naming both; pass the session id instead, since it names one session.
+
+The out-of-date line comes first when the last pass saw the pull request's
+head move past the commit the draft was written for. The draft was written
+by a session that read the pull request's own text, so niwa cleans it before
+printing: escape sequences, control characters other than newline and tab,
+bidi marks and zero-width characters are removed. It reads only a regular
+file inside the review's instance, with no link followed anywhere in its
+path, and at most its first 1 MiB. A review with no draft yet says so and
+exits 1. A draft that is there but can't be read is refused with
+`draft-unreadable` and exits 8, printing none of it, so it's never taken for
+no draft or an empty one; `niwa sessions --json` marks the same review with
+`draft_unreadable`.
+
+Like the list, it reads only niwa's records and the draft file: no network
+call, no koto call and no lock. `--json` prints one `niwa.watch.draft/v1`
+document; see [program results](program-results.md#niwawatchdraftv1).
+`niwa sessions <handle>` shows the review's mode and when a person last
+typed in it, and `niwa sessions <handle> --last-message` its last reply.
 
 ## Pausing staging
 
@@ -497,44 +543,133 @@ removes it and says the count is unknown. The waiting list holds at most
 says its count may be low. `niwa watch schedule status` shows the pause;
 see [watch-scheduling.md](watch-scheduling.md#status).
 
-## Discarding a source's staged reviews
+## Discarding staged reviews
+
+`niwa watch discard <name>` removes one staged review. The name is its
+handle, its Claude Code session id or its short id, looked up in every
+registered workspace, so you can run it from anywhere. A name no review has,
+or one that more than one review has, exits 2 and changes nothing.
 
 `niwa watch discard --source github` removes every staged review from one
-source in one action. `github` is the only source today; any other name is
-refused with the list of registered sources, and nothing changes.
+source, in the workspace you're in. The sources are `github` and
+`documents`; any other name is refused with the list of registered sources,
+and nothing changes. A name and `--source` together are a usage error.
 
-Discard lists the reviews in the order `niwa watch staged` shows, then asks
-once. Answer `yes` to go on; any other answer changes nothing. The list
-names each review that holds a review draft and each whose session is
-waiting on a person, so you can see what you'd lose before you answer.
-`--yes` skips the question, for scripts. Without `--yes` and with no
-terminal on standard input, discard refuses and changes nothing.
+Both forms ask once. Answer `yes` to go on; any other answer changes nothing.
+For one review the question gives its handle, request and title, and says
+whether it has a draft. For a source, discard first lists the reviews in the
+order `niwa watch staged` shows, naming each that holds a draft. Both also
+name a session that is waiting on a person and settings files that were
+edited, so you can see what you'd lose before you answer. `--yes` skips the
+question, for scripts. So does `--json`, which prints one
+[`niwa.watch.discard/v1`](program-results.md#niwawatchdiscardv1) document.
+With neither, and no terminal on both standard input and standard error,
+discard changes nothing and exits 2.
 
 ```
 $ niwa watch discard --source github --yes
 niwa watch: 2 staged reviews from github, in the order niwa watch staged shows:
   acme/api#12  watch_acme_api_12  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
   acme/api#7   watch_acme_api_7   draft, opened 2026-12-01T08:00:00Z
-niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard; the removal rule kept its instance
+niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard
+niwa watch: removed review draft watch-review-draft.md with the instance of staged review for acme/api#12 (handle watch_acme_api_12)
 niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7): discarded by niwa watch discard
 niwa watch: discarded 2 of 2 staged reviews from github
 ```
 
-For each review, in that order, discard:
+For each review, discard:
 
 1. takes the review instance's lock, so it never races a resume, destroy or
    reap acting on the instance;
 2. runs the workspace's pre-removal command (`[session.before_remove]`);
-3. stops the review's Claude Code session if it's running, then removes it
-   from the agent view with `claude rm`, never with the option that throws
-   away unpushed work;
-4. destroys the instance and deletes the staged record, as a pass does for
-   a review whose session is gone.
+3. asks niwa's removal rule about the instance and the session's job
+   directory, which `claude rm` deletes. Only the check for live processes
+   is left out, since the session may still be running;
+4. records the pull request as handled at the head the last pass saw, so the
+   next pass doesn't stage it again;
+5. stops the review's Claude Code session if it's running and asks the rule
+   again, in case the session wrote something before it stopped;
+6. removes the session from the agent view with `claude rm`, never with the
+   option that throws away unpushed work;
+7. waits, for at most 10 seconds, for the stopped session's own processes
+   to leave the instance (see below);
+8. asks the whole rule once more, about the instance alone now that the job
+   directory is gone, and destroys the instance;
+9. deletes the session mapping, then the staged record.
 
 Nothing is forced. A review is kept, with its record, and reported with the
-reason when another niwa command holds its instance, its record holds no
-session id, the pre-removal command refuses it, or Claude Code won't stop or
-remove its session; discard goes on to the rest and exits 1 at the end.
+reason when another niwa command holds its instance, the pre-removal command
+refuses it, the removal rule keeps it or can't be asked, or Claude Code won't
+stop or remove its session; discard goes on to the rest and exits 1 at the
+end. So a commit nobody pushed, in the instance or in the session's job
+directory, keeps the whole review. One kept at steps 1 to 3 hasn't been
+touched, its session included. If another command removed the instance in the
+meantime and the job directory is still there, discard keeps the review too.
+It names the directory and says whether it found unpushed work there, found
+none, or couldn't tell. Dismissing the session in `claude agents` deletes that
+directory, so save what you want from it first; once the session is gone, the
+next pass removes the record.
+
+Another session running in the instance keeps the review too, as it does for
+`niwa destroy`, and discard names it. niwa's session records can also map
+another session to the instance. That session keeps the review while it runs,
+in any directory, and while Claude Code still lists it after it stopped, as it
+does for `niwa reap`. Once it's removed, run discard again. A running session,
+or a session mapping, that may belong to the instance but whose path niwa
+can't resolve keeps it as well. Discard looks before it touches anything and
+again once the review's own session is gone.
+
+The staged record goes last, so a review keeps its handle until nothing else
+is left of it. When a later step fails, say because the instance can't be
+destroyed, discard names what is left, keeps the record and exits 1. The
+session is already gone by then. Once you've fixed the cause, run the same
+command again: it does only the steps that remain.
+
+### A review with no recorded session id
+
+A staged record can lack its session id, when the stage couldn't read it
+after the launch. niwa then can't prove which session is the review's, so
+discard never stops or removes one for it. It reads Claude Code's own list,
+stopped sessions included, for sessions working in the review's instance or
+below it:
+
+- **Any session listed there keeps the review whole**, and so does a list
+  niwa can't read in full. Discard names each session and its job directory,
+  and says whether it found unpushed work there, found none, or couldn't
+  tell. The review needs one step from you: remove those sessions in `claude
+  agents`, then run the same command again. Removing a session deletes its
+  job directory, so when discard found work or couldn't tell, save what you
+  want to keep before you remove it.
+- **With none listed**, discard goes on as for any review, with every check
+  in the list above and the one for live processes from the start. A job
+  directory left by a session that ran in the instance doesn't keep the
+  review. Discard leaves it where it is, unchecked, and names it in the
+  result; delete it yourself once you've looked at it.
+
+This is for reviews only. A document session with no session id is kept.
+
+### Edited settings files
+
+A review refuses a follow-up with `settings-drift` once a file niwa put under
+its instance's `.claude/` (`.claude/settings.json`, for one), or its
+`CLAUDE.md` or `CLAUDE.local.md`, was changed. Discard still removes such a
+review, and **it deletes the changed settings files with the instance, after
+listing them**. That includes what the workspace's setup scripts wrote under
+`.claude/`. Every file is named in full before anything is stopped or deleted
+and again in the result. `--yes` and `--json` don't wait for you to read the
+list, so to keep an edit, copy it out before you run either.
+
+Only an edit to a file that was there when the review was staged counts, and
+only while it's still a regular file. Anything else the removal rule finds
+keeps the review as it does elsewhere: a file nobody recorded, under
+`.claude/` or not; one replaced by a link; or an edited file niwa put
+somewhere the follow-up check doesn't compare. So does a review whose record
+holds no settings digest, and a file edited after discard listed the others;
+run discard again to see that one named. Only discard works this way: every
+other removal keeps an instance on an edited file.
+
+### What the checks cover
+
 Before anything is removed, each record's handle must be a safe handle and
 its instance must be one of the workspace's instances, so a hand-edited
 record can't point discard at another directory; a record that fails either
@@ -542,18 +677,25 @@ is kept and reported too.
 
 Before `claude rm` runs, niwa checks the session's job directory the way
 every niwa removal of a Claude Code job does: the jobs directory and the job
-directory must be yours, real directories, and not writable by group or
-others. A Claude Code daemon running under umask 0002 creates job
-directories with mode 775, and the check refuses them. Discard then keeps
-the review, says the refusal is niwa's check, not `claude rm`'s, and after
-its summary lists every session it left stopped (still listed in
-`claude agents`) and one `chmod go-w` command naming each refused directory:
+directory must be yours and real directories. A write bit for group or others
+on either one passes when a directory of yours on the way to the jobs
+directory is closed to everyone else (mode 700, or, on Linux, 710 with your own
+private group), or, on Linux, when the directory's group is your private group, one
+with no other member. Otherwise the check refuses it. A Claude Code daemon
+running under umask 0002 creates job directories with mode 775, so on a host
+where nothing above them is closed, the check refuses them. Discard then
+keeps the review as held, says the refusal is niwa's check, not `claude rm`'s,
+and after its summary lists every session it left stopped (still listed in
+`claude agents`) and one `chmod go-w` command naming each refused directory.
+A check that couldn't finish (a group file it couldn't read, a directory that
+changed, a time limit) is could-not-check, names no `chmod`, and says to run
+the command again:
 
 ```
 niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12): niwa's check before claude rm refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)
 niwa watch: discarded 1 of 2 staged reviews from github
 niwa watch: left stopped, still listed in claude agents: <short id> (acme/api#12)
-niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, and a Claude Code daemon running under umask 0002 creates them that way. If nobody else has written to them, run chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run niwa watch discard --source github again
+niwa watch: niwa removes a Claude Code job directory only when no other account can write into it, and a Claude Code daemon running under umask 0002 creates them writable by its group. If nobody else has written to it, remove that write with chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run this again.
 ```
 
 niwa never changes the mode itself: the check exists so niwa never
@@ -563,28 +705,65 @@ whether anyone else could have written there; once you've cleared the bits,
 the next discard removes the session. `niwa destroy` names the same fix
 when the same check stops it.
 
-Discard's removal rule leaves out the review's `pr-clone/` as
-[`niwa destroy`](#pruning-and-keeping-staged-reviews) does: niwa fetched it from the
-PR with no remote, so its commits would always read as unpushed. Every other
-repository and file in the instance is still checked.
+Discard judges the review's `pr-clone/` as
+[`niwa destroy`](#pruning-and-keeping-staged-reviews) does: the PR's own
+commits don't keep the review, since niwa recorded the head it fetched, and
+anything the reviewer added there does.
 
-Files niwa wrote into the instance don't count as work. That includes the
+Files niwa wrote into the instance don't count as work. That includes every
+file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
-root while niwa provisions it: right after provisioning, before the stage
-writes anything or a session starts, niwa records the file in the
-instance's managed files with the hash of its bytes. The rule passes it only
-while it still holds those bytes, so a copy the session changed, or a link
-put in its place, keeps the instance like any other file the session wrote.
-If niwa can't record the file, it warns that the rule will keep the instance
-on it. Document sessions are provisioned the same way, so the same holds for
+root, and whatever the workspace's setup scripts write there, such as a
+tool they build under `.claude/bin`. Right after provisioning, before the
+stage writes anything or a session starts, niwa records each of those files
+in the instance's managed files with the hash of its bytes, its size and
+its modification time. The rule passes such a file only while it still
+holds those bytes, so a copy the session changed, a file added after
+provisioning, or a link put in a file's place keeps the instance like any
+other file the session wrote, apart from the
+[edited settings files](#edited-settings-files) of a review. If niwa can't record every file (the record
+is bounded in time and in file count), it warns that the rule will keep the
+instance on any file left unrecorded. Document sessions are provisioned the same way, so the same holds for
 a failed document stage's rollback and for `niwa watch discard --source
 documents`.
 
-When niwa's removal rule keeps an instance, the session is already gone, so
-the record is still deleted and the review counts as discarded; the line
-says the rule kept its instance, and the instance waits for the normal
-lifecycle to reap it. A review draft in the instance is enough for the rule
-to keep it, so copy anything you want from the draft before you discard.
+The review's draft, `watch-review-draft.md` at the instance root, goes with
+the instance: you asked to discard the review, and the list above names a
+draft that holds anything. Once the instance is removed, discard prints a
+line naming the draft it removed, with `--yes` too. Copy anything you want
+from the draft before you discard. Only a regular file at that exact path
+counts this way, and only in discard: a link or a directory there keeps the
+instance, and a pass that retires a review, or a reap, still keeps an
+instance on its draft.
+
+A hook the review's session started can still be running for a moment
+after the session stops, with its working directory in the instance, and
+the removal rule keeps an instance any live process sits in. So before it
+asks the rule, discard waits up to 10 seconds for the session's own
+processes to finish. A process counts as the session's own only when niwa
+can prove it: it runs as your user, and the `CLAUDE_CODE_SESSION_ID` in the
+environment it started with is the review's session id. niwa reads that
+environment from `/proc/<pid>/environ` on Linux and through the
+`KERN_PROCARGS2` sysctl on macOS. A process's name, working directory or
+parent never counts. Discard doesn't wait for any other process in the
+instance (another session's, one with no session id, another user's, or one
+whose environment can't be read); the rule keeps the instance for it as
+before, and discard prints a line naming the process and why it didn't
+wait. A process of the session's that is still running after the wait
+keeps the instance too, with a line saying so. Discard never stops one of
+these processes: a hook may be writing state when it's interrupted, and the
+instance waits for the normal lifecycle instead. The rule itself is
+unchanged, and asked the same way after the wait:
+
+```
+niwa watch: staged review for acme/api#12 (handle watch_acme_api_12): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
+```
+
+When only that last time keeps the instance, for a process still running in
+it, say, the session is already gone, but the review stays staged with its
+instance, its session mapping and its record, and discard exits 1. The line
+says the rule kept the instance and why. Run discard again once the process
+has ended.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again. Once it gets a new head, a pass
@@ -623,8 +802,16 @@ anything:
 
 ```
 niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: ...
-  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)
+  run `niwa setup-sandbox` once to enable it
+  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.
+  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.
 ```
+
+Every sandbox refusal ends with those two lines. Turning the sandbox off
+isn't listed among the choices, because agent sessions read these refusals
+too and a choice in the list reads as a fix to take. It stays available to
+you, but it removes the protection the refusal exists to keep, so it's your
+call, not a way past the error for a session that hits it.
 
 On a hardened Linux host, `niwa setup-sandbox` is the one-time step that
 lets bubblewrap run. Run it without sudo. It installs an AppArmor profile,
@@ -643,11 +830,33 @@ no longer private (a version installed with a group-writable directory, or a
 directory opened up later), the pass refuses and says to run
 `niwa setup-sandbox`, which narrows the profile to the exact path.
 
-When the profile doesn't cover the bwrap niwa resolves (another bwrap earlier
-on `PATH`, or a profile an older niwa wrote for one bubblewrap version), the
-refusal names the profile, the binary it covers and the one niwa resolved.
-Run `niwa setup-sandbox` again to update it. Run on a host whose profile
-already covers the current bwrap, it says so and changes nothing.
+When the profile doesn't cover the bwrap niwa resolves, the pass still
+refuses, and the refusal names the profile, the binary it covers and the one
+niwa resolved. What it tells you to do depends on where that bwrap is.
+
+A newer bubblewrap in the same tsuku tools directory, under a profile an
+older niwa wrote for one exact version, is the same install: run
+`niwa setup-sandbox` again and it widens the profile to cover both.
+
+Anything else is another install: a niwa tsuku installed under a second
+`TSUKU_HOME` (tsuku's wrapper puts that home's bwrap first on `PATH`), or a
+distro bwrap earlier on `PATH`. The profile holds one attachment, so it
+covers only the bwrap it was installed for. Running `niwa setup-sandbox`
+from the other install would move the profile there, and the bwrap it covers
+now would lose the sandbox. The refusal says that and lists your choices:
+
+```
+niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: the OS sandbox cannot create a network namespace on this host (exit status 1): the AppArmor profile /etc/apparmor.d/niwa-bwrap covers only the bwrap it was installed for, /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap, and niwa resolved bwrap to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap, which it doesn't cover; the profile holds one attachment, so 'niwa setup-sandbox' run from here would move the profile to this bwrap and /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap would lose the sandbox; until niwa runs a bwrap the profile covers, it cannot enforce no-egress
+  your choices:
+    - run the niwa installed under /home/u/.tsuku, or any niwa whose PATH finds a bwrap matching /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap first
+    - run 'niwa setup-sandbox' from here to move the profile to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap: a privileged change that trusts that path instead, after which /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap is no longer covered
+  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.
+  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.
+```
+
+`niwa setup-sandbox`, run from the other install, says the same before it
+asks for root. Run on a host whose profile already covers the current bwrap,
+it says so and changes nothing.
 
 With the sandbox on, a sandboxed review also gets
 `--strict-mcp-config`, so fewer MCP servers load. A network request to any
@@ -783,10 +992,13 @@ starting with a letter or digit, at most 64 characters. Each
 `[[watch.document_kinds]]` entry is one kind of document:
 
 - `prefix` is the start of the file name, letters, digits, `_` and `-`, at
-  most 32 characters, starting with a letter or digit, and no two kinds share
-  one. A document is `<directory>/<prefix><topic>.md`.
+  most 32 characters, starting with a letter or digit. No two kinds share
+  one, and no kind's prefix starts with another's: `PRD-` and `PRD-X-` would
+  both match `PRD-X-alpha.md`, so the config refuses the pair, naming both
+  kinds and both prefixes. A document is `<directory>/<prefix><topic>.md`.
 - `directories` lists one to four directories inside the repository where the
-  kind's documents live, each a relative path of one to eight parts. A part
+  kind's documents live, each a relative path of one to eight parts and at
+  most 255 bytes. A part
   is letters, digits, `_`, `.` and `-`, starting with a letter, digit or `_`,
   so no part is `.` or `..` and no path is absolute, ends in `/` or reaches
   outside the repository. No kind names a directory twice, and the layout
@@ -1045,7 +1257,10 @@ Decide refuses a process that carries `NIWA_STAGED_SESSION` or descends from
 one, a working directory inside any staged instance, and any session a niwa
 launch started other than the eligible coordinator. A Claude Code chat niwa
 provisioned an instance for is refused too. When niwa can't tell which of
-these the caller is, it refuses. A coordinator's decision is recorded with
+these the caller is, it refuses. That includes a caller with no controlling
+terminal, unless your `~/.config/niwa/config.toml` lists `watch decide` in
+`[global] unattended_person_commands` (see [Placing the
+caller](authority-grants.md#placing-the-caller)). A coordinator's decision is recorded with
 `person:<session name>` as the decider (its session id when it has no name)
 and authority `dispatcher:<dispatch id>`; yours keeps `person:owner` and
 authority `owner`. `--json` prints the same document either way.
@@ -1116,8 +1331,8 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
 | `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open` |
-| `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded and the session was left as it is | Find and end the process, then run decide again |
-| `store-tampered` | The settings changed, or the store or the export holds something it may not | Don't trust the draft; the record stays undecided |
+| `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after `claude stop` ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
+| `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
@@ -1233,13 +1448,15 @@ no open time, so they rank after the ready pull requests that have one.
 `niwa watch discard --source documents` discards every undecided document
 session the way it discards reviews, and removes each one's koto store with
 its record. It leaves a decided one untouched, and the next pass cleans it
-up by its outcome. A session's decision can only be read once the session
-has stopped, so discard stops and removes the session first. If the store
+up by its outcome. The removal rule is asked first here too, so a session it
+keeps is left whole. A session's decision can only be read once the session
+has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
-pass stages it again.
+pass stages it again unless the document leaves Accepted and is accepted again
+in a new commit.
 
 ### Upgrade notes
 
@@ -1267,13 +1484,28 @@ The config in [Accepted documents](#accepted-documents-watch-documents)
 keeps the behaviour earlier releases had. A niwa older than these keys warns
 about each one and ignores it, so the layout can go in before the upgrade.
 
+A layout where one kind's prefix starts with another's, such as `PRD-` and
+`PRD-X-`, loaded in earlier releases and now fails to load: a niwa command
+that reads the workspace config stops with an error naming both kinds and
+both prefixes, such as:
+
+```
+[[watch.document_kinds]] entry 2: prefix "PRD-X-" and entry 1's prefix "PRD-": one starts with the other, so a file named with the longer one matches both kinds; give the two kinds prefixes where neither starts the other
+```
+
+Rename one of the two prefixes so neither starts the other (`PRDX-` in
+place of `PRD-X-`, say), and rename that kind's documents to match.
+
 A document session staged before niwa seeded its koto store's `config.toml`
 can't run koto at all: the sandbox mounts an unreadable placeholder at that
 path and koto exits at its first call. niwa never seeds such a store after the
 fact, since a late seed would look like one written at staging, and decide
 would refuse the session anyway for the reason above. `niwa watch open
 <handle>` refuses to attach to it, and each pass's kept line for it says the
-same; both name the store and `niwa watch discard --source documents`.
+same; both name the store and `niwa watch discard --source documents`. So does
+decide's `store-tampered` refusal of such a session, after its own detail. Once
+discarded, the document is staged again only if it leaves Accepted and is
+accepted again in a new commit.
 
 ## Turning reviews off: [watch] reviews
 
@@ -1415,14 +1647,15 @@ pull request's current draft flag and open time written to its record, for
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 
-To remove a finished review yourself, run `niwa destroy <instance>`. Its
-unpushed-work check, which `niwa cleanup` shares, leaves out the review's
-`pr-clone/` entirely, commits and uncommitted changes alike: niwa fetched
-it from the PR with no remote, so its commits would always read as
-unpushed, and what's in it is the PR's, not yours. Every other repository
-in the instance is still checked. A `pr-clone/` the check can't read (one
-with no work tree, say) still stops the destroy, and a `pr-clone/` in an
-instance that isn't a review is checked like any other.
+To remove a finished review yourself, run
+[`niwa watch discard <handle>`](#discarding-staged-reviews). `niwa cleanup`
+refuses a review and names that command. The PR's own commits in
+`pr-clone/` don't keep the review, since niwa recorded the head it fetched.
+What the reviewer added there does: a commit after that head, a stash or an
+untracked file. So does a missing record of the head. `niwa destroy
+<instance>` refuses a review's instance for the same four reasons. Every
+other repository in the instance is checked as usual, and a `pr-clone/` in
+an instance that isn't a review is checked like any other.
 
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that

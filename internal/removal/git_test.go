@@ -48,6 +48,7 @@ func TestGitCommandEnvironmentAndArguments(t *testing.T) {
 		"-c", "log.showSignature=false", "-c", "status.showUntrackedFiles=all", "-c", "core.untrackedCache=false",
 		"-c", "http.proxy=", "-c", "http.sslVerify=true",
 		"-c", "core.trustctime=true", "-c", "core.checkStat=default",
+		"-c", "core.ignorecase=false",
 		"-c", "core.excludesFile=",
 		"status", "--porcelain=v2", "-z", "--ignore-submodules=all", "--untracked-files=all",
 	}
@@ -298,7 +299,7 @@ func TestParseStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []statusEntry{{"changed", "src/a b.go"}, {"renamed", "new.go"}, {"untracked", "notes\ntxt"}}
+	want := []statusEntry{{Kind: "changed", Path: "src/a b.go", XY: ".M"}, {Kind: "renamed", Path: "new.go"}, {Kind: "untracked", Path: "notes\ntxt"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseStatus = %+v, want %+v", got, want)
 	}

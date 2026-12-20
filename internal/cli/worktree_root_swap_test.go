@@ -13,7 +13,7 @@ import (
 )
 
 // The walk's root swapped for a link after every read and before the first
-// worktree removal: the tombstone in a reap (after the tombstone check), the
+// worktree removal: the instance in a reap (after the check after the flip), the
 // instance in niwa destroy (after the fresh status). The root is moved aside
 // and a link to it put in its place, through the seam each flow removes its
 // worktrees by. The walk must not open its root through the link, so the unit
@@ -40,17 +40,12 @@ func assertRootTargetKept(t *testing.T, target string, rels ...string) {
 	}
 }
 
-func TestRootSwap_TheReapKeepsATombstoneSwappedForALinkAndRemovesNothingInItsTarget(t *testing.T) {
+func TestRootSwap_TheReapKeepsAnInstanceSwappedForALinkAndRemovesNothingInItsTarget(t *testing.T) {
 	f, fake := swapPassUnit(t)
 	var target string
-	prev := removeMovedWorktreeFunc
-	removeMovedWorktreeFunc = func(tomb string, forms []string, workTree, adminDir string) error {
-		if target == "" {
-			target = swapRootOnce(t, tomb)
-		}
-		return prev(tomb, forms, workTree, adminDir)
-	}
-	t.Cleanup(func() { removeMovedWorktreeFunc = prev })
+	prev := worktreeRemover
+	worktreeRemover = rootSwapRemover{t: t, target: &target}
+	t.Cleanup(func() { worktreeRemover = prev })
 	removed := realRemoval(t)
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {

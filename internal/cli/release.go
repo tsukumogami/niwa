@@ -213,6 +213,7 @@ type releaseLogRemoval struct {
 	RemovedAt string           `json:"removed_at"`
 	Instance  string           `json:"instance"`
 	Released  []releaseLogItem `json:"released"`
+	Waived    []clidoc.Waived  `json:"waived,omitempty"`
 }
 
 // releaseLogDoc is the niwa.release.log/v1 document, newest removal first.
@@ -384,15 +385,23 @@ func (f *githubReleaseForge) Compare(ctx context.Context, owner, repo, base, hea
 	return st, releaseForgeErr(err)
 }
 
+// instanceNamed returns the instance directly under the workspace root whose
+// directory is named arg, when there is one.
+func instanceNamed(root, arg string) (string, bool) {
+	if arg == "" || strings.ContainsAny(arg, `/\`) || arg == "." || arg == ".." {
+		return "", false
+	}
+	dir := filepath.Join(root, arg)
+	_, err := removal.InstanceCreated(dir)
+	return dir, err == nil
+}
+
 // releaseInstancePath resolves the instance a release command names: an
 // instance directly under the workspace root by name first, then any target
 // the session commands take.
 func releaseInstancePath(root, arg string) (string, error) {
-	if arg != "" && !strings.ContainsAny(arg, `/\`) && arg != "." && arg != ".." {
-		dir := filepath.Join(root, arg)
-		if _, err := removal.InstanceCreated(dir); err == nil {
-			return dir, nil
-		}
+	if dir, ok := instanceNamed(root, arg); ok {
+		return dir, nil
 	}
 	c, err := resolveSessionTarget(root, verbRelease, arg)
 	if err != nil {
@@ -918,6 +927,20 @@ func releaseLogDocument(recs []release.Removal) releaseLogDoc {
 				continue
 			}
 			rec.Released = append(rec.Released, releaseLogItem{Released: entry, ReleasedBy: cleanOrEmpty(rel.ReleasedBy.Kind)})
+		}
+		for _, w := range r.Waived {
+			check, ok1 := clidoc.Clean(w.Check)
+			evidence, ok2 := clidoc.Clean(w.Evidence)
+			if !ok1 || !ok2 {
+				continue
+			}
+			entry := clidoc.Waived{Check: check, Evidence: evidence}
+			for _, p := range w.Paths {
+				if v, ok := clidoc.Clean(p); ok {
+					entry.Paths = append(entry.Paths, v)
+				}
+			}
+			rec.Waived = append(rec.Waived, entry)
 		}
 		doc.Removals = append(doc.Removals, rec)
 	}

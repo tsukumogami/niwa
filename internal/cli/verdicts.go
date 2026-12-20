@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Limits for the unit-sourced strings the verdict printers carry. A name
@@ -25,8 +26,9 @@ const (
 // pass reached it, and the rule's whole verdict.
 type unitVerdict struct {
 	Name string
-	// Reached is false for a unit the pass's deadline left unjudged, one cut
-	// short mid-evaluation, and one whose lock another command held.
+	// Reached is false for a unit the pass's deadline left unjudged or cut
+	// short mid-evaluation. A unit whose lock another command holds is
+	// reached: it carries a lock check that couldn't run.
 	Reached bool
 	Verdict removal.Verdict
 	// Over is what the mode found of the unit's over question, nil for a
@@ -86,9 +88,19 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 
 // verdictsDoc is the niwa.verdicts/v1 document.
 type verdictsDoc struct {
-	Schema string            `json:"schema"`
-	Units  []verdictUnitJSON `json:"units"`
+	Schema string `json:"schema"`
+	// Judgment names the families of checks the document's units were judged
+	// with. A reader that needs every one of them checks the list; one that
+	// doesn't read it ignores it.
+	Judgment []string          `json:"judgment"`
+	Units    []verdictUnitJSON `json:"units"`
 }
+
+// verdictJudgment is the families of checks a verdict-only pass judges every
+// unit with, in the order the document names them: the instance scan, the
+// hand rule's checks, the before_remove gate, the running-session listing
+// and, only for the question, liveness.
+var verdictJudgment = []string{"scan", "hand", "gate", "session", "liveness"}
 
 // verdictUnitJSON is one unit of a niwa.verdicts/v1 document. Over is null
 // for a unit the over question doesn't apply to.
@@ -101,6 +113,10 @@ type verdictUnitJSON struct {
 	Trim     []string            `json:"trim"`
 	TrimKept []verdictTrimJSON   `json:"trim_kept"`
 	Over     *clidoc.VerdictOver `json:"over"`
+	// RemovalAnswer is removed when the rule would let the unit go, held
+	// when a check found an item, could-not-check when only checks that
+	// couldn't run kept it, and for a unit the pass didn't reach.
+	RemovalAnswer string `json:"removal_answer,omitempty"`
 	// Released is every item a release let go in the rule's judgement,
 	// which a reap of the unit would record; left out when there is none.
 	Released []clidoc.Released `json:"released,omitempty"`
@@ -120,8 +136,28 @@ type verdictCheckJSON struct {
 	Check    string   `json:"check"`
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
-	Review   string   `json:"review,omitempty"`
-	Due      bool     `json:"due"`
+	// Items are the findings of a scan or forge check, one each, built from
+	// the scan's own results, never from the evidence text. Items is the
+	// per-finding record (authoritative for what to act on) and Paths only
+	// the check's repository list. Sessions are the ids of the sessions a
+	// session check holds; one that isn't a valid session id is left out,
+	// though the evidence still names it. Both are left out when the check
+	// has none.
+	Items    []verdictItemJSON `json:"items,omitempty"`
+	Sessions []string          `json:"sessions,omitempty"`
+	// Answer is held for a check that found an item and could-not-check for
+	// one that couldn't run.
+	Answer string `json:"answer"`
+	Review string `json:"review,omitempty"`
+	Due    bool   `json:"due"`
+}
+
+// verdictItemJSON is one finding of a scan or forge check. Kind is one of
+// clidoc.VerdictItemKinds; Branch is left out when the finding has none.
+type verdictItemJSON struct {
+	Repo   string `json:"repo"`
+	Kind   string `json:"kind"`
+	Branch string `json:"branch,omitempty"`
 }
 
 type verdictPathJSON struct {
@@ -135,7 +171,7 @@ type verdictPathJSON struct {
 // pass didn't reach carries verdict "keep", since nothing removes it, and
 // reached false.
 func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
-	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Units: []verdictUnitJSON{}}
+	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Judgment: append([]string(nil), verdictJudgment...), Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
 			Instance: removal.ScrubEvidence(u.Name, verdictNameMax),
@@ -146,21 +182,42 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 			Trim:     []string{},
 			TrimKept: []verdictTrimJSON{},
 		}
+		if !u.Reached {
+			// A unit the pass didn't finish judging is never removable.
+			out.RemovalAnswer = clidoc.AnswerCouldNotCheck
+		}
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()
 			out.Over = verdictOverJSON(u.Over)
+			out.RemovalAnswer = verdictAnswer(u.Verdict)
 			for _, c := range u.Verdict.Checks {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),
 					Paths:    []string{},
 					Evidence: removal.ScrubEvidence(c.Evidence, verdictEvidenceMax),
 					Due:      c.Due,
+					Answer:   clidoc.AnswerHeld,
+				}
+				if !c.Held() {
+					jc.Answer = clidoc.AnswerCouldNotCheck
 				}
 				if !c.Review.IsZero() {
 					jc.Review = c.Review.UTC().Format(time.RFC3339)
 				}
 				for _, p := range c.Paths {
 					jc.Paths = append(jc.Paths, removal.ScrubEvidence(p, verdictPathMax))
+				}
+				for _, it := range c.Items {
+					jc.Items = append(jc.Items, verdictItemJSON{
+						Repo:   removal.ScrubEvidence(it.Repo, verdictPathMax),
+						Kind:   it.Kind,
+						Branch: removal.ScrubEvidence(it.Branch, verdictPathMax),
+					})
+				}
+				for _, id := range c.Sessions {
+					if workspace.ValidSessionID(id) {
+						jc.Sessions = append(jc.Sessions, id)
+					}
 				}
 				out.Checks = append(out.Checks, jc)
 			}
@@ -338,4 +395,45 @@ func sortedChildren(n *pathNode) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// verdictAnswer is the removal answer for a rule verdict: removed when the
+// rule lets the unit go, otherwise what its keeping checks say. A keep with
+// no check to class it is held, since something kept it.
+func verdictAnswer(v removal.Verdict) string {
+	if v.Kind == removal.Reap {
+		return clidoc.AnswerRemoved
+	}
+	held, failed := removal.ChecksHeldFailed(v.Checks)
+	return clidoc.Combine(held || !failed, failed)
+}
+
+// recordAnswer is the removal answer of a unit record, from its verdict and
+// the class of each check that kept it. A unit the rule never judged has
+// none. A unit the rule let go but an acting step kept (KeptReason) answers
+// by the class stored beside the reason, held when the record has none.
+func recordAnswer(u *removal.UnitRecord) string {
+	switch {
+	case u.Verdict == "":
+		return ""
+	case u.Verdict == removal.Reap.String() && u.KeptReason == "":
+		return clidoc.AnswerRemoved
+	}
+	held, failed := false, false
+	for _, k := range u.KeptBy {
+		if k.Held() {
+			held = true
+		} else {
+			failed = true
+		}
+	}
+	if u.KeptReason != "" {
+		// A record written before the class existed has none: held.
+		if u.KeptReasonClass == removal.UnitClassCouldNotCheck {
+			failed = true
+		} else {
+			held = true
+		}
+	}
+	return clidoc.Combine(held || !failed, failed)
 }

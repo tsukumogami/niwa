@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -815,6 +816,23 @@ type RepoContentEntry struct {
 // has run there, Load waits for the lock and reads once more. It never creates
 // a lock file, and a second miss is reported as the plain not-exist error.
 func Load(path string) (*ParseResult, error) {
+	return load(path, false)
+}
+
+// LoadForPolicy is Load for a reader that takes only the gate and authority
+// policies from the config: the gate, niwa authority check and niwa
+// authority policy. It refuses what Load refuses with one difference: an
+// unknown key in a table whose unknown keys Load refuses only to protect
+// another command ([session.answers] and the document source's layout under
+// [watch]) is a warning. A key a newer niwa added there can't change a
+// verdict this one decides, so a workspace config written for a newer niwa
+// doesn't fail the gate of an instance still pinned to this one. An unknown
+// key under [gate] or [authority] still fails, since it may narrow.
+func LoadForPolicy(path string) (*ParseResult, error) {
+	return load(path, true)
+}
+
+func load(path string, policyOnly bool) (*ParseResult, error) {
 	data, err := os.ReadFile(path)
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		data, err = readAfterSnapshotSwap(path, err)
@@ -823,7 +841,7 @@ func Load(path string) (*ParseResult, error) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
-	res, err := Parse(data)
+	res, err := parse(data, policyOnly)
 	var admissionErr *AdmissionSettingsError
 	if errors.As(err, &admissionErr) {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -851,6 +869,12 @@ func readAfterSnapshotSwap(path string, missErr error) ([]byte, error) {
 // Returns warnings for unknown fields (forward-compatibility) and for the
 // deprecated [content] path.
 func Parse(data []byte) (*ParseResult, error) {
+	return parse(data, false)
+}
+
+// parse is Parse; policyOnly turns the unknown keys Load refuses outside
+// [gate] and [authority] into warnings (see LoadForPolicy).
+func parse(data []byte, policyOnly bool) (*ParseResult, error) {
 	var cfg WorkspaceConfig
 	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
@@ -944,8 +968,11 @@ func Parse(data []byte) (*ParseResult, error) {
 	// about: a misspelt question or key would otherwise leave a command the
 	// owner meant to run silently unconfigured.
 	for _, key := range undecoded {
+		if policyOnly {
+			break
+		}
 		if k := key.String(); strings.HasPrefix(k, "session.answers.") || k == "session.answers" {
-			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing, reason_gone and question_owner, each with command, timeout, path and env", k)
+			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing, reason_gone, question_owner and needs, each with command, timeout, path, env and secrets (mode also takes final_say)", k)
 		}
 		// The same for the document source's layout: a misspelt watched
 		// or directories would quietly leave a kind unwatched or unread.
@@ -1055,6 +1082,9 @@ func validate(cfg *WorkspaceConfig) error {
 	if err := validateSessionDeclaration(cfg.Session); err != nil {
 		return err
 	}
+	if err := ValidateHookSecrets(cfg); err != nil {
+		return err
+	}
 	if err := validateAutoCompactWindowNames(cfg); err != nil {
 		return err
 	}
@@ -1140,6 +1170,44 @@ type GlobalOverride struct {
 type GlobalConfigOverride struct {
 	Global     GlobalOverride            `toml:"global"`
 	Workspaces map[string]GlobalOverride `toml:"workspaces"`
+	// Warnings names each key the personal config may not set and that
+	// was ignored: authority, gate and instance_roles, under [global] and
+	// each [workspaces.<name>]. A personal config can't add a role, a
+	// role_liftable entry or a machine role assignment.
+	Warnings []string `toml:"-"`
+}
+
+// personalPolicyKeys are the keys a personal config may not set, under
+// [global] or [workspaces.<name>]: policy belongs to the workspace config
+// and the machine config.
+var personalPolicyKeys = []string{"authority", "gate", "instance_roles"}
+
+// personalPolicyWarnings names each personal policy key the file sets, once
+// per table, in file order.
+func personalPolicyWarnings(md toml.MetaData) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, key := range md.Keys() {
+		var table []string
+		switch {
+		case len(key) >= 2 && key[0] == "global":
+			table = key[:2]
+		case len(key) >= 3 && key[0] == "workspaces":
+			table = key[:3]
+		default:
+			continue
+		}
+		if !slices.Contains(personalPolicyKeys, table[len(table)-1]) {
+			continue
+		}
+		name := strings.Join(table, ".")
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, "personal config key "+name+" is ignored: roles, role_liftable, gate rules and machine role assignments come from the workspace and machine configs only")
+	}
+	return out
 }
 
 // ParseGlobalConfigOverride parses TOML bytes into a GlobalConfigOverride and
@@ -1147,9 +1215,11 @@ type GlobalConfigOverride struct {
 // must not contain ".." traversal or be absolute paths.
 func ParseGlobalConfigOverride(data []byte) (*GlobalConfigOverride, error) {
 	var cfg GlobalConfigOverride
-	if err := toml.Unmarshal(data, &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return nil, fmt.Errorf("parsing global config override: %w", err)
 	}
+	cfg.Warnings = personalPolicyWarnings(md)
 	if err := validateGlobalOverridePaths("global", cfg.Global); err != nil {
 		return nil, err
 	}

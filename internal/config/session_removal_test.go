@@ -247,3 +247,101 @@ func TestSessionRemovalTrimSettings(t *testing.T) {
 		})
 	}
 }
+
+// kept_set_max_gib: absent or 0 is the 5 GiB default, a value up to
+// MaxKeptSetGiB is taken, and a negative one or one above it fails the load.
+func TestSessionRemovalKeptSetMax(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    int64
+		wantErr string
+	}{
+		{name: "absent", body: "", want: 5 << 30},
+		{name: "zero", body: "[session.removal]\nkept_set_max_gib = 0\n", want: 5 << 30},
+		{name: "set", body: "[session.removal]\nkept_set_max_gib = 12\n", want: 12 << 30},
+		{name: "at the bound", body: "[session.removal]\nkept_set_max_gib = 100\n", want: 100 << 30},
+		{name: "above the bound", body: "[session.removal]\nkept_set_max_gib = 101\n", wantErr: "101 is larger than 100"},
+		{name: "negative", body: "[session.removal]\nkept_set_max_gib = -1\n", wantErr: "is negative"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Parse([]byte(removalTestHeader + tc.body))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), "session.removal.kept_set_max_gib") || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Parse error = %v, want one naming kept_set_max_gib and %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := result.Config.Session.Removal.KeptSetMaxBytes(); got != tc.want {
+				t.Errorf("KeptSetMaxBytes() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionRemovalUniqueParse(t *testing.T) {
+	ok, err := Parse([]byte(removalTestHeader + "[[session.removal.unique]]\npattern = \"notes/**\"\nreview = \"keep notes\"\n"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	got := ok.Config.Session.Removal.Unique
+	if len(got) != 1 || got[0].Pattern != "notes/**" || got[0].Review != "keep notes" {
+		t.Fatalf("Unique = %+v", got)
+	}
+
+	refused := []struct{ name, body, want string }{
+		{"missing review", "[[session.removal.unique]]\npattern = \"a\"\n", "session.removal.unique[0]: review is required"},
+		{"blank review", "[[session.removal.unique]]\npattern = \"a\"\nreview = \" \"\n", "session.removal.unique[0]: review is required"},
+		{"missing pattern", "[[session.removal.unique]]\nreview = \"r\"\n", "session.removal.unique[0]: pattern is required"},
+		{"bad glob", "[[session.removal.unique]]\npattern = \"build/[a\"\nreview = \"r\"\n", "session.removal.unique[0]: pattern"},
+		{"parent segment", "[[session.removal.unique]]\npattern = \"../x\"\nreview = \"r\"\n", "session.removal.unique[0]: pattern"},
+		{"matches everything", "[[session.removal.unique]]\npattern = \"**\"\nreview = \"r\"\n", `session.removal.unique[0]: pattern "**": matches every path`},
+		{"second entry", "[[session.removal.unique]]\npattern = \"a\"\nreview = \"r\"\n[[session.removal.unique]]\npattern = \"b\"\n", "session.removal.unique[1]: review is required"},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(removalTestHeader + tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Parse error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionRemovalWaitKeep(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    time.Duration
+		wantErr string
+	}{
+		{name: "default", body: "", want: 336 * time.Hour},
+		{name: "set", body: "[session.removal]\nwait_keep = \"72h\"\n", want: 72 * time.Hour},
+		{name: "not a duration", body: "[session.removal]\nwait_keep = \"two weeks\"\n", wantErr: "session.removal.wait_keep"},
+		{name: "zero", body: "[session.removal]\nwait_keep = \"0s\"\n", wantErr: "session.removal.wait_keep"},
+		{name: "negative", body: "[session.removal]\nwait_keep = \"-1h\"\n", wantErr: "session.removal.wait_keep"},
+		{name: "blank", body: "[session.removal]\nwait_keep = \"  \"\n", wantErr: "session.removal.wait_keep"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Parse([]byte(removalTestHeader + tc.body))
+			if tc.wantErr != "" {
+				var settingsErr *RemovalSettingsError
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !errors.As(err, &settingsErr) {
+					t.Fatalf("Parse error = %v, want a RemovalSettingsError naming %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := result.Config.Session.Removal.WaitKeepDuration(); got != tc.want {
+				t.Errorf("WaitKeepDuration() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

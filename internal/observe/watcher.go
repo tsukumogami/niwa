@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -151,6 +152,25 @@ type Config struct {
 	// the state; the pass applies the verdict's hold changes to the state it
 	// writes anyway. Package cli supplies it. Nil asks nothing.
 	Answers func(m Marker, d Dialog, st UnstickState, now time.Time) AnswerVerdict
+	// Mode asks the mode command m's workspace configures under
+	// [session.answers.mode] with final_say about a session standing on d,
+	// before the table's own mode row, and returns its answer (ModeAnswer). The pass
+	// calls it once per session it decides about on a dialog, unless
+	// another owner holds the dialog. A configured answer is the session's
+	// mode, and one that couldn't be given is a can't tell. Package cli
+	// supplies it. Nil, or an answer that isn't Configured, leaves niwa's
+	// own mode as it is.
+	Mode func(m Marker, d Dialog, now time.Time) ModeAnswer
+	// NeedsConnected reports whether m's workspace configures a needs read
+	// ([session.answers.needs]), without running it; a configuration that
+	// can't be read configures none, as for the mode command with final_say.
+	// Needs runs it and returns what it gave (needs.go). The pass asks it once
+	// per session it decides about on a dialog, only once the session's mode
+	// reads auto, and matches the dialog's pending question-tool calls against
+	// it. Package cli supplies both. Nil, or a read that isn't Configured,
+	// leaves niwa's own wait record deciding, as before.
+	NeedsConnected func(m Marker) bool
+	Needs          func(m Marker, now time.Time) Needs
 	// AnswersActive reports whether Answers can do anything for m's session
 	// but carry on: its workspace configures a command, or its configuration
 	// can't be read. The pass reads a question dialog's call from the
@@ -216,6 +236,10 @@ type Watcher struct {
 	cfg     Config
 	version string
 	last    map[string]Reading
+	// pending reads the transcripts' pending calls and remembers each answer
+	// while the file is unchanged. A pass reads a waiting session's more than
+	// once, and the session may wait for days.
+	pending sources.PendingReader
 	sizes   map[string]int64
 	// seenLive holds each watched session a recorded pass saw with a live
 	// row since its job's last settle (Snapshot.SeenLive). Like sizes, it
@@ -346,6 +370,7 @@ func (w *Watcher) prune() {
 // the pass is recorded, the send step (alert.go) tells a person about the
 // sessions waiting on one.
 func (w *Watcher) Pass(ctx context.Context) error {
+	w.pending.Sweep()
 	markers, bad := ReadMarkers(hostdir.ObserverWatchedDir(w.cfg.Home))
 	for _, err := range bad {
 		if msg := err.Error(); !w.reported[msg] {
@@ -435,7 +460,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 					snaps[i].Record = w.readStatusRecord(m, rows)
 					e.callID = alertCallID(callIDs[i])
 				} else if e.watched && w.cfg.Answers != nil && waitsOnQuestion(rows) && (w.cfg.AnswersActive == nil || w.cfg.AnswersActive(m)) {
-					callIDs[i] = readQuestionCall(path, err)
+					callIDs[i] = w.readQuestionCall(path, err)
 				}
 			}
 		}
@@ -703,7 +728,42 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
+	// A workspace mode command with final_say is asked before the table's
+	// own mode row: its answer is the session's mode, and an answer it
+	// couldn't give is a can't tell that leaves the session as it is.
+	// Without final_say the command isn't asked here (Config.Mode answers
+	// not Configured) but by the answer gate below, which can only hold
+	// the session back.
+	var mode ModeAnswer
+	if w.cfg.Mode != nil && in.PromptOwner == PromptOwnerNone {
+		mode = w.cfg.Mode(m, DialogFor(class, st.CallID, st.FirstSeen), now)
+		if mode.Configured {
+			st.ModeAnswer = mode.Note(now)
+			if mode.Decides() {
+				in.Facts.Mode = Fact[string]{Value: mode.Mode, OK: true}
+			}
+			if mode.Fail == "" {
+				st.AutoSince = mode.AutoSince
+			}
+		}
+	}
+	in.AutoSince = st.AutoSince
+	if !mode.Configured || !mode.FinalSay {
+		// Only a mode command with final_say counts the wait from when
+		// the mode turned auto.
+		in.AutoSince = time.Time{}
+	}
+	// The workspace's needs read is asked only once the mode reads auto: a
+	// session that reads interactive is left as interactive whatever the
+	// read would say, and its line carries no case.
+	var needs Needs
+	if !(mode.Configured && mode.Fail != "") {
+		needs = w.readCase(m, class, &in, now)
+	}
 	decision, reason := Decide(in)
+	if mode.Configured && mode.Fail != "" {
+		decision, reason = DecisionCantTell, mode.Fail
+	}
 	// The answer gate is asked only about a session the table would get
 	// moving, and can only turn that into a leave.
 	var verdict AnswerVerdict
@@ -717,7 +777,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 	}
 	if decision == DecisionAct {
-		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID}, &st, *host, now) {
+		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, Case: in.Case}, &st, *host, now) {
 			return lines
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
@@ -734,11 +794,43 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		Reason:   reason,
 		Would:    promptOwnerWould(reason),
 		Attempts: st.Attempts,
+		Case:     in.Case,
+	}
+	if reason == WhyNeedsUnreadable {
+		line.Question, line.Command, line.Detail = QuestionNeeds, needs.Command, needs.Detail
+	}
+	if mode.Configured {
+		line.Answers = slices.Clone(mode.Answers)
+		line.Basis, line.Holder = mode.Basis, mode.Holder
+		if mode.FinalSay && mode.Fail == "" {
+			line.ModeSource = ModeSourceNiwa
+			if mode.Decides() {
+				line.ModeSource = ModeSourceWorkspace
+			}
+		}
+		// A deferral (own-record) names the command too, so the line shows
+		// the command handed the session to niwa's own record.
+		// A configuration that can't be read names no command, as the other
+		// questions' line for it doesn't.
+		switch {
+		case mode.Command == "":
+			line.Detail = mode.Detail
+		case mode.Fail != "" || (mode.Decides() && reason == WhyInteractive) || mode.Mode == ModeOwnRecord:
+			line.Question, line.Command, line.Detail = QuestionMode, mode.Command, mode.Detail
+		}
 	}
 	if asked {
-		line.Answers = verdict.Answers
+		line.Answers = append(line.Answers, verdict.Answers...)
 		if verdict.Leave && reason == verdict.Reason {
 			line.Question, line.Command, line.Detail = verdict.Question, verdict.Command, verdict.Detail
+		}
+		if n := verdict.Mode; n != nil {
+			line.Basis, line.Holder = n.Basis, n.Holder
+			// A deferral (own-record) names the mode command, so the line
+			// shows the command handed the session to niwa's own record.
+			if n.Answer == ModeOwnRecord && !verdict.Leave {
+				line.Question, line.Command = QuestionMode, n.Command
+			}
 		}
 	}
 	return append(lines, line)
@@ -781,6 +873,37 @@ func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHi
 		Class: class, PromptOwner: owner, Facts: facts, QuestionPending: question, Now: now,
 		HostOK: host.ok, HostActs: host.acts, CanAct: canAct,
 	}
+}
+
+// readCase asks m's workspace's needs read about its session, when one is
+// configured, nothing else owns the dialog and the session's mode reads auto,
+// and sets in's needs fields from what it gave and the dialog's pending calls,
+// read from the transcript now. It returns what the read gave, the zero value
+// when it wasn't asked.
+func (w *Watcher) readCase(m Marker, class Class, in *DecideInput, now time.Time) Needs {
+	if w.cfg.Needs == nil || in.PromptOwner != PromptOwnerNone || !in.Facts.Mode.OK || in.Facts.Mode.Value != ModeAuto {
+		return Needs{}
+	}
+	n := w.cfg.Needs(m, now)
+	if !n.Configured {
+		return Needs{}
+	}
+	in.NeedsConnected = true
+	calls, err := w.pendingCalls(m)
+	in.Case = DialogCase(class, calls, err, n)
+	if in.Case == CaseUnreadable && !n.Unreadable {
+		n.Detail = "the dialog's pending calls couldn't be read"
+	}
+	return n
+}
+
+// pendingCalls reads the calls m's session's transcript leaves pending.
+func (w *Watcher) pendingCalls(m Marker) ([]sources.PendingCall, error) {
+	path, err := w.transcriptPath(m)
+	if err != nil {
+		return nil, err
+	}
+	return w.pending.Read(path)
 }
 
 // hostFor reads the host's act history once a pass, the first time a
@@ -1157,7 +1280,7 @@ func (w *Watcher) readPending(m Marker, path string, pathErr error) (Pending, bo
 	if pathErr != nil {
 		return PendingUnreadable, false, ""
 	}
-	calls, err := sources.ReadPendingCalls(path)
+	calls, err := w.pending.Read(path)
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the pending tool calls of session %s couldn't be read: %v", m.SessionID, err))
 		return PendingUnreadable, false, ""
@@ -1191,12 +1314,14 @@ func alertCallID(id string) string {
 // alert route, a live session the listing shows that has no marker. An
 // unwatched entry's marker carries only its session id; cwd and name come
 // from its listing row and never reach the record. transcript and callID
-// are filled as the pass reads them.
+// are filled as the pass reads them, and pending, when set, is the reader an
+// alert's detail goes through.
 type passEntry struct {
 	m          Marker
 	watched    bool
 	cwd, name  string
 	transcript string
+	pending    *sources.PendingReader
 	callID     string
 }
 
@@ -1280,11 +1405,11 @@ func dialogCall(calls []sources.PendingCall) string {
 // for the answer gate's request only: nothing classifies from it, and a
 // transcript that can't be read gives "" without a report, since the dialog
 // is then known by its class and first-seen time, as it was before.
-func readQuestionCall(path string, pathErr error) string {
+func (w *Watcher) readQuestionCall(path string, pathErr error) string {
 	if pathErr != nil {
 		return ""
 	}
-	calls, err := sources.ReadPendingCalls(path)
+	calls, err := w.pending.Read(path)
 	if err != nil {
 		return ""
 	}

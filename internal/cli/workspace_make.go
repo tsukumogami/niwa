@@ -34,8 +34,9 @@ func newWorkspaceMakeCmd() *cobra.Command {
 	// repos-empty.
 	var specs []string
 	cmd := &cobra.Command{
-		Use:   "make [--json] --repo <spec> [--repo <spec> ...] <name> <folder>",
-		Short: "Make a workspace from a list of repositories",
+		Use:         "make [--json] --repo <spec> [--repo <spec> ...] <name> <folder>",
+		Annotations: map[string]string{applyPipelineAnnotation: "true"},
+		Short:       "Make a workspace from a list of repositories",
 		Long: `Make a workspace in a folder from a list of repositories, register it under
 its name and create its first instance, <folder>/<name>, with every repository
 cloned.
@@ -345,6 +346,12 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
 	// KeepGoing: a repository that fails to clone is recorded as not cloned
 	// and the run goes on; any other failure still stops it.
+	// The create holds the lock of the path it builds in until it is ready.
+	releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(root, name), "workspace make")
+	if lockErr != nil {
+		return "", nil, busyInstanceError(filepath.Join(root, name), lockErr)
+	}
+	defer releaseInstance()
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
 	if err != nil {
 		return "", nil, err
@@ -354,21 +361,35 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 }
 
 // registerMadeWorkspace writes the registry entry and records in rb what the
-// registry file held before and after, so a rollback can put it back.
+// registry file held before and after, so a rollback can put it back. It
+// holds the user config lock from the read to the read-back, and writes the
+// entry into the file as it is under the lock, not into globalCfg's earlier
+// copy, so a change another niwa command wrote meanwhile is kept. globalCfg
+// gets the entry too, for the caller's later reads.
 func registerMadeWorkspace(rb *makeRollback, globalCfg *config.GlobalConfig, name string, entry config.RegistryEntry) error {
 	path, err := config.GlobalConfigPath()
 	if err != nil {
 		return fmt.Errorf("finding the registry: %w", err)
 	}
+	release, err := config.LockGlobalConfig(path)
+	if err != nil {
+		return fmt.Errorf("writing the registry entry: %w", err)
+	}
+	defer release()
 	before, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("reading the registry: %w", err)
 	}
+	current, err := config.LoadGlobalConfigFrom(path)
+	if err != nil {
+		return fmt.Errorf("reading the registry: %w", err)
+	}
+	current.SetRegistryEntry(name, entry)
 	globalCfg.SetRegistryEntry(name, entry)
 	// The write is atomic: when it fails the file still holds what it held,
 	// so there is nothing to record.
-	if err := config.SaveGlobalConfigTo(path, globalCfg); err != nil {
+	if err := config.SaveGlobalConfigTo(path, current); err != nil {
 		return fmt.Errorf("writing the registry entry: %w", err)
 	}
 	// A read-back that fails leaves written nil, and the rollback then takes

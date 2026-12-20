@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -20,7 +21,7 @@ import (
 // dispatch line, reap's counts and the next pass's order read it back
 // through removal.ReadUnit, so they read nothing else and nothing off the
 // machine. The record is written only after the unit's take is over, so
-// the rule's own re-read and tombstone check never see it change.
+// the rule's own re-read and the check after the flip never see it change.
 
 // Bounds on what one record stores from a verdict, so it stays well under
 // the record cap: the first keeping checks in rule order, and the first
@@ -172,13 +173,38 @@ func buildUnitRecord(o unitOutcome, prev *removal.UnitRecord, stopped time.Time,
 		if o.Kind == outcomeKept && o.Keep == nil && o.Reason != "" {
 			// The rule let the unit go and an acting step kept it.
 			r.KeptReason = removal.ScrubEvidence(o.Reason, unitEvidenceMax)
+			if o.ReasonClass == clidoc.AnswerCouldNotCheck {
+				r.KeptReasonClass = removal.UnitClassCouldNotCheck
+			}
 		}
 	}
 	if o.Disagreement != nil {
 		r.Disagreement = scrubDisagreement(o.Disagreement)
 	}
+	if h := keepHoldOf(o); h != nil {
+		r.Held = removal.UnitHeldOf(removal.KeepHold{
+			Owner:  removal.ScrubEvidence(h.Owner, unitReasonMax),
+			Reason: removal.ScrubEvidence(h.Reason, unitReasonMax),
+			Review: h.Review,
+		})
+	}
 	r.State = unitState(o, prev)
 	return r
+}
+
+// keepHoldOf is the keep record's hold this pass found on outcome o: the
+// one that kept it from the over question, or the rule's hold check's keep
+// for it. Nil when neither found one.
+func keepHoldOf(o unitOutcome) *removal.KeepHold {
+	if o.Over != nil && o.Over.Held != nil {
+		return o.Over.Held
+	}
+	for _, c := range o.Checks {
+		if c.Hold != nil {
+			return c.Hold
+		}
+	}
+	return nil
 }
 
 // unitState is the state word for outcome o, the unit's previous record
@@ -270,20 +296,26 @@ var unitStoppedStates = map[string]bool{
 }
 
 // passCounts are the counts the dispatch line and reap's count line print.
-// The kept-set's due count belongs to later work: the kept set doesn't exist
-// yet, so it stays 0.
 type passCounts struct {
-	Reaped  int
-	Kept    int
-	Trimmed int
+	Reaped int
+	// Kept counts the distinct units kept, and Held and CouldNotCheck split
+	// them by the unit's answer: held wins when a unit has both.
+	Kept          int
+	Held          int
+	CouldNotCheck int
+	Trimmed       int
 	// Stopped counts the stopped units nobody retired, and StoppedBytes
 	// adds up their sizes, from their unit records. A retired unit the rule
 	// keeps is left out; the listing shows it.
 	Stopped      int
 	StoppedBytes int64
-	// KeptSetDue counts the kept-set entries due. Always 0 until the kept
-	// set exists.
+	// KeptSetDue counts the kept-set entries due: an entry counts while
+	// either of its parts is.
 	KeptSetDue int
+	// KeptSetWarning is the warning for a kept set at or past its size
+	// limit, printed on a line of its own after the count line; empty
+	// otherwise.
+	KeptSetWarning string
 	// NotReached counts the units the pass didn't reach or was cut short in.
 	NotReached int
 }
@@ -293,17 +325,28 @@ type passCounts struct {
 // from res.
 func countPass(workspaceRoot string, res passResult) passCounts {
 	c := passCounts{Reaped: res.Reaped, Trimmed: res.Trimmed}
-	kept := map[string]bool{}
+	kept := map[string]string{}
 	for _, k := range res.Kept {
-		kept[k.Name] = true
+		if kept[k.Name] != clidoc.AnswerHeld {
+			kept[k.Name] = k.answer()
+		}
 	}
 	c.Kept = len(kept)
+	for _, a := range kept {
+		if a == clidoc.AnswerCouldNotCheck {
+			c.CouldNotCheck++
+		} else {
+			c.Held++
+		}
+	}
 	for _, o := range res.Outcomes {
 		if o.notReached() {
 			c.NotReached++
 		}
 	}
 	c.Stopped, c.StoppedBytes = countStopped(workspaceRoot)
+	ks := keptSummary(workspaceRoot, time.Now())
+	c.KeptSetDue, c.KeptSetWarning = ks.Due, ks.LimitWarning()
 	return c
 }
 
@@ -342,16 +385,26 @@ func (c passCounts) tail() string {
 // dispatchLine is the line each dispatch prints after its opportunistic
 // pass.
 func (c passCounts) dispatchLine() string {
-	return "niwa: " + c.tail()
+	return "niwa: " + c.tail() + c.warningLine()
+}
+
+// warningLine is the kept set's size warning as a line of its own, with
+// the newline that ends the count line before it, or "".
+func (c passCounts) warningLine() string {
+	if c.KeptSetWarning == "" {
+		return ""
+	}
+	return "\nniwa: warning: " + c.KeptSetWarning
 }
 
 // reapLine is the line niwa reap prints: its reaped, trimmed and kept
 // counts, then the dispatch line's counts. The trimmed count is the build
 // trees the trim removed from units that stay.
 func (c passCounts) reapLine() string {
-	return fmt.Sprintf("niwa: reaped %d %s, trimmed %d %s, kept %d; %s",
+	return fmt.Sprintf("niwa: reaped %d %s, trimmed %d %s, kept %d (%d held, %d could not check); %s",
 		c.Reaped, plural(c.Reaped, "unit", "units"),
-		c.Trimmed, plural(c.Trimmed, "build tree", "build trees"), c.Kept, c.tail())
+		c.Trimmed, plural(c.Trimmed, "build tree", "build trees"),
+		c.Kept, c.Held, c.CouldNotCheck, c.tail()) + c.warningLine()
 }
 
 func plural(n int, one, many string) string {
@@ -432,7 +485,9 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 		return age + ", " + size + ", " + tail
 	}
 	keepDetail := func(k removal.UnitKeep) string {
-		if len(k.Paths) > 0 {
+		// A job path alone doesn't say whose job directory it is in; the
+		// evidence names the session and the directory.
+		if len(k.Paths) > 0 && (k.Evidence == "" || !jobPaths(k.Paths)) {
 			paths := make([]string, len(k.Paths))
 			for i, p := range k.Paths {
 				paths[i] = removal.ScrubEvidence(p, unitEvidenceMax)
@@ -502,9 +557,28 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 	} else if u.MarkNote != "" {
 		lines = append(lines, removal.ScrubEvidence(u.MarkNote, unitEvidenceMax))
 	}
-	// The keep record's hold (a later release) prints here as
-	// "held by keep record (owner <o>): <reason>; review due <date>".
+	if h := u.Held; h != nil {
+		lines = append(lines, heldLine(*h))
+	}
 	return lines
+}
+
+// heldLine is the listing's line for a keep record's hold:
+// "held by keep record (owner <o>): <reason>; review due <date>", the owner,
+// reason and review each left out when the record gives none. Every string
+// is scrubbed again.
+func heldLine(h removal.UnitHeld) string {
+	line := removal.EvidenceKeepHold
+	if owner := removal.ScrubEvidence(h.Owner, unitReasonMax); owner != "" {
+		line += " (owner " + owner + ")"
+	}
+	if reason := removal.ScrubEvidence(h.Reason, unitReasonMax); reason != "" {
+		line += ": " + reason
+	}
+	if h.Review != nil {
+		line += "; review due " + h.Review.UTC().Format(time.DateOnly)
+	}
+	return line
 }
 
 // unitExitText is a not-over answer with no reason line: the exit status

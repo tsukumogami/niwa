@@ -82,14 +82,14 @@ func TestRemoveOwningSessions(t *testing.T) {
 			wantList:    true,
 			wantRemoved: []string{"11111111"},
 			wantMapping: false,
-			wantOut:     []string{"removed Claude session 11111111; its transcript is kept: claude --resume " + ownerSID},
+			wantOut:     []string{"removed Claude session 11111111; its transcript is kept: niwa resume " + ownerSID},
 		},
 		{
 			name:        "session with a live pid is kept",
 			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}},
 			wantList:    true,
 			wantMapping: true,
-			wantOut:     []string{"kept Claude session 11111111: it is still running; once it stops (claude stop 11111111), remove it with claude rm 11111111"},
+			wantOut:     []string{"kept Claude session 11111111: it is still running; stop it with niwa stop 11111111, then remove it with niwa cleanup 11111111"},
 		},
 		{
 			name:        "session with only a status is kept",
@@ -114,7 +114,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 			wantList:    true,
 			wantRemoved: []string{"11111111"},
 			wantMapping: true,
-			wantOut:     []string{"warning: could not remove Claude session 11111111: kept 11111111 — 2 unpushed commits on feature/x; remove it with claude rm 11111111"},
+			wantOut:     []string{"warning: could not remove Claude session 11111111: kept 11111111 — 2 unpushed commits on feature/x; niwa cleanup 11111111 retries the removal"},
 		},
 		{
 			name: "failed rm with no output reports the error",
@@ -215,7 +215,7 @@ func TestRemoveOwningSessions_OnReap(t *testing.T) {
 		{name: "timed-out run keeps the mapping", fake: fakeClaudeSessions{rows: nil}, command: "sleep 10", wantRuns: 1, wantMapping: true, wantWarnings: 1, wantWarning: "timed out after 1s"},
 		{name: "failed removal runs nothing", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}, rmErr: errors.New("exit status 1")}, wantRuns: 0, wantMapping: true},
 		{name: "running session runs nothing", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 9}}}, wantRuns: 0, wantMapping: true},
-		{name: "unreadable configuration is a failed run", fake: fakeClaudeSessions{rows: nil}, breakConfig: true, wantRuns: 0, wantMapping: true, wantWarnings: 1, wantWarning: "could not read [session.on_reap]"},
+		{name: "unreadable configuration keeps the mapping", fake: fakeClaudeSessions{rows: nil}, breakConfig: true, wantRuns: 0, wantMapping: true, wantWarnings: 1, wantWarning: "could not read [session.on_reap]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -354,8 +354,9 @@ func TestRemoveOwningSessions_EveryOwnerOfTheInstance(t *testing.T) {
 }
 
 // TestRunDestroy_WorkspaceRemovesEveryOwningSession covers `niwa destroy
-// --workspace`: each instance's owning session is removed, with one listing,
-// before the workspace goes.
+// --workspace`: each instance's owning session is removed before the workspace
+// goes, with two listings whatever the number of instances: the preflight's
+// and the one right before the first removal.
 func TestRunDestroy_WorkspaceRemovesEveryOwningSession(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
 	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "")
@@ -374,8 +375,8 @@ func TestRunDestroy_WorkspaceRemovesEveryOwningSession(t *testing.T) {
 	if err := runDestroy(destroyCmd, nil); err != nil {
 		t.Fatalf("destroy --workspace: %v", err)
 	}
-	if fake.listCalls != 1 {
-		t.Errorf("listed %d times, want once", fake.listCalls)
+	if fake.listCalls != 2 {
+		t.Errorf("listed %d times, want twice", fake.listCalls)
 	}
 	if strings.Join(fake.removed, ",") != "11111111,22222222" {
 		t.Errorf("removed %v, want both sessions", fake.removed)
@@ -464,7 +465,7 @@ func TestRunDestroy_UnpushedRefusalKeepsSession(t *testing.T) {
 	setDestroyFlags(t, false, false, "")
 
 	err := runDestroy(destroyCmd, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "unpushed work") {
+	if err == nil || !strings.Contains(err.Error(), "myrepo: branch main") {
 		t.Fatalf("destroy should refuse over unpushed work; got: %v", err)
 	}
 	// The preflight lists the sessions before any prompt, to see whether one

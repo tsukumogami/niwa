@@ -61,7 +61,10 @@ document checked out at that pull request's head commit, as niwa
 authority check binds it. The session that wrote the document can't decide;
 only its dispatcher can.
 decide refuses a process inside a staged session or its instance, and any
-other session a niwa launch started.
+other session a niwa launch started. It refuses a caller with no controlling
+terminal too, unless the account's ~/.config/niwa/config.toml lists "watch
+decide" in [global] unattended_person_commands, under the same rules as
+destroy: see niwa destroy --help.
 
 decide never runs git or an agent in the staged instance, and neither
 should you: publish the exported draft from your own clone.`,
@@ -260,7 +263,7 @@ func runWatchDecide(cmd *cobra.Command, args []string) error {
 	}
 	dec, err := d.run()
 	if err != nil {
-		return refuse(err)
+		return refuse(d.withSeedCause(err))
 	}
 	if jsonOut {
 		return clidoc.Encode(out, newWatchDecideDoc(dec))
@@ -408,6 +411,27 @@ func withSessionNote(err error, note string) error {
 	return fmt.Errorf("%w; %s", err, note)
 }
 
+// withSeedCause adds the cause to a store-tampered refusal of a session whose
+// koto store has no config seed: such a store was staged by a niwa older than
+// the seed, and discarding it is the one thing that helps, as watch open and
+// the pass say. The refusal keeps its word and its detail; any other error,
+// and a refusal of a seeded store, is returned as it is.
+//
+// It wraps the whole of run, so it tags both tamper checks: the one before
+// the stop and the one decideStopped makes after it. The cause is still true
+// after the stop. HasSeed reads only whether live/ holds the seed, the stop
+// writes nothing to the store, and niwa never seeds an existing store, so a
+// store with no seed before the stop has none after it, and discarding it is
+// still what clears it. The session note decideStopped adds comes first in
+// the detail, so the refusal still says the session was stopped.
+func (d *decideRun) withSeedCause(err error) error {
+	var r *decideRefusal
+	if !errors.As(err, &r) || r.Word != decideStoreTampered || d.store.Live == "" || d.store.HasSeed() {
+		return err
+	}
+	return &decideRefusal{Word: r.Word, Detail: r.Detail + "; " + d.store.UnseededStoreReason()}
+}
+
 // decideStopped is the part of a decide that runs once the session is
 // stopped: the tamper check again, now on a store and an instance nothing
 // can write, then the copy, the export for accept, and the decision and the
@@ -511,6 +535,8 @@ func classifyDecideCaller(ans decideCallerAnswer, err error, coord *watch.Eligib
 		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started (%s); only the developer decides, from a terminal", ans.State)
 	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonHookMapping:
 		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session niwa provisioned an instance for (not-dispatched, hook-mapping); run decide from a terminal")
+	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonWatchMapping:
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a niwa watch review session (not-dispatched, watch-mapping); run decide from a terminal")
 	}
 	reason := string(ans.State)
 	if ans.Reason != "" {
@@ -529,9 +555,11 @@ func usableCoordinator(c *watch.EligibleCoordinator) bool {
 // check would. Inside an instance a caller with a session id is checked
 // against it; a plain terminal there belongs to no session. At the
 // workspace root the caller is read as dispatch reads it: no agent variable,
-// caller key or agent ancestor is a terminal; a caller key naming a dispatched
-// session is that session; and a session record with no key is looked up in
-// the session mappings. Anything niwa can't verify is an error.
+// caller key or agent ancestor, and a controlling terminal, is the
+// developer's; a caller key naming a dispatched session is that session; and
+// a session record with no key is looked up in the session mappings. A caller
+// marked only by having no terminal is the developer's when the account's
+// machine config lists watch decide. Anything niwa can't verify is an error.
 func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 	c := readCallerSession(callerLaunchSpec(claudeLaunchSpec(), os.Getenv), os.Getenv)
 	_, inInstance, err := workspace.FindInstance(cwd)
@@ -550,12 +578,11 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 			}
 			return ans, nil
 		}
-		if c.Marker == "" && c.Key == "" && callerplace.Ancestry().Verdict == callerplace.AncestryNone {
-			return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
-		}
+	}
+	c = c.atRoot(root).attended(os.Stderr, "watch decide", root, unattendedRoute("watch decide"))
+	if inInstance && c.RootAgent && !c.Unattended {
 		return decideCallerAnswer{}, errors.New("this runs in an agent session whose id niwa can't read")
 	}
-	c = c.atRoot(root)
 	switch {
 	case !c.RootAgent:
 		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
@@ -576,6 +603,8 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 		return decideCallerAnswer{}, err
 	case m.Origin == workspace.MappingOriginDispatch:
 		return decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + c.RecordID, SessionID: c.RecordID}, nil
+	case m.Origin == workspace.MappingOriginWatch:
+		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonWatchMapping}, nil
 	}
 	return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil
 }
@@ -815,9 +844,16 @@ func kotoOutcome(code int, err error) string {
 // down; otherwise each process is killed alone. A process of another user
 // can't be listed, and can't write the developer's private store either.
 func (d *decideRun) stop() error {
+	// What the stop did, for a refusal to say: how claude stop went, and
+	// every process a kill was sent to.
+	claudeStop := claudeStopNotRun
+	signalled := map[int]bool{}
 	if safeShortID(d.rec.ShortID) {
 		if err := stopSessionFunc(d.ctx, d.rec.ShortID); err != nil {
+			claudeStop = claudeStopFailed
 			fmt.Fprintf(d.errOut, "niwa watch decide: claude stop %s: %v; checking the processes instead\n", d.rec.ShortID, err)
+		} else {
+			claudeStop = claudeStopRan
 		}
 	}
 	self, _ := decideGetpgid(os.Getpid())
@@ -829,7 +865,7 @@ func (d *decideRun) stop() error {
 			if l != nil {
 				why = l.Err.Error()
 			}
-			return refuseDecide(decideStopUnconfirmed, "the process listing failed (%s), so niwa can't confirm the session stopped; nothing was recorded", why)
+			return refuseDecide(decideStopUnconfirmed, "the process listing failed (%s), so niwa can't confirm the session stopped; %s", why, stopUnconfirmedNote(claudeStop, len(signalled)))
 		}
 		inside := map[int]bool{}
 		for _, dir := range dirs {
@@ -841,7 +877,7 @@ func (d *decideRun) stop() error {
 			return nil
 		}
 		if round >= decideStopRounds {
-			return refuseDecide(decideStopUnconfirmed, "%d process(es) still use %s or its koto store after %d attempts to stop them; nothing was recorded", len(inside), d.rec.InstancePath, decideStopRounds)
+			return refuseDecide(decideStopUnconfirmed, "%d process(es) still use %s or its koto store after %d attempts to stop them; %s", len(inside), d.rec.InstancePath, decideStopRounds, stopUnconfirmedNote(claudeStop, len(signalled)))
 		}
 		groups := map[int]bool{}
 		for pid := range inside {
@@ -858,18 +894,46 @@ func (d *decideRun) stop() error {
 				for _, p := range l.Procs {
 					if g, err := decideGetpgid(p.PID); err == nil && g == pg {
 						killed[p.PID] = true
+						signalled[p.PID] = true
 					}
 				}
 			}
 		}
 		for pid := range inside {
 			if !killed[pid] {
-				_ = decideKillPID(pid)
+				if decideKillPID(pid) == nil {
+					signalled[pid] = true
+				}
 			}
 		}
 		time.Sleep(decideStopSettle)
 	}
 }
+
+// stopUnconfirmedNote says what a stop that couldn't be confirmed did to the
+// session before it gave up: a kill already sent means some of its processes
+// can be gone, so the session is never said to be left as it is then.
+func stopUnconfirmedNote(claudeStop claudeStopOutcome, signalled int) string {
+	switch {
+	case signalled > 0:
+		return fmt.Sprintf("niwa sent SIGKILL to %d of the session's processes before giving up, so some of them can already be gone and the session may be partly stopped; nothing was recorded", signalled)
+	case claudeStop == claudeStopRan:
+		return "claude stop ran, but niwa killed none of the session's processes, so the session may have stopped or may still be running; nothing was recorded"
+	case claudeStop == claudeStopFailed:
+		return "claude stop failed and niwa killed none of the session's processes, so the session may still be running; nothing was recorded"
+	default:
+		return "niwa neither ran claude stop nor killed any of the session's processes, so the session was left as it is; nothing was recorded"
+	}
+}
+
+// claudeStopOutcome is what decide's claude stop call did.
+type claudeStopOutcome int
+
+const (
+	claudeStopNotRun claudeStopOutcome = iota
+	claudeStopRan
+	claudeStopFailed
+)
 
 // groupContained reports whether every listed process in group pg is one
 // of the processes inside.

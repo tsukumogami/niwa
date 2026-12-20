@@ -11,13 +11,16 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap
@@ -120,7 +123,11 @@ present with a different value, makes the payload unreadable too.
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
 load for a call that could be gated, a binding the call needed that failed,
 a stall past 1.5 s, or an internal error) it prints verdict deny with
-"failure" set, for every session.
+"failure" set, for every session. A policy failure carries "cause", the error
+that stopped the policy loading. While the policy can't load, niwa version
+and niwa gate explain still get none, so a blocked session can read why, and
+so do a fixed set of exact read-only git, gh and niwa forms unless the
+machine config sets [global] on_gate_policy_failure = "closed".
 
 Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
@@ -165,7 +172,9 @@ or deny), the rule that produced it, the reason, and the check answer used
 
 There is no payload, so the verdict is the one before the ask rule: an ask a
 dispatched session would see turned to deny in a mode that doesn't prompt
-carries ask_needs_prompting_mode. Relative paths resolve against -C.
+carries ask_needs_prompting_mode. Relative paths resolve against -C. A
+result that failed because the policy can't load carries the load error as
+its cause.
 
 Every explain call is appended to ~/.niwa/gate.log.
 
@@ -197,14 +206,26 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 					return usageError("--input must be a JSON object")
 				}
 			}
-			return runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
-				doc, entry := gateExplain(sessionID, dir, commands, tool, toolInput)
+			diags := make(chan []authority.RoleDiagnostic, 1)
+			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
+				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput)
+				diags <- d
 				b, err := json.Marshal(doc)
 				if err != nil {
 					return nil, entry, err
 				}
 				return append(b, '\n'), entry, nil
 			})
+			// The role diagnostics of the policy the verdicts were
+			// decided on, when the work finished in time.
+			select {
+			case d := <-diags:
+				for _, line := range d {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", line.String())
+				}
+			default:
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print one "+gate.ExplainSchemaV1+" JSON document (required)")
@@ -289,7 +310,7 @@ func printGateFailure(cmd *cobra.Command, call, failure string) error {
 // gateLog appends e to the verdict log when it is one the log keeps. Every
 // failure is ignored: the log never changes a verdict.
 func gateLog(e gate.LogEntry) {
-	if e.Call == "" || !gate.ShouldLog(e.Call, e.Verdict) {
+	if e.Call == "" || !gate.ShouldLog(e.Call, e.Verdict) && !roleLiftedWrite(e) {
 		return
 	}
 	path := defaultGateLogPath()
@@ -300,6 +321,14 @@ func gateLog(e gate.LogEntry) {
 		return
 	}
 	gate.AppendLog(path, e)
+}
+
+// roleLiftedWrite reports whether e is a call a role's writes entry let
+// through: the hook logs it, though it logs no other allowed call, so every
+// write to a .niwa directory a role lifted is on the record with its role
+// and entry.
+func roleLiftedWrite(e gate.LogEntry) bool {
+	return strings.HasPrefix(e.Rule, gate.RuleRolePrefix) && slices.Contains(e.Operations, shellops.GateWrite)
 }
 
 // gatePayload is the part of a PreToolUse payload the gate reads.
@@ -404,6 +433,12 @@ func gateEditPath(tool string, input map[string]any) (string, bool) {
 	return p, true
 }
 
+// trimEditPath is p without the space around it, U+FEFF included: a tool
+// written in JavaScript trims that too.
+func trimEditPath(p string) string {
+	return strings.TrimFunc(p, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
+}
+
 // exactObject decodes raw as one JSON object and returns its members. It
 // fails on anything else, on trailing data, on a duplicate key, and on a key
 // that differs from one of read only by case, as encoding/json would match it.
@@ -458,14 +493,15 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 	if filepath.IsAbs(p.Cwd) {
 		cwd = filepath.Clean(p.Cwd)
 	}
+	g.cwdUp = gate.HasDotDot(p.Cwd)
 	entry := gate.LogEntry{Call: gate.LogCallHook, Session: p.SessionID, Instance: g.instanceName(), Tool: p.ToolName}
 	r := g.route(p.ToolName, input, cwd)
 	if r.failure != "" {
-		doc := gate.FailureDoc(r.failure)
-		entry.Verdict, entry.Reason, entry.Failure = doc.Verdict, doc.Reason, r.failure
+		doc := gate.FailureDocCause(r.failure, r.cause)
+		entry.Verdict, entry.Reason, entry.Failure, entry.Cause = doc.Verdict, doc.Reason, r.failure, doc.Cause
 		return doc, entry
 	}
-	v := gate.Decide(r.in, g.policy, g.bind, gate.PayloadMode(p.PermissionMode))
+	_, v := g.decide(r.in, gate.PayloadMode(p.PermissionMode))
 	if v.Failure != "" {
 		doc := gate.FailureDoc(v.Failure)
 		entry.Verdict, entry.Reason, entry.Failure, entry.Operations = doc.Verdict, doc.Reason, v.Failure, v.Operations
@@ -476,30 +512,34 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 }
 
 // gateExplain decides each command and the tool call as sessionID would see
-// them, before the ask rule, and returns the explain document and one log
-// entry for the call: its most restrictive verdict.
-func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry) {
+// them, before the ask rule, and returns the explain document, one log
+// entry for the call (its most restrictive verdict) and the role
+// diagnostics of the policy it decided on.
+func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry, []authority.RoleDiagnostic) {
 	g := newGateContext(dir, sessionID)
+	g.cwdUp = gate.HasDotDot(dir)
 	doc := gate.NewExplainDoc(sessionID)
 	entry := gate.LogEntry{Call: gate.LogCallExplain, Session: sessionID, Instance: g.instanceName(), Tool: tool, Verdict: gate.VerdictNone}
 	kinds := map[shellops.Kind]bool{}
 	add := func(command, tool string, r gateRoute) {
 		var v gate.Verdict
 		if r.failure != "" {
-			f := gate.FailureDoc(r.failure)
+			f := gate.FailureDocCause(r.failure, r.cause)
 			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason}
-			entry.Failure = r.failure
+			entry.Failure, entry.Cause = r.failure, f.Cause
 		} else {
-			v = gate.Decide(r.in, g.policy, g.bind, gate.ModeUnknown)
+			r.in, v = g.decide(r.in, gate.ModeUnknown)
 			if v.Failure != "" {
 				entry.Failure = v.Failure
 			}
 		}
-		doc.Add(command, tool, r.in.Operations, v)
+		doc.AddCause(command, tool, r.in.Operations, v, r.cause)
 		for _, k := range v.Operations {
 			kinds[k] = true
 		}
-		if gateRank(v.Verdict) > gateRank(entry.Verdict) {
+		// The most restrictive verdict wins; at the same verdict the first
+		// that names a rule does, so a role's lift is named in the log.
+		if gateRank(v.Verdict) > gateRank(entry.Verdict) || gateRank(v.Verdict) == gateRank(entry.Verdict) && entry.Rule == "" {
 			entry.Verdict, entry.Rule, entry.Reason = v.Verdict, v.Rule, v.Reason
 		}
 	}
@@ -513,7 +553,11 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 		entry.Operations = append(entry.Operations, k)
 	}
 	slices.Sort(entry.Operations)
-	return doc, entry
+	var diags []authority.RoleDiagnostic
+	if g.auth != nil {
+		diags = g.auth.policy.RoleDiagnostics
+	}
+	return doc, entry, diags
 }
 
 // gateRank orders verdicts so the log keeps the most restrictive.
@@ -535,9 +579,14 @@ type gateContext struct {
 	found     workspace.FoundInstance
 	inInst    bool
 	root      string
+	// cwdUp: the call's directory was given with a .. in it.
+	cwdUp bool
 
-	policy         gate.Policy
-	policyErr      error
+	policy    gate.Policy
+	policyErr error
+	// failureMode is [global] on_gate_policy_failure as it applies while
+	// the policy can't load: gate.PolicyFailureReads or Closed.
+	failureMode    string
 	auth           *loadedAuthorityPolicy
 	defaultHarness string
 	marker         bool
@@ -565,11 +614,32 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.policyErr = err
 		g.auth = &loadedAuthorityPolicy{err: err}
 		g.defaultHarness = env
+		// The machine config is read on its own here, since the setting
+		// for this case lives there. A missing file gives the default; one
+		// that exists and can't be read or parsed closes the reads, since
+		// it may hold "closed". A dangling symlink at the path exists too,
+		// though the load reads it as missing, so the path is checked with
+		// Lstat first.
+		g.failureMode = gate.PolicyFailureClosed
+		if path, perr := config.GlobalConfigPath(); perr == nil && !machineConfigDangling(path) {
+			if global, gerr := config.LoadGlobalConfigFrom(path); gerr == nil && global != nil {
+				g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+			}
+		}
 	} else {
 		if g.root == "" {
 			g.root = layers.workspaceRoot
 		}
 		g.policy, _, g.policyErr = config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+		g.failureMode = gate.PolicyFailureReads
+		if layers.global != nil {
+			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
+		}
+		// The layers read a dangling symlink at the machine config path as
+		// a missing file; it isn't one, and it may point at "closed".
+		if path, perr := config.GlobalConfigPath(); perr == nil && machineConfigDangling(path) {
+			g.failureMode = gate.PolicyFailureClosed
+		}
 		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
 		g.defaultHarness = gateDefaultHarness(env, layers)
@@ -581,6 +651,29 @@ func newGateContext(dir, sessionID string) *gateContext {
 		}
 	}
 	return g
+}
+
+// machineConfigDangling reports whether something exists at path or at a
+// directory above it (a symlink, say) though it can't be followed: the load
+// would read the file as missing and give the default, but it may not be.
+// The directories are checked up to the account's home, or to the
+// filesystem root for a path outside it, so a dangling ~/.config or
+// $XDG_CONFIG_HOME counts as one at the file does.
+func machineConfigDangling(path string) bool {
+	home, _ := os.UserHomeDir()
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if home != "" && p == filepath.Clean(home) {
+			return false
+		}
+		if _, err := os.Lstat(p); err == nil {
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				return true
+			}
+		}
+		if parent := filepath.Dir(p); parent == p {
+			return false
+		}
+	}
 }
 
 // harnessEnvName is the variable niwa dispatch reads its harness from.
@@ -610,6 +703,13 @@ func (g *gateContext) instanceName() string {
 // errGateSession is the bind error for a session id that isn't a valid one:
 // no path is built from it, and the gate can't place the session.
 var errGateSession = errors.New("gate: invalid session id")
+
+// decide decides a routed input, reading the workflow of a re-run or
+// dispatch with gh only when that could change the verdict (see
+// gate.DecideRuns). It returns the operations the verdict was decided on.
+func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
+	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
+}
 
 // bind binds the session at most once per call. A session id that isn't
 // valid, or a lookup that fails, is an error, which Decide turns into the
@@ -649,6 +749,37 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		doc = authority.CheckNotDispatched(authority.ReasonNoMapping, nil)
 	}
 	g.binding = gate.BindingFromCheck(doc, g.marker)
+	if doc.State == authority.StateBound && g.auth != nil && g.auth.err == nil {
+		// A bound session holds its launch record's roles, each read from
+		// the policy as it stands now, so an edit to a role's commands
+		// reaches the running session on its next call.
+		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+	}
+	if g.auth != nil && g.auth.err == nil {
+		// Every declared writes entry, so a refused write can name the role
+		// that would lift it.
+		g.binding.DeclaredWrites = authority.DeclaredRoleWrites(g.auth.policy)
+	}
+	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
+		// A session no dispatch started holds the machine config's roles
+		// only as the session a person bound at this instance root, by the
+		// payload's session id and the project directory Claude Code sets.
+		// MachineRoles reads the binding, instance.json and the host's
+		// identity only once the cheaper checks pass.
+		roles := authority.MachineRoles(authority.MachineRoleQuery{
+			SessionID:    g.sessionID,
+			ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+			InstanceRoot: g.found.Instance,
+			Marker:       g.marker,
+			Entries:      g.auth.policy.InstanceRoles,
+			Reads:        machineRoleReads(),
+		})
+		if len(roles) > 0 {
+			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
+		}
+	}
 	return g.binding, nil
 }
 
@@ -657,6 +788,36 @@ func (g *gateContext) bind() (gate.Binding, error) {
 type gateRoute struct {
 	in      gate.Input
 	failure string
+	cause   string
+}
+
+// policyFailure is the route for a call a policy that can't load fails:
+// failure policy, with the load error as its cause.
+func (g *gateContext) policyFailure() gateRoute {
+	return gateRoute{failure: gate.FailurePolicy, cause: g.policyErr.Error()}
+}
+
+// parallelConfigDirs are the config directories GNU parallel would take
+// from the hook's environment, which is the session's: $PARALLEL_HOME,
+// $XDG_CONFIG_HOME/parallel and each $XDG_CONFIG_DIRS entry's parallel.
+// Relative and empty values are skipped.
+func parallelConfigDirs() []string {
+	var out []string
+	add := func(p string) {
+		if filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	add(os.Getenv("PARALLEL_HOME"))
+	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+		add(filepath.Join(x, "parallel"))
+	}
+	for _, d := range filepath.SplitList(os.Getenv("XDG_CONFIG_DIRS")) {
+		if filepath.IsAbs(d) {
+			add(filepath.Join(d, "parallel"))
+		}
+	}
+	return out
 }
 
 // pathEnv is what the protected-path resolver needs about this host.
@@ -665,14 +826,61 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	if v := os.Getenv("NIWA_BIN"); filepath.IsAbs(v) {
 		niwaBin = v
 	}
+	niwaConfigDir := ""
+	if p, err := config.GlobalConfigPath(); err == nil {
+		niwaConfigDir = filepath.Dir(p)
+	}
+	accountHome, _ := callerplace.AccountHome()
 	return gate.PathEnv{
-		WorkspaceRoot:   g.root,
-		Instance:        g.found.Instance,
-		Home:            userHomeDir(),
-		ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"),
-		PATH:            filepath.SplitList(os.Getenv("PATH")),
-		NiwaBin:         niwaBin,
-		Cwd:             cwd,
+		ParallelConfigDirs: parallelConfigDirs(),
+		AccountHome:        accountHome,
+		NiwaConfigDir:      niwaConfigDir,
+		WorkspaceRoot:      g.root,
+		Instance:           g.found.Instance,
+		Home:               userHomeDir(),
+		ClaudeConfigDir:    os.Getenv("CLAUDE_CONFIG_DIR"),
+		PATH:               filepath.SplitList(os.Getenv("PATH")),
+		NiwaBin:            niwaBin,
+		Cwd:                cwd,
+		CwdUp:              g.cwdUp,
+		WorktreeRepo:       gateWorktreeRepo(g.found.Instance),
+	}
+}
+
+// gateWorktreeRepo maps a directory name under instance's .niwa/worktrees/
+// to the instance-relative checkout of the repository niwa's worktree record
+// names for it: an active record in the instance's .niwa/sessions/ whose
+// worktree path is that directory and passes the record checks, and whose
+// repository is a checkout two levels under the instance. The records are
+// read on first use only, when a role could lift a write.
+func gateWorktreeRepo(instance string) func(string) (string, bool) {
+	if instance == "" {
+		return nil
+	}
+	return func(name string) (string, bool) {
+		states, err := worktree.ListSessionLifecycleStates(filepath.Join(instance, ".niwa", "sessions"))
+		if err != nil {
+			return "", false
+		}
+		want := filepath.Join(instance, ".niwa", "worktrees", name)
+		for _, s := range states {
+			if s.Status != worktree.SessionStatusActive || !strings.EqualFold(filepath.Clean(s.WorktreePath), want) {
+				continue
+			}
+			if worktree.ValidateRecordFields(instance, s.WorktreePath, s.EffectiveBranchName()) != nil {
+				continue
+			}
+			repo, err := worktree.FindRepoInWorkspace(instance, s.Repo)
+			if err != nil {
+				return "", false
+			}
+			rel, err := filepath.Rel(instance, repo)
+			if err != nil {
+				return "", false
+			}
+			return rel, true
+		}
+		return "", false
 	}
 }
 
@@ -682,7 +890,7 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 // [gate.tools]. Any other tool gives no operation. With a policy that can't
 // load, a call that could be gated fails and any other gives none.
 func (g *gateContext) route(tool string, input map[string]any, cwd string) gateRoute {
-	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness}
+	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness, NiwaFlags: niwaFlagTable()}
 	env := g.pathEnv(cwd)
 	switch {
 	case gateCommandTools[tool]:
@@ -694,22 +902,53 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		opts := policy.ShellopsOptions()
 		opts.Identify = shellops.NewFileIdentify(os.Getenv("PATH"), cwd)
 		opts.Cwd = cwd
+		if len(opts.SourcedKeepsDir) > 0 {
+			opts.RepoRoot = gate.RepoRoot(cwd)
+		}
+		opts.Home = env.Home
+		opts.HomeOf = gate.LookupHome
 		opts.Shell = os.Getenv("CLAUDE_CODE_SHELL")
 		if opts.Shell == "" {
 			opts.Shell = os.Getenv("SHELL")
 		}
 		res := shellops.Classify(text, opts)
-		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), env)
+		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
+		in.Commands = res.Commands
+		in.Text = text
 		if g.policyErr != nil {
+			// The bind-root deny reads no policy, so a table that can't
+			// load still gives it, with its own rule, rather than a failure
+			// a shim may read as its own verdict.
+			bindRoot := gate.Input{Instance: in.Instance, Commands: in.Commands, Text: in.Text, Operations: res.Operations}
+			if gate.BindRootDenied(bindRoot) {
+				return gateRoute{in: bindRoot}
+			}
+			// The two commands a session needs to learn why it is
+			// blocked get through: they change nothing, and refusing them
+			// leaves the session no way to read the cause.
+			if len(writes) == 0 && gate.NiwaDiagnostic(res, env.NiwaBin) {
+				return gateRoute{in: in}
+			}
+			// With the machine setting at reads (its default), the exact
+			// read-only forms get through too: they change nothing, and
+			// refusing them leaves a session unable to read its own work.
+			// Every write, the gate's own files and the machine config
+			// among them, still fails below.
+			if g.failureMode == gate.PolicyFailureReads && len(writes) == 0 && gate.PolicyFailureRead(res, env.NiwaBin) {
+				in.Commands, in.Text = nil, ""
+				return gateRoute{in: in}
+			}
 			// A write to the gate's own files is gated whatever the
 			// policy says, so it fails too.
 			if gate.CouldBeGated(res, tool) || len(writes) > 0 {
-				return gateRoute{failure: gate.FailurePolicy}
+				return g.policyFailure()
 			}
+			in.Commands, in.Text = nil, ""
 			return gateRoute{in: in}
 		}
+		// A re-run or dispatch keeps its target here; gateContext.decide
+		// reads its workflow only when that could change the verdict.
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
-		in.Commands = res.Commands
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input
 		// hasn't been through readGatePayload, so it's checked here too.
@@ -717,15 +956,48 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		if !ok {
 			return gateRoute{failure: gate.FailurePayload}
 		}
-		if gate.ProtectedWrite(p, env) {
+		// A path starting with ~ is expanded as the shell would; one whose
+		// tilde can't be expanded counts as protected. The path as given is
+		// checked too, against the working directory, since a tool may take
+		// it literally: a directory named ~ there is then where it writes.
+		expanded, known := gate.ExpandTilde(p, env)
+		if !known || gate.ProtectedWrite(expanded, env) || expanded != p && gate.ProtectedWrite(p, env) {
 			if g.policyErr != nil {
-				return gateRoute{failure: gate.FailurePolicy}
+				return g.policyFailure()
 			}
-			in.Operations = []shellops.Operation{{Kind: shellops.GateWrite, Argv: []string{tool}}}
+			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
+			switch {
+			case known && gate.WakeWrite(expanded, env):
+				op.Reason = gate.ReasonWakeFiles
+			case known && gate.ParallelConfigWrite(expanded, env):
+				op.Reason = gate.ReasonParallelConfig
+			default:
+				// No role lifts a path starting with ~: the tool writes
+				// under a home directory, and the lift is judged on the path
+				// as given. A path with space around it may be trimmed first.
+				q := trimEditPath(p)
+				if strings.HasPrefix(q, "~") {
+					break
+				}
+				lift := gate.LiftPath(q, env)
+				switch {
+				case q != p:
+					if lift != "" {
+						op.Reason = gate.ReasonPathSpace
+					}
+				case lift != "":
+					op.LiftPaths = []string{lift}
+				default:
+					if full := gate.FullLiftPath(q, env, false); full != "" {
+						op.LiftFull = []string{full}
+					}
+				}
+			}
+			in.Operations = []shellops.Operation{op}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {
-			return gateRoute{failure: gate.FailurePolicy}
+			return g.policyFailure()
 		}
 		in.Operations = gate.ClassifyTool(tool, input, g.policy)
 	}

@@ -101,6 +101,9 @@ func TestPassUnit_NotOverIsRecordedAndListed(t *testing.T) {
 	if !strings.Contains(text, "test-ws-over\n  stopped ") || !strings.Contains(text, ", not over: not yet\n") {
 		t.Errorf("list =\n%s", text)
 	}
+	if !strings.HasSuffix(text, "kept set: 0 entries, 0 due (niwa list --kept)\n") {
+		t.Errorf("list doesn't end with the kept-set line:\n%s", text)
+	}
 	doc, ok := f.listedUnit(t)
 	if !ok {
 		t.Fatal("no unit object")
@@ -187,7 +190,7 @@ func TestPassUnit_ListLeavesOutAnInstanceWithNoRecord(t *testing.T) {
 	if _, ok := f.listedUnit(t); ok {
 		t.Error("an instance no pass reached carries a unit object")
 	}
-	if text := f.listOutput(t, false); text != "test-ws-over\n" {
+	if text := f.listOutput(t, false); text != "test-ws-over\nkept set: 0 entries, 0 due (niwa list --kept)\n" {
 		t.Errorf("list = %q", text)
 	}
 }
@@ -427,16 +430,38 @@ func TestFormatSizeAndAge(t *testing.T) {
 	}
 }
 
+// TestPassCountsKeptSet covers the kept set's due count and size warning on
+// the dispatch and reap lines: the due entries are counted with their own
+// plural, and a kept set at or past its limit adds a warning line after the
+// count line.
+func TestPassCountsKeptSet(t *testing.T) {
+	c := passCounts{KeptSetDue: 1}
+	if got := c.dispatchLine(); !strings.Contains(got, "; 1 kept-set entry due; ") {
+		t.Errorf("dispatch line = %q", got)
+	}
+	c.KeptSetDue = 2
+	if got := c.dispatchLine(); !strings.Contains(got, "; 2 kept-set entries due; ") {
+		t.Errorf("dispatch line = %q", got)
+	}
+	c.KeptSetWarning = removal.KeptSummary{Size: 6 << 30, Max: 5 << 30}.LimitWarning()
+	for name, line := range map[string]string{"dispatch": c.dispatchLine(), "reap": c.reapLine()} {
+		parts := strings.Split(line, "\n")
+		if len(parts) != 2 || !strings.HasPrefix(parts[1], "niwa: warning: the kept set holds ") || !strings.Contains(parts[1], "kept_set_max_gib") {
+			t.Errorf("%s line = %q", name, line)
+		}
+	}
+}
+
 func TestPassCountsLines(t *testing.T) {
 	c := passCounts{Reaped: 1, Kept: 2, Trimmed: 1, Stopped: 3, StoppedBytes: 4509715660, KeptSetDue: 0, NotReached: 1}
 	if got, want := c.dispatchLine(), "niwa: 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
 		t.Errorf("dispatch line = %q, want %q", got, want)
 	}
-	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 1 build tree, kept 2; 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
+	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 1 build tree, kept 2 (0 held, 0 could not check); 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
 		t.Errorf("reap line = %q, want %q", got, want)
 	}
 	c.Trimmed = 0
-	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 0 build trees, kept 2; 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
+	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 0 build trees, kept 2 (0 held, 0 could not check); 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
 		t.Errorf("reap line = %q, want %q", got, want)
 	}
 }

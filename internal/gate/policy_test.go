@@ -246,7 +246,7 @@ func TestCommandRuleThroughXargs(t *testing.T) {
 			}
 		}
 		if !matched {
-			t.Errorf("%s: no command matched the niwa rule; commands %q", line, res.Commands)
+			t.Errorf("%s: no command matched the niwa rule; commands %+v", line, res.Commands)
 		}
 	}
 }
@@ -280,12 +280,12 @@ func TestMultiWordRuleThroughRunTimeWords(t *testing.T) {
 	} {
 		m, ok, cmds := decide(line)
 		if !ok || m.Decision != Deny || m.Rule != "niwa destroy" {
-			t.Errorf("%s = %+v, %v, want a deny on niwa destroy; commands %q", line, m, ok, cmds)
+			t.Errorf("%s = %+v, %v, want a deny on niwa destroy; commands %+v", line, m, ok, cmds)
 		}
 	}
 	for _, line := range []string{`niwa list`, `niwa list $x`, `echo destroy | xargs niwa list`, `niwa`} {
 		if m, ok, cmds := decide(line); ok {
-			t.Errorf("%s matched %+v, want no match; commands %q", line, m, cmds)
+			t.Errorf("%s matched %+v, want no match; commands %+v", line, m, cmds)
 		}
 	}
 	// A run-time command word isn't matched against every rule: what runs
@@ -535,6 +535,55 @@ func TestValidateConfig_Invalid(t *testing.T) {
 	}
 }
 
+// TestValidateConfig_SourcedKeepsDir: the base config's sourced_keeps_dir
+// takes absolute and ~/ paths and reaches the walker's options; an overlay
+// list is ignored with a warning, and an entry that isn't a literal path is
+// invalid.
+func TestValidateConfig_SourcedKeepsDir(t *testing.T) {
+	base := RawLayer{Table: table("sourced_keeps_dir", list("/opt/env.sh", "~/.config/dev.sh"))}
+	p, _, err := ValidateConfig(base, RawLayer{}, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{"/opt/env.sh", "~/.config/dev.sh"}) {
+		t.Errorf("SourcedKeepsDir = %v", got)
+	}
+	// A repo-relative entry names a file in the line's repository.
+	rel := RawLayer{Table: table("sourced_keeps_dir", list(".env", "scripts/env.sh", "env.sh"))}
+	p, _, err = ValidateConfig(rel, RawLayer{}, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{".env", "scripts/env.sh", "env.sh"}) {
+		t.Errorf("repo-relative SourcedKeepsDir = %v", got)
+	}
+	overlay := RawLayer{Table: table("sourced_keeps_dir", list("/tmp/mine.sh"))}
+	p, w, err := ValidateConfig(base, overlay, MachineLayer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ShellopsOptions().SourcedKeepsDir; !reflect.DeepEqual(got, []string{"/opt/env.sh", "~/.config/dev.sh"}) {
+		t.Errorf("overlay changed SourcedKeepsDir to %v", got)
+	}
+	found := false
+	for _, s := range w {
+		if strings.Contains(s, "overlay [gate] sourced_keeps_dir") && strings.Contains(s, "only the base config") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("warnings %q, want one saying only the base config sets sourced_keeps_dir", w)
+	}
+	for _, bad := range []string{"./env.sh", "~other/env.sh", "/opt/*.sh", "/opt/env.sh ", "$HOME/env.sh",
+		"../env.sh", "scripts/../env.sh", "scripts/*.sh", "scripts/", "scripts//env.sh", ".", "/opt/../env.sh"} {
+		_, _, err := ValidateConfig(RawLayer{Table: table("sourced_keeps_dir", list(bad))}, RawLayer{}, MachineLayer{})
+		var ce *authority.ConfigError
+		if !errors.As(err, &ce) || ce.Problems[0].Key != "[gate] sourced_keeps_dir entry" {
+			t.Errorf("%q: err = %v, want an invalid sourced_keeps_dir entry", bad, err)
+		}
+	}
+}
+
 // TestValidateConfig_Overlay: the overlay narrows operations and adds list
 // entries that only gate more; a widening value or entry is dropped with a
 // warning naming the key, and the lower layer's value stands.
@@ -701,7 +750,8 @@ func TestValidateConfig_OverlayListWidening(t *testing.T) {
 			warns:   []string{`overlay [gate.scripts] merge-pr entry "gh"`},
 		},
 		{
-			// gh workflow run ci.yml goes from unresolved to cut-release.
+			// A listed name moves gh workflow run and a re-run of its runs
+			// to cut-release, from unresolved or from allowed.
 			name:    "release workflow under cut-release",
 			overlay: table("release", table("workflows", list("ci.yml"))),
 			ok:      not(hasWorkflow("ci.yml")),

@@ -128,8 +128,9 @@ func ValidDocumentDirectory(dir string) string {
 // ValidateDocumentWatch checks the document source's layout keys: none, or
 // [watch.document_session] with a plugin and a command and between one and
 // MaxDocumentKinds [[watch.document_kinds]] entries, at least one watched,
-// every value in its fixed form, no prefix given twice, no directory given
-// twice in one kind, and at most MaxDocumentDirs distinct directories.
+// every value in its fixed form, no prefix given twice or starting another
+// kind's prefix (PRD- and PRD-X- would both match PRD-X-a.md), no directory
+// given twice in one kind, and at most MaxDocumentDirs distinct directories.
 func ValidateDocumentWatch(w WatchConfig) error {
 	if !w.HasDocumentLayout() {
 		return nil
@@ -162,6 +163,11 @@ func ValidateDocumentWatch(w WatchConfig) error {
 			return fmt.Errorf("%s: prefix %q is given by an earlier kind", at, k.Prefix)
 		}
 		prefixes[k.Prefix] = true
+		for j, earlier := range w.DocumentKinds[:i] {
+			if strings.HasPrefix(k.Prefix, earlier.Prefix) || strings.HasPrefix(earlier.Prefix, k.Prefix) {
+				return fmt.Errorf("%s: prefix %q and entry %d's prefix %q: one starts with the other, so a file named with the longer one matches both kinds; give the two kinds prefixes where neither starts the other", at, k.Prefix, j+1, earlier.Prefix)
+			}
+		}
 		if len(k.Directories) == 0 {
 			return fmt.Errorf("%s (prefix %q): directories is empty; give at least one", at, k.Prefix)
 		}

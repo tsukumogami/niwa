@@ -167,6 +167,18 @@ func accepted(k shellops.Kind) string {
 type Commands struct {
 	Deny []CommandRule
 	Ask  []CommandRule
+	// Authority lists the rules a grant decides ([gate.commands.authority]):
+	// a command one certainly matches is decided by the rule's authority, as
+	// an operation mapped to it is, and is taken out of every ask rule that
+	// is the same rule or a shorter prefix of it. Deny rules still apply.
+	Authority []AuthorityRule
+}
+
+// AuthorityRule is one [gate.commands.authority] entry: a command rule and
+// the authority that decides a command matching it.
+type AuthorityRule struct {
+	Rule      CommandRule
+	Authority authority.Authority
 }
 
 // Tools is the [gate.tools] table: tool-server tool names by operation.
@@ -202,6 +214,13 @@ type Policy struct {
 	Operations map[shellops.Kind]Decision
 	// Commands holds the plain command rules.
 	Commands Commands
+	// RoleLiftable is the base config's [gate.commands] role_liftable list
+	// as written: the command lines an overlay role may carry. The
+	// authority policy's role filter reads it; the gate never does.
+	RoleLiftable []string
+	// OverlayRoleLiftable is set when the overlay sets role_liftable, which
+	// only the base config may; the overlay's list is never read.
+	OverlayRoleLiftable bool
 	// Scripts lists script entry-point file names by the authority a run of
 	// one needs.
 	Scripts map[authority.Authority][]string
@@ -213,6 +232,10 @@ type Policy struct {
 	ProtectedBranches []string
 	// Tools is the tool-server table.
 	Tools Tools
+	// SourcedKeepsDir is the base config's [gate] sourced_keeps_dir: files
+	// that only set the environment when sourced, so the directory stays
+	// known after them. An overlay can't set it.
+	SourcedKeepsDir []string
 	// ExemptInstances lists the instance directory names whose merges the
 	// machine config exempts for sessions niwa didn't dispatch.
 	ExemptInstances []string
@@ -364,6 +387,7 @@ func (p Policy) ShellopsOptions() shellops.Options {
 		Scripts:           scripts,
 		ReleaseWorkflows:  append([]string(nil), p.ReleaseWorkflows...),
 		ProtectedBranches: append([]string(nil), p.ProtectedBranches...),
+		SourcedKeepsDir:   append([]string(nil), p.SourcedKeepsDir...),
 	}
 }
 

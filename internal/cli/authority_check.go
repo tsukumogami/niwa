@@ -9,11 +9,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -102,6 +107,18 @@ source. Only observed means niwa saw the link: read an absent or unknown
 source as not observed. These are delivery facts: they say where a step can
 go, never who may settle or review it, and they are local to this host.
 
+The answer names the roles the session holds and where it holds each from:
+"launch record" for a dispatched session's, "machine setting" for the
+session a person bound at the instance root with niwa authority bind-root.
+Each role lists the commands it lets past an ask rule now, or none, marked
+withheld, once niwa authority change has withheld an authority. For a
+session niwa didn't dispatch, in an instance with no dispatch marker, the
+answer also gives this host's machine identity and the instance's created
+time, the two values a machine config's [[instance_roles]] entry names,
+and, for a session niwa didn't dispatch whose project directory is the
+instance root, the session's own id from its Claude Code session record
+and whether the root binding names it.
+
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":
 "bound" and the authority in its grant.
@@ -126,10 +143,11 @@ a point name not matching ` + authority.NamePatternText + `.`,
 				}
 			}
 			return runUnderWatchdog(cmd, func(stdout, _ io.Writer) error {
-				doc, err := checkSession(sessionID, dir, points)
+				doc, found, err := checkSessionIn(sessionID, dir, points)
 				if err != nil {
 					return err
 				}
+				addRoleFacts(&doc, sessionID, found)
 				if !jsonOut {
 					fmt.Fprint(stdout, doc.Text())
 					return nil
@@ -163,20 +181,215 @@ a point name not matching ` + authority.NamePatternText + `.`,
 // grant is resolved through. It writes nothing. The session id is checked
 // before any path is built from it.
 func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, error) {
+	doc, _, err := checkSessionIn(sessionID, dir, points)
+	return doc, err
+}
+
+// checkSessionIn is checkSession, also returning the instance it found.
+func checkSessionIn(sessionID, dir string, points []string) (authority.CheckDoc, workspace.FoundInstance, error) {
 	if !workspace.ValidSessionID(sessionID) {
-		return authority.CheckDoc{}, readError("invalid --session %s: a session id is a lowercase UUID", strconv.Quote(sessionID))
+		return authority.CheckDoc{}, workspace.FoundInstance{}, readError("invalid --session %s: a session id is a lowercase UUID", strconv.Quote(sessionID))
 	}
 	if err := checkAnchorDir(dir); err != nil {
-		return authority.CheckDoc{}, err
+		return authority.CheckDoc{}, workspace.FoundInstance{}, err
 	}
 	found, ok, err := workspace.FindInstance(dir)
 	if err != nil {
-		return authority.CheckDoc{}, readError("finding the instance containing %s: %v", strconv.Quote(dir), err)
+		return authority.CheckDoc{}, workspace.FoundInstance{}, readError("finding the instance containing %s: %v", strconv.Quote(dir), err)
 	}
 	if !ok {
-		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
+		return authority.CheckDoc{}, workspace.FoundInstance{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
-	return bindFound(sessionID, found, points, newCLIBindReader())
+	r := newCLIBindReader()
+	doc, err := bindFound(sessionID, found, points, r)
+	if err != nil {
+		return authority.CheckDoc{}, workspace.FoundInstance{}, err
+	}
+	addPassOn(&doc, found.WorkspaceRoot, r)
+	addGateOperations(&doc, found.Instance)
+	return doc, found, nil
+}
+
+// addRoleFacts adds what the command shows about roles to its answer, read
+// the way the gate reads them; the gate, the observer and the reviewer read
+// the answer without these.
+//
+// A bound session gets its record's roles, each with the commands the
+// policy gives it now (none once niwa authority change has withheld an
+// authority). A session niwa didn't dispatch gets the roles the machine
+// config gives sessionID as the session bound at the instance root, decided
+// as the gate decides them for a payload naming sessionID with this
+// process's CLAUDE_PROJECT_DIR and dispatch marker. A not-dispatched answer
+// gets this host's identity and the instance's created time, when they can
+// be read, unless the instance carries the gate's dispatch marker
+// (checkDispatchMarker): an answer there, whatever session it names, is
+// read from a worker's context, and the facts are left out to keep that
+// context small. The identity isn't a secret on the host.
+// A session niwa didn't dispatch whose project directory is the instance
+// root, and whose nearest claude process's session record names it, gets
+// its own id and whether the root binding names it (rootSessionFact).
+//
+// Nothing here fails the answer: a read that fails leaves its fact out.
+func addRoleFacts(doc *authority.CheckDoc, sessionID string, found workspace.FoundInstance) {
+	r := newCLIBindReader()
+	policy, _, policyErr := r.loadPolicy(found.WorkspaceRoot)
+	switch doc.State {
+	case authority.StateBound:
+		if policyErr != nil {
+			policy = authority.Policy{}
+		}
+		doc.SetRoleCommands(policy)
+	case authority.StateNotDispatched:
+		if policyErr == nil {
+			doc.SetMachineRoles(policy, authority.MachineRoles(authority.MachineRoleQuery{
+				SessionID:    sessionID,
+				ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+				InstanceRoot: found.Instance,
+				Marker:       checkDispatchMarker(found.Instance),
+				Entries:      policy.InstanceRoles,
+				Reads:        machineRoleReads(),
+			}))
+		}
+		if id, bound, ok := rootSessionFact(found.Instance); ok {
+			doc.SetRootSession(id, bound)
+		}
+	}
+	if checkDispatchMarker(found.Instance) {
+		return
+	}
+	identity, err := machineIdentity()
+	if err != nil {
+		identity = ""
+	}
+	created, err := authority.ReadInstanceCreated(found.Instance)
+	if err != nil {
+		created = time.Time{}
+	}
+	doc.SetMachine(identity, created)
+}
+
+// checkDispatchMarker is the gate's dispatch marker for a session in
+// instance: NIWA_DISPATCH_MODE set, or an authority record in the instance.
+func checkDispatchMarker(instance string) bool {
+	if os.Getenv(config.DispatchModeEnv) != "" {
+		return true
+	}
+	_, err := os.Lstat(workspace.AuthorityRecordPath(instance))
+	return err == nil
+}
+
+// rootSessionFact is the calling session at the instance root: its own id,
+// from the Claude Code session record of the nearest claude process above
+// niwa (callerplace.NearestSessionRecordID, as dispatch places the bound
+// session), and whether the root binding passes the reader's checks, was
+// written on this host and names that id. ok is false, and there is no fact,
+// unless CLAUDE_PROJECT_DIR resolves to the instance root and a record names
+// the caller.
+func rootSessionFact(instance string) (id string, bound, ok bool) {
+	project := os.Getenv("CLAUDE_PROJECT_DIR")
+	if project == "" || !filepath.IsAbs(project) {
+		return "", false, false
+	}
+	root, err := filepath.EvalSymlinks(instance)
+	if err != nil {
+		return "", false, false
+	}
+	if p, err := filepath.EvalSymlinks(project); err != nil || p != root {
+		return "", false, false
+	}
+	id, ok = callerplace.NearestSessionRecordID()
+	if !ok || !workspace.ValidSessionID(id) {
+		return "", false, false
+	}
+	reads := machineRoleReads()
+	binding, err := reads.Binding(root)
+	if err != nil || binding.SessionID != id {
+		return id, false, true
+	}
+	host, err := reads.Identity()
+	return id, err == nil && host != "" && binding.Host == host, true
+}
+
+// addPassOn records a bound answer's live passable set (CheckDoc.SetPassOn):
+// what grantResolver.passable reads for its dispatch from the workspace-root
+// copy, bounded by the ceiling and the dispatchers, under the policy the
+// grant was resolved with. The record's stored pass_on member is never the
+// answer, so a right written into the instance copy alone reads as none.
+func addPassOn(doc *authority.CheckDoc, root string, r cliBindReader) {
+	if doc.State != authority.StateBound {
+		return
+	}
+	policy, _, err := r.loadPolicy(root)
+	if err != nil {
+		// The grant was resolved under this load, so a bound answer has a
+		// policy; this only keeps a failed load from widening anything.
+		doc.SetPassOn(nil)
+		return
+	}
+	doc.SetPassOn(grantResolver{root: root, policy: policy}.passable(doc.DispatchID, map[string]bool{}))
+}
+
+// checkGatePolicy loads the workspace's gate policy the way the gate does
+// (newGateContext): the three config layers found from the instance, built
+// by config.GatePolicy.
+func checkGatePolicy(instance string) (gate.Policy, error) {
+	layers, err := loadPolicyLayers(instance)
+	if err != nil {
+		return gate.Policy{}, err
+	}
+	p, _, err := config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+	return p, err
+}
+
+// addGateOperations lists, under each point of a bound answer that names an
+// authority, the gate operations that point covers: those the effective
+// [gate] table maps to the authority, and those the built-in floor maps to
+// it that the table maps to deny. A denied one is refused with the table
+// entry as its source and the gate's own reason (gate.FixedReason); the
+// point reads as refused only when every one is (CheckDoc.SetOperations).
+// The gate itself is only read here: its decisions don't change.
+//
+// A workspace with no [gate] table has the floor, which denies none of
+// them. A table that can't be read leaves the answer as it was and says so
+// in GateTable. Only a bound answer is read: outside it the gate decides by
+// the session's state, not by the point.
+func addGateOperations(doc *authority.CheckDoc, instance string) {
+	if doc.State != authority.StateBound || len(doc.Points) == 0 {
+		return
+	}
+	policy, err := checkGatePolicy(instance)
+	if err != nil {
+		doc.GateTable = authority.GateTableUnreadable
+		return
+	}
+	floor := gate.Floor()
+	for i, p := range doc.Points {
+		a, ok := authority.PointAuthority(p.Point)
+		if !ok {
+			continue
+		}
+		want := gate.Decision(a)
+		ops := []authority.CheckOperation{}
+		for _, k := range shellops.Catalog {
+			d, ok := policy.OperationDecision(k)
+			if !ok {
+				continue
+			}
+			fl, _ := floor.OperationDecision(k)
+			switch {
+			case d == want:
+				ops = append(ops, authority.CheckOperation{Operation: string(k)})
+			case d == gate.Deny && fl == want:
+				ops = append(ops, authority.CheckOperation{
+					Operation: string(k),
+					Refused:   true,
+					Source:    "[gate.operations] " + string(k),
+					Reason:    gate.FixedReason(k, gate.Deny),
+				})
+			}
+		}
+		doc.SetOperations(i, ops)
+	}
 }
 
 // bindFound runs authority.Bind for sessionID in the instance found with the
@@ -251,6 +464,7 @@ func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority
 	}
 	return authority.BindMapping{
 		FromDispatch:  m.Origin == workspace.MappingOriginDispatch,
+		FromWatch:     m.Origin == workspace.MappingOriginWatch,
 		NamesInstance: mappingNamesInstance(m, instance),
 		DispatchID:    m.DispatchID,
 	}, true, nil
@@ -258,6 +472,10 @@ func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority
 
 func (cliBindReader) Record(instance string) (authority.Record, bool, error) {
 	return authorityReadRecord(instance)
+}
+
+func (cliBindReader) RootRecord(root, dispatchID string) (authority.Record, bool, error) {
+	return authorityReadCopy(root, dispatchID)
 }
 
 func (cliBindReader) CapturePending(instance string) (authority.BindPending, bool) {
@@ -372,8 +590,9 @@ func recordsMatch(sessionID, instance, agentName string) bool {
 // captureProcessRunning reports whether the process the pending file names is
 // alive and started no later than the file's launch time. A start that can't
 // be read counts as not running. On Linux the start can read up to a second
-// early, so a process id reused within a second of the launch would pass; a
-// reuse that soon after a killed dispatch is the residual this accepts.
+// and one clock tick early, so a process id reused within that long of the
+// launch would pass; a reuse that soon after a killed dispatch is the residual
+// this accepts.
 func captureProcessRunning(p workspace.CapturePending) bool {
 	if !worktree.IsProcessAlive(p.PID) {
 		return false
@@ -436,6 +655,19 @@ func launchPermission(root, dispatchID string) authority.LaunchPermission {
 	if err != nil {
 		return authority.LaunchPermission{}
 	}
+	perm := recordLaunchPermission(rec)
+	// The record's written_at is the dispatch time: resume rewrites the
+	// record but keeps it. It dates a since-when answer whatever the mode
+	// reads as.
+	perm.DispatchedAt = rec.WrittenAt
+	return perm
+}
+
+// recordLaunchPermission is the permission mode check reports for a launch
+// record already read: none when it holds no mode, the mode when the record's
+// agent takes it, and no record found (unknown) otherwise, so a mode the
+// agent doesn't take never reads as the one it runs with.
+func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermission {
 	if rec.PermissionMode == "" {
 		return authority.LaunchPermission{Found: true}
 	}

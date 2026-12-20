@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -36,6 +37,9 @@ const (
 	watchDeferSettingsDigest = "settings-digest"
 	watchDeferMissingDigest  = "missing-digest"
 	watchDeferMarkerWrite    = "marker-write"
+	// The review's draft is there but can't be read, so the delivery
+	// couldn't record what the resumed turn was given.
+	watchDeferDraftUnreadable = "draft-unreadable"
 	// The PR's new head didn't advance from the dispatched one: it was
 	// rewound behind it, or force-pushed or rebased off it.
 	watchDeferStaleHead = "stale-head"
@@ -77,21 +81,25 @@ var watchHaltStates = map[string]bool{
 // concurrency entry is replaced by the lock's own reason, which names the
 // holder.
 var watchCoreDeferReasons = map[string]string{
-	retaskUnknownTarget:    "the review session couldn't be found",
-	retaskAmbiguousTarget:  "the review session matched more than one session",
-	retaskInvalidRecord:    "the staged record's session id, short id or instance path can't be used",
-	retaskInstanceGone:     "the review instance is gone; the record is discarded once its session is gone",
-	retaskInstanceOccupied: "something other than the review instance occupies its path",
-	retaskTranscriptGone:   "the review session's transcript is gone, so there is nothing to continue",
-	retaskJobEntryGone:     "the review session's job entry is gone; the record is discarded and a fresh review staged on a later pass",
-	retaskStateUnknown:     "the review session's state couldn't be read as idle",
-	retaskHeldForPerson:    "the review session set a hold to wait on a person",
-	retaskBusy:             "the review session is in the middle of a turn",
-	retaskPolicyTightened:  "the permission policy for the review session changed",
-	retaskOptionsDrift:     "the options saved with the review session can't be read after the stop",
-	retaskStraySession:     "another session is rooted in the review instance",
-	retaskConcurrency:      "another niwa command is acting on the review instance",
-	retaskAgentUnsupported: "the review session's agent can't be woken in place",
+	retaskUnknownTarget:     "the review session couldn't be found",
+	retaskAmbiguousTarget:   "the review session matched more than one session",
+	retaskInvalidRecord:     "the staged record's session id, short id or instance path can't be used",
+	retaskInstanceGone:      "the review instance is gone; the record is discarded once its session is gone",
+	retaskInstanceOccupied:  "something other than the review instance occupies its path",
+	retaskTranscriptGone:    "the review session's transcript is gone, so there is nothing to continue",
+	retaskTranscriptDirGone: "the review session's transcript belongs to a directory that is gone, so it can't be continued",
+	retaskHooksMissing:      "the review session can only be continued in a directory where the workspace's hooks aren't in force",
+	retaskDirNotTrusted:     "the review session can only be continued in a directory Claude Code doesn't trust",
+	retaskJobEntryGone:      "the review session's job entry is gone; the record is discarded and a fresh review staged on a later pass",
+	retaskStateUnknown:      "the review session's state couldn't be read as idle",
+	retaskHeldForPerson:     "the review session set a hold to wait on a person",
+	retaskHoldUnreadable:    "the review session's hold record can't be read",
+	retaskBusy:              "the review session is in the middle of a turn",
+	retaskPolicyTightened:   "the permission policy for the review session changed",
+	retaskOptionsDrift:      "the options saved with the review session can't be read after the stop",
+	retaskStraySession:      "another session is rooted in the review instance",
+	retaskConcurrency:       "another niwa command is acting on the review instance",
+	retaskAgentUnsupported:  "the review session's agent can't be woken in place",
 	retaskBuildForks: fmt.Sprintf("the installed Claude Code is older than %d.%d.%d, whose wake starts a copy of the session instead of continuing it",
 		retaskMinClaudeVersion[0], retaskMinClaudeVersion[1], retaskMinClaudeVersion[2]),
 	retaskStopFailed:    "stopping the review session failed; a later pass tries again",
@@ -118,6 +126,13 @@ type watchContinuation struct {
 	ask       bool  // the write posture the gate resolved
 	marked    bool  // the pending marker is on disk
 	commitErr error // a record write after PreWake that failed
+
+	// draftBefore is the review's draft as it stood just before the wake:
+	// its digest and when it was read. A delivery records these, not a read
+	// taken after the wake, so a resumed turn that drafts before the record
+	// is written still reads as a new draft.
+	draftBeforeDigest string
+	draftBeforeAt     time.Time
 }
 
 // continueReview continues a live, idle review session at the PR's new head
@@ -313,7 +328,7 @@ func shortSHA(sha string) string {
 // without writing: the staged record, liveness, the saved options and the
 // instance's settings (reviewWakePrecheck). Every refusal is a
 // *watchDeferError.
-func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error {
+func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) error {
 	// The core re-reads only a CLI caller's records, so the staged record is
 	// read again here, under the lock: another pass may have continued,
 	// halted or discarded it since this pass's sweep read it.
@@ -335,9 +350,10 @@ func (wc *watchContinuation) preStop(_ context.Context, _ workerSnapshot) error 
 	}
 	// sessionLive and instanceHasLiveJob only see that the entry is there. A
 	// fresh checked read, classified again, catches a turn that started after
-	// the core's listing.
+	// the core's listing. The core reads the listing again right before it
+	// stops the session (recheckBeforeStop).
 	js, err := readJobStateChecked(jobsDir, sid)
-	if err != nil || watch.ClassifySessionActivity(jobActivityFromState(js)) != watch.ActivityDetachedIdle {
+	if err != nil || !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
 		return watchDefer(watchDeferLiveness, "the review session's job state doesn't read as detached and idle")
 	}
 
@@ -365,8 +381,8 @@ func savedOptionsReason(err error) string {
 
 // preWake runs under the lock, after the stop settled and before the core's
 // final re-read and wake. Its order is fixed: the instance as it stood before
-// anything is written, the head fetch, the gate, and last the pending marker.
-// Every refusal comes before the marker.
+// anything is written, the head fetch, the gate, the draft's time and digest,
+// and last the pending marker. Every refusal comes before the marker.
 func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) error {
 	// Taken first, so the digest comparison sees what the review session left
 	// behind and not what the gate re-applies.
@@ -379,6 +395,12 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	cloneURL := wc.head.CloneURL
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", wc.pr.Owner, wc.pr.Repo)
+	}
+	// The new head goes into the review-head record before the fetch, so the
+	// clone never holds a commit the record doesn't cover; a failed write
+	// stops the continuation with nothing fetched.
+	if err := recordReviewHeadFunc(wc.root, wc.inst, wc.head.SHA); err != nil {
+		return err
 	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)
@@ -402,6 +424,17 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	// while an edit by the session still shows up in the next pre-apply
 	// digest. The gate has already refused a post digest that differs from
 	// pre anywhere but .claude/settings.json.
+	//
+	// The draft is read before the marker, so a draft that is there but
+	// can't be read defers with nothing written and nothing sent: a
+	// delivery that recorded no digest for it would later read the old
+	// draft as the resumed turn's. The time is taken first, so a draft
+	// rewritten after the read is never older than the recorded delivery.
+	draftAt := timeNow()
+	draftDigest, err := reviewDraftDigest(wc.rec)
+	if err != nil {
+		return watchDefer(watchDeferDraftUnreadable, "the review's draft is there but can't be read, so the wake isn't sent")
+	}
 	nr := wc.rec
 	nr.ContinuationHalted = wc.head.SHA
 	nr.SettingsDigest = post
@@ -410,6 +443,8 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	}
 	wc.rec = nr
 	wc.marked = true
+	wc.draftBeforeAt = draftAt
+	wc.draftBeforeDigest = draftDigest
 	return nil
 }
 
@@ -427,7 +462,7 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		nr := wc.rec
 		nr.ContinuationHalted = ""
-		nr.DispatchedSHA = wc.head.SHA
+		stampDelivery(&nr, wc.head.SHA, wc.prContext.Title, wc.draftBeforeAt, wc.draftBeforeDigest)
 		if err := saveStagedRecordFunc(wc.root, nr); err != nil {
 			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but its staged record couldn't be written (%w); the staged review stays halted, so dismiss it with claude rm %s",
 				wc.prName(), err, wc.rec.ShortID)

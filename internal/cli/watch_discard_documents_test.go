@@ -46,6 +46,9 @@ func documentDiscarder(t *testing.T, f *watchDecideFixture) (*discarder, *bytes.
 	return d, &out, destroyed, c
 }
 
+// discard is discardWhy's reason alone.
+func (d *discarder) discard(row discardRow) string { return d.discardWhy(row).Reason }
+
 func (f *watchDecideFixture) discardRow() discardRow {
 	return discardRow{handle: decideTestHandle, rec: f.rec}
 }
@@ -74,8 +77,9 @@ func TestWatchDiscardDocument_RemovesAnUndecidedSession(t *testing.T) {
 	if f.hasRecord(t) {
 		t.Errorf("the record is still there:\n%s", out)
 	}
-	if !containsString(*destroyed, f.inst) {
-		t.Errorf("the instance wasn't destroyed: %v", *destroyed)
+	// Nothing is left at the instance's path to destroy.
+	if len(*destroyed) != 0 {
+		t.Errorf("a destroy ran on an instance that is gone: %v", *destroyed)
 	}
 	if !pathGone(f.store.Dir()) {
 		t.Errorf("the koto store is still there")
@@ -108,6 +112,11 @@ func TestWatchDiscardDocument_KeepsARecordedDecision(t *testing.T) {
 	f := setupDecide(t)
 	d, out, destroyed, _ := documentDiscarder(t, f)
 	writeDecideFile(t, filepath.Join(f.store.Decided(), "stub-decision"), "0000000004 rejected")
+	// The fixture's files would keep the instance before the decision is
+	// read; with the instance gone the rule has nothing to keep.
+	if err := os.RemoveAll(f.inst); err != nil {
+		t.Fatal(err)
+	}
 
 	reason := d.discard(f.discardRow())
 	if !strings.Contains(reason, "recorded decision 0000000004") || !strings.Contains(reason, "niwa watch decide "+decideTestHandle) {
@@ -115,6 +124,21 @@ func TestWatchDiscardDocument_KeepsARecordedDecision(t *testing.T) {
 	}
 	if !f.hasRecord(t) || pathGone(f.store.Decided()) || len(*destroyed) != 0 {
 		t.Errorf("a recorded decision's session was cleaned up: destroyed %v", *destroyed)
+	}
+}
+
+// A document session the removal rule keeps is left whole: its session isn't
+// stopped, and its instance, record and koto store stay.
+func TestWatchDiscardDocument_ASessionTheRuleKeepsIsLeftWhole(t *testing.T) {
+	f := setupDecide(t)
+	d, out, destroyed, c := documentDiscarder(t, f)
+
+	reason := d.discard(f.discardRow())
+	if !strings.Contains(reason, "outside check: ") {
+		t.Fatalf("reason = %q, want the rule's keep\n%s", reason, out)
+	}
+	if !f.hasRecord(t) || pathGone(f.inst) || pathGone(f.store.Dir()) || len(*destroyed) != 0 || len(c.rms) != 0 || len(c.stops) != 0 {
+		t.Errorf("a kept session was touched: destroyed %v, stops %v, rms %v", *destroyed, c.stops, c.rms)
 	}
 }
 

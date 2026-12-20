@@ -46,6 +46,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		SizeBytes:      u.SizeBytes,
 		SizeMeasuredAt: docTime(u.SizeMeasuredAt),
 		Answer:         u.Answer,
+		RemovalAnswer:  recordAnswer(u),
 		Exit:           u.Exit,
 		Reason:         removal.ScrubEvidence(u.Reason, unitReasonMax),
 		Note:           removal.ScrubEvidence(u.Note, unitEvidenceMax),
@@ -79,6 +80,16 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 			Review:   docTime(k.Review),
 			Due:      k.Due(now),
 		})
+	}
+	if h := u.Held; h != nil {
+		d.Held = &clidoc.UnitHeld{
+			Owner:  removal.ScrubEvidence(h.Owner, unitReasonMax),
+			Reason: removal.ScrubEvidence(h.Reason, unitReasonMax),
+			Due:    h.Due(now),
+		}
+		if h.Review != nil {
+			d.Held.ReviewDue = h.Review.UTC().Format(time.DateOnly)
+		}
 	}
 	if g := u.Disagreement; g != nil {
 		d.Disagreement = &clidoc.UnitDisagreement{

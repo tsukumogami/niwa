@@ -38,6 +38,12 @@ const KeptDirName = "kept"
 // by hash, so a record the unit's agent wrote can be told from one niwa did.
 const LedgerDirName = "ledger"
 
+// OnReapFailuresDirName is the directory under a workspace key directory
+// that holds an on-reap failure count for a session whose record couldn't
+// be written, one file per session id. The records live under the
+// workspace root, so the counts go when the root does.
+const OnReapFailuresDirName = "on-reap-failures"
+
 // LedgerDir is the workspace's ledger directory, ~/.niwa/w-<key>/ledger.
 func LedgerDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), LedgerDirName)
@@ -64,6 +70,48 @@ const RemovalsDirName = "removals"
 // ReleasesDir is the workspace's release directory, ~/.niwa/w-<key>/releases.
 func ReleasesDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReleasesDirName)
+}
+
+// ReviewHeadsDirName is the directory under a workspace key directory that
+// holds one review-head record per review instance: the pull-request heads
+// niwa watch fetched into the instance's clone. It lives in niwa's host
+// store, outside the instance, so the session under review can't change it
+// through the instance.
+const ReviewHeadsDirName = "review-heads"
+
+// ReviewHeadsDir is the workspace's review-head directory,
+// ~/.niwa/w-<key>/review-heads.
+func ReviewHeadsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewHeadsDirName)
+}
+
+// KeptFilesDirName is the directory under a workspace key directory that
+// holds the kept set: the files a reaped unit's keep record named, moved out
+// of the instance before it went, one entry per move. Unlike kept/, which
+// holds whole instances, it holds single files, and each entry goes on its
+// own due date.
+const KeptFilesDirName = "kept-files"
+
+// KeptFilesDir is the workspace's kept set, ~/.niwa/w-<key>/kept-files.
+func KeptFilesDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), KeptFilesDirName)
+}
+
+// KeptFilesLogName is the kept set's removal log beside it, one JSON line
+// per part removed, renamed to KeptFilesLogName.1 at 1 MiB.
+const KeptFilesLogName = "kept-files.log"
+
+// KeptFilesLogPath is the kept set's removal log,
+// ~/.niwa/w-<key>/kept-files.log.
+func KeptFilesLogPath(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), KeptFilesLogName)
+}
+
+// KeptFilesLockPath is the lock every write to and removal from the
+// workspace's kept set takes, ~/.niwa/locks/k-<32 hex>.lock, the hex being
+// the workspace key's.
+func KeptFilesLockPath(home, workspaceRoot string) string {
+	return filepath.Join(home, ".niwa", locksDirName, "k-"+strings.TrimPrefix(WorkspaceKey(workspaceRoot), "w-")+".lock")
 }
 
 // RemovalsDir is the workspace's removal record directory,

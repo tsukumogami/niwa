@@ -35,6 +35,7 @@ func registerReapSessionKeepSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the niwa home directory is recorded$`, theNiwaHomeIsRecorded)
 	ctx.Step(`^the niwa home directory is unchanged$`, theNiwaHomeIsUnchanged)
 	registerReapSessionWaitSteps(ctx)
+	registerReapKotoWaitSteps(ctx)
 	registerReapClaudeKeepSteps(ctx)
 }
 
@@ -337,7 +338,7 @@ func theErrorOutputHasAKeptUnitLine(ctx context.Context, sessionID string) error
 	if err != nil {
 		return err
 	}
-	want := "niwa: kept " + name + ": hold check: held by session " + sessionID + ": mode interactive, set by dispatch; look again " + review + "\n"
+	want := "niwa: kept " + name + ": held: hold check: held by session " + sessionID + ": mode interactive, set by dispatch; look again " + review + "\n"
 	if !strings.Contains(s.stderr, want) {
 		return fmt.Errorf("error output lacks %q:\n%s", want, s.stderr)
 	}

@@ -29,13 +29,16 @@ const (
 
 // HookDoc is the niwa.gate/v1 document niwa gate hook prints: one line, the
 // verdict, a reason from closed vocabularies and the operation kinds.
-// Failure is set only on a failure document.
+// Failure is set only on a failure document, and Cause only on a failure
+// document whose failure niwa can name the source of: for a policy failure,
+// the config load or validation error, which names the file and the key.
 type HookDoc struct {
 	Schema     string   `json:"schema"`
 	Verdict    string   `json:"verdict"`
 	Reason     string   `json:"reason"`
 	Operations []string `json:"operations"`
 	Failure    string   `json:"failure,omitempty"`
+	Cause      string   `json:"cause,omitempty"`
 }
 
 // NewHookDoc is the hook document for a decision.
@@ -53,13 +56,47 @@ func FailureDoc(failure string) HookDoc {
 	default:
 		failure = FailurePanic
 	}
+	reason := "the gate failed (" + failure + ")"
+	if failure == FailurePolicy {
+		reason += PolicyFailureHint
+	}
 	return HookDoc{
 		Schema:     HookSchemaV1,
 		Verdict:    VerdictDeny,
-		Reason:     "the gate failed (" + failure + ")",
+		Reason:     reason,
 		Operations: []string{},
 		Failure:    failure,
 	}
+}
+
+// PolicyFailureHint follows a policy failure's reason: the usual cause is
+// an instance whose applied config was written for another niwa. niwa apply
+// is for the person (a dispatched session is refused it); niwa gate explain
+// still runs while the policy can't load.
+const PolicyFailureHint = "; the workspace config didn't load (see cause), often because another niwa version applied it: " +
+	"niwa apply in this instance fixes it, and niwa gate explain '<command>' checks a command"
+
+// FailureDocCause is FailureDoc with the failure's cause: one line, with
+// control characters dropped and the length capped as a reason's is. An
+// empty cause leaves the field out.
+func FailureDocCause(failure, cause string) HookDoc {
+	d := FailureDoc(failure)
+	d.Cause = CleanCause(cause)
+	return d
+}
+
+// MaxCause bounds a failure's cause in bytes. It is larger than a reason
+// because a config error can name several problems at once.
+const MaxCause = 1024
+
+// CleanCause is cause as a document or the verdict log carries it: control
+// characters replaced and at most MaxCause bytes, cut at a rune boundary.
+func CleanCause(cause string) string {
+	cause = cleanText(cause)
+	if len(cause) > MaxCause {
+		cause = capTo(cause, MaxCause)
+	}
+	return cause
 }
 
 // ExplainDoc is the niwa.gate.explain/v1 document niwa gate explain prints.
@@ -80,6 +117,7 @@ type ExplainResult struct {
 	Rule                  string      `json:"rule"`
 	Reason                string      `json:"reason"`
 	AskNeedsPromptingMode bool        `json:"ask_needs_prompting_mode,omitempty"`
+	Cause                 string      `json:"cause,omitempty"`
 }
 
 // ExplainOp is one operation in an explain result. Argv is the command it
@@ -102,10 +140,17 @@ func NewExplainDoc(session string) ExplainDoc {
 // Add appends a decision for command (or tool, for a tool call) and keeps
 // the first check answer any decision used.
 func (d *ExplainDoc) Add(command, tool string, ops []shellops.Operation, v Verdict) {
+	d.AddCause(command, tool, ops, v, "")
+}
+
+// AddCause is Add for a decision that failed with a cause the result
+// carries (see FailureDocCause).
+func (d *ExplainDoc) AddCause(command, tool string, ops []shellops.Operation, v Verdict, cause string) {
 	r := ExplainResult{
 		Command: command, Tool: tool, Operations: []ExplainOp{},
 		Verdict: v.Verdict, Rule: v.Rule, Reason: capReason(v.Reason),
 		AskNeedsPromptingMode: v.AskNeedsPromptingMode,
+		Cause:                 CleanCause(cause),
 	}
 	for _, op := range ops {
 		e := ExplainOp{

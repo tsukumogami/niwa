@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -417,6 +419,12 @@ command = "r"
 [session.answers.question_owner]
 command = "q"
 timeout = "8s"
+[session.answers.needs]
+command = "n"
+timeout = "4s"
+[session.answers.waits]
+command = "scripts/koto-wait-read"
+timeout = "5s"
 `)))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -425,6 +433,22 @@ timeout = "8s"
 		t.Errorf("parsing reported %v", result.Warnings)
 	}
 	a := result.Config.Session.Answers
+	if a.Needs.Command != "n" || a.Needs.TimeoutDuration() != 4*time.Second || !a.Needs.Configured() {
+		t.Errorf("needs = %+v", a.Needs)
+	}
+	// The needs read's answer is a list, not an answer word, so a
+	// workspace with only it configures no dialog command.
+	if (SessionAnswersConfig{Needs: a.Needs}).Any() {
+		t.Error("a needs table alone counts as a dialog command")
+	}
+	// The waits read's answer is koto's document, so it configures no
+	// dialog command either.
+	if a.Waits.Command != "scripts/koto-wait-read" || a.Waits.TimeoutDuration() != 5*time.Second || !a.Waits.Configured() {
+		t.Errorf("waits = %+v", a.Waits)
+	}
+	if (SessionAnswersConfig{Waits: a.Waits}).Any() {
+		t.Error("a waits table alone counts as a dialog command")
+	}
 	if a.Mode.Command != "m" || a.ReasonGone.Command != "r" || a.LeaveStanding.PathValue() != "/opt/engine/bin:/usr/bin" ||
 		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath ||
 		a.QuestionOwner.Command != "q" || a.QuestionOwner.TimeoutDuration() != 8*time.Second {
@@ -436,6 +460,10 @@ timeout = "8s"
 		t.Error("a question_owner table alone counts as a dialog command")
 	}
 	for name, body := range map[string]string{
+		"session.answers.needs.comand":          "[session.answers.needs]\ncomand = \"x\"\n",
+		"session.answers.needs.final_say":       "[session.answers.needs]\ncommand = \"x\"\nfinal_say = true\n",
+		"session.answers.waits.final_say":       "[session.answers.waits]\ncommand = \"x\"\nfinal_say = true\n",
+		"session.answers.waits.timeout":         "[session.answers.waits]\ncommand = \"x\"\ntimeout = \"soon\"\n",
 		"session.answers.leave_standing.comand": "[session.answers.leave_standing]\ncomand = \"x\"\n",
 		"session.answers.leave-standing":        "[session.answers.leave-standing]\ncommand = \"x\"\n",
 		"session.answers.question-owner":        "[session.answers.question-owner]\ncommand = \"x\"\n",
@@ -444,6 +472,24 @@ timeout = "8s"
 		_, err := Parse([]byte(sessionConfigWith(body)))
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: err = %v, want a refusal naming it", name, err)
+		}
+	}
+}
+
+// TestSessionAnswersFinalSay: final_say decodes on the mode table and is
+// refused, naming the key, on any other.
+func TestSessionAnswersFinalSay(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith("[session.answers.mode]\ncommand = \"m\"\nfinal_say = true\n")))
+	if err != nil {
+		t.Fatalf("final_say on mode refused: %v", err)
+	}
+	if !result.Config.Session.Answers.Mode.FinalSay {
+		t.Error("final_say didn't decode")
+	}
+	for _, key := range []string{"leave_standing", "reason_gone", "question_owner"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.answers.%s]\ncommand = \"x\"\nfinal_say = true\n", key))))
+		if err == nil || !strings.Contains(err.Error(), "session.answers."+key+".final_say") {
+			t.Errorf("%s: err = %v, want a refusal naming final_say", key, err)
 		}
 	}
 }
@@ -789,6 +835,37 @@ func TestValidProfileName(t *testing.T) {
 	for _, bad := range []string{"", "-lead", "Coordinator", "co ord", "co_ord", "co\nord", "\x1b[31m"} {
 		if ValidProfileName(bad) {
 			t.Errorf("ValidProfileName(%q) = true, want false", bad)
+		}
+	}
+}
+
+// TestLoadForPolicyWarnsOnRefusedKeys: the unknown keys Load refuses under
+// [session.answers] and the document source's layout are warnings under
+// LoadForPolicy, which the gate and authority readers use, so a config
+// written for a newer niwa doesn't fail them.
+func TestLoadForPolicyWarnsOnRefusedKeys(t *testing.T) {
+	for _, body := range []string{
+		"[session.answers.mode]\ncommand = \"m\"\nadded_later = true\n",
+		"[session.answers.added_later]\ncommand = \"x\"\n",
+	} {
+		path := filepath.Join(t.TempDir(), "workspace.toml")
+		if err := os.WriteFile(path, []byte(sessionConfigWith(body)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "added_later") {
+			t.Errorf("Load: err = %v, want a refusal naming added_later\n%s", err, body)
+		}
+		res, err := LoadForPolicy(path)
+		if err != nil {
+			t.Errorf("LoadForPolicy: %v\n%s", err, body)
+			continue
+		}
+		found := false
+		for _, w := range res.Warnings {
+			found = found || strings.Contains(w, "added_later")
+		}
+		if !found {
+			t.Errorf("LoadForPolicy warnings %q lack added_later", res.Warnings)
 		}
 	}
 }

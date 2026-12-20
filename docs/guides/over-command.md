@@ -69,6 +69,8 @@ Of the stopped units, niwa skips:
 
 - a unit carrying a valid mark, one niwa wrote that nothing has voided since;
 - a unit the dispatch-retain marker, `.niwa/dispatch-retain`, holds;
+- a unit its keep record, `.niwa/keep.json`, holds, until a session mapped to
+  it works after the record was written. `niwa list` shows the hold;
 - a unit whose instance lock another niwa command holds. The pass takes the
   lock without waiting and asks again next time.
 
@@ -190,16 +192,16 @@ A takeover has **landed** when the migration finished, which takes both of
 these:
 
 1. **Every koto session of the unit is anchored outside the predecessor's
-   instance.** Each one was either
-   - rebound into the successor's own worktree with its publish location
-     rewritten: `koto session rebind <name> --whole`, run by the successor from
-     its own checkout, which moves the session's anchor, its holder and its
-     `/workflows` publish location together; or
+   instance.** The successor takes each one over with `koto init <succ>
+   --continues <name> --supersede`, run from its own checkout, which fences
+   the old session and writes `koto/superseded-carry-complete` once it has
+   carried the old session's context. A session counts as moved out when it
+   is
    - superseded by a successor anchored elsewhere that holds
-     `koto/superseded-carry-complete`: `koto init <succ> --continues <name>
-     --supersede`, run from the successor's checkout, which fences the old
-     session and writes that key once it has carried the old session's
-     context.
+     `koto/superseded-carry-complete`; or
+   - one an older koto moved whole into the successor's worktree, a move that
+     took the session's anchor, its holder and its `/workflows` publish
+     location together and has finished.
 2. **Nothing unique to the unit is left there.** No unpushed commit, no dirty
    tree, no file only that instance holds.
 
@@ -299,7 +301,7 @@ FACTS
     ;;
   moved)
     found=1
-    [ "$epoch" -gt 0 ] || not_over "koto session $name was moved without --whole"
+    [ "$epoch" -gt 0 ] || not_over "koto session $name was rebound, not superseded or moved whole"
     [ "$owed" = false ] || not_over "the move of koto session $name hasn't finished"
     if loc=$(koto context get "$name" workflows/publish-location 2>/dev/null); then
       inside "$loc" && not_over "koto session $name still publishes into the instance"
@@ -367,9 +369,11 @@ What it reads, and what it leaves to the removal rule:
   <name> koto/superseded-by` names the successor that fenced it. The successor
   has to be anchored outside the instance and hold
   `koto/superseded-carry-complete`.
-- **A move.** For a session moved out, `origin.whole_epoch` says the move was a
-  `--whole` one and `origin.whole_parts_owed` says whether it finished. A
-  stored `workflows/publish-location` that still points into the instance, or
+- **A move.** Sessions an older koto moved whole are still around. For a
+  session moved out, `origin.whole_epoch` says the move was a whole one and
+  `origin.whole_parts_owed` says whether it finished; a session a plain rebind
+  moved out answers not over, since only a supersede or a finished whole move
+  takes the work with it. A stored `workflows/publish-location` that still points into the instance, or
   at the folder of one of the unit's own Claude sessions, means the publish
   location wasn't rewritten.
 - **The repositories.** It finds each `.git` directory down to the instance's

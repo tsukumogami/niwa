@@ -44,8 +44,9 @@ func defaultRetaskDeliverer(spec agentplan.LaunchSpec) deliverer {
 
 // resumeWakeDeliverer is the flagless wake: the agent's leading arguments, its
 // resume-launch arguments, the session id, a bare "--" and the prompt, run from
-// the instance, and nothing else. Claude Code keeps a stopped background
-// session's launch options with its job and re-applies them on this wake; any
+// the directory the session's transcript belongs to (the instance root, or the
+// worktree Claude Code moved it to), and nothing else. Claude Code keeps a
+// stopped background session's launch options with its job and re-applies them on this wake; any
 // flag of niwa's own would make it start a copy instead. So the argv is built
 // through reentryResumeArgs with only the session id, the instance and the
 // prompt set, never through a launch path that adds flags.
@@ -55,12 +56,23 @@ type resumeWakeDeliverer struct {
 
 // Accepts takes a live idle or live waiting worker (which the core stops and
 // settles first) or a stopped worker whose job entry is listed, for any of
-// the three callers. For the observer a stopped worker is how a wake whose
-// stop already happened is finished, so no stop runs first. A live busy
-// worker is the CLI's alone.
+// every caller. For the observer a stopped worker is how a wake whose stop
+// already happened is finished, so no stop runs first. A live busy worker is
+// the CLI's alone: niwa authority change never interrupts a turn to tell a
+// session of a change, so a busy session refuses and its notice stays
+// pending for the next wake, and a review follow-up never interrupts a
+// review's turn.
 func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool {
 	switch callerKind {
-	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve:
+	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve, retaskCallerAuthorityChange, retaskCallerReviewFollowup:
+	case retaskCallerWake:
+		// The wake pass delivers to a stopped worker. A live idle one is
+		// accepted only so the wake's PreStop sees it under the lock, holds
+		// it running and refuses it: the wake never stops an idle session.
+		// A live waiting one is accepted so the wake can clear a settled
+		// need's dialog: its PreStop decides which, and the core stops one
+		// only on an armed host.
+		return state == stoppedWithEntry || state == liveIdle || state == liveWaiting
 	default:
 		return false
 	}
@@ -77,16 +89,22 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 // last turns ran in a niwa worktree. The wake is the only command it runs:
 // nothing approves, denies or answers a call the session left open.
 func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string, stderr io.Writer) error {
-	// An agent with no hook to hand the session its authority block again
-	// gets it ahead of the task; for any other agent the prompt is unchanged.
-	prompt = authorityWakePrompt(d.spec, s.View.Root, s.View.InstancePath, wakeDispatchID(s.View), wakePermissionMode(s.View), prompt)
+	// The woken session gets its authority block ahead of the task: an agent
+	// with no hook to hand it back renders it from the launch record, and
+	// Claude Code, which fires no SessionStart hook on this wake, gets the
+	// block its instance-root hook would print on a resume.
+	if d.spec.AuthorityInPrompt {
+		prompt = authorityWakePrompt(d.spec, s.View.Root, s.View.InstancePath, wakeDispatchID(s.View), wakePermissionMode(s.View), prompt)
+	} else {
+		prompt = claudeWakePrompt(ctx, s.View.Root, s.View.InstancePath, s.View.running(), prompt)
+	}
 	if len(prompt) > maxArgStringBytes {
 		return fmt.Errorf("the task with the authority block ahead of it is %d bytes, over the %d one argument carries", len(prompt), maxArgStringBytes)
 	}
 	// A session its agent resumed under a new id is continued under that id:
 	// its transcript is there, and its first id's is the conversation as it
 	// stood before that resume.
-	argv := resumeWakeArgs(d.spec, s.View.running(), s.View.InstancePath, prompt)
+	argv := resumeWakeArgs(d.spec, s.View.running(), s.wakeDir(), prompt)
 	if argv == nil {
 		return errors.New("the agent declares no way to wake a session")
 	}
@@ -116,9 +134,9 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		// left out of the wake.
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials}
+	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: wakeWatcherOnPath()}
 	env := resumeEnvShaped(os.Environ(), shape, recorded)
-	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env, stderr)
+	return retaskWakeFunc(ctx, bin, argv, s.wakeDir(), env, stderr)
 }
 
 // retaskModelEnv is the environment variable that decides the model of a

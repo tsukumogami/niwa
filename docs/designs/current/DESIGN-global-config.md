@@ -140,8 +140,9 @@ Three new files follow the existing one-command-per-file convention:
 2. Resolve clone URL from the `<repo>` argument using `workspace.ResolveCloneURL`.
 3. Determine clone destination: `filepath.Join(configHome, "niwa", "global")`.
 4. Clone with `workspace.Cloner{}` (same as `init.go`).
-5. Update the `[global_config]` section in `GlobalConfig`.
-6. Save via `config.SaveGlobalConfig(cfg)`.
+5. Update the `[global_config]` section and save, through
+   `config.UpdateGlobalConfigAt`, which holds the user config lock from
+   reading the file again to the atomic rename.
 
 If global config is already registered, the command silently replaces the registration and re-clones from the new URL. If the new repo is unreachable, the command fails and the prior registration is preserved.
 

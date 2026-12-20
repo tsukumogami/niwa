@@ -41,10 +41,15 @@ const (
 // resumeStubScript is the stub `claude`. Every call appends one line per
 // argument to $RESUME_STUB_LOG, closing with "--end--", and records whether
 // the session mapping already existed. A resume launch also writes the job
-// record dispatch's capture reads, under $HOME/.claude/jobs.
+// record dispatch's capture reads, under $HOME/.claude/jobs. The wake
+// variables are logged ahead of the arguments: a line after an "arg:" line
+// that no other prefix claims is read as more of that argument, so lines
+// logged after the arguments would join the prompt lastResumePrompt returns.
 const resumeStubScript = `#!/bin/sh
 [ "$*" = --version ] && exit 1
 {
+  echo "wake:${KOTO_WAKE_WATCHER-unset}"
+  echo "wake-on:${KOTO_WAKE_WATCHER_ON-unset}"
   for a in "$@"; do printf 'arg:%s\n' "$a"; done
   if [ -f "$RESUME_STUB_MAPPING" ]; then echo mapping:yes; else echo mapping:no; fi
   echo "env:$RESUME_TEST_ANCHOR"
@@ -682,6 +687,26 @@ func TestResumeRefusals(t *testing.T) {
 			want: "mode",
 		},
 		{
+			// The listing reads neither record, so resume can't tell which
+			// one the argument names; it names both rather than saying no
+			// record names it.
+			name: "two records that fail their file checks",
+			arg:  "rs+no-such-instance",
+			setup: func(t *testing.T, f *resumeFixture) {
+				second := f.record()
+				second.DispatchID = "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+				second.InstanceName = "rs+other-0123abcd"
+				for _, rec := range []workspace.LaunchRecord{f.record(), second} {
+					f.writeRecord(t, rec)
+					p := filepath.Join(workspace.LaunchDir(f.root), rec.DispatchID+".json")
+					if err := os.Chmod(p, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+			want: "2 launch records fail them",
+		},
+		{
 			name: "record that is a symlink",
 			arg:  resumeTestInstance,
 			setup: func(t *testing.T, f *resumeFixture) {
@@ -778,7 +803,7 @@ func TestResumeRunningRefusalNamesRetask(t *testing.T) {
 	if err == nil {
 		t.Fatal("resume succeeded on a running worker")
 	}
-	for _, w := range []string{"still running", "claude attach 11111111", "niwa retask"} {
+	for _, w := range []string{"still running", "niwa sessions rs+work-0123abcd --last-message", "niwa retask"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("refusal lacks %q: %v", w, err)
 		}

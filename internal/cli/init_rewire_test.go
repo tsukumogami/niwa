@@ -258,9 +258,7 @@ func TestRunInit_RegistryCollision_NoRebind_Errors(t *testing.T) {
 		t.Fatal(err)
 	}
 	globalCfg.SetRegistryEntry("my-team", config.RegistryEntry{Root: otherRoot})
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, globalCfg)
 
 	err = executeInit(t, "my-team")
 	if err == nil {
@@ -301,9 +299,7 @@ func TestRunInit_RegistryCollision_WithRebind_Succeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	globalCfg.SetRegistryEntry("my-team", config.RegistryEntry{Root: otherRoot})
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, globalCfg)
 
 	stderr, err := captureStderr(t, func() error {
 		return executeInit(t, "my-team", "--rebind")
@@ -358,9 +354,7 @@ func TestRunInit_RegistryCollision_TargetExists_TargetExistsWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	globalCfg.SetRegistryEntry("my-team", config.RegistryEntry{Root: otherRoot})
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
-		t.Fatal(err)
-	}
+	seedGlobalConfig(t, globalCfg)
 
 	for _, useRebind := range []bool{false, true} {
 		t.Run(fmt.Sprintf("rebind=%v", useRebind), func(t *testing.T) {

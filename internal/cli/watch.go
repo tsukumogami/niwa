@@ -223,15 +223,27 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 		return reviewPlan{sandbox: false}, nil
 	}
 	if err := sandboxCapabilityCheck(ctx); err != nil {
+		// A bwrap from another install than the profile's (a second tsuku
+		// home, say) isn't fixed by running setup-sandbox once: that would
+		// move the one-attachment profile off the bwrap it covers now. Give
+		// the real choices instead of the one-time-setup hint. Either way,
+		// turning the sandbox off comes after the choices, as OffNote, not
+		// as one of them.
+		var uncovered sandboxbin.Uncovered
+		if errors.As(err, &uncovered) && !uncovered.SameInstall() {
+			return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
+				"  your choices:\n    - %s\n%s", err, strings.Join(uncovered.Choices(), "\n    - "), sandboxbin.OffNote)
+		}
 		return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
-			"  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)", err)
+			"  run `niwa setup-sandbox` once to enable it\n%s", err, sandboxbin.OffNote)
 	}
 	return reviewPlan{sandbox: true}, nil
 }
 
 var watchCmd = &cobra.Command{
-	Use:   "watch",
-	Short: "Stage review agents for PRs you were directly requested on",
+	Use:         "watch",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Stage review agents for PRs you were directly requested on",
 	Long: `watch --once performs a single poll-and-dispatch pass: it finds open PRs
 on GitHub where you are the directly-requested reviewer (intersected with the
 repos in your niwa workspace), and for each new one dispatches a review agent
@@ -279,6 +291,10 @@ Attaching through Claude Code directly skips that check.
 niwa watch staged lists the staged reviews, ready before draft and oldest
 first, with each one's state as the last pass found it. It reads only the
 staged records: no network call, no token and no lock.
+
+niwa watch draft <handle> prints the draft a staged review wrote, cleaned,
+without opening its instance; the review's session id or short id names it
+too. It reads the same way: no network call and no koto call.
 
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.
@@ -528,7 +544,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// recorded settings digest and saved options the plan's posture accepts) --
 	// the Continue input. Reviews are keyed by PR identity (HandledIdentity) and
 	// documents by handle, so the two never collide; both count toward the cap.
-	live, continuableRecs, err := liveStagedSessions(root, plan.sandbox)
+	live, continuableRecs, err := liveStagedSessions(ctx, root, plan.sandbox)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: reading staged records: %w", err)
 	}
@@ -557,6 +573,12 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// stops before the budget, the staging switch and the continuation branch.
 	// A pause file that can't be read fails the pass rather than reading as
 	// "not paused".
+	//
+	// Before it, every staged review with a session id gets its watch
+	// mapping, so a review staged before the mapping existed, or one whose
+	// session a SessionStart hook mapped, is found by its session id from
+	// this pass on, paused or not.
+	syncReviewMappings(out, root)
 	paused, err := recordPausedPass(out, root, review, reviewErr == nil, docPlans, !docFailed)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: %w", err)
@@ -916,14 +938,17 @@ func recordPausedPass(out io.Writer, root string, review *reviewSource, reviewOK
 // single continuable record for the identity -- if two live sessions for the
 // same PR both classify continuable, neither is continued (fail-closed to Defer)
 // rather than guessing which to resume. sandbox is the pass's plan, which the
-// saved options are checked against.
-func liveStagedSessions(root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
+// saved options are checked against. It isn't read-only: a continuable record
+// with no launch options digest has one written to it
+// (backfillLaunchOptionsDigest).
+func liveStagedSessions(ctx context.Context, root string, sandbox bool) (live map[string]bool, continuable map[string]watch.StagedRecord, err error) {
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil {
 		return nil, nil, err
 	}
 	jobsDir := defaultJobsDir()
 	now := timeNow()
+	rows := newSessionRows(ctx, root)
 	live = map[string]bool{}
 	continuable = map[string]watch.StagedRecord{}
 	ambiguous := map[string]bool{}
@@ -945,9 +970,14 @@ func liveStagedSessions(root string, sandbox bool) (live map[string]bool, contin
 			continue
 		}
 		live[id] = true
-		if !recordContinuable(jobsDir, rec, now, sandbox) {
+		if !recordContinuable(jobsDir, rec, now, sandbox, rows) {
 			continue
 		}
+		// A continuable record's saved options passed CheckReviewSavedOptions
+		// just now, so a record staged before launch options digests were kept
+		// gets its digest here, and a follow-up through niwa retask no longer
+		// refuses it as invalid-record.
+		rec = backfillLaunchOptionsDigest(root, jobsDir, rec, sandbox)
 		if ambiguous[id] {
 			continue
 		}
@@ -970,16 +1000,22 @@ var timeNow = time.Now
 // context-preserving-resume: it must carry a valid captured resume id (a UUID)
 // AND a safe short id (needed to stop the prior process), pass the two-way
 // liveness cross-check (sessionLive on the id AND instanceHasLiveJob on the
-// instance), and classify as detached-idle. A stopped session whose job entry
-// is still listed reads detached-idle too (`claude stop` leaves the job state
-// alone), so a review a gate refusal left stopped is continued once the cause
-// is gone. The record must also not be halted, must carry the settings digest
+// instance), and classify as detached-idle. A stopped session whose job state
+// still reads done after `claude stop` reads detached-idle too, so a review a
+// gate refusal left stopped is continued once the cause is gone; one whose
+// state reads stopped isn't (niwa#1384). The record must also not be halted, must carry the settings digest
 // the gate compares against, and the options Claude Code saved with the job
 // must pass watch.CheckReviewSavedOptions for this pass's posture. Any failure
 // -> not continuable (Defer), and Defer stops nothing, so a cause that persists
 // doesn't stop the review on every pass. This is the fail-closed gate:
 // Continue fires only on positive confirmation across every axis.
-func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sandbox bool) bool {
+//
+// rows is the pass's session listing, read only for a job state that reads
+// working with the turn over (reviewSessionIdle); nil leaves such a review
+// deferred. No lock is held here, so a turn can start after this answer. It
+// only nominates the review: the continuation reads both again under the
+// instance's lock before it stops anything.
+func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sandbox bool, rows *sessionRows) bool {
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return false // no resume-usable id captured: can never Continue (stays Defer)
 	}
@@ -1001,7 +1037,7 @@ func recordContinuable(jobsDir string, rec watch.StagedRecord, now time.Time, sa
 	if !instanceHasLiveJob(jobsDir, rec.InstancePath) {
 		return false
 	}
-	if watch.ClassifySessionActivity(recordJobActivity(jobsDir, rec)) != watch.ActivityDetachedIdle {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return rows.row(rec.SessionID) }) {
 		return false
 	}
 	// A read error is never "no options": it refuses like a bad option does.
@@ -1061,6 +1097,8 @@ func jobActivityFromState(js jobState) watch.JobActivity {
 		NonCronInFlight: nonCron,
 		CronOnly:        cronOnly,
 		AwaitingInput:   len(js.Block) > 0 || js.Needs != "",
+		Asked:           len(js.NeedsAsk) > 0 && string(js.NeedsAsk) != "null",
+		NothingInFlight: js.InFlight.Empty,
 	}
 }
 
@@ -1080,6 +1118,71 @@ func captureReviewSession(instancePath string) (sessionID, shortID string) {
 		return "", ""
 	}
 	return sid, short
+}
+
+// stagedLaunchOptionsDigest is the launch options digest a stage records for
+// the review session it captured: watch.LaunchOptionsDigest of the options
+// Claude Code saved with the job, read from the job state, never of the
+// launch's own argv, since the saved options are what a wake re-applies and
+// what a follow-up compares with. Options that can't be read, or that don't
+// pass watch.CheckReviewSavedOptions for the stage's posture, record none,
+// and so does a capture miss; a later pass records one once the saved options
+// pass (backfillLaunchOptionsDigest).
+func stagedLaunchOptionsDigest(sessionID string, sandbox bool) string {
+	if !workspace.ValidSessionID(sessionID) {
+		return ""
+	}
+	return launchOptionsDigestFor(defaultJobsDir(), sessionID, sandbox)
+}
+
+// launchOptionsDigestFor is the launch options digest of the options saved
+// for sessionID under jobsDir, or "" when they can't be read, don't pass
+// watch.CheckReviewSavedOptions for the posture, or can't be digested.
+func launchOptionsDigestFor(jobsDir, sessionID string, sandbox bool) string {
+	opts, err := readSavedOptionsFunc(jobsDir, sessionID)
+	if err != nil || watch.CheckReviewSavedOptions(opts, sandbox) != nil {
+		return ""
+	}
+	d, err := watch.LaunchOptionsDigest(opts)
+	if err != nil {
+		return ""
+	}
+	return d
+}
+
+// backfillLaunchOptionsDigest records the launch options digest of a review
+// staged before records kept one. The pass calls it for a record
+// liveStagedSessions found continuable, which already read the saved options
+// and found them passing watch.CheckReviewSavedOptions, so a follow-up stops
+// refusing the review with invalid-record from that pass on. The write takes
+// the instance lock, re-reads the record under it and writes only a record
+// that still has no digest and names the same session; a lock another
+// command holds, or any read or write that fails, leaves the record as it
+// was for a later pass. It returns the record as it then stands.
+func backfillLaunchOptionsDigest(root, jobsDir string, rec watch.StagedRecord, sandbox bool) watch.StagedRecord {
+	if rec.LaunchOptionsDigest != "" || !workspace.ValidSessionID(rec.SessionID) || rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
+		return rec
+	}
+	release, err := tryInstanceLockFunc(filepath.Clean(rec.InstancePath), instanceLockHolder("watch"))
+	if err != nil {
+		return rec
+	}
+	if release != nil {
+		defer release()
+	}
+	cur, err := watch.LoadStagedRecord(root, rec.Handle)
+	if err != nil || cur.LaunchOptionsDigest != "" || cur.SessionID != rec.SessionID || cur.InstancePath != rec.InstancePath {
+		return rec
+	}
+	d := launchOptionsDigestFor(jobsDir, cur.SessionID, sandbox)
+	if d == "" {
+		return rec
+	}
+	cur.LaunchOptionsDigest = d
+	if err := saveStagedRecordFunc(root, cur); err != nil {
+		return rec
+	}
+	return cur
 }
 
 // stopSessionFunc is the seam over `claude stop <shortID>` so continuation tests
@@ -1150,24 +1253,25 @@ func polledRequests(prs []github.PRRef) map[string]github.PRRef {
 }
 
 // recordAncestry resolves the ancestry of a staged record's dispatched SHA against
-// its PR's current head, on the trusted GitHub API. An identical head short-circuits
-// to Ancestor without a compare call. Any API error yields AncestryUnknown -- an
-// inconclusive result the freshness predicate treats conservatively (keeps the
-// review) rather than a fatal error, so a transient hiccup never discards a valid
-// staged review nor aborts the pass.
-func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) github.Ancestry {
+// its PR's current head, on the trusted GitHub API, and returns the head it read
+// ("" when it read none), which the pass records as the review's head commit. An
+// identical head short-circuits to Ancestor without a compare call. Any API error
+// yields AncestryUnknown -- an inconclusive result the freshness predicate treats
+// conservatively (keeps the review) rather than a fatal error, so a transient
+// hiccup never discards a valid staged review nor aborts the pass.
+func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) (github.Ancestry, string) {
 	head, err := client.GetPullHead(ctx, rec.Owner, rec.Repo, rec.Number)
 	if err != nil {
-		return github.AncestryUnknown
+		return github.AncestryUnknown, ""
 	}
 	if head.SHA == rec.DispatchedSHA {
-		return github.AncestryAncestor // unchanged head: trivially an ancestor
+		return github.AncestryAncestor, head.SHA // unchanged head: trivially an ancestor
 	}
 	ancestry, err := client.CompareCommits(ctx, rec.Owner, rec.Repo, rec.DispatchedSHA, head.SHA)
 	if err != nil {
-		return github.AncestryUnknown
+		return github.AncestryUnknown, head.SHA
 	}
-	return ancestry
+	return ancestry, head.SHA
 }
 
 // evalRecordFreshness runs the freshness predicate for one staged record against
@@ -1177,13 +1281,21 @@ func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.Sta
 // open, which runs it host-side before attaching, so both apply the identical
 // deterministic check.
 func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requested map[string]bool, rec watch.StagedRecord) (ok bool, reason string) {
+	ok, reason, _ = evalRecordFreshnessHead(ctx, client, requested, rec)
+	return ok, reason
+}
+
+// evalRecordFreshnessHead is evalRecordFreshness that also returns the pull
+// request's head the check read, "" when it read none.
+func evalRecordFreshnessHead(ctx context.Context, client prFreshnessClient, requested map[string]bool, rec watch.StagedRecord) (ok bool, reason, head string) {
 	id := watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)
 	stillRequested := requested[id]
 	ancestry := github.AncestryUnknown
 	if stillRequested {
-		ancestry = recordAncestry(ctx, client, rec)
+		ancestry, head = recordAncestry(ctx, client, rec)
 	}
-	return watch.Freshness(rec, stillRequested, ancestry)
+	ok, reason = watch.Freshness(rec, stillRequested, ancestry)
+	return ok, reason, head
 }
 
 // pruneStagedRecords is the staged-record GC: for every staged record it either
@@ -1212,12 +1324,13 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 	jobsDir := defaultJobsDir()
 	onReap := newOnReapStep(root, out)
 	gate := newRemovalGate(root, removeStepWatchDiscard, out)
+	facts := newReviewFactsPass(ctx, root, jobsDir)
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
 		if err != nil {
 			continue // skip-and-continue: a bad record is not fatal to the pass
 		}
-		pruneStagedRecord(ctx, out, root, h, rec, client, requested, polled, jobsDir, onReap, gate)
+		pruneStagedRecord(ctx, out, root, h, rec, client, requested, polled, jobsDir, onReap, gate, facts)
 	}
 }
 
@@ -1247,7 +1360,7 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 // network call. A discarded record, and one kept because another command
 // holds its lock, is left as it is. A document record goes to
 // pruneStagedDocument, which judges it by its draft's state.
-func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *onReapStep, gate *removalGate) {
+func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *onReapStep, gate *removalGate, facts *reviewFactsPass) {
 	// A document record written before its launch returned is a staging cut
 	// short; the document source settles it on its own, so prune leaves it.
 	if rec.IsDocument() && !rec.Launched {
@@ -1277,7 +1390,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if rec.ContinuationHalted != "" {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s and a later pass stages a fresh review\n",
 			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec))
-		recordPruneState(out, root, h, rec, watch.StateHalted, polled)
+		recordPruneState(out, root, h, rec, watch.StateHalted, polled, facts, "")
 		return
 	}
 
@@ -1293,15 +1406,16 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if requested == nil {
 		return
 	}
-	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
+	ok, reason, head := evalRecordFreshnessHead(ctx, client, requested, rec)
+	if !ok {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record is discarded only once that session's job entry is gone, so %s\n",
 			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
-		recordPruneState(out, root, h, rec, watch.StateStale, polled)
+		recordPruneState(out, root, h, rec, watch.StateStale, polled, facts, head)
 		return
 	}
-	// live + fresh: keep the record and its session; only the order inputs
-	// and the state are brought up to date.
-	recordPruneState(out, root, h, rec, watch.StateFresh, polled)
+	// live + fresh: keep the record and its session; only the order inputs,
+	// the state and the review facts are brought up to date.
+	recordPruneState(out, root, h, rec, watch.StateFresh, polled, facts, head)
 }
 
 // recordPruneState writes what the prune found onto a kept record: the state,
@@ -1310,8 +1424,14 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 // that left the poll keeps its last values. The record is saved only when
 // something changed, so a quiet pass rewrites nothing. A failed save is a
 // warning: the prune never aborts the pass, and the next pass tries again.
-func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, state string, polled map[string]github.PRRef) {
+//
+// facts, when given, also brings the review facts up to date (head is the
+// head the freshness check read, "" for none; see reviewFactsPass.apply).
+func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, state string, polled map[string]github.PRRef, facts *reviewFactsPass, head string) {
 	nr := rec
+	if facts != nil {
+		nr = facts.apply(nr, head)
+	}
 	nr.State = state
 	if nr.Source == "" {
 		nr.Source = watch.SourceGitHub
@@ -1437,6 +1557,7 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 		}
 		fmt.Fprintf(out, "niwa watch: removing the record of %s (handle %s): its accepted draft's instance was removed; %s and the export stay for you to remove\n",
 			label, h, store.Decided())
+		deleteReviewMapping(out, root, rec)
 		if err := watch.DeleteStagedRecord(root, h); err != nil {
 			fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", h, err)
 		}
@@ -1476,6 +1597,7 @@ func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRec
 		}
 	}
 	fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n", stagedLabel(rec), handle, reason)
+	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
@@ -1533,13 +1655,15 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 }
 
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
-// whose session is gone, once its record has been discarded.
+// whose session is gone, once its record has been discarded. A pass's discard
+// and niwa watch discard both run it last.
 //
-// A review session normally has no session mapping: it is launched inside an
-// instance, which the SessionStart hook never provisions for. When one does
-// exist, the mapping is settled as a reap settles it (deleted on success,
-// kept for the next reap on failure). Otherwise the key comes from the staged
-// record, the value the review was launched with, and a failed run is warned
+// A review's watch mapping is deleted with its staged record, before this
+// runs. A mapping another path wrote for the session (a SessionStart hook's,
+// before a pass replaced it) is settled as a reap settles it (deleted on
+// success, kept for the next reap on failure). Otherwise the key comes from
+// the staged record, the value the review was launched with and the one its
+// watch mapping carried, and a failed run is warned
 // about and not repeated, since the record that would carry the retry is
 // already gone. A record whose session id was never captured names no session
 // and runs nothing.
@@ -1586,30 +1710,11 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	return teardownStagedRecord(out, root, handle, rec, reason, nil)
-}
-
-// recordSessionIDs is the session ids the pre-removal command is told about
-// for rec: its session id when it holds a valid one, none otherwise.
-func recordSessionIDs(rec watch.StagedRecord) []string {
-	if workspace.ValidSessionID(rec.SessionID) {
-		return []string{rec.SessionID}
-	}
-	return nil
-}
-
-// teardownStagedRecord is discardStagedRecord after the pre-removal command
-// allowed it: the removal rule, the instance's destroy and the record's
-// deletion. niwa watch discard asks the pre-removal command itself, before it
-// touches the Claude Code session, and then calls this, so the command runs
-// once per record. Its result is discardStagedRecord's. notWork is passed to
-// the removal rule as rollbackUnit.NotWork.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, notWork []string) bool {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, NotWork: notWork}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -1626,13 +1731,24 @@ func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRe
 		fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n",
 			stagedLabel(rec), handle, reason)
 		if rec.InstancePath != "" {
-			_ = destroyInstanceFunc(rec.InstancePath) // best-effort: a dead instance is already gone
+			// A destroy that fails is left as it is here: the record still goes.
+			_ = destroyInstanceFunc(rec.InstancePath)
 		}
 	}
+	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
 	return !kept
+}
+
+// recordSessionIDs is the session ids the pre-removal command is told about
+// for rec: its session id when it holds a valid one, none otherwise.
+func recordSessionIDs(rec watch.StagedRecord) []string {
+	if workspace.ValidSessionID(rec.SessionID) {
+		return []string{rec.SessionID}
+	}
+	return nil
 }
 
 // currentHeads fetches the current head SHA of every previously-handled, in-scope
@@ -1746,21 +1862,19 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// it; the destroy also withdraws the Claude trust grant its state records.
 	// The rule is told no session is live there: whatever the agent did, the
 	// stage failed and leaves no record to continue it, and the rule's process
-	// listing still keeps an instance a live process works in. When the rule
-	// keeps the instance (a pr-clone holding the PR's commit, say), it stays,
-	// its trust grants are withdrawn as the destroy would have withdrawn them,
-	// and the PR is recorded handled at this head, so no later pass stages the
-	// same head into a new instance beside it. A refused launch is the
-	// exception: it never produced a session, so nothing in the instance is
-	// a session's work, and the rule leaves out the review's pull-request
-	// clone as niwa destroy and discard do (reviewNotWork). The instance is
-	// removed unless the rule keeps it on something else: a clone the
-	// configuration check flags, another repository's work, files outside
-	// every repository. The head stays unrecorded and the caller records the
-	// refusal for a later pass to retry; a kept instance goes back to the
-	// caller on the error so it can be named. A launch the host's setup
-	// stopped never produced a session either, so its rollback is the same,
-	// but nothing is recorded for it and nothing backs it off.
+	// listing still keeps an instance a live process works in. The rule judges
+	// the review's pull-request clone against the review-head record written
+	// before the fetch: a clone holding only the pull request's commits doesn't
+	// keep the instance, a commit made on top of them does, and a clone with
+	// no record keeps. When the rule keeps the instance, it stays, its trust
+	// grants are withdrawn as the destroy would have withdrawn them, and the PR
+	// is recorded handled at this head, so no later pass stages the same head
+	// into a new instance beside it. A refused launch never produced a
+	// session: its head stays unrecorded and the caller records the refusal
+	// for a later pass to retry; a kept instance goes back to the caller on
+	// the error so it can be named. A launch the host's setup stopped never
+	// produced a session either, so its rollback is the same, but nothing is
+	// recorded for it and nothing backs it off.
 	success := false
 	defer func() {
 		if success {
@@ -1772,9 +1886,6 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		var setup *launchSetupFailedError
 		isSetup := errors.As(retErr, &setup)
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
-		if isRefused || isSetup {
-			u.NotWork = reviewNotWork(instancePath)
-		}
 		if !keptByRule(stderr, root, u) {
 			_ = destroyInstanceFunc(instancePath)
 			return
@@ -1808,6 +1919,13 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
+	// Record the PR head in the review-head record before anything of the
+	// PR's is fetched, so the removal rule can tell the pull request's
+	// commits in the clone from a reviewer's. A failed write stops the stage
+	// with no fetch.
+	if err := recordReviewHeadFunc(root, instancePath, head.SHA); err != nil {
+		return err
+	}
 	// Fetch the PR head as inert data (hardened) into the clone subdir.
 	cloneDir := filepath.Join(instancePath, watch.DefaultCloneRelDir)
 	if err := fetchPRHeadFunc(ctx, cloneURL, head.SHA, cloneDir, token); err != nil {
@@ -1855,8 +1973,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)
 
-	// The review's reap key, minted here and kept in its staged record: a
-	// review session has no session mapping to recompute it from.
+	// The review's reap key, minted here and kept in its staged record, which
+	// is its source: the watch mapping written after the launch copies it
+	// from the record, never mints its own.
 	reapKey, err := newDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's reap key: %w", err)
@@ -1885,6 +2004,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// CLI argument in continueReview): the UUID against workspace.ValidSessionID,
 	// the short id against isSafeHandle.
 	sessionID, shortID := captureReviewSession(instancePath)
+	launchDigest := stagedLaunchOptionsDigest(sessionID, plan.sandbox)
 
 	// The staged record is saved only on success. A failed stage whose
 	// instance the removal rule passes records nothing, so a re-attempt isn't
@@ -1909,7 +2029,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		CreatedAt:      pr.CreatedAt,
 		Draft:          pr.Draft,
 		State:          watch.StateFresh,
+
+		LaunchOptionsDigest: launchDigest,
 	}
+	setStagedReviewFacts(&rec, prContext.Title, head.SHA)
 	if err := saveStagedRecordFunc(root, rec); err != nil {
 		return err
 	}
@@ -1917,6 +2040,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 	success = true
+	// The review's session is found by its watch mapping from here on. A
+	// write that fails is said and retried at the next pass's sync.
+	writeReviewMapping(cmd.OutOrStdout(), root, rec)
 	if err := watch.ClearLaunchFailure(root, id); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: staged %s/%s#%d, but could not clear its earlier refused launches: %s\n",
 			pr.Owner, pr.Repo, pr.Number, watch.SanitizeErrorLine(err.Error()))
@@ -1946,13 +2072,10 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	if err != nil {
 		return "", fmt.Errorf("provisioning contained instance: %w", err)
 	}
-	// The plugin pre-warm wrote .claude/settings.local.json at the instance
-	// root, and nothing else has run there yet, so its bytes are niwa's:
-	// recorded with their hash, the removal rule doesn't keep a discarded or
-	// rolled-back session's instance on the file while it still holds them.
-	// A failure only warns: the file stays unrecorded, and the rule keeps the
-	// instance on it, which loses nothing.
-	recordProvisionedSettings(stderr, "watch", provRes.Path)
+	// Create recorded the files provisioning left outside the repositories as
+	// niwa's (workspace.RecordProvisionedFiles), so the removal rule doesn't
+	// keep a discarded or rolled-back session's instance on them while they
+	// still hold those bytes.
 	return provRes.Path, nil
 }
 
@@ -2020,7 +2143,7 @@ func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, en
 // carries no lineage.
 func watchLaunchEnv(root, reapKey string) launchEnvShape {
 	passthrough, unset := loadDispatchEnvLists(root)
-	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true}
+	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true, WakeWatcherOn: wakeWatcherOnPath()}
 }
 
 // reportWithheldEnv tells the operator which variables a review session was
@@ -2319,7 +2442,7 @@ func checkSandboxCapability(ctx context.Context) error {
 			// on PATH) is the common cause on a hardened host: say exactly
 			// that rather than the generic refusal.
 			if uncovered := sandboxbin.CheckCovered(apparmorProfilePath, bwrap); uncovered != nil {
-				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until then it cannot enforce no-egress", err, uncovered)
+				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until niwa runs a bwrap the profile covers, it cannot enforce no-egress", err, uncovered)
 			}
 			return fmt.Errorf("the OS sandbox cannot create a network namespace on this host with %s (%v); it cannot enforce no-egress", bwrap, err)
 		}
@@ -2335,10 +2458,8 @@ func checkSandboxCapability(ctx context.Context) error {
 }
 
 // workspaceScope builds the workspace-membership matcher from the discovered
-// workspace config: sources with an explicit repo list contribute exact
-// owner/repo keys, sources without one contribute their whole org, and per-repo
-// overrides with a URL contribute the parsed owner/repo. It also returns the
-// config's [watch] table, which says which sources the pass runs.
+// workspace config (scopeFromConfig). It also returns the config's [watch]
+// table, which says which sources the pass runs.
 func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, error) {
 	configPath, _, err := config.Discover(cwd)
 	if err != nil {
@@ -2348,8 +2469,15 @@ func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, erro
 	if err != nil {
 		return nil, config.WatchConfig{}, err
 	}
-	cfg := res.Config
+	return scopeFromConfig(res.Config), res.Config.Watch, nil
+}
 
+// scopeFromConfig is the workspace-membership matcher of cfg: sources with an
+// explicit repo list contribute exact owner/repo keys, sources without one
+// contribute their whole org, and per-repo overrides with a URL contribute
+// the parsed owner/repo. niwa watch and the wake pass's checks items share
+// this rule.
+func scopeFromConfig(cfg *config.WorkspaceConfig) *watch.WorkspaceScope {
 	var exact, orgs []string
 	for _, s := range cfg.Sources {
 		if s.Org == "" {
@@ -2368,7 +2496,7 @@ func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, erro
 			exact = append(exact, owner+"/"+repo)
 		}
 	}
-	return watch.NewWorkspaceScope(exact, orgs), cfg.Watch, nil
+	return watch.NewWorkspaceScope(exact, orgs)
 }
 
 // ownerRepoFromGitURL parses "owner/repo" from a git remote URL of the form

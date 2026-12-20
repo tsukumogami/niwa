@@ -22,6 +22,8 @@ type RawLayer struct {
 type MachineLayer struct {
 	// ExemptInstances is [global] gate_exempt_instances, nil when absent.
 	ExemptInstances any
+	// PolicyFailure is [global] on_gate_policy_failure, nil when absent.
+	PolicyFailure any
 	// UnknownKeys are the gate_-prefixed keys under [global] this niwa
 	// doesn't know.
 	UnknownKeys []string
@@ -29,8 +31,8 @@ type MachineLayer struct {
 
 // The keys each part of a [gate] table accepts.
 var (
-	gateKeys     = []string{"operations", "commands", "scripts", "release", "branches", "tools"}
-	commandKeys  = []string{"deny", "ask"}
+	gateKeys     = []string{"operations", "commands", "scripts", "release", "branches", "tools", "sourced_keeps_dir"}
+	commandKeys  = []string{"deny", "ask", "authority", "role_liftable"}
 	releaseKeys  = []string{"workflows"}
 	branchKeys   = []string{"protected"}
 	toolMetaKeys = []string{"forge_servers", "read"}
@@ -81,6 +83,9 @@ func ValidateConfig(base, overlay RawLayer, machine MachineLayer) (Policy, []str
 		}
 	}
 	p.ExemptInstances = v.exemptInstances(machine.ExemptInstances)
+	if _, ok := policyFailureMode(machine.PolicyFailure); !ok {
+		v.invalid(MachinePolicyFailureKey, render(machine.PolicyFailure), PolicyFailureReads+", "+PolicyFailureClosed)
+	}
 	for _, k := range machine.UnknownKeys {
 		v.invalid("[global] key", k, "gate_exempt_instances")
 	}
@@ -113,13 +118,47 @@ type layerDecl struct {
 	ops       map[shellops.Kind]Decision
 	deny      *[]CommandRule
 	ask       *[]CommandRule
+	liftable  *[]string
+	grants    *[]AuthorityRule
 	scripts   map[authority.Authority][]string
 	workflows *[]string
 	protected *[]string
 	forge     *[]string
 	read      *[]ToolEntry
 	tools     map[shellops.Kind][]ToolEntry
+	keepsDir  *[]string
 	prefix    string
+}
+
+// keepsDirPaths reads [gate] sourced_keeps_dir: each entry a literal
+// absolute path, a ~/ path under the gate's home, or a path relative to the
+// repository holding the command's start directory (.env, scripts/env.sh),
+// with no glob, no variable, no surrounding space and no empty, . or ..
+// component, since the walker compares it with the sourced file's name.
+func (v *validator) keepsDirPaths(m map[string]any, key string) *[]string {
+	items, ok := v.list(m, "sourced_keeps_dir", key)
+	if !ok {
+		return nil
+	}
+	out := []string{}
+	for _, s := range items {
+		rest, underHome := strings.CutPrefix(s, "~/")
+		if !underHome {
+			rest = strings.TrimPrefix(s, "/")
+		}
+		ok := rest != "" && s == strings.TrimSpace(s) && !strings.ContainsAny(rest, "*?[]{}$`\\\"'~")
+		for _, part := range strings.Split(rest, "/") {
+			if part == "" || part == "." || part == ".." {
+				ok = false
+			}
+		}
+		if !ok {
+			v.invalid(key+" entry", s, "an absolute path, a ~/ path or a path in the repository, written out with no . or .. part")
+			continue
+		}
+		out = appendUnique(out, s)
+	}
+	return &out
 }
 
 // table checks that raw is a table and reports each key outside accepted as
@@ -165,6 +204,9 @@ func (v *validator) layer(raw any, prefix string, narrowing bool) *layerDecl {
 		return nil
 	}
 	d := &layerDecl{prefix: prefix}
+	if _, ok := t["sourced_keeps_dir"]; ok {
+		d.keepsDir = v.keepsDirPaths(t, prefix+"] sourced_keeps_dir")
+	}
 	if raw, ok := t["operations"]; ok {
 		d.ops = v.operations(raw, prefix+".operations]", narrowing)
 	}
@@ -172,6 +214,10 @@ func (v *validator) layer(raw any, prefix string, narrowing bool) *layerDecl {
 		if m := v.table(raw, prefix+".commands]", commandKeys); m != nil {
 			d.deny = v.rules(m, "deny", prefix+".commands] deny")
 			d.ask = v.rules(m, "ask", prefix+".commands] ask")
+			d.liftable = v.names(m, "role_liftable", prefix+".commands] role_liftable", false)
+			if raw, ok := m["authority"]; ok {
+				d.grants = v.authorityRules(raw, prefix+".commands.authority]")
+			}
 		}
 	}
 	if raw, ok := t["scripts"]; ok {
@@ -288,6 +334,40 @@ func (v *validator) rules(m map[string]any, name, key string) *[]CommandRule {
 		// ParseCommandRule rejects, so its ok is always true here.
 		r, _ := ParseCommandRule(s)
 		out = appendRule(out, r)
+	}
+	return &out
+}
+
+// authorityRules reads [gate.commands.authority]: each key a command rule,
+// each value the authority that decides a command matching it.
+func (v *validator) authorityRules(raw any, key string) *[]AuthorityRule {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		v.invalid(key, render(raw), "a table")
+		return nil
+	}
+	out := []AuthorityRule{}
+	for _, name := range sortedKeys(m) {
+		r, ok := ParseCommandRule(name)
+		if !ok {
+			v.invalid(key+" key", name, "a non-empty command rule")
+			continue
+		}
+		s, ok := m[name].(string)
+		a := authority.Authority(s)
+		if !ok || !a.Known() {
+			v.invalid(key+" "+r.Text, render(m[name]), strings.Join(authority.AuthorityNames(), ", "))
+			continue
+		}
+		dup := false
+		for _, e := range out {
+			if e.Rule.Text == r.Text {
+				dup = true
+			}
+		}
+		if !dup {
+			out = append(out, AuthorityRule{Rule: r, Authority: a})
+		}
 	}
 	return &out
 }
@@ -413,6 +493,15 @@ func (d *layerDecl) applyBase(p *Policy) {
 	if d.ask != nil {
 		p.Commands.Ask = *d.ask
 	}
+	if d.grants != nil {
+		p.Commands.Authority = *d.grants
+	}
+	if d.liftable != nil {
+		p.RoleLiftable = *d.liftable
+	}
+	if d.keepsDir != nil {
+		p.SourcedKeepsDir = *d.keepsDir
+	}
 	for a, l := range d.scripts {
 		p.Scripts[a] = l
 	}
@@ -468,6 +557,35 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	}
 	if d.ask != nil {
 		p.Commands.Ask = appendRules(p.Commands.Ask, *d.ask)
+	}
+	// role_liftable is the base config's alone: an overlay list is never
+	// read, and the authority policy's role diagnostics report it.
+	if d.liftable != nil {
+		p.OverlayRoleLiftable = true
+	}
+	// sourced_keeps_dir keeps a relative write target resolved after a
+	// source, which only widens, so it is the base config's alone.
+	if d.keepsDir != nil {
+		v.warnings = append(v.warnings, d.prefix+"] sourced_keeps_dir is ignored: only the base config may set it")
+	}
+	// An authority rule takes a command out of the ask rules and lets a
+	// grant decide it, which widens for a dispatched session, so every
+	// overlay entry the lower layer doesn't already map the same way is
+	// dropped.
+	if d.grants != nil {
+		for _, g := range *d.grants {
+			same := false
+			for _, e := range p.Commands.Authority {
+				if e.Rule.Text == g.Rule.Text && e.Authority == g.Authority {
+					same = true
+				}
+			}
+			if !same {
+				v.warnings = append(v.warnings, fmt.Sprintf(
+					"%s.commands.authority] %q = %q would widen (a grant would decide a command an ask rule holds) and is dropped; the overlay can only narrow",
+					d.prefix, g.Rule.Text, g.Authority))
+			}
+		}
 	}
 	// A listed script is a script operation needing its key's authority,
 	// and the classifier stops there: listing "gh" would make

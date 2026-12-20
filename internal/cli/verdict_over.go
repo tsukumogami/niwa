@@ -82,6 +82,9 @@ func (a *passActor) verdictOverFor(t passUnit, unit *removal.Unit, mark removal.
 	if held, why := removal.DispatchRetained(t.InstancePath); held {
 		return &verdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: why}
 	}
+	if _, why, held := removal.KeepRecordHold(t.InstancePath, unit.JobDir, unit.Sessions); held {
+		return &verdictOver{State: clidoc.OverStateNotAsked, Exit: -1, Note: why}
+	}
 	if a.vover.seam == nil {
 		return &verdictOver{State: clidoc.OverStateNoCommand, Answer: removal.UnitAnswerNoCommand, Exit: -1,
 			Note: "the workspace has no [session.over] command"}
