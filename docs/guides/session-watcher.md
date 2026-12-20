@@ -1680,9 +1680,12 @@ wait id, the met items and `held_since`, and sends nothing. This comes where
 the state check is, after the record and the wait and before the limits
 above, so the switch isn't read for it. A wait that isn't met, has changed
 or can't be told is refused as usual, with no hold. A session busy mid-turn
-is still refused `busy`, and one waiting on a person is refused. Once the
+is still refused `busy`, and so is one Claude Code lists as busy because a
+background task is running. One waiting on a person is refused. Once the
 session's process ends and it reads as stopped, the next pass wakes it as
-any stopped session, under the same limits.
+any stopped session, under the same limits. A session with nothing running
+can stay up long after its turn: see [How long an idle background session
+stays up](#how-long-an-idle-background-session-stays-up).
 
 A session held `running` for the same wait for six minutes or more since
 `held_since`, still live and idle with an item still met, is marked
@@ -2105,15 +2108,34 @@ couldn't observe a job. The other jobs' lines are printed and count even
 then. Run it again after each Claude Code version bump, since the behaviour
 can change with any release.
 
-Results so far, on Claude Code 2.1.353. The first run timed only `idle`: it
-didn't yet accept `busy` for a turn that leaves a task running, so it timed
-neither of the other two.
+Results on Claude Code 2.1.353, where all three jobs were read 120 times over
+the 20 minutes:
 
-| Job | Process after the turn | Listing status | Classes read |
-|---|---|---|---|
-| `idle` | still up at 20 minutes, so it lasts at least that long | `idle` | pending: that run classed it `busy`, under the rule niwa had before niwa#1391 |
-| `shell` | pending | `busy` | pending |
-| `monitor` | pending | `busy` | pending |
+| Job | Process after the turn | Listing status | In flight | Class, from the first read to the last |
+|---|---|---|---|---|
+| `idle` | still up at 20 minutes, so it lasts at least that long | `idle` | nothing | live idle |
+| `shell` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `local_bash` | busy |
+| `monitor` | still up at 20 minutes, so it lasts at least that long | `busy` | 1, `monitor` | busy |
+
+Nothing but the time changed between reads. The job state read `working` with
+tempo `idle` for all three, so on this version the state alone doesn't say a
+turn is over. After `claude stop`, all three were still listed, with no
+process and state `stopped`, which a pass reads as a stopped session.
+
+What that means for a pass:
+
+- **An idle session with nothing running stays up for at least 20 minutes.**
+  Its process doesn't end soon after its turn, so a met wait doesn't get it
+  woken. Each pass holds it `running`, and the first pass six minutes or more
+  after the first hold marks it `running-overdue` and alerts a person, if an
+  alert route is set. Expect those alerts for a session that is only idle.
+  They don't mean background work is stuck. Neither the hold nor the alert
+  reads the switch, so they come with the switch off too, on any host where
+  a pass runs. Send the turn by hand with `niwa retask`.
+- **A session with a background shell or a `Monitor` reads `busy`, not live
+  idle.** The pass refuses it `busy`, with no hold, so it's never marked
+  `running-overdue` and no such alert goes out. The refusal is in `niwa wake
+  log` and `niwa wake status`.
 
 ## Idle workers whose parent is gone
 

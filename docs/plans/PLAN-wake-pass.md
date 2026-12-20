@@ -816,6 +816,20 @@ nothing left running under its temp root. The same
 command on the host without `NIWA_LIVE_DISPOSABLE` refuses and starts
 nothing. The guide's results table matches the printed lines.
 
+**Outcome**: The probe passed in a local VM on Claude Code 2.1.353. All three
+jobs were still up at 20 minutes, the one with nothing running included, so
+the design's assumption that it ends soon after its turn doesn't hold on that
+version. That has been reported to the plan's owner. Two things follow:
+
+- A session with nothing running and a met wait isn't woken while its process
+  stays up. It's held `running`, then marked `running-overdue` with a person
+  alerted, as step 7 says. How such a session gets its turn needs a design
+  decision of its own, and this step changes nothing about it.
+- A session with a background shell or a `Monitor` is listed `busy`, so the
+  pass refuses it `busy`. It gets no `running` hold and no overdue alert.
+
+The run didn't exercise cleanup on an interrupt.
+
 **Dependencies**: Step 7
 
 **Files**: `internal/cli/lifetime_live_test.go` (new),
