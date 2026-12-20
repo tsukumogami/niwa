@@ -1257,7 +1257,10 @@ Decide refuses a process that carries `NIWA_STAGED_SESSION` or descends from
 one, a working directory inside any staged instance, and any session a niwa
 launch started other than the eligible coordinator. A Claude Code chat niwa
 provisioned an instance for is refused too. When niwa can't tell which of
-these the caller is, it refuses. A coordinator's decision is recorded with
+these the caller is, it refuses. That includes a caller with no controlling
+terminal, unless your `~/.config/niwa/config.toml` lists `watch decide` in
+`[global] unattended_person_commands` (see [Placing the
+caller](authority-grants.md#placing-the-caller)). A coordinator's decision is recorded with
 `person:<session name>` as the decider (its session id when it has no name)
 and authority `dispatcher:<dispatch id>`; yours keeps `person:owner` and
 authority `owner`. `--json` prints the same document either way.

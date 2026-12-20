@@ -105,6 +105,10 @@ func TestMain(m *testing.M) {
 	// lastMessageAccountHome itself.
 	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
 	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
+	// The suite's caller has a controlling terminal, though a CI runner has
+	// none; a test about a caller with none calls noTerminal. The ancestry
+	// tests' child runs have one too, so only what they're about holds them.
+	callerHasTerminal = func() bool { return true }
 	if os.Getenv(callerBindingHelperEnv) == "" {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
