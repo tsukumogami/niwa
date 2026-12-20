@@ -105,7 +105,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldNotArmed, "A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then"},
 	{WakeHoldOwnTask, "The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends"},
 	{WakeHoldStopsBlocked, "The session is live and idle with nothing in flight, but an earlier stop on this host left a session whose turn wasn't confirmed, so the wake pass stops no more running sessions until a person runs niwa wake on again; sessions that have ended are still woken"},
-	{WakeHoldTurnUnconfirmed, "The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and a later pass wakes the now stopped session as an ended one"},
+	{WakeHoldTurnUnconfirmed, "The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and since the turn may have arrived no pass sends this wait to the session again until a person runs niwa wake on"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in

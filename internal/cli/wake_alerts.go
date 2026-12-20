@@ -57,6 +57,8 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 		return observe.WakeAlertWakeLimit, rec.WakesSince.UTC().Format(time.RFC3339), true
 	case rec.State == wake.StateSpent && rec.Reason == wakeReasonOutcomeLost:
 		return observe.WakeAlertOutcomeLost, rec.WaitID, true
+	case rec.StoppedLive && rec.BlockFailed && (rec.State == wake.StateSentUnconfirmed || rec.State == wake.StateHeld && rec.Reason == wakeReasonTurnUnconfirmed):
+		return observe.WakeAlertBlockUnwritten, rec.WaitID, true
 	case rec.StoppedLive && rec.State == wake.StateSentUnconfirmed && rec.Reason == retaskDirNotTrusted:
 		return observe.WakeAlertTurnSaved, rec.WaitID, true
 	case rec.StoppedLive && (rec.State == wake.StateSentUnconfirmed || rec.State == wake.StateHeld && rec.Reason == wakeReasonTurnUnconfirmed):
@@ -79,7 +81,7 @@ func wakeAlertFor(rec wake.Record) (kind, key string, ok bool) {
 // whatever the switch says now.
 func wakeAlertNeedsSwitch(kind string) bool {
 	switch kind {
-	case observe.WakeAlertOutcomeLost, observe.WakeAlertTurnUnconfirmed, observe.WakeAlertTurnSaved:
+	case observe.WakeAlertOutcomeLost, observe.WakeAlertTurnUnconfirmed, observe.WakeAlertTurnSaved, observe.WakeAlertBlockUnwritten:
 		return false
 	}
 	return true

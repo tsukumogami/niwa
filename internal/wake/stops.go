@@ -90,9 +90,11 @@ func ReadStopsBlock(home string) (StopsBlocked, error) {
 
 // StopsAllowed reports whether the pass may stop a live idle session under
 // sw: sw's terms allow it, and no block stands for sw's on_at. A block that
-// can't be read stands, so it allows nothing; one naming an older on_at was
-// released by a later niwa wake on. It returns the block that stands, when
-// one does.
+// can't be read stands, so it allows nothing, and so does one with no on_at,
+// written when the switch couldn't be read at the stop: only niwa wake on,
+// which removes the block, lets stops go on after either. One naming another
+// on_at was released by a later niwa wake on. It returns the block that
+// stands, when one does.
 func StopsAllowed(home string, sw Switch) (bool, *StopsBlocked) {
 	if !sw.StopsIdle() {
 		return false, nil
@@ -103,6 +105,8 @@ func StopsAllowed(home string, sw Switch) (bool, *StopsBlocked) {
 		return true, nil
 	case err != nil:
 		return false, &StopsBlocked{Reason: "unreadable"}
+	case b.SwitchOnAt.IsZero():
+		return false, &b
 	case !b.SwitchOnAt.Equal(sw.OnAt.UTC()):
 		return true, nil
 	}

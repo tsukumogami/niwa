@@ -266,10 +266,16 @@ is read before and after the stop; when it changed, the record and log line
 say the stop cut a turn short. A stop whose turn can't be confirmed writes
 `~/.niwa/wake/stops-blocked`, alerts a person whatever the switch says, and
 blocks further stops of live sessions on the host until a person runs `niwa
-wake on` again; ended sessions are still woken. If Claude Code refuses to
-start the session again because it doesn't trust the directory, the turn
-isn't sent again: it's saved and arrives when the session next starts, and
-the status and alert say so. A refusal retask makes before any stop that no
+wake on` again; ended sessions are still woken. The turn may have arrived,
+so no pass sends that session the same wait again on its own: the hold
+stands until a person runs `niwa wake on`. If Claude Code refuses to start
+the session again because it doesn't trust the directory, the turn isn't
+sent again: it's saved and arrives when the session next starts, and the
+status and alert say so. A block written when the switch couldn't be read
+carries no on_at and stands until `niwa wake on`. A block that can't be
+written halts stops for the rest of the pass only, and the alert says so;
+nothing holds a later pass then, so a host whose wake directory can't be
+written isn't safe for the switch. A refusal retask makes before any stop that no
 later pass can clear (`transcript-dir-gone`, `hooks-missing`,
 `dir-not-trusted`) is held with that word and alerted.
 

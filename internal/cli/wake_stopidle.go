@@ -39,6 +39,10 @@ var wakeStopIdleAllowed = func(home string) (sw wake.Switch, on, allowed bool, b
 	return sw, true, allowed, block
 }
 
+// wakeBlockStops writes the stops block, a variable so a test can make the
+// write fail.
+var wakeBlockStops = wake.BlockStops
+
 // wakeStopIdleRefusal is retaskCore's own check before it stops a live idle
 // session for the wake: nil when it may, and otherwise the refusal. It holds
 // what no hook may loosen: no review, the switch on under terms that allow
@@ -65,6 +69,7 @@ func wakeStopIdleRefusal(v workerView, snap workerSnapshot) *retaskHookRefusal {
 
 const (
 	stopsBlockedDetail = "niwa stopped a session on this host and couldn't confirm it took its turn, so the wake pass stops no more running sessions here until a person runs niwa wake on again; sessions that have ended are still woken"
+	stopsHaltedDetail  = "niwa stopped a session in this pass and couldn't confirm it took its turn, and the stops block couldn't be written, so this pass stops no more running sessions; a later pass may, so turn the wake pass off with niwa wake off until the block can be written"
 	olderTermsDetail   = "the session is still running, and the wake pass is on under older terms that don't let it stop an idle session; run niwa wake on again to accept the current terms. It wakes the session once its process ends"
 	inFlightDetail     = "the session is still running, and its job state doesn't say it has nothing running and nothing queued; the wake pass never stops it, and wakes it once its process ends"
 )
@@ -93,6 +98,9 @@ func (w *wakeRun) idleStopHold(s workerSnapshot, rec *wake.Record) *heldFor {
 	}
 	if allowed, block := wake.StopsAllowed(w.home, sw); !allowed && block != nil {
 		return &heldFor{reason: wakeReasonStopsBlocked, detail: stopsBlockedDetail}
+	}
+	if w.slots.stopsHalted() {
+		return &heldFor{reason: wakeReasonStopsBlocked, detail: stopsHaltedDetail}
 	}
 	if !s.InFlight.Empty {
 		if running.reason == wakeReasonRunning {

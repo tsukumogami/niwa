@@ -35,6 +35,10 @@ const (
 	// the session in its directory afterwards: the turn is saved and arrives
 	// when the session next starts, and niwa doesn't send it again.
 	WakeAlertTurnSaved = "turn-saved"
+	// WakeAlertBlockUnwritten is either of those stops when the stops block
+	// couldn't be written: the pass stopped no more running sessions, but a
+	// later pass may.
+	WakeAlertBlockUnwritten = "block-unwritten"
 	// The refusals no later pass clears on its own, each held with its word.
 	WakeAlertTranscriptDirGone = "transcript-dir-gone"
 	WakeAlertHooksMissing      = "hooks-missing"
@@ -77,6 +81,9 @@ func WakeAlert(kind, sessionID, waitID, host string) (a Alert, ok bool) {
 	case WakeAlertTurnSaved:
 		title = where + " was stopped by niwa; its turn arrives at its next start"
 		body = where + " was idle with nothing running when the wake pass stopped it to give it its turn for wait " + wait + ", and Claude Code then refused to start it in its directory, which it doesn't trust. The turn is saved and arrives when the session next starts; niwa doesn't send it again. niwa stops no more running sessions on this host until a person runs niwa wake on again."
+	case WakeAlertBlockUnwritten:
+		title = where + " was stopped by niwa, and stops can't be blocked"
+		body = where + " was idle with nothing running when the wake pass stopped it to give it its turn for wait " + wait + ", and niwa couldn't confirm the session took that turn. niwa couldn't write the block that keeps it from stopping more running sessions, so it stopped no more in that pass, but a later pass may. Run niwa wake off until the host's niwa wake directory can be written, then look at the session: niwa sends it this wait again only after niwa wake on."
 	case WakeAlertTranscriptDirGone:
 		title = where + " can't be woken: its directory is gone"
 		body = where + " has a met item of wait " + wait + ", but its transcript belongs to a directory that is gone, and Claude Code finds a session only from its own directory. The pass holds it; put that directory back and the next pass wakes it."

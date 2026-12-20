@@ -80,6 +80,13 @@ type Record struct {
 	// the stop, so the stop cut that message's turn short.
 	StoppedLive bool `json:"stopped_live,omitempty"`
 	CutShort    bool `json:"cut_short,omitempty"`
+	// TurnSaved says Claude Code refused to start the session again after
+	// the stop and saved its turn for the session's next start, so the turn
+	// must never be sent again. BlockFailed says the stops block couldn't be
+	// written after a stop whose turn wasn't confirmed, so a later pass may
+	// stop running sessions again; the alert says so.
+	TurnSaved   bool `json:"turn_saved,omitempty"`
+	BlockFailed bool `json:"block_failed,omitempty"`
 }
 
 // AddWake is the count after one more wake at now: Wakes plus one, and

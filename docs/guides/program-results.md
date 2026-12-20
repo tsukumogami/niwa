@@ -2579,7 +2579,7 @@ guide](session-watcher.md) says more about each.
 | `not-armed` | A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then |
 | `own-task` | The session is waiting on a question dialog the wake could clear, but its wait holds a task item that hasn't ended, and stopping the session would end that task; the hold is released when the task ends |
 | `stops-blocked` | The session is live and idle with nothing in flight, but an earlier stop on this host left a session whose turn wasn't confirmed, so the wake pass stops no more running sessions until a person runs niwa wake on again; sessions that have ended are still woken |
-| `turn-unconfirmed` | The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and a later pass wakes the now stopped session as an ended one |
+| `turn-unconfirmed` | The wake pass stopped the session while it was live and idle, and couldn't confirm it took its turn before anything was sent; a person is alerted whatever the switch says, no more running sessions are stopped on the host, and since the turn may have arrived no pass sends this wait to the session again until a person runs niwa wake on |
 
 ## Wake alerted lines
 
@@ -2589,10 +2589,12 @@ alert's kind, spelt as the hold reason it follows: `running-overdue`,
 `kept-up-overdue`, `wake-limit`, `outcome-lost`, `turn-unconfirmed`,
 `transcript-dir-gone`, `hooks-missing` or `dir-not-trusted`, or
 `turn-saved` for a session the wake stopped live whose turn Claude Code
-refused to start in an untrusted directory and saved for its next start.
+refused to start in an untrusted directory and saved for its next start,
+or `block-unwritten` for either of those stops when the stops block
+couldn't be written, so a later pass may stop running sessions again.
 `running-overdue`, `kept-up-overdue`, `wake-limit` and the three held retask
 words are sent only while the wake switch is on; `outcome-lost`,
-`turn-unconfirmed` and `turn-saved` are sent whatever the switch says, since
+`turn-unconfirmed`, `turn-saved` and `block-unwritten` are sent whatever the switch says, since
 the wake was claimed, or the session stopped, while it was on. Its `wait_id` is the
 session's wait, and its
 `outcome` is one of these words. A line never names the route's URL or

@@ -1701,10 +1701,24 @@ writes `~/.niwa/wake/stops-blocked`, settles the record `sent-unconfirmed`
 (or holds it `turn-unconfirmed` when nothing was claimed yet), alerts a
 person whatever the switch says, and stops no more running sessions on the
 host until a person runs `niwa wake on` again; ended sessions are still
-woken, and `niwa wake status` prints the block. When Claude Code refuses to
+woken, and `niwa wake status` prints the block. The turn may have arrived,
+so that session is never sent the same wait again on its own: a
+`turn-unconfirmed` hold stands until a person looks at the session and runs
+`niwa wake on`, and a `sent-unconfirmed` record is settled for its wait. A
+new wait in the session is woken as any other. When Claude Code refuses to
 start the session again because it doesn't trust the directory, the turn
 isn't resent: it's saved and arrives when the session next starts, and the
-record carries `dir-not-trusted` and the alert is `turn-saved`. A refusal
+record carries `dir-not-trusted` and `turn_saved`, and the alert is
+`turn-saved`.
+
+The block is the only thing that holds stops back across passes. A block
+written when the switch couldn't be read carries no `switch_on_at`, and it
+stands until `niwa wake on` removes it. When the block can't be written at
+all, the pass stops no more running sessions for the rest of that pass, the
+record carries `block_failed`, and the alert is `block-unwritten`, which
+says a later pass may stop running sessions again. Nothing written can hold
+a later pass then, so a host whose `~/.niwa/wake/` can't be written isn't
+safe for the switch: turn it off with `niwa wake off` until it can. A refusal
 retask makes before any stop that no later pass can clear
 (`transcript-dir-gone`, `hooks-missing`, `dir-not-trusted`) is held with
 that word and alerted while the switch is on.

@@ -459,7 +459,7 @@ func wakeReleaseText(home, sessionID, reason string) string {
 	case wakeReasonStopsBlocked:
 		return "; idle with nothing in flight, but niwa stops no running session on this host since a stop's turn wasn't confirmed; niwa wake on lets stops go on, or it is woken once its process ends"
 	case wakeReasonTurnUnconfirmed:
-		return "; niwa stopped it while it was idle, and its turn wasn't confirmed; look at the session, and a later pass wakes it as an ended session"
+		return "; niwa stopped it while it was idle, and its turn wasn't confirmed, so the turn may have arrived; no pass sends it again on its own: look at the session, and niwa wake on lets a wake go to it again"
 	case wakeReasonTranscriptDirGone:
 		return "; its transcript directory is gone, so niwa can't wake it; niwa retask names what to do"
 	case wakeReasonHooksMissing:
@@ -761,6 +761,31 @@ type wakeSlots struct {
 	resolved map[int]bool
 	next     int           // the lowest index not resolved yet
 	changed  chan struct{} // closed and replaced whenever next or left moves
+	// halted says a stop's turn wasn't confirmed and the stops block
+	// couldn't be written, so the pass stops no more running sessions.
+	halted bool
+}
+
+// haltStops keeps the rest of the pass from stopping any running session.
+// It is the only thing that holds stops back when the stops block can't be
+// written, and it lasts only as long as the pass.
+func (s *wakeSlots) haltStops() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.halted = true
+	s.mu.Unlock()
+}
+
+// stopsHalted reports whether haltStops ran in this pass.
+func (s *wakeSlots) stopsHalted() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.halted
 }
 
 // changedLocked is the channel the next change closes.

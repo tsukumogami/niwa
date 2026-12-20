@@ -514,6 +514,9 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 	if rec != nil && rec.WaitID == w.target.WaitID && wake.Settled(rec.State) {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
 	}
+	if rec != nil && rec.WaitID == w.target.WaitID && w.unconfirmedStopStands(*rec) {
+		return wakeRefusal(wakeReasonTurnUnconfirmed, "niwa stopped the session for wait %s and couldn't confirm its turn, which may have arrived; no pass sends it again until a person looks at the session and runs niwa wake on", w.target.WaitID)
+	}
 	switch s.State {
 	case stoppedWithEntry, liveIdle:
 	case liveWaiting:
@@ -1086,16 +1089,34 @@ func (w *wakeRun) settle(lock wake.InstanceLock, state, reason string, now time.
 // it, so the alert goes out on this pass. It takes the instance lock itself,
 // as settleKeptUp does; a lock it can't take leaves the record as it is,
 // and the block still stands.
+//
+// A switch that can't be read leaves the block with no on_at, which stands
+// until niwa wake on (wake.StopsAllowed). A block that can't be written
+// halts stops for the rest of the pass, and the record says so, so the
+// alert names it; nothing written can hold later passes then, which is why
+// a host whose block file can't be written isn't safe for the switch.
+//
+// The record it leaves never lets a later pass send this wait again on its
+// own: a held turn-unconfirmed record that stopped the session live stands
+// until a person runs niwa wake on (unconfirmedStopStands), and a
+// sent-unconfirmed one is settled for its wait.
 func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
-	sw, _ := w.readSw(w.home)
-	berr := wake.BlockStops(w.home, wake.StopsBlocked{
+	var onAt time.Time
+	if sw, err := w.readSw(w.home); err == nil {
+		onAt = sw.OnAt
+	}
+	berr := wakeBlockStops(w.home, wake.StopsBlocked{
 		SessionID:  w.target.SessionID,
 		WaitID:     w.target.WaitID,
 		Reason:     res.State,
 		TurnSaved:  res.TurnSaved,
 		At:         w.now(),
-		SwitchOnAt: sw.OnAt,
+		SwitchOnAt: onAt,
 	})
+	blockFailed := berr != nil
+	if blockFailed {
+		w.slots.haltStops()
+	}
 	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
 	if err != nil {
 		return errors.Join(berr, err)
@@ -1108,7 +1129,16 @@ func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
 		return errors.Join(berr, err)
 	}
 	if rec != nil && rec.WaitID == w.target.WaitID && rec.State == wake.StateSentUnconfirmed {
-		// PostCommit settled it and marked it stopped live.
+		// PostCommit settled it and marked it stopped live. It is settled
+		// for its wait, so no pass sends it again; the record only learns
+		// what the alert has to say.
+		if rec.TurnSaved != res.TurnSaved || rec.BlockFailed != blockFailed {
+			rec.TurnSaved = rec.TurnSaved || res.TurnSaved
+			rec.BlockFailed = blockFailed
+			if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(v.InstancePath), *rec); err != nil {
+				return errors.Join(berr, fmt.Errorf("the stopped session's wake couldn't be recorded: %w", err))
+			}
+		}
 		return berr
 	}
 	if rec != nil && rec.State == wake.StateClaimed {
@@ -1126,6 +1156,8 @@ func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
 		HeldSince:        &now,
 		StoppedLive:      true,
 		CutShort:         res.CutShort,
+		TurnSaved:        res.TurnSaved,
+		BlockFailed:      blockFailed,
 	}
 	if rec != nil {
 		held.Wakes, held.WakesSince = rec.Wakes, rec.WakesSince
@@ -1138,6 +1170,23 @@ func (w *wakeRun) stopUnconfirmed(v workerView, res retaskResult) error {
 	}
 	w.log(wake.Entry{At: now, Event: wake.EventHeld, Reason: wakeReasonTurnUnconfirmed, Met: held.Met})
 	return berr
+}
+
+// unconfirmedStopStands reports whether rec is a wake that stopped the
+// session live and couldn't confirm its turn, and no person has acted since:
+// the turn may have arrived, or, after a trust refusal, Claude Code saved it
+// for the session's next start, so a second send could give the session the
+// turn twice. Only niwa wake on run after the hold began releases it; a
+// record with no hold time, or a switch that can't be read, keeps it.
+func (w *wakeRun) unconfirmedStopStands(rec wake.Record) bool {
+	if rec.State != wake.StateHeld || rec.Reason != wakeReasonTurnUnconfirmed || !rec.StoppedLive {
+		return false
+	}
+	if rec.HeldSince == nil {
+		return true
+	}
+	sw, err := w.readSw(w.home)
+	return err != nil || !sw.OnAt.After(*rec.HeldSince)
 }
 
 // wakePersonTurnOf is the person's last turn in the session s names, at now,
