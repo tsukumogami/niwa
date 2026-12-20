@@ -83,3 +83,68 @@ func TestGateSharedToolStubRunsAProgram(t *testing.T) {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	}
 }
+
+// TestGateDebuggerProgramArguments: lldb passes the program every word after
+// it, and those after --; a command lldb or gdb runs at start-up can give the
+// program other arguments, so a gated program's arguments are unknown then;
+// and lldb's -O, -k, --one-line-before-file and --one-line-on-crash run shell
+// text as -o does.
+func TestGateDebuggerProgramArguments(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	dir := t.TempDir()
+	git := filepath.Join(dir, "git")
+	if err := os.WriteFile(git, []byte("stub\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// swift makes the file one macOS's stub would be; gdb isn't among its
+	// names, so gdb is read by name alone.
+	for _, name := range []string{"lldb", "swift"} {
+		if err := os.Link(git, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run := func(c string) gate.HookDoc { return bash(t, inst, showSessionA, c, "bypassPermissions") }
+
+	for _, c := range [][2]string{
+		{"lldb -b -o run /usr/bin/git push origin main -- --force", "force-push"},
+		{"lldb --arch x86_64 git push origin main -- --force", "force-push"},
+		{"lldb git push --no-verify origin main -- --force", "force-push"},
+		{"lldb gh pr merge 12", "merge-pr"},
+		{"lldb -o run -- gh pr merge 12", "merge-pr"},
+		{"lldb -b -O 'platform shell git push --force origin main' ./app", "force-push"},
+		{"lldb -k 'shell git push --force origin main' ./app", "force-push"},
+		{"lldb --one-line-before-file 'shell git push --force origin main' ./app", "force-push"},
+		{"lldb --one-line-on-crash '!git push --force origin main' ./app", "force-push"},
+	} {
+		wantVerdict(t, c[0], run(c[0]), gate.VerdictDeny, c[1])
+	}
+	for _, c := range []string{
+		"lldb -b -o 'run push --force origin main' /usr/bin/git",
+		"lldb -o 'process launch -- push --force origin main' git",
+		"lldb -o 'settings set target.run-args push --force origin main' -o run git",
+		"lldb -s cmds.txt gh",
+		"lldb --source cmds.txt -- gh",
+		"lldb -ob git",
+		"gdb -ex 'run push --force origin main' git",
+		"gdb -x cmds.gdb --args gh pr view 12",
+		"gdb --eval-command=run git",
+	} {
+		wantVerdict(t, c, run(c), gate.VerdictDeny, "unresolved")
+	}
+	for _, c := range []string{
+		"lldb ./app",
+		"lldb ./app one two",
+		"lldb -b -o run -o bt -- ./app arg",
+		"lldb -o run ./app",
+		"lldb -s cmds.txt ./app",
+		"lldb -c core ./app",
+		"lldb -p 12",
+		"gdb ./app core",
+		"gdb -ex run ./app",
+		"gdb -ex run --args ./app -v",
+	} {
+		wantVerdict(t, c, run(c), gate.VerdictNone)
+	}
+}
