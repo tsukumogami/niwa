@@ -1054,6 +1054,24 @@ func (c *classifier) parallelWritesMatch(cmd []arg, p *parallelLine, fill func(p
 	if c.matchWritten(probe, sc, depth, via) {
 		return true
 	}
+	if own := p.dollarsAsWritten(cmd); own != nil {
+		var plain []arg
+		replaced = false
+		for _, a := range cmd {
+			if a.literal {
+				if split := own.split(a.val); hasRep(split) {
+					replaced = true
+					plain = append(plain, fillMatched(split, fill)...)
+					continue
+				}
+			}
+			plain = append(plain, a)
+		}
+		if !replaced {
+			plain = append(plain, fill(end)...)
+		}
+		return c.matchWritten(plain, sc, depth, via)
+	}
 	if p.quoted || !literal {
 		return false
 	}
@@ -1190,9 +1208,43 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 
 // parallelWords reads the command parallel runs under -q, where each word
 // stays one argument: once with every word holding a replace string known
-// only at run time, and once with each job's literal inputs in place.
+// only at run time, and once with each job's literal inputs in place. Names
+// after a $ that may not be columns are read both ways (dollarsAsWritten).
 func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
 	p.readNames(words)
+	c.parallelWordsAs(words, p, argvW, sc, depth, via)
+	if own := p.dollarsAsWritten(words); own != nil {
+		c.parallelWordsAs(words, own, argvW, sc, depth, via)
+	}
+}
+
+// dollarsAsWritten returns p reading ${name} as the command's own, or nil
+// when that changes nothing in the command. Under -q with the names unread,
+// such a name is a column only if the header has it (columnAt). If it isn't
+// one, the word stays as the line writes it, and an input no other string
+// takes goes at the end.
+func (p *parallelLine) dollarsAsWritten(words []arg) *parallelLine {
+	if !p.header || p.named || !p.quoted {
+		return nil
+	}
+	own := *p
+	own.quoted = false
+	for _, a := range words {
+		if !a.literal {
+			continue
+		}
+		if parallelSeparator(a.val) {
+			break
+		}
+		if !slices.Equal(p.split(a.val), own.split(a.val)) {
+			return &own
+		}
+	}
+	return nil
+}
+
+// parallelWordsAs is parallelWords for one reading of the names after a $.
+func (c *classifier) parallelWordsAs(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
 	var cmd []arg
 	var parts [][]parallelPart
 	replaced, unc, hidden := false, false, false
