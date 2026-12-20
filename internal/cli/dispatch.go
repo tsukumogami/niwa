@@ -298,6 +298,16 @@ starts with niwa's own lines alone. It launches a worker, it isn't refused:
 a script whose task variable is unset or empty launches one with no task, so
 check the variable before calling dispatch.
 
+A dispatch from a caller with no controlling terminal (cron, a launchd job, a
+systemd unit, a CI runner, a desktop app) and no sign of an agent runs, but
+its worker holds no authority, no role and no project tool server, runs at
+level strict and can't dispatch in turn, since niwa can't tell such a caller
+from a process an agent session left behind. One that asks for a role or an
+authority by name is refused. To let such a caller dispatch as a person does,
+the machine's owner lists dispatch in [global] unattended_person_commands in
+the account's ~/.config/niwa/config.toml, under the same rules as destroy: see
+niwa destroy --help.
+
 Every worker's prompt starts with its authority block: its principal, its
 parent, where a step it can't take goes, its level, its permission mode and
 each authority it holds with its reason, then the rules for using them. The

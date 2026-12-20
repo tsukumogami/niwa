@@ -28,6 +28,15 @@ func TestRelease_HooksDoNothing(t *testing.T) {
 	}
 }
 
+// A release build never takes a terminal from the environment: a caller with
+// none would give itself a person's dispatch by setting one variable.
+func TestRelease_CallerTerminalIsNeverClaimed(t *testing.T) {
+	t.Setenv("NIWA_TEST_CALLER_TERMINAL", "1")
+	if CallerTerminal() {
+		t.Fatal("CallerTerminal() = true in the release build, want false")
+	}
+}
+
 // A release build never stops a dispatch's ancestry walk early, whatever the
 // environment says: a stop there would let a caller in an agent session read
 // as a plain terminal.

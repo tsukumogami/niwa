@@ -228,6 +228,7 @@ func TestDispatchUnattended_SettingNeverCoversAnAgent(t *testing.T) {
 		"an agent ancestor":          ancestry(callerplace.AncestryAgent),
 		"an ancestor it can't read":  ancestry(callerplace.AncestryUnknown),
 		"a session naming no record": func(t *testing.T) { t.Setenv("CLAUDE_JOB_DIR", t.TempDir()) },
+		"only a session id":          func(t *testing.T) { t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, f, home := unattendedDispatch(t, dispatchListed)

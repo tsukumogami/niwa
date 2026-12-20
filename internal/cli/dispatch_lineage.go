@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
 // Lineage resource attributes: what niwa puts on a dispatched worker's
@@ -223,21 +224,26 @@ type callerSession struct {
 
 	// Key is NIWA_CALLER_KEY's raw value, "" when it is unset.
 	Key string
-	// RootAgent, KeySession and RootReason are set by atRoot, for a dispatch
-	// outside every instance. RootAgent says the caller runs in an agent
-	// session: an agent variable or a caller key is set, or an ancestor is
-	// an agent process (or the ancestors can't be read). KeySession is the
-	// session its caller key identifies, "" when none does, and RootReason
-	// then says why it holds none.
+	// RootAgent, KeySession, RootReason and Unattended are set by atRoot.
+	// RootAgent says the caller is held as an agent session: an agent
+	// variable or a caller key is set, an ancestor is an agent process (or
+	// the ancestors can't be read), or it has no controlling terminal.
+	// KeySession is the session its caller key identifies, "" when none
+	// does, and RootReason then says why it holds none. Unattended says the
+	// missing terminal is the caller's only mark, the one case the account's
+	// machine config can let through (attended).
 	RootAgent  bool
 	KeySession string
 	RootReason string
+	Unattended bool
 	rooted     bool // atRoot has run
 }
 
-// callerHasTerminal reports whether niwa's caller has a controlling
-// terminal. A variable so a test says what the caller has.
-var callerHasTerminal = callerplace.Terminal
+// callerHasTerminal reports whether the caller atRoot identifies has a
+// controlling terminal. The functional suite, which has none on CI, says it
+// has one through a hook only its build reads. A variable so a unit test
+// says what the caller has.
+var callerHasTerminal = func() bool { return callerplace.Terminal() || testhook.CallerTerminal() }
 
 // callerLaunchSpec is the launch spec that describes the calling session:
 // the first launchable agent, in agent.All's order, whose session, record or
