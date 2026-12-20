@@ -32,12 +32,15 @@ func TestPIDStartedAtIsThisProcessesStart(t *testing.T) {
 }
 
 // TestPIDStartedAtOrdersProcesses checks that a process started after this
-// one reads as starting later, give or take Linux's one-second boot-time
-// rounding.
+// one reads as starting later, give or take what Linux's reading loses: up to
+// a second, because the boot time is rounded down to the second, and up to one
+// clock tick, because the start is rounded down to the tick.
 func TestPIDStartedAtOrdersProcesses(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("no process start reader on " + runtime.GOOS)
 	}
+	// A tick is 1/userHZ of a second; userHZ exists only in the Linux reader.
+	const early = time.Second + time.Second/100
 	before := time.Now()
 	cmd := exec.Command("sleep", "5")
 	if err := cmd.Start(); err != nil {
@@ -51,7 +54,7 @@ func TestPIDStartedAtOrdersProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.Before(before.Add(-time.Second)) {
+	if started.Before(before.Add(-early)) {
 		t.Errorf("a process started at about %v reads as starting at %v", before, started)
 	}
 }

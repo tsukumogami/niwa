@@ -47,7 +47,7 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 		got = append(got, k)
 	}
 	sort.Strings(got)
-	want := []string{observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertWakeLimit}
+	want := []string{observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue, observe.WakeAlertWakeLimit}
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("the kinds made due are %v, want %v", got, want)

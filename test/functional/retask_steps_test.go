@@ -11,6 +11,7 @@ import (
 
 	"github.com/cucumber/godog"
 
+	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -37,6 +38,9 @@ type retaskScenario struct {
 
 	// mark is how many stub calls the log held before the last retask.
 	mark int
+
+	// worktree is the directory the worker's transcript was moved to.
+	worktree string
 }
 
 func retaskState(ctx context.Context) (*testState, *retaskScenario, error) {
@@ -228,6 +232,84 @@ func theRetaskWorkerIsStoppedWithItsJobEntryKept(ctx context.Context) (context.C
 		return ctx, err
 	}
 	return ctx, rs.stub.SetAlive(rs.handle, false, "")
+}
+
+// theWorkersTranscriptMovesToAWorktree does what Claude Code can do to a
+// session that used a worktree: the transcript goes to the worktree's project
+// folder, and its next line names the worktree. The job state still names the
+// instance, so niwa has to find the file itself.
+func theWorkersTranscriptMovesToAWorktree(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	rs.worktree = filepath.Join(rs.instancePath, ".niwa", "worktrees", "app-0a1b2c3d")
+	if err := os.MkdirAll(rs.worktree, 0o755); err != nil {
+		return ctx, err
+	}
+	from := s.transcriptPath(rs.instancePath, rs.sessionID)
+	to := s.transcriptPath(rs.worktree, rs.sessionID)
+	data, err := os.ReadFile(from)
+	if err != nil {
+		return ctx, err
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return ctx, err
+	}
+	line := fmt.Sprintf(`{"type":"system","cwd":%q}`+"\n", rs.worktree)
+	if err := os.WriteFile(to, append(data, line...), 0o600); err != nil {
+		return ctx, err
+	}
+	return ctx, os.Remove(from)
+}
+
+// claudeCodeTrustsTheWorkersInstance adds the instance's trust entry, as a
+// person who accepts the trust prompt there does. The worktree these scenarios
+// make is a plain directory, which a trusted parent covers.
+func claudeCodeTrustsTheWorkersInstance(ctx context.Context) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if o := claudetrust.Ensure(claudetrust.Env{Home: s.homeDir}, rs.instancePath, nil, claudetrust.SourceWorkspace); !o.Trusted {
+		return ctx, fmt.Errorf("%s isn't trusted: %s", rs.instancePath, o.Warning)
+	}
+	return ctx, nil
+}
+
+// theWorkerWokeInThatWorktree wants the last wake to have run in the worktree
+// and to have continued the transcript there, leaving none at the instance's.
+func theWorkerWokeInThatWorktree(ctx context.Context) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	dir, err := rs.stub.LastWakeDir()
+	if err != nil {
+		return err
+	}
+	if dir != rs.worktree {
+		return fmt.Errorf("the worker woke in %s, want %s", dir, rs.worktree)
+	}
+	prompts, err := claudestub.TranscriptPrompts(s.transcriptPath(rs.worktree, rs.sessionID))
+	if err != nil {
+		return err
+	}
+	if len(prompts) < 2 {
+		return fmt.Errorf("the worktree's transcript holds %q, want the first task and the follow-up", prompts)
+	}
+	if _, err := os.Lstat(s.transcriptPath(rs.instancePath, rs.sessionID)); err == nil {
+		return fmt.Errorf("the wake started a second transcript in the instance's folder")
+	}
+	return nil
+}
+
+func thatWorktreeIsRemoved(ctx context.Context) (context.Context, error) {
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, os.RemoveAll(rs.worktree)
 }
 
 func (rs *retaskScenario) transcriptPrompts(s *testState) ([]string, error) {
@@ -502,4 +584,8 @@ func registerRetaskSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the last retask stopped nothing$`, theLastRetaskStoppedNothing)
 	ctx.Step(`^the worker is still one session under its dispatch handle$`, theWorkerIsStillOneSessionUnderItsDispatchHandle)
 	ctx.Step(`^the worker's session_cron task is still listed$`, theWorkersSessionCronTaskIsStillListed)
+	ctx.Step(`^the worker's transcript moves to a worktree of its instance$`, theWorkersTranscriptMovesToAWorktree)
+	ctx.Step(`^Claude Code trusts the worker's instance$`, claudeCodeTrustsTheWorkersInstance)
+	ctx.Step(`^the worker woke in that worktree$`, theWorkerWokeInThatWorktree)
+	ctx.Step(`^that worktree is removed$`, thatWorktreeIsRemoved)
 }

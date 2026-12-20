@@ -303,7 +303,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 			setup: func(t *testing.T, f askedRemoval) {
 				f.listRows(passRow(), claudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: f.clone, PID: 4242, Status: "busy"})
 			},
-			wantOf: map[string]string{"cleanup": "another session working in instance", "retire": resumedRunID[:8], "destroy": resumedRunID[:8]},
+			wantOf: map[string]string{"cleanup": "lists session " + resumedRunID + " working in instance", "retire": resumedRunID[:8], "destroy": resumedRunID[:8]},
 		},
 		{
 			name: "its session runs under a new id, listed through a symlink",
@@ -311,7 +311,7 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 				cwd := filepath.Join(spelledRoot(t, f.root, "symlink"), "test-ws-pass", "tools", "app")
 				f.listRows(passRow(), claudeSessionRow{ID: resumedRunID[:8], SessionID: resumedRunID, Cwd: cwd, PID: 4242, Status: "busy"})
 			},
-			wantOf: map[string]string{"cleanup": "another session working in instance", "retire": resumedRunID[:8], "destroy": resumedRunID[:8]},
+			wantOf: map[string]string{"cleanup": "lists session " + resumedRunID + " working in instance", "retire": resumedRunID[:8], "destroy": resumedRunID[:8]},
 		},
 		{
 			name: "a job nothing lists is rooted in it",

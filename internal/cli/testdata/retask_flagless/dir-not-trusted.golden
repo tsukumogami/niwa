@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": dir-not-trusted: session 11111111-2222-4333-8444-555555555555 can only be continued in $ROOT/rs+work-0123abcd/.niwa/worktrees/app-abcd1234, and Claude Code won't start there, since its user configuration trusts neither that directory nor the repository it belongs to. niwa doesn't grant that trust by itself: open Claude Code once in $ROOT/rs+work-0123abcd/.niwa/worktrees/app-abcd1234 and accept its trust prompt, or set [claude] trust_instances = true in the workspace configuration and run: cd $ROOT/rs+work-0123abcd && niwa apply

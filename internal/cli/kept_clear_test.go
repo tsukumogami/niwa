@@ -55,14 +55,17 @@ func keptSum(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// clear runs niwa kept clear with args against the fixture's workspace and
+// returns its standard output.
 func (f keptClearFixture) clear(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	cmd := newKeptClearCmd()
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd.SetErr(&errOut)
 	cmd.SetArgs(append([]string{"--workspace", f.root}, args...))
 	err := cmd.Execute()
+	logStderr(t, &errOut)
 	return out.String(), err
 }
 

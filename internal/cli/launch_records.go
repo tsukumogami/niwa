@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,8 +14,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -89,8 +88,14 @@ func sweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 		if now.Sub(rec.WrittenAt) < launchRecordGrace {
 			continue
 		}
-		transcript := sessionattach.TranscriptPathIn(claudeDir, filepath.Join(workspaceRoot, rec.InstanceName), rec.SessionID)
-		if _, err := os.Lstat(transcript); err == nil || !errors.Is(err, fs.ErrNotExist) {
+		// Only a session with no file at all loses its record. One niwa can't
+		// read, or doesn't accept as this worker's, isn't proof the
+		// transcript is gone.
+		_, err := sessiontranscript.Find(sessiontranscript.Query{
+			ClaudeDir: claudeDir, Instance: filepath.Join(workspaceRoot, rec.InstanceName), SessionID: rec.SessionID, Deep: true,
+		})
+		var missing *sessiontranscript.NotFoundError
+		if !errors.As(err, &missing) || len(missing.Rejected) > 0 {
 			continue
 		}
 		if err := workspace.RemoveLaunchRecord(workspaceRoot, rec.DispatchID); err != nil {

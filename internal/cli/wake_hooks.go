@@ -2,15 +2,17 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -52,6 +54,21 @@ const (
 	// wakeReasonRunningOverdue marks a running hold that has stood for the
 	// same wait for wakeRunningOverdue: a person is alerted.
 	wakeReasonRunningOverdue = "running-overdue"
+	// wakeReasonKeptUp holds a dispatched session whose turn is over and
+	// that only a background shell or a Monitor keeps up (wake_keptup.go):
+	// the pass never stops it, since the stop would kill that task.
+	wakeReasonKeptUp = "kept-up"
+	// wakeReasonKeptUpOverdue marks a kept-up hold that has stood for the
+	// same wait for wakeRunningOverdue: a person is alerted.
+	wakeReasonKeptUpOverdue = "kept-up-overdue"
+	// wakeReasonNotArmed holds a live session waiting on a question dialog
+	// whose need was settled, on a host no person armed: the wake clears such
+	// a dialog only on an armed host, and retaskCore refuses the stop without
+	// the arm whatever a hook decided.
+	wakeReasonNotArmed = "not-armed"
+	// wakeReasonOwnTask holds a live waiting session whose wait holds a task
+	// item that hasn't ended: the stop would end the task.
+	wakeReasonOwnTask = "own-task"
 	// wakeReasonHeadMoved holds a niwa watch review whose pull request's head
 	// is past the commit the review was dispatched for: niwa watch continues
 	// it at the new head.
@@ -126,6 +143,16 @@ type wakeRun struct {
 	person   func(s workerSnapshot, now time.Time) activity.Activity
 	unitOver func(s workerSnapshot, now time.Time) bool
 	onPurp   func(s workerSnapshot) (bool, error)
+	// needs and owner are the dialog-clearing reads: the workspace's needs
+	// read, and whether a PermissionRequest hook owns the session's prompts.
+	needs func(m observe.Marker) observe.Needs
+	owner func(m observe.Marker) observe.PromptOwner
+	// answer is the last waits read checkWait made. clearing says PreStop
+	// let a live waiting session through to the stop, to clear the dialog of
+	// the needs in tags; PreDeliver reads its conditions again.
+	answer   wake.Answer
+	clearing bool
+	tags     []string
 	claimed  bool
 	prior    *wake.Record // the record before the claim, nil when none
 	met      []string
@@ -183,6 +210,8 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 		person:   wakePersonTurn,
 		unitOver: wakeUnitOver,
 		onPurp:   wakeStoppedOnPurpose,
+		needs:    newAnswerGate(home, answerActBudget).needs,
+		owner:    observerPromptOwner,
 	}
 }
 
@@ -233,6 +262,7 @@ type heldFor struct {
 	detail     string
 	quietUntil *time.Time
 	since      *time.Time
+	task       string // the own-task hold's task label
 }
 
 // hold records the wake held for h with the wait's met items, and refuses
@@ -272,6 +302,7 @@ func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record, met []string, h heldF
 		Wakes:            w.count.wakes,
 		WakesSince:       w.count.since,
 		QuietUntil:       h.quietUntil,
+		Task:             h.task,
 	}
 	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(s.View.InstancePath), held); err != nil {
 		return wakeRefusal(wakeReasonRecord, "the held wake couldn't be recorded (%v)", err)
@@ -330,6 +361,7 @@ func (w *wakeRun) fill(e *wake.Entry) {
 // read, still in effect, with an item met. It returns the met items' labels.
 func (w *wakeRun) checkWait(s workerSnapshot) ([]string, error) {
 	a := w.asks(w.marker(s))
+	w.answer = a
 	switch {
 	case a.Kind == wake.CantTell:
 		return nil, wakeRefusal(wakeReasonCantTell, "the wait can't be read again (%s)", a.Reason)
@@ -430,14 +462,21 @@ func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor,
 // preStop runs under the lock before any stop: the record, the session's
 // state, the wait, the limits and the switch, in that order. A live idle
 // session with a met item is held running, or running-overdue, after its
-// wait is read, and nothing past that is read; a session in any other live
-// state is refused running before its wait is read and holds nothing. So
-// only a stopped session reaches the limits and the switch.
+// wait is read, and nothing past that is read; a live busy session is
+// refused running before its wait is read and holds nothing. A live waiting
+// session goes on only when its dialog is one the wake may clear
+// (clearableDialog) and its wait holds no task item that hasn't ended
+// (own-task); it then reaches the limits and the switch as a stopped one
+// does, and last the arm (not-armed). So only a stopped session, or a live
+// waiting one PreStop lets through to the stop, reaches the claim.
 //
-// A niwa watch review goes the same way with two more checks: right after its
-// wait is read, its pull request's head has to be the commit it was
-// dispatched for, and last, after the switch, the checks a follow-up's own
-// PreStop makes of its staged record, its idle state and its settings.
+// A niwa watch review's dialog is never cleared: a live waiting review is
+// refused running where a live busy session is, before its wait is read, and
+// holds nothing. Any other review goes the way a session does, with two more
+// checks: right after its wait is read, its pull request's head has to be the
+// commit it was dispatched for, and last, after the switch, the checks a
+// follow-up's own PreStop makes of its staged record, its idle state and its
+// settings.
 func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 	w.reached = true
 	rec, err := w.readRecord()
@@ -452,7 +491,15 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 	if rec != nil && rec.WaitID == w.target.WaitID && wake.Settled(rec.State) {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
 	}
-	if s.State != stoppedWithEntry && s.State != liveIdle {
+	switch s.State {
+	case stoppedWithEntry, liveIdle:
+	case liveWaiting:
+		// Refused here, where a waiting session is first let through, so no
+		// step below has to tell a review from a session.
+		if w.review != nil {
+			return wakeRefusal(wakeReasonRunning, "the session is a niwa watch review waiting on a person; the wake pass never stops a review")
+		}
+	default:
 		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)
 	}
 	met, err := w.checkWait(s)
@@ -470,6 +517,16 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 		w.readCount(s, rec, now)
 		return w.hold(s, rec, met, w.runningHold(rec, now))
 	}
+	if s.State == liveWaiting {
+		tags, err := w.clearableDialog(s, nil)
+		if err != nil {
+			return err
+		}
+		if task, ok := openTask(w.answer); ok {
+			return w.hold(s, rec, met, ownTaskHold(task))
+		}
+		w.tags = tags
+	}
 	h, err := w.limits(s, rec, w.now())
 	if err != nil {
 		return err
@@ -480,10 +537,152 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 	if !w.switchOn() {
 		return w.hold(s, rec, met, switchOffHold)
 	}
+	if s.State == liveWaiting {
+		if !wakeStopArmed() {
+			return w.hold(s, rec, met, notArmedHold)
+		}
+		w.clearing = true
+	}
 	if w.review != nil {
 		return w.review.preStop(ctx, s)
 	}
 	return nil
+}
+
+// notArmedHold is the hold a live waiting session whose dialog could be
+// cleared gets on a host no person armed.
+var notArmedHold = heldFor{reason: wakeReasonNotArmed, detail: "the session waits on a question dialog whose need is settled, and the wake clears such a dialog only on a host a person armed with niwa observe arm"}
+
+// ownTaskHold is the hold a live waiting session gets while its wait holds a
+// task item not done: the stop would end the task.
+func ownTaskHold(task string) heldFor {
+	return heldFor{reason: wakeReasonOwnTask, task: task, detail: "the session's wait holds a task item that hasn't ended, and stopping the session would end it; the hold is released when the task ends"}
+}
+
+// openTask is the label of the first task item of a not done, and whether
+// there is one. A task item with no label reads as "(unnamed task)".
+func openTask(a wake.Answer) (string, bool) {
+	for _, it := range a.Items {
+		if it.Kind == "task" && !it.Done {
+			if it.Task == "" {
+				return "(unnamed task)", true
+			}
+			return it.Task, true
+		}
+	}
+	return "", false
+}
+
+// needTagPattern finds the need identities a question dialog's text carries,
+// in the `[need <identity>]` form observe.NeedTag writes.
+var needTagPattern = regexp.MustCompile(`\[need ([^\]\s]+)\]`)
+
+// clearableDialog decides whether a live waiting session's dialog is one the
+// wake may clear, and returns the identities of the needs it asks. Every
+// pending call must be an AskUserQuestion whose input carries at least one
+// need tag; every need tagged must be named by a met need item of the wait,
+// koto's word that the need is settled; the workspace's needs read, when one
+// is configured, must not list any of them as non-blocking (an adapter that
+// still lists a settled need may only list it blocking); and no
+// PermissionRequest hook may own the session's prompts. A dialog that fails a
+// condition is refused running and holds nothing; a read that fails is
+// refused cant-tell. Neither stops anything.
+//
+// prior is nil in PreStop. In PreDeliver, after the stop, it is the needs
+// PreStop found: the stop may have closed every pending call, and then the
+// needs PreStop read are checked again; any call still pending is checked as
+// in PreStop.
+func (w *wakeRun) clearableDialog(s workerSnapshot, prior []string) ([]string, error) {
+	path := sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.running(), s.View.SessionID)
+	calls, err := readPendingCallsFunc(path)
+	if err != nil {
+		return nil, wakeRefusal(wakeReasonCantTell, "the session's open dialog can't be read from its transcript (%v)", err)
+	}
+	if len(calls) == 0 && prior == nil {
+		return nil, wakeRefusal(wakeReasonRunning, "the session is waiting on a person with no open question dialog; the wake pass doesn't stop it")
+	}
+	tags := append([]string(nil), prior...)
+	for _, c := range calls {
+		if c.Name != "AskUserQuestion" {
+			return nil, wakeRefusal(wakeReasonRunning, "the session is waiting on a %s call, not a question dialog; the wake pass doesn't stop it", safeText(c.Name))
+		}
+		var v any
+		if len(c.Input) == 0 || json.Unmarshal(c.Input, &v) != nil {
+			return nil, wakeRefusal(wakeReasonCantTell, "the session's question dialog input can't be read")
+		}
+		found := needTags(v)
+		if len(found) == 0 {
+			return nil, wakeRefusal(wakeReasonRunning, "the session's question dialog carries no need tag; the wake pass doesn't stop it")
+		}
+		tags = appendNew(tags, found...)
+	}
+	settled := map[string]bool{}
+	for _, it := range w.answer.Items {
+		if it.Kind == "need" && it.Met {
+			for _, id := range it.Needs {
+				settled[id] = true
+			}
+		}
+	}
+	for _, id := range tags {
+		if !settled[id] {
+			return nil, wakeRefusal(wakeReasonRunning, "the session's question dialog asks need %s, which wait %s doesn't show settled; the wake pass doesn't stop it", safeText(id), w.target.WaitID)
+		}
+	}
+	m := w.marker(s)
+	n := w.needs(m)
+	if n.Unreadable {
+		return nil, wakeRefusal(wakeReasonCantTell, "the workspace's needs read can't be used (%s)", n.Detail)
+	}
+	for _, need := range n.List {
+		if slices.Contains(tags, need.Identity) && !need.Blocking {
+			return nil, wakeRefusal(wakeReasonRunning, "the needs read lists need %s as non-blocking; the wake pass doesn't stop its dialog", safeText(need.Identity))
+		}
+	}
+	switch w.owner(m) {
+	case observe.PromptOwnerNone:
+	case observe.PromptOwnerOther:
+		return nil, wakeRefusal(wakeReasonRunning, "a PermissionRequest hook in the session's plugin directories owns its dialogs; the wake pass doesn't stop it")
+	default:
+		return nil, wakeRefusal(wakeReasonCantTell, "niwa can't tell whether a PermissionRequest hook owns the session's dialogs")
+	}
+	return tags, nil
+}
+
+// needTags is every need identity tagged in the strings of the decoded JSON
+// value v, in order, each once.
+func needTags(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case string:
+		for _, m := range needTagPattern.FindAllStringSubmatch(x, -1) {
+			out = appendNew(out, m[1])
+		}
+	case []any:
+		for _, e := range x {
+			out = appendNew(out, needTags(e)...)
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			out = appendNew(out, needTags(x[k])...)
+		}
+	}
+	return out
+}
+
+// appendNew appends each of add not already in out.
+func appendNew(out []string, add ...string) []string {
+	for _, a := range add {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // checkHead holds a review whose pull request is merged or closed, since a
@@ -542,7 +741,9 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 		return
 	}
 	var h heldFor
-	live := reason == retaskBusy || reason == retaskAgentUnsupported
+	// A busy review is refused before PreStop and a waiting one in it, as
+	// running, with no hold either way.
+	live := reason == retaskBusy || reason == retaskAgentUnsupported || reason == wakeReasonRunning
 	switch {
 	case reason == retaskOptionsDrift || reason == retaskSettingsDrift,
 		wakeReviewDrift[reason] && !w.reached:
@@ -580,6 +781,79 @@ func (w *wakeRun) settleReviewRefusal(v workerView, reason string, refusal error
 	w.readCount(s, rec, w.now().UTC())
 	// hold's error is its refusal, which the run already has.
 	_ = w.hold(s, rec, met, h)
+}
+
+// settleKeptUp records the kept-up hold for a dispatched session retaskCore
+// refused busy, or state-unknown, before any hook ran, when the session's
+// turn is over and only a background shell or a Monitor keeps it up. As
+// settleReviewRefusal does, it takes the instance lock itself, reads the
+// record and the wait again, and holds. It stops and sends nothing, and
+// does nothing when the lock is taken, a read can't tell, or the session
+// isn't kept up that way: the run's refusal stands and is logged as before.
+// It returns the reason the hold recorded, or "" when it recorded none.
+func (w *wakeRun) settleKeptUp(ctx context.Context, v workerView, reason string) string {
+	if w.review != nil || w.logged != "" || w.claimed || w.reached {
+		return ""
+	}
+	if reason != retaskBusy && reason != retaskStateUnknown {
+		return ""
+	}
+	release, err := tryInstanceLockFunc(v.InstancePath, retaskCaller{Kind: retaskCallerWake}.lockHolder())
+	if err != nil {
+		return ""
+	}
+	if release != nil {
+		defer release()
+	}
+	if !wakeKeptUpRead(ctx, v) {
+		return ""
+	}
+	s := workerSnapshot{View: v}
+	rec, err := w.readRecord()
+	if err != nil {
+		return ""
+	}
+	if rec != nil && rec.State == wake.StateClaimed {
+		// Under the lock a claim is a dead one, as PreStop has it.
+		_ = w.spend(s, *rec)
+		return ""
+	}
+	met, err := w.checkWait(s)
+	if err != nil {
+		return ""
+	}
+	now := w.now().UTC()
+	w.readCount(s, rec, now)
+	h := w.keptUpHold(rec, now)
+	var hr *retaskHookRefusal
+	if err := w.hold(s, rec, met, h); errors.As(err, &hr) && hr.Reason == h.reason {
+		return h.reason
+	}
+	return ""
+}
+
+// keptUpHold is runningHold for a kept-up session: kept-up, marked
+// kept-up-overdue once wakeRunningOverdue has passed since a kept-up hold
+// for the same wait began, keeping that time.
+func (w *wakeRun) keptUpHold(rec *wake.Record, now time.Time) heldFor {
+	kept := heldFor{reason: wakeReasonKeptUp, detail: "the session's turn is over and a background shell or Monitor keeps it up; the wake pass never stops it, and wakes it once its process ends"}
+	if rec == nil || rec.State != wake.StateHeld || rec.WaitID != w.target.WaitID || rec.HeldSince == nil {
+		return kept
+	}
+	switch rec.Reason {
+	case wakeReasonKeptUpOverdue:
+	case wakeReasonKeptUp:
+		if now.Sub(*rec.HeldSince) < wakeRunningOverdue {
+			return kept
+		}
+	default:
+		return kept
+	}
+	return heldFor{
+		reason: wakeReasonKeptUpOverdue,
+		detail: fmt.Sprintf("a background shell or Monitor has kept the session up past three passes with a met item of wait %s; the pass alerts a person over the alert route, when one is set", w.target.WaitID),
+		since:  rec.HeldSince,
+	}
 }
 
 // switchOffHold is the hold the switch off gives.
@@ -628,6 +902,19 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 	met, err := w.checkWait(s)
 	if err != nil {
 		return err
+	}
+	if w.clearing {
+		// The session was stopped to clear its dialog: every condition is
+		// read again before the claim, from fresh reads.
+		if _, err := w.clearableDialog(s, w.tags); err != nil {
+			return err
+		}
+		if task, ok := openTask(w.answer); ok {
+			return w.hold(s, rec, met, ownTaskHold(task))
+		}
+		if !wakeStopArmed() {
+			return w.hold(s, rec, met, notArmedHold)
+		}
 	}
 	now := w.now().UTC()
 	h, err := w.turnLimits(w.readCount(s, rec, now), now)
@@ -777,7 +1064,7 @@ func wakeStoppedOnPurposeOf(s workerSnapshot) (bool, error) {
 	if !note.StoppedOnPurpose() {
 		return false, nil
 	}
-	last, ok := lastTranscriptTurn(sessionattach.TranscriptPath(userHomeDir(), v.InstancePath, v.running()))
+	last, ok := lastTranscriptTurn(sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID))
 	if !ok {
 		return true, nil
 	}

@@ -535,6 +535,12 @@ var excusedAgentNamingFiles = map[string]string{
 	"session_activity.go":     "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
 	"session_last_message.go": "reads a session's last message from the transcript one agent's harness writes, at the same path session_activity.go reads (DispatchLaunch, row 22); niwa knows no transcript for the other agent, so its sessions read agent-unsupported rather than being routed through a declaration",
 
+	// Kept to its own file so the excusal covers the hook check and not the
+	// rest of retask and resume.
+	"start_dir_hooks.go": "reads the settings files one agent's harness loads hooks from, in a directory a session is continued in because its transcript is kept there; only that agent's harness keeps transcripts by working directory, at the path its records make derivable (DispatchLaunch, row 22), so no other agent's session reaches the check",
+
+	"start_dir_trust.go": "reads one agent's user configuration for whether its harness will start a session in a directory, and whether the workspace has that agent on for the repo; asked at the same place as start_dir_hooks.go, which only that agent's sessions reach (DispatchLaunch, row 22)",
+
 	// niwa wait finds the session it acts on from the session-id variable
 	// one agent's launch declaration names (CLAUDE_CODE_SESSION_ID).
 	"wait.go": "binds niwa wait to the calling session through the session-id variable one agent's harness sets (CLAUDE_CODE_SESSION_ID), read from that agent's launch declaration (Lineage.ParentSessionEnv); the other agent's sessions don't set it, so they are refused unbound-session rather than routed through a declaration",

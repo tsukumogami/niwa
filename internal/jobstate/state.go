@@ -84,6 +84,9 @@ type InFlight struct {
 	// nothing to do. A queued message counts because its turn is about to
 	// start.
 	Empty bool
+	// NothingQueued is true only when the job state states tasks and a
+	// queued count of 0. Like Empty, a missing or odd queued leaves it false.
+	NothingQueued bool
 }
 
 // UnmarshalJSON decodes inFlight and works out Empty. Only a shape that
@@ -106,7 +109,8 @@ func (f *InFlight) UnmarshalJSON(data []byte) error {
 	f.Tasks = *raw.Tasks
 	var queued *int
 	if json.Unmarshal(raw.Queued, &queued) == nil && queued != nil {
-		f.Empty = f.Tasks == 0 && *queued == 0
+		f.NothingQueued = *queued == 0
+		f.Empty = f.Tasks == 0 && f.NothingQueued
 	}
 	return nil
 }

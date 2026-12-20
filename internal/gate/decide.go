@@ -111,8 +111,11 @@ type Input struct {
 	// help form.
 	NiwaFlags FlagTable
 	// Text is the command line as the tool call gave it, before any
-	// parsing, which the bind-root word check reads (BindRootWord). Empty
-	// for a call that isn't a command line.
+	// parsing, which the bind-root word check reads (BindRootWord), and
+	// which the verdict-only reap check compares whole (ReapVerdictOnly).
+	// Empty for a call that isn't a command line; a caller that leaves it
+	// empty gets no verdict-only lift, so niwa reap --verdict-only stays
+	// denied there.
 	Text string
 }
 
@@ -290,7 +293,7 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 		items = append(items, opItem(&in.Operations[i], p, in.Instance))
 	}
 	for i := range in.Commands {
-		items = append(items, commandItems(&in.Commands[i], in.Commands, p, in.DefaultHarness, in.NiwaFlags)...)
+		items = append(items, commandItems(&in.Commands[i], in.Commands, in.Text, p, in.DefaultHarness, in.NiwaFlags)...)
 	}
 
 	needBind := false
@@ -576,11 +579,20 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 
 // commandItems returns an item for each command rule the command matches,
 // and for the built-in dispatch-harness rule.
-func commandItems(cmd *shellops.Command, line []shellops.Command, p Policy, defaultHarness string, flags FlagTable) []*item {
+func commandItems(cmd *shellops.Command, line []shellops.Command, text string, p Policy, defaultHarness string, flags FlagTable) []*item {
 	var out []*item
 	for _, m := range p.MatchCommand(*cmd) {
 		rule := RuleCommandPrefix + m.Rule
 		it := &item{cmd: cmd, rule: rule}
+		if m.Decision == Deny && !m.Possible && liftsReapDeny(m.Rule) && ReapVerdictOnly(*cmd, line, text) {
+			// niwa reap --verdict-only, exactly as written, reads the
+			// removal verdicts and removes nothing, so a niwa reap deny
+			// rule doesn't refuse it, for any session. Every other niwa
+			// reap line, and every other deny rule, is decided as before.
+			it.sev, it.rule, it.why, it.grant = sevNone, RuleReapVerdictOnly, reasonReapVerdictOnly, true
+			out = append(out, it)
+			continue
+		}
 		if _, isAuth := m.Decision.Authority(); !m.Possible && (isAuth || m.Decision == Ask) && HelpForm(*cmd, line, flags) {
 			// A help form reads help or a marked dry run and runs nothing,
 			// so an ask or authority rule doesn't ask about it, for any

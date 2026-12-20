@@ -414,7 +414,7 @@ func TestWakeReviewLeavesALiveReviewAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"waiting", retaskAgentUnsupported, func(t *testing.T, f *reviewWakeFixture) {
+		{"waiting", wakeReasonRunning, func(t *testing.T, f *reviewWakeFixture) {
 			if err := f.stub.SetWaitingOn(watchCharShortID, "permission prompt"); err != nil {
 				t.Fatal(err)
 			}

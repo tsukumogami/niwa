@@ -452,6 +452,56 @@ func TestWakeQuietPeriod(t *testing.T) {
 	})
 }
 
+// A wake's own turn isn't a person's, though the SessionStart hook's
+// outside-resume entry pairs with the wake's retask entry and the turn reads
+// unattributed: ten minutes later it starts no quiet period and the wake
+// count goes on from where it was. The same turn with no ledger entry is a
+// person's, and holds the wake.
+func TestWakeTurnIsNoPersonsTurn(t *testing.T) {
+	since := wakeTestNow.Add(-2 * time.Hour)
+	woken := wakeTestNow.Add(-10 * time.Minute)
+	setup := func(t *testing.T) (stopNoteSession, *wakeRun, string) {
+		s := newStopNoteSession(t)
+		s.turns(t, wakeTestNow.Add(-3*time.Hour), woken)
+		w, home := wakeTestRun(t)
+		w.person = wakePersonTurnOf
+		writeTestRecord(t, home, wake.Record{WaitID: "w-000000000000", State: wake.StateDelivered, Wakes: 3, WakesSince: &since})
+		return s, w, home
+	}
+	t.Run("claimed by the wake", func(t *testing.T) {
+		s, w, home := setup(t)
+		if err := workspace.AppendSessionLedger(t.Context(), s.root, stopNoteSID, "test", workspace.LedgerKindRetask, woken.Add(-4*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := workspace.AppendOutsideResume(t.Context(), s.root, stopNoteSID, "test", woken.Add(-2*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+		c := newSessionCandidate(s.root, s.snapshot().View.Mapping, s.snapshot().View.Record)
+		c.SessionID, c.InstancePath = stopNoteSID, s.inst
+		if _, unattributed := lastPersonTurn(c, wakeTestNow); unattributed.State != activity.StateAt || !unattributed.At.Equal(woken) {
+			t.Fatalf("unattributed turn = %+v, want the woken one at %v", unattributed, woken)
+		}
+		if err := w.preStop(t.Context(), s.snapshot()); err != nil {
+			t.Fatalf("preStop = %v, want it to pass", err)
+		}
+		if err := w.preDeliver(t.Context(), s.snapshot()); err != nil {
+			t.Fatalf("preDeliver = %v, want it to pass", err)
+		}
+		if err := w.postCommit(t.Context(), s.snapshot(), retaskResult{Outcome: retaskDelivered}); err != nil {
+			t.Fatal(err)
+		}
+		if rec := readTestRecordAt(t, home); rec.Wakes != 4 || !rec.WakesSince.Equal(since) {
+			t.Fatalf("record = %+v, want 4 wakes since %v", rec, since)
+		}
+	})
+	t.Run("in no ledger", func(t *testing.T) {
+		s, w, _ := setup(t)
+		if got := hookReason(t, w.preStop(t.Context(), s.snapshot())); got != wakeReasonQuietPeriod {
+			t.Fatalf("reason = %q, want %q", got, wakeReasonQuietPeriod)
+		}
+	})
+}
+
 // A valid over mark holds the session unit-over; a mark that doesn't count
 // is no mark.
 func TestWakeUnitOver(t *testing.T) {

@@ -66,6 +66,65 @@ func TestIsTrusted(t *testing.T) {
 	}
 }
 
+// TestIsTrustedItself: only a directory's own entry counts, any one of the
+// directories asked about is enough, and what can't be read stays unknown.
+func TestIsTrustedItself(t *testing.T) {
+	home := t.TempDir()
+	root := t.TempDir()
+	env := Env{Home: home}
+	clone, worktree := filepath.Join(root, "clone"), filepath.Join(root, "worktree")
+	for _, d := range []string{clone, worktree} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := func(dir string) string {
+		k, err := Key(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	trusting := func(dir string) string {
+		return `{"projects":{"` + key(dir) + `":{"hasTrustDialogAccepted":true}}}`
+	}
+	gone := filepath.Join(root, "gone")
+	for _, c := range []struct {
+		name, body     string
+		dirs           []string
+		trusted, known bool
+	}{
+		{"no config file", "", []string{worktree, clone}, false, true},
+		{"the first", trusting(worktree), []string{worktree, clone}, true, true},
+		{"the second", trusting(clone), []string{worktree, clone}, true, true},
+		{"only a parent", trusting(root), []string{worktree, clone}, false, true},
+		{"explicitly not", `{"projects":{"` + key(clone) + `":{"hasTrustDialogAccepted":false}}}`, []string{worktree, clone}, false, true},
+		{"unparseable", `{not json`, []string{worktree, clone}, false, false},
+		{"one is gone", trusting(root), []string{gone, clone}, false, false},
+		{"one is gone, the other trusted", trusting(clone), []string{gone, clone}, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(home, configBasename)
+			if c.body == "" {
+				_ = os.Remove(path)
+			} else {
+				writeConfig(t, home, c.body)
+			}
+			if trusted, known := IsTrustedItself(env, c.dirs...); trusted != c.trusted || known != c.known {
+				t.Errorf("got trusted=%v known=%v, want %v and %v", trusted, known, c.trusted, c.known)
+			}
+			if c.body != "" {
+				if after, err := os.ReadFile(path); err != nil || string(after) != c.body {
+					t.Errorf("the config file changed: %s (%v)", after, err)
+				}
+			}
+		})
+	}
+	if _, known := IsTrustedItself(Env{}, clone); known {
+		t.Error("no home must report unknown")
+	}
+}
+
 func TestIsTrusted_PrefersLegacyFile(t *testing.T) {
 	home := t.TempDir()
 	dir := t.TempDir()
@@ -83,5 +142,8 @@ func TestIsTrusted_PrefersLegacyFile(t *testing.T) {
 	}
 	if trusted, known := IsTrusted(Env{Home: home}, dir); trusted || !known {
 		t.Errorf("legacy file present: got trusted=%v known=%v, want what the legacy file says", trusted, known)
+	}
+	if trusted, known := IsTrustedItself(Env{Home: home}, dir); trusted || !known {
+		t.Errorf("legacy file present: IsTrustedItself got trusted=%v known=%v, want what the legacy file says", trusted, known)
 	}
 }

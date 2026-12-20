@@ -260,6 +260,48 @@ Feature: niwa trusts the instances it creates in Claude Code
     And the Claude config in HOME has no entry for repo "tools/app" of instance "trustws"
     And the Claude config in HOME still has a trusted entry for "/elsewhere/hand-made"
 
+  # The command niwa retask and niwa resume name when Claude Code won't start a
+  # session in a worktree of one of the instance's repos.
+  @critical
+  Scenario: niwa apply in an existing instance trusts its repo roots once the option is turned on
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "app" exists
+    And a config repo "trustws" exists with body:
+      """
+      [workspace]
+      name = "trustws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:app}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "trustws"
+    Then the exit code is 0
+    When I run "niwa create trustws"
+    Then the exit code is 0
+    And the Claude config in HOME has no entry for repo "tools/app" of instance "trustws"
+    When the config repo "trustws" is force-pushed to:
+      """
+      [workspace]
+      name = "trustws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:app}"
+      group = "tools"
+
+      [claude]
+      trust_instances = true
+      """
+    And I run "niwa apply" from instance "trustws" of workspace "."
+    Then the exit code is 0
+    And the Claude config in HOME trusts repo "tools/app" of instance "trustws"
+    And instance "trustws" records Claude trust for repo "tools/app" with mode "created"
+
   @critical
   Scenario: turning the option off retracts the repo roots' flags and approvals
     Given a clean niwa environment
