@@ -3,9 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -21,7 +24,10 @@ const liveKotoBinEnv = "NIWA_LIVE_KOTO_BIN"
 // the recorded dispatcher afterwards, and a second run writes nothing. An
 // adoption or a correction by hand made after that is left alone. A worker
 // whose anchor already names the recorded dispatcher gets no notice, with or
-// without the launch record's prefix in its anchor.
+// without the launch record's prefix in its anchor, and none when the
+// correction runs beside the open. One whose open was killed before it wrote
+// the link is told so until the link is written with the command the notice
+// names, or a correction is.
 //
 // Run it with NIWA_LIVE_KOTO_BIN=<path to koto> go test ./internal/cli -run
 // TestLiveKotoDispatcherCorrection.
@@ -140,4 +146,93 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 			}
 		}
 	}
+
+	// launch records dispatcherSID, with prefix when it isn't empty, for sid
+	// under a fresh root, which it returns.
+	launch := func(sid, prefix string) string {
+		t.Helper()
+		env := map[string]string{config.KotoDispatcherAnchorEnv: "anchor-" + dispatcherSID}
+		if prefix != "" {
+			env[config.KotoDispatcherPrefixEnv] = prefix
+		}
+		root := t.TempDir()
+		if err := workspace.WriteLaunchRecord(root, workspace.LaunchRecord{DispatchID: resumeTestDispatchID, SessionID: sid, Env: env}); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	// openBeside starts an open under by and returns once it has run for d.
+	openBeside := func(sid, by string, d time.Duration) *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command(bin, "session", "anchor", "open", "--harness-session", sid, "--source", "startup", "--workspace", dir, "--dispatched-by", "anchor-"+by)
+		cmd.Dir = dir
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(d)
+		return cmd
+	}
+
+	for i := range 40 {
+		sid := fmt.Sprintf("66666666-2222-4333-8444-%012d", i)
+		root := launch(sid, "")
+		cmd := openBeside(sid, dispatcherSID, time.Duration(i%20)*time.Millisecond)
+		notice := correctKotoDispatcher(ctx, root, sid, dir)
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("the open beside the correction: %v", err)
+		}
+		if notice != "" {
+			t.Errorf("beside an open %d ms in: notice %q, want none", i%20, notice)
+		}
+	}
+
+	// cutShort kills opens under by until one has created its anchor and not
+	// linked it, and returns that one's session.
+	tries := 0
+	cutShort := func(by string) string {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); time.Now().Before(end); {
+			tries++
+			sid := fmt.Sprintf("88888888-2222-4333-8444-%012d", tries)
+			cmd := openBeside(sid, by, time.Duration(tries%80)*500*time.Microsecond)
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			out, code, err := runKoto(ctx, bin, dir, "session", "origin", "anchor-"+sid)
+			if err == nil && code == 0 && strings.Contains(string(out), kotoLinkNotFound) {
+				return sid
+			}
+		}
+		t.Fatalf("none of %d killed opens stopped between its two writes", tries)
+		return ""
+	}
+	sid := cutShort(dispatcherSID)
+	root = launch(sid, "")
+	repair := []string{"session", "link", "anchor-" + sid, "--dispatched-by", "anchor-" + dispatcherSID}
+	for _, start := range []string{"first", "second"} {
+		if notice := correctKotoDispatcher(ctx, root, sid, dir); !strings.Contains(notice, "the link to it is missing") || !strings.Contains(notice, "`koto "+strings.Join(repair, " ")+"`") {
+			t.Errorf("an open cut short, %s start: notice %q; want the missing link and its repair", start, notice)
+		}
+	}
+	koto(repair...)
+	if notice := correctKotoDispatcher(ctx, root, sid, dir); notice != "" || origin("anchor-"+sid).State != "dispatched" {
+		t.Errorf("after the repair: notice %q, koto reports %+v; want it dispatched and no notice", notice, origin("anchor-"+sid))
+	}
+
+	// A correction koto writes makes up for the link. It writes one for
+	// another dispatcher, and on the local backend for a prefix too.
+	for name, c := range map[string]struct{ by, prefix, notice string }{
+		"another dispatcher":   {wrongSID, "", "corrected this session's koto dispatcher from anchor-" + wrongSID},
+		"the right one, local": {dispatcherSID, testDispatcherPrefix, ""},
+	} {
+		sid := cutShort(c.by)
+		root := launch(sid, c.prefix)
+		notice := correctKotoDispatcher(ctx, root, sid, dir)
+		if (c.notice == "") != (notice == "") || !strings.Contains(notice, c.notice) {
+			t.Errorf("an open cut short under %s: notice %q, want %q in it", name, notice, c.notice)
+		}
+		if got := origin("anchor-" + sid); got.State != "dispatched" || got.Dispatcher != "anchor-"+dispatcherSID {
+			t.Errorf("an open cut short under %s: koto reports %+v, want dispatched by anchor-%s", name, got, dispatcherSID)
+		}
+	}
+	t.Logf("killed %d opens to cut 3 short", tries)
 }

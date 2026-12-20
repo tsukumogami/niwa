@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -329,10 +330,17 @@ type fakeOrigin struct {
 	changedBy string
 	// local keeps no prefix in a correction, as koto's local backend does.
 	local bool
-	// linkless is an anchor whose open hasn't written its dispatched-by link,
-	// because it is still running or was cut short: the record names the
-	// dispatcher, and the origin document reads unrecorded.
-	linkless bool
+	// linkless is an anchor with no dispatched-by link: the record names the
+	// dispatcher, and the origin document reads unrecorded for linkReason,
+	// "link not found" when that is empty.
+	linkless   bool
+	linkReason string
+	// opening means the open that writes the link is still running. It holds
+	// the lock a correction needs, so it is over before one is judged.
+	opening bool
+	// pushOwed is a bucket koto can't reach: an answer is printed, and koto
+	// then exits 3 with the rest on standard error.
+	pushOwed bool
 	// absent is how many more origin reads find no anchor, because koto's
 	// open hasn't created it yet; below zero, none ever does.
 	absent int
@@ -367,7 +375,7 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 		}
 		origin := map[string]string{"state": "none"}
 		if f.linkless {
-			origin = map[string]string{"state": "unrecorded", "named": f.dispatcher, "reason": "link not found"}
+			origin = map[string]string{"state": "unrecorded", "named": f.dispatcher, "reason": cmp.Or(f.linkReason, "link not found")}
 		} else if f.dispatcher != "" {
 			origin = map[string]string{"state": "dispatched", "dispatcher": f.dispatcher}
 		}
@@ -394,6 +402,13 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 				prefix = args[i]
 			}
 		}
+		if f.opening {
+			f.opening, f.linkless = false, false
+		}
+		exit := 0
+		if f.pushOwed {
+			exit = 3
+		}
 		if f.onCorrect != nil {
 			f.onCorrect()
 			f.onCorrect = nil
@@ -408,7 +423,7 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 		}
 		answer := "anchor=anchor-" + kotoTestSessionID + "\ndispatcher=" + nw + "\ncorrected="
 		if nw == f.dispatcher && f.prefixOr(prefix) == f.prefixOr(f.prefix) {
-			return []byte(answer + "no\n"), 0, nil
+			return []byte(answer + "no\n"), exit, nil
 		}
 		if f.gone {
 			out, _ := json.Marshal(map[string]any{"command": "session anchor correct", "error": "--new: no anchor named '" + nw + "' in workspace " + prefix})
@@ -419,7 +434,7 @@ func (f *fakeOrigin) run(args []string) ([]byte, int, error) {
 			f.prefix = ""
 		}
 		f.corrections++
-		return []byte(answer + "yes\n"), 0, nil
+		return []byte(answer + "yes\n"), exit, nil
 	}
 	return nil, 2, nil
 }
@@ -650,45 +665,184 @@ func TestCorrectKotoDispatcherReportsOnlyCorrectedYes(t *testing.T) {
 	}
 }
 
-// TestCorrectKotoDispatcherUnrecorded: an origin koto can't vouch for, because
-// the anchor's link isn't there, is judged by the dispatcher koto's refusal
-// says is recorded (niwa#826).
+// TestCorrectKotoDispatcherUnrecorded: while an open is between creating the
+// anchor and linking it, the origin reads unrecorded although koto's record
+// names the dispatcher. The correction goes by the recorded one, and once the
+// open is over a right dispatcher needs no notice.
 func TestCorrectKotoDispatcherUnrecorded(t *testing.T) {
 	for _, c := range []struct {
 		name, wantPrefix string
 		koto             fakeOrigin
-		dispatcher       string // the one koto holds afterwards
 		corrections      int
 		notice           string // "" for none
 	}{
-		{"the right dispatcher", "", fakeOrigin{dispatcher: testDispatcher}, testDispatcher, 0, ""},
-		{"the right dispatcher and prefix", testDispatcherPrefix, fakeOrigin{dispatcher: testDispatcher, prefix: testDispatcherPrefix}, testDispatcher, 0, ""},
-		{"the right dispatcher, another prefix", testDispatcherPrefix, fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix}, testDispatcher, 1, "corrected the workspace prefix"},
-		{"another dispatcher", "", fakeOrigin{dispatcher: callerDispatcher}, testDispatcher, 1, "from " + callerDispatcher + " to " + testDispatcher},
+		{"the right dispatcher", "", fakeOrigin{dispatcher: testDispatcher}, 0, ""},
+		{"the right dispatcher and prefix", testDispatcherPrefix, fakeOrigin{dispatcher: testDispatcher, prefix: testDispatcherPrefix}, 0, ""},
+		{"the right dispatcher, another prefix", testDispatcherPrefix, fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix}, 1, "corrected the workspace prefix"},
+		{"another dispatcher", "", fakeOrigin{dispatcher: callerDispatcher}, 1, "from " + callerDispatcher + " to " + testDispatcher},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			env := map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}
-			if c.wantPrefix != "" {
-				env[config.KotoDispatcherPrefixEnv] = c.wantPrefix
-			}
-			root := writeKotoTestRecord(t, env)
+			root := writeKotoTestRecord(t, kotoTestEnv(c.wantPrefix))
 			koto := c.koto
-			koto.linkless = true
+			koto.linkless, koto.opening = true, true
 			stubKoto(t, true, koto.run)
-			for _, start := range []string{"first", "second"} {
-				want := c.notice
-				if start == "second" {
-					want = ""
-				}
+			for _, want := range []string{c.notice, ""} {
 				notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
-				if (want == "") != (notice == "") || !strings.Contains(notice, want) {
-					t.Errorf("%s start: notice %q, want %q in it", start, notice, want)
+				if (want == "") != (notice == "") || !strings.Contains(notice, want) || strings.Contains(notice, "link") {
+					t.Errorf("notice %q, want %q in it", notice, want)
 				}
 			}
-			if koto.corrections != c.corrections || koto.dispatcher != c.dispatcher {
-				t.Errorf("koto holds %q after %d corrections, want %q after %d", koto.dispatcher, koto.corrections, c.dispatcher, c.corrections)
+			if koto.corrections != c.corrections || koto.dispatcher != testDispatcher {
+				t.Errorf("koto holds %q after %d corrections, want %q after %d", koto.dispatcher, koto.corrections, testDispatcher, c.corrections)
 			}
 		})
+	}
+}
+
+// kotoTestEnv is a launch record's env naming testDispatcher, with prefix
+// when it isn't empty.
+func kotoTestEnv(prefix string) map[string]string {
+	env := map[string]string{config.KotoDispatcherAnchorEnv: testDispatcher}
+	if prefix != "" {
+		env[config.KotoDispatcherPrefixEnv] = prefix
+	}
+	return env
+}
+
+// TestCorrectKotoDispatcherLinkMissing: an origin that still isn't dispatched
+// once koto has judged a correction has no link, so the dispatcher's list can
+// leave out the session's questions. When no correction is written, which
+// would make up for the link, every start says so.
+func TestCorrectKotoDispatcherLinkMissing(t *testing.T) {
+	const repair = "koto session link anchor-" + kotoTestSessionID + " --dispatched-by " + testDispatcher
+	const failed = "link write failed: store error"
+	for _, c := range []struct {
+		name, wantPrefix string
+		koto             fakeOrigin
+		want             []string
+		repaired         bool // whether the notice names the repair
+	}{
+		{"no link", "", fakeOrigin{}, []string{"link not found"}, true},
+		{"its write failed", "", fakeOrigin{linkReason: failed}, []string{failed}, false},
+		{"the prefix is right", testDispatcherPrefix, fakeOrigin{prefix: testDispatcherPrefix}, []string{"link not found"}, true},
+		{"the prefix is right, its write failed", testDispatcherPrefix, fakeOrigin{prefix: testDispatcherPrefix, linkReason: failed}, []string{failed}, false},
+		{"the dispatcher's anchor is gone, local", testDispatcherPrefix, fakeOrigin{local: true, gone: true}, []string{"link not found"}, true},
+		{"the dispatcher's anchor is gone, cloud", testDispatcherPrefix, fakeOrigin{prefix: callerPrefix, gone: true}, []string{"couldn't check its workspace prefix", "link not found"}, true},
+		{"a push is owed", testDispatcherPrefix, fakeOrigin{prefix: testDispatcherPrefix, pushOwed: true}, []string{"still has to push", "link not found"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := writeKotoTestRecord(t, kotoTestEnv(c.wantPrefix))
+			koto := c.koto
+			koto.dispatcher, koto.linkless = testDispatcher, true
+			stubKoto(t, true, koto.run)
+			for _, start := range []string{"first", "second"} {
+				notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+				for _, want := range append(c.want, "dispatcher is "+testDispatcher, "the link to it is missing", "can leave out this session's") {
+					if !strings.Contains(notice, want) {
+						t.Errorf("%s start: notice %q, want %q in it", start, notice, want)
+					}
+				}
+				if strings.Contains(notice, repair) != c.repaired || strings.Contains(notice, "not written") {
+					t.Errorf("%s start: notice %q; want the repair named: %v, and no failed correction", start, notice, c.repaired)
+				}
+			}
+			if koto.corrections != 0 {
+				t.Errorf("%d corrections, want none", koto.corrections)
+			}
+		})
+	}
+
+	// A correction makes koto read the origin as dispatched again, so one that
+	// was written leaves nothing to say about the link.
+	for name, koto := range map[string]*fakeOrigin{
+		"another dispatcher": {dispatcher: callerDispatcher, linkless: true},
+		"another prefix":     {dispatcher: testDispatcher, prefix: callerPrefix, linkless: true},
+	} {
+		root := writeKotoTestRecord(t, kotoTestEnv(testDispatcherPrefix))
+		stubKoto(t, true, koto.run)
+		if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "niwa: corrected") || strings.Contains(notice, "link") || koto.corrections != 1 {
+			t.Errorf("%s: notice %q after %d corrections; want the one correction reported", name, notice, koto.corrections)
+		}
+	}
+
+	// The read that would tell whether the link is there can fail.
+	root := writeKotoTestRecord(t, kotoTestEnv(""))
+	koto, reads := &fakeOrigin{dispatcher: testDispatcher, linkless: true}, 0
+	stubKoto(t, true, func(args []string) ([]byte, int, error) {
+		if args[1] == "origin" {
+			if reads++; reads > 1 {
+				return []byte(`{"error":"store error"}`), 3, nil
+			}
+		}
+		return koto.run(args)
+	})
+	if notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root); !strings.Contains(notice, "dispatcher is "+testDispatcher) || !strings.Contains(notice, "couldn't check that koto links") || strings.Contains(notice, "not written") {
+		t.Errorf("the second read fails: notice %q; want the right dispatcher and an unchecked link", notice)
+	}
+}
+
+// TestCorrectKotoDispatcherPushOwed: on the cloud backend koto can write a
+// correction, print corrected=yes, and still exit 3 because the bucket hasn't
+// confirmed it. The correction is reported as written, with the push owed.
+func TestCorrectKotoDispatcherPushOwed(t *testing.T) {
+	for name, c := range map[string]struct {
+		koto fakeOrigin
+		want string
+	}{
+		"another dispatcher": {fakeOrigin{dispatcher: callerDispatcher}, "corrected this session's koto dispatcher from " + callerDispatcher},
+		"another prefix":     {fakeOrigin{dispatcher: testDispatcher, prefix: callerPrefix}, "corrected the workspace prefix"},
+		"nothing to correct": {fakeOrigin{dispatcher: testDispatcher, prefix: testDispatcherPrefix}, "dispatcher is " + testDispatcher},
+	} {
+		root := writeKotoTestRecord(t, kotoTestEnv(testDispatcherPrefix))
+		koto := c.koto
+		koto.pushOwed = true
+		stubKoto(t, true, koto.run)
+		notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+		for _, want := range []string{c.want, "recorded on this host", "still has to push", "koto session flush anchor-" + kotoTestSessionID} {
+			if !strings.Contains(notice, want) {
+				t.Errorf("%s: notice %q, want %q in it", name, notice, want)
+			}
+		}
+		if strings.Contains(notice, "not written") {
+			t.Errorf("%s: notice %q says the correction wasn't written", name, notice)
+		}
+	}
+}
+
+// TestCorrectKotoDispatcherHidesTheHomeDirectory: an error koto's refusal
+// quotes, and one from running koto, can name a path under the home directory.
+func TestCorrectKotoDispatcherHidesTheHomeDirectory(t *testing.T) {
+	real := t.TempDir()
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(real, home); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	resolved := resolvedPath(home)
+	root := writeKotoTestRecord(t, kotoTestEnv(""))
+	said, _ := json.Marshal(map[string]string{"error": "can't read '" + home + "/.koto/a' or " + resolved + "/b, under " + home + "; not " + home + "x/c"})
+	for name, c := range map[string]struct {
+		run  func() ([]byte, int, error)
+		want string
+	}{
+		"a refusal":    {func() ([]byte, int, error) { return said, 2, nil }, "can't read '~/.koto/a' or ~/b, under ~; not " + home + "x/c"},
+		"running koto": {func() ([]byte, int, error) { return nil, -1, errors.New("fork/exec " + home + "/bin/koto: denied") }, "fork/exec ~/bin/koto: denied"},
+	} {
+		for _, command := range []string{"origin", "correct"} {
+			stubKoto(t, true, func(args []string) ([]byte, int, error) {
+				if command == "correct" && args[1] == "origin" {
+					return []byte(`{"origin":{"state":"none"}}`), 0, nil
+				}
+				return c.run()
+			})
+			oldWait := kotoAnchorWait
+			kotoAnchorWait = 0
+			notice := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
+			kotoAnchorWait = oldWait
+			if !strings.Contains(notice, c.want) {
+				t.Errorf("%s, %s: notice %q, want %q in it", name, command, notice, c.want)
+			}
+		}
 	}
 }
 
