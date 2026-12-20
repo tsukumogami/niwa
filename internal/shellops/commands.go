@@ -381,6 +381,8 @@ func (c *classifier) shellOptions(argv []arg, sc *scope) {
 			sc.allexport = on
 		case "noallexport":
 			sc.allexport = !on
+		case "physical":
+			sc.physical = on
 		case "xtrace":
 			if on {
 				c.setXtrace()
@@ -830,6 +832,11 @@ func (c *classifier) lineDefinesShift() bool {
 // The caller sets the previous directory afterwards.
 func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	sc.homeAt = "" // walkCall sets it again after a move to a $HOME directory
+	if plain, abs := plainCd(argv, sc.physical); !plain {
+		sc.elsewhere = true
+	} else if abs {
+		sc.elsewhere = false
+	}
 	if len(argv) < 2 {
 		// A bare cd moves to $HOME: the line's home (homeDir) with tilde
 		// expansion on. Under a prefix HOME, or a HOME the walker can't
@@ -926,6 +933,24 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	if path.IsAbs(a.val) {
 		sc.sourced = ""
 	}
+}
+
+// plainCd reports whether argv is a cd with a directory and nothing else, or
+// a bare cd, and whether it leads to the same place from anywhere. One that
+// goes up by .. isn't plain while the shell is set to follow links first
+// (physical).
+func plainCd(argv []arg, physical bool) (plain, abs bool) {
+	if name := foldName(argv[0].val); name != "cd" && name != "chdir" || len(argv) > 2 {
+		return false, false
+	}
+	if len(argv) < 2 {
+		return true, true
+	}
+	a := argv[1]
+	if !a.literal || a.tilde || strings.HasPrefix(a.val, "-") || physical && strings.Contains("/"+a.val+"/", "/../") {
+		return false, false
+	}
+	return true, path.IsAbs(a.val)
 }
 
 // physicalCd reports a cd given -P, alone or among its short options, whose
@@ -1687,6 +1712,23 @@ var wrappers = map[string]wrapperRow{
 	"busybox":     {}, // runs its first word as an applet: busybox sh -c ...
 }
 
+// movingWrappers are the wrappers with an option that runs the command in
+// another directory (env -C, sudo -D), and doas, which switches user.
+var movingWrappers = opts("env", "sudo", "doas", "unshare", "systemd-run")
+
+// staysPut reports whether the program or builtin base writes, and runs any
+// command it is given, in the directory it was started in. One not named here
+// may not: it has an option for the directory (git -C, npm -C), changes it
+// itself (find -execdir), or isn't known. parallel's own option is read with
+// the rest (parallelLine.elsewhere), and cd and its kin are followed apart.
+func staysPut(base string) bool {
+	switch base {
+	case "parallel", "xargs", "gofmt", "sed", "gsed", "rsync", "eval", "source", ".", "trap", "jobs":
+		return true
+	}
+	return writers[base] || shells[base] != 0 || isPlainWrapper(base) && !movingWrappers[base]
+}
+
 // remotes run their command on another machine or container.
 var remotes = map[string]bool{"ssh": true, "docker": true, "podman": true, "kubectl": true, "oc": true, "nerdctl": true}
 
@@ -1818,6 +1860,10 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// Another user has another HOME, and with it gh's config and
 		// git's; sudo -D and su - change the directory too.
 		sc.markGHMoved()
+	}
+	if !sc.elsewhere && !staysPut(base) {
+		sc.elsewhere = true
+		defer func() { sc.elsewhere = false }()
 	}
 	switch {
 	case base == "gh":
@@ -2911,14 +2957,33 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 		}
 	case "parallel":
-		i, reps, quoted, ok := parallelOptions(rest)
+		p := parallelOptions(rest)
 		// parallel reads options from $PARALLEL too, before its own, and
 		// from config files under $PARALLEL_HOME, the XDG directories and
-		// $HOME, and runs the command through $PARALLEL_CSH's shell; a
-		// value the line sets can't be read with the rest. A {= =} string
-		// is perl code parallel runs.
-		if !ok || parallelEnvSet(sc) || parallelPerl(rest) {
-			c.unresolved(ReasonParallelOption, c.catalog(), argvW, sc, via)
+		// $HOME, runs the command through $PARALLEL_CSH's shell, and reads
+		// more PARALLEL_ variables; a value the line sets can't be read
+		// with the rest. A {= =} string is perl code parallel runs.
+		if parallelEnvSet(sc) {
+			p.note(ReasonParallelOption)
+			p.elsewhere = true
+		}
+		if p.elsewhere && !sc.elsewhere {
+			sc.elsewhere = true
+			defer func() { sc.elsewhere = false }()
+		}
+		if why := parallelPerl(rest); why != "" {
+			p.note(why)
+		}
+		// An unresolved line's command is read all the same, so a gated
+		// operation in it gets its own verdict and not only the weaker one
+		// an unresolved line can get.
+		if p.why != "" {
+			c.unresolved(p.why, c.catalog(), argvW, sc, via)
+		}
+		// The job log, the results and the temporary directory are files
+		// parallel writes.
+		c.addLiteralWrites(p.writes, sc, via)
+		if !p.found {
 			return
 		}
 		// Its configuration files can also make any word of the command a
@@ -2926,78 +2991,23 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		prev := c.rewritable
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
-		start := i
-		// probe is cmd with the match where a replace string is, or at the
-		// end without one.
-		var cmd, probe []arg
-		replaced := false
-		args := false // ::: and its kin give the arguments: stdin isn't read
-		for ; i < len(rest); i++ {
-			if parallelSeparator(rest[i].val) {
-				args = true
-				break
-			}
-			// A word holding a replace string is filled in at run time.
-			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
-			// the --plus ones) are all in braces, so any word with a { and
-			// a later } counts too.
-			// The probe puts the match where the string is, so an option
-			// attached to it (-t{}, --log-file={}) keeps its name.
-			a, held := rest[i], false
-			filled := a.val
-			for _, r := range reps {
-				if r != "" && a.literal && strings.Contains(filled, r) {
-					filled, held = strings.ReplaceAll(filled, r, findMatch), true
-				}
-			}
-			if open := strings.Index(filled, "{"); open >= 0 && strings.Contains(filled[open:], "}") {
-				filled, held = braceStrings.ReplaceAllString(filled, findMatch), true
-			}
-			switch {
-			case !held:
-				cmd, probe = append(cmd, a), append(probe, a)
-				continue
-			case a.literal && filled != findMatch:
-				probe = append(probe, arg{val: filled, literal: true})
-			default:
-				probe = append(probe, matchArg)
-			}
-			cmd, replaced = append(cmd, runtimeArg), true
-		}
-		if !replaced {
-			probe = append(probe, matchArg)
-		}
-		if !args && len(cmd) > 0 && in != nil && len(in.findPaths) > 0 && c.matchWritten(probe, sc, depth, via) {
+		if in != nil && len(in.findPaths) > 0 {
 			// The names a find on the left prints, as xargs reads them,
 			// with -q or without.
-			c.addLiteralWrites(in.findPaths, sc, via)
+			c.addInputs(c.parallelWritesInput(rest[p.cmd:], &p, in, sc, depth, via), func() {
+				c.addLiteralWrites(in.findPaths, sc, via)
+			})
 		}
-		if !quoted {
-			// Without -q parallel joins the command's words with spaces
-			// and runs the result in a shell.
-			c.parallelShellText(rest[start:], reps, argvW, sc, depth, via)
+		c.parallelGlobWrites(rest[p.cmd:], &p, sc, depth, via)
+		if p.quoted {
+			c.parallelWords(rest[p.cmd:], &p, argvW, sc, depth, via)
 			return
 		}
-		if len(cmd) == 0 {
-			// parallel reads whole commands from stdin.
-			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
-			return
-		}
-		if len(cmd) == 1 && cmd[0].literal && strings.ContainsAny(cmd[0].val, " ;|&") {
-			c.shellTextArg(cmd[0], sc, depth, ViaShellText)
-			return
-		}
-		// With a replace string in the command the input goes into the
-		// words that hold it, and nothing is added at the end.
-		if !replaced {
-			cmd = append(cmd, runtimeArg)
-		}
-		c.dispatch(cmd, nil, sc, depth, via, nil)
+		// Without -q parallel joins the command's words with spaces and
+		// runs the result in a shell.
+		c.parallelShellText(rest[p.cmd:], &p, argvW, sc, depth, via)
 	}
 }
-
-// braceStrings matches each of parallel's own replace strings in a word.
-var braceStrings = regexp.MustCompile(`\{[^{}]*\}`)
 
 // parallelEnv are the variables parallel reads its options ($PARALLEL), its
 // config directories ($PARALLEL_HOME, $XDG_CONFIG_HOME, $XDG_CONFIG_DIRS,
@@ -3005,94 +3015,49 @@ var braceStrings = regexp.MustCompile(`\{[^{}]*\}`)
 var parallelEnv = []string{"PARALLEL", "PARALLEL_HOME", "PARALLEL_CSH", "PARALLEL_SHELL", "SHELL", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS", "HOME"}
 
 // parallelEnvSet reports whether the line sets one of parallelEnv for
-// parallel.
+// parallel, or writes any PARALLEL or PARALLEL_ variable at all
+// ($PARALLEL_SSH, $PARALLEL_ENV, $PARALLEL_TMUX and the rest), exported or
+// not.
 func parallelEnvSet(sc *scope) bool {
+	if sc.parallelSet {
+		return true
+	}
 	for _, v := range parallelEnv {
 		if sc.exported[v] {
 			return true
 		}
 	}
-	return false
-}
-
-// parallelPerl reports whether a word before parallel's first input
-// separator holds a {= =} string, which parallel runs as perl, or could:
-// a word niwa can't read may expand to one.
-func parallelPerl(rest []arg) bool {
-	for _, a := range rest {
-		if a.literal && parallelSeparator(a.val) {
-			return false
-		}
-		if !a.literal || strings.Contains(a.val, "{=") {
+	for v := range sc.exported {
+		if parallelVar(v) {
 			return true
 		}
 	}
 	return false
 }
 
-// parallelSeparator reports whether w starts parallel's inputs.
-func parallelSeparator(w string) bool {
-	return w == ":::" || w == "::::" || w == ":::+" || w == "::::+"
-}
-
-// parallelInput is the word parallel's input is read as where it fills a
-// replace string, or is added at the end: parallel quotes each input, so it
-// is one word whose value is known only at run time.
-const parallelInput = `"$__niwa_parallel_input"`
-
-// parallelShellText reads the command parallel runs without -q: its words
-// joined with spaces, every replace string and parallel's own {...}
-// strings filled with parallelInput (or parallelInput added at the end when
-// there are none), read as the shell text parallel gives the shell. A word
-// niwa can't read, or a {...} holding a space or shell syntax, makes the
-// line unresolved.
-func (c *classifier) parallelShellText(words []arg, reps []string, argvW []string, sc *scope, depth int, via string) {
-	var parts []string
-	replaced := false
-	for _, a := range words {
+// parallelPerl returns why the words before parallel's first input
+// separator may run perl: ReasonParallelCode when one holds a {= =} string,
+// which parallel runs as perl, ReasonParallelWord when none does but niwa
+// can't read one, which may expand to such a string, or "".
+func parallelPerl(rest []arg) string {
+	why := ""
+	for _, a := range rest {
 		if a.literal && parallelSeparator(a.val) {
 			break
 		}
+		if strings.Contains(a.val, "{=") {
+			return ReasonParallelCode
+		}
 		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-			return
+			why = ReasonParallelWord
 		}
-		v := a.val
-		for _, r := range reps {
-			if strings.Contains(v, r) {
-				v, replaced = strings.ReplaceAll(v, r, parallelInput), true
-			}
-		}
-		var b strings.Builder
-		for {
-			open := strings.Index(v, "{")
-			if open < 0 {
-				break
-			}
-			end := strings.Index(v[open:], "}")
-			if end < 0 {
-				break
-			}
-			if strings.ContainsAny(v[open+1:open+end], " \t\n;|&$`<>()'\"\\{") {
-				c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-				return
-			}
-			b.WriteString(v[:open])
-			b.WriteString(parallelInput)
-			v, replaced = v[open+end+1:], true
-		}
-		b.WriteString(v)
-		parts = append(parts, b.String())
 	}
-	if len(parts) == 0 {
-		// parallel reads whole commands from stdin.
-		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
-		return
-	}
-	if !replaced {
-		parts = append(parts, parallelInput)
-	}
-	c.shellTextArg(arg{val: strings.Join(parts, " "), literal: true}, sc, depth, ViaShellText)
+	return why
+}
+
+// parallelSeparator reports whether w starts parallel's inputs.
+func parallelSeparator(w string) bool {
+	return w == ":::" || w == "::::" || w == ":::+" || w == "::::+"
 }
 
 // parallelArg is how a GNU parallel option takes its value.
@@ -3223,18 +3188,53 @@ func parallelTables(specs []string) (map[byte]parallelArg, map[string]parallelAr
 // lone - after them isn't theirs.
 var parallelFloatOptional = map[string]bool{"-l": true, "--max-lines": true, "--maxlines": true}
 
-// parallelCode are the options whose value parallel runs, or that change
-// how it reads code: --filter, --limit, --ssh, --sshloginfile, --rpl,
-// --parens, the compress programs, and --shebang, which re-runs parallel
-// on a script.
+// parallelCode are the options whose value parallel runs: --filter,
+// --limit, --ssh, --sshloginfile, the compress programs, and --shebang,
+// which re-runs parallel on a script.
 var parallelCode = map[string]bool{
 	"--filter": true, "--limit": true, "--ssh": true,
-	"--sshloginfile": true, "--slf": true, "--rpl": true, "--parens": true,
+	"--sshloginfile": true, "--slf": true,
 	"--use-compress-program": true, "--compress-program": true,
 	"--usecompressprogram": true, "--compressprogram": true,
 	"--use-decompress-program": true, "--decompress-program": true,
 	"--usedecompressprogram": true, "--decompressprogram": true,
 	"--shebang": true, "--hashbang": true,
+}
+
+// parallelRpl are the options that define replace strings: --rpl's own,
+// with perl to fill them, and --parens, which changes the {= =} brackets.
+var parallelRpl = map[string]bool{"--rpl": true, "--parens": true}
+
+// parallelSepOption are the options that change the words starting
+// parallel's inputs (::: and ::::), so the command's end can't be found.
+var parallelSepOption = map[string]bool{
+	"--arg-sep": true, "--argsep": true, "--arg-file-sep": true, "--argfilesep": true,
+}
+
+// parallelWrites are the options whose value names a file or directory
+// parallel writes: the job log, the results and the temporary directory.
+var parallelWrites = map[string]bool{
+	"--joblog": true, "--jl": true,
+	"--results": true, "--result": true, "--res": true,
+	"--tmpdir": true, "--tempdir": true,
+}
+
+// parallelDirEntry stands for the files parallel makes inside a --results
+// or --tmpdir directory.
+const parallelDirEntry = "parallel-entry"
+
+// parallelIntoDir reports whether opt's value names a directory parallel
+// writes files into: --tmpdir's always, and --results' unless it ends in
+// .csv, .tsv or .json, which parallel writes as one file.
+func parallelIntoDir(opt, val string) bool {
+	switch opt {
+	case "--tmpdir", "--tempdir":
+		return true
+	case "--results", "--result", "--res":
+		ext := strings.ToLower(path.Ext(val))
+		return ext != ".csv" && ext != ".tsv" && ext != ".json"
+	}
+	return false
 }
 
 // parallelNumber are the short options whose value is a number, and
@@ -3252,23 +3252,62 @@ var (
 // word, as the option takes it; a short group (-kj4, -kI x) ends at its
 // first letter that takes a value. A replace string is -I's or -i's value,
 // --replace's, the other replacement options' (--er, --bnr and the rest)
-// and the tag that starts --rpl's value. It reports false, so the line is
-// unresolved, for an option it doesn't know, an abbreviated long name, a
-// value it can't read as a literal, a profile (-J, --profile), and an
-// optional value left off when the next word doesn't start with -, since
-// parallel may take that word as the value and the program can't be told.
-// A required value is the next word whatever it starts with (-D -j), and a
-// lone - is a string option's optional value (-i -). It also reports false
-// for a word starting with +, which parallel reads as a long option; a
-// number option whose attached value isn't wholly a number, since parallel
-// reads the rest as more options; an option whose value parallel runs as
-// code (parallelCode) or that re-runs it (--shebang); and an -S or
-// --sshlogin value holding a space, which names an ssh command. quoted is
-// whether -q or --quote was given.
-func parallelOptions(rest []arg) (int, []string, bool, bool) {
-	quoted := false
-	var reps []string
+// and the tag that starts --rpl's value. The command isn't found, and the
+// line is unresolved, for an option it doesn't know, an abbreviated long
+// name, a value it can't read as a literal, and an optional value left off
+// when the next word doesn't start with -, since parallel may take that
+// word as the value and the program can't be told. A required value is the
+// next word whatever it starts with (-D -j), and a lone - is a string
+// option's optional value (-i -). Nor is it found after a word starting
+// with +, which parallel reads as a long option, or a number option whose
+// attached value isn't wholly a number, since parallel reads the rest as
+// more options. The line is unresolved with the command still found for a
+// profile (-J, --profile); an option whose value parallel runs as code
+// (parallelCode) or that re-runs it (--shebang); an -S or --sshlogin value
+// holding a space, which names an ssh command; --rpl and --parens; the
+// separator options; and a { in a path parallel writes.
+func parallelOptions(rest []arg) parallelLine {
+	p := parallelLine{moved: map[string]bool{}}
+	// lost is p for a line whose command can't be found.
+	lost := func() parallelLine {
+		p.note(ReasonParallelOption)
+		return p
+	}
 	addRep := func(opt, val string) {
+		if parallelWrites[opt] {
+			// --joblog +f appends to f, and - is standard output.
+			if opt != "--results" && opt != "--result" && opt != "--res" {
+				val = strings.TrimPrefix(val, "+")
+			}
+			switch {
+			case strings.Contains(val, "{"):
+				// A replace string in the path is filled per job.
+				p.note(ReasonParallelPath)
+			case val != "" && val != "-":
+				if parallelIntoDir(opt, val) {
+					// parallel writes into the directory, not over it, so
+					// the write is a file below it: a directory that only
+					// holds a protected one isn't written.
+					val = path.Join(val, parallelDirEntry)
+				}
+				p.writes = append(p.writes, arg{val: val, literal: true})
+			}
+			return
+		}
+		if opt == "--header" {
+			p.headerVal = val
+			return
+		}
+		if opt == "--trim" {
+			// It may trim the columns' names; n, the default, doesn't.
+			p.trim = val
+			p.foreign = p.foreign || val != "n"
+			return
+		}
+		if cut := parallelCut(opt, val); cut != nil {
+			p.cuts = append(p.cuts, cut)
+			return
+		}
 		if _, ok := parallelReplace[opt]; !ok {
 			return
 		}
@@ -3276,7 +3315,12 @@ func parallelOptions(rest []arg) (int, []string, bool, bool) {
 			val, _, _ = strings.Cut(strings.TrimSpace(val), " ")
 		}
 		if val != "" {
-			reps = append(reps, val)
+			form := parallelForm[opt]
+			p.reps = append(p.reps, parallelRep{text: val, form: form})
+			if form != "?" {
+				// The option's string takes the place of parallel's own.
+				p.moved[form] = true
+			}
 		}
 	}
 	// take reads the value of opt, which has nothing attached, from the
@@ -3314,37 +3358,45 @@ func parallelOptions(rest []arg) (int, []string, bool, bool) {
 	for i < len(rest) {
 		v := rest[i].val
 		if rest[i].literal && strings.HasPrefix(v, "+") {
-			return 0, nil, false, false
+			return lost()
 		}
 		if !rest[i].literal || !strings.HasPrefix(v, "-") || v == "-" {
 			break
 		}
 		if v == "--" {
-			return i + 1, reps, quoted, true
+			i++
+			break
 		}
 		if strings.HasPrefix(v, "--") {
 			name, val, eq := strings.Cut(v, "=")
 			kind, ok := parallelLong[name]
-			if !ok || (eq && kind == parallelFlag) || parallelElsewhere[name] || parallelCode[name] {
-				return 0, nil, false, false
+			switch {
+			case !ok || (eq && kind == parallelFlag):
+				return lost()
+			case parallelElsewhere[name]:
+				p.note(ReasonParallelOption)
+			case parallelCode[name]:
+				p.note(ReasonParallelCode)
+			case parallelRpl[name]:
+				p.note(ReasonParallelReplace)
+			case parallelSepOption[name]:
+				p.note(ReasonParallelArgSep)
 			}
-			if name == "--quote" {
-				quoted = true
-			}
+			p.option(name)
 			if eq {
 				if sshCommand(name, val) {
-					return 0, nil, false, false
+					p.note(ReasonParallelCode)
 				}
 				addRep(name, val)
 				i++
 				continue
 			}
 			if kind == parallelValue && i+1 < len(rest) && sshCommand(name, rest[i+1].val) {
-				return 0, nil, false, false
+				p.note(ReasonParallelCode)
 			}
 			n, ok := take(i, name, kind)
 			if !ok {
-				return 0, nil, false, false
+				return lost()
 			}
 			i += n
 			continue
@@ -3353,12 +3405,13 @@ func parallelOptions(rest []arg) (int, []string, bool, bool) {
 		for k := 1; k < len(v); k++ {
 			opt := "-" + string(v[k])
 			kind, ok := parallelShort[v[k]]
-			if !ok || parallelElsewhere[opt] {
-				return 0, nil, false, false
+			if !ok {
+				return lost()
 			}
-			if v[k] == 'q' {
-				quoted = true
+			if parallelElsewhere[opt] {
+				p.note(ReasonParallelOption)
 			}
+			p.option(opt)
 			if kind == parallelFlag {
 				continue
 			}
@@ -3367,27 +3420,28 @@ func parallelOptions(rest []arg) (int, []string, bool, bool) {
 				// parallel takes the number off the front and reads
 				// the rest of the word as more options.
 				if frac && !parallelFloat.MatchString(attached) || !frac && !parallelInt.MatchString(attached) {
-					return 0, nil, false, false
+					return lost()
 				}
 			}
 			if attached != "" {
 				if sshCommand(opt, attached) {
-					return 0, nil, false, false
+					p.note(ReasonParallelCode)
 				}
 				addRep(opt, attached)
 			} else {
 				if kind == parallelValue && i+1 < len(rest) && sshCommand(opt, rest[i+1].val) {
-					return 0, nil, false, false
+					p.note(ReasonParallelCode)
 				}
 				if step, ok = take(i, opt, kind); !ok {
-					return 0, nil, false, false
+					return lost()
 				}
 			}
 			break
 		}
 		i += step
 	}
-	return i, reps, quoted, true
+	p.cmd, p.found = i, true
+	return p
 }
 
 // findPaths returns the paths find searches: the words after its leading
@@ -3558,14 +3612,67 @@ func (c *classifier) probeMatch(walk func(sub *classifier)) *classifier {
 	return sub
 }
 
-// writesMatch reports whether a probe wrote the matched file.
-func (c *classifier) writesMatch() bool {
+// writesMatch reports whether a probe wrote the matched file, or may have
+// (inputWrites).
+func (c *classifier) writesMatch() bool { return c.matchInputs().any() }
+
+// inputWrites is what a probe says of the inputs its command was given:
+// always, that the command writes them, and nameIn, the directories it
+// writes a name of theirs in, which the gate has to look at
+// (WriteTarget.NameIn and Name).
+type inputWrites struct {
+	always bool
+	nameIn []nameTarget
+}
+
+// nameTarget is a directory an input's name is written in, with
+// WriteTarget's Name, NameOwn and NameSuffix for it.
+type nameTarget struct {
+	dir, name string
+	own       bool
+	suffix    string
+}
+
+func (w inputWrites) any() bool { return w.always || len(w.nameIn) > 0 }
+
+// matchInputs returns how a probe wrote the matched file. A name a glob gives
+// (WriteTarget.Name) is a file of the directory it is in, and not the match.
+func (c *classifier) matchInputs() inputWrites {
+	var out inputWrites
 	for _, w := range c.writes {
-		if strings.Contains(w.Path, findMatch) {
-			return true
+		switch {
+		case w.Name != "" || !strings.Contains(w.Path, findMatch):
+		case w.NameIn == "" || strings.Contains(w.NameIn, findMatch):
+			return inputWrites{always: true}
+		default:
+			out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn, own: w.NameOwn, suffix: w.NameSuffix})
 		}
 	}
-	return false
+	return out
+}
+
+// addInputs records the inputs a probe found written, with add, which
+// records each of them: once when they always are, and otherwise once for
+// each directory it depends on.
+func (c *classifier) addInputs(w inputWrites, add func()) {
+	if w.always {
+		add()
+		return
+	}
+	for _, t := range dedupe(w.nameIn, func(t nameTarget) string {
+		return t.dir + "|" + t.name + "|" + strconv.FormatBool(t.own) + "|" + t.suffix
+	}) {
+		n, size := len(c.writes), 0
+		add()
+		for i := n; i < len(c.writes); i++ {
+			c.writes[i].NameIn, c.writes[i].Name = t.dir, t.name
+			c.writes[i].NameOwn, c.writes[i].NameSuffix = t.own, t.suffix
+			size += len(c.writes[i].Path) + len(t.dir) + len(t.name) + len(t.suffix)
+		}
+		if !c.charge(len(c.writes)-n) || !c.grow(0, size) {
+			return
+		}
+	}
 }
 
 // globsMatch reports whether cmd has a glob operand that holds the match, or
@@ -3648,8 +3755,8 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via}
-			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)) {
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
+			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}
 			c.writes = append(c.writes, t)
@@ -4698,7 +4805,10 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			break
 		}
 		if !targetSet && len(operands) > 0 {
+			prev := c.ownName
+			c.ownName = c.ownCopy && base == "cp" && copiesOwnName(rest, operands) && len(late) == 0 && last == nil
 			write(operands[len(operands)-1], false)
+			c.ownName = prev
 		}
 	case "chmod", "chown", "chgrp":
 		if len(operands) > 1 {
@@ -4722,6 +4832,24 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, sc, via)
 		}
 	}
+}
+
+// copiesOwnName reports whether a probed cp, given rest and its operands,
+// copies the match alone into a directory under its own name: cp {} out/{/}
+// or cp -r {} out/{/}, and not with --parents, which writes the match's
+// whole path there. It checks the probe; parallelLine.ownCopy checks the
+// command as written, which tells {} from {.}.
+func copiesOwnName(rest, operands []arg) bool {
+	if len(operands) != 2 || !operands[0].literal || operands[0].val != findMatch ||
+		!operands[1].literal || path.Base(operands[1].val) != nameMatch || strings.HasSuffix(operands[1].val, "/") {
+		return false
+	}
+	for _, a := range rest {
+		if !a.literal || strings.HasPrefix(a.val, "--pa") {
+			return false
+		}
+	}
+	return true
 }
 
 // copyOption is what one option word of a cp, install, mv or ln says about
@@ -4885,9 +5013,10 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: sc.sourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
 	dir := sc.dirOrEmpty()
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via})
+	own := c.probing && c.ownName
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
-		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via})
+		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, ownName: own})
 	}
 	c.addHomeAt(p, sc, via)
 }
