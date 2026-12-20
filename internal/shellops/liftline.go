@@ -16,7 +16,7 @@ type LiftTarget struct {
 	// Path is the word's value, after ~/ when Home is set.
 	Path string
 	// Dir is the directory a relative Path is under, "." being the one the
-	// line starts in.
+	// line starts in. It is as the line's cd commands give it, not cleaned.
 	Dir string
 	// Home: the word started with an unquoted ~/.
 	Home bool
@@ -157,11 +157,13 @@ func (l *liftLine) leads(s *syntax.Stmt) bool {
 	return false
 }
 
+// under is p read from dir. It isn't cleaned: a .. after a link is for the
+// caller to read, which can look at the file system.
 func under(dir, p string) string {
 	if path.IsAbs(p) {
-		return path.Clean(p)
+		return p
 	}
-	return path.Join(dir, p)
+	return strings.TrimSuffix(dir, "/") + "/" + p
 }
 
 // plainWords returns what stops a lift when something in s may run a command

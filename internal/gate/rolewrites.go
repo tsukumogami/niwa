@@ -17,9 +17,10 @@ var (
 
 // LiftPaths returns the instance-relative paths a role's writes entry must
 // name for a write to p, a path ProtectedWrite protects, to be lifted: p as
-// written and with every symlink resolved, each with a path in a niwa
-// worktree mapped to the checkout of the repository niwa's worktree record
-// names (env.WorktreeRepo). It returns nil when no role can lift the write:
+// written and with every symlink resolved, a .. after a link read both ways
+// (see pathReadings), each with a path in a niwa worktree mapped to the
+// checkout of the repository niwa's worktree record names
+// (env.WorktreeRepo). It returns nil when no role can lift the write:
 // p can't be placed against the instance root; it has a .. after a name; an
 // anchor covers it; it names
 // a component on the never-list (any .claude, .mcp.json, .git, .niwa-launch,
@@ -36,19 +37,13 @@ func LiftPaths(p string, env PathEnv) []string {
 	if p == "" || env.Instance == "" || !filepath.IsAbs(env.Instance) || climbs(p) {
 		return nil
 	}
-	if !filepath.IsAbs(p) {
-		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
-			return nil
-		}
-		// Joined without cleaning, so a leading .. leaves the directory the
-		// working directory really is, not the one its name ends with.
-		p = env.Cwd + string(filepath.Separator) + p
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return nil
 	}
-	resolved := resolvePath(p)
-	p = filepath.Clean(p)
 	a := newAnchors(env)
 	var out []string
-	for _, q := range []string{p, resolved} {
+	for _, q := range append([]string{written}, resolved...) {
 		if a.covers(q) || neverLift(splitFold(q)) {
 			return nil
 		}
@@ -61,8 +56,10 @@ func LiftPaths(p string, env PathEnv) []string {
 		}
 		out = append(out, strings.Join(rel, "/"))
 	}
-	if holdsProtected(resolved) || a.sameFile(resolved) || !cleanTree(resolved, a) {
-		return nil
+	for _, r := range resolved {
+		if holdsProtected(r) || a.sameFile(r) || !cleanTree(r, a) {
+			return nil
+		}
 	}
 	return out
 }
@@ -107,9 +104,14 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 		if !ok {
 			return lineLift{stop: stopOutside}
 		}
-		into := len(t.Names) > 0 && isDir(p, e)
+		// Where the directory's own .. can be read two ways, a destination
+		// that is a directory in only one of them may be written itself too.
+		byName := e
+		byName.Cwd = filepath.Clean(e.Cwd)
+		raw, clean := isDir(p, e), isDir(p, byName)
+		into := len(t.Names) > 0 && (raw || clean)
 		var writes []string
-		if !into || t.Contents {
+		if !into || raw != clean || t.Contents {
 			writes = append(writes, p)
 		}
 		if into {
@@ -141,7 +143,8 @@ func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
 }
 
 // liftEnv returns t's path with ~ expanded, and env with the directory t is
-// under. It is false when that directory, or the home, isn't known.
+// under, its .. components kept for LiftPaths to read. It is false when that
+// directory, or the home, isn't known.
 func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
 	p := t.Path
 	if t.Home {
@@ -153,7 +156,7 @@ func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
 	if filepath.IsAbs(t.Dir) {
 		env.Cwd = t.Dir
 	} else if filepath.IsAbs(env.Cwd) {
-		env.Cwd = filepath.Join(env.Cwd, t.Dir)
+		env.Cwd = joinRaw(env.Cwd, t.Dir)
 	}
 	return p, env, filepath.IsAbs(env.Cwd)
 }

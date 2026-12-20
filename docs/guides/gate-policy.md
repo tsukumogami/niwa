@@ -596,7 +596,9 @@ an entry says, and their reason says no role lifts them:
 
 The path is checked both as written and with every symlink resolved, and
 both must be named by the session's entries, so a symlink already in the
-checkout can't carry a lifted write somewhere else.
+checkout can't carry a lifted write somewhere else. Where a `..` follows a
+link, in the link's own target or in a directory the line moves to, the
+entries must name both places it can mean.
 
 **Use the Write and Edit tools.** They name the one path they write, so a
 role lifts them wherever its entries allow. From Bash, only a short, closed
