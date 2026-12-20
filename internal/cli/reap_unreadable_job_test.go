@@ -219,6 +219,11 @@ func TestCleanupRefusesAnotherSessionWithADamagedJobRecord(t *testing.T) {
 	}{
 		{"a job record that won't decode", func(*testing.T, *cleanupFixture) {}, []string{"job record exists and can't be read"}},
 		{"a jobs directory everyone can write", func(t *testing.T, f *cleanupFixture) {
+			// The directory above is opened too: under one closed to other
+			// accounts, the root's write bits would be moot and trusted.
+			if err := os.Chmod(filepath.Dir(f.jobs), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.Chmod(f.jobs, 0o777); err != nil {
 				t.Fatal(err)
 			}
