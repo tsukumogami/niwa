@@ -62,11 +62,12 @@ func runObserveLog(t *testing.T, session string) (string, error) {
 	prev := observeLogSession
 	observeLogSession = session
 	t.Cleanup(func() { observeLogSession = prev })
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd.SetErr(&errOut)
 	err := observeLogCmd.RunE(cmd, nil)
+	logStderr(t, &errOut)
 	return out.String(), err
 }
 
@@ -124,7 +125,7 @@ func TestObserveRunRecordsAPass(t *testing.T) {
 }
 
 // runObserveCmd runs one of observe's commands with the given flag values
-// set for the run.
+// set for the run, and returns its standard output.
 func runObserveCmd(t *testing.T, c *cobra.Command, args []string, flags map[*string]string, json bool) (string, error) {
 	t.Helper()
 	for p, v := range flags {
@@ -135,11 +136,12 @@ func runObserveCmd(t *testing.T, c *cobra.Command, args []string, flags map[*str
 	prevJSON := observeSummaryJSON
 	observeSummaryJSON = json
 	t.Cleanup(func() { observeSummaryJSON = prevJSON })
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd.SetErr(&errOut)
 	err := c.RunE(cmd, args)
+	logStderr(t, &errOut)
 	return out.String(), err
 }
 

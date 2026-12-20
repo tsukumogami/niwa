@@ -324,8 +324,8 @@ func iRunCommandFromTheWorkspaceRoot(ctx context.Context, command string) (conte
 // steps can assert on it without hardcoding the random name suffix. It is a
 // no-op for any other command.
 //
-// Two steps call it: `I run "..." from the workspace root` and its pty twin.
-// They have to agree, or a later assertion reads whichever instance some
+// Three steps call it: `I run "..." from the workspace root`, its pty twin
+// and its "with no controlling terminal" one. They have to agree, or a later assertion reads whichever instance some
 // earlier step happened to find. Every other step that can run a dispatch
 // records nothing -- the two stdin-driving ones, the spill step built on the
 // first, the parallel step, and `I run "..." from workspace root`, which

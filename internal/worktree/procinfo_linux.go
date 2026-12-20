@@ -68,8 +68,9 @@ const userHZ = 100
 
 // pidStartedAt returns the wall-clock time the process started: the boot time
 // /proc/stat records, plus the start time /proc/<pid>/stat records since boot.
-// The boot time is whole seconds, so the result can be up to a second earlier
-// than the real start, never later.
+// Both are rounded down, the boot time to the second and the start to the
+// tick, so the result can be up to a second and one tick earlier than the real
+// start, never later.
 func pidStartedAt(pid int) (time.Time, error) {
 	ticks, err := pidStartTime(pid)
 	if err != nil {

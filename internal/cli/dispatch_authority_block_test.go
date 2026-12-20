@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -400,9 +399,24 @@ func TestDispatchBlock_BriefTextNeverReachesTheBlock(t *testing.T) {
 	}
 }
 
-// TestDispatchBlock_CostBudget checks the block's cost budget: the median of ten dispatches
-// after one warm-up, with the block and without it, differs by no more than
-// 100 ms. Runs alternate so drift on the machine hits both sides alike.
+// TestDispatchBlock_CostBudget checks the block's cost budget: rendering the
+// block adds under 100 ms to a dispatch. It times the render itself, through
+// the seam dispatch calls, in eleven dispatches after one warm-up, and holds
+// the median under 100 ms.
+//
+// It used to compare whole dispatches with the block and without it. A
+// dispatch takes 100 to 900 ms on a busy host and the block about 1 ms of
+// that, so the difference of two medians was mostly the host's noise and
+// failed with the block costing 2 ms (niwa#1304). Timing the render alone
+// keeps the budget and drops the noise.
+//
+// The bound is the requirement's 100 ms. Measured on a developer machine
+// under a load average of 25 to 40, a render's median was 0.4 to 0.9 ms
+// without the race detector and 2 to 3 ms with it, and 4 to 11 ms run at
+// background priority on one thread, so a correct block has ten times the
+// headroom even there; a median needs six of the eleven renders slowed past
+// 100 ms. A block made slow by a 150 ms wait in the render fails, and so does
+// one rendered 200 times over under the race detector CI runs with.
 func TestDispatchBlock_CostBudget(t *testing.T) {
 	_, f := authorityWorkspace(t, r8aExample, "")
 	var reqs []launchRequest
@@ -410,38 +424,31 @@ func TestDispatchBlock_CostBudget(t *testing.T) {
 	dispatchRoles = []string{"coordinator"}
 	render := renderAuthorityBlock
 	t.Cleanup(func() { renderAuthorityBlock = render })
-	none := func(string, string, string, string) string { return "" }
-
-	run := func(withBlock bool) time.Duration {
-		renderAuthorityBlock = render
-		if !withBlock {
-			renderAuthorityBlock = none
-		}
+	var took []time.Duration
+	renderAuthorityBlock = func(root, instancePath, dispatchID, permissionMode string) string {
 		start := time.Now()
+		block := render(root, instancePath, dispatchID, permissionMode)
+		took = append(took, time.Since(start))
+		return block
+	}
+	const runs = 11
+	for range runs + 1 {
 		if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 			t.Fatalf("dispatch: %v\n%s", err, stderr)
 		}
-		return time.Since(start)
 	}
-	run(true)
-	run(false)
-	var with, without []time.Duration
-	for range 10 {
-		with = append(with, run(true))
-		without = append(without, run(false))
+	if len(took) != runs+1 {
+		t.Fatalf("the block was rendered %d times in %d dispatches", len(took), runs+1)
 	}
-	if !strings.HasPrefix(reqs[len(reqs)-2].Prefix, authority.BlockHeader) || reqs[len(reqs)-1].Prefix != "" {
-		t.Fatal("the two sides didn't differ by the block")
+	if !strings.HasPrefix(reqs[len(reqs)-1].Prefix, authority.BlockHeader) {
+		t.Fatal("the timed render isn't the block the launch carries")
 	}
-	median := func(d []time.Duration) time.Duration {
-		s := slices.Clone(d)
-		sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
-		return (s[len(s)/2-1] + s[len(s)/2]) / 2
-	}
-	mw, mo := median(with), median(without)
-	t.Logf("median with the block %v, without %v", mw, mo)
-	if mw-mo > 100*time.Millisecond {
-		t.Errorf("the block adds %v to the median dispatch, over the 100 ms budget", mw-mo)
+	timed := slices.Clone(took[1:])
+	slices.Sort(timed)
+	median := timed[runs/2]
+	t.Logf("rendering the block: median %v, fastest %v, slowest %v", median, timed[0], timed[runs-1])
+	if median > 100*time.Millisecond {
+		t.Errorf("rendering the block takes %v at the median dispatch, over the 100 ms budget", median)
 	}
 }
 
