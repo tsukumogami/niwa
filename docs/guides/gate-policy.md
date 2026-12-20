@@ -1282,30 +1282,52 @@ command line, so the gate reads the code too. Code handed to an interpreter
 the gate already reads (`python -c`, `node -e`, `ruby -e`, `perl -e`, `-`
 with a heredoc or piped text, and the other interpreters and code options
 the unresolved rule reads) is split into words at spaces, quotes, brackets
-and punctuation. Each word that holds a slash or starts with a dot followed
+and punctuation. Code attached to its option is read the same way
+(`python3 -c"..."`, `python3 -uc"..."`, `perl -e"..."`, `ruby -e"..."`,
+`php -r"..."`, `lua -e"..."`); node reads `-pe` as two options, so it is
+left out. Each word that holds a slash or starts with a dot followed
 by a letter is checked as a write target, as the arguments after the code,
 script or `python -m` module are. awk is the exception for arguments: its
 operands are files it reads, so only its program is checked (`print >`,
 `getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
 .git/config` gets no verdict. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
-protected path, matched and resolved as any other write target is, makes
-the call a `gate-write`:
+protected file, or a path inside a protected directory, matched and resolved
+as any other write target is, makes the call a `gate-write`:
 
 ```
 python3 -c "open('/home/me/.claude/settings.json', 'w').write('{}')"
 python3 -c "import os; open(os.path.expanduser('~/.claude/settings.json'), 'w')"
+python3 -c "open('.git/hooks/pre-commit', 'w')"
 python3 edit.py ~/.claude/settings.json
 ```
 
+A bare directory word doesn't count on its own: one ending in a slash,
+naming an existing directory, naming a directory the gate protects (`.git`,
+`.claude`, `~/.niwa`), or holding protected files below it (`tests/` with a
+`tests/.claude/settings.json`, a repository, the instance). Code names
+directories like these to list them, change into them, put them on
+`sys.path` or hand them to `git -C`, and it can't change a protected file
+inside one without naming the file. So `os.path.isdir('.git')`,
+`print('.claude')`, `os.chdir('<repo>')`, `Dir.glob('.claude/**')` and
+`python3 -m pytest tests/` get no verdict. The exception is code that also
+names a removal or rename call, which would take the protected files inside
+along: `rmtree`, `rmdir`, `remove`, `removedirs`, `unlink`, `rename`,
+`replace`, `move`, `delete`, `rmSync`, `rmdirSync`, `unlinkSync`,
+`renameSync`, `rm`, `rm_r`, `rm_rf`, `rm_f`, `mv`, `remove_dir`,
+`remove_entry`, `remove_entry_secure` or `remove_tree`, as a name anywhere
+in the code (`shutil.rmtree('.claude')`, `FileUtils.rm_rf('.git')`,
+`subprocess.run(['rm', '-rf', '<repo>'])`). There every directory word
+counts. The arguments after a script or a `python -m` module are read with
+no code, so a bare directory among them never counts.
+
 The gate doesn't parse the language, so it can't tell a read from a write:
-the name alone counts. The reason names the forms the gate can see instead:
-read the file with `cat` or `jq`, or write it with the edit tools. No role
-lifts it, not even for a repository's own `.niwa/`. A machine that needs an
-interpreter to touch these files lists its instances in `[global]
-gate_exempt_instances` (see [The exemption](#the-exemption)). Code that names
-only ordinary paths (`json.load(open('package.json'))`, a test fixture under
-`tests/`) gets no verdict from this.
+the name alone counts. Nothing lifts a protected write from interpreter
+code: no role, not even for a repository's own `.niwa/`, and no machine
+setting. The reason names the forms the gate can see instead: read the file
+with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
+names only ordinary paths (`json.load(open('package.json'))`, a test
+fixture under `tests/`) gets no verdict from this.
 
 Two things stay out of reach. The body of a script run by its path
 (`python3 edit.py`) isn't read, only the arguments after it. And a name the
@@ -1829,7 +1851,8 @@ tool, but anything outside the gate's view can.
 The gate reads the command a tool call carries. It doesn't see what a
 program does once it runs: a script not listed in `[gate.scripts]` that calls
 `gh pr merge` inside, an interpreter's own network calls, the files a script
-run by its path writes or a name interpreter code builds at run time (see
-[Interpreter code](#interpreter-code)), a program downloaded and run. Those are for the forge (branch protection, required
+run by its path writes, a name interpreter code builds at run time or joins
+onto a bare directory word (see [Interpreter code](#interpreter-code)), a
+program downloaded and run. Those are for the forge (branch protection, required
 reviewers on release environments) and the session's own identity to stop.
 See the design's "Routes outside a Bash command" for the full map.
