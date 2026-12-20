@@ -31,6 +31,10 @@ func livenessFixture(t *testing.T) (env LivenessEnv, instance string) {
 			t.Fatal(err)
 		}
 	}
+	// The jobs root's mode is set, not left to the runner's umask.
+	if err := os.Chmod(env.JobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return env, instance
 }
 

@@ -140,7 +140,7 @@ func realProcessListing(t *testing.T) {
 // deleted.
 func TestReap_DeadEphemeralOrphan_Reclaimed(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir() // empty: no job for any session -> dead
+	jobsDir := emptyJobsRoot(t) // empty: no job for any session -> dead
 
 	inst := makeReapInstance(t, root, "test-ws-dead")
 	mapEphemeral(t, root, reapDeadSessionID, inst, true)
@@ -170,7 +170,7 @@ func TestReap_DeadEphemeralOrphan_Reclaimed(t *testing.T) {
 // reaped it the instant the task finished; entry-present liveness keeps it.
 func TestReap_CompletedResumable_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, "test-ws-done")
@@ -200,7 +200,7 @@ func TestReap_CompletedResumable_Spared(t *testing.T) {
 // destroyed, mapping retained.
 func TestReap_LiveIdleEphemeral_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, "test-ws-live")
@@ -251,7 +251,7 @@ func TestReap_MappingWhoseLivenessCannotBeRead_Spared(t *testing.T) {
 
 		t.Run(string(ag), func(t *testing.T) {
 			root := setupHookWorkspace(t, true)
-			jobsDir := t.TempDir()
+			jobsDir := emptyJobsRoot(t)
 			now := time.Now()
 
 			inst := makeReapInstance(t, root, "test-ws-unreadable")
@@ -295,7 +295,7 @@ func TestReap_MappingWhoseLivenessCannotBeRead_Spared(t *testing.T) {
 func TestReap_SparedInstancesAreReported(t *testing.T) {
 	// Probe with the jobs directory the sweep below reads: an empty one reads a
 	// Claude Code session as unreadable (#1409), which isn't this test's case.
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	unreadable := []agent.Agent{}
 	for _, ag := range agent.All() {
 		if v, _ := sessionState(string(ag), reapDeadSessionID, jobsDir, "", time.Now()); v == sessionIsUnreadable {
@@ -361,7 +361,7 @@ func TestReap_MalformedAgentIsSparedAndNamed(t *testing.T) {
 // no agent and no job entry is therefore still reclaimable, exactly as it was.
 func TestReap_MappingWithNoAgentRecordedIsClaude(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, "test-ws-legacy")
@@ -388,7 +388,7 @@ func TestReap_MappingWithNoAgentRecordedIsClaude(t *testing.T) {
 // must never let the reaper delete a directory a running session lives in).
 func TestReap_MappedDeadButLiveJobRooted_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, "test-ws-stale")
@@ -420,7 +420,7 @@ func TestReap_MappedDeadButLiveJobRooted_Spared(t *testing.T) {
 // ephemeral marker is the load-bearing guard.
 func TestReap_NonEphemeralInstance_NeverTargeted(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir() // empty: every session reads as dead
+	jobsDir := emptyJobsRoot(t) // empty: every session reads as dead
 
 	inst := makeReapInstance(t, root, "test-ws-dev")
 	// A mapping exists but is explicitly NOT ephemeral.
@@ -445,7 +445,7 @@ func TestReap_NonEphemeralInstance_NeverTargeted(t *testing.T) {
 // declare dead.
 func TestReap_NoMapping_NotTargeted(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	makeReapInstance(t, root, "test-ws-orphan") // no mapping written
 
@@ -468,7 +468,7 @@ func TestReap_NoMapping_NotTargeted(t *testing.T) {
 // instance reaps exactly the dead ephemeral one.
 func TestReap_MixedWorkspace_OnlyDeadEphemeralReaped(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	dead := makeReapInstance(t, root, "test-ws-dead")
@@ -511,7 +511,7 @@ func TestReap_MixedWorkspace_OnlyDeadEphemeralReaped(t *testing.T) {
 // exact set of targets, independent of the destroy path.
 func TestSelectReapTargets_DeterministicSelection(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	dead := makeReapInstance(t, root, "test-ws-dead")

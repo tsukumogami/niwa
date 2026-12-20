@@ -24,6 +24,17 @@ func homeWithEmptyJobs(t *testing.T) string {
 	return home
 }
 
+// emptyJobsRoot returns a fresh, empty jobs root with mode 0700, one niwa
+// trusts whatever the runner's umask: every session reads as deleted under it.
+func emptyJobsRoot(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // configDirWithEmptyJobs points CLAUDE_CONFIG_DIR, which Claude Code's jobs
 // root honors ahead of HOME, at a fresh directory holding an empty jobs root.
 func configDirWithEmptyJobs(t *testing.T) {
@@ -60,7 +71,7 @@ func TestReapKeepsAnInstanceWhoseJobRecordCantBeRead(t *testing.T) {
 		reason []string
 	}{
 		{"a record that doesn't decode", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := emptyJobsRoot(t)
 			writeDamagedJobEntry(t, jobs, reapDeadSessionID)
 			return jobs
 		}, []string{"job record", "state.json"}},
@@ -115,7 +126,7 @@ func TestReapLeavesAStoredRecordWhoseJobRecordCantBeRead(t *testing.T) {
 		jobs func(t *testing.T) string
 	}{
 		{"a record that doesn't decode", func(t *testing.T) string {
-			jobs := t.TempDir()
+			jobs := emptyJobsRoot(t)
 			writeDamagedJobEntry(t, jobs, reapDeadSessionID)
 			return jobs
 		}},
@@ -148,7 +159,7 @@ func TestReapLeavesAStoredRecordWhoseJobRecordCantBeRead(t *testing.T) {
 	// The same record with no job entry under a root niwa trusts is settled.
 	root := setupHookWorkspace(t, true)
 	mapEphemeral(t, root, reapDeadSessionID, filepath.Join(root, "test-ws-gone"), true)
-	targets, err := selectStoredMappingTargets(root, t.TempDir(), time.Now())
+	targets, err := selectStoredMappingTargets(root, emptyJobsRoot(t), time.Now())
 	if err != nil {
 		t.Fatalf("selectStoredMappingTargets: %v", err)
 	}
@@ -198,18 +209,40 @@ func TestDestroyByNameRemovesAnInstanceReapKeepsForAMissingJobsRoot(t *testing.T
 }
 
 // Cleanup refuses state-unknown when another session recorded for the
-// instance has a job record that exists and can't be decoded.
+// instance has a job record that exists and can't be decoded, or a jobs
+// directory niwa won't trust, and the refusal says which.
 func TestCleanupRefusesAnotherSessionWithADamagedJobRecord(t *testing.T) {
-	f := newCleanupFixture(t)
-	f.seed(t, tgtAlpha)
-	beta := tgtBeta
-	beta.instanceName = tgtAlpha.instanceName
-	tgtSeed(t, f.root, beta)
-	f.job(t, beta.sessionID, `{"sessionId":`)
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, f *cleanupFixture)
+		want  []string
+	}{
+		{"a job record that won't decode", func(*testing.T, *cleanupFixture) {}, []string{"job record exists and can't be read"}},
+		{"a jobs directory everyone can write", func(t *testing.T, f *cleanupFixture) {
+			if err := os.Chmod(f.jobs, 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"writable by everyone (mode 0777)", "chmod go-w"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			beta := tgtBeta
+			beta.instanceName = tgtAlpha.instanceName
+			tgtSeed(t, f.root, beta)
+			f.job(t, beta.sessionID, `{"sessionId":`)
+			tc.spoil(t, f)
 
-	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
-	assertCleanupKeptAll(t, f, tgtAlpha)
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
+			for _, want := range tc.want {
+				if !strings.Contains(wr.Detail, want) || !strings.Contains(doc.Detail, want) {
+					t.Errorf("detail %q (document %q), want it to name %q", wr.Detail, doc.Detail, want)
+				}
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
 }
 
 // Cleanup refuses instance-shared when Claude Code lists another session

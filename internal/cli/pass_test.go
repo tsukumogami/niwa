@@ -77,7 +77,7 @@ func newPassFixture(t *testing.T) passFixture {
 	reapStderr = &stderr
 	t.Cleanup(func() { reapStderr = prevStderr })
 
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	// A test that sets HOME to the jobs directory's parent reads the default
 	// jobs root under it, which holds no entry: every session reads as
 	// deleted. Without it, every session reads as unreadable (#1409).

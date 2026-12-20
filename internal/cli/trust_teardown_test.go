@@ -110,7 +110,7 @@ func TestTeardownRoutesWithdrawRecordedGrant(t *testing.T) {
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 			seed(inst)
 
-			n, err := reapWorkspace(root, t.TempDir(), time.Now())
+			n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 			if err != nil || n != 1 {
 				t.Fatalf("reapWorkspace = %d, %v; want 1, nil", n, err)
 			}
@@ -162,7 +162,7 @@ func TestReap_LeavesUnrecordedEntryAlone(t *testing.T) {
 	writeTestFile(t, file, `{"projects": {`+string(keyJSON)+`: {"hasTrustDialogAccepted": true}}}`)
 	before := statFile(t, file)
 
-	n, err := reapWorkspace(root, t.TempDir(), time.Now())
+	n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 	if err != nil || n != 1 {
 		t.Fatalf("reapWorkspace = %d, %v; want 1, nil", n, err)
 	}

@@ -480,7 +480,7 @@ func readMapping(t *testing.T, root, sid string) workspace.SessionMapping {
 func TestReap_InstanceLockHeld_SparesThisSweep(t *testing.T) {
 	lockTestHome(t)
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	held := makeReapInstance(t, root, "test-ws-held")
 	free := makeReapInstance(t, root, "test-ws-free")
 	mapEphemeral(t, root, reapDeadSessionID, held, true)
@@ -533,7 +533,7 @@ func TestReap_RereadsLivenessUnderLockForEveryAgent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lockTestHome(t)
 			root := setupHookWorkspace(t, true)
-			jobsDir := t.TempDir()
+			jobsDir := emptyJobsRoot(t)
 			inst := makeReapInstance(t, root, "test-ws-dead")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 			destroyed := stubDestroyAll(t)
@@ -565,7 +565,7 @@ func TestReap_LockOrder(t *testing.T) {
 		captureReapStderr(t)
 		installFakeInstanceLock(t, &fakeInstanceLock{errFor: lockErrorFor(heldBy("niwa retask (pid 1)"), inst)})
 
-		if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatalf("reapWorkspace: %v", err)
 		}
 		if len(*destroyed) != 0 {
@@ -590,7 +590,7 @@ func TestReap_LockOrder(t *testing.T) {
 			mappingAtRelease = err == nil
 		}})
 
-		if n, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil || n != 1 {
+		if n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil || n != 1 {
 			t.Fatalf("reapWorkspace = %d, %v; want 1, nil", n, err)
 		}
 		if !released {
@@ -640,7 +640,7 @@ func TestReapBackstop_InstanceLockHeld_Spares(t *testing.T) {
 	t.Run("job_rooted_under_lock", func(t *testing.T) {
 		lockTestHome(t)
 		root := setupHookWorkspace(t, true)
-		jobsDir := t.TempDir()
+		jobsDir := emptyJobsRoot(t)
 		now := time.Now()
 		inst := makeReapInstance(t, root, dispInstOld)
 		writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
@@ -860,7 +860,7 @@ func lockPathCases() []lockPathCase {
 			destroyed := stubDestroyAll(t)
 			stderr := captureReapStderr(t)
 			installFakeInstanceLock(t, &fakeInstanceLock{errFor: func(string) error { return lockErr }})
-			n, err := reapWorkspace(root, t.TempDir(), time.Now())
+			n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 			return err, stderr.String(), n == 1 && len(*destroyed) == 1 && !mappingExists(t, root, reapDeadSessionID)
 		}},
 		{"backstop", func(t *testing.T, lockErr error) (error, string, bool) {
