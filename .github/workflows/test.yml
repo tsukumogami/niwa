@@ -466,8 +466,12 @@ jobs:
               grep '^FAIL' "$RUNNER_TEMP/report-test.txt" || true
               echo "::warning::scripts/ci/go-test-report_test.sh failed; the report below may be wrong"
             fi
+            # 30m, not the 20m every other package gets, is headroom while
+            # the split is measured, not a fix: half 1 hit 20m on main in
+            # https://github.com/tsukumogami/niwa/actions/runs/50672737925
+            # after taking 845 s and 926 s on the two runs before it.
             status=0
-            go test -race -timeout 20m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
+            go test -race -timeout 30m -json -run "^($(paste -s -d '|' "$RUNNER_TEMP/cli-mine.txt"))\$" ./internal/cli > "$RUNNER_TEMP/cli-test.json" || status=$?
             report=0
             scripts/ci/go-test-report.sh "$RUNNER_TEMP/cli-test.json" 25 || report=$?
             case "$report" in
