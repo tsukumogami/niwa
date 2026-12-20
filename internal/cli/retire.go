@@ -310,9 +310,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	t := reapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
 	switch live, reason := stoppedLiveness(root, t, jobsDir, time.Now()); live {
 	case removal.LivenessLive:
-		if reason == "its session started working again" {
-			reason = "its session is working"
-		}
+		reason = namedReason(reason)
 		stopHint := "niwa stop " + m.SessionID
 		if wsSet {
 			stopHint = "niwa stop --" + stopWorkspaceFlag + " " + shellToken(root) + " " + m.SessionID

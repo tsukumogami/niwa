@@ -189,13 +189,11 @@ func runCleanupCommandOut(t *testing.T, args ...string) (string, error) {
 
 // cleanupGate declares a before-removal gate in root's workspace config that
 // logs one line per ask, "<step> <path> <session ids>", and refuses the step
-// refuseStep (none when empty) with a stated reason. It returns the log. It
-// also forges NIWA_REMOVE_SESSIONS_ENDED=1 in niwa's environment and checks
-// the gate never saw it (forgeEnded): cleanup and destroy pass it empty.
+// refuseStep (none when empty) with a stated reason. It returns the log.
 func cleanupGate(t *testing.T, root, refuseStep string) string {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "gate.log")
-	command := forgeEnded(t) + fmt.Sprintf(`printf '%%s %%s %%s\n' "$NIWA_REMOVE_STEP" "$NIWA_REMOVE_PATH" "$NIWA_SESSION_IDS" >> '%s'`, logPath)
+	command := fmt.Sprintf(`printf '%%s %%s %%s\n' "$NIWA_REMOVE_STEP" "$NIWA_REMOVE_PATH" "$NIWA_SESSION_IDS" >> '%s'`, logPath)
 	if refuseStep != "" {
 		command += fmt.Sprintf(`; if [ "$NIWA_REMOVE_STEP" = %s ]; then echo 'held by the workspace policy'; exit 3; fi`, refuseStep)
 	}
@@ -836,8 +834,10 @@ func TestCleanupAsksTheGateWithTheDestroyStep(t *testing.T) {
 	if got := readCleanupLog(t, gateLog); got != want {
 		t.Errorf("gate log = %q, want %q", got, want)
 	}
-	if f.procCalls != 0 {
-		t.Errorf("processes listed %d times after the gate refused", f.procCalls)
+	// The one listing is the one before the gate, which decides what the gate
+	// hears; the second, after the worktrees' recheck, is never reached.
+	if f.procCalls != 1 {
+		t.Errorf("processes listed %d times; want once, before the gate refused", f.procCalls)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }

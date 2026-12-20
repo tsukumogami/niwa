@@ -383,12 +383,15 @@ func cleanupWorkLine(verb string, l clidoc.Loss) string {
 // what to do with the agent's entry, and the session ids the gate is told map
 // to the instance. removeEntry is set when the agent's entry is to go through
 // claude rm; otherwise entryOutcome is already-gone or not-applicable.
+// unplaced says why a running session Claude Code lists might be in the
+// instance, its directory unresolvable, or is empty.
 type cleanupPlan struct {
 	onDisk       bool
 	discard      bool
 	removeEntry  bool
 	entryOutcome string
 	sessionIDs   []string
+	unplaced     string
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
@@ -537,6 +540,7 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, target string, sp
 		if err != nil {
 			return refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running", c.SessionID)
 		}
+		plan.unplaced = unplacedRunningSession(rows, c.InstancePath)
 		if jobsDir == "" {
 			return refuse(retaskStateUnknown, "the home directory can't be resolved, so session %s's job record can't be read", c.SessionID)
 		}
@@ -648,9 +652,29 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 	return ids, nil
 }
 
+// cleanupEnded is whether the gate hears that the sessions mapped to the
+// instance at dir have ended: readSessionsEnded over the session store as it
+// is now and listing, the process listing just taken. A running session whose
+// directory can't be told from the instance's withholds it.
+func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) endedReading {
+	if p.unplaced != "" {
+		return endedReading{Why: p.unplaced, Answer: clidoc.AnswerCouldNotCheck}
+	}
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return endedReading{Why: "the session store can't be read again: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck}
+	}
+	var processes func() *removal.Listing
+	if p.onDisk {
+		processes = func() *removal.Listing { return listing }
+	}
+	return readSessionsEnded(root, dir, mappings, oneUnitJobsRoot, processes, time.Now())
+}
+
 // cleanupInstance runs the last checks and then removes. The checks, in
-// order: the before-removal gate, a process listing, the unpushed-work scan,
-// the linked worktrees' recheck (each one's configuration read again and a
+// order: a process listing, the before-removal gate (told the sessions have
+// ended only once the listing and readSessionsEnded say so), the
+// unpushed-work scan, the linked worktrees' recheck (each one's configuration read again and a
 // fresh status taken), a second process listing and, when claude rm is to
 // remove the agent's entry, the job-directory vet on the row it will act on,
 // through cc. A check that refuses removes nothing. Only once every check has
@@ -670,8 +694,9 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// listingRefusal is the refusal a process listing gives: state-unknown
 	// when it can't be read, instance-in-use when a live process is in the
 	// instance. The first and the second listing word it the same way.
+	var listing *removal.Listing
 	listingRefusal := func(env *removal.Env) error {
-		listing := listProcessesFunc(ctx, env)
+		listing = listProcessesFunc(ctx, env)
 		if listing == nil || listing.Err != nil {
 			return workerRefuse(verbCleanup, target, retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s; nothing was removed", c.InstanceName)
 		}
@@ -697,14 +722,6 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		return listingRefusal(env)
 	}
 
-	// The gate is asked with destroy's step: to the workspace's command a
-	// cleanup is a destroy of one instance.
-	gate := newRemovalGate(root, removeStepDestroy, errOut)
-	if allowed, reason := gate.check(dir, p.sessionIDs); !allowed {
-		res, err := refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes))
-		return res, withAnswer(err, gateAnswerOf(gate))
-	}
-
 	var (
 		env          *removal.Env
 		worktrees    *destroyWorktrees
@@ -722,6 +739,31 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		defer env.Close()
 	}
 
+	// No process may be left in the instance. The listing comes before the
+	// gate, which hears whether the sessions ended.
+	if p.onDisk {
+		if err := listingRefusal(env); err != nil {
+			return cleanupResult{}, err
+		}
+	}
+
+	// The gate is asked with destroy's step: to the workspace's command a
+	// cleanup is a destroy of one instance. The session was read stopped or
+	// gone before this, and every other one mapped here gone; the gate hears
+	// the sessions ended only when the reading retire decides by agrees.
+	gate := newRemovalGate(root, removeStepDestroy, errOut)
+	if gate.active() {
+		ended := cleanupEnded(root, dir, p, listing)
+		if allowed, reason := gate.checkEnded(dir, p.sessionIDs, ended.Ended); !allowed {
+			detail := scrubGateText(reason, maxCleanupGateReasonBytes)
+			if ended.Why != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
+				detail += "; " + withheldReason(ended)
+			}
+			res, err := refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, detail)
+			return res, withAnswer(err, gateAnswerOf(gate))
+		}
+	}
+
 	// The job-directory vet claude rm makes, run here as destroy and the pass
 	// run it before their first removal: the judgment below reads the
 	// directory it passed. One that fails refuses after every other check, so
@@ -735,10 +777,6 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	}
 
 	if p.onDisk {
-		if err := listingRefusal(env); err != nil {
-			return cleanupResult{}, err
-		}
-
 		// The instance's releases, read once at its own path under the
 		// lock, bound to the creation time its state records. One that
 		// can't be read is no release, so the scan keeps what it finds.

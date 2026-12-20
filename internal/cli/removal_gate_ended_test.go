@@ -20,9 +20,11 @@ import (
 
 // ---- NIWA_REMOVE_SESSIONS_ENDED ----
 //
-// The removal gate is told "1" only by reap and retire, from their own
-// liveness read, when every session mapped to the path reads gone. Every
-// other step, and every other reading, tells it an empty value. Each test
+// The removal gate is told "1" by a reap whose every mapped session reads
+// gone, and by a retire, cleanup or destroy whose every mapped session reads
+// stopped or gone with no process left in the instance (asked_removal_test.go
+// has those three). Every other step, and every other reading, tells it an
+// empty value. Each test
 // here runs real one-line shell commands as the gate in a scratch workspace
 // and records only the values the tests set.
 
@@ -75,18 +77,25 @@ func TestSessionsEnded(t *testing.T) {
 		name     string
 		liveness removal.Liveness
 		ids      []string
+		byName   bool
 		want     bool
 	}{
-		{"gone with a mapped session", removal.LivenessGone, ids, true},
-		{"gone with two mapped sessions", removal.LivenessGone, []string{reapDeadSessionID, reapLiveSessionID}, true},
-		{"gone with no mapped session", removal.LivenessGone, nil, false},
-		{"stopped on its mark", removal.LivenessStopped, ids, false},
-		{"live", removal.LivenessLive, ids, false},
-		{"unreadable", removal.LivenessUnreadable, ids, false},
-		{"unknown", removal.LivenessUnknown, ids, false},
+		{"gone with a mapped session", removal.LivenessGone, ids, false, true},
+		{"gone with two mapped sessions", removal.LivenessGone, []string{reapDeadSessionID, reapLiveSessionID}, false, true},
+		{"gone with no mapped session", removal.LivenessGone, nil, false, false},
+		{"stopped on its mark, taken by the automatic reap", removal.LivenessStopped, ids, false, false},
+		{"live", removal.LivenessLive, ids, false, false},
+		{"unreadable", removal.LivenessUnreadable, ids, false, false},
+		{"unknown", removal.LivenessUnknown, ids, false, false},
+		{"by name, gone", removal.LivenessGone, ids, true, true},
+		{"by name, stopped", removal.LivenessStopped, ids, true, true},
+		{"by name, stopped with no mapped session", removal.LivenessStopped, nil, true, false},
+		{"by name, live", removal.LivenessLive, ids, true, false},
+		{"by name, unreadable", removal.LivenessUnreadable, ids, true, false},
+		{"by name, unknown", removal.LivenessUnknown, ids, true, false},
 	}
 	for _, c := range cases {
-		if got := sessionsEnded(c.liveness, c.ids); got != c.want {
+		if got := sessionsEnded(c.liveness, c.ids, c.byName); got != c.want {
 			t.Errorf("%s: sessionsEnded = %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -228,17 +237,44 @@ func TestRemovalGateEnded_AddsNoReads(t *testing.T) {
 	}
 }
 
-// Retire of a unit on its mark, whose session is stopped rather than gone,
-// tells the gate an empty value.
-func TestRemovalGateEnded_RetireOfAStoppedSessionSaysEmpty(t *testing.T) {
-	f := newRetireFixture(t, true)
+// The automatic reap of a unit on its mark, whose session is stopped rather
+// than gone, tells the gate an empty value: nobody named the unit, and the
+// session can still be resumed.
+func TestRemovalGateEnded_AReapOfAStoppedSessionSaysEmpty(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
 	t.Setenv(config.BeforeRemoveSessionsEndedEnv, "1")
+	log := endedGate(t, f.root, 1)
+	// The first pass marks the unit over, and a pass on the mark asks the
+	// gate.
+	for range 2 {
+		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := endedRuns(t, log)
+	if len(got) == 0 {
+		t.Fatalf("the gate never ran\nstderr:\n%s", f.stderr.String())
+	}
+	for _, v := range got {
+		if v != "[]" {
+			t.Errorf("the gate saw %s; want an empty value", v)
+		}
+	}
+	if len(*f.removed) != 0 {
+		t.Errorf("removed %v; want the instance kept", *f.removed)
+	}
+}
+
+// Retire of a unit on its mark, whose session is stopped rather than gone,
+// tells the gate 1: somebody named the unit to remove.
+func TestRemovalGateEnded_RetireOfAStoppedSessionSaysOne(t *testing.T) {
+	f := newRetireFixture(t, true)
 	log := endedGate(t, f.root, 1)
 	if _, _, err := f.run(t, "test-ws-pass"); err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if got := endedRuns(t, log); len(got) != 1 || got[0] != "[]" {
-		t.Fatalf("the gate saw %q; want one run with an empty value", got)
+	if got := endedRuns(t, log); len(got) != 1 || got[0] != "[1]" {
+		t.Fatalf("the gate saw %q; want one run with 1", got)
 	}
 }
 
@@ -286,18 +322,19 @@ func TestRemovalGateEnded_ALiveSessionIsRefusedBeforeTheGate(t *testing.T) {
 	}
 }
 
-// Only reap and retire may tell the gate the sessions ended. This pins the
-// call sites: outside the gate's own file, checkEnded and askEnded are
-// called from actReap alone, and
-// tellsEnded is set only where reap and retire build their steps. Every
-// other step reaches the gate through check or ask, which pass it empty.
-func TestRemovalGateEnded_OnlyReapAndRetireCanSayOne(t *testing.T) {
+// Only reap, retire, cleanup and destroy may tell the gate the sessions
+// ended. This pins the call sites: outside the gate's own file, checkEnded and
+// askEnded are called from actReap, cleanupInstance and preflightKept alone;
+// tellsEnded is set only where reap and retire build their steps, and byName,
+// which lets a stopped session count, only where retire does. Every other step
+// reaches the gate through check or ask, which pass it empty.
+func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var enders, tellers []string
+	var enders, tellers, named []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -323,13 +360,19 @@ func TestRemovalGateEnded_OnlyReapAndRetireCanSayOne(t *testing.T) {
 					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "tellsEnded" {
 						tellers = append(tellers, name+":"+fn.Name.Name)
 					}
+					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "byName" {
+						named = append(named, name+":"+fn.Name.Name)
+					}
 				}
 				return true
 			})
 		}
 	}
-	if want := []string{"pass_act.go:actReap", "pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
-		t.Errorf("checkEnded/askEnded called from %v; want actReap alone", enders)
+	if want := []string{"cleanup.go:cleanupInstance", "destroy_preflight.go:preflightKept", "pass_act.go:actReap", "pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
+		t.Errorf("checkEnded/askEnded called from %v; want %v", enders, want)
+	}
+	if want := []string{"pass_marked.go:reapOneUnit"}; strings.Join(named, " ") != strings.Join(want, " ") {
+		t.Errorf("byName set in %v; want retire's reapOneUnit alone", named)
 	}
 	if want := []string{"pass.go:runPass", "pass_marked.go:reapOneUnit"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
 		t.Errorf("tellsEnded set in %v; want reap's pass and retire's reapOneUnit alone", tellers)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -43,7 +45,11 @@ type preflightItem struct {
 // instance. One is a session Claude Code lists as running: the Claude session
 // mapped to it and, when it has one, any other session working inside it. The
 // other is the workspace's [session.before_remove] command, asked once per
-// instance under step. Every reason is collected, not only the first, so a
+// instance under step, after the sessions are read: it hears that they ended
+// when none of them is running, each reads stopped or gone, and no process is
+// left in the instance (readSessionsEnded). A reading that can't say so
+// doesn't keep the instance by itself; it is named beside the command's
+// refusal when the command refuses. Every reason is collected, not only the first, so a
 // refusal can say everything that stands in the way at once.
 //
 // Claude Code's sessions are listed at most once, and only when some instance
@@ -56,20 +62,30 @@ type preflightItem struct {
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
-	return preflightKept(preflightRun{root: workspaceRoot, dirs: instanceDirs, step: step, list: list})
+	return preflightKept(preflightRun{
+		root: workspaceRoot, dirs: instanceDirs, step: step, list: list,
+		jobsRoot: oneUnitJobsRoot,
+		processes: func() *removal.Listing {
+			return listProcessesFunc(context.Background(), removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot))
+		},
+	})
 }
 
 // preflightRun is what one preflight reads: the instances, the gate's step,
-// the session listing (nil leaves the session check out) and, for a caller
-// that sets them, the pass's deadline and the writer the gate's spare lines
-// go to.
+// the session listing (nil leaves the session check out, and the gate then
+// never hears that the sessions ended), Claude Code's jobs root, the process
+// listing (taken at most once, and only for a command that is declared and an
+// instance with a mapped session) and, for a caller that sets them, the
+// pass's deadline and the writer the gate's spare lines go to.
 type preflightRun struct {
-	root     string
-	dirs     []string
-	step     string
-	list     claudeSessionLister
-	deadline time.Time
-	out      io.Writer
+	root      string
+	dirs      []string
+	step      string
+	list      claudeSessionLister
+	jobsRoot  func() (string, error)
+	processes func() *removal.Listing
+	deadline  time.Time
+	out       io.Writer
 }
 
 // preflightKept is destroyPreflight over a preflightRun.
@@ -77,30 +93,12 @@ func preflightKept(r preflightRun) []destroyKept {
 	items := make(map[string][]preflightItem, len(r.dirs))
 	workspaceRoot, instanceDirs := r.root, r.dirs
 
-	// The gate is asked first, as destroy's order has it; its reasons are
-	// listed after the session's, as a refusal has always printed them.
-	gateItems := make(map[string][]preflightItem, len(r.dirs))
-	out := r.out
-	if out == nil {
-		out = io.Discard
-	}
-	gate := newRemovalGate(workspaceRoot, r.step, out)
-	gate.deadline = r.deadline
-	if gate.active() {
-		ids := map[string][]string{}
-		for path, sids := range sessionIDsByInstance(workspaceRoot) {
-			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
-		}
-		for _, d := range instanceDirs {
-			dir := filepath.Clean(d)
-			if allowed, reason := gate.check(dir, ids[dir]); !allowed {
-				gateItems[dir] = append(gateItems[dir], preflightItem{Check: removal.CheckGate, Reason: reason, Answer: gateAnswerOf(gate)})
-			}
-		}
-	}
-
+	// The sessions are read first, since what they read decides what the gate
+	// hears; their reasons are listed first too.
+	var mappings []workspace.SessionMapping
 	if r.list != nil {
-		mappings, err := workspace.ListSessionMappings(workspaceRoot)
+		var err error
+		mappings, err = workspace.ListSessionMappings(workspaceRoot)
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
 			why := unplacedMapping(mappings, dir)
@@ -146,10 +144,39 @@ func preflightKept(r preflightRun) []destroyKept {
 		}
 	}
 
+	out := r.out
+	if out == nil {
+		out = io.Discard
+	}
+	gate := newRemovalGate(workspaceRoot, r.step, out)
+	gate.deadline = r.deadline
+	if gate.active() {
+		ids := map[string][]string{}
+		for path, sids := range sessionIDsByInstance(workspaceRoot) {
+			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
+		}
+		processes := sync.OnceValue(r.processes)
+		for _, d := range instanceDirs {
+			dir := filepath.Clean(d)
+			var ended endedReading
+			// A session item is already a reason of its own, and says the
+			// sessions haven't been read as ended.
+			if r.list != nil && len(items[dir]) == 0 {
+				ended = readSessionsEnded(workspaceRoot, dir, mappings, r.jobsRoot, processes, time.Now())
+			}
+			if allowed, reason := gate.checkEnded(dir, ids[dir], ended.Ended); !allowed {
+				answer := gateAnswerOf(gate)
+				if ended.Why != "" && answer == clidoc.AnswerHeld {
+					reason += "; " + withheldReason(ended)
+				}
+				items[dir] = append(items[dir], preflightItem{Check: removal.CheckGate, Reason: reason, Answer: answer})
+			}
+		}
+	}
+
 	var kept []destroyKept
 	for _, d := range instanceDirs {
 		dir := filepath.Clean(d)
-		items[dir] = append(items[dir], gateItems[dir]...)
 		if len(items[dir]) == 0 {
 			continue
 		}

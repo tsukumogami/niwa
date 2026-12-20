@@ -27,8 +27,9 @@ import (
 // The stages run in this order, and the items print in the order the answer
 // gathers them, which is not the same:
 //
-//  1. the workspace's before_remove command (the gate), asked once;
-//  2. the running-session listing;
+//  1. the running-session listing;
+//  2. the workspace's before_remove command (the gate), asked once, and told
+//     the sessions ended when stage 1 and the process listing say so;
 //  3. the linked-worktree scan, and
 //  4. the instance scan, with the forge's findings;
 //  5. the rule's checks: the hand rule's, or with liveness on, the whole
@@ -176,7 +177,11 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		// one before_remove command sees one step for all three routes.
 		step: removeStepDestroy,
 		list: listing,
-		out:  io.Discard,
+		// The pass's own jobs directory and process listing, so the question
+		// takes no second one.
+		jobsRoot:  func() (string, error) { return a.jobsDir, nil },
+		processes: func() *removal.Listing { return a.policy.Processes },
+		out:       io.Discard,
 	}
 	if d, ok := a.ctx.Deadline(); ok {
 		run.deadline = d
