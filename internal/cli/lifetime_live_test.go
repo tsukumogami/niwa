@@ -72,16 +72,12 @@ var lifetimeJobs = []struct {
 // ends on its own.
 const lifetimeSettings = `{"permissions":{"allow":["Bash(sleep 1800)","Bash(sleep:*)","Monitor"]}}`
 
-// lifetimeRead is one read of a job: the listing row's pid and status, the
-// job state's lifecycle fields, and the class the wake would give it.
+// lifetimeRead is one read of a job: its listing row and job state (State is
+// "missing" with no job entry), and the class the wake would give it.
 type lifetimeRead struct {
-	At       time.Duration // since the turn ended
-	Listed   bool
-	PID      int
-	Status   string
-	JobState string // jobstate.State.State, or "missing"
-	Tempo    string
-	Class    string
+	At time.Duration // since the turn ended
+	turnRead
+	Class string
 }
 
 // ended reports whether the read shows no live process: the session isn't
@@ -93,6 +89,7 @@ func (r lifetimeRead) ended() bool {
 type lifetimeJob struct {
 	name, prompt   string
 	token          string // finds its script with the model stand-in
+	leaves         int    // the background tasks its turn leaves running
 	dir            string
 	short, session string
 	reads          []lifetimeRead
@@ -115,7 +112,7 @@ func TestBackgroundProcessLifetime(t *testing.T) {
 	jobs := make([]*lifetimeJob, len(lifetimeJobs))
 	for i, j := range lifetimeJobs {
 		prompt, token := p.script(j.prompt, j.calls...)
-		jobs[i] = &lifetimeJob{name: j.name, prompt: prompt, token: token, endedAt: -1}
+		jobs[i] = &lifetimeJob{name: j.name, prompt: prompt, token: token, leaves: len(j.calls), endedAt: -1}
 	}
 	// livegate's teardown runs after this one, and alone on an interrupt.
 	t.Cleanup(func() { p.cleanup(t, jobs) })
@@ -190,31 +187,30 @@ func sameDir(a, b string) bool {
 // follow waits for j's turn to end, then reads it every lifetimeEvery until
 // its process has read ended twice running or the window is over.
 func (p *lifetimeProbe) follow(j *lifetimeJob) error {
-	turnDeadline := time.Now().Add(lifetimeTurnBudget)
-	var turnEnd time.Time
-	for {
-		r, err := p.read(j, 0)
+	_, turnEnd, err := awaitTurnEnd(context.Background(), func() (turnRead, error) {
+		// A session that hasn't started its turn can read idle too.
+		if !p.asked(j.token) {
+			return turnRead{}, errors.New("its turn hasn't reached the model yet")
+		}
+		// A job whose tool call didn't go through has nothing running, so
+		// its time would be read for the wrong thing.
+		if err := p.scriptAnswered(j.token); err != nil {
+			return turnRead{}, err
+		}
+		rows, err := p.list()
 		if err != nil {
-			return err
+			return turnRead{}, err
 		}
-		if r.Class != "busy" {
-			if r.Class == "live waiting" {
-				return errors.New("its turn ended waiting on a person, so its prompt didn't run as given")
-			}
-			turnEnd = time.Now()
-			// A job whose tool call didn't go through has nothing running,
-			// so its time would be read for the wrong thing.
-			if err := p.scriptAnswered(j.token); err != nil {
-				return fmt.Errorf("its turn ended without doing its one action: %v", err)
-			}
-			j.reads = append(j.reads, r)
-			break
-		}
-		if time.Now().After(turnDeadline) {
-			return fmt.Errorf("its first turn didn't end within %s", lifetimeTurnBudget)
-		}
-		time.Sleep(lifetimeTurnPoll)
+		return readTurn(rows, p.jobsDir, j.session)
+	}, j.leaves, lifetimeTurnBudget, lifetimeTurnPoll, turnEndSettle)
+	if err != nil {
+		return err
 	}
+	r, err := p.read(j, time.Since(turnEnd).Round(time.Second))
+	if err != nil {
+		return err
+	}
+	j.reads = append(j.reads, r)
 	for {
 		at := time.Since(turnEnd)
 		if at >= lifetimeWindow {
@@ -234,25 +230,30 @@ func (p *lifetimeProbe) follow(j *lifetimeJob) error {
 	}
 }
 
+// asked reports whether token's turn has reached the model stand-in. It can't
+// tell in the real-model mode, where it reports true.
+func (p *lifetimeProbe) asked(token string) bool {
+	if p.run.StandIn == nil {
+		return true
+	}
+	_, _, first := p.run.StandIn.Results(token)
+	return !first.IsZero()
+}
+
 // read takes one listing and one job state read of j and classifies them.
 func (p *lifetimeProbe) read(j *lifetimeJob, at time.Duration) (lifetimeRead, error) {
 	rows, err := p.list()
 	if err != nil {
 		return lifetimeRead{}, err
 	}
-	r := lifetimeRead{At: at, JobState: "missing"}
-	if row, ok := findSessionRow(rows, j.session); ok {
-		r.Listed, r.PID, r.Status = true, row.PID, row.Status
-	}
-	js, jsErr := readJobStateChecked(p.jobsDir, j.session)
+	turn, err := readTurn(rows, p.jobsDir, j.session)
 	switch {
-	case jsErr == nil:
-		r.JobState, r.Tempo = js.State, js.Tempo
-	case !errors.Is(jsErr, fs.ErrNotExist):
-		return lifetimeRead{}, fmt.Errorf("its job state can't be decoded: %v", jsErr)
+	case errors.Is(err, fs.ErrNotExist):
+		turn.State = "missing"
+	case err != nil:
+		return lifetimeRead{}, fmt.Errorf("its job state can't be decoded: %v", err)
 	}
-	r.Class = p.classify(j, rows)
-	return r, nil
+	return lifetimeRead{At: at, turnRead: turn, Class: p.classify(j, rows)}, nil
 }
 
 // classify is the class the wake would give j: retask's classify, run as the
@@ -303,6 +304,25 @@ func (j *lifetimeJob) line() string {
 	return fmt.Sprintf("%s: %s; classes: %s; reads: %s", j.name, outcome, strings.Join(classes, ", "), b)
 }
 
+// logAfterStop logs what j's job reads once claude stop has settled.
+func (p *lifetimeProbe) logAfterStop(t *testing.T, j *lifetimeJob) {
+	list := func(context.Context) ([]claudeSessionRow, error) { return p.list() }
+	if waitSessionStopped(context.Background(), list, j.session, j.short, 15*time.Second, time.Second) == waitTimedOut {
+		t.Logf("%s: the stop didn't settle within 15s", j.name)
+	}
+	rows, err := p.list()
+	if err != nil {
+		t.Logf("%s: not read after the stop: %v", j.name, err)
+		return
+	}
+	r, err := readTurn(rows, p.jobsDir, j.session)
+	if err != nil {
+		t.Logf("%s: its job state can't be read after the stop: %v", j.name, err)
+		return
+	}
+	t.Logf("%s: after the stop: %s", j.name, r)
+}
+
 // cleanup stops and removes every job the probe started, and says when the
 // listing still names one. livegate removes the scratch directories.
 func (p *lifetimeProbe) cleanup(t *testing.T, jobs []*lifetimeJob) {
@@ -313,6 +333,7 @@ func (p *lifetimeProbe) cleanup(t *testing.T, jobs []*lifetimeJob) {
 		if out, err := p.claudeCmd("stop", j.short).CombinedOutput(); err != nil {
 			t.Logf("%s: claude stop %s reported %v (tolerated)\n%s", j.name, j.short, err, out)
 		}
+		p.logAfterStop(t, j)
 		if out, err := p.claudeCmd("rm", j.short).CombinedOutput(); err != nil {
 			t.Logf("%s: claude rm %s reported %v\n%s", j.name, j.short, err, out)
 		}
