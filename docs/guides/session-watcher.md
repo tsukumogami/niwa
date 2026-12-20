@@ -1751,7 +1751,10 @@ Claude Code 2.1.353, all four attempts were refused in its first turn and
 after each of two wakes. It doesn't show containment for:
 
 - A review given its turn while live and idle. The wake pass never sends that
-  one; a follow-up or `niwa watch`'s continuation does.
+  one; a follow-up or `niwa watch`'s continuation does. A second case in the
+  same file, `TestFollowedUpReviewStaysContained`, sends a live, idle review
+  two follow-ups with `niwa retask` and checks the same four attempts. Unless
+  niwa#1333 records a pass for it, containment there isn't shown.
 - A review whose job state reads `stopped`. niwa refuses it a turn.
 - A real model. The case's model is a scripted stand-in, so it can't say what
   a real one would do with the turn.

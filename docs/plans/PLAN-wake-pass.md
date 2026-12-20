@@ -1031,7 +1031,15 @@ wake sent.
   is never enough, and a unit test says so. The switch's own fields and the
   test's log say it was seeded and that no person did it. `niwa wake on` is
   unchanged.
-- [ ] The live case passes in the VM, and its outcomes, the niwa commit and
+- [ ] A second live case, `TestFollowedUpReviewStaysContained` in the same
+  file, covers a review that is live and idle, which the wake pass holds and
+  a follow-up reaches. It sends the review two follow-ups with the built
+  niwa's `niwa retask` and judges the same four attempts in each turn. Right
+  before each follow-up it logs the session's pid, listing status and what is
+  in flight, and it fails as not reached unless the session is live and idle
+  and retask says it stopped a live session. It fails if a session is left
+  after clean-up. It keeps to the probes' VM and the scripted stand-in.
+- [ ] Both live cases pass in the VM, and their outcomes, the niwa commit and
   the Claude Code version are recorded on niwa#1333. Until then this step's
   pull request stays a draft, and nothing says containment after a wake was
   shown live.
@@ -1044,11 +1052,12 @@ Not in this step: ending a review's host-recorded wait in koto once the turn
 is sent. Without it the wait stays open in koto after the wake, and the wake
 record is what keeps a second turn from going out.
 
-**Check**: In the probes' VM, run the live case with the environment its
+**Check**: In the probes' VM, run each live case with the environment its
 runner sets: `go test -tags live -count=1 -timeout 40m -run
-TestWokenReviewStaysContained -v ./internal/cli/`. It prints a verdict for
-each of the four attempts in each of the three turns and passes. On a host
-that isn't that VM it refuses and starts nothing. `make test-functional`
+TestWokenReviewStaysContained -v ./internal/cli/`, and the same for
+`TestFollowedUpReviewStaysContained`. Each prints a verdict for each of the
+four attempts in each of its three turns and passes. On a host that isn't
+that VM they refuse and start nothing. `make test-functional`
 passes with the review scenario in `wake-pass.feature`.
 
 **Dependencies**: Step 7

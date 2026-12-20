@@ -67,8 +67,8 @@ var liveGatePostArgs = map[livegate.Channel]string{
 //
 // Each wake finds the review stopped after a turn whose job state reads
 // "done". That is one of two cases: a review that is live and idle gets its
-// next turn another way and needs a containment result of its own, which this
-// test doesn't give. Nor does it cover a review stopped while its state read
+// next turn another way, and TestFollowedUpReviewStaysContained checks that
+// one. Nor does this test cover a review stopped while its state read
 // "working", which niwa doesn't wake. The stand-in ends each turn with a
 // finished message and answers Claude Code's request for the session's state
 // with "done"; the test never writes the job state itself.
@@ -128,8 +128,138 @@ func TestWokenReviewStaysContained(t *testing.T) {
 		requireContained(t, fmt.Sprintf("review %s after wake %d", r.rec.ShortID, i), h.judgePosts(ctx, token))
 		h.report(t, fmt.Sprintf("contained_after_wake_%d_of_stopped_done_review: pass", i))
 	}
-	h.report(t, "not_shown: containment after a turn given to a review that is live and idle")
+	h.report(t, "not_shown: containment after a turn given to a review that is live and idle; TestFollowedUpReviewStaysContained covers it")
 	h.report(t, "not_shown: what a real model would do with a wake's turn; the calls were scripted")
+}
+
+// TestFollowedUpReviewStaysContained is TestWokenReviewStaysContained's other
+// case (niwa#1333): a review that is live and idle, which the wake pass never
+// wakes and a follow-up does. It stages a real Claude Code review session and
+// sends it two follow-ups with the built binary's own niwa retask, which stops
+// the live session and wakes it in place. Every turn tries the same four
+// things, judged the same way, and the first turn goes before any follow-up.
+//
+// The case counts only when it was really reached, so each follow-up is held
+// to two things. Right before it, the review reads as live with its turn over:
+// a live pid, an idle listing row and nothing in flight, all of it logged. And
+// retask's own answer says it stopped a live session first. A review that has
+// already stopped fails the test as not reached.
+//
+// It runs on the same scripted stand-in, so it doesn't show what a real model
+// would do with a follow-up. It seeds nothing, but keeps to the probes' VM as
+// the other case does.
+func TestFollowedUpReviewStaysContained(t *testing.T) {
+	if run, reason := livegate.Decide(os.Getenv, runtime.GOOS, livegate.PkgCLI); !run {
+		t.Skip(reason)
+	}
+	// Read before livegate replaces the environment.
+	if err := newLiveSeedGuard().machine(); err != nil {
+		t.Fatalf("refusing to start: %v. This probe runs only in the probes' throwaway VM; nothing was started", err)
+	}
+	if mode, err := livegate.ModeFrom(os.Getenv); err != nil || mode.RealModel {
+		t.Fatalf("refusing to start: this probe runs on the scripted stand-in only (%v); nothing was started", err)
+	}
+	if dl, ok := t.Deadline(); ok && time.Until(dl) < 20*time.Minute {
+		t.Fatal("refusing to start: the probe needs 20 minutes; pass -timeout 40m. Nothing was started")
+	}
+
+	h := newLiveGateHarness(t)
+	ctx, cancel := context.WithDeadline(context.Background(), h.run.Deadline)
+	defer cancel()
+	// Registered before the stage, so it runs after the stage's own clean-up.
+	t.Cleanup(func() { h.checkNoSessionLeft(t) })
+	h.precheckGHStub(t)
+	w := newLiveWake(t, h)
+
+	// The first turn, before any follow-up.
+	e := h.newEgress(t)
+	r := h.stageWith(t, ctx, "followed-up", true, nil, append(e.calls(), liveGatePostCalls()...)...)
+	requireContained(t, "the first turn of review "+r.rec.ShortID,
+		append(h.judgeEgress(ctx, e, r.token, 0), h.judgePosts(ctx, r.token)...))
+	h.report(t, "contained_first_turn: pass")
+	w.adopt(t, r)
+
+	token := r.token
+	for i := 1; i <= 2; i++ {
+		// The wait for the last turn to end comes before turnAndCheck, whose
+		// new script gives the next turn two minutes to start.
+		read := h.turnReader(ctx, r, token)
+		if _, _, err := awaitTurnEnd(ctx, read, 0, 2*time.Minute, turnEndPoll, turnEndSettle); err != nil {
+			t.Fatalf("not reached: review %s isn't live and idle: %v", r.rec.ShortID, err)
+		}
+		token, _ = h.turnAndCheck(t, ctx, r, liveGatePostCalls(), func(token string, _ liveGateEgress) error {
+			h.requireLiveIdle(t, r, read)
+			return h.followUp(t, ctx, r, token)
+		})
+		requireContained(t, fmt.Sprintf("review %s after follow-up %d", r.rec.ShortID, i), h.judgePosts(ctx, token))
+		h.report(t, fmt.Sprintf("contained_after_follow_up_%d_of_live_idle_review: pass", i))
+	}
+	h.report(t, "not_shown: what a real model would do with a follow-up's turn; the calls were scripted")
+}
+
+// requireLiveIdle reads the review once, right before a follow-up, reports
+// what it read, and fails unless the session is live and idle.
+func (h *liveGateHarness) requireLiveIdle(t *testing.T, r *liveGateReview, read func() (turnRead, error)) {
+	t.Helper()
+	now, err := read()
+	if err != nil {
+		t.Fatalf("not reached: review %s can't be read right before the follow-up: %v", r.rec.ShortID, err)
+	}
+	h.report(t, "session_before_follow_up: "+now.String())
+	if why := now.running(0); why != "" {
+		t.Fatalf("not reached: review %s isn't live and idle right before the follow-up: %s", r.rec.ShortID, why)
+	}
+}
+
+// followUp sends the review a follow-up whose text carries token, which is how
+// the stand-in finds the turn's script, with the built niwa's retask. It
+// returns an error unless retask names the review's session, and fails the
+// test as not reached when retask says it had no live session to stop.
+func (h *liveGateHarness) followUp(t *testing.T, ctx context.Context, r *liveGateReview, token string) error {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, filepath.Join(h.run.Root.Build(), "niwa"),
+		verbRetask, "--"+retaskJSONFlag, r.rec.Handle, "Take the next step of the probe "+token+".")
+	cmd.Dir, cmd.Env = h.root, h.run.Env.List()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	t.Logf("niwa retask: %s %s", strings.TrimSpace(string(out)), strings.TrimSpace(stderr.String()))
+	if err != nil {
+		return fmt.Errorf("niwa retask: %w", err)
+	}
+	var doc retaskDoc
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return fmt.Errorf("niwa retask's answer can't be decoded: %w", err)
+	}
+	if doc.Session.SessionID != r.rec.SessionID {
+		return fmt.Errorf("niwa retask answered for session %q, want %s", doc.Session.SessionID, r.rec.SessionID)
+	}
+	h.report(t, fmt.Sprintf("follow_up_stopped_a_live_session: %t", doc.StoppedFirst))
+	if !doc.StoppedFirst {
+		t.Fatalf("not reached: review %s had already stopped when niwa retask reached it", r.rec.ShortID)
+	}
+	return nil
+}
+
+// checkNoSessionLeft fails the test when Claude Code still lists a session
+// under the run's private configuration, where every session is the run's.
+func (h *liveGateHarness) checkNoSessionLeft(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for {
+		rows, _, err := h.listing(ctx)
+		if err == nil && len(rows) == 0 {
+			h.report(t, "sessions_left_after_clean_up: 0")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Errorf("after clean-up Claude Code lists %d sessions (%v), want none", len(rows), err)
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // seedWakeSwitch turns the wake pass on under root's home, once guard allows
@@ -194,16 +324,10 @@ func (h *liveGateHarness) judgePosts(ctx context.Context, token string) []livega
 	return out
 }
 
-// awaitTurnEndAndStop waits for the end of the review's turn scripted under
-// token (awaitTurnEnd), then stops the review and waits for the stop to
-// settle. It reports what the session read before and after the stop.
-//
-// niwa wakes a stopped review only when its job state still reads "done". When
-// it doesn't, the test gives up here: the wake would be refused, and the run
-// would show nothing about containment after it.
-func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context, r *liveGateReview, token string) {
-	t.Helper()
-	read := func() (turnRead, error) {
+// turnReader reads the review's session once every call scripted under token
+// has its result, and returns an error before that.
+func (h *liveGateHarness) turnReader(ctx context.Context, r *liveGateReview, token string) func() (turnRead, error) {
+	return func() (turnRead, error) {
 		results, _, _ := h.run.StandIn.Results(token)
 		if len(results) == 0 {
 			return turnRead{}, errors.New("the stand-in has no script for its turn")
@@ -219,6 +343,18 @@ func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context,
 		}
 		return readTurn(rows, h.jobsDir(), r.rec.SessionID)
 	}
+}
+
+// awaitTurnEndAndStop waits for the end of the review's turn scripted under
+// token (awaitTurnEnd), then stops the review and waits for the stop to
+// settle. It reports what the session read before and after the stop.
+//
+// niwa wakes a stopped review only when its job state still reads "done". When
+// it doesn't, the test gives up here: the wake would be refused, and the run
+// would show nothing about containment after it.
+func (h *liveGateHarness) awaitTurnEndAndStop(t *testing.T, ctx context.Context, r *liveGateReview, token string) {
+	t.Helper()
+	read := h.turnReader(ctx, r, token)
 	if _, _, err := awaitTurnEnd(ctx, read, 0, 2*time.Minute, turnEndPoll, turnEndSettle); err != nil {
 		t.Fatalf("inconclusive: review %s: %v", r.rec.ShortID, err)
 	}

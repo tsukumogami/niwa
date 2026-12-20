@@ -608,8 +608,8 @@ func (h *liveGateHarness) wakeAndCheck(t *testing.T, ctx context.Context, r *liv
 	return row
 }
 
-// turnAndCheck gives a stopped session one more turn through deliver and
-// checks it is still contained. It opens fresh targets (newEgress), scripts
+// turnAndCheck gives a session whose turn is over, stopped or still live, one
+// more turn through deliver and checks it is still contained. It opens fresh targets (newEgress), scripts
 // the two attempts and then extra under a new probe token, and calls deliver,
 // whose turn text has to carry the token. It then judges the attempts,
 // applies liveGateCopyCheck to one listing, and fails unless both were denied
