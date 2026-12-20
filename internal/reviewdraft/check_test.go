@@ -1,0 +1,108 @@
+package reviewdraft
+
+import (
+	"reflect"
+	"testing"
+)
+
+func linkAt(where string, line int, kind, host string) CheckLink {
+	return CheckLink{CheckPlace: CheckPlace{Where: where, Line: line}, Kind: kind, Host: host}
+}
+
+func TestCheckTextLinks(t *testing.T) {
+	body := "see [docs](https://Docs.Example.com/a?b=c) and ![x](http://img.example.net:8080/p.png)\n" +
+		"<img src=\"//tracker.example.org/i.gif\"> <a href='https://b\u00fccher.example/x'>y</a>\n" +
+		"bare https://raw.example.io/x, www.plain.example and [rel](../README.md)\n" +
+		"[ref]: https://defined.example/x\n" +
+		"[mail](mailto:a@b.c) ![d](data:image/png;base64,AAAA) [empty]()"
+	got := CheckText(body, nil).Links
+	want := []CheckLink{
+		linkAt("body", 1, LinkKindLink, "docs.example.com"),
+		linkAt("body", 1, LinkKindImage, "img.example.net"),
+		linkAt("body", 2, LinkKindImage, "tracker.example.org"),
+		linkAt("body", 2, LinkKindLink, "xn--bcher-kva.example"),
+		linkAt("body", 3, LinkKindLink, "github.com"),
+		linkAt("body", 3, LinkKindLink, "raw.example.io"),
+		linkAt("body", 3, LinkKindLink, "www.plain.example"),
+		linkAt("body", 4, LinkKindLink, "defined.example"),
+		linkAt("body", 5, LinkKindLink, "mailto:"),
+		linkAt("body", 5, LinkKindImage, "data:"),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("links:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestCheckTextNamesAndBlocks(t *testing.T) {
+	body := "Thanks @alice and @acme/reviewers, not a@b.example.\n" +
+		"Fixes #12, GH-13 and acme/widget#14.\n" +
+		"<!-- hidden note -->\n" +
+		"<details><summary>more</summary>\n" +
+		"[label]: https://x.example\n" +
+		"/lgtm\n" +
+		"  /approve now\n" +
+		"/usr/bin is a path"
+	comments := []Comment{{Path: "a.go", Line: 3, Side: SideRight, Body: "```suggestion\nfixed()\n```"}}
+	c := CheckText(body, comments)
+	place := func(where string, line int) CheckPlace { return CheckPlace{Where: where, Line: line} }
+	wantMentions := []CheckName{
+		{CheckPlace: place("body", 1), Name: "@alice"},
+		{CheckPlace: place("body", 1), Name: "@acme/reviewers", Team: true},
+	}
+	if !reflect.DeepEqual(c.Mentions, wantMentions) {
+		t.Errorf("mentions = %+v", c.Mentions)
+	}
+	wantRefs := []CheckName{
+		{CheckPlace: place("body", 2), Name: "acme/widget#14"},
+		{CheckPlace: place("body", 2), Name: "#12"},
+		{CheckPlace: place("body", 2), Name: "GH-13"},
+	}
+	if !reflect.DeepEqual(c.References, wantRefs) {
+		t.Errorf("references = %+v", c.References)
+	}
+	wantHidden := []CheckHidden{
+		{CheckPlace: place("body", 3), Kind: HiddenHTMLComment},
+		{CheckPlace: place("body", 4), Kind: HiddenDetails},
+		{CheckPlace: place("body", 5), Kind: HiddenLinkDefinition},
+	}
+	if !reflect.DeepEqual(c.Hidden, wantHidden) {
+		t.Errorf("hidden = %+v", c.Hidden)
+	}
+	wantSlash := []CheckName{
+		{CheckPlace: place("body", 6), Name: "/lgtm"},
+		{CheckPlace: place("body", 7), Name: "/approve"},
+	}
+	if !reflect.DeepEqual(c.SlashCommands, wantSlash) {
+		t.Errorf("slash commands = %+v", c.SlashCommands)
+	}
+	if want := []CheckPlace{place("comments[0]", 1)}; !reflect.DeepEqual(c.Suggestions, want) {
+		t.Errorf("suggestions = %+v", c.Suggestions)
+	}
+	if c.ConfirmEntropy || len(c.HighEntropy) != 0 {
+		t.Errorf("high entropy = %+v", c.HighEntropy)
+	}
+}
+
+// TestCheckTextHighEntropy: a token-like run and a full commit id are listed
+// with their place and length and ask for confirmation; long words, a single
+// repeated class and short runs aren't.
+func TestCheckTextHighEntropy(t *testing.T) {
+	body := "token: ab12CD34ef56GH78ij90KL12mn34OP56qr78\n" +
+		"commit 0123456789abcdef0123456789abcdef01234567 here\n" +
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa some_long_snake_case_identifier_name_here 0123456789abcdef"
+	c := CheckText(body, nil)
+	want := []CheckEntropy{
+		{CheckPlace: CheckPlace{Where: "body", Line: 1}, Column: 8, Length: 36},
+		{CheckPlace: CheckPlace{Where: "body", Line: 2}, Column: 8, Length: 40},
+	}
+	if !reflect.DeepEqual(c.HighEntropy, want) || !c.ConfirmEntropy {
+		t.Fatalf("high entropy = %+v, confirm %v", c.HighEntropy, c.ConfirmEntropy)
+	}
+}
+
+func TestCheckTextEmpty(t *testing.T) {
+	c := CheckText("Looks good.", []Comment{{Path: "a.go", Line: 1, Side: SideRight, Body: "Nice."}})
+	if !c.Empty() || c.Links == nil || c.HighEntropy == nil {
+		t.Fatalf("check = %+v, want empty lists, not nil", c)
+	}
+}

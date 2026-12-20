@@ -515,7 +515,19 @@ body:
 | The retry loop in fetch.go never backs off...
 comment on fetch.go, line 88 RIGHT:
 | This sleeps for zero seconds.
+check before sending:
+  nothing to check
 ```
+
+Every line of the text sits behind the `| ` margin, so a line in the draft
+that looks like niwa's own output can't pass for it. The `check before
+sending` block after the text lists what a reader of the text could miss:
+every link and image with the host it points at (a non-ASCII host in its
+`xn--` form, so a look-alike shows), every mention and team mention, every
+cross-reference, every block GitHub hides (HTML comments, collapsed
+`<details>`, link definitions), every suggestion block, every line starting
+with a slash command a bot might act on, and every long run of characters
+that looks like a token.
 
 It reads `watch-review-draft.json`, not the `watch-review-draft.md` that
 `niwa watch draft` shows. The review prompt asks only for the `.md` file
@@ -542,12 +554,38 @@ the draft. `open` refuses, and copies nothing, when:
   an older niwa staged it, so the draft may be for another commit;
 - the file is a link, has a second hard link, isn't a regular file of yours
   inside the instance, or is larger than 1 MiB;
-- the file isn't a valid draft for the commit under review;
+- the file isn't a valid draft for the commit under review, or its text
+  holds a character outside letters, marks, numbers, punctuation, symbols,
+  spaces, newlines and tabs (a control character, a bidirectional override,
+  a zero-width character, a tag character or a variation selector, say);
 - the command runs in a staged review's session or instance.
 
 `--json` prints one `niwa.watch.review/v1` document; see
 [program results](program-results.md#niwawatchreviewv1), which lists the
 reason word for each refusal.
+
+### Editing the copy
+
+`niwa watch review edit` changes the copy, never the session's file, and
+prints the result with its new digest:
+
+```
+$ niwa watch review edit watch_acme_widgets_45
+```
+
+At a terminal it opens `$EDITOR` on the copy's text as a JSON draft, in a
+private directory under `~/.niwa/w-<key>/review-drafts/`, outside the
+review's instance, and stores what you save. With standard input that isn't
+a terminal it reads the JSON draft from there instead, which is how a
+program edits; `--editor` opens the editor anyway. `--verdict APPROVE`,
+`REQUEST_CHANGES` or `COMMENT` sets the verdict that would be sent; on its
+own it changes nothing else. The draft's own `verdict` only ever becomes
+the suggestion.
+
+`edit` refuses, and writes nothing, when no copy was captured yet (it never
+captures one), when the copy is for an earlier commit, when the copy
+changed while your editor was open, when the new text fails the checks
+`open` applies, and when it runs in a staged review's session or instance.
 
 ## Pausing staging
 

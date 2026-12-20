@@ -147,53 +147,16 @@ func validLogin(s string) bool {
 // captured for can't move in between.
 func watchReviewOpen(ctx context.Context, roots []string, name string, recapture bool) (clidoc.WatchReview, error) {
 	none := clidoc.WatchReview{}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return none, fmt.Errorf("niwa: error: the working directory can't be read: %w", err)
-	}
-	if err := refuseStagedReviewCaller(roots, cwd); err != nil {
-		return none, err
-	}
-	m, found, err := resolveReview(roots, verbWatchReviewOpen, name)
+	t, err := findReview(roots, verbWatchReviewOpen, name)
 	if err != nil {
 		return none, err
 	}
-	if !found {
-		return none, unknownReviewRefusal(verbWatchReviewOpen, name)
-	}
-	home, err := watchHomeDir()
+	l, err := t.lock(verbWatchReviewOpen, name)
 	if err != nil {
 		return none, err
 	}
-	instance := reviewCandidate(m).InstancePath
-	if instance == "" {
-		return none, refuseReview(clidoc.ReasonDraftUnsafePath, "the staged record of %s names no instance directly under its workspace; nothing was captured", m.Record.Handle)
-	}
-	release, err := takeInstanceLock(instance, verbWatchReviewOpen)
-	if errors.Is(err, workspace.ErrLockHeld) {
-		return none, refuseReview(clidoc.ReasonInstanceLocked, "cannot open %s: %s; try again once it finishes", m.Record.Handle, instanceLockReason(err))
-	}
-	if err != nil {
-		return none, fmt.Errorf("niwa: error: cannot open %s: %s", m.Record.Handle, instanceLockReason(err))
-	}
-	defer release()
-	rec, err := watch.LoadStagedRecord(m.Root, m.Record.Handle)
-	if errors.Is(err, fs.ErrNotExist) {
-		// Discarded, or pruned by a pass, between the lookup and the lock.
-		return none, unknownReviewRefusal(verbWatchReviewOpen, name)
-	}
-	if err != nil {
-		return none, fmt.Errorf("niwa: error: the staged record of %s can't be read: %w", m.Record.Handle, err)
-	}
-	if rec.InstancePath != m.Record.InstancePath {
-		return none, refuseReview(clidoc.ReasonDraftNotCurrent, "the review %s was staged again meanwhile; run this again", m.Record.Handle)
-	}
-	if !watch.ValidGitHubOwner(rec.Owner) || !watch.ValidGitHubRepo(rec.Repo) || rec.Number < 1 {
-		return none, fmt.Errorf("niwa: error: the staged record of %s names no pull request", rec.Handle)
-	}
-	if err := checkReviewCurrent(rec); err != nil {
-		return none, err
-	}
+	defer l.release()
+	home, m, instance, rec := t.home, t.match, t.instance, l.rec
 
 	var c reviewdraft.Captured
 	present := false
@@ -236,6 +199,87 @@ func watchReviewOpen(ctx context.Context, roots []string, name string, recapture
 	return newWatchReviewDoc(rec, c, instanceDraftState(instance, c.Source)), nil
 }
 
+// draftReview is a review a niwa watch review command named, found with its
+// caller checked and not yet locked.
+type draftReview struct {
+	match    reviewMatch
+	home     string
+	instance string
+}
+
+// findReview refuses a caller in or under a staged instance, then finds the
+// review name names in roots. Every finding the caller check can't settle is
+// a refusal, so an unknown caller never reads as allowed.
+func findReview(roots []string, verb, name string) (draftReview, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return draftReview{}, fmt.Errorf("niwa: error: the working directory can't be read: %w", err)
+	}
+	if err := refuseStagedReviewCaller(roots, cwd); err != nil {
+		return draftReview{}, err
+	}
+	m, found, err := resolveReview(roots, verb, name)
+	if err != nil {
+		return draftReview{}, err
+	}
+	if !found {
+		return draftReview{}, unknownReviewRefusal(verb, name)
+	}
+	home, err := watchHomeDir()
+	if err != nil {
+		return draftReview{}, err
+	}
+	instance := reviewCandidate(m).InstancePath
+	if instance == "" {
+		return draftReview{}, refuseReview(clidoc.ReasonDraftUnsafePath, "the staged record of %s names no instance directly under its workspace; nothing was captured", m.Record.Handle)
+	}
+	return draftReview{match: m, home: home, instance: instance}, nil
+}
+
+// lockedReview is a review whose instance lock is held, with its staged
+// record read again under the lock.
+type lockedReview struct {
+	rec     watch.StagedRecord
+	release func()
+}
+
+// lock takes t's instance lock, as a continuation takes it, and reads the
+// staged record again under it, so the commit a draft is for can't move
+// while the command runs. It refuses a record that changed since the lookup,
+// names no pull request, or may not be for the commit under review.
+func (t draftReview) lock(verb, name string) (lockedReview, error) {
+	m := t.match
+	release, err := takeInstanceLock(t.instance, verb)
+	if errors.Is(err, workspace.ErrLockHeld) {
+		return lockedReview{}, refuseReview(clidoc.ReasonInstanceLocked, "cannot open %s: %s; try again once it finishes", m.Record.Handle, instanceLockReason(err))
+	}
+	if err != nil {
+		return lockedReview{}, fmt.Errorf("niwa: error: cannot open %s: %s", m.Record.Handle, instanceLockReason(err))
+	}
+	fail := func(err error) (lockedReview, error) {
+		release()
+		return lockedReview{}, err
+	}
+	rec, err := watch.LoadStagedRecord(m.Root, m.Record.Handle)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Discarded, or pruned by a pass, between the lookup and the lock.
+		return fail(unknownReviewRefusal(verb, name))
+	}
+	if err != nil {
+		return fail(fmt.Errorf("niwa: error: the staged record of %s can't be read: %w", m.Record.Handle, err))
+	}
+	if rec.InstancePath != m.Record.InstancePath {
+		return fail(refuseReview(clidoc.ReasonDraftNotCurrent, "the review %s was staged again meanwhile; run this again", m.Record.Handle))
+	}
+	if !watch.ValidGitHubOwner(rec.Owner) || !watch.ValidGitHubRepo(rec.Repo) || rec.Number < 1 {
+		return fail(fmt.Errorf("niwa: error: the staged record of %s names no pull request", rec.Handle))
+	}
+	if err := checkReviewCurrent(rec); err != nil {
+		return fail(err)
+	}
+	return lockedReview{rec: rec, release: release}, nil
+}
+
 // capturedFor reports whether c was captured for the pull request and commit
 // rec names now.
 func capturedFor(c reviewdraft.Captured, rec watch.StagedRecord) bool {
@@ -255,6 +299,7 @@ func newWatchReviewDoc(rec watch.StagedRecord, c reviewdraft.Captured, instanceD
 		Title: watch.CleanTitle(rec.Title), Commit: c.Commit, Account: c.Account,
 		Verdict: c.Verdict, SuggestedVerdict: c.SuggestedVerdict,
 		Body: c.Body, Comments: comments, Digest: c.Approval().Digest(),
+		Check:         reviewCheckDoc(reviewdraft.CheckText(c.Body, c.Comments)),
 		CapturedAt:    c.CapturedAt.UTC().Format(time.RFC3339),
 		InstanceDraft: instanceDraft,
 		ReviewNeed:    clidoc.ReviewNeed{State: clidoc.ReviewNeedUnknown},
@@ -272,11 +317,13 @@ func newWatchReviewDoc(rec watch.StagedRecord, c reviewdraft.Captured, instanceD
 func printWatchReview(out io.Writer, doc clidoc.WatchReview) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "pull request: %s/%s#%d\n", doc.Owner, doc.Repository, doc.Number)
-	if doc.Title != "" {
-		fmt.Fprintf(&b, "title: %s\n", doc.Title)
+	// The title and the login come from GitHub: cleaned again here, at the
+	// terminal, whatever built the document.
+	if title := watch.CleanTitle(doc.Title); title != "" {
+		fmt.Fprintf(&b, "title: %s\n", title)
 	}
 	fmt.Fprintf(&b, "commit: %s\naccount: %s\nverdict: %s (the draft suggests %s)\ndigest: %s\n",
-		doc.Commit, doc.Account, doc.Verdict, doc.SuggestedVerdict, doc.Digest)
+		doc.Commit, watch.CleanTitle(doc.Account), doc.Verdict, doc.SuggestedVerdict, doc.Digest)
 	switch doc.InstanceDraft {
 	case clidoc.InstanceDraftNewer:
 		b.WriteString("the instance draft is newer than the captured copy; --recapture replaces the copy\n")
@@ -296,11 +343,102 @@ func printWatchReview(out io.Writer, doc clidoc.WatchReview) error {
 			}
 			from = fmt.Sprintf("%d%s to ", *c.StartLine, side)
 		}
-		fmt.Fprintf(&b, "comment on %s, line %s%d %s:\n", c.Path, from, c.Line, c.Side)
+		fmt.Fprintf(&b, "comment on %s, line %s%d %s:\n", watch.CleanTitle(c.Path), from, c.Line, c.Side)
 		writeMargined(&b, c.Body)
 	}
+	writeReviewCheck(&b, doc.Check)
 	_, err := io.WriteString(out, b.String())
 	return err
+}
+
+// writeReviewCheck prints the check block. Its lines carry no margin, and
+// every body line does, so no line of the text can pass for one of these.
+// Every value in it is one niwa built from a narrow pattern.
+func writeReviewCheck(b *strings.Builder, c clidoc.ReviewCheck) {
+	b.WriteString("check before sending:\n")
+	n := len(c.Links) + len(c.Mentions) + len(c.References) + len(c.Hidden) +
+		len(c.Suggestions) + len(c.SlashCommands) + len(c.HighEntropy)
+	if n == 0 {
+		b.WriteString("  nothing to check\n")
+		return
+	}
+	at := func(p clidoc.ReviewCheckPlace) string { return fmt.Sprintf("(%s, line %d)", p.Where, p.Line) }
+	for _, l := range c.Links {
+		host := l.Host
+		if host == "" {
+			host = "a host niwa can't read"
+		}
+		verb := "link to"
+		if l.Kind == reviewdraft.LinkKindImage {
+			verb = "image from"
+		}
+		fmt.Fprintf(b, "  %s %s %s\n", verb, host, at(l.ReviewCheckPlace))
+	}
+	for _, m := range c.Mentions {
+		what := "mention"
+		if m.Team {
+			what = "team mention"
+		}
+		fmt.Fprintf(b, "  %s %s %s\n", what, m.Name, at(m.ReviewCheckPlace))
+	}
+	for _, r := range c.References {
+		fmt.Fprintf(b, "  reference %s %s\n", r.Name, at(r.ReviewCheckPlace))
+	}
+	for _, h := range c.Hidden {
+		what := map[string]string{
+			reviewdraft.HiddenHTMLComment:    "HTML comment GitHub hides",
+			reviewdraft.HiddenDetails:        "collapsed details block",
+			reviewdraft.HiddenLinkDefinition: "link definition GitHub hides",
+		}[h.Kind]
+		fmt.Fprintf(b, "  %s %s\n", what, at(h.ReviewCheckPlace))
+	}
+	for _, s := range c.Suggestions {
+		fmt.Fprintf(b, "  suggestion block, which GitHub offers to apply under your name %s\n", at(s))
+	}
+	for _, s := range c.SlashCommands {
+		fmt.Fprintf(b, "  line starting with the slash command %s %s\n", s.Name, at(s.ReviewCheckPlace))
+	}
+	for _, e := range c.HighEntropy {
+		fmt.Fprintf(b, "  high-entropy run of %d characters at column %d %s\n", e.Length, e.Column, at(e.ReviewCheckPlace))
+	}
+	if c.ConfirmEntropy {
+		b.WriteString("  sending asks you to confirm the high-entropy runs on their own\n")
+	}
+}
+
+// reviewCheckDoc is c as the document carries it.
+func reviewCheckDoc(c reviewdraft.Check) clidoc.ReviewCheck {
+	place := func(p reviewdraft.CheckPlace) clidoc.ReviewCheckPlace { return clidoc.ReviewCheckPlace(p) }
+	names := func(ns []reviewdraft.CheckName) []clidoc.ReviewCheckName {
+		out := make([]clidoc.ReviewCheckName, 0, len(ns))
+		for _, n := range ns {
+			out = append(out, clidoc.ReviewCheckName{ReviewCheckPlace: place(n.CheckPlace), Name: n.Name, Team: n.Team})
+		}
+		return out
+	}
+	doc := clidoc.ReviewCheck{
+		Links:          make([]clidoc.ReviewCheckLink, 0, len(c.Links)),
+		Mentions:       names(c.Mentions),
+		References:     names(c.References),
+		Hidden:         make([]clidoc.ReviewCheckHidden, 0, len(c.Hidden)),
+		Suggestions:    make([]clidoc.ReviewCheckPlace, 0, len(c.Suggestions)),
+		SlashCommands:  names(c.SlashCommands),
+		HighEntropy:    make([]clidoc.ReviewCheckEntropy, 0, len(c.HighEntropy)),
+		ConfirmEntropy: c.ConfirmEntropy,
+	}
+	for _, l := range c.Links {
+		doc.Links = append(doc.Links, clidoc.ReviewCheckLink{ReviewCheckPlace: place(l.CheckPlace), Kind: l.Kind, Host: l.Host})
+	}
+	for _, h := range c.Hidden {
+		doc.Hidden = append(doc.Hidden, clidoc.ReviewCheckHidden{ReviewCheckPlace: place(h.CheckPlace), Kind: h.Kind})
+	}
+	for _, s := range c.Suggestions {
+		doc.Suggestions = append(doc.Suggestions, place(s))
+	}
+	for _, e := range c.HighEntropy {
+		doc.HighEntropy = append(doc.HighEntropy, clidoc.ReviewCheckEntropy{ReviewCheckPlace: place(e.CheckPlace), Column: e.Column, Length: e.Length})
+	}
+	return doc
 }
 
 func writeMargined(b *strings.Builder, text string) {

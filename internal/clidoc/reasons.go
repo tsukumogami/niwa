@@ -333,10 +333,10 @@ var reasons = []Reason{
 
 	// niwa watch draft's word for a draft it found but can't read.
 	{ReasonDraftUnreadable, "The review's draft file is there but can't be read; nothing of it is printed, and the command exits 8."},
-	{ReasonDraftMissing, "The review's instance holds no watch-review-draft.json yet."},
-	{ReasonDraftUnsafePath, "The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; nothing was written."},
-	{ReasonDraftInvalid, "The draft isn't a niwa.review-draft/v1 document for the commit under review; the detail names the field, and nothing was written."},
-	{ReasonDraftNotCurrent, "The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, or the review session is still working or niwa can't tell; the detail says which and what to do."},
+	{ReasonDraftMissing, "The review's instance holds no watch-review-draft.json yet; for edit, no copy has been captured, and edit never captures one."},
+	{ReasonDraftUnsafePath, "The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; for edit, the file the editor saved is a link, a hard link or not the user's; nothing was written."},
+	{ReasonDraftInvalid, "The draft isn't a niwa.review-draft/v1 document for the commit under review, holds a character outside the allowlist, or is over a cap; the detail names the field, and for a character its line and column, and nothing was written."},
+	{ReasonDraftNotCurrent, "The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, the review session is still working or niwa can't tell, or the copy changed while edit's editor was open; the detail says which and what to do."},
 	{ReasonCallerInStagedInstance, "The command runs in a staged session, in or under a staged instance, or in a niwa watch review's own session, or niwa can't rule that out."},
 }
 
