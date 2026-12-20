@@ -164,11 +164,21 @@ type classifier struct {
 	chain *syntax.BinaryCmd
 	cond  int
 	// lead holds while the walk is in the line's leading segment: every
-	// command so far was a cd, pushd or popd of literal words or a trusted
+	// command so far was a cd, pushd or popd of literal words, quoted or
+	// not (quotedLit), or a trusted
 	// source (keepsDir), with no assignment or redirection, outside any
 	// compound command but an && or || list. Only a source there keeps
 	// the directory: nothing before it can have written the file.
 	lead bool
+	// envSource is set while walkCall dispatches such a source: the file
+	// sets the environment but not HOME, so ~ and $HOME stay known after it.
+	envSource bool
+	// readHome: the words being read are a path on the line itself, so a
+	// plain $HOME is the home directory (withHome). homeUnsure: the line may
+	// have changed HOME where the walk doesn't follow it, so no later $HOME
+	// is read (noteHome).
+	readHome   bool
+	homeUnsure bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -214,7 +224,9 @@ func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
-		Writes:     dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
+		Writes: dedupe(c.writes, func(x WriteTarget) string {
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar)
+		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
 		}),
@@ -511,8 +523,12 @@ type scope struct {
 	aliases  map[string]*alias
 	dir      string
 	dirKnown bool
-	tags     map[string]bool // tags the line creates with git tag
-	gitCfg   map[string]string
+	// homeAt is where a cd or pushd to a $HOME directory left the line, set
+	// while dirKnown is false: a relative write target is recorded there too
+	// (addHomeAt). Any other move clears it.
+	homeAt string
+	tags   map[string]bool // tags the line creates with git tag
+	gitCfg map[string]string
 	// cfgUnknown: git may run with configuration this scope can't see, as
 	// in a function body the line calls after setting GIT_CONFIG_*.
 	cfgUnknown bool
@@ -548,8 +564,9 @@ type scope struct {
 	// sourced: the reason a relative write target is unresolved, not
 	// matched by pattern only as one after cd "$X" is: the line sourced a
 	// file (ReasonSourced), or ran eval text, a trap handler or a function
-	// that changes directory or sources a file (ReasonMovedDir), and no cd
-	// to a known directory has come since. "" when neither holds.
+	// that changes directory or sources a file (ReasonMovedDir), or made a
+	// move past what it went through (backToUnfollowed), and no cd to a
+	// known directory has come since. "" when none holds.
 	sourced string
 	// sourcedEver: the first such reason since the line started, never
 	// cleared. cd -, cd ~-, popd and a pushd that rotates the stack go back
@@ -662,6 +679,15 @@ func (s *scope) noteWrite(name string) {
 	}
 }
 
+// noteEnvSource records a sourced file that only sets the environment
+// (keepsDir): it may write any variable but HOME.
+func (s *scope) noteEnvSource() {
+	s.markGHMoved()
+	for _, name := range []string{"PWD", "OLDPWD", "DIRSTACK"} {
+		s.noteWrite(name)
+	}
+}
+
 // markGHMoved sets ghMoved here and in every scope this one was copied
 // from.
 func (s *scope) markGHMoved() {
@@ -695,7 +721,7 @@ func (s *scope) goTo(d dirState) {
 // the walker never knew (after cd "$X") is a move past what it followed.
 func (s *scope) goBack(d dirState) {
 	if !d.known && d.sourced == "" {
-		s.backToUnfollowed()
+		s.backToUnfollowed(true)
 		return
 	}
 	s.goTo(d)
@@ -746,6 +772,7 @@ func (s *scope) childScope() *scope {
 	// A new process starts with an empty stack and an OLDPWD the walker
 	// doesn't follow.
 	n.oldSet, n.stack, n.stackBroken = false, nil, false
+	n.homeAt = "" // only the line's own writes are read there
 	return n
 }
 
@@ -804,6 +831,7 @@ func (s *scope) clone() *scope {
 		aliases:  make(map[string]*alias, len(s.aliases)),
 		dir:      s.dir,
 		dirKnown: s.dirKnown,
+		homeAt:   s.homeAt,
 		// Tags are shared, not copied: a tag a subshell or a prefixed
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
@@ -904,9 +932,10 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	// Text a command runs (eval, alias text, a trap) isn't part of the
 	// && list that command is on: its own moves aren't the list's.
-	outerChain := c.chain
-	c.chain = nil
-	defer func() { c.chain = outerChain }()
+	// Nor is it a path on the line, where $HOME is read.
+	outerChain, outerHome := c.chain, c.readHome
+	c.chain, c.readHome = nil, false
+	defer func() { c.chain, c.readHome = outerChain, outerHome }()
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
@@ -1099,6 +1128,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	for _, r := range s.Redirs {
 		// stdinFd: the redirect is on standard input (no number, or 0).
 		stdinFd := r.N == nil || r.N.Value == "0"
+		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
+			// {NAME}>f sets NAME to the descriptor bash opens.
+			c.noteHome(strings.Trim(r.N.Value, "{}"))
+		}
 		switch r.Op {
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
@@ -1109,6 +1142,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				} else if info.literal && v != "" {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
+				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
 			if r.Op == syntax.RdrInOut && stdinFd {
 				// <> opens the file for reading too: its contents aren't
@@ -1136,6 +1170,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				} else if info.literal && v != "" && v != "-" && !isDigits(v) {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
+				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.Hdoc, syntax.DashHdoc:
 			if r.Hdoc != nil {
@@ -1484,7 +1519,8 @@ func (c *classifier) loop(sc *scope, body func(*scope)) {
 }
 
 // loseDir records a directory change the walker doesn't follow, for reason
-// (ReasonSourced or ReasonMovedDir): the directory is unknown, and a later
+// (ReasonSourced, ReasonMovedDir or ReasonMovedJoined, each of which
+// moveRank ranks): the directory is unknown, and a later
 // relative write target is unresolved until a cd to a known directory. The
 // move may also have changed the previous directory and the stack.
 func (s *scope) loseDir(reason string) {
@@ -1492,6 +1528,7 @@ func (s *scope) loseDir(reason string) {
 	if s.sourcedEver == "" {
 		s.sourcedEver = reason
 	}
+	s.homeAt = ""
 	s.forgetMoves()
 }
 
@@ -1501,10 +1538,16 @@ func (s *scope) loseDir(reason string) {
 // a directory the walker doesn't know, which may be any the line was in, a
 // protected one included. A later relative write target is unresolved: for the first
 // sourced file or other unfollowed move earlier in the line when there was
-// one, for ReasonMovedDir otherwise.
-func (s *scope) backToUnfollowed() {
+// one, and otherwise for ReasonMovedJoined when the move follows another on
+// one list of plain commands joined by && (classifier.chain, oldSet), or
+// ReasonMovedDir.
+func (s *scope) backToUnfollowed(joined bool) {
 	why := s.sourcedEver
-	if why == "" {
+	switch {
+	case why != "":
+	case joined:
+		why = ReasonMovedJoined
+	default:
 		why = ReasonMovedDir
 	}
 	s.loseDir(why)
@@ -1533,6 +1576,9 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
 		dst.dirKnown = false
+	}
+	if after.homeAt != entry.homeAt {
+		dst.homeAt = ""
 	}
 	// A pass that changes the previous directory or the stack leaves either
 	// unknown for the next pass and after the loop.
@@ -1616,6 +1662,7 @@ func (c *classifier) funcScope(sc *scope) *scope {
 	n.vars = map[string]string{}
 	n.broken = false
 	n.dirKnown = false
+	n.homeAt = ""
 	n.homeWritten = true
 	n.pwdWritten = true
 	if c.funcCfgUnknown {
@@ -2334,6 +2381,7 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 	// A quoted or expanded NAME=value can set any variable, IFS included.
 	// A literal one ("v=text") assigns its text, for arithVerdict.
 	c.ifsSet = true
+	c.noteHome(v)
 	if name, val, ok := strings.Cut(v, "="); ok && info.literal {
 		name, _, _ = strings.Cut(name, "[")
 		c.noteValue(name, val)
@@ -3198,12 +3246,17 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	if t, ok := indirectName(p, sc); ok {
 		return sc.lookup(t)
 	}
-	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
-		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
-		zshPrefixed(p) {
+	name, ok := plainName(p)
+	if !ok {
 		return "", false
 	}
-	return sc.lookup(p.Param.Value)
+	if v, ok := sc.lookup(name); ok {
+		return v, true
+	}
+	if c.readHome && name == "HOME" {
+		return c.homeDir(sc)
+	}
+	return "", false
 }
 
 // probeParam is what a parameter stands for in a probe (probeWrites): a
