@@ -272,7 +272,8 @@ func TestSourceInspect_GzipBombRejected(t *testing.T) {
 
 	// The stream must really inflate past the cap, intact, or the command
 	// below could fail on a corrupt stream instead of on the cap. Reading
-	// it to the end checks its CRC and length too.
+	// it to the end checks its CRC and length too. It costs one inflate of
+	// 501 MiB, about what the command below spends reaching its cap.
 	gz, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)

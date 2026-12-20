@@ -90,6 +90,9 @@ func buildGitTemplate() (string, string, error) {
 	}
 	// Read-only, directories included, so a test that wrote into the template
 	// by mistake would fail there instead of changing every later test's copy.
+	// Permissions don't bind root, so under root this is no guard; no test is
+	// handed the template's path, which is what keeps it unchanged, and
+	// TestSharedGitRepoCopiesAreIndependent checks a copy can't reach it.
 	if err := setTreeWritable(dir, false); err != nil {
 		return "", "", err
 	}
@@ -163,6 +166,8 @@ func copyGitTemplate(t *testing.T, dir string) string {
 		t.Fatalf("copying the shared bare repository: %v", err)
 	}
 	// The clone's config is the one file that names a path: its origin.
+	// TestSharedGitRepoCopiesAreIndependent checks no other file in a copy
+	// names the template.
 	config := filepath.Join(dir, ".git", "config")
 	data, err := os.ReadFile(config)
 	if err != nil {
@@ -180,4 +185,76 @@ func copyGitTemplate(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return head
+}
+
+// TestSharedGitRepoCopiesAreIndependent shows a test can't change the shared
+// repository for another: a copy takes a commit and a push to its own bare
+// copy, no file in a copy names the template, a second copy still holds the
+// template's commit, and the template refuses a write.
+func TestSharedGitRepoCopiesAreIndependent(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	root := t.TempDir()
+	a := filepath.Join(root, "a")
+	head := scanInitGitRepoForCLITest(t, a)
+	tmpl, _, err := gitTemplateRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(data), tmpl) {
+			t.Errorf("%s names the shared repository's path", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(a, "README.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatalf("a copy should be writable: %v", err)
+	}
+	gitRunForCLITest(t, a, "commit", "-am", "change")
+	gitRunForCLITest(t, a, "push", "origin", "main")
+	if got := revParseForCLITest(t, a+".bare", "main"); got == head {
+		t.Fatalf("the push didn't reach the copy's own bare repository")
+	}
+
+	b := filepath.Join(root, "b")
+	if got := scanInitGitRepoForCLITest(t, b); got != head {
+		t.Fatalf("second copy's commit = %s, want %s", got, head)
+	}
+	for _, repo := range []string{b, b + ".bare", filepath.Join(tmpl, "app"), filepath.Join(tmpl, "app.bare")} {
+		if got := revParseForCLITest(t, repo, "main"); got != head {
+			t.Errorf("%s main = %s, want the shared commit %s", repo, got, head)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(b, "README.md"))
+	if err != nil || string(data) != "hello\n" {
+		t.Errorf("second copy's README.md = %q, %v; want the shared content", data, err)
+	}
+
+	if os.Geteuid() != 0 {
+		if err := os.WriteFile(filepath.Join(tmpl, "app", "README.md"), []byte("x\n"), 0o644); err == nil {
+			t.Errorf("the shared repository took a write")
+		}
+	}
+}
+
+func revParseForCLITest(t *testing.T, dir, rev string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", rev).Output()
+	if err != nil {
+		t.Fatalf("git -C %s rev-parse %s: %v", dir, rev, err)
+	}
+	return strings.TrimSpace(string(out))
 }
