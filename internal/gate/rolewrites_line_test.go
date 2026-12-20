@@ -413,6 +413,12 @@ func TestRoleWritesVariableForms(t *testing.T) {
 			"printf 'x%' > H/a",
 			"printf \"$F\" x > H/a",
 			"printf $F x > H/a",
+			"printf \"%d\\n\" 'a[0]' > H/a",
+			"printf \"\\%d\" 1 > H/a",
+			"printf \"%\\s\" x > H/a",
+			"printf \"%s$F\\n\" x > H/a",
+			"printf \"%\\\nd\" 1 > H/a",
+			"printf \"%s\\n\"x y > H/a",
 		},
 	} {
 		inHooks(lines, func(cmd string) {
@@ -425,6 +431,8 @@ func TestRoleWritesVariableForms(t *testing.T) {
 		"echo ${X}[a] > H/a",
 		"printf '%s=%q %b%%\\n' \"$A\" ${B} c > H/a",
 		"printf 'x\\n' > H/a",
+		"printf \"%s\\n\" \"$X\" > H/a",
+		"printf \"%s=\\\"%b\\\"\\t%%\\\\ \\$X\\n\" a b > H/a",
 		"cat > H/a <<EOF\n$X ${Y}\nEOF",
 		"cat > H/a <<'EOF'\n${X:-y}\nEOF",
 	}, func(cmd string) {
@@ -557,6 +565,8 @@ func TestRoleWritesOffTheList(t *testing.T) {
 		"echo x > H/a.sh 2> err.log",
 		"echo x > H/a.sh > H/b.sh",
 		"printf -v x y > H/a.sh",
+		"printf \"-v\" x y > H/a.sh",
+		"printf \"\\\n-v\" x y > H/a.sh",
 		// A copy into a directory under a name no role writes.
 		"cp s1/.mcp.json H/",
 		"cp s1/.mc* H/",
@@ -638,6 +648,55 @@ func TestRoleWritesDashes(t *testing.T) {
 		if v.Rule != "role:upkeep" {
 			t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
 		}
+	})
+}
+
+// A copy into a directory that isn't lifted itself (it holds a link or a
+// protected name, or is the .niwa directory) is refused with the way out:
+// the destination file, which is lifted, written in full. A backslash in
+// double quotes is accepted in a printf format only.
+func TestRoleWritesCopyIntoHeldDirectory(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	for _, dir := range []string{hooksRel, ".niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks"} {
+		d := filepath.Join(inst, filepath.FromSlash(dir), "n")
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("pre.sh", filepath.Join(d, "post.sh")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inHooks([]string{
+		"cp a.sh H/n/",
+		"cp a.sh H/n",
+		"cp a.sh b.sh H/n/",
+		"cp -R tmpl H/n",
+		"install -m 755 a.sh H/n/",
+		"ln -s ../a.sh H/n/",
+		"mv H/pre.sh H/n/",
+		"cp -- \"$SRC\" H/n/",
+		"cd H && cp ../../../../a.sh n/",
+	}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, b)
+		wantVerdict(t, cmd, v, VerdictDeny, "write the destination file in full", "in the role's entries")
+	})
+	wantVerdict(t, "the .niwa directory", decideWrite(t, "cp a.sh public/dot-niwa/.niwa/", inst, env, b), VerdictDeny, "write the destination file in full")
+	inHooks([]string{"cp a.sh H/n/a.sh", "cp -R tmpl H/n/tmpl"}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictNone)
+	})
+	// Naming the file doesn't help where no role lifts that either.
+	for _, cmd := range []string{
+		"rm -rf public/dot-niwa/.niwa/hooks/n",
+		"cp s1/.mcp.json public/dot-niwa/.niwa/hooks/n/",
+		"cp a.sh .niwa/",
+		"cp -- \"$SRC\" .niwa/",
+		"cp a.sh public/dot-niwa/.niwa/hooks/n/post.sh/../",
+	} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "no role lifts")
+	}
+	inHooks([]string{"tee \"H/a\\b\" < x", "cp \"a\\b\" x H/z"}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "not spelled out")
 	})
 }
 

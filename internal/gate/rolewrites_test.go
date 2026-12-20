@@ -164,13 +164,16 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 		"ln -s " + filepath.Join(inst, ".niwa") + " public/dot-niwa/.niwa/hooks/li && echo x > public/dot-niwa/.niwa/hooks/li/authority.json",
 		"rm -rf public/dot-niwa/.niwa/hooks/held",
 		"rm -rf public/dot-niwa/.niwa/hooks",
-		"cp -r src public/dot-niwa/.niwa/hooks",
 		"echo x > public/dot-niwa/.niwa/hooks/linked",
 		"echo x > public/dot-niwa/.niwa/hooks/to-anchor/authority.json",
 		"rm -rf public/dot-niwa/.niwa",
 	} {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictDeny, "no role lifts")
+	}
+	// A copy into a directory holding one, which names the file instead.
+	for _, cmd := range []string{"cp -r src public/dot-niwa/.niwa/hooks", "cp a.sh public/dot-niwa/.niwa/hooks/held"} {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "write the destination file in full")
 	}
 	// The same nested path after a copy or move that could put a link on its
 	// way: the line is refused before the path is.
