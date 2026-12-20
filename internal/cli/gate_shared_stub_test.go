@@ -85,8 +85,11 @@ func TestGateSharedToolStubRunsAProgram(t *testing.T) {
 }
 
 // TestGateDebuggerProgramArguments: lldb passes the program every word after
-// it, and those after --; a command lldb or gdb runs at start-up can give the
-// program other arguments, so a gated program's arguments are unknown then;
+// it, and those after --; a command given inline that lldb or gdb runs at
+// start-up and that sets the program's arguments (run, r, start or starti
+// with words after it, process launch with them, settings on
+// target.run-args, set args) leaves a gated program's arguments unknown,
+// whatever form its option is written in, and any other command doesn't;
 // and lldb's -O, -k, --one-line-before-file and --one-line-on-crash run shell
 // text as -o does.
 func TestGateDebuggerProgramArguments(t *testing.T) {
@@ -124,16 +127,37 @@ func TestGateDebuggerProgramArguments(t *testing.T) {
 		"lldb -b -o 'run push --force origin main' /usr/bin/git",
 		"lldb -o 'process launch -- push --force origin main' git",
 		"lldb -o 'settings set target.run-args push --force origin main' -o run git",
-		"lldb -s cmds.txt gh",
-		"lldb --source cmds.txt -- gh",
-		"lldb -ob git",
+		"lldb -o 'settings append target.run-args --force' -o run -- git push origin main",
+		"lldb -bo 'run push --force origin main' git",
+		"lldb -o'run push --force origin main' git",
+		"lldb --one-line='run push --force origin main' git",
+		"lldb -o '  run  push --force origin main' git",
+		"lldb -o 'r push --force origin main' git",
 		"gdb -ex 'run push --force origin main' git",
-		"gdb -x cmds.gdb --args gh pr view 12",
-		"gdb --eval-command=run git",
+		"gdb --eval-command='run push --force origin main' git",
+		"gdb -ex 'start push --force origin main' git",
+		"gdb -ex 'set args push --force origin main' -ex run git",
+		"gdb -iex 'set args push --force origin main' --args git",
 	} {
 		wantVerdict(t, c, run(c), gate.VerdictDeny, "unresolved")
 	}
 	for _, c := range []string{
+		// Commands that leave the program's arguments as given, and files of
+		// commands, which aren't read.
+		"gdb -ex r --args python3 -m pytest",
+		"gdb -batch -ex run -ex bt --args python3 x.py",
+		"lldb -b -o run -- python3 x.py",
+		"lldb -o 'breakpoint set -n main' -- python3 x.py",
+		"gdb -ex run --args node app.js",
+		"lldb -o run -- ruby x.rb",
+		"gdb -ex run --args env FOO=1 ./app",
+		"gdb -ex run --args nice ./app",
+		"gdb -ex run --args timeout 5 ./app",
+		"lldb -ob git",
+		"gdb --eval-command=run git",
+		"lldb -s cmds.txt gh",
+		"lldb --source cmds.txt -- gh",
+		"gdb -x cmds.gdb --args gh pr view 12",
 		"lldb ./app",
 		"lldb ./app one two",
 		"lldb -b -o run -o bt -- ./app arg",
