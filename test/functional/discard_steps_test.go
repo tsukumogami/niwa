@@ -27,16 +27,19 @@ import (
 // passes.
 func registerDiscardSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I discard "([^"]*)" at a terminal, typing the code shown$`, func(ctx context.Context, args string) error {
-		return iDiscardAtATerminal(ctx, args, "", false)
+		return iDiscardAtATerminal(ctx, args, "", fromRoot)
 	})
 	ctx.Step(`^I discard "([^"]*)" at a terminal, typing "([^"]*)"$`, func(ctx context.Context, args, typed string) error {
-		return iDiscardAtATerminal(ctx, args, typed, false)
+		return iDiscardAtATerminal(ctx, args, typed, fromRoot)
 	})
 	ctx.Step(`^I discard "([^"]*)" from inside the dispatch instance at a terminal$`, func(ctx context.Context, args string) error {
-		return iDiscardAtATerminal(ctx, args, "", true)
+		return iDiscardAtATerminal(ctx, args, "", fromInstance)
+	})
+	ctx.Step(`^I discard "([^"]*)" from a link to the workspace root at a terminal, typing the code shown$`, func(ctx context.Context, args string) error {
+		return iDiscardAtATerminal(ctx, args, "", fromRootLink)
 	})
 	ctx.Step(`^I discard "([^"]*)" at a terminal as a dispatched session, typing any code shown$`, func(ctx context.Context, args string) error {
-		return iDiscardAtATerminal(ctx, args, "", false, "NIWA_CALLER_KEY="+strings.Repeat("5", 64))
+		return iDiscardAtATerminal(ctx, args, "", fromRoot, "NIWA_CALLER_KEY="+strings.Repeat("5", 64))
 	})
 	ctx.Step(`^I discard "([^"]*)" with no controlling terminal$`, iDiscardWithNoControllingTerminal)
 	ctx.Step(`^the dispatch instance has no discard record$`, theDispatchInstanceHasNoDiscardRecord)
@@ -70,13 +73,20 @@ func discardArgs(ctx context.Context, args string) (*testState, string, []string
 // showed.
 var confirmPrompt = regexp.MustCompile(`type (\S+) to [^\n]*: $`)
 
+// The directories a step runs niwa discard from: the workspace root, a symlink
+// to it, or the dispatch instance.
+const (
+	fromRoot = iota
+	fromRootLink
+	fromInstance
+)
+
 // iDiscardAtATerminal runs niwa discard under a pty of its own, so it has a
 // controlling terminal, and answers its confirmation as a person would: it
 // waits for the prompt, then types typed, or the code the prompt shows when
-// typed is empty. inside runs it from the dispatch instance rather than the
-// workspace root, and env is set for this one command. The output is what the
-// terminal showed.
-func iDiscardAtATerminal(ctx context.Context, args, typed string, inside bool, env ...string) error {
+// typed is empty. from is the directory it runs in, and env is set for this
+// one command. The output is what the terminal showed.
+func iDiscardAtATerminal(ctx context.Context, args, typed string, from int, env ...string) error {
 	s, inst, argv, err := discardArgs(ctx, args)
 	if err != nil {
 		return err
@@ -86,8 +96,14 @@ func iDiscardAtATerminal(ctx context.Context, args, typed string, inside bool, e
 	}
 	typed = strings.ReplaceAll(typed, "{instance}", filepath.Base(inst))
 	cwd := s.workspaceRoot
-	if inside {
+	switch from {
+	case fromInstance:
 		cwd = inst
+	case fromRootLink:
+		cwd += "-link"
+		if err := os.Symlink(s.workspaceRoot, cwd); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
 	}
 	quoted := make([]string, len(argv))
 	for i, a := range argv {

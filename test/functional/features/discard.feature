@@ -67,6 +67,16 @@ Feature: niwa discard lets a person release files that keep a unit
     And the output contains "tools/myapp/scratch.txt 14 B"
     And the output does not contain "scratch output"
 
+  # The record is kept under the workspace's own path, the one the reap reads.
+  @critical
+  Scenario: a discard from a link to the workspace counts at a reap from its real path
+    When I discard "{instance} tools/myapp/scratch.txt" from a link to the workspace root at a terminal, typing the code shown
+    Then the exit code is 0
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+    And the kept set holds "tools/myapp/scratch.txt" from the dispatch instance as discarded
+
   @critical
   Scenario: niwa discard with no controlling terminal writes nothing
     When I discard "{instance} tools/myapp/scratch.txt" with no controlling terminal

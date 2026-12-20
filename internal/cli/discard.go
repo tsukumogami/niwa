@@ -139,6 +139,13 @@ func resolveDiscardTarget(root, arg string) (discardTarget, error) {
 		}
 		dir = c.InstancePath
 	}
+	// arg may spell the name another way, through a link or in another letter
+	// case. The record goes under the instance's own name, the one a reap
+	// reads it by.
+	dir, err := workspace.PathUnderRoot(root, dir)
+	if err != nil {
+		return discardTarget{}, fmt.Errorf("niwa: cannot discard: the instance %q names can't be resolved: %w", arg, err)
+	}
 	t := discardTarget{name: filepath.Base(dir), base: removal.Base{Instance: dir}}
 	created, err := removal.InstanceCreated(dir)
 	if err != nil {
