@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // maxCommandWord bounds each word of a label, in characters.
@@ -89,12 +90,13 @@ func parseCmdline(data []byte) []string {
 // program file, or of the word the process was started as when the file isn't
 // known, and the first argument. Each is scrubbed of credentials, escapes and
 // control characters and cut to maxCommandWord characters. Of the argument,
-// and of the word the process was started as, nothing after the first space,
-// colon, = or comma is shown, since what follows can be a value no scrubbing
+// and of the word the process was started as, nothing after the first value
+// mark (valueMarks: a space, colon, =, comma or semicolon, or a full-width
+// colon, = or comma) is shown, since what follows can be a value no scrubbing
 // recognises, and a process can set that word to a title holding anything.
 // Nor is what follows a single dash and one letter (-pVALUE) of the argument,
-// any Unicode dash counting as the dash. Characters that don't show are
-// dropped first, so none can hide the dash. An argument with none of those
+// any Unicode dash counting as the dash. Characters that don't show, and
+// leading combining marks, are dropped first, so none can hide the dash. An argument with none of those
 // marks is shown as it is (a file name, a subcommand), a bare secret among
 // them. No argument is shown after an empty program word. The program file's
 // own name is shown whole, since it names a file on disk, not a value.
@@ -125,14 +127,14 @@ func commandLabel(exe string, argv []string) string {
 
 // programWord is the label's program word when the program file isn't known:
 // the word the process was started as, less a login shell's leading dash,
-// ended at its first space, colon, = or comma, and then its base name. The
+// ended at its first value mark, and then its base name. The
 // cut comes before the base name, so a path inside a title can't choose it.
 func programWord(word string) string {
 	word = ScrubEvidence(dropInvisible(word), math.MaxInt)
 	word = strings.TrimPrefix(strings.TrimSpace(word), "-")
 	cut := ""
-	if i := strings.IndexAny(word, valueMarks); i >= 0 {
-		word, cut = word[:i], word[i:i+1]+"..."
+	if i, n := valueMarkAt(word); i >= 0 {
+		word, cut = word[:i], word[i:i+n]+"..."
 	}
 	if word == "" {
 		return ""
@@ -140,13 +142,25 @@ func programWord(word string) string {
 	return capWord(filepath.Base(word) + cut)
 }
 
-// valueMarks are the characters after which a word may hold a value.
-const valueMarks = " :=,"
+// valueMarks are the characters after which a word may hold a value: the
+// space, colon, =, comma and semicolon, and the full-width colon, = and comma.
+const valueMarks = " :=,;\uff1a\uff1d\uff0c"
+
+// valueMarkAt returns the byte offset and length of s's first value mark, or
+// -1 when it has none.
+func valueMarkAt(s string) (int, int) {
+	i := strings.IndexAny(s, valueMarks)
+	if i < 0 {
+		return -1, 0
+	}
+	_, n := utf8.DecodeRuneInString(s[i:])
+	return i, n
+}
 
 // cutAtValue ends s after its first value mark, with "..." for what is cut.
 func cutAtValue(s string) string {
-	if i := strings.IndexAny(s, valueMarks); i >= 0 {
-		return s[:i+1] + "..."
+	if i, n := valueMarkAt(s); i >= 0 {
+		return s[:i+n] + "..."
 	}
 	return s
 }
@@ -170,13 +184,16 @@ func isDash(r rune) bool {
 // aren't UTF-8, format characters (zero-width and bidirectional ones among
 // them), variation selectors, the blank fillers Unicode marks as ignorable,
 // and the braille blank (U+2800), which Unicode doesn't mark but which shows
-// as nothing. Control characters and white space are ScrubEvidence's to turn
-// into spaces.
+// as nothing. It also drops the combining marks (nonspacing and enclosing) at
+// the start of s, which have no letter to sit on there and can hide an
+// option's dash; one later in s stays with its letter. Control characters and
+// white space are ScrubEvidence's to turn into spaces.
 func dropInvisible(s string) string {
-	return strings.Map(func(r rune) rune {
+	s = strings.Map(func(r rune) rune {
 		if r == '\u2800' || unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 			return -1
 		}
 		return r
 	}, strings.ToValidUTF8(s, ""))
+	return strings.TrimLeftFunc(s, func(r rune) bool { return unicode.In(r, unicode.Mn, unicode.Me) })
 }
