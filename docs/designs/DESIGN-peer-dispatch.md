@@ -240,21 +240,22 @@ made has no record at all: it keeps handing out the roles the machine
 configuration gives it and no authority, as today, since a person wrote that
 configuration.
 
-Second, which root record is read. The dispatch id that picks it comes from
-the launcher's instance record in `instanceCap` and from its session mapping
-in `sessionCap`. An instance record edited to name a wider session's dispatch
-would otherwise pick that session's root copy, so an id counts only when the
-root lineage entry under it names the same dispatch and, in its `instance`
-member, the instance the id was read for: the one the dispatch runs in or
-`--parent-from` names, or the one the session mapping names. On a mismatch, or
-with no such entry, the `--no-parent` dispatch is refused with reason
-`past-dispatcher`, even when it asks for nothing: letting it start would lose
-a withheld right to dispatch, which is read from the root copy too. A `niwa
-watch` review has a root record and, on purpose, no lineage entry, so it can't
-start a parentless session. The instance is compared and not the session id,
-since a resume can give a session a new id and the entry keeps the first. As
-today, the cap of the session the caller key identifies is taken too, and the
-narrower of the two decides.
+Second, which root record is read. Today the dispatch id that picks it comes
+from the launcher's instance record in `instanceCap`, which the launcher can
+edit to name a wider session's dispatch, or delete. For `--no-parent` that id
+is never used. `instanceCap` takes the instance the dispatch runs in, or the
+one `--parent-from` names, and finds the dispatch from the workspace root: the
+lineage entry (`workspace.ListLineageEntries`) whose `instance` member is that
+instance. That entry's dispatch id picks the root copy and is the launcher
+dispatch recorded on the link, so an edited or deleted instance record changes
+neither the check, a withheld right to dispatch included, nor the launcher's
+name. When no entry names the instance but it was dispatched or holds a
+record, or more than one entry names it, the launcher may give nothing. A
+`niwa watch` review is such a case: it has a root record and, on purpose, no
+lineage entry, so it can start a parentless session that holds nothing.
+`sessionCap` takes the id from the session mapping, which is kept at the
+workspace root. As today, the cap of the session the caller key identifies is
+taken too, and the narrower of the two decides.
 
 Third, the recheck after provisioning. Today `recheckDispatchAuthority`
 re-reads the policy and reuses the cap read before provisioning, which is
@@ -931,8 +932,8 @@ before parentless dispatch is announced in the guides (step 6).
 ### Phase 2: The option and its errors
 
 - `--no-parent` writes `relation` in all records, reads the launcher's share
-  from its root record, matches that record's id to the launcher's instance
-  through the root lineage entry, rebuilds the cap at the recheck, and records
+  from its root record, finds that record through the root lineage entry for
+  the launcher's instance, rebuilds the cap at the recheck, and records
   grant sources as asked for.
 - Options checked before `config.AuthorityPolicy`; every option mistake
   through `dispatchUsage`; `documentingFlagError` finding a `--json` that
@@ -997,7 +998,7 @@ manual check recorded with its pull request; the PRD lists the full set.
 - A `--no-parent` dispatch asking for a level, named authority, role or tool
   server the launcher may not give is refused as wider than its dispatcher,
   and so is one whose launcher edited its own instance record to claim it or
-  to name another session's dispatch.
+  to name another session's dispatch, or deleted that record.
 - After `merge-pr` is taken from the launcher, with no new dispatch, `niwa
   authority check --point merge-pr` in the parentless session still reports it
   held, and in a child started beside it reports it not held.
@@ -1036,10 +1037,10 @@ child, a launcher that edits its own instance record gains nothing lasting,
 since the child's reads walk up to the root copies. A parentless session is
 never checked against its launcher again, so the launch check is the only
 guard. It reads the launcher's share from the root copy of its record for that
-reason, accepts the id that picks that copy only when the root lineage entry
-ties it to the launcher's instance, refuses the dispatch when the entry
-doesn't, and reads the root copy again after provisioning. A dispatched
-launcher with no readable root copy may give nothing.
+reason, finds that copy through the root lineage entry for the launcher's
+instance and never through an id the instance holds, and reads the root copy
+again after provisioning. A dispatched launcher with no readable root copy, or
+with no lineage entry, may give nothing.
 
 What remains is the workspace root itself. The caller key is matched against
 the session mappings kept there, so a process that could rewrite a mapping,

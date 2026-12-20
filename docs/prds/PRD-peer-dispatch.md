@@ -176,10 +176,9 @@ give sessions a way to start work with more than they may give.
   never from the session's own instance. When those records disagree, or one
   is missing or can't be read, the session reads as a child. The check in R4
   reads what the launcher may give from the root too, never from the record in
-  the launcher's own instance, since no later read repeats the check. An edit
-  to that instance record can't point the check at another session's root
-  record either: when the root's lineage entry doesn't tie that record to the
-  launcher's instance, the dispatch is refused.
+  the launcher's own instance, since no later read repeats the check. Editing
+  or deleting that instance record can't point the check at another session's
+  root record or hide the launcher's own.
 
 ### The readers that mean "reports to" leave it alone
 
@@ -356,9 +355,9 @@ Launch, and after it:
 - [ ] A launcher that edits the authority record in its own instance to add
   `cut-release`, a role or a wider level can't give any of them to a
   parentless session: the dispatch is refused as it would be without the edit.
-  A `--no-parent` dispatch from a launcher that edits that record to name
-  another session's dispatch is refused whatever it asks for, so a launcher
-  that may not dispatch can't start one that way (R6a, R4).
+  The same holds when it edits that record to name the dispatch of a session
+  holding `cut-release`, or deletes it. A launcher that may not dispatch is
+  still refused after either (R6a, R4).
 - [ ] When a person takes `merge-pr` from the launcher while a `--no-parent
   --grant merge-pr` dispatch is provisioning, the dispatch is refused and its
   instance removed (R4).
