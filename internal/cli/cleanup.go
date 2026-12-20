@@ -658,25 +658,25 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 // directory can't be told from the instance's withholds it.
 func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) endedReading {
 	if p.unplaced != "" {
-		return endedReading{Why: p.unplaced, Answer: clidoc.AnswerCouldNotCheck}
+		return endedReading{Why: p.unplaced}
 	}
-	mappings, err := workspace.ListSessionMappings(root)
+	mappings, unread, err := workspace.ReadSessionStore(root)
 	if err != nil {
-		return endedReading{Why: "the session store can't be read again: " + err.Error(), Answer: clidoc.AnswerCouldNotCheck}
+		return endedReading{Why: "the session store can't be read again: " + err.Error()}
 	}
 	var processes func() *removal.Listing
 	if p.onDisk {
 		processes = func() *removal.Listing { return listing }
 	}
-	return readSessionsEnded(root, dir, mappings, oneUnitJobsRoot, processes, time.Now())
+	return readSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now())
 }
 
 // cleanupInstance runs the last checks and then removes. The checks, in
 // order: a process listing, the before-removal gate (told the sessions have
 // ended only once the listing and readSessionsEnded say so), the
-// unpushed-work scan, the linked worktrees' recheck (each one's configuration read again and a
-// fresh status taken), a second process listing and, when claude rm is to
-// remove the agent's entry, the job-directory vet on the row it will act on,
+// unpushed-work scan, the linked worktrees' recheck (each one's configuration
+// read again and a fresh status taken), a second process listing and, when
+// claude rm is to remove the agent's entry, the job-directory vet on the row it will act on,
 // through cc. A check that refuses removes nothing. Only once every check has
 // passed does the removal run: the agent's entry through the guarded claude
 // rm, which refuses a session that is running again, then the linked
@@ -757,7 +757,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if allowed, reason := gate.checkEnded(dir, p.sessionIDs, ended.Ended); !allowed {
 			detail := scrubGateText(reason, maxCleanupGateReasonBytes)
 			if ended.Why != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
-				detail += "; " + withheldReason(ended)
+				detail += "; " + withheldReason(ended.Why)
 			}
 			res, err := refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, detail)
 			return res, withAnswer(err, gateAnswerOf(gate))

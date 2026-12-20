@@ -305,6 +305,18 @@ type unitSteps struct {
 	byName bool
 }
 
+// unreadRecords is why a removal somebody asked for by name withholds the
+// sessions-ended value: a session record in the workspace's store that can't
+// be read, or "". The pass never asks, so one damaged record changes nothing
+// for the automatic reap.
+func (a *passActor) unreadRecords() string {
+	_, unread, err := workspace.ReadSessionStore(a.root)
+	if err != nil {
+		return "the session store can't be read again: " + err.Error()
+	}
+	return unreadRecordsWhy(unread)
+}
+
 // sessionsEnded is the bit a removal hands the gate as
 // NIWA_REMOVE_SESSIONS_ENDED. It reads nothing: it derives the bit from the
 // instance's liveness, as the step's own read left it, and the session ids
@@ -617,20 +629,30 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	gate := steps.gate
 	ids := steps.sessionIDs[t.InstancePath]
 	ended := steps.tellsEnded && sessionsEnded(unit.Liveness, ids, steps.byName)
-	if marked && ended {
+	withheld := ""
+	if ended && steps.byName {
 		// The rule reads a stopped session from its job entry. Whether one is
 		// running now, under its own id or another, is Claude Code's listing
 		// to say, so it is read before the gate hears the sessions ended. The
 		// session step below reads the same listing again.
-		if _, why := a.markedSessions(t); why.Reason != "" {
-			return keepFor(why)
+		if marked {
+			if _, why := a.markedSessions(t); why.Reason != "" {
+				return keepFor(why)
+			}
+		}
+		if withheld = a.unreadRecords(); withheld != "" {
+			ended = false
 		}
 	}
+	allowed, reason := gate.checkEnded(t.InstancePath, ids, ended)
+	if !allowed && withheld != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
+		reason += "; " + withheldReason(withheld)
+	}
 	if marked {
-		if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
+		if !allowed {
 			return disagree(removal.Disagreement{Step: markStepGate, Message: reason})
 		}
-	} else if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
+	} else if !allowed {
 		// The refusal's own line is printed with the pass's other kept
 		// lines, from out.kept, so the line, the count and the unit record
 		// give one answer.

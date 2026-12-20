@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // ---- NIWA_REMOVE_SESSIONS_ENDED ----
@@ -24,8 +25,7 @@ import (
 // gone, and by a retire, cleanup or destroy whose every mapped session reads
 // stopped or gone with no process left in the instance (asked_removal_test.go
 // has those three). Every other step, and every other reading, tells it an
-// empty value. Each test
-// here runs real one-line shell commands as the gate in a scratch workspace
+// empty value. Each test here runs real one-line shell commands as the gate in a scratch workspace
 // and records only the values the tests set.
 
 // endedGate declares a gate under root that records the
@@ -107,6 +107,22 @@ func TestSessionsEnded(t *testing.T) {
 func TestRemovalGateEnded_ReapOfAGoneHookSessionSaysOne(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
+	log := endedGate(t, f.root, 1)
+	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := endedRuns(t, log); len(got) != 1 || got[0] != "[1]" {
+		t.Fatalf("the gate saw %q; want one run with 1\nstderr:\n%s", got, f.stderr.String())
+	}
+}
+
+// A session record the reap can't parse changes nothing for the instances the
+// intact records name: withholding the value for it is for a removal somebody
+// asked for by name.
+func TestRemovalGateEnded_ReapWithADamagedRecordStillSaysOne(t *testing.T) {
+	f := newPassFixture(t)
+	lockTestHome(t)
+	writeTestFile(t, filepath.Join(workspace.SessionsDir(f.root), resumedRunID+".json"), `{"session_id":`)
 	log := endedGate(t, f.root, 1)
 	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -368,7 +384,7 @@ func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 			})
 		}
 	}
-	if want := []string{"cleanup.go:cleanupInstance", "destroy_preflight.go:preflightKept", "pass_act.go:actReap", "pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
+	if want := []string{"cleanup.go:cleanupInstance", "destroy_preflight.go:preflightKept", "pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
 		t.Errorf("checkEnded/askEnded called from %v; want %v", enders, want)
 	}
 	if want := []string{"pass_marked.go:reapOneUnit"}; strings.Join(named, " ") != strings.Join(want, " ") {

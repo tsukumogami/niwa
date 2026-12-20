@@ -95,10 +95,13 @@ func preflightKept(r preflightRun) []destroyKept {
 
 	// The sessions are read first, since what they read decides what the gate
 	// hears; their reasons are listed first too.
-	var mappings []workspace.SessionMapping
+	var (
+		mappings      []workspace.SessionMapping
+		unreadRecords []error
+	)
 	if r.list != nil {
 		var err error
-		mappings, err = workspace.ListSessionMappings(workspaceRoot)
+		mappings, unreadRecords, err = workspace.ReadSessionStore(workspaceRoot)
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
 			why := unplacedMapping(mappings, dir)
@@ -162,12 +165,12 @@ func preflightKept(r preflightRun) []destroyKept {
 			// A session item is already a reason of its own, and says the
 			// sessions haven't been read as ended.
 			if r.list != nil && len(items[dir]) == 0 {
-				ended = readSessionsEnded(workspaceRoot, dir, mappings, r.jobsRoot, processes, time.Now())
+				ended = readSessionsEnded(workspaceRoot, dir, mappings, unreadRecords, r.jobsRoot, processes, time.Now())
 			}
 			if allowed, reason := gate.checkEnded(dir, ids[dir], ended.Ended); !allowed {
 				answer := gateAnswerOf(gate)
 				if ended.Why != "" && answer == clidoc.AnswerHeld {
-					reason += "; " + withheldReason(ended)
+					reason += "; " + withheldReason(ended.Why)
 				}
 				items[dir] = append(items[dir], preflightItem{Check: removal.CheckGate, Reason: reason, Answer: answer})
 			}

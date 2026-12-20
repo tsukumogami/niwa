@@ -37,6 +37,14 @@ type askedRemoval struct {
 	runs string
 	// seen logs the NIWA_REMOVE_SESSIONS_ENDED of every ask.
 	seen string
+	// script is the pre-removal command's script.
+	script string
+}
+
+// replaceCommand makes the pre-removal command run body instead.
+func (f askedRemoval) replaceCommand(t *testing.T, body string) {
+	t.Helper()
+	writeTestFile(t, f.script, body+"\n")
 }
 
 func newAskedRemoval(t *testing.T) askedRemoval {
@@ -63,8 +71,8 @@ func newAskedRemoval(t *testing.T) askedRemoval {
 	f.seen = filepath.Join(dir, "seen.log")
 	writeTestFile(t, filepath.Join(f.runs, askedRun, "state"), "implementation\n")
 	writeTestFile(t, filepath.Join(f.runs, askedRun, "log"), "entry\nanalysis\nimplementation\n")
-	script := filepath.Join(dir, "needed.sh")
-	writeTestFile(t, script, fmt.Sprintf(`printf '[%%s]\n' "${NIWA_REMOVE_SESSIONS_ENDED-unset}" >> '%s'
+	f.script = filepath.Join(dir, "needed.sh")
+	writeTestFile(t, f.script, fmt.Sprintf(`printf '[%%s]\n' "${NIWA_REMOVE_SESSIONS_ENDED-unset}" >> '%s'
 if [ ! -r '%s/%s/state' ]; then
   echo "needed: the session store can't be read"
   exit 1
@@ -73,7 +81,7 @@ if [ "${NIWA_REMOVE_SESSIONS_ENDED-}" = 1 ]; then exit 0; fi
 echo "needed: session %s has an unfinished run; release it with koto cancel %s"
 exit 1
 `, f.seen, f.runs, askedRun, askedRun, askedRun))
-	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf("command = %q", fmt.Sprintf("/bin/sh '%s'", script)))
+	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf("command = %q", fmt.Sprintf("/bin/sh '%s'", f.script)))
 	return f
 }
 
@@ -164,6 +172,11 @@ func TestAskedRemoval_TellsTheCommandTheSessionsEnded(t *testing.T) {
 	}
 }
 
+// recordPath is where the workspace keeps the record of session id.
+func (f askedRemoval) recordPath(id string) string {
+	return filepath.Join(workspace.SessionsDir(f.root), id+".json")
+}
+
 // listRows makes Claude Code list rows.
 func (f askedRemoval) listRows(rows ...claudeSessionRow) { f.fake.rows = rows }
 
@@ -171,6 +184,26 @@ func (f askedRemoval) listRows(rows ...claudeSessionRow) { f.fake.rows = rows }
 func listProcesses(t *testing.T, listing removal.Listing) {
 	t.Helper()
 	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &listing }
+}
+
+// A damaged session record changes nothing when no run needs the instance: the
+// pre-removal command, told an empty value, lets it go.
+func TestAskedRemoval_ADamagedRecordHoldsNothingByItself(t *testing.T) {
+	for _, c := range askedCommands {
+		t.Run(c.name, func(t *testing.T) {
+			f := newAskedRemoval(t)
+			writeTestFile(t, f.recordPath(resumedRunID), `{"session_id":`)
+			seen := filepath.Join(t.TempDir(), "seen.log")
+			f.replaceCommand(t, fmt.Sprintf(`printf '[%%s]\n' "$NIWA_REMOVE_SESSIONS_ENDED" >> '%s'`, seen))
+			out, err := c.run(t, f, "test-ws-pass")
+			if err != nil || !f.removedFromDisk(t) {
+				t.Errorf("niwa %s kept the instance (error %v):\n%s%s", c.name, err, out, f.stderr.String())
+			}
+			if got := endedRuns(t, seen); len(got) != 1 || got[0] != "[]" {
+				t.Errorf("the command saw %q; want one run with an empty value", got)
+			}
+		})
+	}
 }
 
 // What keeps an instance somebody named, the unfinished run aside. Each
@@ -185,6 +218,8 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 		// want is in what every command prints, or wantOf[command] instead.
 		want   string
 		wantOf map[string]string
+		// also, when set, is in what every command prints beside want.
+		also string
 		// told is set when the command may hear that the sessions ended.
 		told bool
 		// two is set when two sessions are mapped to the instance, so
@@ -260,6 +295,24 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 			two:    true,
 		},
 		{
+			name:  "a session record can't be parsed",
+			setup: func(t *testing.T, f askedRemoval) { writeTestFile(t, f.recordPath(resumedRunID), `{"session_id":`) },
+			want:  "parsing session record " + resumedRunID + ".json",
+			also:  runHolds,
+		},
+		{
+			name: "a session record can't be opened",
+			setup: func(t *testing.T, f askedRemoval) {
+				// A link to a directory fails to read for every user, root
+				// included.
+				if err := os.Symlink(t.TempDir(), f.recordPath(resumedRunID)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "reading session record " + resumedRunID + ".json",
+			also: runHolds,
+		},
+		{
 			name: "the processes can't be listed",
 			setup: func(t *testing.T, f askedRemoval) {
 				listProcesses(t, removal.Listing{Err: errors.New("lsof: exit status 1")})
@@ -311,6 +364,9 @@ func TestAskedRemoval_WhatStillKeepsTheInstance(t *testing.T) {
 				}
 				if !strings.Contains(out, want) {
 					t.Errorf("niwa %s doesn't say %q", c.name, want)
+				}
+				if !strings.Contains(out, tc.also) {
+					t.Errorf("niwa %s doesn't say %q", c.name, tc.also)
 				}
 				for _, v := range endedRuns(t, f.seen) {
 					if v != "[]" && (!tc.told || v != "[1]") {
