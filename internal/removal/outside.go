@@ -36,15 +36,18 @@ func niwaGeneratedName(name string) bool {
 // niwaGenerated are the entries niwa itself writes directly under an
 // instance's .niwa directory: its state and records, the plugin and
 // marketplace trees it links there, its locks and spill files, the retire
-// mark and the unit record. Anything else found there is unique, like any
-// other loose file. The mark is niwa's record of an answer, not work: whether
-// it counts is the mark reader's question, and a unit holding one is no less
-// disposable for it. The unit record is the pass's own note of what it found.
+// mark, the unit record and the discard record. Anything else found there is
+// unique, like any other loose file. A discard record is niwa's whoever wrote
+// it: what it releases is its reader's question. The mark is niwa's record of
+// an answer, not work: whether it counts is the mark reader's question, and a
+// unit holding one is no less disposable for it. The unit record is the
+// pass's own note of what it found.
 // The pid records in pids are judged one by one in checkOutside: a regular
 // file named <pid>.json is generated and anything else there is unique.
 var niwaGenerated = map[string]bool{
 	MarkName:               true,
 	UnitName:               true,
+	DiscardName:            true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
 	"authority.json":       true,
@@ -451,7 +454,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
 	named := s.namedFiles(u)
-	discarded := map[string]bool{}
+	discarded := namedFiles{}
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
 	}
@@ -478,6 +481,22 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 
 	var unique []string
+	discards := s.discards(u, p).inInstance()
+	// uniqueAt counts the unique path at slash, a directory whole, unless
+	// the unit's discard record releases it.
+	uniqueAt := func(slash string, isDir bool) error {
+		class := ClassDiscarded
+		if !discards.loose(slash, isDir) {
+			class = ClassUnique
+			unique = append(unique, slash)
+		}
+		if isDir {
+			s.classes.add(dirPath(slash), class, "")
+			return filepath.SkipDir
+		}
+		s.classes.add(slash, class, "")
+		return nil
+	}
 	var unreadable []Check
 	err := filepath.WalkDir(u.InstancePath, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -517,13 +536,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		if matchAny(p.Unique, slash, isDir) {
 			// A workspace unique pattern wins over every other reading of
 			// the path, niwa's own and generated names included.
-			unique = append(unique, slash)
-			if isDir {
-				s.classes.add(dirPath(slash), ClassUnique, "")
-				return filepath.SkipDir
-			}
-			s.classes.add(slash, ClassUnique, "")
-			return nil
+			return uniqueAt(slash, isDir)
 		}
 		top, inNiwa := strings.CutPrefix(slash, ".niwa/")
 		if inNiwa && isDir && handJudged {
@@ -574,18 +587,19 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			// state, extracted trees and records, and nothing in the
 			// instance's layout invites a person to put work there.
 			// Everything else under .niwa is unique.
-			class := ClassUnique
-			if niwaGeneratedName(name) || dispatchCapture(name) {
-				class = ClassGenerated
+			if !niwaGeneratedName(name) && !dispatchCapture(name) {
+				return uniqueAt(slash, isDir)
 			}
-			if class == ClassUnique {
-				unique = append(unique, slash)
+			if name == DiscardName && !d.Type().IsRegular() {
+				// Only a regular file can be a discard record, so
+				// niwa didn't make this one and it may be work.
+				return uniqueAt(slash, isDir)
 			}
 			if isDir {
-				s.classes.add(dirPath(slash), class, "")
+				s.classes.add(dirPath(slash), ClassGenerated, "")
 				return filepath.SkipDir
 			}
-			s.classes.add(slash, class, "")
+			s.classes.add(slash, ClassGenerated, "")
 			return nil
 		}
 		if skillsDir != "" && pathDir(slash) == skillsDir && applyDelivered(path, delOwner, d) {
@@ -619,13 +633,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		}
 		if provFiles[slash] || (provDirs[slash] && !isDir) {
 			// A file or link where provisioning writes a directory is not its output.
-			unique = append(unique, slash)
-			if isDir {
-				s.classes.add(dirPath(slash), ClassUnique, "")
-				return filepath.SkipDir
-			}
-			s.classes.add(slash, ClassUnique, "")
-			return nil
+			return uniqueAt(slash, isDir)
 		}
 		if slash == ".gitignore" && !isDir && patternsOnly(path) {
 			s.classes.add(slash, ClassGenerated, "")
@@ -647,7 +655,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			// A file the keep record names: the named-files check judges
 			// it, and the reap moves it into the kept set.
 			s.classes.add(slash, ClassKept, "")
-		case discarded[slash] && d.Type().IsRegular():
+		case discarded.inInstance(slash) && d.Type().IsRegular():
 			// A file the person asked to discard by name. A link at the
 			// path is not d.Type().IsRegular() and falls through.
 			s.classes.add(slash, ClassDisposable, "")
@@ -656,8 +664,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		case gen(slash):
 			s.classes.add(slash, ClassGenerated, "")
 		default:
-			s.classes.add(slash, ClassUnique, "")
-			unique = append(unique, slash)
+			return uniqueAt(slash, false)
 		}
 		return nil
 	})
@@ -734,6 +741,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
 	}
 	named := s.namedFiles(u)
+	discards := s.discards(u, p).inJobDir()
 	var unique, matched, unreadable []string
 	walkErr := filepath.WalkDir(u.JobDir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -769,12 +777,16 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			return nil
 		}
 		if matchAny(p.Unique, slash, isDir) {
-			matched = append(matched, name)
+			class := ClassDiscarded
+			if !discards.loose(name, isDir) {
+				class = ClassUnique
+				matched = append(matched, name)
+			}
 			if isDir {
-				s.classes.add(dirPath(name), ClassUnique, "")
+				s.classes.add(dirPath(name), class, "")
 				return filepath.SkipDir
 			}
-			s.classes.add(name, ClassUnique, "")
+			s.classes.add(name, class, "")
 			return nil
 		}
 		if isDir {
@@ -795,6 +807,8 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			s.classes.add(name, ClassGenerated, "")
 		case matchAny(pats, slash, false):
 			s.classes.add(name, ClassDisposable, "")
+		case scratchUnique && discards.file(name):
+			s.classes.add(name, ClassDiscarded, "")
 		case scratchUnique:
 			s.classes.add(name, ClassUnique, "")
 			unique = append(unique, name)
