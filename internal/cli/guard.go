@@ -176,12 +176,12 @@ func underInstances(ctx context.Context, workspaceRoot string, targets []string)
 }
 
 // pathInInstance returns the instance in instances that p is at or below,
-// comparing each as given and with symlinks resolved.
+// comparing each as given and in its canonical form.
 func pathInInstance(p string, instances []string) (string, bool) {
 	forms := func(s string) []string {
 		s = filepath.Clean(s)
 		out := []string{s}
-		if r, err := filepath.EvalSymlinks(s); err == nil && r != s {
+		if r := workspace.CanonicalPath(s); r != s {
 			out = append(out, r)
 		}
 		return out

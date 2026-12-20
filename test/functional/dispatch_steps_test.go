@@ -574,6 +574,27 @@ func iDestroyTheDispatchInstanceFromTheWorkspaceRoot(ctx context.Context, flags 
 	return ctx, runNiwa(s, s.workspaceRoot, command)
 }
 
+// iRunFromALinkToTheWorkspaceRoot runs a niwa command from a symlink to the
+// workspace root, so every path niwa builds from where it stands is spelled
+// differently from the ones the dispatch recorded.
+func iRunFromALinkToTheWorkspaceRoot(ctx context.Context, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	link := s.workspaceRoot + "-link"
+	if err := os.Symlink(s.workspaceRoot, link); err != nil && !os.IsExist(err) {
+		return ctx, err
+	}
+	if strings.Contains(command, "{instance}") {
+		if s.lastDispatchInstancePath == "" {
+			return ctx, fmt.Errorf("no dispatch instance recorded")
+		}
+		command = strings.ReplaceAll(command, "{instance}", filepath.Base(s.lastDispatchInstancePath))
+	}
+	return ctx, runNiwa(s, link, command)
+}
+
 // theFakeClaudeRemovedSession asserts `claude rm <short id>` was run, and
 // with nothing else: niwa must never add --discard-unpushed or
 // --force-remove-worktree.
@@ -823,6 +844,7 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the dispatch session "([^"]*)" has exited$`, theDispatchSessionHasExited)
 	ctx.Step(`^the dispatch session "([^"]*)" is resumed as "([^"]*)"$`, theDispatchSessionIsResumedAs)
 	ctx.Step(`^I destroy the dispatch instance from the workspace root with "([^"]*)"$`, iDestroyTheDispatchInstanceFromTheWorkspaceRoot)
+	ctx.Step(`^I run "([^"]*)" from a link to the workspace root$`, iRunFromALinkToTheWorkspaceRoot)
 	ctx.Step(`^the fake claude removed session "([^"]*)"$`, theFakeClaudeRemovedSession)
 	ctx.Step(`^the fake claude removed no session$`, theFakeClaudeRemovedNoSession)
 	ctx.Step(`^the dispatch session "([^"]*)" is still listed$`, theDispatchSessionIsStillListed)
