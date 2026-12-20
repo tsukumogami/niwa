@@ -201,6 +201,75 @@ func TestCheckDiscardPath(t *testing.T) {
 	}
 }
 
+// niwa's own files and Claude Code's are refused in any letter case, as .git
+// is: on a disk that folds case each spelling is the file itself.
+func TestCheckDiscardPathInAnotherCase(t *testing.T) {
+	refused := []string{".NIWA", ".Niwa/", ".NIWA/instance.json", ".niwa/INSTANCE.JSON", ".niwa/Instance.json.TMP-1",
+		".niwa/dispatch-claude.OUT", ".niwa/PIDS/1.json", ".niwa/Dispatch-Prompts/x"}
+	for _, own := range []string{keepName, pidsDirName} {
+		refused = append(refused, ".niwa/"+strings.ToUpper(own))
+	}
+	for own := range niwaGenerated {
+		refused = append(refused, ".niwa/"+strings.ToUpper(own), ".NIWA/"+own)
+	}
+	for own := range jobGenerated {
+		refused = append(refused, "job:"+strings.ToUpper(own))
+	}
+	for _, p := range refused {
+		if err := CheckDiscardPath(p); err == nil {
+			t.Errorf("%s was allowed", p)
+		}
+	}
+	for _, p := range []string{".niwa/Notes.txt", ".NIWA/notes.txt", ".niwa2/instance.json", "sub/.NIWA/instance.json", "job:sub/STATE.JSON"} {
+		if err := CheckDiscardPath(p); err != nil {
+			t.Errorf("%s: %v, want allowed", p, err)
+		}
+	}
+}
+
+// A record niwa vouches for that names one of those files in another letter
+// case, as an earlier niwa could write, doesn't count and releases nothing.
+func TestDiscardRecordNamingNiwasOwnFileInAnotherCase(t *testing.T) {
+	for _, p := range []string{".NIWA/instance.json", ".niwa/INSTANCE.JSON", "job:STATE.JSON"} {
+		for _, as := range []string{"a path", "the patch"} {
+			if as == "the patch" && strings.HasPrefix(p, jobPrefix) {
+				continue
+			}
+			t.Run(p+" as "+as, func(t *testing.T) {
+				f := newDiscardFixture(t)
+				writeFile(t, filepath.Join(f.instance, "bench", "results.csv"), "a,b\n")
+				writeFile(t, filepath.Join(f.jobDir, "state.json"), "{}")
+				now := time.Now()
+				r := DiscardRecord{Schema: DiscardSchema, Instance: "ws-1", Paths: NewDiscardPaths(nil, []string{"bench"}, "s1", "dana", now)}
+				if as == "the patch" {
+					state, err := os.ReadFile(filepath.Join(f.instance, ".niwa", "instance.json"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Patch = &DiscardPatch{Path: p, SHA256: sumOf(string(state))}
+				} else {
+					r.Paths = NewDiscardPaths(r.Paths, []string{p}, "s1", "dana", now)
+				}
+				b, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := f.ledger.WriteRecord(f.instance, DiscardName, b, WriterDiscard, now); err != nil {
+					t.Fatal(err)
+				}
+				if d := ReadDiscard(f.ledger, f.base()); d.Record != nil || len(d.BadPaths) != 0 {
+					t.Errorf("the record counts: %+v", d)
+				}
+				v := f.evaluate(t)
+				if len(v.Discard.Files) != 0 {
+					t.Errorf("released %q", v.Discard.Files)
+				}
+				wantKeptNaming(t, v, "bench/results.csv")
+			})
+		}
+	}
+}
+
 // A path releases the file it names exactly, and everything under a
 // directory it names, in the clone, outside the repositories and in the job
 // directory. A longer name that only starts the same isn't covered.

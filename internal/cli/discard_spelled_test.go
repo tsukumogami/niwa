@@ -2,13 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -91,6 +94,86 @@ func TestDiscard_CountsForASpelledInstanceName(t *testing.T) {
 				t.Fatalf("the discard isn't recorded for the instance: %+v", have)
 			}
 			f.discardCounts(t, "--workspace", f.root, name)
+		})
+	}
+}
+
+// ownFileSpellings name niwa's own files, and Claude Code's, in ways only
+// some disks open: in another letter case, and with the single character some
+// file systems fold to "st".
+var ownFileSpellings = []string{
+	".NIWA/instance.json",".niwa/INSTANCE.JSON",".niwa/in\ufb06ance.json", "job:STATE.JSON", "job:\ufb06ate.json",
+}
+
+// opensOwnFile skips the test unless this disk opens the unit's file at p,
+// one of ownFileSpellings.
+func (f discardCmdFixture) opensOwnFile(t *testing.T, p string) {
+	t.Helper()
+	at := filepath.Join(f.inst, p)
+	if rel, ok := strings.CutPrefix(p, "job:"); ok {
+		at = filepath.Join(f.jobsDir, passSessionID[:8], rel)
+	}
+	if _, err := os.Stat(at); err != nil {
+		t.Skipf("this file system doesn't open %s: %v", p, err)
+	}
+}
+
+// niwa's own files are refused in every spelling the disk opens them by,
+// before the person is asked anything.
+func TestDiscard_RefusesNiwasOwnFilesInAnotherSpelling(t *testing.T) {
+	for _, p := range ownFileSpellings {
+		t.Run(p, func(t *testing.T) {
+			f := newDiscardCmdFixture(t)
+			f.opensOwnFile(t, p)
+			argLists := [][]string{{"test-ws-pass", p}}
+			if !strings.HasPrefix(p, "job:") {
+				argLists = append(argLists, []string{"--patch", p, "test-ws-pass", "bench"})
+			}
+			for _, args := range argLists {
+				tty := withTerminal("abcd2345\n")
+				if _, err := f.discard(t, args...); err == nil {
+					t.Errorf("%q was taken", args)
+				}
+				if tty.shown.Len() != 0 {
+					t.Errorf("%q prompted: %q", args, tty.shown.String())
+				}
+			}
+			f.nothingWritten(t)
+		})
+	}
+}
+
+// A record already written that names one of those files never moves it: when
+// the removal fails, the instance and the session still have their own state.
+func TestDiscard_APassNeverMovesNiwasOwnFiles(t *testing.T) {
+	for _, p := range ownFileSpellings {
+		t.Run(p, func(t *testing.T) {
+			f := newDiscardCmdFixture(t)
+			f.opensOwnFile(t, p)
+			if err := os.RemoveAll(filepath.Join(f.inst, "bench")); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			b, err := json.Marshal(removal.DiscardRecord{Schema: removal.DiscardSchema, Instance: "test-ws-pass",
+				Paths: removal.NewDiscardPaths(nil, []string{p}, passSessionID, "dana", now)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.ledger().WriteRecord(f.inst, removal.DiscardName, b, removal.WriterDiscard, now); err != nil {
+				t.Fatal(err)
+			}
+			f.fake.rmErr = errors.New("claude rm: exit status 1")
+			if res := f.markedPass.run(t); res.Reaped != 0 {
+				t.Fatalf("reaped %d, want the removal to fail\n%s", res.Reaped, f.stderr.String())
+			}
+			if len(f.fake.removed) != 1 {
+				t.Fatalf("claude rm calls %q, want the one that failed\n%s", f.fake.removed, f.stderr.String())
+			}
+			for _, own := range []string{filepath.Join(f.inst, ".niwa", "instance.json"), filepath.Join(f.jobsDir, passSessionID[:8], "state.json")} {
+				if _, err := os.Stat(own); err != nil {
+					t.Errorf("the pass moved %s: %v\n%s", own, err, f.stderr.String())
+				}
+			}
 		})
 	}
 }
