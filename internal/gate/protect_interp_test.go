@@ -127,6 +127,17 @@ func TestInterpreterCodeNamingADirectory(t *testing.T) {
 		{`node -e "const fs = require('fs'); fs.existsSync('.claude') && console.log('unlink skipped')"`, inst},
 		{`python3 -c "from pathlib import Path; p = Path('.claude'); print(p.exists()); x = 'a'.replace('a','b')"`, inst},
 		{`php -r "echo str_replace('a', 'b', '.claude');"`, inst},
+		// With a qualified call, a quoted . or plain word counts only as a
+		// whole argument of the call itself; one elsewhere in the code, or
+		// nested in an expression inside the call, doesn't.
+		{`python3 -c "import glob, os; [(os.remove(p), print('.', end='')) for p in glob.glob('*.tmp')]"`, repo},
+		{`python3 -c "import os; [os.rename(f, f.split('.')[0] + '.txt') for f in os.listdir('src')]"`, repo},
+		{`python3 -c "import os; os.remove('a.tmp'); print('.'.join(['a', 'b']))"`, repo},
+		{`python3 -c "import os; os.replace('a.tmp', 'b.tmp'); print('a.b'.replace('.', '_'))"`, repo},
+		{`ruby -e "File.delete('a.tmp'); puts '.'"`, repo},
+		{`python3 -c "import os, sys; os.remove('a.tmp'); sys.path.insert(0, '.')"`, repo},
+		{`python3 -c "import subprocess; subprocess.run(['rm', 'a.tmp']); print('..')"`, repo + "/tests"},
+		{`python3 -c "import os; os.system('rm -f a.tmp'); print('.')"`, repo},
 	} {
 		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) != 0 {
 			t.Errorf("%s: %d gate operation(s), want none", tc.cmd, len(ops))
@@ -204,6 +215,15 @@ func TestInterpreterRemovalCalls(t *testing.T) {
 		{`php -r "rename('.git', 'g');"`, repo},
 		{`lua -e "os.rename('.git', 'g')"`, repo},
 		{`python3 -c "import os; os.remove('/tmp/x'); print(os.path.isdir('.git'))"`, repo},
+		// A plain word, . or .. as the call's argument, a Path receiving
+		// it, an argv rm's target, or a word of a shell rm line.
+		{`python3 -c "from pathlib import Path; Path('repo').rmdir()"`, inst},
+		{`python3 -c "import shutil; shutil.move(src='tests', dst='/tmp/t')"`, repo},
+		{`python3 -c "import subprocess; subprocess.run(['rm', '-rf', 'repo'])"`, inst},
+		{`python3 -c "import os; os.system('rm -rf repo')"`, inst},
+		{`ruby -e "require 'fileutils'; FileUtils.rm_rf 'repo'"`, inst},
+		{`perl -e "use File::Path; rmtree 'repo'"`, inst},
+		{`node -e "require('fs').rmSync('.', {recursive: true})"`, repo},
 	} {
 		ops := gateWrites(tc.cmd, tc.dir, env)
 		if len(ops) == 0 {
