@@ -93,10 +93,22 @@ func noLinkBelow(base string, rel []string) bool {
 // instance's own, one no worktree record maps, or has nothing after it; or,
 // mapped, it has a second .niwa component.
 // What is left is a write protected only by a .niwa directory below the
-// instance root.
+// instance root. A p below no instance root may instead be a listed tool's
+// configuration under the hook's home: homeLiftPath gives "~/" and its path
+// below the home directory then.
 func LiftPath(p string, env PathEnv) string {
+	if _, ok := placeOf(p, env); ok {
+		return instanceLiftPath(p, env)
+	}
+	return homeLiftPath(p, env)
+}
+
+// instanceLiftPath is LiftPath for a path below the instance root. A first
+// component named ~ is refused, so a directory of that name is never read as
+// the home directory a ~/ entry means.
+func instanceLiftPath(p string, env PathEnv) string {
 	pl, ok := placeOf(p, env)
-	if !ok {
+	if !ok || pl.rel[0] == "~" {
 		return ""
 	}
 	a := newAnchors(env)
@@ -116,6 +128,68 @@ func LiftPath(p string, env PathEnv) string {
 		return ""
 	}
 	return strings.Join(rel, "/")
+}
+
+// homeLiftPath returns "~/" and the path below the home directory a role's
+// ~/ writes entry must name for a write to p to be lifted, or "". p must be
+// one of a listed tool's configuration paths under the hook's home
+// (authority.HomeConfigTools) that ProtectedWrite protects for that reason
+// alone (ParallelConfigWrite). p, made absolute from env.Cwd, has no .. in
+// it, nor has the session's directory; it lies below env.Home as given or
+// with its links followed; and no component below the home directory is a
+// symbolic link, so the path as written and with its links followed name the
+// same file under the entry. The account's own configuration, when its home
+// isn't the hook's, is never lifted. A directory must hold no protected
+// name, no symbolic link and no hard link to another protected file.
+func homeLiftPath(p string, env PathEnv) string {
+	home := filepath.Clean(env.Home)
+	sep := string(filepath.Separator)
+	if p == "" || !filepath.IsAbs(env.Home) || home == sep || env.CwdUp || HasDotDot(p) || HasDotDot(env.Cwd) {
+		return ""
+	}
+	if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(env.Cwd) {
+			return ""
+		}
+		p = joinRaw(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	realHome, _ := resolveLinks(home, false)
+	for _, base := range []string{home, realHome} {
+		below, ok := strings.CutPrefix(p, strings.TrimSuffix(base, sep)+sep)
+		if !ok {
+			continue
+		}
+		rel := strings.Split(below, sep)
+		if !authority.HomeConfigPath(rel) || !noLinkBelow(base, rel) || accountConfig(filepath.Join(realHome, below), realHome, env) {
+			return ""
+		}
+		if !ParallelConfigWrite(p, env) {
+			return ""
+		}
+		e := env
+		e.noParallel = true
+		if !cleanTree(p, newAnchors(e)) {
+			return ""
+		}
+		return "~/" + strings.Join(rel, "/")
+	}
+	return ""
+}
+
+// accountConfig reports whether real, a path with its links followed, is a
+// listed tool's configuration under the account's home when that home isn't
+// the hook's.
+func accountConfig(real, realHome string, env PathEnv) bool {
+	if !filepath.IsAbs(env.AccountHome) {
+		return false
+	}
+	acct, _ := resolveLinks(filepath.Clean(env.AccountHome), false)
+	if acct == realHome {
+		return false
+	}
+	below, ok := strings.CutPrefix(real, strings.TrimSuffix(acct, string(filepath.Separator))+string(filepath.Separator))
+	return ok && authority.HomeConfigPath(strings.Split(below, string(filepath.Separator)))
 }
 
 // FullLiftPath is LiftPath for p written in full, with each link on its way
@@ -431,10 +505,25 @@ func roleWriteReason(e authority.RoleWrite) string {
 	return "role " + e.Role + " writes entry " + e.Pattern + " (" + e.Source + ")"
 }
 
+// liftReasons are the reasons a refused gate-write a role could lift
+// carries: what the target is; that with the key that would lift it when no
+// declared entry names it; and the text around what stopped the lift.
+type liftReasons struct{ what, liftable, stopBefore, stopAfter string }
+
+var (
+	niwaLift     = liftReasons{reasonGateWriteNiwa, reasonGateWriteLiftable, "gate-write: ", reasonGateWriteStopped}
+	parallelLift = liftReasons{reasonParallelHome, reasonParallelLiftable, reasonParallelHome + "; ", reasonParallelStopped}
+)
+
+// stopped is the reason for a lift op.LiftStop stopped.
+func (r liftReasons) stopped(stop string) string {
+	return r.stopBefore + stop + r.stopAfter
+}
+
 // liftedByReason is a refused gate-write's reason when a declared role's
 // writes entry names the target.
-func liftedByReason(e authority.RoleWrite) string {
-	return reasonGateWriteNiwa + "; role " + e.Role + "'s writes entry \"" + e.Pattern + "\" lifts it for a session holding role " + e.Role
+func liftedByReason(what string, e authority.RoleWrite) string {
+	return what + "; role " + e.Role + "'s writes entry \"" + e.Pattern + "\" lifts it for a session holding role " + e.Role
 }
 
 // gateWriteDecide decides a gate-write a role could lift: a session not
@@ -442,7 +531,7 @@ func liftedByReason(e authority.RoleWrite) string {
 // op's lift paths gets it through, named by the role and entry; any other
 // is denied with a reason naming the declared entry that would lift it, or
 // the key that could.
-func gateWriteDecide(it *item, op *shellops.Operation) func(Binding, session, bool) (severity, string, string) {
+func gateWriteDecide(it *item, op *shellops.Operation, r liftReasons) func(Binding, session, bool) (severity, string, string) {
 	return func(b Binding, s session, _ bool) (severity, string, string) {
 		if s != sessUnusable {
 			if e, ok := roleWriteFor(op.LiftPaths, b.RoleWrites); ok {
@@ -451,22 +540,22 @@ func gateWriteDecide(it *item, op *shellops.Operation) func(Binding, session, bo
 			}
 		}
 		if e, ok := roleWriteFor(op.LiftPaths, b.DeclaredWrites); ok {
-			return sevDeny, RuleGateWrite, liftedByReason(e)
+			return sevDeny, RuleGateWrite, liftedByReason(r.what, e)
 		}
-		return sevDeny, RuleGateWrite, reasonGateWriteLiftable
+		return sevDeny, RuleGateWrite, r.liftable
 	}
 }
 
 // fullPathDecide denies a gate-write a role could lift with each path written
 // in full. The reason says to write it so when an entry names every file;
 // otherwise the missing entry is the reason, as for a full path.
-func fullPathDecide(op *shellops.Operation) func(Binding, session, bool) (severity, string, string) {
+func fullPathDecide(op *shellops.Operation, r liftReasons) func(Binding, session, bool) (severity, string, string) {
 	return func(b Binding, _ session, _ bool) (severity, string, string) {
 		for _, entries := range [][]authority.RoleWrite{b.RoleWrites, b.DeclaredWrites} {
 			if _, ok := roleWriteFor(op.LiftFull, entries); ok {
 				return sevDeny, RuleGateWrite, reasonGateWriteFullPath
 			}
 		}
-		return sevDeny, RuleGateWrite, reasonGateWriteLiftable
+		return sevDeny, RuleGateWrite, r.liftable
 	}
 }

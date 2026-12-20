@@ -10,15 +10,16 @@ import (
 )
 
 // Writing a parallel config file with a file tool or from Bash gets the
-// refusal that names parallel's configuration; the citation marker and a
-// repo's own .parallel directory get none.
+// refusal that names parallel's configuration, and under the hook's home the
+// key a role would lift it by; the citation marker and a repo's own
+// .parallel directory get none.
 func TestGateParallelConfigRefusal(t *testing.T) {
 	home := gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	write := func(p string) gate.HookDoc {
 		return hookDoc(t, inst, gatePayloadJSON(t, showSessionA, "Write", map[string]any{"file_path": p, "content": "x"}, "bypassPermissions", inst))
 	}
-	const want = "a person changes it from a terminal"
+	const want = "[authority.roles.<name>] writes"
 	conf := filepath.Join(home, ".parallel", "config")
 	wantVerdict(t, "Write config", write(conf), gate.VerdictDeny, "GNU parallel's configuration", want)
 	wantVerdict(t, "echo > config", bash(t, inst, showSessionA, "echo x > "+conf, "bypassPermissions"), gate.VerdictDeny, "GNU parallel's configuration", want)

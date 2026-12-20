@@ -186,6 +186,16 @@ func TestRoleWritesHomeLinkedConfigDir(t *testing.T) {
 	}
 }
 
+// The reason for a stopped lift of parallel's configuration fits MaxReason
+// with each of the gate's own stops.
+func TestRoleWritesHomeStopReasonFits(t *testing.T) {
+	for _, stop := range []string{stopOutside, stopUnnamed, stopLink, stopInto, stopGlob} {
+		if r := parallelLift.stopped(stop); len(r) > MaxReason {
+			t.Errorf("%q is %d bytes, over %d", r, len(r), MaxReason)
+		}
+	}
+}
+
 // An instance-relative path whose first component is a directory named ~ is
 // never read as a home entry's path.
 func TestRoleWritesTildeDirectoryInInstance(t *testing.T) {
