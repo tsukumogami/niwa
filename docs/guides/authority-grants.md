@@ -1326,11 +1326,14 @@ list of them, and the other guides point here.
   above it for the walk to find. That process can be placed as a person, and
   can then do whatever a person can: switch a mode a person asked for, lift
   a person's hold, retire outside the agent's subtree, override an over
-  command's answer and arm the watcher. A process that only detaches has no
-  controlling terminal, so it's placed unknown, and its dispatch holds no
-  authority unless `[global] unattended_person_commands` lists `dispatch`.
-  One that also opens a terminal of its own reads as a person at a plain
-  terminal, for dispatch as for the rest.
+  command's answer and arm the watcher. A detached process has no
+  controlling terminal only when it runs in a session of its own: one started
+  with `setsid`, or by a harness that runs each command in its own session.
+  Such a process is placed unknown, and its dispatch holds no authority
+  unless `[global] unattended_person_commands` lists `dispatch`. A process
+  that only backgrounds itself keeps whatever controlling terminal its
+  session has, and one that makes a terminal its controlling one gets one; either
+  reads as a person at a plain terminal, for dispatch as for the rest.
 - **Any process can make itself non-dumpable without privilege, so a walk
   reads past it.** Both walks skip a process the kernel withholds from every
   process of the user, because sshd's session process and `systemd --user`
@@ -1358,6 +1361,13 @@ The rest are open by the same user too:
   to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to) is
   the defence, and it sits outside niwa. Running a modified niwa is the same
   class.
+- **Editing the account's machine config from outside the gate**: the gate
+  refuses a session's write to the account home's `.config/niwa`, but a
+  process outside the gate's reach (one the agent started outside its tree,
+  or any other process of the user) can add `dispatch` to `[global]
+  unattended_person_commands` there, and every dispatch with no controlling
+  terminal then holds what a person's does. The write-deny list above is the
+  defence here too.
 - **Commands that check no caller**: `niwa retask` and `niwa resume` don't
   place their caller, so any session can wake or resume any other it can
   name.
