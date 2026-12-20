@@ -256,7 +256,7 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		if family != "awk" {
 			// awk's operands are files it reads; only its program
 			// (print >, getline, system) can name a file it writes.
-			c.interpreterArgs(operands, sc, codeWordVia(literalVals(code)))
+			c.interpreterArgs(operands, sc, removalVia(family, literalVals(code)))
 		}
 		c.readCode(family, code, argvW, sc, via)
 		return
@@ -317,7 +317,7 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 		return
 	}
 	c.step()
-	c.interpreterPaths(text, sc, codeWordVia(text))
+	c.interpreterPaths(family, text, sc, removalVia(family, text))
 	mentions := c.mentions(text)
 	if len(mentions) == 0 {
 		return
@@ -336,9 +336,11 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 // with ~ or a dot (.claude.json, .gitconfig). A name built at run time
 // (os.path.join(home, ".claude", "settings.json")) isn't seen. Each word
 // charges the step budget, so long code can't buy unbounded path checks.
-// wordVia is codeWordVia's answer for the code: the gate counts a bare
-// directory word only when the code names a removal or rename call.
-func (c *classifier) interpreterPaths(text string, sc *scope, wordVia string) {
+// wordVia is removalVia's answer for the code: the gate counts a bare
+// directory word only when the code makes a qualified removal or rename
+// call. Then a quoted ., .. or plain word (repo, tests) is recorded too, so
+// a directory named that way under the working directory is checked.
+func (c *classifier) interpreterPaths(family, text string, sc *scope, wordVia string) {
 	seen := map[string]bool{}
 	for start := 0; start < len(text); {
 		end := start
@@ -361,36 +363,23 @@ func (c *classifier) interpreterPaths(text string, sc *scope, wordVia string) {
 		}
 		c.addInterpreterPath(w, sc, wordVia)
 	}
-}
-
-// removalCalls are the names of calls that remove or rename a file or a
-// directory, in the languages an interpreter command runs: Python's os and
-// shutil, Node's fs, Ruby's File and FileUtils, Perl's and PHP's builtins and
-// File::Path, Lua's os, and rm and mv handed to a subprocess or system().
-// Code naming one may take a directory word's protected files along with
-// it, so its bare directory words count.
-var removalCalls = map[string]bool{
-	"rmtree": true, "rmdir": true, "remove": true, "removedirs": true, "unlink": true,
-	"rename": true, "renames": true, "replace": true, "move": true, "delete": true,
-	"rmSync": true, "rmdirSync": true, "unlinkSync": true, "renameSync": true,
-	"rm": true, "rm_r": true, "rm_rf": true, "rm_f": true, "mv": true,
-	"remove_dir": true, "remove_entry": true, "remove_entry_secure": true, "remove_tree": true,
-}
-
-// codeWordVia is the via the path words of code are recorded with:
-// ViaInterpreterRemoval when the code names a removal or rename call, and
-// ViaInterpreterCode otherwise.
-func codeWordVia(code string) string {
-	for _, id := range identsIn(code) {
-		if removalCalls[id] {
-			return ViaInterpreterRemoval
-		}
+	if wordVia != ViaInterpreterRemoval {
+		return
 	}
-	return ViaInterpreterCode
+	for _, s := range scanCode(family, text).strs {
+		if seen[s] || !quotedDirWord.MatchString(s) {
+			continue
+		}
+		seen[s] = true
+		if !c.step() {
+			return
+		}
+		c.addWrite(s, sc, wordVia)
+	}
 }
 
 // literalVals joins the values of the literal arguments in args, the code
-// codeWordVia reads for the arguments after it.
+// removalVia reads for the arguments after it.
 func literalVals(args []arg) string {
 	var b strings.Builder
 	for _, a := range args {
@@ -455,11 +444,12 @@ func (c *classifier) addInterpreterPath(w string, sc *scope, via string) {
 
 // interpreterArgs records the literal arguments given after an
 // interpreter's code or script that are path-like, as interpreterPaths
-// does for the code, with via: codeWordVia's answer for the code, or
-// ViaInterpreterCode after a script or module, whose body isn't read.
+// does for the code, with via: removalVia's answer for the code, or
+// ViaInterpreterCode after a script or module, whose body isn't read. After
+// code making a removal or rename call, a plain word, . or .. counts too.
 func (c *classifier) interpreterArgs(args []arg, sc *scope, via string) {
 	for _, a := range args {
-		if a.literal && pathLike(a.val) {
+		if a.literal && (pathLike(a.val) || via == ViaInterpreterRemoval && quotedDirWord.MatchString(a.val)) {
 			if !c.step() {
 				return
 			}
