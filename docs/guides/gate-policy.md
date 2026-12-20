@@ -799,10 +799,25 @@ A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
   read as any other variable is, and a path with one is never refused for
   it: `export HOME=$(mktemp -d) && cd "$HOME" && git init` gets no verdict.
 
-So three kinds of write to a protected path spelled with `$HOME` aren't seen:
-one after the line may have changed `HOME` to a value niwa doesn't know, or
-under a `HOME=` prefix on the same command; one inside text a shell runs; and
-one by a command another program starts (`sudo`, `env`, `find -exec`).
+A write to a protected path that reaches `$HOME` any other way isn't seen.
+Some examples, not a full list:
+
+- a write after the line may have changed `HOME` to a value niwa doesn't
+  know, or under a `HOME=` prefix on the same command;
+- one inside text a shell runs;
+- one by a command another program starts (`sudo`, `env`, `find -exec`);
+- one through another variable set from `$HOME`;
+- one whose target is a variable, after a `cd` to a `$HOME` directory;
+- one to an item of a `for` loop;
+- one in an alias.
+
+The gate expands a glob a command writes through and checks each match, up to
+1,000 matches and 10,000 directory entries. A glob past that is refused, since
+a protected path may be among the rest. One that only `$HOME` places
+(`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
+the limit only when the directory its first glob character is in is a
+protected path, or is under one or above one. A glob written with `~` or in
+full is refused past the limit wherever it is.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
@@ -849,7 +864,8 @@ when its name, read from the line's directory when it's relative, is the
 same path, so with `.env` listed, `source .env; echo x > notes.txt` is
 checked as usual only where the line's directory is the repository's root;
 from `sub/`, `source ../.env` has a `..` part and `source .env` names
-`sub/.env`, and neither matches.
+`sub/.env`, and neither matches. A listed file is also trusted not to change
+`HOME`, so don't list one that does.
 A listed file keeps the directory only in the leading segment too, so `set
 -a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
 repository a relative entry matches nothing. An overlay can't set the key:
@@ -883,8 +899,9 @@ ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
 the list runs (eval text, alias text, a trap) isn't part of the list.
 
 Anything else is unresolved, with `sourced` when a file that may move was
-sourced earlier in the line, `moved-joined` when the `cd -` or `popd` is
-already joined by `&&` to an earlier move, and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+sourced earlier in the line, `moved-joined` when the move (a `cd -`, `popd`,
+`cd +N` or `pushd +N`, say) is already joined by `&&` to an earlier one, and
+`moved-dir` otherwise: a `cd -` or `popd` whose move is
 outside its list (`cd /tmp; cd -; echo x > notes.txt`,
 `cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
 wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a

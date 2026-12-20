@@ -3586,7 +3586,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 	// A relative target where the shell may be anywhere is unresolved
 	// (addWrite), which the probe recorded.
 	for _, o := range sub.ops {
-		if lost && o.Kind == Unresolved && (o.Reason == ReasonSourced || o.Reason == ReasonMovedDir) {
+		if lost && o.Kind == Unresolved && moveRank(o.Reason) > 0 {
 			c.addOp(o)
 		}
 	}

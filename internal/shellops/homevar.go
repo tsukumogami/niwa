@@ -16,7 +16,9 @@ import (
 // three places only, a redirect target, an operand of a command that writes,
 // and the directory of a cd or pushd, and in each it adds a write target
 // beside what the walk already recorded. It never changes or removes an
-// operation, and it never adds an unresolved one.
+// operation, and it adds no unresolved one of its own; the second reading
+// counts towards the limits on a line's size, though, so a very long line may
+// reach one sooner.
 //
 // Once the line may have changed HOME (homeReadable), nothing here applies,
 // and $HOME is any other variable.
@@ -109,9 +111,14 @@ func (c *classifier) homeRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, dep
 	}
 	c.withHome(func() {
 		if v, info := c.wordValue(w, sc); info.literal && path.IsAbs(v) {
-			c.addWrite(v, sc, via)
+			c.addHomeWrite(v, sc.dirOrEmpty(), via)
 		}
 	})
+}
+
+// addHomeWrite records a write target $HOME gave.
+func (c *classifier) addHomeWrite(p, dir, via string) {
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true})
 }
 
 // homeWriter reports a command whose writes homeWrites reads. A find that
@@ -153,7 +160,7 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 	c.absorb(sub)
 	for _, w := range sub.writes {
 		if path.IsAbs(w.Path) {
-			c.addWrite(w.Path, sc, via)
+			c.addHomeWrite(w.Path, sc.dirOrEmpty(), via)
 		}
 	}
 	c.homeGlobs(argv, sc, via)
@@ -177,7 +184,7 @@ func (c *classifier) homeGlobs(argv []arg, sc *scope, via string) {
 			continue
 		}
 		if path.IsAbs(p) {
-			c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
+			c.addHomeWrite(p, sc.dirOrEmpty(), via)
 		} else {
 			c.addHomeAt(p, sc, via)
 		}
@@ -190,7 +197,7 @@ func (c *classifier) addHomeAt(p string, sc *scope, via string) {
 	if sc == nil || sc.homeAt == "" || sc.dirKnown || path.IsAbs(p) || via != "" && via != ViaAssignment {
 		return
 	}
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.homeAt, Via: via})
+	c.addHomeWrite(p, sc.homeAt, via)
 }
 
 // homeMove is scope.homeAt after a cd, chdir, pushd or popd: own is the

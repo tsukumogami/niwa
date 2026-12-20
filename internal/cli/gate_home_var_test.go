@@ -67,6 +67,8 @@ func TestGateHookHomeVariableWrites(t *testing.T) {
 		`cd "$HOME" && echo x > .claude/settings.json`:   `cd ~ && echo x > .claude/settings.json`,
 		`pushd "$HOME/.claude"; cp x ./settings.json`:    `pushd ~/.claude; cp x ./settings.json`,
 		`cp --target-directory="$HOME/.claude" settings`: `cp --target-directory=` + os.Getenv("HOME") + `/.claude settings`,
+		// ln counts its source as a write, since the link leads to it.
+		`ln -s "$HOME/.claude/skills" ./skills`: `ln -s ~/.claude/skills ./skills`,
 	} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		wantVerdict(t, c, doc, gate.VerdictDeny, "gate-write")
@@ -259,6 +261,11 @@ func TestGateHookHomeVariableInText(t *testing.T) {
 		`sudo tee "$HOME/.claude/settings.json" < x`,
 		`env cp x "$HOME/.claude/settings.json"`,
 		`find "$HOME/.claude" -exec rm {} \;`,
+		// Nor is a path that reaches $HOME through something else.
+		`D="$HOME/.claude"; echo x > "$D/settings.json"`,
+		`cd "$HOME/.claude" && echo x > "$F"`,
+		`for f in "$HOME/.claude/settings.json"; do rm "$f"; done`,
+		"alias r='rm $HOME/.claude/settings.json'\nr",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}

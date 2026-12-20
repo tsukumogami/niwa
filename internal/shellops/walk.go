@@ -224,7 +224,9 @@ func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
-		Writes:     dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
+		Writes: dedupe(c.writes, func(x WriteTarget) string {
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar)
+		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
 		}),
@@ -562,8 +564,9 @@ type scope struct {
 	// sourced: the reason a relative write target is unresolved, not
 	// matched by pattern only as one after cd "$X" is: the line sourced a
 	// file (ReasonSourced), or ran eval text, a trap handler or a function
-	// that changes directory or sources a file (ReasonMovedDir), and no cd
-	// to a known directory has come since. "" when neither holds.
+	// that changes directory or sources a file (ReasonMovedDir), or made a
+	// move past what it went through (backToUnfollowed), and no cd to a
+	// known directory has come since. "" when none holds.
 	sourced string
 	// sourcedEver: the first such reason since the line started, never
 	// cleared. cd -, cd ~-, popd and a pushd that rotates the stack go back
@@ -1516,7 +1519,8 @@ func (c *classifier) loop(sc *scope, body func(*scope)) {
 }
 
 // loseDir records a directory change the walker doesn't follow, for reason
-// (ReasonSourced or ReasonMovedDir): the directory is unknown, and a later
+// (ReasonSourced, ReasonMovedDir or ReasonMovedJoined, each of which
+// moveRank ranks): the directory is unknown, and a later
 // relative write target is unresolved until a cd to a known directory. The
 // move may also have changed the previous directory and the stack.
 func (s *scope) loseDir(reason string) {

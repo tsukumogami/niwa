@@ -240,6 +240,10 @@ type WriteTarget struct {
 	Path string
 	Dir  string
 	Via  string
+	// HomeVar says the target is known only because a plain $HOME was read
+	// as the home directory (homevar.go). One the line also names without
+	// $HOME is recorded a second time, without it.
+	HomeVar bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may
