@@ -383,15 +383,16 @@ func cleanupWorkLine(verb string, l clidoc.Loss) string {
 // what to do with the agent's entry, and the session ids the gate is told map
 // to the instance. removeEntry is set when the agent's entry is to go through
 // claude rm; otherwise entryOutcome is already-gone or not-applicable.
-// unplaced says why a running session Claude Code lists might be in the
-// instance, its directory unresolvable, or is empty.
 type cleanupPlan struct {
 	onDisk       bool
 	discard      bool
 	removeEntry  bool
 	entryOutcome string
 	sessionIDs   []string
-	unplaced     string
+	// unplaced is empty, or says why a running session Claude Code lists
+	// might be in the instance: its working directory can't be resolved, so
+	// niwa can't place it inside or outside.
+	unplaced string
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on

@@ -76,7 +76,8 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 // never hears that the sessions ended), Claude Code's jobs root, the process
 // listing (taken at most once, and only for a command that is declared and an
 // instance with a mapped session) and, for a caller that sets them, the
-// pass's deadline and the writer the gate's spare lines go to.
+// pass's deadline and the writer the gate's spare lines go to. A caller that
+// sets list sets jobsRoot and processes too: the reading calls both.
 type preflightRun struct {
 	root      string
 	dirs      []string

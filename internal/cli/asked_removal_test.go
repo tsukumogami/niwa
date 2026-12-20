@@ -172,6 +172,25 @@ func TestAskedRemoval_TellsTheCommandTheSessionsEnded(t *testing.T) {
 	}
 }
 
+// The removal question (niwa reap --verdict-only) asks as destroy does, so it
+// calls a stopped, marked unit with an unfinished run removable, though the
+// automatic reap keeps it (TestRemovalGateEnded_AReapOfAStoppedSessionSaysEmpty).
+// It removes nothing either way.
+func TestAskedRemoval_TheQuestionAnswersAsDestroyDoes(t *testing.T) {
+	f := newAskedRemoval(t)
+	u := verdictByName(t, runVerdictPass(t, f.passFixture, "").Verdicts, "test-ws-pass")
+	if u.Verdict.Kind != removal.Reap {
+		t.Errorf("the question keeps the unit: %s; destroy removes it", describeEvidence(u.Verdict.Checks))
+	}
+	if got := endedRuns(t, f.seen); len(got) != 1 || got[0] != "[1]" {
+		t.Errorf("the command saw %q; want one run with 1", got)
+	}
+	if f.removedFromDisk(t) {
+		t.Error("the question removed the instance")
+	}
+	f.runUntouched(t)
+}
+
 // niwa destroy --workspace names every instance in the workspace, so it makes
 // destroy's reading for each: a stopped session's instance goes with its run
 // untouched, and a record that can't be read keeps it and the workspace.

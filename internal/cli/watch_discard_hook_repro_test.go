@@ -18,7 +18,8 @@ import (
 // reader where CI runs it.
 
 // hookSleepVar holds the duration this test binary sleeps for instead of
-// running tests, as a hook hookIn starts.
+// running tests, as a hook hookIn starts. The init below reads it, and has
+// to: it runs before TestMain, so the child never starts the suite.
 const hookSleepVar = "NIWA_TEST_HOOK_SLEEP"
 
 func init() {

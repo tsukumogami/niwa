@@ -71,7 +71,8 @@ func readSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.
 // unreadRecordsWhy withholds the value while any session record in the
 // workspace can't be read: which instance it names can't be told, so a session
 // niwa hasn't looked at may be mapped to this one. It is "" when every record
-// was read.
+// was read. Every route that names an instance asks here: retire in actReap,
+// cleanup and destroy in readSessionsEnded.
 func unreadRecordsWhy(unread []error) string {
 	if len(unread) == 0 {
 		return ""
