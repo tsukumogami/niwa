@@ -2,6 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -108,6 +111,69 @@ func TestWatchDiscard_AnUnreadableProcessKeepsTheInstanceWithoutAWait(t *testing
 	if !strings.Contains(out, "the removal rule kept its instance") || slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the instance wasn't kept:\n%s", out)
 	}
+}
+
+// A hook whose environment reads empty can't be tied to the review's session,
+// so discard doesn't wait for it and the instance is kept: a known limit,
+// which fails safe. macOS shows no environment for its own programs, such as
+// /bin/sleep or /bin/sh, whatever they were started with, so a session's hook
+// run as one of them lands here (niwa#1386). The case starts /bin/sleep with
+// an empty environment, which reads empty on Linux and macOS alike.
+func TestWatchDiscard_AHookWhoseEnvironmentReadsEmptyKeepsTheInstanceWithoutAWait(t *testing.T) {
+	setHookWait(t, 30*time.Second)
+	d, rec := stagedReview(t)
+	pid := emptyEnvHookIn(t, rec.InstancePath)
+
+	began := time.Now()
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil || !slices.Equal(d.stagedNumbers(t), []int{1}) {
+		t.Errorf("discard: %v, staged %v; want exit 1 and the record kept\n%s", err, d.stagedNumbers(t), out)
+	}
+	if took := time.Since(began); took >= 15*time.Second {
+		t.Errorf("discard took %s waiting on a process it can't tie to the session", took)
+	}
+	want := fmt.Sprintf("discard didn't wait for pid %d in the instance: niwa can't tie it to the review's session: its environment reads empty", pid)
+	if !strings.Contains(out, want) {
+		t.Fatalf("no line saying the hook's environment reads empty (%q):\n%s", want, out)
+	}
+	if !strings.Contains(out, "the removal rule kept its instance") || slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("the instance wasn't kept:\n%s", out)
+	}
+}
+
+// emptyEnvHookIn starts /bin/sleep in dir with an empty environment and
+// returns its pid once its exec has finished. On Linux that is when
+// /proc/<pid>/cmdline reads non-empty: the kernel records the new program's
+// arguments late in exec, after os/exec's Start has returned. macOS's Start
+// returns after the exec.
+func emptyEnvHookIn(t *testing.T, dir string) int {
+	t.Helper()
+	cmd := exec.Command("/bin/sleep", "60")
+	cmd.Dir = dir
+	cmd.Env = []string{}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		<-done
+	})
+	if runtime.GOOS == "linux" {
+		path := fmt.Sprintf("/proc/%d/cmdline", cmd.Process.Pid)
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("pid %d never finished its exec of /bin/sleep", cmd.Process.Pid)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return cmd.Process.Pid
 }
 
 // With nothing running in the instance, discard doesn't wait at all.
