@@ -1909,8 +1909,12 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 			c.rsyncWrites(rest, sc, depth, nameVia)
 		}
 		if base == "gdb" || base == "lldb" {
-			if prog := debugged(base, rest); len(prog) > 0 {
+			if prog, unknown := debugged(base, rest); len(prog) > 0 {
 				c.dispatch(prog, nil, sc, depth, nameVia, nil)
+				if unknown {
+					// A start-up command may give it other arguments.
+					c.dispatch([]arg{prog[0], runtimeArg}, nil, sc, depth, nameVia, nil)
+				}
 			}
 		}
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
@@ -5283,21 +5287,57 @@ var (
 		"-e", "-exec", "-se", "-b", "-l", "-D", "-data-directory", "-i", "-interpreter", "-tty")
 )
 
-// debugged returns the program, with its arguments, that lldb or gdb would
-// start: the words after lldb's -- or gdb's --args, else the file lldb's -f
-// or gdb's -e, -exec or -se names, else the first operand alone (gdb takes
-// a second as a core file or a process id). A word it can't read ends the
-// search.
-func debugged(base string, rest []arg) []arg {
-	values, files := lldbValueOpts, opts("-f", "--file")
-	if base == "gdb" {
-		values, files = gdbValueOpts, opts("-e", "-exec", "-se")
+// Debugger options whose value is a command the debugger runs at start-up,
+// or a file of them, from lldb's and gdb's manuals (gdb's with one dash).
+// Such a command can give the program other arguments (lldb's run or
+// process launch, gdb's run or set args).
+var (
+	lldbCommandOpts = opts("-o", "-O", "-k", "-K", "-s", "-S", "--one-line", "--one-line-before-file",
+		"--one-line-on-crash", "--source", "--source-before-file", "--source-on-crash")
+	gdbCommandOpts = opts("-ex", "-iex", "-eval-command", "-init-eval-command", "-x", "-ix", "-command",
+		"-init-command")
+)
+
+// debuggerShellTextOpts are the options, as written, whose value execSlots
+// reads as shell text when it starts with shell, ! or platform shell.
+var debuggerShellTextOpts = opts("-ex", "-iex", "-o", "--one-line", "-O", "-k", "--one-line-before-file", "--one-line-on-crash")
+
+// debuggerShellText returns the shell text a debugger command runs: the
+// rest once platform shell, shell and ! are trimmed in turn.
+func debuggerShellText(cmd string) (string, bool) {
+	if !strings.HasPrefix(cmd, "shell ") && !strings.HasPrefix(cmd, "!") && !strings.HasPrefix(cmd, "platform shell ") {
+		return "", false
 	}
-	var file []arg
+	return strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(cmd, "platform shell "), "shell "), "!"), true
+}
+
+// debugged returns the program, with its arguments, that lldb or gdb would
+// start. For lldb that is the file -f names, else the first operand, with
+// every later operand and every word after -- as its arguments (an argument
+// starting with - has to follow --). For gdb it is the words after --args,
+// else the file -e, -exec or -se names, else the first operand alone (gdb
+// takes a second as a core file or a process id).
+//
+// unknown says the program may get other arguments: a start-up command
+// that execSlots doesn't read as shell text, a file of commands, or a word
+// it can't read after the program. A word it can't read before the program
+// ends the search with no program.
+func debugged(base string, rest []arg) (prog []arg, unknown bool) {
+	values, files, commands := lldbValueOpts, opts("-f", "--file"), lldbCommandOpts
+	if base == "gdb" {
+		values, files, commands = gdbValueOpts, opts("-e", "-exec", "-se"), gdbCommandOpts
+	}
+	var file, operands []arg
+	found := func() []arg {
+		if file != nil {
+			return append(file, operands...)
+		}
+		return operands
+	}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if !a.literal {
-			return file
+			return found(), unknown || len(found()) > 0
 		}
 		v := a.val
 		if base == "gdb" && strings.HasPrefix(v, "--") && len(v) > 2 {
@@ -5305,19 +5345,23 @@ func debugged(base string, rest []arg) []arg {
 		}
 		switch {
 		case v == "--" && base == "lldb":
-			return append(file, rest[i+1:]...)
+			return append(found(), rest[i+1:]...), unknown
 		case v == "--":
 			if file == nil && i+1 < len(rest) {
-				return rest[i+1 : i+2]
+				return rest[i+1 : i+2], unknown
 			}
-			return file
+			return file, unknown
 		case v == "-args" && base == "gdb":
-			return rest[i+1:]
+			return rest[i+1:], unknown
 		case !strings.HasPrefix(v, "-") || v == "-":
-			if file != nil {
-				return file
+			if base == "lldb" {
+				operands = append(operands, a)
+				continue
 			}
-			return rest[i : i+1]
+			if file != nil {
+				return file, unknown
+			}
+			return rest[i : i+1], unknown
 		}
 		name, val, eq := strings.Cut(v, "=")
 		if base == "lldb" && !strings.HasPrefix(v, "--") && len(v) > 2 {
@@ -5335,19 +5379,27 @@ func debugged(base string, rest []arg) []arg {
 		}
 		if !eq {
 			if i+1 >= len(rest) {
-				return file
+				return found(), unknown
 			}
 			i++
 			val = rest[i].val
 			if !rest[i].literal {
-				return file
+				return found(), true
+			}
+		}
+		if commands[name] {
+			// Only the form execSlots reads, the option alone and its value
+			// as the next word, is shell text it has judged.
+			_, shell := debuggerShellText(val)
+			if eq || a.val != name || !debuggerShellTextOpts[name] || !shell {
+				unknown = true
 			}
 		}
 		if files[name] {
 			file = []arg{{val: val, literal: true}}
 		}
 	}
-	return file
+	return found(), unknown
 }
 
 func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, via string) {
@@ -5399,10 +5451,10 @@ func (c *classifier) execSlots(base string, rest []arg, sc *scope, depth int, vi
 				c.vimCommand(arg{val: v[1:], literal: rest[i].literal}, sc, depth)
 			}
 		case "gdb", "lldb":
-			if v == "-ex" || v == "-iex" || v == "-o" || v == "--one-line" {
+			if debuggerShellTextOpts[v] {
 				if a, ok := next(); ok {
-					if strings.HasPrefix(a.val, "shell ") || strings.HasPrefix(a.val, "!") || strings.HasPrefix(a.val, "platform shell ") {
-						text(arg{val: strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(a.val, "platform shell "), "shell "), "!"), literal: a.literal})
+					if s, shell := debuggerShellText(a.val); shell {
+						text(arg{val: s, literal: a.literal})
 					} else if !a.literal {
 						c.unresolved(ReasonNonLiteralText, c.catalog(), nil, sc, ViaExecSlot)
 					}
