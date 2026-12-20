@@ -508,6 +508,11 @@ func TestKeptMoveRefusesOwnFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 				refused()
+				// And with a link there, which nothing could resolve.
+				if err := os.Symlink("elsewhere", at); err != nil {
+					t.Fatal(err)
+				}
+				refused()
 			})
 		}
 	}

@@ -262,12 +262,13 @@ type keptSource struct {
 // Move moves the files m names into a new entry of the kept set and returns
 // the entry's directory. It holds the kept-set lock throughout. A path that
 // names a file the unit still needs (refuseOwnFiles) refuses the whole move
-// before any file is opened. Every file is opened again through the named-file open and its hash checked against
-// the record's; the store's size, counted from disk, plus the files' must
-// stay within the limit; then the entry is made, entry.json and the
-// rewritten keep record written, and each file renamed into it from its
-// opened parent, or, across volumes, copied from its descriptor, the copy's
-// hash checked and the source deleted last. Any refusal or failure before
+// before any file is opened. Every file is opened again through the
+// named-file open and its hash checked against the record's; the store's
+// size, counted from disk, plus the files' must stay within the limit; then
+// the entry is made, entry.json and the rewritten keep record written, and
+// each file renamed into it from its opened parent, or, across volumes,
+// copied from its descriptor, the copy's hash checked and the source deleted
+// last. Any refusal or failure before
 // those deletes undoes what it did and returns a *KeptRefusal with every
 // source in place. A delete that fails is the one exception: the entry
 // stays, sources deleted before it are gone, and the error names the file

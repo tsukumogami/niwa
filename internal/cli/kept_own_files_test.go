@@ -124,6 +124,26 @@ func TestKeepRecord_NamingOwnFilesKeepsTheUnit(t *testing.T) {
 	}
 }
 
+// A file in a worktree under .niwa/worktrees isn't one of niwa's own: a
+// record can name it, and it's kept while the unit goes. Git ignores this
+// one, since a worktree with an untracked file keeps the unit on its own.
+func TestKeepRecord_NamingAFileInAWorktreeKeepsIt(t *testing.T) {
+	f := newMarkedPass(t, 0, true)
+	const rel, results = ".niwa/worktrees/app-1/results.csv", "a,b\n"
+	writeTestFile(t, filepath.Join(f.clone, ".git", "info", "exclude"), "results.csv\n")
+	passGit(t, f.clone, "worktree", "add", "-q", filepath.Join(f.inst, ".niwa", "worktrees", "app-1"), "-b", "app-1", "origin/main")
+	passGit(t, f.clone, "push", "-q", "origin", "app-1")
+	writeTestFile(t, filepath.Join(f.inst, filepath.FromSlash(rel)), results)
+	f.keepFiles(t, rel)
+	if res := f.run(t); res.Reaped != 1 || exists(f.inst) {
+		t.Fatalf("reaped %d, want 1\n%s", res.Reaped, f.stderr.String())
+	}
+	copies := filesHolding(t, results, f.home)
+	if len(copies) != 1 || !strings.HasSuffix(copies[0], "/files/"+rel) {
+		t.Errorf("copies of the worktree's file: %q, want one in the kept set", copies)
+	}
+}
+
 // An instance whose marker an earlier niwa moved into the kept set isn't
 // listed, so no pass acts on it. Copying the marker back and correcting the
 // record is enough for the next pass to finish it.
