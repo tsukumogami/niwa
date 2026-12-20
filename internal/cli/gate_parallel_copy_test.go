@@ -42,16 +42,24 @@ func TestGateParallelCopyTargets(t *testing.T) {
 	wantGateWrite(t, inst, forms("cp {} out/{/.}")[4:]...)
 	// So may a name a find prints that the command writes other than by
 	// copying the input under it.
+	// find's filters aren't read, and a copy counts as one under the input's
+	// own name only when it copies {} to a path ending in /{/}.
 	wantGateWrite(t, inst,
 		"find . -name '*.json' | parallel 'jq . {} > out/{/}'",
 		"find .niwa | parallel 'grep x {} > out/{/}'",
+		"find . -name '*.md' | parallel 'jq . {} > out/{/}'",
+		"find .niwa -name '*.go' | parallel 'grep x {} > out/{/}'",
+		"find .niwa | parallel --bnr ,, cp {} out/,,",
 	)
+	wantGateWrite(t, inst, forms("cp {1} out/{1/}")[4:]...)
+	for _, c := range forms("cp {1} out/{1/}")[:4] {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
 	for _, cmd := range []string{
 		"cp {} out/{/}",
 		"cp {} out/{/.}.bak",
 		"cp {} ./out/{/}",
 		"cp {} /backup/v1.2/{/}",
-		"cp {1} out/{1/}",
 	} {
 		for _, c := range forms(cmd) {
 			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
@@ -62,11 +70,9 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"parallel 'make -C {} > logs/{/}.log' ::: */",
 		"parallel 'go test ./{} > logs/{/}.log' ::: */",
 		"parallel 'mkdir -p out && cp {} out/{/}' ::: *",
-		"find . -name '*.md' | parallel 'jq . {} > out/{/}'",
 		"find .claude/skills -name '*.md' | parallel 'cp {} out/{/}'",
 		"find .claude -name settings.json | parallel cp {} out/{/}",
-		"find .niwa -name '*.go' | parallel 'grep x {} > out/{/}'",
-		"find .niwa | parallel --bnr ,, cp {} out/,,",
+		"find .niwa -name '*.go' | parallel 'grep x {} > out/{/}.txt'",
 		"find src | parallel cp {} {/}",
 		"find src | parallel cp {} ./{/}",
 		"find src | parallel cp {} src/{/}",
