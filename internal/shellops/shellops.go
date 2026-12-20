@@ -308,9 +308,21 @@ type WriteTarget struct {
 	// {/.}'s.
 	NameIn string
 	Name   string
+	// NameOwn, set only with NameIn, says the command copies the input
+	// itself into NameIn under its own name (cp {} out/{/}). NameLike, set
+	// only with NameIn and no Name, is for a name a find prints, which nobody
+	// knows before it runs: it holds patterns, separated by "/", that one
+	// name written under NameIn matches every one of, find's -name and -iname
+	// filters with what the command adds around the name, or "*" with it
+	// when find has none. A path that holds the name twice gives a target for
+	// each. Empty, the name may be anything, a protected one included.
+	NameOwn  bool
+	NameLike string
 	// elsewhere, set only in a probe, says a relative Path may not be one in
-	// Dir (scope.elsewhere).
+	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
+	// destination of a cp that copies the match under its own name.
 	elsewhere bool
+	ownName   bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may

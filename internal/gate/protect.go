@@ -299,10 +299,17 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 	return out
 }
 
-// countedNames returns ws without the targets whose NameIn is harmless: its
-// place is known and a write to it touches nothing protected. Each directory
-// is asked about once, and a target without a Name, which is the same input
-// whatever the directory, is kept once.
+// countedNames returns ws without the targets whose name in NameIn is
+// harmless. The directory has to be: its place is known and a write to it
+// touches nothing protected. So does the name, which is where the command
+// copies the input itself there under its own name (NameOwn), as cp <file>
+// out/ does. Otherwise a glob's target is kept, and ResolveWrites judges
+// each name it gives, which are known. A name a find prints is also harmless
+// where its patterns (NameLike) can't match a name protected at any depth;
+// otherwise it may make a .git or a .claude there, and the target is kept as
+// the input. Each
+// directory is asked about once, and a target without a Name, which is the
+// same input whatever the directory, is kept once.
 func countedNames(ws []shellops.WriteTarget, env *PathEnv) []shellops.WriteTarget {
 	if !slices.ContainsFunc(ws, func(w shellops.WriteTarget) bool { return w.NameIn != "" }) {
 		return ws
@@ -319,8 +326,11 @@ func countedNames(ws []shellops.WriteTarget, env *PathEnv) []shellops.WriteTarge
 				ok = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, *env)
 				harmless[dir] = ok
 			}
-			if w.Name == "" {
-				w.NameIn = ""
+			if w.Name != "" {
+				ok = ok && w.NameOwn
+			} else {
+				ok = ok && (w.NameOwn || w.NameLike != "" && !mayBeProtectedName(w.NameLike))
+				w.NameIn, w.NameOwn, w.NameLike = "", false, ""
 			}
 			if ok || kept[w] {
 				continue
@@ -861,6 +871,34 @@ func exists(p string) bool {
 	return err == nil
 }
 
+// anyDepthNames are the names patternProtected protects in any directory,
+// alone or with what it protects below them.
+var anyDepthNames = []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"}
+
+// mayBeProtectedName reports whether a name that matches every pattern in
+// like (WriteTarget.NameLike: find's glob patterns, separated by "/") may be
+// one of anyDepthNames. Case is ignored, as patternProtected ignores it, and
+// a pattern find reads but path.Match can't is taken to match.
+func mayBeProtectedName(like string) bool {
+	pats := strings.Split(strings.ToLower(like), "/")
+	for i, p := range pats {
+		pats[i] = strings.ReplaceAll(p, "[!", "[^")
+	}
+	for _, n := range anyDepthNames {
+		all := true
+		for _, p := range pats {
+			if ok, err := path.Match(p, n); err == nil && !ok {
+				all = false
+				break
+			}
+		}
+		if all {
+			return true
+		}
+	}
+	return false
+}
+
 // holdsProtected reports whether the existing directory dir directly holds a
 // directory or file the patterns protect, so removing, renaming or
 // replacing dir would take it along.
@@ -869,7 +907,7 @@ func holdsProtected(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"} {
+	for _, n := range anyDepthNames {
 		if exists(filepath.Join(dir, n)) {
 			return true
 		}

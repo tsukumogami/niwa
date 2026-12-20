@@ -8,9 +8,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// TestResolveWritesNameIn: a target with a NameIn counts only where the
-// directory isn't harmless, and with a Name it is that name, for each path
-// the glob gives, in the directory.
+// TestResolveWritesNameIn: a target with a NameIn counts where the directory
+// isn't harmless, and in a harmless one unless the name is: the input's own,
+// or, for a find, one its patterns keep from being protected. With a Name
+// it is that name, for each path the glob gives, in the directory.
 func TestResolveWritesNameIn(t *testing.T) {
 	env, inst := protectFixture(t)
 	env.Cwd = inst
@@ -32,20 +33,39 @@ func TestResolveWritesNameIn(t *testing.T) {
 		cwd  string
 		want bool
 	}{
-		{target{Path: ".claude", Dir: ".", NameIn: "out"}, inst, false},
-		{target{Path: ".claude", Dir: ".", NameIn: filepath.Join(inst, "out")}, inst, false},
-		{target{Path: ".claude", Dir: ".", NameIn: "."}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: "out/link"}, inst, true},
-		{target{Path: ".claude", Dir: ".", NameIn: filepath.Dir(inst)}, inst, true},
+		// A name a find prints: the directory has to be harmless, and the
+		// name has to be the input's own or one its patterns keep from being
+		// protected.
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameOwn: true}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: filepath.Join(inst, "out"), NameOwn: true}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.md"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.go/x*.bak"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.log"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: "out"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: filepath.Join(inst, "out")}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: "*.json"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".mcp.json"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".GIT"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".[!x]it"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".*/*e"}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameLike: ".*/*.md"}, inst, false},
+		{target{Path: ".claude", Dir: ".", NameIn: ".", NameOwn: true}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out/link", NameOwn: true}, inst, true},
+		{target{Path: ".claude", Dir: ".", NameIn: filepath.Dir(inst), NameLike: "*.md"}, inst, true},
 		{target{Path: "src", Dir: ".", NameIn: "."}, inst, false},
 		// With no directory to start from, the place isn't known.
-		{target{Path: ".claude", Dir: ".", NameIn: "out"}, "", true},
+		{target{Path: ".claude", Dir: ".", NameIn: "out", NameOwn: true}, "", true},
 		{target{Path: "src/*", Dir: ".", NameIn: ".", Name: "{/}"}, inst, false},
 		{target{Path: "src/*", Dir: ".", NameIn: ".claude", Name: "{/.}.json"}, inst, true},
 		{target{Path: "src/a*", Dir: ".", NameIn: ".claude", Name: "{/.}.json"}, inst, false},
 		{target{Path: ".*", Dir: ".", NameIn: ".", Name: "{/}/hooks"}, inst, true},
 		{target{Path: ".*", Dir: ".", NameIn: ".", Name: "{/}.log"}, inst, false},
-		{target{Path: ".*", Dir: ".", NameIn: "out", Name: "{/}"}, inst, false},
+		// A glob's names are judged one by one, in a harmless directory too,
+		// unless the command copies each input there under its own name.
+		{target{Path: ".*", Dir: ".", NameIn: "out", Name: "{/}"}, inst, true},
+		{target{Path: ".*", Dir: ".", NameIn: "out", Name: "{/}", NameOwn: true}, inst, false},
+		{target{Path: "src/*", Dir: ".", NameIn: "out", Name: "{/}"}, inst, false},
 	} {
 		e := env
 		e.Cwd = tc.cwd
@@ -54,8 +74,24 @@ func TestResolveWritesNameIn(t *testing.T) {
 		}
 	}
 	// One directory that isn't harmless is enough, whatever the order.
-	ws := []target{{Path: ".claude", Dir: ".", NameIn: "out"}, {Path: ".claude", Dir: ".", NameIn: "."}, {Path: ".claude", Dir: ".", NameIn: "src/.."}}
+	ws := []target{{Path: ".claude", Dir: ".", NameIn: "out", NameOwn: true}, {Path: ".claude", Dir: ".", NameIn: ".", NameOwn: true}, {Path: ".claude", Dir: ".", NameIn: "src/..", NameOwn: true}}
 	if got := ResolveWrites(ws, noLift, env); len(got) != 1 {
 		t.Errorf("%+v gave %v, want one operation", ws, got)
+	}
+}
+
+// TestAnyDepthNamesAreTheCatalogs: every name anyDepthNames lists is one
+// patternProtected protects in any directory, and a name that differs from
+// each of them isn't.
+func TestAnyDepthNamesAreTheCatalogs(t *testing.T) {
+	for _, n := range anyDepthNames {
+		if !patternProtected(splitFold(filepath.Join("a", "b", n))) {
+			t.Errorf("%s isn't protected in a directory", n)
+		}
+	}
+	for _, n := range []string{".github", ".claudex", ".mcp", ".niwax", "claude", "git"} {
+		if patternProtected(splitFold(filepath.Join("a", "b", n))) {
+			t.Errorf("%s is protected, and anyDepthNames doesn't list it", n)
+		}
 	}
 }

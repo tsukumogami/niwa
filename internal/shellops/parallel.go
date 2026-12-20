@@ -929,16 +929,17 @@ const parallelInput = `"$__niwa_parallel_input"`
 
 // parallelWritesInput reports whether the command writes the names it gets
 // from standard input (see matchWritten), where a find of the paths in from
-// prints them. Inputs the line gives itself (::: and its kin) leave standard
-// input unread, and so does a line with no command.
-func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from []arg, sc *scope, depth int, via string) inputWrites {
+// prints them, with the paths it starts at and its filters in from. Inputs the
+// line gives itself (::: and its kin) leave standard input unread, and so does
+// a line with no command.
+func (c *classifier) parallelWritesInput(words []arg, p *parallelLine, from *stdin, sc *scope, depth int, via string) inputWrites {
 	for _, a := range words {
 		if a.literal && parallelSeparator(a.val) {
 			return inputWrites{}
 		}
 	}
 	p.readNames(words)
-	in := parallelSource{from: from, found: true}
+	in := parallelSource{from: from.findPaths, found: true, names: from.findNames}
 	return c.parallelWritesMatch(words, p, in, func(parallelPart) []arg { return []arg{matchArg} }, sc, depth, via)
 }
 
@@ -1013,10 +1014,12 @@ func (c *classifier) parallelGlobWrites(words []arg, p *parallelLine, sc *scope,
 
 // parallelSource is where the inputs a command is probed for come from: the
 // globs after a :::, or, with found, the paths a find on the left of the pipe
-// starts at, under any depth of which they may be.
+// starts at, under any depth of which they may be. names are then the find's
+// -name filters every name it prints matches (findNames).
 type parallelSource struct {
 	from  []arg
 	found bool
+	names []string
 }
 
 // globJobLimit bounds how many combinations of the other sources' literal
@@ -1215,7 +1218,7 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 			case strings.Contains(w.NameIn, findMatch):
 				out.always = out.always || unless
 			default:
-				out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn})
+				out.nameIn = append(out.nameIn, nameTarget{dir: w.NameIn, own: w.NameOwn, like: w.NameLike})
 			}
 			continue
 		}
@@ -1246,7 +1249,11 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 		if !path.IsAbs(dir) {
 			t.dir = strings.TrimSuffix(w.Dir, "/") + "/" + dir
 		}
-		if !in.found {
+		t.own = w.ownName && rest == nameMatch
+		var likes []string
+		if in.found {
+			likes = foundLikes(rest, in.names)
+		} else {
 			t.name = nameStrings.Replace(rest)
 		}
 		switch {
@@ -1257,9 +1264,59 @@ func (c *classifier) namedWrites(probed []WriteTarget, in parallelSource, unless
 			out.always = true
 		case !plainDir(dir) || sc.dirOrEmpty() == "" || w.Dir == "" && !path.IsAbs(dir):
 			out.always = out.always || unless
-		default:
+		case !in.found:
 			out.nameIn = append(out.nameIn, t)
+		default:
+			// One target for each name the path holds: any of them may be
+			// protected.
+			for _, like := range likes {
+				t.like = like
+				out.nameIn = append(out.nameIn, t)
+			}
 		}
+	}
+	return out
+}
+
+// foundLikes returns WriteTarget.NameLike for each name rest writes, where
+// rest is the path from a name a find prints ({/}) or its stem ({/.}), and
+// names are the find's -name filters. Each component of rest that holds the
+// name, with plain text before and after it, is one name, matched by each
+// filter with that text around it, or by * with it where the find has none.
+// Of a stem only a filter with no glob in it says anything: the name is then
+// that filter. A component the name is in otherwise gives an empty pattern.
+func foundLikes(rest string, names []string) []string {
+	var out []string
+	for _, comp := range strings.Split(rest, "/") {
+		at := strings.Index(comp, nameMatch)
+		if at < 0 {
+			if strings.Contains(comp, "niwa-find-") {
+				out = append(out, "")
+			}
+			continue
+		}
+		before, after := comp[:at], comp[at+len(nameMatch):]
+		stem := false
+		if s, ok := strings.CutPrefix(after, nameStem); ok {
+			after, stem = s, true
+		}
+		if !plainDir(before) || !plainDir(after) || strings.Contains(after, "niwa-find-") {
+			out = append(out, "")
+			continue
+		}
+		var pats []string
+		for _, n := range names {
+			if !stem {
+				pats = append(pats, before+n+after)
+			} else if !strings.ContainsAny(n, `*?[\`) {
+				pats = []string{before + strings.TrimSuffix(n, path.Ext(n)) + after}
+				break
+			}
+		}
+		if len(pats) == 0 {
+			pats = []string{before + "*" + after}
+		}
+		out = append(out, strings.Join(pats, "/"))
 	}
 	return out
 }

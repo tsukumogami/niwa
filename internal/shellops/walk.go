@@ -31,6 +31,9 @@ type classifier struct {
 	// positional parameter nothing binds, or a variable read fills, stands
 	// for the matched file.
 	probing bool
+	// ownName, while a probe's cp records its destination, says the cp
+	// copies the match itself under its own name (cp {} out/{/}).
+	ownName bool
 	// probeRead are the names read filled in a probe, or that copy the
 	// match, each with the scope it was filled in. probeHold counts the
 	// statements being walked that may not run, or not in that scope
@@ -225,7 +228,7 @@ func (c *classifier) result() Result {
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
-			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameLike
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
@@ -1127,6 +1130,9 @@ type stdin struct {
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
+	// findNames are the find's -name filters that every name it prints
+	// matches (findNames), where nothing after it changes the names.
+	findNames []string
 }
 
 // walkStmt walks one statement. in is the standard input a pipeline feeds
@@ -1709,6 +1715,12 @@ var pipeFilters = map[string]bool{
 	"cut": true, "tr": true,
 }
 
+// keepsLines are the filters whose output lines are lines they read, whole,
+// so the last name in each is one the find printed (uniq -c puts its count
+// before the path), when they are given options only and so read nothing
+// but the pipe.
+var keepsLines = map[string]bool{"sort": true, "uniq": true, "tac": true}
+
 // walkBinary walks a list (&&, ||) or a pipeline.
 func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via string, in *stdin) {
 	switch b.Op {
@@ -1855,7 +1867,13 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	name := foldName(path.Base(argv[0].val))
 	if pipeFilters[name] && in != nil && len(in.findPaths) > 0 {
-		return &stdin{literal: false, findPaths: in.findPaths}
+		out := &stdin{literal: false, findPaths: in.findPaths}
+		if keepsLines[name] && !slices.ContainsFunc(argv[1:], func(a arg) bool {
+			return !a.literal || !strings.HasPrefix(a.val, "-") || a.val == "-"
+		}) {
+			out.findNames = in.findNames
+		}
+		return out
 	}
 	switch name {
 	case "echo", "print":
@@ -1889,7 +1907,7 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		}
 		return &stdin{text: strings.ReplaceAll(strings.Join(parts, " "), `\n`, "\n"), literal: lit}
 	case "find", "gfind":
-		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
+		return &stdin{literal: false, findPaths: findPaths(argv[1:]), findNames: findNames(argv[1:])}
 	case "cat":
 		if len(argv) == 1 {
 			for _, r := range s.Redirs {

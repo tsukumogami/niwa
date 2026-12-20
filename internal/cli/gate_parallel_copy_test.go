@@ -34,9 +34,20 @@ func TestGateParallelCopyTargets(t *testing.T) {
 			"find .niwa | parallel '" + cmd + "'",
 		}
 	}
+	// The stems a glob gives are known. One a find prints may be a protected
+	// name (.git.bak gives .git), so it is the input.
+	for _, c := range forms("cp {} out/{/.}")[:4] {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+	wantGateWrite(t, inst, forms("cp {} out/{/.}")[4:]...)
+	// So may a name a find prints that the command writes other than by
+	// copying the input under it.
+	wantGateWrite(t, inst,
+		"find . -name '*.json' | parallel 'jq . {} > out/{/}'",
+		"find .niwa | parallel 'grep x {} > out/{/}'",
+	)
 	for _, cmd := range []string{
 		"cp {} out/{/}",
-		"cp {} out/{/.}",
 		"cp {} out/{/.}.bak",
 		"cp {} ./out/{/}",
 		"cp {} /backup/v1.2/{/}",
@@ -51,10 +62,10 @@ func TestGateParallelCopyTargets(t *testing.T) {
 		"parallel 'make -C {} > logs/{/}.log' ::: */",
 		"parallel 'go test ./{} > logs/{/}.log' ::: */",
 		"parallel 'mkdir -p out && cp {} out/{/}' ::: *",
-		"find . -name '*.json' | parallel 'jq . {} > out/{/}'",
+		"find . -name '*.md' | parallel 'jq . {} > out/{/}'",
 		"find .claude/skills -name '*.md' | parallel 'cp {} out/{/}'",
 		"find .claude -name settings.json | parallel cp {} out/{/}",
-		"find .niwa | parallel 'grep x {} > out/{/}'",
+		"find .niwa -name '*.go' | parallel 'grep x {} > out/{/}'",
 		"find .niwa | parallel --bnr ,, cp {} out/,,",
 		"find src | parallel cp {} {/}",
 		"find src | parallel cp {} ./{/}",
