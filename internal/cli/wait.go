@@ -420,7 +420,8 @@ func clearHoldLocked(root, sessionID string, caller attribution.Attribution) (bo
 // callerplace.Links.NamedChildren finds: one whose mapping names sessionID as
 // its parent_session_id, whatever its lineage link's source, and one whose
 // lineage entry names sessionID's dispatch as parent_dispatch through a link
-// callerplace.ReadLinks follows. The second keeps a child counting after its parent is
+// callerplace.ReadLinks follows (keyed, observed, or handed when the session
+// link is keyed). The second keeps a child counting after its parent is
 // resumed under a new session id. This is wider than callerplace.Subtree on
 // purpose: Subtree grants authority, so it follows verified links only,
 // while this backs a refusal, and a child it missed would be stranded behind

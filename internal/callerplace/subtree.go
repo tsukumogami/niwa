@@ -70,7 +70,9 @@ type Links struct {
 	linkedDispatch map[string]bool
 }
 
-// followedSource reports whether a parent link with this source is followed.
+// followedSource reports whether a parent link is followed on its source
+// alone. A handed link isn't, and handedByKeyedSession covers the one that is
+// followed anyway.
 func followedSource(source string) bool {
 	return source == linksource.Keyed || source == linksource.Observed
 }
