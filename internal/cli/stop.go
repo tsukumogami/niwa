@@ -15,7 +15,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -466,7 +465,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	// The stop note, before the stop: which calls niwa's own stop cuts, and
 	// what the session was doing, so a later retask can tell them from a
 	// prompt a person was asked.
-	transcript := sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID)
+	transcript := sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, "")
 	if err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior); err != nil {
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
 	}

@@ -18,13 +18,14 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -438,7 +439,7 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // observerConfig is the watcher's configuration without its runner: the
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
-// Transcript names a session's transcript the way attach names it; JobsDir
+// Transcript finds a session's transcript (transcriptPathFor); JobsDir
 // and DaemonLog are the runner's files in Claude Code's config directory,
 // under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
@@ -454,7 +455,10 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Log:   log,
 		Trees: observerTrees(home, pathEnv),
 		Transcript: func(m observe.Marker) string {
-			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
+			// Not Deep: this runs for every session on every pass, so it
+			// never lists Claude Code's project folders. The watcher makes
+			// its own checks on the path it gets.
+			return transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),

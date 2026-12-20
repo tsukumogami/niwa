@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot resume "rs+work-0123abcd": session 11111111-2222-4333-8444-555555555555 can only be continued in $ROOT/rs+work-0123abcd/.niwa/worktrees/app-abcd1234, and niwa can't tell that the hooks the workspace configuration declares would run there: its settings have no PreToolUse hook .claude/hooks/pre_tool_use/gate.local.sh for Bash; its settings have no PreToolUse hook .claude/hooks/pre_tool_use/every-tool.local.sh; niwa didn't make that directory and installs no hooks there

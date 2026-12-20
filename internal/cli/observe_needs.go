@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 )
@@ -31,7 +30,7 @@ func newActDialog(g *answerGate, m observe.Marker, v workerView, req observe.Uns
 		m:          m,
 		class:      req.Class,
 		want:       req.Case,
-		transcript: sessionattach.TranscriptPath(userHomeDir(), v.InstancePath, v.running()),
+		transcript: sessionTranscriptPath(userHomeDir(), v.InstancePath, v.running(), v.SessionID),
 	}
 }
 

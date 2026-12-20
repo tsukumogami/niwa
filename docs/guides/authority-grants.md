@@ -2581,12 +2581,23 @@ wins wherever the two differ.
 
 | Agent | At launch | In a `niwa resume` or `niwa retask` wake prompt | After a resume, clear or compact |
 |-------|-----------|-------------------------------------------------|----------------------------------|
-| Claude | at the top of the launch prompt | a `niwa retask` wake: ahead of the task, rendered again, with no read-back line. A `niwa resume` wake: never | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)) |
+| Claude | at the top of the launch prompt | a `niwa retask` wake: ahead of the task, rendered again, with no read-back line. A `niwa resume` wake: never at the instance root; ahead of the prompt, the same way, when the session starts in a worktree | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)); nothing for a session running in a worktree |
 | Codex | at the top of the launch prompt, followed by the read-back line | ahead of the wake's prompt, rendered again, with the read-back line; a wake that sends no prompt adds no turn and carries nothing | nothing: Codex has no session-start hook to hand it back |
 
-A `niwa resume` wake prompt to a Claude worker carries no block because the
-hook delivers one when the resumed session starts, and two copies would be
-one too many. A `niwa retask` wake is different: Claude Code fires no
+A `niwa resume` wake prompt to a Claude worker at the instance root carries no
+block because the hook delivers one when the resumed session starts, and two
+copies would be one too many. A session whose [transcript belongs to a
+worktree](ephemeral-session-instances.md#where-the-transcript-is) starts
+there instead, and a worktree's settings don't have that hook, so the resume
+puts the block ahead of its prompt, rendered for the mode it relaunches with.
+A prompt that leaves no room for the block is refused, and nothing is
+launched. A resume with no prompt has nothing to carry the block: niwa
+doesn't send the block alone, which would start a turn nobody asked for, and
+warns on stderr that the session starts without it. Once running in a
+worktree, by resume or retask, a session gets no block again after a clear or
+a compact; `niwa authority check` still answers there.
+
+A `niwa retask` wake is different: Claude Code fires no
 SessionStart hook when `claude --bg --resume` wakes a stopped background
 session (seen on Claude Code 2.1.351), so the hook never runs and the woken
 session would get no block and no `Parent:` line. The retask wake puts the
@@ -2825,6 +2836,10 @@ nothing, since the launch prompt already holds the block, so its startup
 output is what it always was. On `resume`, `clear` and `compact` it appends a
 dispatched session's block after the layout and any koto dispatcher notice,
 exactly once.
+
+Only the instance root's settings have this hook. A session that `niwa
+resume` or `niwa retask` starts in a worktree doesn't run it, so it gets its
+block in the wake's prompt and not again after a clear or a compact.
 
 A session counts as dispatched here when one of these names a dispatch for
 it:
