@@ -1,0 +1,170 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+)
+
+// nameDirInstance gives inst and the home directory the files and links the
+// lines below read.
+func nameDirInstance(t *testing.T, inst string) {
+	t.Helper()
+	for _, dir := range []string{inst, filepath.Join(inst, "repo"), filepath.Join(inst, "repo2"), os.Getenv("HOME")} {
+		writeShowFile(t, filepath.Join(dir, ".claude", "settings.json"), "{}\n", 0o644)
+	}
+	for _, dir := range []string{"sub", "logs", "src", "repo/pkg"} {
+		writeShowFile(t, filepath.Join(inst, dir, "x.go"), "package x\n", 0o644)
+	}
+	for link, to := range map[string]string{"lclaude": filepath.Join("..", ".claude"), "lroot": ".."} {
+		if err := os.Symlink(to, filepath.Join(inst, "sub", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestGateParallelNameInHarmlessDirectoryOnly: {/} after a directory is a
+// name in that directory only where nothing in the directory, or the place
+// it leads to, is protected. After any other directory, or one the gate
+// can't read, it is the input.
+func TestGateParallelNameInHarmlessDirectoryOnly(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	nameDirInstance(t, inst)
+	wantGateWrite(t, inst,
+		// Another directory that holds a protected path.
+		"find . -maxdepth 1 | parallel rm -r repo/{/}",
+		"find . -maxdepth 1 | parallel rm -r ../{/}",
+		"find . -maxdepth 1 | parallel -q rm -r repo/{/}",
+		"find repo -maxdepth 1 | parallel cp -r {} repo2/{/}",
+		"find . -name .zshrc | parallel cp {} ~/{/}",
+		"find . -maxdepth 1 | parallel rm -r repo/{/.}",
+		// More of the path after the name.
+		"find . -maxdepth 1 | parallel rm -rf ./{/}/hooks",
+		"find . -maxdepth 1 | parallel rsync -a src/ ./{/}/",
+		"find . -maxdepth 1 | parallel rm -rf repo/{/}/hooks",
+		// A link, and a glob the command gets as it is.
+		"find .claude -name settings.json | parallel cp x sub/lclaude/{/}",
+		"find . -maxdepth 1 | parallel rm -r sub/lroot/{/}",
+		"find .claude -name settings.json | parallel cp x '?claude/{/}'",
+		"find .claude -name settings.json | parallel -q cp x '?claude/{/}'",
+		// Standing in a protected directory.
+		"cd .claude && find ../repo/.claude -name settings.json | parallel cp {} ./{/}",
+		"cd repo/.claude && find ~/.claude -name settings.json | parallel cp {} ./{/}",
+		"cd sub/lclaude && find ../../repo/.claude -name settings.json | parallel cp {} ./{/}",
+		// In the shell text of a quoted command, and for a glob after :::.
+		"find . -maxdepth 1 | parallel 'rm -r repo/{/}'",
+		"find . -maxdepth 1 | parallel 'rm -rf ./{/}/hooks'",
+		"find . -maxdepth 1 | parallel 'cd sub && rm -r lroot/{/}'",
+		"parallel rm -r repo/{/} ::: .*",
+		"parallel 'rm -r sub/lroot/{/}' ::: .*",
+	)
+	for _, c := range []string{
+		"find . -maxdepth 1 | parallel cp -r {} out/{/}",
+		"find . -maxdepth 1 | parallel cp -r {} logs/{/}",
+		"find . -maxdepth 1 | parallel 'cp -r {} logs/{/}'",
+		"find .claude -name settings.json | parallel cp {} sub/{/}.bak",
+		"find .claude -name settings.json | parallel cp {} out/{/}/copy",
+		"find src -name '*.go' | parallel cp {} repo/{/}",
+		"find src -name '*.go' | parallel cp {} sub/lroot/{/}",
+		"find src -name '*.go' | parallel cp {} ./{/}",
+		"cd sub && find ../.claude -name settings.json | parallel cp {} ../logs/{/}",
+		"parallel cp {} logs/{/} ::: .claude/*",
+		// A name that a literal input gives isn't the glob's.
+		"parallel cp {2} repo/{1/} ::: notes.txt ::: .claude/*",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
+// TestGateParallelNameAfterCd: after a cd into the input, a directory the
+// command gives is worked out from the directory that holds the input, and
+// where that isn't known it isn't taken for the input.
+func TestGateParallelNameAfterCd(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	nameDirInstance(t, inst)
+	for _, c := range []string{
+		"parallel 'cd {} && make > ../logs/{/}.log 2>&1' ::: */",
+		"parallel 'cd {} && go test ./... > ../logs/{/}.log 2>&1' ::: */",
+		"parallel 'cd {} && git log --oneline > ../logs/{/}.log' ::: */",
+		"parallel 'cd {} && git log --oneline > ../logs/{/}.log' ::: repo*",
+		"parallel 'cd {} && make > ../../logs/{/}.log' ::: */pkg",
+		"parallel 'cd {//} && make > ../logs/{/}.log' ::: */Makefile",
+		"parallel 'cd {//} && make > logs/{/}.log' ::: */Makefile",
+		"parallel 'cd {} && make > logs/{/}.log' ::: */",
+		"parallel 'cd {} && make > {/}.log' ::: */",
+		"parallel 'cd {} && make > ./{/}.log' ::: */",
+		"find . -name Makefile | parallel 'cd {//} && make > ../logs/{/}.log 2>&1'",
+		"find . -name go.mod | parallel 'cd {//} && go test ./... > ../logs/{/}.log 2>&1'",
+		"find . -maxdepth 1 -type d | parallel 'cd {} && git log --oneline > ../logs/{/}.log'",
+		"find . -maxdepth 1 -type d | parallel 'cd {} && make > {/}.log'",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+	wantGateWrite(t, inst,
+		// The name in the directory that holds the input is the input.
+		"find . -maxdepth 1 | parallel 'cd {//} && rm -r {/}'",
+		"find . -maxdepth 1 | parallel 'cd {//} && rm -r ./{/}'",
+		"find . -maxdepth 1 | parallel 'cd {} && rm -r ../{/}'",
+		"parallel 'cd {} && rm -r ../{/}' ::: .*",
+		"parallel 'cd {//} && rm -r ./{/}' ::: .claude/*",
+		"parallel 'cd {//} && rm -r ../.claude/{/}' ::: .claude/*",
+		// The directory worked out holds a protected path.
+		"parallel 'cd {} && rm -r ../repo/{/}' ::: .*",
+		"parallel 'cd {//} && rm -r ../{/}' ::: sub/.*",
+		// A name inside an input that is protected.
+		"find .niwa -type d | parallel 'cd {} && touch ./{/}'",
+		"find .niwa -type d | parallel 'cd {} && touch sub/{/}'",
+		"parallel 'cd {} && touch sub/{/}' ::: .niwa/*",
+		// With -q the command gets the words themselves.
+		"find . -maxdepth 1 | parallel -q sh -c 'cd {} && cp x ../logs/{/}'",
+	)
+}
+
+// TestGateParallelNoRoleLift: no role's writes entry lifts a write parallel
+// makes, whatever way the line gives the path, though the entry lifts the
+// same write without parallel.
+func TestGateParallelNoRoleLift(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+	const dir = "public/dot-niwa/.niwa/hooks"
+	for _, c := range []string{"cp x " + dir + "/pre.sh", "rm " + dir + "/pre.sh", "echo x > " + dir + "/pre.sh"} {
+		if got := explainResults(t, inst, showSessionA, c)[0]; got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" {
+			t.Errorf("%s = %+v, want none by role:config-edit", c, got)
+		}
+	}
+	var lines []string
+	for _, cmd := range []string{"cp x DIR/{}", "rm DIR/{}", "touch DIR/{}", "chmod 755 DIR/{}", "tee DIR/{}", "'echo x > DIR/{}'", "'cat x > DIR/{}'", "cp x DIR/{/}", "'rm DIR/{/}'"} {
+		lines = append(lines, "parallel "+cmd+" ::: pre.sh", "parallel -q "+cmd+" ::: pre.sh")
+	}
+	for _, cmd := range []string{"rm", "rm {}", "cp x {}", "touch {}", "'echo x > {}'", "cp x DIR/{/}", "'rm DIR/{/}'", "'cd {//} && rm {/}'", "'cd {//} && rm ./{/}'"} {
+		lines = append(lines,
+			"find DIR -name pre.sh | parallel "+cmd,
+			"parallel "+cmd+" ::: DIR/pre.sh",
+			"parallel "+cmd+" ::: DIR/*")
+	}
+	lines = append(lines,
+		"parallel echo ::: a > DIR/pre.sh",
+		"parallel --joblog DIR/pre.sh echo ::: a",
+		"parallel --results DIR/out echo ::: a",
+		"cd DIR && parallel rm ::: pre.sh",
+		"cd DIR && parallel 'cp ../x {/}' ::: a/pre.sh",
+		"cd DIR && find . | parallel rm ./{/}",
+	)
+	for _, l := range lines {
+		c := strings.ReplaceAll(l, "DIR", dir)
+		if strings.Contains(c, "-q '") {
+			// Under -q a quoted line is one word, not a command.
+			continue
+		}
+		if got := explainResults(t, inst, showSessionA, c)[0]; got.Verdict != gate.VerdictDeny || strings.HasPrefix(got.Rule, "role:") {
+			t.Errorf("%s = %s by %s, want a deny no role lifts", c, got.Verdict, got.Rule)
+		}
+	}
+}
