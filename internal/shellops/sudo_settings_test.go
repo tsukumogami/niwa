@@ -11,7 +11,10 @@ func TestSudoSettings(t *testing.T) {
 		{cmd: `sudo FOO=1 gh pr merge 1`, want: "pr-merge"},
 		{cmd: `sudo FOO=1 BAR=2 gh pr merge 1`, want: "pr-merge"},
 		{cmd: `sudo -u x -H FOO=1 gh pr merge 1`, want: "pr-merge"},
-		{cmd: `sudo --user=x -- FOO=1 gh pr merge 1`, want: "pr-merge"},
+		// A long option holding = is an option, not a setting. (After --
+		// a NAME=value word is the command's name: sudo(8) passes settings
+		// as options, and -- ends them.)
+		{cmd: `sudo --user=x FOO=1 gh pr merge 1`, want: "pr-merge"},
 		{cmd: `sudo FOO=1 -s gh pr merge 1`, want: "pr-merge"},
 		{cmd: `sudo -E FOO=1 BAR=x bash -c 'gh pr merge 1'`, want: "pr-merge"},
 		{cmd: `sudo FOO=1 sh -c 'gh pr merge 1'`, want: "pr-merge"},
