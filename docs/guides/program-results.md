@@ -284,10 +284,12 @@ settings digest give `settings-drift`. Under the instance lock it reads the
 record again, refuses a lock another command holds with `review-locked` and a
 review in the middle of a turn with `review-working` (it never interrupts one,
 and `--interrupt` gives `usage`), and re-applies the review's settings, where
-the review's gate refuses with `options-drift` or `settings-drift`. Each
-refusal before the wake says the review's draft, staged record and need are as
-they were; the review stays listed and `niwa watch discard <handle>` still
-discards it.
+the review's gate refuses with `options-drift` or `settings-drift`. Last
+before the wake it ends the review's koto wait, and a wait it can't end or
+read gives `wait-clear-failed`; need fields niwa didn't write give
+`invalid-record`. Each refusal before the wake says the review's draft,
+staged record and need are as they were, unless the wait was ended first; the
+review stays listed and `niwa watch discard <handle>` still discards it.
 A name that matches more than one review gives `ambiguous-target`, and retask
 exits 1 for every refusal.
 
@@ -1532,14 +1534,23 @@ it:
 1. `checks`: the pass lock, the instance's lock, the handle, the instance's
    path, the session, the pre-removal command and the removal rule. A review
    kept here is whole.
-2. `mark-handled`: the pull request is recorded as handled at the head the
+2. `needs`: every need open on the review's koto anchor is withdrawn, and
+   koto is asked to confirm none is left open. A need a person already
+   answered isn't withdrawn, and discard says so. koto that can't be run or
+   read, or need fields in the record niwa didn't write (`invalid-record` in
+   the reason), keep the review whole; a withdrawal that fails after others
+   succeeded records the review's wait again without the withdrawn needs. A
+   review that never had a need or an anchor makes no koto call here, so a
+   missing or older koto doesn't keep it.
+3. `mark-handled`: the pull request is recorded as handled at the head the
    last pass saw. Nothing has been removed yet.
-3. `session`: the Claude Code session is stopped and removed.
-4. `instance`: the removal rule is asked once more and the instance is
+4. `wait`: the review's koto wait is ended.
+5. `session`: the Claude Code session is stopped and removed.
+6. `instance`: the removal rule is asked once more and the instance is
    destroyed.
-5. `mapping`: the session mapping is deleted. A document session has none, so
+7. `mapping`: the session mapping is deleted. A document session has none, so
    its `left` never names it.
-6. `record`: the staged record is deleted, last, so the review keeps its
+8. `record`: the staged record is deleted, last, so the review keeps its
    handle until nothing else is left.
 
 Running the same command again does only the steps whose target is still
@@ -2222,6 +2233,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `review-working` | retask | A follow-up named a `niwa watch` review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn |
 | `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
 | `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
+| `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |

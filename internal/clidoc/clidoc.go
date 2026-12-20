@@ -724,7 +724,9 @@ const (
 // words Left holds.
 const (
 	DiscardStepChecks      = "checks"
+	DiscardStepNeeds       = "needs"
 	DiscardStepMarkHandled = "mark-handled"
+	DiscardStepWait        = "wait"
 	DiscardStepSession     = "session"
 	DiscardStepInstance    = "instance"
 	DiscardStepMapping     = "mapping"
@@ -733,8 +735,8 @@ const (
 
 // WatchDiscardSteps returns a discard's steps in the order they run.
 func WatchDiscardSteps() []string {
-	return []string{DiscardStepChecks, DiscardStepMarkHandled, DiscardStepSession,
-		DiscardStepInstance, DiscardStepMapping, DiscardStepRecord}
+	return []string{DiscardStepChecks, DiscardStepNeeds, DiscardStepMarkHandled, DiscardStepWait,
+		DiscardStepSession, DiscardStepInstance, DiscardStepMapping, DiscardStepRecord}
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping

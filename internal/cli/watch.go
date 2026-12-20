@@ -1709,9 +1709,33 @@ func reapDiscardedReview(onReap *onReapStep, root string, rec watch.StagedRecord
 // false, so the caller runs no on-reap command for a review whose instance is
 // still there. It returns true once the review is discarded and its instance
 // destroyed.
+//
+// A review with a koto session has its needs withdrawn once the pre-removal
+// command lets it go and before anything is removed (withdrawReviewNeeds),
+// and its wait ended. When koto can't answer, or the record's need fields
+// aren't ones niwa writes, the whole review is kept with a line saying why,
+// and the next pass tries again. A record with no koto session makes no
+// koto call.
 func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, gate *removalGate) bool {
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
+	}
+	if rec.KotoSession != "" && !rec.IsDocument() {
+		ctx := context.Background()
+		kept := func(why string) bool {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s, but %s; nothing was removed, and the next pass tries again\n",
+				stagedLabel(rec), handle, reason, why)
+			return false
+		}
+		w := withdrawReviewNeeds(ctx, root, rec)
+		if w.failure != "" {
+			return kept(w.failure)
+		}
+		var why string
+		if rec, why = clearRemovedReviewWait(ctx, root, w.rec); why != "" {
+			return kept(why)
+		}
+		sayAnsweredNeeds(out, rec, handle, w.answered)
 	}
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false

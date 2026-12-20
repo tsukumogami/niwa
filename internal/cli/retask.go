@@ -590,8 +590,8 @@ type workerSnapshot struct {
 }
 
 // retaskCaller is who asked for the retask and what it adds. The CLI sets no
-// hook; watch sets PreStop, PreWake and PostCommit, the observer PreStop
-// and PreDeliver, a review follow-up PreStop and PreWake, and the wake pass
+// hook; watch and a review follow-up set PreStop, PreWake, PreDeliver and
+// PostCommit, the observer PreStop and PreDeliver, and the wake pass
 // PreStop, PreDeliver and PostCommit. Each hook runs under the instance's
 // lock. A hook that refuses with a *retaskHookRefusal ends the run with its
 // reason word.
