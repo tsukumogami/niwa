@@ -263,8 +263,8 @@ func TestSourceInspect_SchemaVersionPinned(t *testing.T) {
 // three-level decompression caps the production extract path
 // applies, since `niwa source inspect` is a remote-touching command.
 func TestSourceInspect_GzipBombRejected(t *testing.T) {
-	// A gzip stream whose decompressed size exceeds the cap: 501 MiB of
-	// zeros, as the whole 1 MiB chunks that first pass the cap plus 1024
+	// A gzip stream of zeros that decompresses to more than the cap: the
+	// smallest whole number of 1 MiB chunks that holds the cap plus 1024
 	// bytes. io.LimitReader on the gzip output rejects after the cap is hit.
 	const mib = 1 << 20
 	chunks := (int(github.MaxDecompressedBytes) + 1024 + mib - 1) / mib
@@ -272,8 +272,8 @@ func TestSourceInspect_GzipBombRejected(t *testing.T) {
 
 	// The stream must really inflate past the cap, intact, or the command
 	// below could fail on a corrupt stream instead of on the cap. Reading
-	// it to the end checks its CRC and length too. It costs one inflate of
-	// 501 MiB, about what the command below spends reaching its cap.
+	// it to the end checks its CRC and length too. It costs one inflate
+	// past the cap, as the command below spends reaching it.
 	gz, err := gzip.NewReader(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -298,8 +298,9 @@ func TestSourceInspect_GzipBombRejected(t *testing.T) {
 }
 
 // zeroGzip returns one gzip member whose data is chunks MiB of zeros,
-// without compressing them all: compressing 500 MiB under -race took the
-// bomb test over a minute, ten times what the inspect it checks takes. The
+// without compressing them all: compressing them under -race made building
+// the input cost several times the inspect the test checks (measured once at
+// over a minute against about ten seconds). The
 // deflate stream is one compressed 1 MiB block, then a block compressed once
 // against a window of zeros and repeated, each ending on a byte boundary
 // (flate's Flush), then an empty final block. The trailer carries the true

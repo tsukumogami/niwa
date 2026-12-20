@@ -18,7 +18,9 @@ var gitTemplateRoot string
 // gitTemplate is the repository scanInitGitRepoForCLITest used to build for
 // each test with six git processes: a clone with one commit, its README.md,
 // pushed to a bare repository beside it. It is built once per test binary and
-// then made read-only; no test is handed its path, only a copy of it.
+// then made read-only. Tests get a copy through scanInitGitRepoForCLITest
+// and never its path; only TestSharedGitRepoCopiesAreIndependent reads the
+// path, to check the template is unchanged.
 var gitTemplate struct {
 	once sync.Once
 	dir  string // holds app and app.bare

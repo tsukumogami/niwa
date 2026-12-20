@@ -206,7 +206,7 @@ func runWithAgentStubs(m *testing.M) int {
 	}
 	defer os.RemoveAll(dir)
 	gitTemplateRoot = filepath.Join(dir, "shared-git-repo")
-	defer unlockGitTemplate()
+	defer unlockGitTemplate() // after RemoveAll's defer, so it runs first
 
 	for _, name := range launchedAgentBinaries() {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(agentStubScript), 0o755); err != nil {

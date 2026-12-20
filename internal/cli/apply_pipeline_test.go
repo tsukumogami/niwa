@@ -585,7 +585,9 @@ var pipelineTypes struct {
 	imp  types.Importer
 }
 
-// pipelineFileSet is the file set the apply-pipeline tests parse into.
+// pipelineFileSet is the file set the apply-pipeline tests parse into. A
+// test that type-checks parses into it, not a token.NewFileSet of its own,
+// and checks through checkPipelinePackage.
 func pipelineFileSet() *token.FileSet {
 	pipelineTypes.once.Do(func() {
 		pipelineTypes.fset = token.NewFileSet()

@@ -365,6 +365,8 @@ func TestRunDestroy_PerInstanceForceSkipsScan(t *testing.T) {
 // committed file, README.md, pushed to a bare remote at dir+".bare", and
 // returns the commit. The repo is a writable copy of one built once per test
 // binary (copyGitTemplate), so every test's repo holds the same commit.
+// dir and dir+".bare" must not exist yet, or must be empty: os.CopyFS won't
+// overwrite a file.
 func scanInitGitRepoForCLITest(t *testing.T, dir string) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
