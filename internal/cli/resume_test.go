@@ -124,12 +124,7 @@ func newResumeFixture(t *testing.T, extraTOML string) *resumeFixture {
 
 	// One repository, served from a local bare repository.
 	src := filepath.Join(canonicalTempDir(t), "app")
-	scanInitGitRepoForCLITest(t, src)
-	head, err := exec.Command("git", "-C", src, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.bareHead = strings.TrimSpace(string(head))
+	f.bareHead = scanInitGitRepoForCLITest(t, src)
 
 	f.root = canonicalTempDir(t)
 	toml := "[workspace]\nname = \"rs\"\n\n[groups.tools]\n\n[repos.app]\nurl = \"file://" + src + ".bare\"\ngroup = \"tools\"\n\n[claude]\ntrust_instances = true\n\n[session.dispatch_env]\npassthrough = [\"" + resumeTestPassName + "\"]\n" + extraTOML
