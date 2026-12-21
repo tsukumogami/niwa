@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -336,10 +337,12 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 }
 
 // rolledBackError is the error a rolled-back create returns: the cause, and
-// the kept-branch warning when DestroySession left the branch.
+// the kept-branch warning when DestroySession left the branch. root.go prints
+// the error as it is, and the warning names a branch and path from a record,
+// so it is cleaned first.
 func rolledBackError(base error, branchWarning string) error {
 	if branchWarning != "" {
-		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, branchWarning)
+		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, stripControlChars(branchWarning))
 	}
 	return fmt.Errorf("%w (the partially created worktree was rolled back)", base)
 }
@@ -702,38 +705,18 @@ func purposeFromHookName(name string) string {
 	return sanitized
 }
 
-// stripControlChars removes ASCII and Unicode control characters from s,
-// keeping printable runes (including normal whitespace such as spaces, which
-// are not control characters). It is the security sanitizer for the untrusted
-// hook `name`.
+// stripControlChars cleans an untrusted value for one line of terminal
+// output, through watch.CleanLine: it removes every escape sequence whole,
+// every C0 and C1 control character (tab, newline and carriage return too: a
+// purpose is one line of metadata), the line and paragraph separators, the
+// bidi marks, the zero-width characters, and bytes that aren't UTF-8, and
+// keeps the rest, ordinary spaces included. It is the sanitizer for the
+// hook's `name` and for values from the session mapping store and worktree
+// lifecycle records that reach a terminal, including the kept-branch
+// warning, which carries a record-supplied branch name into a copy-pasteable
+// `git branch -D` line.
 func stripControlChars(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		// Drop C0/C1 control characters and DEL. Tab/newline/CR are control
-		// characters too and are intentionally dropped: a purpose is a single
-		// freeform line of metadata.
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
-			continue
-		}
-		// Drop the line/paragraph separators and the bidi and zero-width
-		// formatting characters. These are not control characters by
-		// unicode.IsControl, so a Cc-only filter passes them through, and they
-		// are exactly what reorders or hides part of a rendered line. It
-		// matters because values from the session mapping store and from
-		// worktree lifecycle records reach a terminal here, including the
-		// kept-branch warning, which carries a record-supplied branch name into
-		// a copy-pasteable `git branch -D` line.
-		if r == '\u2028' || r == '\u2029' ||
-			(r >= '\u200b' && r <= '\u200f') ||
-			(r >= '\u202a' && r <= '\u202e') ||
-			(r >= '\u2066' && r <= '\u2069') ||
-			r == '\ufeff' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
+	return watch.CleanLine(s)
 }
 
 // filepathJoinSessions returns the per-instance sessions directory. It is a
