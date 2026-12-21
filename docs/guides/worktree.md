@@ -937,7 +937,10 @@ branch is deleted, locally only, when one of these holds:
   none, the branch the URL's `HEAD` names; a `session/` default, or the
   branch being deleted, names no default. Nothing is fetched, so the clone
   must already hold that tip: when the default has moved past anything the
-  clone has, this check shows nothing and the next two decide. The branch's
+  clone has, this check shows nothing and the next two decide. The read
+  speaks only https and ssh: a repository whose URL is a local path or a
+  `file://` URL never gets this check, so an unforced removal keeps its
+  branch unless a release or a merged pull request proves it. The branch's
   own upstream is never read;
 - a release recorded for that branch at that commit lets it go
   ([release-by-proof.md](release-by-proof.md));
