@@ -631,6 +631,24 @@ func TestUnmatchedBracesLinear(t *testing.T) {
 	}
 }
 
+// TestLauncherUnlistedOptionsBounded covers a launcher line made of options
+// its row doesn't list. Each is read both as a flag and as taking the next
+// word, so the walk must visit each of its states once, and a reading that
+// starts another launcher must count against the step budget. A walk that
+// replays the rest of the line per option takes seconds on either line.
+func TestLauncherUnlistedOptionsBounded(t *testing.T) {
+	for _, cmd := range []string{
+		"uv run " + strings.Repeat("-Z ", 8000) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a uv ", 4000) + "run rm -f .claude/settings.json",
+	} {
+		r, cpu, _ := classifyCost(t, cmd, testOpts())
+		if cpu > classifyCPUBound/10 {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[7:12], cpu, classifyCPUBound/10)
+		}
+		t.Logf("%q...: %v CPU, %q", cmd[7:12], cpu, summary(r))
+	}
+}
+
 // TestHandlersCallbacksAndAliasScopes covers shell text that runs through a
 // builtin's handler or callback, a function body bash imports from the
 // environment, a command name hash rebinds, and aliases that reach a later
