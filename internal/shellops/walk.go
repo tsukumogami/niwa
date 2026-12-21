@@ -1927,7 +1927,7 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	case "find", "gfind":
 		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
-		if len(argv) == 1 && readOwnStdin && readsHeredoc(s) {
+		if len(argv) == 1 && readOwnStdin && readsHeredoc(s, c.zsh) {
 			// cat prints what it reads: the last input redirect, or under
 			// zsh every input (stmtStdin).
 			return c.stmtStdin(s, sc, in)

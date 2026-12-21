@@ -1183,11 +1183,16 @@ count as the merge. When one of the inputs is text the gate can't read, the
 line is unresolved and counts as what the other inputs hold as well:
 `echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
 started, as the merge's pipe form is. Only a redirect on standard input
-counts: a here-string, here-document or file on another descriptor (`3<<<x`,
-`4<<EOF`, `{fd}< x`) isn't what the command reads, so
-`cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
-`tee >(sh) 3< x` reads nothing. A command reads that descriptor only through
-`<&3` or `/dev/fd/3`, which are unresolved.
+counts: one with no number, or with a number whose value is 0 (`0`, `00`,
+`000`), and under the zsh host also one with a number of two or more digits,
+since zsh's lexer takes one digit before a redirect and reads `10<<<x` as
+the word `10` and a here-string on standard input. A here-string,
+here-document or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`,
+and `10<<<x` under bash, `bash -c`'s text included) isn't what the command
+reads, so `cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
+`tee >(sh) 3< x` reads nothing. A shell or interpreter that reads that
+descriptor through `<&3` or `/dev/fd/3` is unresolved; xargs doesn't check
+the paths in text it reads that way.
 
 Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
 is unresolved: the code reads the command's standard input, and it can set

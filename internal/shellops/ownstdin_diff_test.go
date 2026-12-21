@@ -25,6 +25,7 @@ var ownStdinRedirects = []string{
 	"<<<'gh pr merge 1' <&0", "<&0 <<<'echo hi'",
 	"<<<'gh pr merge 1' 3<<<x", "<<<'gh pr merge 1' {fd}<<<x", "<<<'gh pr merge 1' 3< x", "<<<'gh pr merge 1' {fd}< x",
 	"3<<<'gh pr merge 1'", "<<<'gh pr merge 1' 3<<<'echo hi' 4<<<y",
+	"00<<<'gh pr merge 1'", "<<<'echo hi' 00<<<'gh pr merge 1'", "000<<<'gh pr merge 1' 3<<<x",
 }
 
 // ownStdinWrap quotes line for a shell's -c: bash -c and sh -c read it

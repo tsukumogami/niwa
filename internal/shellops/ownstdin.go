@@ -20,8 +20,9 @@ var readOwnStdin = true
 // In bash the last input redirect is what the command reads: a
 // here-document or here-string gives its text, a file (< or <>) or another
 // descriptor (<&N) text the walker can't know, <&- nothing, and <&0 leaves
-// the input as it is. Only a redirect on standard input counts (no number,
-// or 0): a here-document, here-string or file on another descriptor (3<<<x,
+// the input as it is. Only a redirect on standard input counts (onStdin: no
+// number, a number whose value is 0, or under zsh two or more digits): a
+// here-document, here-string or file on another descriptor (3<<<x,
 // 4<<EOF, {fd}<x) is open on that descriptor, and the command reads it only
 // through <&3 or /dev/fd/3, which are read as text the walker can't know.
 //
@@ -40,7 +41,7 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	last, redirected := in, false
 	for _, r := range s.Redirs {
-		stdinFd := r.N == nil || r.N.Value == "0"
+		stdinFd := onStdin(r, c.zsh)
 		var next *stdin
 		switch r.Op {
 		case syntax.RdrInOut:
@@ -123,12 +124,30 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	return joined
 }
 
+// onStdin reports whether redirect r is on standard input: it has no
+// number, or a number whose value is 0 (0, 00, 000, as POSIX and bash read
+// them), or, under zsh's grammar, a number of two or more digits. zsh's
+// lexer takes only one digit before a redirect, so 10<<<x is the word 10
+// and a here-string on standard input; that word as an argument isn't
+// modelled, and reading the input as standard input is never narrower. A
+// {fd} name is another descriptor.
+func onStdin(r *syntax.Redirect, zsh bool) bool {
+	if r.N == nil {
+		return true
+	}
+	v := r.N.Value
+	if v == "" || strings.Trim(v, "0123456789") != "" {
+		return false
+	}
+	return strings.Trim(v, "0") == "" || zsh && len(v) >= 2
+}
+
 // readsHeredoc reports whether s has a here-document or here-string on
-// standard input.
-func readsHeredoc(s *syntax.Stmt) bool {
+// standard input (onStdin).
+func readsHeredoc(s *syntax.Stmt, zsh bool) bool {
 	for _, r := range s.Redirs {
 		switch {
-		case r.N != nil && r.N.Value != "0":
+		case !onStdin(r, zsh):
 		case (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil:
 			return true
 		case r.Op == syntax.WordHdoc && r.Word != nil:
