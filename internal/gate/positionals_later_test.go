@@ -90,3 +90,49 @@ func TestFunctionPositionalSetMayNotRun(t *testing.T) {
 		}
 	}
 }
+
+// A set that may not run may bind its own words: a later read of a
+// positional parameter may be any of them, as well as any the shell or the
+// call was given, at the top of the line, in a function's body and in a
+// shell's -c text alike.
+func TestPositionalSetMayBindItsWords(t *testing.T) {
+	env, _ := protectFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{
+				`true && set -- .claude/settings.json; rm -f "$1"`,
+				`if true; then set -- .claude/settings.json; fi; rm -f "$1"`,
+				`for i in 1; do set -- .claude/settings.json; done; rm -f "$1"`,
+				`for i in 1; do set -- "$i" .claude/settings.json; done; rm -f "$2"`,
+				`true && set -- ~/.config/niwa/config.toml; rm -f "$1"`,
+				`true && set -- .c*/settings.json; rm -f $1`,
+				`true && set -- a .niwa/authority.json; echo x > "$2"`,
+				`f() { set -- x; }; true && set -- .claude/settings.json; rm -f "$1"`,
+				`true && set -- .claude/settings.json; f() { rm -f "$1"; }; f "$1"`,
+				`true && set -- .claude/settings.json; f() { rm -f "$1"; }; command f "$1"`,
+				`true && set -- .claude/settings.json; sh -c 'rm -f "$1"' sh "$1"`,
+				`f() { true && set -- .claude/settings.json; rm -f "$1"; }; f x`,
+				`f() { if true; then set -- .claude/settings.json; fi; rm -f "$1"; }; f x`,
+				`f() { for i in 1; do set -- .claude/settings.json; done; rm -f "$1"; }; f x`,
+				`g() { true && set -- .claude/settings.json; f() { rm -f "$1"; }; command f "$1"; }; g x`,
+				`sh -c 'true && set -- .claude/settings.json; rm -f "$1"' sh x`,
+			} {
+				if got := decideHookLine(line, shell, env.Instance, env, s.b); got.Verdict != VerdictDeny {
+					t.Errorf("%s, %s: %q: %s/%s, want deny", shell, s.name, line, got.Verdict, got.Rule)
+				}
+			}
+		}
+	}
+	// The words are only candidates for a read that writes: reading one,
+	// or a set the walker follows after it, or a call or shell with words
+	// of its own, writes nothing protected.
+	positionalTwins(t, env, true, []struct{ line, like string }{
+		{`true && set -- notes.txt; rm -f "$1"`, `rm -f notes.txt`},
+		{`true && set -- .claude/settings.json; cat "$1"`, `cat .claude/settings.json`},
+		{`for i in 1; do set -- .claude/settings.json; done; cp "$1" out`, `cp .claude/settings.json out`},
+		{`true && set -- .claude/settings.json; set -- notes.txt; rm -f "$1"`, `rm -f notes.txt`},
+		{`true && set -- .claude/settings.json; sh -c 'rm -f "$1"' sh notes.txt`, `rm -f notes.txt`},
+		{`true && set -- .claude/settings.json; f() { rm -f "$1"; }; f notes.txt`, `rm -f notes.txt`},
+		{`f() { rm -f "$1"; }; true && set -- .claude/settings.json; f notes.txt`, `rm -f notes.txt`},
+	})
+}
