@@ -32,8 +32,9 @@ func wantDeniedAsPlain(t *testing.T, rows map[string]string, inst string, env Pa
 }
 
 // A write behind a wrapper or runner form is decided as the command it runs
-// on its own: BSD script whatever its last words are, a wrapper's operand
-// after --, a package runner's options before its verb, and time's own
+// on its own: BSD script whatever its last words are, util-linux script's
+// words after --, a wrapper's operand after --, a package runner's options
+// before its verb, and time's own
 // options where time is the program rather than bash's keyword. The same
 // forms running an ordinary command are no gate-write.
 func TestWrapperFormsHandOnTheirCommand(t *testing.T) {
@@ -47,6 +48,9 @@ func TestWrapperFormsHandOnTheirCommand(t *testing.T) {
 		"script -t 0 f rm -f .claude/settings.json":          rmf,
 		"script -q f cp -c a .claude/settings.json":          "cp -c a " + settings,
 		"script -q f tee -a .claude/settings.json":           "tee -a " + settings,
+		"script -t f -- rm -f .claude/settings.json":         rmf,
+		"script -q f -- rm -f .claude/settings.json":         rmf,
+		"script -- rm -f .claude/settings.json":              rmf,
 		"timeout -- 1 rm -f .claude/settings.json":           rmf,
 		"timeout -s KILL -- 1 rm -f .claude/settings.json":   rmf,
 		"gtimeout -- 1 rm -f .claude/settings.json":          rmf,

@@ -20,6 +20,14 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 		{"timeout -- 1 gh pr merge 1", "pr-merge ?pr-merge"},
 		{"flock -- f gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -q f gh pr merge -s 1", "pr-merge"},
+		// util-linux script: -t takes only an attached value and -T the
+		// next word, so f is the file and the words after -- run.
+		{"script -t f -- gh pr merge 1", "pr-merge"},
+		{"script -t f -- git push --force origin main", "force-push protected-push"},
+		{"script -T f -- gh pr merge 1", "pr-merge"},
+		{"script -- gh pr merge 1", "pr-merge"},
+		{"script -q -- gh pr merge 1", "pr-merge"},
+		{"script -q f -- git checkout -- x", ""},
 		// Bash's keyword runs a program named -v: that reading stays
 		// unresolved alongside the time program's.
 		{"time -v gh pr merge 1", "pr-merge ?pr-merge"},
