@@ -1639,7 +1639,7 @@ var runtimeArg = arg{val: NonLiteral, literal: false}
 // Tables. Program names are compared case-folded on their base name.
 
 var shells = map[string]dialect{
-	"bash": dialectBash, "sh": dialectBash, "dash": dialectBash, "ksh": dialectBash,
+	"bash": dialectBashOnly, "sh": dialectBash, "dash": dialectBash, "ksh": dialectBash,
 	"mksh": dialectBash, "yash": dialectBash, "posh": dialectBash, "ash": dialectBash,
 	"zsh": dialectZsh,
 }

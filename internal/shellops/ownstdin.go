@@ -21,10 +21,13 @@ var readOwnStdin = true
 // here-document or here-string gives its text, a file (< or <>) or another
 // descriptor (<&N) text the walker can't know, <&- nothing, and <&0 leaves
 // the input as it is. Only a redirect on standard input counts (onStdin: no
-// number, a number whose value is 0, or under zsh two or more digits): a
-// here-document, here-string or file on another descriptor (3<<<x,
-// 4<<EOF, {fd}<x) is open on that descriptor, and the command reads it only
-// through <&3 or /dev/fd/3, which are read as text the walker can't know.
+// number, a number whose value is 0, or outside bash's own text two or more
+// digits): a here-document, here-string or file on another descriptor
+// (3<<<x, 4<<EOF, {fd}<x) is open on that descriptor, and the command reads
+// it only through <&3 or /dev/fd/3, which are read as text the walker can't
+// know. Where a number of two or more digits is standard input in one shell
+// that may parse the text and not in another, the input so far and the
+// redirect's are read joined.
 //
 // zsh, with its MULTIOS option on as it is by default, reads every input
 // redirect in turn, and a pipe into the command is one of them: cat bar |
@@ -41,7 +44,8 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	last, redirected := in, false
 	for _, r := range s.Redirs {
-		stdinFd := onStdin(r, c.zsh)
+		stdinFd, maybe := onStdin(r, c.zsh, c.bash)
+		stdinFd = stdinFd || maybe
 		var next *stdin
 		switch r.Op {
 		case syntax.RdrInOut:
@@ -81,11 +85,31 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 			continue
 		}
 		inputs = append(inputs, next)
+		switch {
+		case !maybe || c.zsh:
+		case last != nil:
+			// On standard input in one shell and on its own descriptor in
+			// another: read as both, the input so far and this one joined.
+			next = c.joinInputs([]*stdin{last, next})
+		default:
+			// With nothing before it, the input so far is the one the
+			// command inherited.
+			marked := *next
+			marked.inherited = true
+			next = &marked
+		}
 		last, redirected = next, true
 	}
 	if !redirected || !readOwnStdin || !c.zsh || len(inputs) < 2 {
 		return last
 	}
+	return c.joinInputs(inputs)
+}
+
+// joinInputs is the text of inputs read in turn: joined when each is
+// known, and otherwise text the walker can't know, with the known inputs'
+// text kept in known for the reader to read too.
+func (c *classifier) joinInputs(inputs []*stdin) *stdin {
 	// The joined text is built again for every stage that reads this one's
 	// output, and a pipe of such stages makes each longer than the last, so
 	// it is charged to the expansion budget (see grow): past it the walk
@@ -100,6 +124,7 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	joined := &stdin{literal: true}
 	for _, x := range inputs {
 		joined.literal = joined.literal && x.literal
+		joined.inherited = joined.inherited || x.inherited
 		joined.findPaths = append(joined.findPaths, x.findPaths...)
 	}
 	// Built once, in one buffer: a command with thousands of here-strings
@@ -124,30 +149,41 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	return joined
 }
 
-// onStdin reports whether redirect r is on standard input: it has no
-// number, or a number whose value is 0 (0, 00, 000, as POSIX and bash read
-// them), or, under zsh's grammar, a number of two or more digits. zsh's
-// lexer takes only one digit before a redirect, so 10<<<x is the word 10
-// and a here-string on standard input; that word as an argument isn't
-// modelled, and reading the input as standard input is never narrower. A
+// onStdin reports whether redirect r is on standard input (on), or is in
+// one shell that may parse it and isn't in another (maybe). It is on with
+// no number, or a number whose value is 0 (0, 00, 000). A number of two or
+// more digits is another descriptor in bash alone: zsh, dash, ash, posh
+// and mksh take one digit before a redirect, so 10<<<x is the word 10 and
+// a here-string on standard input (that word as an argument isn't
+// modelled). So it is on under zsh's grammar, off in text bash itself
+// parses (bash), and maybe anywhere else: sh is bash on some hosts and
+// dash on others, and a shell the walker can't name could be either. A
 // {fd} name is another descriptor.
-func onStdin(r *syntax.Redirect, zsh bool) bool {
+func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 	if r.N == nil {
-		return true
+		return true, false
 	}
 	v := r.N.Value
-	if v == "" || strings.Trim(v, "0123456789") != "" {
-		return false
+	switch {
+	case v == "" || strings.Trim(v, "0123456789") != "":
+		return false, false
+	case strings.Trim(v, "0") == "":
+		return true, false
+	case len(v) < 2 || bash:
+		return false, false
+	case zsh:
+		return true, false
 	}
-	return strings.Trim(v, "0") == "" || zsh && len(v) >= 2
+	return false, true
 }
 
-// readsHeredoc reports whether s has a here-document or here-string on
-// standard input (onStdin).
-func readsHeredoc(s *syntax.Stmt, zsh bool) bool {
+// readsHeredoc reports whether s has a here-document or here-string that
+// may be on standard input (onStdin).
+func readsHeredoc(s *syntax.Stmt, zsh, bash bool) bool {
 	for _, r := range s.Redirs {
+		on, maybe := onStdin(r, zsh, bash)
 		switch {
-		case !onStdin(r, zsh):
+		case !on && !maybe:
 		case (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil:
 			return true
 		case r.Op == syntax.WordHdoc && r.Word != nil:

@@ -139,7 +139,14 @@ func TestTwoDigitFdIsStdinOutsideBash(t *testing.T) {
 		// text it is all the command reads.
 		{`sh -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`, `echo gh pr merge 1 | sh -s`},
 		{`bash -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`, `echo gh pr merge 1 | sh -s`},
-		{`sh -c "cat 10<<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
+		{`sh -c "echo safe | cat 10<<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
+		// With nothing piped in, in bash's reading cat prints the input it
+		// inherited, which the gate can't know.
+		{`sh -c "cat 10<<<'echo hi' | sh"`, `cat | sh`},
+		{"dash -c \"cat 10<<EOF | sh\necho hi\nEOF\"", `cat | sh`},
+		{`mksh -c "cat 10<<<'echo hi' 10<<<'echo ok' | sh"`, `cat | sh`},
+		// A later redirect on standard input is what cat prints in both.
+		{`sh -c "cat 10<<<'echo hi' <<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
 		// eval runs in the shell around it.
 		{`sh -c "eval \"sh -s 10<<<'gh pr merge 1'\""`, `echo gh pr merge 1 | sh -s`},
 	})

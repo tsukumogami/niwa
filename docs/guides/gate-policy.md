@@ -1184,11 +1184,18 @@ line is unresolved and counts as what the other inputs hold as well:
 `echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
 started, as the merge's pipe form is. Only a redirect on standard input
 counts: one with no number, or with a number whose value is 0 (`0`, `00`,
-`000`), and under the zsh host also one with a number of two or more digits,
-since zsh's lexer takes one digit before a redirect and reads `10<<<x` as
-the word `10` and a here-string on standard input. A here-string,
-here-document or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`,
-and `10<<<x` under bash, `bash -c`'s text included) isn't what the command
+`000`). A number of two or more digits is standard input too everywhere but
+text bash itself parses: zsh, dash, ash, posh and mksh take one digit before
+a redirect and read `10<<<x` as the word `10` and a here-string on standard
+input. So it counts in the zsh reading of the line and in text zsh runs. In
+text sh, dash, ash, posh, ksh, mksh or yash runs, and in text a shell the
+gate can't name runs, it counts as both: what the command reads is the input
+it had and that redirect's text, joined, since sh is bash on some hosts and
+dash on others. `sh -c "sh -s 10<<EOF ..."` and `echo .. | dash` holding
+`sh -s 10<<EOF` read the here-document, and `sh -c "echo gh pr merge 1 | sh
+-s 10<<<'echo hi'"` still counts as the merge. A here-string, here-document
+or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`, and `10<<<x` in
+the bash reading of the line and in `bash -c`'s text) isn't what the command
 reads, so `cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
 `tee >(sh) 3< x` reads nothing. A shell or interpreter that reads that
 descriptor through `<&3` or `/dev/fd/3` is unresolved; xargs doesn't check

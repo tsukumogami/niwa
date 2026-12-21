@@ -18,14 +18,24 @@ const (
 	// unioned, since the host shell is zsh on macOS and usually bash on
 	// Linux.
 	dialectHost dialect = iota
+	// dialectBash is bash's grammar for text a shell other than bash runs
+	// (sh, dash, ksh and the rest) or one the walker can't name.
 	dialectBash
 	dialectZsh
+	// dialectBashOnly is bash's grammar for text bash itself runs. It
+	// differs from dialectBash only in a redirect's number (onStdin).
+	dialectBashOnly
 )
 
 // classifier holds the state of one Classify call.
 type classifier struct {
 	opts Options
 	zsh  bool // the walk is in zsh's grammar
+	// bash: the walk is in text bash itself parses: dialectBashOnly, or
+	// the bash reading of the line or of text the shell around it runs
+	// (eval, an alias) while that shell is bash. Only there is a number of
+	// two or more digits before a redirect another descriptor (onStdin).
+	bash bool
 	// probing: the walk is a probe (probeWrites), where a shell's -c text
 	// sees its positional parameters bound to the words after it, and a
 	// positional parameter nothing binds, or a variable read fills, stands
@@ -198,7 +208,9 @@ type classifier struct {
 
 func newClassifier(opts Options) *classifier {
 	c := &classifier{
-		opts:        opts,
+		opts: opts,
+		// The line's bash reading is the bash host's.
+		bash:        true,
 		opSeen:      map[string]bool{},
 		scripts:     map[string]bool{},
 		relWF:       map[string]bool{},
@@ -1000,8 +1012,12 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	startLead, endLead := c.lead, true
 	defer func() { c.lead = endLead && c.lead }()
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
-		outer := c.zsh
+		outer, outerBash := c.zsh, c.bash
 		c.zsh = zsh
+		// Host text runs in the shell around it, so its bash reading is
+		// bash's only while that shell is.
+		c.bash = !zsh && (d == dialectBashOnly || d == dialectHost && outerBash)
+		defer func() { c.bash = outerBash }()
 		c.lead = startLead
 		defer func() { endLead = endLead && c.lead }()
 		if depth == 0 && via == "" {
@@ -1023,7 +1039,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.zsh = outer
 	}
 	switch d {
-	case dialectBash:
+	case dialectBash, dialectBashOnly:
 		f, err := parse(text, syntax.LangBash)
 		if err != nil {
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
@@ -1167,6 +1183,11 @@ type stdin struct {
 	// well as text the walker can't know, so a reader flags the unknown
 	// text and reads this too.
 	known string
+	// inherited: in one shell's reading the command reads the input it
+	// inherited rather than this, as with a number of two or more digits
+	// before the only input redirect (stmtStdin). A reader whose inherited
+	// input is text the walker can't know (cat's) reads both.
+	inherited bool
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
@@ -1927,10 +1948,20 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	case "find", "gfind":
 		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
-		if len(argv) == 1 && readOwnStdin && readsHeredoc(s, c.zsh) {
+		if len(argv) == 1 && readOwnStdin && readsHeredoc(s, c.zsh, c.bash) {
 			// cat prints what it reads: the last input redirect, or under
 			// zsh every input (stmtStdin).
-			return c.stmtStdin(s, sc, in)
+			out := c.stmtStdin(s, sc, in)
+			if out == nil || !out.inherited {
+				return out
+			}
+			// In one shell's reading cat prints its own input, which the
+			// walker can't know, so it stands with the redirect's text.
+			known := out.known
+			if out.literal {
+				known = out.text
+			}
+			return &stdin{literal: false, known: known, findPaths: out.findPaths}
 		}
 		// A here-document on another descriptor isn't what cat prints:
 		// such a cat reads as one with none.
