@@ -152,6 +152,19 @@ func TestTwoDigitFdIsStdinOutsideBash(t *testing.T) {
 	})
 }
 
+// TestJoinedInputKeepsPartial: input an earlier command in the group may
+// have read part of (true; sh) is read both whole and as text the walker
+// can't know, so a suffix such as gh pr merge 1 in echo gh pr merge 1
+// counts. Joined with a here-string, under zsh's MULTIOS or where a number
+// of two or more digits is read both ways, it is still partial.
+func TestJoinedInputKeepsPartial(t *testing.T) {
+	wantOwnStdinLike(t, []struct{ line, like string }{
+		{`sh -c "echo 'echo gh pr merge 1' | { true; sh 10<<<'echo hi'; }"`, `echo 'echo gh pr merge 1' | { true; sh; }`},
+		{`zsh -c "echo 'echo gh pr merge 1' | { true; sh <<<'echo hi'; }"`, `echo 'echo gh pr merge 1' | { true; sh; }`},
+		{`zsh -c "echo 'echo gh pr merge 1' | { true; cat <<<'echo hi' | sh; }"`, `echo 'echo gh pr merge 1' | { true; sh; }`},
+	})
+}
+
 func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
 	wantOwnStdinLikeUnder(t, sinkShells, pairs)
