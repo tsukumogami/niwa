@@ -20,7 +20,12 @@ import (
 // here; it is recorded for scripted calls and for reviews whose job state
 // read done, and claimed no further.
 func TestReviewSandbox_KotoStoreOutOfReach(t *testing.T) {
-	home := t.TempDir()
+	// The settings name the instance by its resolved path; on macOS the
+	// temp dir sits under /var, a symlink to /private/var.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	inst := filepath.Join(home, "ws", "ws-review-1")
 	if err := os.MkdirAll(inst, 0o755); err != nil {
 		t.Fatal(err)
