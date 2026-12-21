@@ -1147,6 +1147,29 @@ A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run
 one, since the script's own `gh` calls meet that session's own permissions.
 
+A script's directory may be known only at run time: `sh "$D"/merge-exec.sh`
+is matched by its file name, and a glob there by its file-name part, so
+`sh "$D"/merge*.sh` and `"$D"/m* x` are refused as `sh merge*.sh` and
+`./m* x` are. A script the line writes holds whatever the line put there, so
+the run is unresolved (`written-script`), whoever holds the script's
+authority: `echo ... > s.sh && sh s.sh`, and the same through a directory
+known only at run time (`> "$D"/s.sh`), matched by file name. A write later
+on the line counts too, so `sh s.sh; echo ... > s.sh` is refused as well. A
+`cp`, `mv`, `ln`, `install` or `rsync` onto a listed script's name counts as
+such a write whatever its source, as `cp x merge-exec.sh && sh merge-exec.sh`
+leaves another file under the listed name. No grant lifts either. Run the
+write and the script as separate commands, or name the script without glob
+characters.
+
+Some writes onto a listed name aren't read as writes yet, and the run after
+them is matched as a plain run of the listed script: a copy or move into a
+directory or a `-t` target (`cp /tmp/x/merge-exec.sh . && sh merge-exec.sh`),
+`rsync` into a directory, `tar -x`, `unzip`, and `git checkout` or `git
+restore` of the file. The same holds for a `dd of=` or `sed -i` target in a
+directory known only at run time, a zsh redirection whose brace expansion
+names the script in such a directory (`> "$D"/merge-exec.s{h,}`), and a write
+through `~` run through `"$HOME"`.
+
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
 mapped to a fixed `deny`, `ask` or `allow` gets that verdict for every
@@ -1321,7 +1344,9 @@ read as that glob. `r` and `R` only read a file. A script read from a file
 script on the line with `-e`, or list the file in `[gate.scripts]`: a
 `[gate.scripts]` entry lifts running the script and using it as a `sed -f`
 script, matched by the same rule, so `sed -f fix.sed x` is decided as
-`sh fix.sed` is. Paths are compared after resolving `..` and every symlink. A
+`sh fix.sed` is. A listed script file the line writes is unresolved as the
+shell's run of it is, through a directory known only at run time too
+(`echo p > "$D"/fix.sed && sed -f "$D"/fix.sed x`). Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name

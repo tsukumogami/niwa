@@ -1280,6 +1280,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				} else if info.glob {
 					c.braceRedirect(r.Word, sc, via)
+				} else if info.baseLit {
+					// > "$D"/s.sh: the file name is known, its directory
+					// isn't.
+					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
@@ -1311,6 +1315,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				} else if info.glob {
 					// >& with a word that isn't a descriptor is &>.
 					c.braceRedirect(r.Word, sc, via)
+				} else if info.baseLit && strings.Contains(v, "/") {
+					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
