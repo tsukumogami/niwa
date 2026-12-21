@@ -969,7 +969,7 @@ func (s *scope) lookup(name string) (string, bool) {
 func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, via string) {
 	outer := c.noHelp
 	c.noHelp = true
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 	c.noHelp = outer
 }
 
@@ -977,13 +977,21 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 // the line itself, eval, sh -c and the like. The help shortcuts stay as
 // the caller has them (off still, when an outer route turned them off).
 func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int, via string) {
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 }
 
-// walkText parses text in the given dialect and walks every reading. It
-// leaves noHelp as it finds it: callers use classifyText or
-// classifyExact, never walkText.
-func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
+// classifyExactIn is classifyExact for text whose standard input is in: a
+// shell's -c text, whose commands inherit the shell's input. The first
+// reads it and each later one what may be left (walkStmtsIn).
+func (c *classifier) classifyExactIn(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
+	c.walkText(text, d, sc, depth, via, in)
+}
+
+// walkText parses text in the given dialect and walks every reading, with
+// standard input in (nil for none known). It leaves noHelp as it finds
+// it: callers use classifyText, classifyExact or classifyExactIn, never
+// walkText.
+func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() {
 		return
 	}
@@ -1024,7 +1032,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// Read before the walk, so a definition anywhere in the text counts,
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
-		c.walkStmts(f.Stmts, sc, depth, via)
+		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
 	switch d {
