@@ -1507,7 +1507,12 @@ when that file exists, and `cp x repo/notes.txt~bak` names only the literal
 file when `repo/notes.txt` doesn't. An editor's backup name reads the same
 way: `rm -f .claude/settings.json~` is refused when `.claude/settings.json`
 exists, since with the option on `settings.json~` matches that file. Quoting
-the name (`rm -f '.claude/settings.json~'`) lifts it. A `^` that starts a path component
+the name (`rm -f '.claude/settings.json~'`) lifts it. The same goes for a
+backup-name glob in a directory that holds `.claude` or `.niwa`: with the
+option on, `*~` is `*`, so `rm -f *~`, `rm -f **/*~`, `rm -f *#`, `rm -f
+^*.go`, `cp x *~` and `echo x > *~` reach the gate's own files and are refused
+as `rm -f *` is. Escaping or quoting the operator (`rm -f *\~`, `rm -f '*~'`)
+leaves a pattern that matches backup names only, and lifts it. A `^` that starts a path component
 (`.claude/^x`), or an operator in a word that already holds `*`, `?` or `[`,
 makes the word a glob in every place, as before.
 

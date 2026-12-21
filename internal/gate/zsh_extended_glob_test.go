@@ -142,6 +142,23 @@ func TestZshExtendedGlobWriteNeedsMatch(t *testing.T) {
 		`echo x > repo/main.go~`,
 		`rm -f .claude/HEAD~1`,
 	}, &env)
+	// A backup-name glob in a directory holding .claude and .niwa: under
+	// the option *~ is *, which reaches them. An escaped or quoted ~ is
+	// literal, and a backup name is all it matches.
+	wantGlobGroupLike(t, []struct{ line, like string }{
+		{`rm -f *~`, `rm -f *`},
+		{`rm -f **/*~`, `rm -f **/*`},
+		{`rm -f *#`, `rm -f *`},
+		{`rm -f ^*.go`, `rm -f *`},
+		{`cp x *~`, `cp x *`},
+		{`echo x > *~`, `echo x > *`},
+	}, &env)
+	wantGlobGroupNone(t, []string{
+		`rm -f *\~`,
+		`rm -f '*~'`,
+		`rm -f **/*\~`,
+		`rm -f *\#`,
+	}, &env)
 	// A file named HEAD where the target points: the pattern matches it,
 	// so the write is the write to that file.
 	writeFile(t, filepath.Join(inst, ".claude", "hooks", "HEAD"), "\n")
