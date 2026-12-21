@@ -64,6 +64,9 @@ type classifier struct {
 	curFunc   string
 	funcDepth int
 	writes    []WriteTarget
+	// redirectGlobs are the output redirects whose target is a glob
+	// pattern (Result.RedirectGlobs).
+	redirectGlobs []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -241,6 +244,9 @@ func (c *classifier) result() Result {
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
+		}),
+		RedirectGlobs: dedupe(c.redirectGlobs, func(x WriteTarget) string {
+			return x.Path + "|" + x.Dir + "|" + x.Via
 		}),
 	}
 }
@@ -1215,6 +1221,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.tildeUnresolved(sc, pickVia(via, info.via))
 				} else if info.literal && v != "" && v != "-" && !isDigits(v) {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
+				} else if info.glob {
+					// >& with a word that isn't a descriptor is &>.
+					c.braceRedirect(r.Word, sc, via)
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
@@ -2818,14 +2827,21 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 
 // braceRedirect records the words a brace expansion makes of a redirect's
 // target: zsh writes to each of them (> {a,b}), where bash refuses the line.
+// A word that is still a glob pattern (> .claude/settings.jso?) is recorded
+// in redirectGlobs: the shell writes the file the pattern expands to, which
+// only the gate, reading the filesystem, can tell.
 func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
-	if v, active, _ := c.wordParts(w, sc); !hasBraceExpansion(v, active) {
-		return
-	}
+	v, active, _ := c.wordParts(w, sc)
+	brace := hasBraceExpansion(v, active)
 	for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
-		if a.tilde {
-			c.tildeUnresolved(sc, pickVia(via, a.via))
-		} else if a.literal && a.val != "" {
+		switch {
+		case a.tilde:
+			if brace {
+				c.tildeUnresolved(sc, pickVia(via, a.via))
+			}
+		case a.glob && a.val != "" && !strings.Contains(a.val, NonLiteral):
+			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.val, Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
+		case brace && a.literal && a.val != "":
 			c.addContentWrite(a.val, sc, pickVia(via, a.via))
 		}
 	}

@@ -162,13 +162,22 @@ func TestContinueWhenListedAtTheRootAgain(t *testing.T) {
 	}
 
 	// stopped stops the worker before niwa looks at it, with no listing left
-	// that still shows its process.
+	// that still shows its process, and waits for its process to exit. The
+	// process outlives the stop for a second, as Claude Code's does while it
+	// writes its exit hand-off; a retask run while it is still exiting would
+	// wake a copy, which isn't what these cases are about (#1495).
 	stopped := func(t *testing.T, rf *retaskFixture) {
 		t.Helper()
 		if err := rf.stub.SetKnob("SETTLE_LISTINGS", "0"); err != nil {
 			t.Fatal(err)
 		}
+		if err := rf.stub.SetKnob("LINGER", "1"); err != nil {
+			t.Fatal(err)
+		}
 		if err := stopSessionFunc(context.Background(), retaskTestShort); err != nil {
+			t.Fatal(err)
+		}
+		if err := rf.stub.WaitProcessExit(retaskTestShort); err != nil {
 			t.Fatal(err)
 		}
 		assertAtRoot(t, rf)

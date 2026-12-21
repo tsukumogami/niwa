@@ -1200,6 +1200,20 @@ Only niwa writes them: a session that could write the switch would turn the
 wake pass on without the person's confirmation, and one that could write a
 record could mark a wait woken or held.
 
+A write under Claude Code's `session-env/` or `sessions/` directory (under
+`~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's `.claude/`) is
+`gate-write` too, but neither directory is the gate's, so its reason says
+what the file is: the scripts Claude Code sources before each Bash command,
+or the per-process session records niwa reads to place a caller. `niwa gate
+explain` shows the operation's reason as `session-env` or `session-records`.
+Only Claude Code writes them, and no role lifts a write there. A glob
+target, and interpreter code naming one of these paths, keep their own
+reasons. Making a directory there (`mkdir`, `mkdir -p`) is allowed, as
+`mkdir` is everywhere: an empty directory holds no script to source and no
+record to read, a write into it is refused on its own, and refusing the
+`mkdir` would need a lift that nothing else here has. A target built from a variable
+(`> "$D/x.sh"`) isn't seen here either, as for every protected path.
+
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
@@ -1285,7 +1299,11 @@ Some examples, not a full list:
 - one in an alias.
 
 The gate expands a glob a command writes through and checks each match, up to
-1,000 matches and 10,000 directory entries. A glob past that is refused, since
+1,000 matches and 10,000 directory entries. A redirect's glob target
+(`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
+a glob operand of `tee` or `rm`, since the shell writes the file the pattern
+expands to, and it gets the same verdict and reason the `tee` form of the
+same glob gets. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a

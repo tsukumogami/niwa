@@ -115,7 +115,7 @@ var ghReadValued = []string{"--repo", "-R", "--json", "--jq", "-q", "--template"
 // literal path /dev/null (git log 2>/dev/null): writing it changes no file.
 // The caller still checks the line's write targets.
 func PolicyFailureRead(res shellops.Result, niwaBin string) bool {
-	if len(res.Operations) > 0 || len(res.Refs) > 0 {
+	if len(res.Operations) > 0 || len(res.Refs) > 0 || len(res.RedirectGlobs) > 0 {
 		return false
 	}
 	for _, w := range res.Writes {

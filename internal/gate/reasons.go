@@ -54,12 +54,24 @@ const (
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
 	ReasonPathSpace = "path-space"
+	// ReasonSessionEnv marks a gate-write whose target is in Claude Code's
+	// session-env directory, so its reason names those scripts.
+	ReasonSessionEnv = "session-env"
+	// ReasonSessionRecords marks a gate-write whose target is in Claude
+	// Code's sessions directory, so its reason names those records.
+	ReasonSessionRecords = "session-records"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
 	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
+	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
+	// Claude Code's session-env or sessions directory, under home's .claude,
+	// the account home's or CLAUDE_CONFIG_DIR. Neither is the gate's own,
+	// and nothing lifts either.
+	reasonSessionEnvWrite    = "gate-write: a write to Claude Code's session-env directory, whose scripts Claude Code sources before each Bash command, so a write there would change how a later command runs after the gate decided it; only Claude Code writes there, and no role lifts it"
+	reasonSessionRecordWrite = "gate-write: a write to Claude Code's per-process session records (its sessions directory), which niwa reads to place a caller, so a planted record could name another session; only Claude Code writes them, and no role lifts it"
 	// reasonParallelConfig covers a target that is parallel's configuration
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
