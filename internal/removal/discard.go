@@ -715,8 +715,12 @@ func (in discardsIn) file(p string) bool {
 // never released: with .git there the walk would judge the directory as a
 // repository of its own, and git, which on Linux doesn't see the variant,
 // lists the files under it one by one. A directory that can't be listed
-// counts as holding one.
+// counts as holding one. Only p's ancestors are listed here: when p is a
+// directory, what is inside it is checked by dir()'s own walk.
 func (r *discardReleaser) besideGitVariant(p string) bool {
+	// A job path keeps its prefix on every ancestor, so each one resolves
+	// to the job directory as the recorded path did; the prefix itself is
+	// not a directory to list.
 	rel, isJob := strings.CutPrefix(p, jobPrefix)
 	prefix := ""
 	if isJob {

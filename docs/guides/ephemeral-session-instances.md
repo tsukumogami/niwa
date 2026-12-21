@@ -1092,8 +1092,9 @@ without waiting, then asks the pre-removal command, when there is one, with
 keeps the whole tree. The removal itself walks the tree from a descriptor for
 the instance, opening every directory `O_DIRECTORY|O_NOFOLLOW` and removing
 each entry relative to its parent, so a directory swapped for a link sends
-nothing outside the instance. If a `.git` entry in any letter case or a git directory appears in
-the tree after the checks, the walk stops there with the path named, and a
+nothing outside the instance. If a `.git` entry in any letter case or a git
+directory appears in the tree after the checks, the walk stops there with
+the path named, and a
 directory on another device stops it with `another filesystem at <path>`.
 What it removed stays removed and the rest of the tree stays; the unit stays
 too, and the pass carries on to the next unit.

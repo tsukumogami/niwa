@@ -25,10 +25,10 @@ import (
 //
 // The walk reads the whole tree before it removes anything, and stops
 // without removing anything on a directory on another device ("another
-// filesystem at <path>"), on any .git entry in any letter case or git
-// directory (a HEAD beside objects/ and refs/) other than a worktree's own
-// top-level .git file, spelled exactly, and
-// on any open or read that fails ("changed during the pass: <path>"). The
+// filesystem at <path>"), on a git directory (a HEAD beside objects/ and
+// refs/), on any .git entry in any letter case (the one let through is a
+// worktree's own top-level .git file, spelled exactly), and on any open or
+// read that fails ("changed during the pass: <path>"). The
 // removal then walks the tree again with the same checks and stops the same
 // way, keeping whatever it hasn't reached.
 
