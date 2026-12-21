@@ -283,6 +283,8 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	// file names, fetch's --upload-pack gets the repository and grep -O
 	// the matches: those walk with help off (shellTextArg).
 	switch name {
+	case "checkout", "restore":
+		c.gitPathWrites(name, args, dsc)
 	case "rm":
 		c.gitRm(args, dsc, via)
 	case "push":
