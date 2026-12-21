@@ -50,3 +50,40 @@ func TestARefusedLaunchStoreIsNamedNotReadAsABrokenHold(t *testing.T) {
 		t.Errorf("wait's refusal %q doesn't name the linked directory %s", w.Refused, held)
 	}
 }
+
+// The text listing doesn't mark a session held when all niwa knows is that it
+// won't read the hold directory.
+func TestSessions_ARefusedHoldStoreIsntMarkedHeld(t *testing.T) {
+	sessionsHome(t)
+	root := probeWorkspace(t)
+	probeRegistry(t, probeEntry("ws", root))
+	tgtSeed(t, root, tgtAlpha)
+	held := workspace.HoldDir(root)
+	if err := os.RemoveAll(held); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workspace.LaunchDir(root), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "held")
+	if err := os.Mkdir(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, held); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := runSessionsCommand(t)
+	if err != nil {
+		t.Fatalf("sessions: %v", err)
+	}
+	var row string
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) > 0 && f[0] == tgtAlpha.handle {
+			row = l
+		}
+	}
+	if !strings.Contains(row, "hold unknown (launch store refused)") || strings.Contains(row, "held") {
+		t.Errorf("alpha's row = %q; want the hold unknown, not held", row)
+	}
+}

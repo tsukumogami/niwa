@@ -9,6 +9,21 @@ import (
 	"syscall"
 )
 
+// ErrLaunchStoreRefused is what errors.Is finds in the error a launch store
+// reader or writer returns when niwa won't use the store or one of its
+// directories: a symlink, something that isn't a directory, or a directory
+// another user owns. Such an error says nothing about any record in the
+// directory; its text names the directory and how to clear it, ready to show
+// as it is.
+var ErrLaunchStoreRefused = errors.New("niwa won't use the launch store directory")
+
+// storeRefusal is a launch store refusal: its text is the message alone, and
+// errors.Is matches it to ErrLaunchStoreRefused.
+type storeRefusal struct{ msg string }
+
+func (e *storeRefusal) Error() string        { return e.msg }
+func (e *storeRefusal) Is(target error) bool { return target == ErrLaunchStoreRefused }
+
 // launchStoreDirs returns the launch store and each directory subs names
 // under it, store first, in the order a path to a file in them passes.
 func launchStoreDirs(root string, subs []string) []string {
@@ -104,12 +119,12 @@ func makeStoreDirPrivate(dir string) error {
 func refuseStoreDir(dir string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
-		return fmt.Errorf("%s is a symbolic link, and niwa won't read or write through it; remove the link, and niwa makes a private directory there on its next write", dir)
+		return &storeRefusal{fmt.Sprintf("%s is a symbolic link, and niwa won't read or write through it; remove the link, and niwa makes a private directory there on its next write", dir)}
 	case !info.IsDir():
-		return fmt.Errorf("%s is not a directory; move it aside, and niwa makes a private directory there on its next write", dir)
+		return &storeRefusal{fmt.Sprintf("%s is not a directory; move it aside, and niwa makes a private directory there on its next write", dir)}
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != currentUID() {
-		return fmt.Errorf("%s is owned by another user, so niwa won't use it; move it aside, and niwa makes its own there on its next write", dir)
+		return &storeRefusal{fmt.Sprintf("%s is owned by another user, so niwa won't use it; move it aside, and niwa makes its own there on its next write", dir)}
 	}
 	return nil
 }
