@@ -444,6 +444,7 @@ func (c *classifier) bindFunc(f string, body *syntax.Stmt) {
 		c.funcBodies = map[string]*syntax.Stmt{}
 	}
 	c.funcBodies[f] = body
+	c.funcGen++
 	if len(c.fedStack) == 0 {
 		return
 	}

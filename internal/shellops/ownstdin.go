@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -186,6 +187,267 @@ func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 		return true, false
 	}
 	return false, true
+}
+
+// execInput is the standard input the commands after statement s read when
+// s may change the shell's own, given in, what s read: nil when s leaves it
+// as it is.
+//
+// A bare exec with an input redirect on standard input (bareExecStdin)
+// makes that redirect's text the shell's input, as stmtStdin reads it with
+// nothing fed in. Text known in full (a here-string, a literal
+// here-document, <&-) is then what the later commands read. A file or
+// descriptor may fail to open, which leaves the input as it was, so they
+// read what was left of in as well (joined). <&0 changes nothing.
+//
+// When s runs such an exec elsewhere in this shell (execsStdin), in a body
+// or a function it calls, the exec may not run, or may run after a command
+// read some of the input, so they read what was left of in and text the
+// walker can't know.
+//
+// The result is marked as a body's input (stdin.body): it is the shell's
+// own input, which a command's input redirect replaces.
+func (c *classifier) execInput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+	if s == nil || s.Background || s.Coprocess {
+		return nil
+	}
+	if rs := bareExecStdin(s); len(rs) > 0 {
+		e := *s
+		e.Redirs = rs
+		next := c.stmtStdin(&e, sc, nil)
+		if next == nil {
+			return nil
+		}
+		if !next.literal {
+			next = c.withLeft(in, next)
+		}
+		return fromBody(next)
+	}
+	if c.execsStdin(s) {
+		return fromBody(c.withLeft(in, &stdin{literal: false}))
+	}
+	return nil
+}
+
+// withLeft is next joined after what was left of in (restOf).
+func (c *classifier) withLeft(in, next *stdin) *stdin {
+	if in == nil {
+		return next
+	}
+	return c.joinInputs([]*stdin{restOf(in), next})
+}
+
+// bareExecStdin is the redirects on standard input of s when s is a bare
+// exec (after any command or builtin, with any assignments), whose
+// redirects stay on the shell itself, and nil otherwise. A number counts
+// when it is 0 (0, 00): one of two or more digits opens another descriptor
+// in bash, and in zsh and dash makes exec run a command of that name, after
+// which nothing runs.
+func bareExecStdin(s *syntax.Stmt) []*syntax.Redirect {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(s.Redirs) == 0 || call.Args[len(call.Args)-1].Lit() != "exec" {
+		return nil
+	}
+	for _, a := range call.Args[:len(call.Args)-1] {
+		if w := a.Lit(); w != "command" && w != "builtin" {
+			return nil
+		}
+	}
+	var rs []*syntax.Redirect
+	for _, r := range s.Redirs {
+		if r.N != nil && (r.N.Value == "" || strings.Trim(r.N.Value, "0") != "") {
+			continue
+		}
+		switch r.Op {
+		case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+			rs = append(rs, r)
+		}
+	}
+	return rs
+}
+
+// execScan is what a statement runs in the shell it runs in, read from its
+// syntax alone (execScanOf): whether that holds a bare exec on standard
+// input (bareExecStdin) or eval text naming exec, and the names of the
+// commands it runs, any of which may be a function whose body holds one.
+// Past maxExecCalls names, many stands for every function. A subshell, a
+// substitution, a background job, a coprocess and a pipeline's commands
+// but the last run in a process of their own (zsh runs the last in this
+// shell), and defining a function runs nothing.
+type execScan struct {
+	runs  bool
+	many  bool
+	calls []string
+}
+
+const maxExecCalls = 64
+
+func (e *execScan) addCall(name string) {
+	if e.many {
+		return
+	}
+	for _, n := range e.calls {
+		if n == name {
+			return
+		}
+	}
+	if len(e.calls) == maxExecCalls {
+		e.many, e.calls = true, nil
+		return
+	}
+	e.calls = append(e.calls, name)
+}
+
+func (e *execScan) add(x *execScan) {
+	e.runs = e.runs || x.runs
+	if x.many {
+		e.many, e.calls = true, nil
+	}
+	for _, n := range x.calls {
+		e.addCall(n)
+	}
+}
+
+var noExecScan = &execScan{}
+
+// execScanOf is s's execScan, worked out once for each statement: a
+// statement takes its nested ones' from the memo, so a list nested deep
+// costs its length, not its length times its depth, and the scans of a
+// line together cost the size of its syntax, which MaxInput bounds. So
+// they aren't charged to the step budget, which the walk of the same
+// statements charges.
+func (c *classifier) execScanOf(s *syntax.Stmt) *execScan {
+	if s == nil || s.Background || s.Coprocess {
+		return noExecScan
+	}
+	if e := c.execScans[s]; e != nil {
+		return e
+	}
+	e := &execScan{}
+	list := func(ss []*syntax.Stmt) {
+		for _, x := range ss {
+			e.add(c.execScanOf(x))
+		}
+	}
+	switch cmd := s.Cmd.(type) {
+	case *syntax.CallExpr:
+		switch {
+		case len(bareExecStdin(s)) > 0:
+			e.runs = true
+		case len(cmd.Args) == 0:
+		case cmd.Args[0].Lit() == "eval":
+			for _, a := range cmd.Args[1:] {
+				e.runs = e.runs || mentionsExec(a)
+			}
+		case cmd.Args[0].Lit() != "":
+			e.addCall(cmd.Args[0].Lit())
+		}
+	case *syntax.Block:
+		list(cmd.Stmts)
+	case *syntax.IfClause:
+		for cl := cmd; cl != nil; cl = cl.Else {
+			list(cl.Cond)
+			list(cl.Then)
+		}
+	case *syntax.WhileClause:
+		list(cmd.Cond)
+		list(cmd.Do)
+	case *syntax.ForClause:
+		list(cmd.Do)
+	case *syntax.RepeatClause:
+		list(cmd.Do)
+	case *syntax.CaseClause:
+		for _, it := range cmd.Items {
+			list(it.Stmts)
+		}
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll {
+			e.add(c.execScanOf(cmd.X))
+		}
+		e.add(c.execScanOf(cmd.Y))
+	case *syntax.TimeClause:
+		e.add(c.execScanOf(cmd.Stmt))
+	}
+	if c.execScans == nil {
+		c.execScans = map[*syntax.Stmt]*execScan{}
+	}
+	c.execScans[s] = e
+	return e
+}
+
+// mentionsExec reports whether word w holds the text exec anywhere: eval
+// text that may run a bare exec.
+func mentionsExec(w *syntax.Word) bool {
+	found := false
+	syntax.Walk(w, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.Lit:
+			found = found || strings.Contains(x.Value, "exec")
+		case *syntax.SglQuoted:
+			found = found || strings.Contains(x.Value, "exec")
+		}
+		return !found
+	})
+	return found
+}
+
+// execsStdin reports whether running s may run a bare exec on standard
+// input in this shell (execScan), in its own syntax or in the body of a
+// function it calls, as the functions stand now. Each function looked at is
+// a step, and is looked at once.
+//
+// A function's body is walked where it is defined, and eval text where it
+// runs, so a body that holds such an exec has had it walked (sawExec)
+// before any call can reach it: until then no function is looked at. A
+// search that finds none finds none in every body it looked at, which holds
+// until a function's body changes (funcGen).
+func (c *classifier) execsStdin(s *syntax.Stmt) bool {
+	e := c.execScanOf(s)
+	if e.runs || !c.sawExec || (len(e.calls) == 0 && !e.many) {
+		return e.runs
+	}
+	seen := map[*syntax.Stmt]bool{}
+	var reach func(e *execScan) bool
+	reach = func(e *execScan) bool {
+		if e.runs {
+			return true
+		}
+		found := false
+		look := func(name string) {
+			body := c.funcBodies[name]
+			c.consultFunc(name, body)
+			if found || body == nil || seen[body] || c.execNone[body] == c.funcGen+1 || !c.step() {
+				return
+			}
+			seen[body] = true
+			found = reach(c.execScanOf(body))
+		}
+		if e.many {
+			names := make([]string, 0, len(c.funcBodies))
+			for name := range c.funcBodies {
+				names = append(names, name)
+			}
+			slices.Sort(names)
+			for _, name := range names {
+				look(name)
+			}
+			return found
+		}
+		for _, name := range e.calls {
+			look(name)
+		}
+		return found
+	}
+	if reach(e) {
+		return true
+	}
+	if c.execNone == nil {
+		c.execNone = map[*syntax.Stmt]int{}
+	}
+	for body := range seen {
+		c.execNone[body] = c.funcGen + 1
+	}
+	return false
 }
 
 // readsHeredoc reports whether s has a here-document or here-string that

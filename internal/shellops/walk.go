@@ -68,6 +68,15 @@ type classifier struct {
 	// one, that the walk is inside: a command's output there is read by the
 	// line (Emits).
 	captured int
+	// execScans memoizes execScanOf by statement. sawExec: the walk has
+	// walked a bare exec on standard input (execsStdin). execNone holds
+	// funcGen+1 for each function body a search found no such exec in
+	// while the bodies stood as at funcGen, which counts the changes to
+	// funcBodies.
+	execScans map[*syntax.Stmt]*execScan
+	sawExec   bool
+	execNone  map[*syntax.Stmt]int
+	funcGen   int
 	// funcEmits is the text each defined function's body writes, kept for
 	// a call whose output is redirected; curFunc is the key the body being
 	// walked collects under, and funcDepth numbers those keys.
@@ -1100,6 +1109,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			bodies := maps.Clone(c.funcBodies)
 			walk(zf, true, c.copy(sc))
 			c.funcBodies = bodies
+			c.funcGen++
 			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
@@ -1168,15 +1178,17 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 // a process substitution, or of the text eval runs. The first statement
 // reads it; each later one reads whatever the earlier ones left (restOf):
 // literal text marked partial, which a reader takes both as that text and
-// as unknown text.
+// as unknown text. A statement that changes the shell's own input with exec
+// (execInput) starts that over: the next statement reads the new input.
 func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
+	whole := 0
 	for i, s := range stmts {
 		if c.tripped {
 			return
 		}
-		if i == 1 {
+		if i == whole+1 {
 			in = restOf(in)
 		}
 		c.walkStmt(s, sc, depth, via, fromBody(in))
@@ -1184,6 +1196,9 @@ func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via
 			// exec >f sends every later command's output to f.
 			c.captured++
 			execs++
+		}
+		if next := c.execInput(s, sc, in); next != nil {
+			in, whole = next, i+1
 		}
 	}
 }
@@ -1266,6 +1281,17 @@ func fromBody(in *stdin) *stdin {
 	return &marked
 }
 
+// loopInput is what each round of loop s reads, given in, what the loop
+// reads: what was left of in, and when the loop runs a bare exec on
+// standard input (execsStdin), text the walker can't know as well, which a
+// later round reads in its place.
+func (c *classifier) loopInput(s *syntax.Stmt, in *stdin) *stdin {
+	if !c.execsStdin(s) {
+		return restOf(in)
+	}
+	return fromBody(c.withLeft(in, &stdin{literal: false}))
+}
+
 // restOf is what a command reads after an earlier one in the same group
 // read from in: some part of it, or nothing, which isn't known. Literal
 // text is kept, marked partial: the command may read all of it, as when
@@ -1280,7 +1306,8 @@ func restOf(in *stdin) *stdin {
 	if in.literal {
 		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths, body: in.body}
 	}
-	return &stdin{literal: false, findPaths: in.findPaths, body: in.body}
+	// The known text beside the unknown (stdin.known) may all be left too.
+	return &stdin{literal: false, known: in.known, findPaths: in.findPaths, body: in.body}
 }
 
 // timeProgramStmt returns the statement after time read as the time program
@@ -1415,6 +1442,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	switch cmd := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
+		if len(bareExecStdin(s)) > 0 {
+			c.sawExec = true
+		}
 		n := len(c.cmds)
 		c.walkCall(cmd, sc, depth, via, in)
 		if len(c.cmds) > n && len(cmd.Args) > 0 {
@@ -1467,11 +1497,12 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
+		round := c.loopInput(s, in)
 		c.loop(sc, func(sc *scope) {
 			c.cond++
-			c.walkStmtsIn(cmd.Cond, sc, depth, via, restOf(in))
+			c.walkStmtsIn(cmd.Cond, sc, depth, via, round)
 			c.cond--
-			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
+			c.walkStmtsIn(cmd.Do, sc, depth, via, round)
 		})
 	case *syntax.ForClause:
 		// The word list (in the statement's sweep) and a C-style loop's
@@ -1483,6 +1514,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		// Before the loop's walk, which may forget the variables the items
 		// and the probe read.
 		c.forItemWrites(cmd, sc, depth, via)
+		round := c.loopInput(s, in)
 		c.loop(sc, func(sc *scope) {
 			if wi, ok := cmd.Loop.(*syntax.WordIter); ok && wi.Name != nil {
 				if wi.Name.Value == "IFS" {
@@ -1497,11 +1529,12 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				// walker doesn't read as it.
 				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
-			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
+			c.walkStmtsIn(cmd.Do, sc, depth, via, round)
 		})
 	case *syntax.RepeatClause:
+		round := c.loopInput(s, in)
 		c.loop(sc, func(sc *scope) {
-			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
+			c.walkStmtsIn(cmd.Do, sc, depth, via, round)
 		})
 	case *syntax.CaseClause:
 		// One arm runs: its first command reads the input. An arm a ;& or
@@ -1920,7 +1953,12 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
-		c.walkStmt(b.Y, sc, depth, via, restOf(in))
+		right := restOf(in)
+		if next := c.execInput(b.X, sc, in); next != nil {
+			// exec < f && sh: the right side reads what the left's exec set.
+			right = next
+		}
+		c.walkStmt(b.Y, sc, depth, via, right)
 	}
 }
 
