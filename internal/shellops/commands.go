@@ -2043,45 +2043,114 @@ func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int
 }
 
 // launcherRow is a project or environment tool whose verb runs a command
-// in its environment: the options before the verb and after it, of which
-// valueOpts take the next word, then the command and its words.
+// in its environment: the options before the verb and after it, then the
+// command and its words. valueOpts take a value (the next word, after = for
+// a long option, or the rest of a short cluster), flagOpts take none, and
+// pythonOpts are flags after which the command is run by Python, as the
+// words they name. pyScripts is set for a launcher that runs a command word
+// ending .py or .pyw (or, for uv, -) as a Python script. An option in none
+// of the lists could take a value, so the command can't be placed.
 type launcherRow struct {
-	verb      string
-	valueOpts map[string]bool
+	verb       string
+	valueOpts  map[string]bool
+	flagOpts   map[string]bool
+	pythonOpts map[string][]string
+	pyScripts  bool
 }
 
-// condaRun is conda run's row, which mamba and micromamba share.
-var condaRun = launcherRow{verb: "run", valueOpts: opts("-n", "--name", "-p", "--prefix", "--cwd", "-r", "--root-prefix", "--rc-file")}
+// condaRun is conda run's row, which mamba and micromamba share. It holds
+// micromamba's own run options too.
+var condaRun = launcherRow{verb: "run",
+	valueOpts: opts("-n", "--name", "-p", "--prefix", "--cwd", "-r", "--root-prefix", "--rc-file",
+		"-a", "--attach", "--label", "-e", "--env"),
+	flagOpts: opts("-v", "--verbose", "-q", "--quiet", "--dev", "--debug-wrapper-scripts", "--no-capture-output",
+		"--live-stream", "--json", "--clean-env", "-d", "--detach", "-h", "--help")}
 
 // launchers run the command after their verb in a project's or an
 // environment's interpreter: uv run, poetry run, pipx run, conda run (and
-// mamba's and micromamba's), and bundle exec. An option a row doesn't list
-// is read as a flag, as for the package runners.
+// mamba's and micromamba's), and bundle exec. Each row lists the options
+// before and after the verb, from the tool's reference.
 var launchers = map[string]launcherRow{
-	"uv": {verb: "run", valueOpts: opts("--with", "--with-editable", "--with-requirements", "-p", "--python",
-		"--project", "--directory", "--package", "--extra", "--group", "--only-group", "--no-group",
-		"--index", "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links",
-		"--env-file", "--config-file", "--cache-dir", "--color", "--exclude-newer", "-P", "--upgrade-package",
-		"--reinstall-package", "--refresh-package", "--prerelease", "--resolution", "--link-mode",
-		"--index-strategy", "--keyring-provider", "-C", "--config-setting", "--allow-insecure-host",
-		"--python-platform", "--no-extra", "--no-binary-package", "--no-build-package")},
-	"poetry":     {verb: "run", valueOpts: opts("-C", "--directory", "-P", "--project")},
-	"pipx":       {verb: "run", valueOpts: opts("--spec", "--python", "--pip-args", "--index-url", "--backend")},
+	"uv": {verb: "run",
+		valueOpts: opts("-w", "--with", "--with-editable", "--with-requirements", "-p", "--python",
+			"--project", "--directory", "--package", "--extra", "--group", "--only-group", "--no-group",
+			"--index", "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links",
+			"--env-file", "--config-file", "--cache-dir", "--color", "--exclude-newer", "--exclude-newer-package",
+			"-P", "--upgrade-package", "--reinstall-package", "--refresh-package", "--prerelease", "--resolution",
+			"--link-mode", "--fork-strategy", "--index-strategy", "--keyring-provider", "-C", "--config-setting",
+			"--config-settings-package", "--no-build-isolation-package", "--allow-insecure-host",
+			"--python-platform", "--python-preference", "--preview-features", "--no-extra", "--no-binary-package",
+			"--no-build-package", "--no-sources-package"),
+		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "-n", "--no-cache", "-h", "--help", "-V", "--version",
+			"--native-tls", "--no-native-tls", "--offline", "--no-offline", "--preview", "--no-preview",
+			"--isolated", "--show-settings", "--no-progress", "--no-installer-metadata", "--no-config",
+			"--managed-python", "--no-managed-python", "--no-python-downloads", "--allow-python-downloads",
+			"--all-extras", "--no-dev", "--dev", "--only-dev", "--no-default-groups", "--all-groups", "--exact",
+			"--no-editable", "--no-env-file", "--active", "--no-active", "--no-sync", "--locked", "--frozen",
+			"--no-index", "-U", "--upgrade", "--reinstall", "--pre", "--no-build-isolation", "--compile-bytecode",
+			"--no-sources", "--no-build", "--no-binary", "--refresh", "--all-packages", "--no-project"),
+		pythonOpts: map[string][]string{"-s": {"python"}, "--script": {"python"}, "--gui-script": {"python"},
+			"-m": {"python", "-m"}, "--module": {"python", "-m"}},
+		pyScripts: true},
+	"poetry": {verb: "run", valueOpts: opts("-C", "--directory", "-P", "--project"),
+		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "-n", "--no-interaction", "--ansi", "--no-ansi",
+			"--no-plugins", "--no-cache", "-h", "--help", "-V", "--version")},
+	"pipx": {verb: "run", valueOpts: opts("--spec", "--python", "--pip-args", "-i", "--index-url", "--backend"),
+		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "--no-cache", "--pypackages", "--path",
+			"--system-site-packages", "--fetch-missing-python", "-h", "--help", "--version"),
+		pyScripts: true},
 	"conda":      condaRun,
 	"mamba":      condaRun,
 	"micromamba": condaRun,
-	"bundle":     {verb: "exec", valueOpts: opts("--gemfile")},
+	"bundle": {verb: "exec", valueOpts: opts("--gemfile", "-r", "--retry"),
+		flagOpts: opts("--keep-file-descriptors", "-V", "--verbose", "--no-color", "-h", "--help")},
+}
+
+// option reads one option word of the row: whether its value is the next
+// word, the words Python is run with when it is one of pythonOpts, and
+// false when the row doesn't list it (or one letter of a short cluster).
+func (row launcherRow) option(w string) (takesNext bool, python []string, ok bool) {
+	if strings.HasPrefix(w, "--") {
+		name, _, attached := strings.Cut(w, "=")
+		switch {
+		case row.valueOpts[name]:
+			return !attached, nil, true
+		case attached:
+			return false, nil, false
+		case row.pythonOpts[name] != nil:
+			return false, row.pythonOpts[name], true
+		case row.flagOpts[name]:
+			return false, nil, true
+		}
+		return false, nil, false
+	}
+	for k := 1; k < len(w); k++ {
+		o := "-" + w[k:k+1]
+		switch {
+		case row.valueOpts[o]:
+			// The rest of the word is its value, or the next word is.
+			return k == len(w)-1, python, true
+		case row.pythonOpts[o] != nil:
+			python = row.pythonOpts[o]
+		case !row.flagOpts[o]:
+			return false, nil, false
+		}
+	}
+	return false, python, true
 }
 
 // launcher reads a launcher's options up to its verb and after it, and
 // classifies the command it runs with the line's standard input, which the
-// command inherits. It reports false for a line with another verb (uv pip
-// install, uv tool run) or a word before the verb it can't read; the caller
-// reads that line as any unknown program, so a gated command among its
-// words stays unresolved.
+// command inherits. A command the launcher hands to Python (see launcherRow)
+// is read as that python line. It reports false for a line with another
+// verb (uv pip install, uv tool run), a word before the verb it can't read,
+// or an option the row doesn't list, whose value might be taken for the
+// command; the caller reads that line as any unknown program, so a gated
+// command among its words stays unresolved.
 func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via string, in *stdin) bool {
 	row := launchers[base]
 	verbSeen := false
+	var python []string
 	i := 0
 words:
 	for ; i < len(rest); i++ {
@@ -2091,6 +2160,7 @@ words:
 			return false
 		case !verbSeen && a.val == row.verb:
 			verbSeen = true
+			continue
 		case !verbSeen && !strings.HasPrefix(a.val, "-"):
 			return false
 		case verbSeen && a.literal && a.val == "--":
@@ -2099,16 +2169,39 @@ words:
 		case verbSeen && (!a.literal || !strings.HasPrefix(a.val, "-") || a.val == "-"):
 			// The command; dispatch reads a word it can't.
 			break words
-		case row.valueOpts[a.val]:
+		}
+		next, py, ok := row.option(a.val)
+		if !ok || (py != nil && !verbSeen) {
+			return false
+		}
+		if py != nil {
+			python = py
+		}
+		if next {
 			i++
 		}
 	}
 	if !verbSeen {
 		return false
 	}
-	if i < len(rest) {
-		c.dispatch(rest[i:], nil, c.child(sc), depth+1, via, in)
+	if i >= len(rest) {
+		return true
 	}
+	cmd := rest[i:]
+	if python == nil && row.pyScripts && cmd[0].literal {
+		w := cmd[0].val
+		if strings.HasSuffix(w, ".py") || strings.HasSuffix(w, ".pyw") || (base == "uv" && w == "-") {
+			python = []string{"python"}
+		}
+	}
+	if python != nil {
+		words := make([]arg, 0, len(python)+len(cmd))
+		for _, w := range python {
+			words = append(words, arg{val: w, literal: true})
+		}
+		cmd = append(words, cmd...)
+	}
+	c.dispatch(cmd, nil, c.child(sc), depth+1, via, in)
 	return true
 }
 
