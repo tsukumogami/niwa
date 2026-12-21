@@ -5673,9 +5673,10 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 // (writer), and a probe counts it.
 func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 	write, maybe := false, false
-	// maybeFlag: a run-time word that may be -w itself. globs: glob words
-	// among the flags that can't be one, as their expansion can't start
-	// with a dash; they're files, rewritten under -w.
+	// globs: glob words among the flags, whose files -w, or a run-time word
+	// that may be -w (maybeFlag), rewrites. A glob that could itself expand
+	// to -w (gofmt -l *) doesn't make its own files written: a file named
+	// -w is too unlikely to refuse every gofmt -l of a glob for.
 	maybeFlag := false
 	var globs []arg
 	i := 0
@@ -5683,7 +5684,7 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 		a := rest[i]
 		if !a.literal {
 			maybe = true
-			if a.glob && !a.tilde && a.val != "" && !strings.ContainsRune("-*?[(^~#<{!@+", rune(a.val[0])) {
+			if a.glob && !a.tilde {
 				globs = append(globs, a)
 			} else {
 				maybeFlag = true
