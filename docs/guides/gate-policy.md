@@ -2919,7 +2919,10 @@ closed vocabularies, and the free-form fields are capped at 128 bytes each.
 In those fields a character that doesn't print or shows as nothing (a
 control, a bidi mark, a zero-width character, a Hangul filler or a variation
 selector) is written as `?`, and no character keeps more than 30 combining
-marks.
+marks. The one exception is the prepended number signs (the Arabic, Syriac
+and Kaithi number signs and the Arabic pound and piastre marks): they don't
+count as printing, but they show a mark over the digits after them, so they
+stay as they are.
 `cause` is niwa's own config error or a timeout's wait, never the command; a
 config error can quote a value from the config file it names, and `cause` is
 capped at 1 KiB.

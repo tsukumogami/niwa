@@ -27,9 +27,10 @@ type branchProofForge interface {
 }
 
 // worktreeProofForge is the forge the worktree branch proof asks. A variable
-// so tests can hand it a fake; the real one is the GitHub API.
+// so tests can hand it a fake; the real one is GitHub's own API, whatever
+// NIWA_GITHUB_API_URL says outside niwa's test build.
 var worktreeProofForge = func(token func() string) branchProofForge {
-	return &githubReleaseForge{token: token}
+	return &githubReleaseForge{token: token, removal: true}
 }
 
 // ListPullsByHead lists the pull requests in repoOwner/repo whose head is
