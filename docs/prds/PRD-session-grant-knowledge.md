@@ -181,7 +181,7 @@ Terms.
   started with `niwa dispatch --no-parent` has no parent session: the person
   running the sessions is its parent for the rules below, and the session
   that launched it is neither its parent nor, for that session, a
-  dispatcher. A session's parent is always its escalation target. Its
+  dispatcher (docs/prds/PRD-peer-dispatch.md). A session's parent is always its escalation target. Its
   **siblings** are the other sessions its parent dispatched; its
   **children** are the sessions it dispatched, other than those it started
   with no parent.
@@ -823,6 +823,10 @@ Non-functional:
   so a prompt arriving that way is taken as the parent's or the operator's
   word whoever ran it. Both hold authority over the session, and any session
   that can run the command runs as the same user in the same workspace.
+  For a session started with no parent this includes its launcher: the owner
+  ruled that `niwa retask` and `niwa resume` stay open to the launcher for
+  now, so a prompt the launcher sends that way reaches the session as the
+  operator's would, though its messages are never the parent's word.
 
 ## Decisions and Trade-offs
 
