@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
 const presenceSessionID = "44444444-4444-4444-4444-444444444444"
@@ -111,9 +112,11 @@ func TestSessionStateModeFaultFixSurvivesTheCut(t *testing.T) {
 }
 
 // The jobs root's other faults take the same shape: the directory and what is
-// wrong with it come first, so the kept line's 200-character cut keeps both,
-// and the way out follows, whole or cut away entirely, never cut inside the
-// destroy hint.
+// wrong with it come first, then the way out, and under a jobs directory of
+// normal length the kept line's 200-character cut keeps all of it, the
+// destroy hint whole. The directory is made under /tmp with a short name, not
+// t.TempDir(), whose path (long on macOS, and long on Linux from the test's
+// name) would leave room for no way out at all.
 func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
 	const destroy = "run niwa destroy <name> if the instance is finished"
 	for _, tc := range []struct {
@@ -143,7 +146,11 @@ func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
 		}, "isn't owned by the current user"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			base := t.TempDir()
+			base, err := os.MkdirTemp("/tmp", "niwa-cut-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(base) })
 			if err := os.Chmod(base, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -151,28 +158,41 @@ func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
 			dirWithMode(t, claude, 0o755)
 			jobs := filepath.Join(claude, "jobs")
 			tc.arrange(t, jobs)
-			lead := "Claude Code's jobs directory " + jobs + " " + tc.why
-			if len(lead) > 197 {
-				t.Fatalf("the test's jobs directory is too long for the cut to keep it: %d characters", len(lead))
-			}
 
 			got, reason := SessionState(LivenessEnv{JobsDir: jobs, Home: base}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
 			if got != SessionUnreadable {
 				t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
 			}
-			shown := ScrubEvidence(reason, 200)
-			// The scrub can redact a long temporary directory's name, so the
-			// lead is compared as the kept line would show it.
-			if lead = ScrubEvidence(lead, 400); !strings.HasPrefix(shown, lead) {
-				t.Errorf("the reason as the kept line shows it, %q, doesn't start with %q", shown, lead)
+			checkRootFaultCut(t, reason, jobs, tc.why)
+
+			// The same fault's words, from the presence read, under the
+			// jobs directories people have: a one-letter Linux account, a
+			// macOS one and a 32-character account name.
+			_, err = jobstate.CheckPresence(jobs, presenceSessionID, currentUID(), func(uint32) (bool, error) { return true, nil }, func(string) (bool, error) { return false, nil })
+			var root *jobstate.RootError
+			if !errors.As(err, &root) {
+				t.Fatalf("presence error = %v; want a jobs root fault", err)
 			}
-			if strings.Contains(shown, "niwa destroy") && !strings.Contains(shown, destroy) {
-				t.Errorf("the cut lands inside the destroy hint: %q", shown)
-			}
-			if !strings.Contains(reason, destroy) {
-				t.Errorf("reason %q lacks the way out %q", reason, destroy)
+			for _, dir := range []string{"/home/a/.claude/jobs", "/Users/someone/.claude/jobs", "/home/" + strings.Repeat("u", 32) + "/.claude/jobs"} {
+				root.Dir = dir
+				checkRootFaultCut(t, rootFaultReason(root, destroy, "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", agent.AgentClaude), dir, tc.why)
 			}
 		})
+	}
+}
+
+// checkRootFaultCut checks a jobs root fault's reason as the kept line shows
+// it, cut at 200 characters: it starts with the fault and the directory, and
+// it holds the destroy hint whole.
+func checkRootFaultCut(t *testing.T, reason, dir, why string) {
+	t.Helper()
+	const destroy = "run niwa destroy <name> if the instance is finished"
+	shown := ScrubEvidence(reason, 200)
+	if lead := "Claude Code's jobs directory " + dir + " " + why; !strings.HasPrefix(shown, lead) {
+		t.Errorf("the kept line %q doesn't start with %q", shown, lead)
+	}
+	if !strings.Contains(shown, destroy) {
+		t.Errorf("the kept line %q for %s doesn't hold the whole way out %q", shown, dir, destroy)
 	}
 }
 
