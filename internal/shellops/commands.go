@@ -1807,7 +1807,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if !w.literal {
 		switch {
 		case w.glob && !strings.Contains(w.val, NonLiteral):
-			if could := c.globCouldBe(w.val); len(could) > 0 {
+			if could := c.globCouldBe(w.pattern()); len(could) > 0 {
 				c.unresolved(ReasonGlobWord, could, words(argv), sc, nameVia)
 				return
 			}
@@ -2375,7 +2375,7 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 		}
 	case op.glob && !strings.Contains(op.val, NonLiteral):
-		if could := c.globCouldBe(op.val); len(could) > 0 {
+		if could := c.globCouldBe(op.pattern()); len(could) > 0 {
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
 	case op.baseLit:
