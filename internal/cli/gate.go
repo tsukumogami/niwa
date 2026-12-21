@@ -827,6 +827,14 @@ func parallelConfigDirs() []string {
 	return out
 }
 
+// gatePathHomes returns the hook's home and the account's home from the
+// user database, "" for one that can't be read. It is a package variable so
+// a test can leave both unknown without changing where records are read.
+var gatePathHomes = func() (home, account string) {
+	account, _ = callerplace.AccountHome()
+	return userHomeDir(), account
+}
+
 // pathEnv is what the protected-path resolver needs about this host.
 func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	niwaBin, _ := os.Executable()
@@ -837,14 +845,14 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	if p, err := config.GlobalConfigPath(); err == nil {
 		niwaConfigDir = filepath.Dir(p)
 	}
-	accountHome, _ := callerplace.AccountHome()
+	home, accountHome := gatePathHomes()
 	return gate.PathEnv{
 		ParallelConfigDirs: parallelConfigDirs(),
 		AccountHome:        accountHome,
 		NiwaConfigDir:      niwaConfigDir,
 		WorkspaceRoot:      g.root,
 		Instance:           g.found.Instance,
-		Home:               userHomeDir(),
+		Home:               home,
 		ClaudeConfigDir:    os.Getenv("CLAUDE_CONFIG_DIR"),
 		PATH:               filepath.SplitList(os.Getenv("PATH")),
 		NiwaBin:            niwaBin,
