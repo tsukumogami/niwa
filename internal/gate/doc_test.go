@@ -1,6 +1,9 @@
 package gate
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Every documented failure value reaches the hook document unchanged, and
 // anything else reads as panic; every failure document denies.
@@ -14,5 +17,21 @@ func TestFailureDocKeepsEveryDocumentedFailure(t *testing.T) {
 	}
 	if doc := FailureDoc("something else"); doc.Failure != FailurePanic || doc.Verdict != VerdictDeny {
 		t.Errorf("unknown failure: failure %q verdict %q, want panic and deny", doc.Failure, doc.Verdict)
+	}
+}
+
+// A policy failure's reason stays short: a hook that shows a person only the
+// start of the reason must still reach the fix, and the cause, which names
+// the key, has its own field.
+func TestPolicyFailureReasonIsShort(t *testing.T) {
+	const max = 120
+	r := FailureDoc(FailurePolicy).Reason
+	if len(r) > max {
+		t.Errorf("policy failure reason is %d bytes, want at most %d: %q", len(r), max, r)
+	}
+	for _, want := range []string{"niwa apply", "niwa gate explain", "cause"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("policy failure reason %q doesn't name %q", r, want)
+		}
 	}
 }
