@@ -242,6 +242,16 @@ type Operation struct {
 	// written in full, when only a .. or a link on the way stops a lift. It
 	// decides the refusal's wording; no role lifts the write as it is.
 	LiftFull []string
+	// GlobOver, for Kind GateWrite, says the write is through a glob that
+	// ran past the gate's expansion bounds, so the gate didn't see every
+	// path it may reach.
+	GlobOver bool
+	// GlobRoot, for such a write that is a removal a role's glob_writes
+	// entry may lift, is the instance-relative directory the glob starts in,
+	// a worktree's mapped to its repository's checkout; an entry naming it
+	// or a directory above it lifts the removal. Empty when no entry can.
+	// The gate's write resolver sets both.
+	GlobRoot string
 	// Argv is the command the operation came from, after wrappers were
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string
@@ -323,6 +333,11 @@ type WriteTarget struct {
 	// as the home directory (homevar.go). One the line also names without
 	// $HOME is recorded a second time, without it.
 	HomeVar bool
+	// Removes says the target is an operand of rm, rmdir or unlink, which
+	// take away the name they're given and never write through a link
+	// there or into another name of the same file. It is set only on a line
+	// whose rm is the system's and which makes no link (Result.RemovalByName).
+	Removes bool
 	// NameIn, when set, is a directory the command gives an input's name in
 	// (parallel cp {} out/{/}), relative to the line's own directory unless
 	// absolute, and the target counts only where writing in NameIn could
@@ -380,6 +395,12 @@ type Result struct {
 	// the shell expands the pattern, so they stay out of Writes and the
 	// gate expands them against the filesystem.
 	RedirectGlobs []WriteTarget
+	// RemovalByName says rm, rmdir and unlink on the line remove the names
+	// they're given: the line runs the system's, and makes no link they
+	// could be given (removalByName). Where it is false no write target is
+	// marked Removes, and a caller reading glob operands of the line's
+	// Commands marks none either.
+	RemovalByName bool
 	// PatternWords are the command words that are globs only through zsh's
 	// EXTENDED_GLOB operators (grap^x, --forc^x, merge~x), each with the
 	// pattern it is with the option on and the directory it would expand in.
@@ -531,13 +552,21 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
+	facts := &lineFacts{}
 	c := run(opts, nil, func(c *classifier) {
-		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
+		sc := newScope(opts.Cwd)
+		sc.facts = facts
+		c.classifyExact(cmd, dialectHost, sc, 0, "") // the line as the shell runs it
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	res = c.result()
+	if res.RemovalByName = removalByName(res.Commands, facts, len(c.funcBodies)); !res.RemovalByName {
+		for i := range res.Writes {
+			res.Writes[i].Removes = false
+		}
+	}
 	if !bareGh(cmd) {
 		// Only a bare gh command keeps a lookup target; the walker's own
 		// reasons for dropping one stay as defence in depth.

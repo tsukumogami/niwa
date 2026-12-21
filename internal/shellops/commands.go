@@ -134,6 +134,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if home {
 		homeArgv = c.homeArgs(call, sc)
 	}
+	if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via, call.Assigns) {
+		// Read before the command runs, as the shell expands its words.
+		c.pwdWrites(call, sc, depth, via)
+	}
 	trusted := false
 	if c.lead && len(homeArgv) > 0 {
 		switch foldName(homeArgv[0].val) {
@@ -2087,6 +2091,13 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	}
 	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
+	for _, a := range argv {
+		// A qualifier chooses matches by what they are or lead to, and its
+		// pattern reaches the gate without it (removalByName).
+		if a.hasQual && sc.facts != nil {
+			sc.facts.qualified = true
+		}
+	}
 
 	// A program the line writes (./s with printf ... > s, or "$D"/s with
 	// printf ... > "$D"/s): its content isn't known. A name with no
@@ -4585,7 +4596,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}
@@ -4776,6 +4787,9 @@ const rsyncShortValue = "eTfBM@"
 func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 	var operands, files, dirs []arg
 	removeSources, readBatch, options, loose := false, false, true, false
+	// moved is loose set by an option or a run-time word, which may take the
+	// word after it, rather than by a glob, which can't.
+	moved := false
 	value := func(name string, v arg) {
 		switch name {
 		case "-e", "--rsh", "--rsync-path":
@@ -4799,6 +4813,7 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 		if !a.literal {
 			if len(operands) > 0 {
 				loose = true
+				moved = moved || !a.glob
 			}
 			operands = append(operands, a)
 			continue
@@ -4812,7 +4827,7 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 			continue
 		}
 		if len(operands) > 0 {
-			loose = true
+			loose, moved = true, true
 		}
 		next := func() arg {
 			if i+1 < len(rest) {
@@ -4852,7 +4867,9 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 		}
 	}
 	dest := ""
-	if len(operands) >= 2 || readBatch && len(operands) == 1 {
+	// A lone glob may expand to several words, the last of them written.
+	lone := len(operands) == 1 && !operands[0].literal && operands[0].glob
+	if len(operands) >= 2 || readBatch && len(operands) == 1 || lone {
 		last := -1
 		for k := len(operands) - 1; k >= 0; k-- {
 			if operands[k].literal {
@@ -4861,6 +4878,18 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 			}
 		}
 		for k, o := range operands {
+			if !o.literal && o.glob && !rsyncRemote(o.val) &&
+				(k == len(operands)-1 || removeSources || moved && k >= 1 || readBatch) {
+				// A glob rsync may write through: the destination, a
+				// source it deletes, or one an option may make the
+				// destination. The gate expands it, as it does tee's.
+				switch {
+				case o.tilde:
+					c.tildeUnresolved(sc, pickVia(via, o.via))
+				case o.val != "" && !strings.Contains(o.val, NonLiteral):
+					c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: o.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, o.via)})
+				}
+			}
 			if !o.literal || rsyncRemote(o.val) {
 				continue
 			}
@@ -5761,9 +5790,12 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			write(o, true)
 		}
 	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate", "touch", "shred":
+		prev := c.removing
+		c.removing = base == "rm" || base == "rmdir" || base == "unlink"
 		for _, o := range operands {
 			write(o, false)
 		}
+		c.removing = prev
 	case "cp", "install":
 		if link {
 			for _, o := range operands {
@@ -6009,9 +6041,9 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		// is .claude/settings.json): the shell writes what it matches.
 		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via})
 	}
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, elsewhere: c.probing && sc.elsewhere, ownName: own})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
-		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, ownName: own})
+		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, ownName: own})
 	}
 	c.addHomeAt(p, sc, via)
 }

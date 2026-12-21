@@ -36,6 +36,11 @@ func plainName(p *syntax.ParamExp) (string, bool) {
 
 // isHome reports a plain $HOME or ${HOME}, or one alone in double quotes.
 func isHome(p syntax.WordPart) bool {
+	return isVar(p, "HOME")
+}
+
+// isVar reports a plain $name or ${name}, or one alone in double quotes.
+func isVar(p syntax.WordPart, name string) bool {
 	if q, ok := p.(*syntax.DblQuoted); ok && !q.Dollar && len(q.Parts) == 1 {
 		p = q.Parts[0]
 	}
@@ -43,20 +48,25 @@ func isHome(p syntax.WordPart) bool {
 	if !ok {
 		return false
 	}
-	name, plain := plainName(x)
-	return plain && name == "HOME"
+	n, plain := plainName(x)
+	return plain && n == name
 }
 
 // usesHome reports whether a word holds a plain $HOME, quoted or not.
 func usesHome(words ...*syntax.Word) bool {
+	return usesVar("HOME", words...)
+}
+
+// usesVar reports whether a word holds a plain $name, quoted or not.
+func usesVar(name string, words ...*syntax.Word) bool {
 	for _, w := range words {
 		for _, p := range w.Parts {
-			if isHome(p) {
+			if isVar(p, name) {
 				return true
 			}
 			if q, ok := p.(*syntax.DblQuoted); ok {
 				for _, in := range q.Parts {
-					if isHome(in) {
+					if isVar(in, name) {
 						return true
 					}
 				}
@@ -100,7 +110,9 @@ func (c *classifier) homeArgs(call *syntax.CallExpr, sc *scope) (argv []arg) {
 }
 
 // homeRedirect records the file a redirect of s writes when its name holds
-// $HOME.
+// $HOME. A name that is still a glob pattern with $HOME filled in is
+// recorded in redirectGlobs, as braceRedirect records one without $HOME, for
+// the gate to expand.
 func (c *classifier) homeRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, depth int, via string) {
 	var assigns []*syntax.Assign
 	if call, ok := s.Cmd.(*syntax.CallExpr); ok {
@@ -110,15 +122,23 @@ func (c *classifier) homeRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, dep
 		return
 	}
 	c.withHome(func() {
-		if v, info := c.wordValue(w, sc); info.literal && path.IsAbs(v) {
+		v, info := c.wordValue(w, sc)
+		switch {
+		case info.literal && path.IsAbs(v):
 			c.addHomeWrite(v, sc.dirOrEmpty(), via)
+		case info.glob:
+			for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
+				if a.glob && !a.tilde && path.IsAbs(a.val) && !strings.Contains(a.val, NonLiteral) {
+					c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via), HomeVar: true})
+				}
+			}
 		}
 	})
 }
 
 // addHomeWrite records a write target $HOME gave.
 func (c *classifier) addHomeWrite(p, dir, via string) {
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true, Removes: c.removing})
 }
 
 // homeWriter reports a command whose writes homeWrites reads. A find that
@@ -158,9 +178,20 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 		}
 	})
 	c.absorb(sub)
+	prev := c.removing
 	for _, w := range sub.writes {
 		if path.IsAbs(w.Path) {
+			c.removing = w.Removes
 			c.addHomeWrite(w.Path, sc.dirOrEmpty(), via)
+		}
+	}
+	c.removing = prev
+	// The globs it writes through (an rsync destination, an in-place edit's
+	// operand) are expanded by the gate under the $HOME rules.
+	for _, w := range sub.redirectGlobs {
+		if path.IsAbs(w.Path) {
+			w.Dir, w.Via, w.HomeVar = sc.dirOrEmpty(), via, true
+			c.redirectGlobs = append(c.redirectGlobs, w)
 		}
 	}
 	c.homeGlobs(argv, sc, via)
@@ -179,6 +210,9 @@ func (c *classifier) homeGlobs(argv []arg, sc *scope, via string) {
 		return
 	}
 	lastOnly := base == "cp" || base == "gcp" || base == "install"
+	prev := c.removing
+	c.removing = base == "rm" || base == "rmdir" || base == "unlink"
+	defer func() { c.removing = prev }()
 	for i, p := range patterns(argv) {
 		if i == 0 || p == "" || lastOnly && i != len(argv)-1 {
 			continue
@@ -277,11 +311,15 @@ func homeSource(call *syntax.CallExpr) bool {
 // doesn't follow the name: a word naming a variable only once it is expanded
 // or unquoted (export "HOME=/x", declare "$n=/x"), or eval of run-time text.
 // From then on $HOME isn't read. It changes nothing else: a ~ reads as it
-// did.
+// did. The same goes for PWD and $PWD (pwdUnsure).
 func (c *classifier) noteHome(word string) {
 	name, _, _ := strings.Cut(word, "=")
-	if name == "HOME" || !isName(name) && (strings.Contains(name, "HOME") || strings.Contains(name, NonLiteral)) {
+	unnamed := !isName(name) && strings.Contains(name, NonLiteral)
+	if name == "HOME" || unnamed || !isName(name) && strings.Contains(name, "HOME") {
 		c.homeUnsure = true
+	}
+	if name == "PWD" || unnamed || !isName(name) && strings.Contains(name, "PWD") {
+		c.pwdUnsure = true
 	}
 }
 
@@ -298,7 +336,7 @@ func (c *classifier) noteHomeNames(argv []arg) {
 	if base == "eval" {
 		for _, a := range argv[1:] {
 			if !a.literal {
-				c.homeUnsure = true
+				c.homeUnsure, c.pwdUnsure = true, true
 			}
 		}
 		return

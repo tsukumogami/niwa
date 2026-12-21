@@ -47,6 +47,9 @@ type classifier struct {
 	// a probe's cp records its destination, says this cp is that copy.
 	ownCopy bool
 	ownName bool
+	// removing, while writer records rm's, rmdir's or unlink's operands,
+	// marks each target it records as a removal (WriteTarget.Removes).
+	removing bool
 	// copyRedefined: text on the line defines or exports a function named
 	// cp or gcp (redefinesCopy), so no command parallel runs is taken for
 	// that copy.
@@ -213,6 +216,10 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// readPWD and pwdUnsure are readHome and homeUnsure for $PWD (withPWD,
+	// noteHome).
+	readPWD   bool
+	pwdUnsure bool
 	// funcBodies holds the body of each function the line defines, as last
 	// defined, and funcFed the bodies being walked again for a call that
 	// reads standard input (feedFunc). funcFedWith holds each input and
@@ -277,7 +284,9 @@ func (c *classifier) result() Result {
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
-			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix
+			// Removes is in the key: the same path removed by name and
+			// written through stays two targets.
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix + "|" + strconv.FormatBool(x.Removes)
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
@@ -595,6 +604,8 @@ type scope struct {
 	// (addHomeAt). Any other move clears it.
 	homeAt string
 	tags   map[string]bool // tags the line creates with git tag
+	// facts is shared by every scope of the line, as tags is (lineFacts).
+	facts  *lineFacts
 	gitCfg map[string]string
 	// cfgUnknown: git may run with configuration this scope can't see, as
 	// in a function body the line calls after setting GIT_CONFIG_*.
@@ -731,6 +742,9 @@ func (s *scope) noteWrite(name string) {
 				break
 			}
 		}
+	}
+	if s != nil && s.facts != nil && (name == "" || runLookup[name]) {
+		s.facts.lookupWritten = true
 	}
 	if s != nil && (name == "" || name == "PWD") {
 		for p := s; p != nil; p = p.up {
@@ -880,6 +894,7 @@ func (s *scope) remoteScope() *scope {
 		aliases:       map[string]*alias{},
 		dir:           s.dir,
 		tags:          s.tags,
+		facts:         s.facts,
 		gitCfg:        make(map[string]string, len(s.gitCfg)),
 		cfgUnknown:    s.cfgUnknown,
 		exported:      map[string]bool{},
@@ -901,6 +916,7 @@ func (s *scope) spent() *scope {
 		broken:        true,
 		aliases:       map[string]*alias{},
 		tags:          s.tags,
+		facts:         s.facts,
 		gitCfg:        map[string]string{},
 		cfgUnknown:    true,
 		exported:      map[string]bool{},
@@ -929,6 +945,7 @@ func (s *scope) clone() *scope {
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
 		tags:          s.tags,
+		facts:         s.facts,
 		gitCfg:        make(map[string]string, len(s.gitCfg)),
 		cfgUnknown:    s.cfgUnknown,
 		exported:      make(map[string]bool, len(s.exported)),
@@ -1037,10 +1054,10 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	// Text a command runs (eval, alias text, a trap) isn't part of the
 	// && list that command is on: its own moves aren't the list's.
-	// Nor is it a path on the line, where $HOME is read.
-	outerChain, outerHome := c.chain, c.readHome
-	c.chain, c.readHome = nil, false
-	defer func() { c.chain, c.readHome = outerChain, outerHome }()
+	// Nor is it a path on the line, where $HOME and $PWD are read.
+	outerChain, outerHome, outerPWD := c.chain, c.readHome, c.readPWD
+	c.chain, c.readHome, c.readPWD = nil, false, false
+	defer func() { c.chain, c.readHome, c.readPWD = outerChain, outerHome, outerPWD }()
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
@@ -1371,6 +1388,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.DplIn:
 			// Standard input from another descriptor: stmtStdin.
@@ -1388,6 +1406,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrIn:
 			// Here-documents, here-strings and input files: stmtStdin.
@@ -3817,6 +3836,9 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	}
 	if c.readHome && name == "HOME" {
 		return c.homeDir(sc)
+	}
+	if c.readPWD && name == "PWD" {
+		return c.pwdDir(sc)
 	}
 	return "", false
 }
