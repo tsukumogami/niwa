@@ -1838,6 +1838,15 @@ wouldn't stop, and `niwa authority check` answers from the new authority at
 once. Under `--json` the document's `notice` carries `state` `pending` and the
 word as `reason`.
 
+A change whose notice is pending exits 9, not 0, so a program can tell a
+change that stands but wasn't told from one that was (0) and from a refusal
+that changed nothing (1). The output is printed as for a told change, and
+standard error gets one line saying the change stands, the word and why the
+session wasn't told, and what tells it. For `busy` that line also names
+`niwa retask --interrupt <session> <prompt>`, which tells the session at once.
+A program that reads any non-zero exit as a failed change should read 9 as
+the change having landed.
+
 When the root copy is written and the instance's copy can't be, the change
 still stands, because the root copy is the one every later change, wake,
 `niwa resume`, `niwa authority check` and the gate read. The session is still
@@ -1859,7 +1868,8 @@ session hasn't been told of, oldest first, naming what it holds after the
 last of them, ahead of its own prompt; a resume with no prompt sends the
 notice alone. A wake that doesn't deliver (a launch that fails, a wake
 retask can't confirm) leaves the notice pending, and a delivered notice is
-never sent again. A worker whose model was switched after launch is told
+never sent again. The end of a busy session's turn doesn't deliver it by
+itself: nothing wakes a session because a notice is pending. A worker whose model was switched after launch is told
 like any other: its saved `--model` isn't compared with the launch record.
 
 `niwa authority show` lists what a changed session holds now, the roles it

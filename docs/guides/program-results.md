@@ -84,10 +84,12 @@ error and nothing to standard output.
 | 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa discard` (which has no `--json`), `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft`, `niwa watch review open` and `niwa watch review edit` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa watch discard` (where a name no review has, one more than one review has, a name given with `--source`, and no `--yes` or `--json` with no terminal to ask on are each one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 | 8 | `niwa watch draft` and `niwa watch review open` only: the review's draft is there but can't be read. The refusal's reason is `draft-unreadable`, and nothing of the draft is printed |
+| 9 | `niwa authority change` only: the change was written and stands, but the session wasn't told of it. The result is printed as for a change that was told, its `notice` reads `pending` with the word that kept it from being told, and standard error says why and what tells the session |
 
-Exits 7 and 8 each mean one thing because no other niwa command uses them:
+Exits 7, 8 and 9 each mean one thing because no other niwa command uses them:
 7 was the lowest free value when `niwa workspace make` and `niwa workspace
-retry` took it, and 8 the next, which `niwa watch draft` took. 3 to 6 mean other
+retry` took it, 8 the next, which `niwa watch draft` took, and 9 the next,
+which `niwa authority change` took. 3 to 6 mean other
 things on other commands (3 is nothing matched on `niwa worktree destroy`, a
 source that isn't on GitHub on `niwa init --bootstrap`, a held attach lock and
 a decline on `niwa onboard`, which uses 4 to 6 too), and a program that wraps
@@ -1847,7 +1849,8 @@ nothing: `changed` and `entry` are `null` and the notice is `none`.
 
 The root copy is the one every later change, wake and resume reads, so a
 change written there stands even when the instance's copy can't be written
-after it. The call still exits 0, still wakes the session, and adds
+after it. The call exits as it would otherwise (0, or 9 when the notice is
+pending), still wakes the session, and adds
 `instance_copy` with `{"state": "unwritten", "problem": <text>}`; the text
 form prints a line saying the instance copy wasn't written. A later call that
 changes nothing writes the root copy's bytes to an instance copy that differs
@@ -1860,8 +1863,10 @@ the same steps as `niwa retask`. When the change gave or took away the pass-on
 right, the notice names everything the session may pass on after it, as
 `niwa authority check` reads it from the workspace root's copy, or says it may
 pass on nothing. A `pending` notice is not a refusal: the
-change stands and the call exits 0, and the session's next wake, by `niwa
-retask` or a later change, carries the notice. The `reason` is one of the
+change stands and the call exits 9, with this document the only thing on
+standard output (no refusal follows it). The session's next wake, by `niwa
+retask`, a `niwa watch` or observer wake, `niwa resume` or a later change,
+carries the notice. The `reason` is one of the
 retask words above (`busy`, `held-for-person`, `job-entry-gone` and the
 rest). A session not dispatched refuses with `not-dispatched`, an unknown
 target with `unknown-target`, and a missing `--session` or `--add`, an

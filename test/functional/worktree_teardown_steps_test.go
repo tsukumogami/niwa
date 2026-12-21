@@ -83,9 +83,9 @@ func iCreateAWorktreeInTheDispatchInstance(ctx context.Context, repo, purpose st
 }
 
 // iCommitAChangeInTheLastWorktree writes relPath into the last worktree and
-// commits it, which is what leaves the worktree's branch unmerged: destroy runs
-// `git branch -d`, git refuses to delete a branch carrying commits the repo's
-// checked-out branch does not have, and the kept-branch warning is produced.
+// commits it, which is what leaves the worktree's branch unmerged: its tip is
+// in no ref of origin's default branch and no merged pull request can hold it,
+// so destroy keeps the branch and the kept-branch warning is produced.
 //
 // The suite could already make a worktree DIRTY (an uncommitted file, which
 // destroy refuses outright) but not CLEAN-AND-AHEAD, which is the state the
@@ -277,7 +277,7 @@ func theLastWorktreeBranchExistsInDispatchRepo(ctx context.Context, repo string)
 }
 
 // theLastWorktreeBranchDoesNotExistInDispatchRepo asserts the worktree's branch
-// is gone -- the merged case, where `git branch -d` succeeds and teardown is
+// is gone -- the merged case, where destroy deletes the branch and teardown is
 // complete.
 func theLastWorktreeBranchDoesNotExistInDispatchRepo(ctx context.Context, repo string) error {
 	s := getState(ctx)

@@ -1219,6 +1219,20 @@ Only niwa writes them: a session that could write the switch would turn the
 wake pass on without the person's confirmation, and one that could write a
 record could mark a wait woken or held.
 
+A write under Claude Code's `session-env/` or `sessions/` directory (under
+`~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's `.claude/`) is
+`gate-write` too, but neither directory is the gate's, so its reason says
+what the file is: the scripts Claude Code sources before each Bash command,
+or the per-process session records niwa reads to place a caller. `niwa gate
+explain` shows the operation's reason as `session-env` or `session-records`.
+Only Claude Code writes them, and no role lifts a write there. A glob
+target, and interpreter code naming one of these paths, keep their own
+reasons. Making a directory there (`mkdir`, `mkdir -p`) is allowed, as
+`mkdir` is everywhere: an empty directory holds no script to source and no
+record to read, a write into it is refused on its own, and refusing the
+`mkdir` would need a lift that nothing else here has. A target built from a variable
+(`> "$D/x.sh"`) isn't seen here either, as for every protected path.
+
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
@@ -1635,7 +1649,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
-| `cause` | Present only on a `policy` failure: the error that stopped the policy loading, which names the key (and, for a load error, the file). Control characters are replaced and it's at most 1 KiB |
+| `cause` | Present only on a `policy` or `timeout` failure. For `policy`, the error that stopped the policy loading, which names the key (and, for a load error, the file); for `timeout`, how many milliseconds the gate waited and how many the watchdog allows. Control characters are replaced and it's at most 1 KiB |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -1945,7 +1959,7 @@ why:
 
 | `failure` | Cause |
 |---|---|
-| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk) |
+| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk, a busy machine); `cause` says how long the gate waited and what the watchdog allows |
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated; `cause` says why |
@@ -2053,9 +2067,10 @@ setting ignores it and keeps its own closed behaviour. An older niwa that
 rewrites the machine config (`niwa config set`) drops keys it doesn't know,
 this one included.
 
-A policy failure's reason names the fix: `the gate failed (policy); the
-workspace config didn't load (see cause), ...`, followed by `niwa apply` and
-`niwa gate explain '<command>'`.
+A policy failure's reason names the fix and stays under 120 bytes, so a hook
+that shows a person only the start of the reason still shows it: `the gate
+failed (policy); config didn't load (see cause): fix it, then niwa apply;
+niwa gate explain '<cmd>' checks one`. The key that failed is in `cause`.
 
 To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
 policy line carries it), fix the config it names, and run `niwa apply` from
@@ -2092,12 +2107,13 @@ logged.
 | `tool` | The tool name; empty for an `explain` of commands only |
 | `verdict`, `rule`, `reason`, `operations` | As in the documents; an `explain` line carries its most restrictive result |
 | `failure` | On a failure line only |
-| `cause` | On a `policy` failure line only, as in the hook document |
+| `cause` | On a `policy` or `timeout` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
 closed vocabularies, and the free-form fields are capped at 128 bytes each.
-`cause` is niwa's own config error, never the command; it can quote a value
-from the config file it names, and is capped at 1 KiB.
+`cause` is niwa's own config error or a timeout's wait, never the command; a
+config error can quote a value from the config file it names, and `cause` is
+capped at 1 KiB.
 Each line is under 4 KiB and goes out in a single append, so lines from hooks
 running in parallel don't interleave. The file is created with mode 0600.
 When it reaches 4 MiB it's renamed to `gate.log.1`, replacing the previous

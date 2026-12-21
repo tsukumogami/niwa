@@ -47,7 +47,7 @@ type LogEntry struct {
 	Operations []shellops.Kind
 	Failure    string
 	// Cause is a failure's cause (see FailureDocCause): niwa's own error
-	// text about the config, never the command.
+	// text about the config, or a timeout's wait, never the command.
 	Cause string
 }
 

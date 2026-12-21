@@ -197,6 +197,38 @@ func WakeWrite(p string, env PathEnv) bool {
 
 var fWake = foldKey("wake")
 
+// ClaudeSessionWrite returns ReasonSessionEnv when p lies in Claude Code's
+// session-env directory, ReasonSessionRecords when it lies in its sessions
+// directory, either one under home's .claude, the account home's or
+// CLAUDE_CONFIG_DIR, and "" otherwise. It is matched as written and with
+// every symlink resolved, as WakeWrite is; a relative p whose directory isn't
+// known matches neither. It only picks the reason: whether p is protected is
+// ProtectedWrite's to say.
+func ClaudeSessionWrite(p string, env PathEnv) string {
+	if p == "" {
+		return ""
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return ""
+	}
+	a := newAnchors(env)
+	for _, q := range append(resolved, written) {
+		t := splitFold(q)
+		for _, tr := range a.sessionEnvTrees {
+			if within(t, splitFold(tr)) {
+				return ReasonSessionEnv
+			}
+		}
+		for _, tr := range a.sessionTrees {
+			if within(t, splitFold(tr)) {
+				return ReasonSessionRecords
+			}
+		}
+	}
+	return ""
+}
+
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
 // under it.
 func inWakeTree(cs []string) bool {
@@ -328,6 +360,10 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				op.Reason = ReasonParallelConfig
 			case named[w] && lifts == nil && full == nil:
 				op.Reason = ReasonParallelName
+			case !hasGlob(w.Path):
+				// A glob's matches may lie in several places, so it keeps
+				// the general reason.
+				op.Reason = ClaudeSessionWrite(w.Path, e)
 			}
 			out = append(out, op)
 		} else if HomeUnreadParallel(w.Path, e) {
@@ -747,6 +783,10 @@ type anchors struct {
 	env PathEnv
 	// trees are directories whose whole contents are protected.
 	trees []string
+	// sessionEnvTrees and sessionTrees are Claude Code's session-env and
+	// sessions directories among trees, kept apart so a write there gets a
+	// reason naming them (ClaudeSessionWrite).
+	sessionEnvTrees, sessionTrees []string
 	// parallelTrees are GNU parallel's config directories: protected like
 	// trees, except for the will-cite marker directly inside one and what
 	// parallelWork opens. The hard-link check reads them on their own
@@ -792,6 +832,16 @@ func newAnchors(env PathEnv) *anchors {
 			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
 		}
 	}
+	// addSessionDirs guards Claude Code's session-env and sessions
+	// directories under claudeDir, as trees and on their own lists.
+	addSessionDirs := func(claudeDir string) {
+		if claudeDir != "" && filepath.IsAbs(claudeDir) {
+			a.sessionEnvTrees = append(a.sessionEnvTrees, filepath.Join(claudeDir, "session-env"))
+			a.sessionTrees = append(a.sessionTrees, filepath.Join(claudeDir, "sessions"))
+		}
+		addTree(claudeDir, "session-env")
+		addTree(claudeDir, "sessions")
+	}
 	if r := env.WorkspaceRoot; r != "" && filepath.IsAbs(r) {
 		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority"), filepath.Join(r, ".niwa-lineage")})
 	}
@@ -811,15 +861,21 @@ func newAnchors(env PathEnv) *anchors {
 	addTree(h, ".claude", "shell-snapshots")
 	// Claude Code sources the *.sh files under session-env/<session>/ before
 	// each Bash command, so a write there would change how a later command
-	// runs after the gate has decided it.
-	addTree(h, ".claude", "session-env")
-	// Claude Code's per-process session records, which niwa places a
-	// caller by: a planted record would name another session.
-	addTree(h, ".claude", "sessions")
+	// runs after the gate has decided it. sessions/ holds Claude Code's
+	// per-process session records, which niwa places a caller by: a planted
+	// record would name another session.
+	if h != "" {
+		addSessionDirs(filepath.Join(h, ".claude"))
+	}
 	// The account's home from the user database, which dispatch reads the
 	// machine config and the session records from whatever the hook's HOME
 	// says: both are guarded there too.
 	addTree(env.AccountHome, ".config", "niwa")
+	if env.AccountHome != "" && filepath.IsAbs(env.AccountHome) {
+		ac := filepath.Join(env.AccountHome, ".claude")
+		a.sessionEnvTrees = append(a.sessionEnvTrees, filepath.Join(ac, "session-env"))
+		a.sessionTrees = append(a.sessionTrees, filepath.Join(ac, "sessions"))
+	}
 	addTree(env.AccountHome, ".claude", "sessions")
 	addTree(env.AccountHome, ".claude", "session-env")
 	// GNU parallel prepends the options in /etc/parallel/config, in config
@@ -869,7 +925,10 @@ func newAnchors(env PathEnv) *anchors {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots", "session-env", "sessions"}, claudeDirs...) {
+		addTree(c, "plugins")
+		addTree(c, "shell-snapshots")
+		addSessionDirs(c)
+		for _, d := range claudeDirs {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")
@@ -891,6 +950,8 @@ func newAnchors(env PathEnv) *anchors {
 	// Each anchor is also kept with its symlinks resolved, so a home or
 	// temporary directory reached through a link still matches.
 	a.trees = withResolved(a.trees)
+	a.sessionEnvTrees = withResolved(a.sessionEnvTrees)
+	a.sessionTrees = withResolved(a.sessionTrees)
 	a.parallelTrees = withResolved(a.parallelTrees)
 	a.niwaDirs = withResolved(a.niwaDirs)
 	a.files = withResolved(a.files)

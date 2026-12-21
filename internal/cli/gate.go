@@ -271,6 +271,7 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 	if watchdogWorkStarted != nil {
 		watchdogWorkStarted(finished)
 	}
+	start := time.Now()
 	timer := time.NewTimer(gateWatchdog)
 	defer timer.Stop()
 	go func() {
@@ -288,9 +289,9 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		switch {
 		case r.panicked:
 			fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
-			return printGateFailure(cmd, call, gate.FailurePanic)
+			return printGateFailure(cmd, call, gate.FailurePanic, "")
 		case r.err != nil:
-			return printGateFailure(cmd, call, gate.FailureInternal)
+			return printGateFailure(cmd, call, gate.FailureInternal, "")
 		}
 		if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
 			return readError("writing the verdict: %v", err)
@@ -298,19 +299,27 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		gateLog(r.entry)
 		return nil
 	case <-timer.C:
-		return printGateFailure(cmd, call, gate.FailureTimeout)
+		return printGateFailure(cmd, call, gate.FailureTimeout, timeoutCause(time.Since(start), gateWatchdog))
 	}
 }
 
-// printGateFailure prints the failure document for failure and logs it.
-func printGateFailure(cmd *cobra.Command, call, failure string) error {
-	doc := gate.FailureDoc(failure)
+// timeoutCause is a timeout's cause: how long the gate waited and what the
+// watchdog allows, so a busy machine reads apart from a broken policy.
+func timeoutCause(waited, limit time.Duration) string {
+	return fmt.Sprintf("no verdict after %d ms; the watchdog allows %d ms (a stalled read or a busy machine)",
+		waited.Milliseconds(), limit.Milliseconds())
+}
+
+// printGateFailure prints the failure document for failure, with cause when
+// it isn't empty, and logs it.
+func printGateFailure(cmd *cobra.Command, call, failure, cause string) error {
+	doc := gate.FailureDocCause(failure, cause)
 	b, err := json.Marshal(doc)
 	if err != nil {
 		return readError("encoding the failure verdict: %v", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s\n", b)
-	gateLog(gate.LogEntry{Call: call, Verdict: doc.Verdict, Reason: doc.Reason, Failure: failure})
+	gateLog(gate.LogEntry{Call: call, Verdict: doc.Verdict, Reason: doc.Reason, Failure: failure, Cause: doc.Cause})
 	return nil
 }
 
@@ -1020,6 +1029,12 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 						op.LiftFull = []string{full}
 					}
 				}
+			}
+			// Claude Code's session-env or sessions directory, which no role
+			// lifts: where nothing else set a reason or a lift, the reason
+			// names it.
+			if known && op.Reason == "" && op.LiftPaths == nil && op.LiftFull == nil {
+				op.Reason = gate.ClaudeSessionWrite(expanded, env)
 			}
 			in.Operations = []shellops.Operation{op}
 		} else if gate.HomeUnreadParallel(expanded, env) || expanded != p && gate.HomeUnreadParallel(p, env) {
