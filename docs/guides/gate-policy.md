@@ -2207,7 +2207,8 @@ expanded: `rm "$2"/*`, `cd "$2" && rm *`. `${!#}` with `$#`
 unknown is unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
 the words. A `shift` by a literal count within the parameters moves them
 down, gaps included; a count past `$#` leaves them as they are, as bash
-does. `builtin shift` and `command shift` move them the same way. These
+does. `builtin shift` moves them the same way, and so does `command shift`
+in bash; zsh's `command` runs only a program, so there they may stay. These
 leave the parameters the gate had bound without a known place: a `shift`
 whose count isn't a literal number, one under a condition or in an `&&` or
 `||` list, and every `shift` on a line that defines a function named
@@ -2222,9 +2223,10 @@ and a copy of standard input, output or error (`2>&1`) are taken to open,
 and anything else may not. `sh -c 'for x in a b; do
 shift; done; rm -f "$1"' sh a .niwa/x` checks both words. So does any
 command that may change them that the gate doesn't follow: `source` and
-`.`, `eval`, `trap`, an alias, a precommand word such as `builtin` or
-`command`, a command name known only at run time, and zsh's `read` into
-`argv`. A program can't change them, and a function the line defines gets
+`.`, `eval` of text known only at run time, `trap`, an alias, a command
+name known only at run time, and zsh's `read` into `argv`. The words they
+held are still checked after it: `set -- .claude/settings.json; . ./env.sh;
+rm -f "$1"` is refused. A program can't change them, and a function the line defines gets
 parameters of its own for its call, so neither moves them. The gate doesn't
 check a write of a parameter once a loop's body has copied it to another
 variable (`g=$f`) or a command substitution has changed it (`$(basename
@@ -2268,15 +2270,21 @@ unknown variable gets no verdict, and a command named by one is unresolved.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
-is denied, and its new words are bound as a call's are. zsh also sets them
+is denied, and its new words are bound as a call's are. A `set` in literal
+`eval` text does the same (`eval 'set -- .claude/settings.json'; rm -f
+"$1"`), and so does one behind `builtin`, behind `command` in bash, or
+behind `noglob`, `nocorrect` or `-` in zsh. In the other shell those last
+words don't run the `set`, so the words it would replace are checked too,
+as they are when the line defines a function named `eval`. zsh also sets them
 by assignment: `argv=(.claude/settings.json)` and
 `argv=.claude/settings.json` are read as `set -- .claude/settings.json`,
 `argv+=(x)` puts `x` after them, and `argv[2]=x` and `2=x` set the second.
 The line is read as bash too, where `argv` is an ordinary array and `2=x`
 runs a command, so a word one of these replaces is still checked. These
 leave the parameters without a known place: a `set` with an option word
-known only at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one
-that isn't a plain command (in an `&&` or `||` list, a pipeline, a
+known only at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, with
+an option bash and zsh don't both have (`set -Q x`), since a `set` that
+fails changes nothing, one that isn't a plain command (in an `&&` or `||` list, a pipeline, a
 condition, a loop or a subshell), one with a redirect that may fail to open
 (`set -- x 2>&3`, `{ set -- x; } 2>&3`, `set -- x < f`), since the shell
 then skips it, and

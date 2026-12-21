@@ -1153,18 +1153,67 @@ func (s *scope) dirOrEmpty() string {
 // them unplaced (losePositional) rather than unknown, so a later read may be
 // any of them.
 func (s *scope) breakVars() {
-	if s.posFrom == 0 {
-		for name := range s.vars {
-			if isPositionalVar(name) {
-				s.posFrom = 1
-				break
-			}
-		}
-	}
+	losePositional(s)
 	s.broken = true
 	s.drops++
 	s.maybe = nil
 	s.vars = map[string]string{}
+}
+
+// samePositional reports a and b holding the same positional parameters,
+// known or lost.
+func samePositional(a, b *scope) bool {
+	if a.posFrom != b.posFrom || len(a.posMay) != len(b.posMay) {
+		return false
+	}
+	within := func(a, b *scope) bool {
+		for name, v := range a.vars {
+			if w, ok := b.vars[name]; isPositionalVar(name) && (!ok || w != v) {
+				return false
+			}
+		}
+		return true
+	}
+	return within(a, b) && within(b, a)
+}
+
+// takePositional gives s the positional parameters of after, a copy of s in
+// which text this shell runs (eval's) was walked.
+func (s *scope) takePositional(after *scope) {
+	if samePositional(s, after) {
+		return
+	}
+	forgetPositional(s, -1)
+	for name, v := range after.vars {
+		if isPositionalVar(name) {
+			s.setVar(name, v)
+		}
+	}
+	s.posFrom, s.posMay = after.posFrom, slices.Clip(after.posMay)
+}
+
+// mayTakePositional is takePositional for text or a command that may not
+// have run in this shell: a later read may be any word the parameters held
+// before it or hold in after.
+func (s *scope) mayTakePositional(after *scope) {
+	if !samePositional(s, after) {
+		s.addPositional(after)
+	}
+}
+
+// addPositional loses s's positional parameters (losePositional), with the
+// words after binds, or may have, among those a later read may be.
+func (s *scope) addPositional(after *scope) {
+	var may []arg
+	for name, v := range after.vars {
+		if name != "#" && isPositionalVar(name) && !strings.Contains(v, findMatch) {
+			may = append(may, arg{val: v, literal: true, oneField: true})
+		}
+	}
+	slices.SortFunc(may, func(a, b arg) int { return strings.Compare(a.val, b.val) })
+	may = append(may, after.posMay...)
+	losePositional(s)
+	mayBindPositional(s, may)
 }
 
 // seal follows breakVars or breakOthers for a command that may change any
@@ -1419,7 +1468,8 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// which the second must not call before it defines its own. What
 		// follows the text sees the second reading's.
 		bodies := maps.Clone(c.funcBodies)
-		walk(first, firstZsh, c.copy(sc))
+		other := c.copy(sc)
+		walk(first, firstZsh, other)
 		c.funcBodies = bodies
 		zh, zp, zo, zs, zl := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater
 		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater = hw, pw, ow, sw, pl
@@ -1429,6 +1479,9 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		sc.pwdLater = sc.pwdLater && zl
 		sc.oldWritten = sc.oldWritten || zo
 		sc.stackWritten = sc.stackWritten || zs
+		// Where the readings leave different positional parameters (zsh's
+		// argv=(x)), what follows eval's text may read either's.
+		sc.mayTakePositional(other)
 	}
 	switch d {
 	case dialectBash, dialectBashOnly:
@@ -2226,18 +2279,7 @@ func forgetChanges(dst, entry, after *scope) {
 		lose = lose || isPositionalVar(name)
 	}
 	if lose {
-		// The words the pass bound, or may have, are among those a later
-		// read may be.
-		var may []arg
-		for name, v := range after.vars {
-			if name != "#" && isPositionalVar(name) && !strings.Contains(v, findMatch) {
-				may = append(may, arg{val: v, literal: true, oneField: true})
-			}
-		}
-		slices.SortFunc(may, func(a, b arg) int { return strings.Compare(a.val, b.val) })
-		may = append(may, after.posMay...)
-		losePositional(dst)
-		mayBindPositional(dst, may)
+		dst.addPositional(after)
 	}
 	for name := range after.written {
 		delete(dst.vars, name)

@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"cmp"
 	"path"
 	"regexp"
 	"slices"
@@ -138,6 +139,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			// whether it ran a command that seals the variables, doesn't
 			// reach sc.
 			if !c.allowlistedArgv(argv, sc) {
+				sc.mayTakePositional(env)
 				sc.breakVars()
 				sc.seal()
 			}
@@ -272,7 +274,15 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
 			if foldName(own[0].val) == "set" {
-				c.setPositional(own, sc)
+				c.inThisShell(argv, sc, func(sc *scope) { c.setPositional(own, sc) })
+			}
+		case "eval":
+			// The text was walked on env's copy (eval), which holds the
+			// parameters it leaves.
+			if c.funcNames["eval"] {
+				sc.mayTakePositional(env)
+			} else {
+				c.inThisShell(argv, sc, func(sc *scope) { sc.takePositional(env) })
 			}
 		case "shift":
 			// shift moves every positional parameter down. On a line that
@@ -284,7 +294,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.lineDefinesShift() || c.probeHold > 0 {
 				losePositional(sc)
 			} else {
-				shiftPositional(sc, own[1:])
+				c.inThisShell(argv, sc, func(sc *scope) { shiftPositional(sc, own[1:]) })
 			}
 		}
 		if mover {
@@ -330,7 +340,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		sc.broken = true
 	}
 	if !allowed && !c.keepsVars(argv, sc) {
-		if mayChangePositionalArgv(argv, sc) {
+		if mayChangePositionalArgv(argv, sc) && !followsPositional(argv) {
 			sc.breakVars()
 		} else {
 			sc.breakOthers()
@@ -349,6 +359,44 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 		sc.unsettle(names)
 	}
+}
+
+// followsPositional reports a set, shift or eval, whose effect on the
+// positional parameters walkCall has given the scope already, known or lost.
+func followsPositional(argv []arg) bool {
+	own := builtinTarget(argv)
+	if len(own) == 0 || !own[0].literal {
+		return false
+	}
+	switch foldName(own[0].val) {
+	case "set", "shift", "eval":
+		return true
+	}
+	return false
+}
+
+// inThisShell applies change, what the builtin argv names does to the
+// positional parameters, to sc. Behind a word this shell may not read as a
+// precommand the builtin may not run, so the parameters may keep what they
+// held: zsh's command runs only a program (unless POSIX_BUILTINS is set),
+// and bash has no noglob, nocorrect or -.
+func (c *classifier) inThisShell(argv []arg, sc *scope, change func(sc *scope)) {
+	runs := true
+	for _, a := range argv[:len(argv)-len(builtinTarget(argv))] {
+		switch foldName(a.val) {
+		case "command":
+			runs = runs && !c.zsh
+		case "noglob", "nocorrect", "-":
+			runs = runs && c.zsh
+		}
+	}
+	if runs {
+		change(sc)
+		return
+	}
+	after := c.copy(sc)
+	change(after)
+	sc.mayTakePositional(after)
 }
 
 // positionalSetters are the builtins that may change the shell's own
@@ -3599,17 +3647,19 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdi
 	for i, a := range rest {
 		if !a.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), append([]string{"eval"}, words(rest)...), sc, via)
+			losePositional(sc)
 			return
 		}
 		parts[i] = a.val
 	}
 	// eval joins its words with spaces and runs the result as written, in
 	// this shell. The text is walked on a copy, so the directory it may
-	// change isn't followed here. Its first command reads eval's standard
-	// input.
+	// change isn't followed here, but a set in it is. Its first command
+	// reads eval's standard input.
 	walked := c.copy(sc)
 	c.classifyExactIn(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText, in)
 	c.ranText(sc, walked)
+	sc.takePositional(walked)
 }
 
 // ranText applies to sc what running eval text walked on the scope walked
@@ -5894,20 +5944,30 @@ func callPositional(sc *scope, args []arg) {
 	bindPositional(sc, append([]arg{zero}, args...))
 }
 
+// setLetters and setOptions are the options set takes in bash and in zsh
+// alike, in a shell of any kind: a set with any other may fail, which leaves
+// the positional parameters as they were.
+const setLetters = "aefhkuvxC"
+
+var setOptions = opts("allexport", "errexit", "noclobber", "noglob", "nounset", "pipefail", "verbose", "xtrace")
+
 // setPositional follows what set, with its words argv, does to the
 // positional parameters: the words after its options, after --, or after a
 // lone - when any follow, replace them all (set -- with nothing after it
 // unsets them), and with none of those it leaves them. A word only known at
 // run time among the options may be any of them, zsh's -A and -s (an array,
-// a sort) aren't read, and a set that may not run, or may run a function of
-// the line's named set, may or may not replace them: the walker then can't
-// place any of them (losePositional), as after a shift it doesn't follow.
+// a sort) aren't read, a set given an option the shell doesn't have
+// (setOptions) fails and leaves them, and a set that may not run, or may run
+// a function of the line's named set, may or may not replace them: the
+// walker then can't place any of them (losePositional), as after a shift it
+// doesn't follow, and a later read may be any word set was given.
 func (c *classifier) setPositional(argv []arg, sc *scope) {
-	i, replace := 1, false
+	i, replace, sure := 1, false, !c.lineDefinesSet()
 	for ; i < len(argv); i++ {
 		a := argv[i]
 		if !a.literal {
 			losePositional(sc)
+			mayBindPositional(sc, argv[i:])
 			return
 		}
 		v := a.val
@@ -5918,25 +5978,31 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 		}
 		if len(v) < 2 || v[0] != '-' && v[0] != '+' {
 			replace = true
+			sure = sure && v != "+"
 			break
 		}
 		if strings.ContainsAny(v[1:], "As") {
 			losePositional(sc)
+			mayBindPositional(sc, argv[i+1:])
 			return
 		}
+		named := strings.HasSuffix(v, "o")
+		sure = sure && strings.Trim(strings.TrimSuffix(v[1:], "o"), setLetters) == ""
 		// -o (or a cluster ending in it) takes the next word.
-		if strings.HasSuffix(v, "o") && i+1 < len(argv) {
+		if named && i+1 < len(argv) {
 			i++
 			if !argv[i].literal {
 				losePositional(sc)
+				mayBindPositional(sc, argv[i:])
 				return
 			}
+			sure = sure && setOptions[argv[i].val]
 		}
 	}
 	if !replace {
 		return
 	}
-	if c.lineDefinesSet() {
+	if !sure {
 		losePositional(sc)
 		mayBindPositional(sc, argv[i:])
 		return
@@ -6202,14 +6268,8 @@ func losePositional(sc *scope) {
 	// read may be any of them (posMay). One holding the match in a probe
 	// stands for it already.
 	var was []arg
-	for k := 1; ; k++ {
-		v, ok := sc.lookup(strconv.Itoa(k))
-		if !ok {
-			if k > 9 {
-				break
-			}
-			continue
-		}
+	for _, name := range boundNumbered(sc) {
+		v := sc.vars[name]
 		bound = true
 		if !strings.Contains(v, findMatch) {
 			was = append(was, arg{val: v, literal: true, oneField: true})
@@ -6284,15 +6344,30 @@ func mayBindPositional(sc *scope, words []arg) {
 	}
 }
 
+// boundNumbered is the numbered positional parameters sc binds, $1 up, in
+// order. One known only at run time leaves a gap ($10 unbound, $11 bound).
+func boundNumbered(sc *scope) []string {
+	var names []string
+	for name := range sc.vars {
+		if name != "@" && name != "*" && positionalName(name) {
+			names = append(names, name)
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+	})
+	return names
+}
+
 // forgetPositional unsets every positional parameter: $1 up to count (or
-// $9 when count is smaller or unknown) and on while one is bound, then $@,
+// $9 when count is smaller or unknown) and each one bound past it, then $@,
 // $* and $#.
 func forgetPositional(sc *scope, count int) {
-	for k := 1; ; k++ {
-		if _, bound := sc.lookup(strconv.Itoa(k)); !bound && k > count && k > 9 {
-			break
-		}
+	for k := 1; k <= max(count, 9); k++ {
 		sc.unsetVar(strconv.Itoa(k))
+	}
+	for _, name := range boundNumbered(sc) {
+		sc.unsetVar(name)
 	}
 	sc.unsetVar("@")
 	sc.unsetVar("*")
