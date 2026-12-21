@@ -2223,11 +2223,15 @@ gate decides that from the body and the functions it passes a parameter on
 to, once for each set of variables the call sees, whatever directory it
 runs in. Every call is read with its own words: a call after another, or
 after a `cd` to a directory known only at run time, is checked as the first
-is (`f x; f .claude/settings.json`). One limit: a body that copies a
-parameter to another variable before it writes (`local D=$1`, `D=$1`) is
-checked with the first call's words only, so `f() { local D=$1; rm -f "$D";
-}; f x; f .claude/settings.json` gets no verdict, while the same line without
-`f x` is denied. `set --`, `set -` with words, and `set` with a
+is (`f x; f .claude/settings.json`). One limit: once a command the gate
+doesn't follow has run, such as `rm`, `cat` or a call to a function the
+line defines, a variable assigned after it isn't followed, and a write
+through it gets no verdict. That holds for a copy of a parameter in a body
+too (`local D=$1`, `D=$1`). So `rm -f x; E=.claude/settings.json; rm -f
+"$E"` and `f() { local D=$1; rm -f "$D"; }; f x; f .claude/settings.json`
+get none, while `E=.claude/settings.json; rm -f "$E"` and the same function
+line without `f x` are denied. `echo`, `true` and `cd` don't end it.
+`set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
 is denied, and its new words are bound as a call's are. These leave the
