@@ -134,6 +134,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if home {
 		homeArgv = c.homeArgs(call, sc)
 	}
+	if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via, call.Assigns) {
+		// Read before the command runs, as the shell expands its words.
+		c.pwdWrites(call, sc, depth, via)
+	}
 	trusted := false
 	if c.lead && len(homeArgv) > 0 {
 		switch foldName(homeArgv[0].val) {
