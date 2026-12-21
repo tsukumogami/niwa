@@ -1225,7 +1225,12 @@ a redirect and read `10<<<x` as the word `10` and a here-string on standard
 input. The word is one of the command's, in its place among them, so
 `cat 10<<<'echo hi' | sh` is `cat 10 <<<'echo hi' | sh` there: cat prints
 the file `10`, which the gate can't read, and the line is unresolved, while
-`sh 10<<<'echo hi'` runs the file `10` and reads none, as `sh 10` does. So it
+`sh 10<<<'echo hi'` runs the file `10` and reads none, as `sh 10` does. With
+no other word the number is the command: `10<<<'gh pr merge 1'` calls `10`,
+so after `10() { sh; }` it counts as the merge there, as
+`10() { sh; }; 10 <<<'gh pr merge 1'` does, and with no such function it reads
+none. A group's or loop's redirects stay redirects: `{ ls; } 10>&1` reads
+none. So it
 counts in the zsh reading of the line and in text zsh runs. In text sh, dash,
 ash, posh, ksh, mksh or yash runs, and in text a shell the gate can't name
 runs, it counts as both: the line is read as bash reads it, with the input

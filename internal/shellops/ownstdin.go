@@ -201,19 +201,22 @@ func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 // They take one digit before a redirect, so a number of two or more digits
 // there is a word of the command, in its place among the words, and the
 // redirect is on its operator's own descriptor: cat 10<<<x is cat 10 <<<x,
-// and echo hi 01> f is echo hi 01 > f. Only a simple command's redirects
-// are rewritten; f is changed in place, and splitNumberWords reports
-// whether anything was.
+// and echo hi 01> f is echo hi 01 > f. A statement of redirects alone with
+// such a number calls it: 10<<<x is the call 10 <<<x, which runs a function
+// named 10 when one is defined. Only those two statements are rewritten,
+// not a compound command's redirects; f is changed in place, and
+// splitNumberWords reports whether anything was.
 func splitNumberWords(f *syntax.File) bool {
 	changed := false
 	syntax.Walk(f, func(n syntax.Node) bool {
 		s, ok := n.(*syntax.Stmt)
-		if !ok {
+		if !ok || !splitsNumbers(s) {
 			return true
 		}
 		call, ok := s.Cmd.(*syntax.CallExpr)
 		if !ok {
-			return true
+			call = &syntax.CallExpr{}
+			s.Cmd = call
 		}
 		var words []*syntax.Word
 		for i, r := range s.Redirs {
@@ -252,19 +255,27 @@ func hasNumberWord(f *syntax.File) bool {
 		if found {
 			return false
 		}
-		if s, ok := n.(*syntax.Stmt); ok {
-			if _, call := s.Cmd.(*syntax.CallExpr); call {
-				for _, r := range s.Redirs {
-					if r.N != nil && len(r.N.Value) >= 2 && strings.Trim(r.N.Value, "0123456789") == "" {
-						found = true
-						return false
-					}
+		if s, ok := n.(*syntax.Stmt); ok && splitsNumbers(s) {
+			for _, r := range s.Redirs {
+				if r.N != nil && len(r.N.Value) >= 2 && strings.Trim(r.N.Value, "0123456789") == "" {
+					found = true
+					return false
 				}
 			}
 		}
 		return true
 	})
 	return found
+}
+
+// splitsNumbers reports whether splitNumberWords reads s's redirect numbers
+// as words: s is a simple command, or redirects alone.
+func splitsNumbers(s *syntax.Stmt) bool {
+	switch s.Cmd.(type) {
+	case nil, *syntax.CallExpr:
+		return true
+	}
+	return false
 }
 
 // fdIs reports whether a redirect's number n names descriptor fd: n's value
