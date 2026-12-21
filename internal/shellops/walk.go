@@ -3432,6 +3432,11 @@ type arg struct {
 	// filled in. Only a copy into a directory known only at run time reads
 	// it, to place its own source (intoRunTime).
 	pwdAbs string
+	// filled, for a word that holds a plain $PWD or $HOME where the walker
+	// reads them (pwdReadable, homeReadable) and is literal with them filled
+	// in, is that value. Only the directory env -C or sudo -D names reads it
+	// (chdirOpt), as cd reads its operand filled in.
+	filled string
 }
 
 type wordInfo struct {

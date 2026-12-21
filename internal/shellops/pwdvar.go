@@ -10,9 +10,11 @@ import (
 // $PWD in a path on the line itself. As homevar.go reads $HOME, this file
 // reads a plain $PWD or ${PWD}, quoted or not, as the directory the walker
 // follows in two places only, a redirect target and an operand of a command
-// that writes, and in each it adds a write target beside what the walk
-// already recorded. It never changes or removes an operation, and adds no
-// unresolved one, so everywhere else $PWD is a run-time word as before. A
+// that writes (one find, fd or xargs runs among them), and in each it adds a
+// write target beside what the walk already recorded. It never changes or
+// removes an operation, and adds no unresolved one, so everywhere else $PWD
+// is a run-time word as before. The directory a cd, env -C or sudo -D moves
+// to is the exception: the move follows the path $PWD names (noteFilled). A
 // target it adds is an ordinary path: the gate checks it as the same path
 // written out, which a role's writes entry doesn't lift, since $PWD is no
 // fixed word.
@@ -154,6 +156,29 @@ func isWrapper(base string) bool {
 	return ok
 }
 
+// keepFilledNameIn records w, a write the sub-classifier of pwdWrites or
+// homeWrites read, when it names an input in a directory (WriteTarget.NameIn)
+// and the filled-in variable made the input or the directory an absolute
+// path, and reports whether w was such a write. It is kept whole, as the sub
+// read it: its Path is what the command reads, not what it writes, so find
+// "$HOME" -exec cp {} out/ \; writes in out, not in the home directory. One
+// whose input or directory still holds a word known only at run time (the
+// other variable of the two, which that sub didn't fill in) is left to the
+// walk's own reading, which saw both unknown.
+func (c *classifier) keepFilledNameIn(w WriteTarget, via string, home bool) bool {
+	if w.NameIn == "" {
+		return false
+	}
+	if strings.Contains(w.Path, NonLiteral) || strings.Contains(w.NameIn, NonLiteral) {
+		return true
+	}
+	if path.IsAbs(w.Path) || path.IsAbs(w.NameIn) {
+		w.Via, w.HomeVar = via, home
+		c.writes = append(c.writes, w)
+	}
+	return true
+}
+
 // addPWDWrite records a write target $PWD gave.
 func (c *classifier) addPWDWrite(p, dir, via string) {
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via})
@@ -208,29 +233,87 @@ func (c *classifier) notePWDAbs(argv []arg, call *syntax.CallExpr, sc *scope, de
 	}
 }
 
+// withVars runs read with $PWD read as the directory where pwd is set, and
+// $HOME as the home directory where home is set.
+func (c *classifier) withVars(pwd, home bool, read func()) {
+	if pwd {
+		inner := read
+		read = func() { c.withPWD(inner) }
+	}
+	if home {
+		inner := read
+		read = func() { c.withHome(inner) }
+	}
+	read()
+}
+
+// runsFilled reports a lead whose command pwdWrites and homeWrites read with
+// both $PWD and $HOME filled in, where the walker reads each: find, fd and
+// xargs. With one of them left a word known only at run time, find "$HOME"
+// -exec cp {} "$PWD"/x/ \; would copy into a directory nobody knows, which
+// find's own reading counts as a write anywhere under where it starts.
+func runsFilled(lead string) bool {
+	switch lead {
+	case "find", "gfind", "fd", "fdfind", "xargs", "gxargs":
+		return true
+	}
+	return false
+}
+
+// noteFilled sets filled on each word of argv that holds a plain $PWD or
+// $HOME the walker reads (pwdReadable, and home from homeReadable) and is
+// literal with them filled in. The shell fills them in before the command
+// runs, so env -C "$PWD"/x and sudo -D "$HOME"/x move where cd "$PWD"/x and
+// cd "$HOME"/x do (chdirOpt).
+func (c *classifier) noteFilled(argv []arg, call *syntax.CallExpr, sc *scope, depth int, via string, home bool) {
+	pwd := usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via)
+	home = home && usesHome(call.Args...)
+	if !pwd && !home {
+		return
+	}
+	var filled []arg
+	c.withVars(pwd, home, func() { filled = c.evalArgs(call.Args, sc) })
+	if len(filled) != len(argv) {
+		return
+	}
+	for i, a := range filled {
+		if a.literal && !argv[i].literal {
+			argv[i].filled = a.val
+		}
+	}
+}
+
 // pwdWrites records the files a command writes when its operands are read
 // with $PWD filled in, as homeWrites does for $HOME: the command is read in
 // a sub-classifier, from which only the absolute write targets are kept, and
 // its absolute glob operands are recorded for the gate to expand. A program
-// wrapper (env, sudo, nohup, nice) is read the same way, since the shell
-// fills in $PWD before the wrapper runs: env rm -f "$PWD"/x writes the
-// directory's x, as rm -f "$PWD"/x does, whatever directory env -C moves to.
+// wrapper (env, sudo, nohup, nice), and find, fd or xargs with the command they
+// run, are read the same way, since the shell fills in $PWD before they run:
+// env rm -f "$PWD"/x writes the directory's x, as rm -f "$PWD"/x does,
+// whatever directory env -C moves to, and so does xargs rm -f "$PWD"/x.
 func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via string) {
 	argv := c.pwdArgs(call, sc)
 	if len(argv) == 0 || !argv[0].literal {
 		return
 	}
-	if lead := foldName(path.Base(argv[0].val)); !homeWriter(lead, argv[1:]) && !isWrapper(lead) {
+	lead := foldName(path.Base(argv[0].val))
+	if !homeWriter(lead) && !isWrapper(lead) {
 		return
 	}
+	home := runsFilled(lead) && usesHome(call.Args...) && c.homeReadable(sc, depth, via, call.Assigns)
 	sub := run(c.opts, c, func(sub *classifier) {
 		sub.zsh = c.zsh
-		if args := sub.pwdArgs(call, sc); len(args) > 0 {
+		var args []arg
+		sub.withVars(true, home, func() { args = builtinTarget(sub.evalArgs(call.Args, sc)) })
+		if len(args) > 0 {
 			sub.dispatch(args, nil, sub.copy(sc), depth, via, nil)
 		}
 	})
 	c.absorb(sub)
 	for _, w := range sub.writes {
+		if c.keepFilledNameIn(w, via, false) {
+			continue
+		}
 		if path.IsAbs(w.Path) {
 			c.addPWDWrite(w.Path, sc.dirOrEmpty(), via)
 		}

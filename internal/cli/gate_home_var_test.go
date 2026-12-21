@@ -257,10 +257,6 @@ func TestGateHookHomeVariableInText(t *testing.T) {
 		`bash -c 'echo x > "$HOME/.claude/settings.json"'`,
 		`f() { echo x > "$HOME/.claude/settings.json"; }; f`,
 		`ssh h 'rm -rf $HOME/.claude'`,
-		// A writer another program starts isn't read either.
-		`sudo tee "$HOME/.claude/settings.json" < x`,
-		`env cp x "$HOME/.claude/settings.json"`,
-		`find "$HOME/.claude" -exec rm {} \;`,
 		// Nor is a path that reaches $HOME through something else.
 		`D="$HOME/.claude"; echo x > "$D/settings.json"`,
 		`cd "$HOME/.claude" && echo x > "$F"`,
@@ -268,6 +264,15 @@ func TestGateHookHomeVariableInText(t *testing.T) {
 		"alias r='rm $HOME/.claude/settings.json'\nr",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	// A writer a wrapper, find or xargs starts gets its words from the
+	// shell, $HOME filled in, so it is read as its ~ spelling is.
+	for _, c := range []string{
+		`sudo tee "$HOME/.claude/settings.json" < x`,
+		`env cp x "$HOME/.claude/settings.json"`,
+		`find "$HOME/.claude" -exec rm {} \;`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
 	}
 }
 
