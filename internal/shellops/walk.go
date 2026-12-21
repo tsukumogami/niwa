@@ -1173,15 +1173,25 @@ type stdin struct {
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
+	// partial: the command reads some part of text, all of it or none
+	// (restOf). A reader of literal text walks it and also counts the read
+	// as unresolved, so the line gets both readings.
+	partial bool
 }
 
 // restOf is what a command reads after an earlier one in the same group
-// read from in: some part of it, or nothing, which isn't known, so the text
-// is unknown. Names a find prints are still under its paths, and input
-// known to be empty stays empty.
+// read from in: some part of it, or nothing, which isn't known. Literal
+// text is kept, marked partial: the command may read all of it, as when
+// the earlier one reads nothing (true; sh), or only a part, which counts as
+// unknown text, so a reader gets both readings and neither can make the
+// line looser than the other. Names a find prints are still under its
+// paths, and input known to be empty stays empty.
 func restOf(in *stdin) *stdin {
 	if in == nil || (in.literal && in.text == "") {
 		return in
+	}
+	if in.literal {
+		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths}
 	}
 	return &stdin{literal: false, findPaths: in.findPaths}
 }

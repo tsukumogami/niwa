@@ -290,11 +290,12 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 	if in == nil {
 		return
 	}
-	if !in.literal {
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-		return
+	if in.literal {
+		c.readCode(family, []arg{{val: in.text, literal: true}}, argvW, sc, via)
 	}
-	c.readCode(family, []arg{{val: in.text, literal: true}}, argvW, sc, via)
+	if !in.literal || in.partial {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+	}
 }
 
 // clusterValueOpts are the perl and ruby short options that take the rest
