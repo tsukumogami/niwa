@@ -155,22 +155,50 @@ func TestAuthorityChange_RefusesAnUnplacedCaller(t *testing.T) {
 	}
 }
 
+// A change that lands while the session can't be told exits 9, apart from a
+// told change's 0 and a refusal's 1, and says the change stands, why the
+// session wasn't told and what tells it, with no error line and nothing
+// saying the notice isn't kept (#1168).
 func TestAuthorityChange_APendingNoticeStillChanges(t *testing.T) {
 	f := newChangeFixture(t)
-	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskBusy, "the worker is mid-turn"))
+	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskBusy, "session is in the middle of a turn; retask hands a worker its next task once it is idle and doesn't queue one"))
 	out, stderr, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
-	if err != nil {
-		t.Fatalf("change: %v", err)
+	if code := exitCode(t, err); code != 9 {
+		t.Fatalf("exit %d (%v), want 9", code, err)
 	}
 	if out != "added close-issue\nnotice pending: busy\n" {
 		t.Errorf("output = %q", out)
 	}
-	if !strings.Contains(stderr, "busy") {
-		t.Errorf("stderr doesn't say why: %q", stderr)
+	msg := err.Error()
+	for _, want := range []string{"the change stands", "busy", "in the middle of a turn", "next wake", "niwa retask --interrupt " + modeTestSession} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message %q doesn't say %q", msg, want)
+		}
+	}
+	for _, bad := range []string{"niwa: error:", "doesn't queue", "cannot retask"} {
+		if strings.Contains(msg+stderr, bad) {
+			t.Errorf("message %q or stderr %q says %q", msg, stderr, bad)
+		}
+	}
+	if strings.Count(msg, "\n") != 0 {
+		t.Errorf("message %q is more than one line", msg)
 	}
 	cp, _ := f.recordFiles(t)
 	if !strings.Contains(cp, `"added": [`) {
 		t.Error("the change wasn't written")
+	}
+}
+
+// Under --json a pending notice still prints the document, and still exits 9.
+func TestAuthorityChange_APendingNoticeInTheDocument(t *testing.T) {
+	f := newChangeFixture(t)
+	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskBusy, "mid-turn"))
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root, "--json")
+	if code := exitCode(t, err); code != 9 {
+		t.Fatalf("exit %d (%v), want 9", code, err)
+	}
+	if !strings.Contains(out, `"notice":{"state":"pending","reason":"busy"}`) {
+		t.Errorf("document = %s", out)
 	}
 }
 

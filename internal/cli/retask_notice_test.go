@@ -237,3 +237,21 @@ func TestRetaskAuthorityChangeCallerCarriesTheNoticeAlone(t *testing.T) {
 	}
 	rf.assertNoAction(t)
 }
+
+// A live session whose turn has ended, though Claude Code left its job state
+// at working, is idle to niwa authority change's wake too: it is told, not
+// refused as busy (#1168).
+func TestRetaskAuthorityChangeCallerTellsASessionWhoseTurnEnded(t *testing.T) {
+	rf := newRetaskFixture(t, endedWorkingWorker)
+	writeChangedRecord(t, rf)
+	v, err := resolveRetaskTarget(rf.root, resumeTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retaskCore(context.Background(), v, retaskCaller{Kind: retaskCallerAuthorityChange, Target: resumeTestSessionID}); err != nil {
+		t.Fatalf("wake: %v; want the session told", err)
+	}
+	if n := noticed(t, rf); n != 1 {
+		t.Errorf("noticed = %d, want 1", n)
+	}
+}
