@@ -48,11 +48,44 @@ func TestFunctionPositionalIsItsArgument(t *testing.T) {
 		{`g() { rm -f "$1"; }; f() { g "$1"; }; f .claude/settings.json`, `rm -f .claude/settings.json`},
 		{`f() { set -- .claude/settings.json; rm -f "$1"; }; f x`, `rm -f .claude/settings.json`},
 		{`function f { sed -i s/a/b/ "$1"; }; f .claude/settings.json`, `sed -i s/a/b/ .claude/settings.json`},
+		{`f() { for p in "$@"; do rm -f "$p"; done; }; f x .claude/settings.json`, `rm -f x .claude/settings.json`},
+		{`f() { rm -f "$2"; }; f "$X" .claude/settings.json`, `rm -f .claude/settings.json`},
+		{`D=.claude; f() { rm -f "$D/$1"; }; f settings.json`, `rm -f .claude/settings.json`},
+		{`f() { cd "$1" && rm -f settings.json; }; f .claude`, `cd .claude && rm -f settings.json`},
 	})
 	positionalTwins(t, env, true, []struct{ line, like string }{
 		{`f() { echo x > "$1"; }; f notes.txt`, `echo x > notes.txt`},
 		{`f() { rm -f "$1"; }; f repo/main.go`, `rm -f repo/main.go`},
+		{`f() { rm -f "$@"; }; f notes.txt repo/main.go`, `rm -f notes.txt repo/main.go`},
+		{`f() { set -- notes.txt; rm -f "$1"; }; f .claude/settings.json`, `rm -f notes.txt`},
+		{`f() { cp "$1" "$2"; }; f .claude/settings.json backup.json`, `cp .claude/settings.json backup.json`},
+		{`die() { echo "$2" >&2; exit "$1"; }; die 64 .claude/settings.json`, `echo .claude/settings.json >&2`},
 	})
+}
+
+// set -- replaces the positional parameters, at the top of a line and in a
+// shell's -c text alike.
+func TestSetPositional(t *testing.T) {
+	env, _ := protectFixture(t)
+	positionalTwins(t, env, false, []struct{ line, like string }{
+		{`set -- .claude/settings.json; rm -f "$1"`, `rm -f .claude/settings.json`},
+		{`set -- x .niwa/authority.json; echo x > "$2"`, `echo x > .niwa/authority.json`},
+		{`bash -c 'set -- .claude/settings.json; rm -f "$1"' sh x`, `rm -f .claude/settings.json`},
+	})
+}
+
+// A word of unknown field count before a positional leaves it unplaced:
+// the write may land anywhere, so it isn't none.
+func TestFunctionPositionalUnplaced(t *testing.T) {
+	env, _ := protectFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			line := `f() { rm -f "$2"; }; f $X .claude/settings.json`
+			if d := decideHookLine(line, shell, env.Instance, env, s.b); d.Verdict == VerdictNone && s.name != "bound holding everything" {
+				t.Errorf("%s, %s: %q reads none", shell, s.name, line)
+			}
+		}
+	}
 }
 
 // A positional bound to a word known only at run time is unknown, as "$X"
