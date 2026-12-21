@@ -106,7 +106,7 @@ func (f proofFixture) destroy(t *testing.T, p *fakeProver) SessionLifecycleState
 // branch, is deleted without asking the prover: deleting it loses nothing.
 func TestDestroySessionProving_TipInOriginDefaultIsDeleted(t *testing.T) {
 	f := newProofFixture(t, true)
-	p := &fakeProver{kept: "should not be asked"}
+	p := &fakeProver{recorded: "main", kept: "should not be asked"}
 	state := f.destroy(t, p)
 	if f.branchExists(t) {
 		t.Errorf("branch %s was kept; its tip is in refs/remotes/origin/main", f.branch)
@@ -228,5 +228,103 @@ func TestDestroySessionProving_SymbolicRefToTheBranchIsNoProof(t *testing.T) {
 				t.Errorf("prover asked %v, want once", p.asked)
 			}
 		})
+	}
+}
+
+// The default branch is the one the workspace records.
+// refs/remotes/origin/HEAD counts only when it names that same branch, and a
+// session branch, or the branch being deleted, is never the default: an
+// origin/HEAD naming the branch's own remote-tracking ref, or another branch
+// that holds its tip, shows nothing about a merge.
+func TestDestroySessionProving_OnlyTheRecordedDefaultIsProof(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		recorded string // "" for none; self records the branch itself
+		self     bool
+		set      func(f proofFixture)
+	}{
+		{"origin HEAD names the branch's own tracking ref", "", false, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/"+f.branch, "refs/heads/"+f.branch)
+			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+f.branch)
+		}},
+		{"origin HEAD names another branch holding the tip", "", false, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/feature", "refs/heads/"+f.branch)
+			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature")
+		}},
+		{"origin HEAD names another branch than the recorded default", "main", false, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+f.branch)
+			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature")
+		}},
+		{"the recorded default is a session branch", "session/other", false, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/session/other", "refs/heads/"+f.branch)
+		}},
+		{"the recorded default is the branch itself", "", true, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/"+f.branch, "refs/heads/"+f.branch)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProofFixture(t, false)
+			f.commit(t)
+			tc.set(f)
+			recorded := tc.recorded
+			if tc.self {
+				recorded = f.branch
+			}
+			p := &fakeProver{recorded: recorded, kept: "branch kept"}
+			f.destroy(t, p)
+			if !f.branchExists(t) {
+				t.Errorf("branch %s was deleted with no proof", f.branch)
+			}
+			if len(p.asked) != 1 {
+				t.Errorf("prover asked %v, want once", p.asked)
+			}
+		})
+	}
+}
+
+// With no recorded default, origin/HEAD alone is no proof: the prover decides.
+func TestDestroySessionProving_OriginHeadAloneAsksTheProver(t *testing.T) {
+	f := newProofFixture(t, true)
+	p := &fakeProver{kept: "branch kept: no proof"}
+	f.destroy(t, p)
+	if !f.branchExists(t) {
+		t.Errorf("branch %s was deleted on origin/HEAD alone", f.branch)
+	}
+	if len(p.asked) != 1 {
+		t.Errorf("prover asked %v, want once", p.asked)
+	}
+}
+
+// movingProver proves the branch, then moves it to a new commit on top of
+// the proven tip before the delete runs, as a commit landing between the
+// proof and the delete would. The worktree is gone by then, so the commit is
+// made in the repository.
+type movingProver struct {
+	fakeProver
+	t *testing.T
+}
+
+func (p *movingProver) ProveBranch(ctx context.Context, repoPath, branch, tip string) (bool, string) {
+	p.fakeProver.ProveBranch(ctx, repoPath, branch, tip)
+	moved := mustGit(p.t, "-C", repoPath, "-c", "user.email=test@test.com", "-c", "user.name=Test", "commit-tree", tip+"^{tree}", "-p", tip, "-m", "moved")
+	mustGit(p.t, "-C", repoPath, "update-ref", "refs/heads/"+branch, moved)
+	return true, ""
+}
+
+// The delete names the tip the proof was about, so a branch that moved after
+// the proof is kept, with a warning, and its new commit isn't lost.
+func TestDestroySessionProving_ABranchThatMovedAfterTheProofIsKept(t *testing.T) {
+	f := newProofFixture(t, false)
+	f.commit(t)
+	p := &movingProver{t: t}
+	state, err := DestroySessionProving(context.Background(), f.root, f.sid, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}}, p)
+	if err != nil {
+		t.Fatalf("DestroySessionProving: %v", err)
+	}
+	if !f.branchExists(t) {
+		t.Fatalf("branch %s was deleted after it moved past the proven tip", f.branch)
+	}
+	if state.BranchWarning == "" {
+		t.Error("no warning for a delete that refused")
 	}
 }
