@@ -319,6 +319,10 @@ type WriteTarget struct {
 	// as the home directory (homevar.go). One the line also names without
 	// $HOME is recorded a second time, without it.
 	HomeVar bool
+	// Removes says the target is an operand of rm, rmdir or unlink, which
+	// take away the name they're given and never write through a link
+	// there or into another name of the same file.
+	Removes bool
 	// NameIn, when set, is a directory the command gives an input's name in
 	// (parallel cp {} out/{/}), relative to the line's own directory unless
 	// absolute, and the target counts only where writing in NameIn could

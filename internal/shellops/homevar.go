@@ -118,7 +118,7 @@ func (c *classifier) homeRedirect(w *syntax.Word, s *syntax.Stmt, sc *scope, dep
 
 // addHomeWrite records a write target $HOME gave.
 func (c *classifier) addHomeWrite(p, dir, via string) {
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true, Removes: c.removing})
 }
 
 // homeWriter reports a command whose writes homeWrites reads. A find that
@@ -158,11 +158,14 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 		}
 	})
 	c.absorb(sub)
+	prev := c.removing
 	for _, w := range sub.writes {
 		if path.IsAbs(w.Path) {
+			c.removing = w.Removes
 			c.addHomeWrite(w.Path, sc.dirOrEmpty(), via)
 		}
 	}
+	c.removing = prev
 	c.homeGlobs(argv, sc, via)
 }
 
@@ -179,6 +182,9 @@ func (c *classifier) homeGlobs(argv []arg, sc *scope, via string) {
 		return
 	}
 	lastOnly := base == "cp" || base == "gcp" || base == "install"
+	prev := c.removing
+	c.removing = base == "rm" || base == "rmdir" || base == "unlink"
+	defer func() { c.removing = prev }()
 	for i, p := range patterns(argv) {
 		if i == 0 || p == "" || lastOnly && i != len(argv)-1 {
 			continue

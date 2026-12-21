@@ -37,6 +37,9 @@ type classifier struct {
 	// a probe's cp records its destination, says this cp is that copy.
 	ownCopy bool
 	ownName bool
+	// removing, while writer records rm's, rmdir's or unlink's operands,
+	// marks each target it records as a removal (WriteTarget.Removes).
+	removing bool
 	// copyRedefined: text on the line defines or exports a function named
 	// cp or gcp (redefinesCopy), so no command parallel runs is taken for
 	// that copy.

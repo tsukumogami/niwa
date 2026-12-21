@@ -111,6 +111,66 @@ func ProtectedWrite(p string, env PathEnv) bool {
 	return false
 }
 
+// removalNamed reports whether w is a removal (WriteTarget.Removes) that
+// takes away the name it ends in: its path doesn't end in a slash or /.,
+// which makes rm follow a link there, and every component before the last
+// is literal or **, since a * or other pattern there may stand for a link
+// and a ** walk never goes down one.
+func removalNamed(w shellops.WriteTarget) bool {
+	if !w.Removes || strings.HasSuffix(w.Path, "/") || strings.HasSuffix(w.Path, "/.") {
+		return false
+	}
+	cs := strings.Split(w.Path, "/")
+	for _, c := range cs[:len(cs)-1] {
+		if c != "**" && hasGlob(c) {
+			return false
+		}
+	}
+	return true
+}
+
+// protectedRemoval is ProtectedWrite for a removal of p that takes away
+// the name p ends in (removalNamed): rm, rmdir and unlink remove that name,
+// and a directory's own contents below it, but never what a link of that
+// name leads to or another name of the same file. So the directory p is in
+// is resolved as ProtectedWrite resolves it, and the name is compared as it
+// is, with no link of that name followed and no hard link compared. A p
+// with a .., the name . alone, or no absolute place is judged as
+// ProtectedWrite judges it.
+func protectedRemoval(p string, env PathEnv) bool {
+	if p == "" || p == "." || HasDotDot(p) || HasDotDot(env.Cwd) {
+		return ProtectedWrite(p, env)
+	}
+	if !filepath.IsAbs(p) {
+		if !filepath.IsAbs(env.Cwd) {
+			return ProtectedWrite(p, env)
+		}
+		p = joinRaw(env.Cwd, p)
+	}
+	written := filepath.Clean(p)
+	dir, name := filepath.Split(written)
+	if name == "" {
+		return ProtectedWrite(p, env)
+	}
+	a := newAnchors(env)
+	if patternProtected(splitFold(written)) || a.covers(written) {
+		return true
+	}
+	byName, exact := resolveReadings(dir)
+	for _, r := range []string{byName, exact} {
+		q := filepath.Join(r, name)
+		if patternProtected(splitFold(q)) || a.covers(q) {
+			return true
+		}
+		// A directory's contents go with it; a link of that name is no
+		// directory, whatever it leads to.
+		if info, err := os.Lstat(q); err == nil && info.IsDir() && holdsProtected(q) {
+			return true
+		}
+	}
+	return false
+}
+
 // pathReadings returns the paths a write to p can mean: p made absolute from
 // cwd and cleaned, and that with its symlinks resolved. A shell's cd and a
 // tool that cleans its paths take a .. off by name; the system goes up from
@@ -310,6 +370,12 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			continue
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
+		// A removal that takes away the name it ends in writes nothing a
+		// link or a hard link of that name leads to.
+		protects := ProtectedWrite
+		if removalNamed(w) {
+			protects = protectedRemoval
+		}
 		var lifts, full []string
 		stop, sessionReason := "", ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
@@ -328,7 +394,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				if hit {
 					break
 				}
-				hit = ProtectedWrite(m, e)
+				hit = protects(m, e)
 				wakeHit = hit && WakeWrite(m, e)
 				parallelHit = hit && ParallelConfigWrite(m, e)
 				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
@@ -339,7 +405,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				sessionReason = sameSessionReason(matches, e)
 			}
 		} else {
-			hit = ProtectedWrite(w.Path, e)
+			hit = protects(w.Path, e)
 			wakeHit = hit && WakeWrite(w.Path, e)
 			parallelHit = hit && ParallelConfigWrite(w.Path, e)
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
@@ -622,15 +688,17 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 		if len(c.Argv) == 0 || c.Argv[0] == shellops.NonLiteral {
 			continue
 		}
-		lastOnly, ok := globWriters[strings.ToLower(path.Base(c.Argv[0]))]
+		base := strings.ToLower(path.Base(c.Argv[0]))
+		lastOnly, ok := globWriters[base]
 		if !ok {
 			continue
 		}
+		removes := base == "rm" || base == "rmdir" || base == "unlink"
 		for i := 1; i < len(c.Argv) && i < len(c.Patterns); i++ {
 			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 {
 				continue
 			}
-			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via})
+			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes})
 		}
 	}
 	return out

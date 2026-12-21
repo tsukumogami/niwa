@@ -4427,7 +4427,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}
@@ -5596,9 +5596,12 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			write(o, true)
 		}
 	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate", "touch", "shred":
+		prev := c.removing
+		c.removing = base == "rm" || base == "rmdir" || base == "unlink"
 		for _, o := range operands {
 			write(o, false)
 		}
+		c.removing = prev
 	case "cp", "install":
 		if link {
 			for _, o := range operands {
@@ -5816,9 +5819,9 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 	}
 	dir := sc.dirOrEmpty()
 	own := c.probing && c.ownName
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, elsewhere: c.probing && sc.elsewhere, ownName: own})
+	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
-		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, ownName: own})
+		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, ownName: own})
 	}
 	c.addHomeAt(p, sc, via)
 }
