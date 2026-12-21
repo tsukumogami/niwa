@@ -59,7 +59,7 @@ const (
 	// be read, so the gate can't tell whether it is parallel's own.
 	ReasonHomeUnread = "home-unread"
 	// ReasonTildeUnexpanded marks an edit tool's gate-write whose path
-	// starts with a ~ prefix the gate can't expand (no readable home, an
+	// starts with a ~ prefix the gate can't expand (no absolute HOME, an
 	// unknown user, ~+ or ~-), so its reason says the path may be
 	// protected rather than that it is.
 	ReasonTildeUnexpanded = "tilde-unexpanded"

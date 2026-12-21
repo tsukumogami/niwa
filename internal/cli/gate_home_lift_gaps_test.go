@@ -66,7 +66,7 @@ func TestGateEditToolHomeUnreadParallelIsUnresolved(t *testing.T) {
 	}
 }
 
-// An edit tool's path whose ~ prefix can't be expanded (no readable home, an
+// An edit tool's path whose ~ prefix can't be expanded (no absolute HOME, an
 // unknown user, ~+ or ~-) is still refused, since it may name the gate's own
 // files, but the reason says why and what to do instead of calling it a
 // write to the gate's files: it may be an ordinary one (#1512).

@@ -1430,7 +1430,7 @@ the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
-can't be expanded (no readable home for `~/`, an unknown user, `~+` or
+can't be expanded (no absolute `HOME` for `~/`, an unknown user, `~+` or
 `~-`) is a gate write, since it may name a protected file, even when it's
 an ordinary one such as `~/notes.txt`. Its reason says so rather than
 calling it a write to the gate's own files: write the path out in full, or,
