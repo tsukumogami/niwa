@@ -161,9 +161,10 @@ directory on another filesystem keeps the instance, and reap prints one
 "niwa: kept <instance>: <check> check: ..." line naming what it found.
 git runs there with a fixed environment and every repository-named program
 turned off, and the instance is left exactly as it was. One reap takes at
-most 30 seconds over these checks, and one instance at most 15 of them; an
-instance cut short is kept, and one it doesn't reach in time is left for the
-next one, which takes it first.
+most 30 seconds over these checks, and judging one instance at most 15 of
+them. An instance whose judgment is cut short is kept, and the next reap
+takes it after the others; one the reap never started on is left for the
+next reap, which takes it before the instances this one reached.
 
 An instance named by more than one session mapping goes only once every one
 of those sessions is gone. A mapped Claude session that Claude Code still

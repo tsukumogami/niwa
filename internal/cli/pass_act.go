@@ -202,7 +202,10 @@ func changedReason(diffs []string) string {
 // policy, the pass's first process listing, and where kept units are
 // recorded.
 type passActor struct {
-	ctx     context.Context
+	ctx context.Context
+	// passCtx, when set, is the pass's own context while ctx is a unit's
+	// budget: the unit is judged under ctx and acted on under passCtx.
+	passCtx context.Context
 	root    string
 	jobsDir string
 	// now is the pass's one clock reading, the rule's Policy.Now.
@@ -576,6 +579,13 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// that ran out of time.
 		out.judged = &unitVerdict{Name: name, Reached: ranOut == "", Verdict: verdict, Over: over, OutOfTime: ranOut}
 		return out
+	}
+	if a.passCtx != nil {
+		// The unit's budget bounds its judgment, not its removal: the gate,
+		// the flip, the removal and the on-reap command run under the
+		// pass's deadline, as before units had budgets, so the budget never
+		// cuts a removal part-way. A unit whose budget ended is kept above.
+		a.ctx = a.passCtx
 	}
 	if verdict.Kind != removal.Reap {
 		first, _ := verdict.First()

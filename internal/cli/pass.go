@@ -23,10 +23,13 @@ import (
 // watch a pass run out of time without waiting for it.
 var passDeadline = 30 * time.Second
 
-// passUnitShareDivisor bounds the work on one unit of a pass to the pass's
-// deadline divided by it, capped by what the pass has left: a unit whose
-// checks are slow is cut short and kept, and the pass goes on to the next,
-// so one slow unit can't use the whole pass.
+// passUnitShareDivisor bounds the judgment of one unit of a pass to the
+// pass's deadline divided by it, capped by what the pass has left: a unit
+// whose checks are slow is cut short and kept, and the pass goes on to the
+// next, so one slow unit can't use the whole pass. Half leaves a second unit
+// time to start after a slow first one, while a slow but removable unit
+// still has most of the pass. A cut unit records that it was reached, so
+// the next pass takes it after the units it never started.
 const passUnitShareDivisor = 2
 
 // verdictUnitDeadline bounds the work on one instance of a verdict-only pass
@@ -210,6 +213,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		setupCtx, cancelSetup = context.WithTimeout(ctx, passDeadline)
 		defer cancelSetup()
 	} else {
+		// An acting pass runs inside commands that wait on it (reap, the
+		// dispatch and launch paths, the launch refusal's way out), so it
+		// keeps one bound for the whole pass.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, passDeadline)
 		defer cancel()
@@ -450,7 +456,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// than leaving every unit after it unreached.
 		unitCtx, cancelUnit := context.WithTimeout(ctx, unitBudget)
 		u := *a
-		u.ctx = unitCtx
+		u.ctx, u.passCtx = unitCtx, ctx
 		take := u.takeUnit(t, steps)
 		cancelUnit()
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
