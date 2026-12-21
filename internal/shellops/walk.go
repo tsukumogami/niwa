@@ -1072,12 +1072,44 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
+	// both walks two readings of the text, first and then f, the one what
+	// follows the text sees.
+	both := func(first *syntax.File, firstZsh bool, f *syntax.File) {
+		// A write the first reading marks up the chain (HOME, PWD,
+		// OLDPWD, see noteWrite) reaches what follows the text, not the
+		// second reading's start, where a ~ or cd - before the write still
+		// reads as it would.
+		hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		// Each reading starts from the functions defined before the text:
+		// the first reading's definitions are bodies of its own parse,
+		// which the second must not call before it defines its own. What
+		// follows the text sees the second reading's.
+		bodies := maps.Clone(c.funcBodies)
+		walk(first, firstZsh, c.copy(sc))
+		c.funcBodies = bodies
+		zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
+		walk(f, false, sc)
+		sc.homeWritten = sc.homeWritten || zh
+		sc.pwdWritten = sc.pwdWritten || zp
+		sc.oldWritten = sc.oldWritten || zo
+		sc.stackWritten = sc.stackWritten || zs
+	}
 	switch d {
 	case dialectBash, dialectBashOnly:
 		f, err := parse(text, syntax.LangBash)
 		if err != nil {
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
+		}
+		if d == dialectBash && hasNumberWord(f) {
+			// sh is dash on some hosts, and dash, ash, posh and mksh take
+			// one digit before a redirect (splitNumberWords): read the
+			// text as they do too.
+			if df, err := parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
+				both(df, false, f)
+				return
+			}
 		}
 		walk(f, false, sc)
 	case dialectZsh:
@@ -1086,31 +1118,17 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
 		}
+		splitNumberWords(f)
 		walk(f, true, sc)
 	default:
 		zf, zerr := parse(text, syntax.LangZsh)
 		bf, berr := parse(text, syntax.LangBash)
+		if zerr == nil {
+			splitNumberWords(zf)
+		}
 		switch {
 		case zerr == nil && berr == nil:
-			// A write the zsh reading marks up the chain (HOME, PWD,
-			// OLDPWD, see noteWrite) reaches what follows the text, not
-			// the bash reading's start, where a ~ or cd - before the write
-			// still reads as it would.
-			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			// Each reading starts from the functions defined before the
-			// text: the zsh reading's definitions are bodies of the zsh
-			// parse, which the bash reading must not call before it defines
-			// its own. What follows the text sees the bash reading's.
-			bodies := maps.Clone(c.funcBodies)
-			walk(zf, true, c.copy(sc))
-			c.funcBodies = bodies
-			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
-			walk(bf, false, sc)
-			sc.homeWritten = sc.homeWritten || zh
-			sc.pwdWritten = sc.pwdWritten || zp
-			sc.oldWritten = sc.oldWritten || zo
-			sc.stackWritten = sc.stackWritten || zs
+			both(zf, true, bf)
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -2027,7 +2045,7 @@ var prefixWords = map[string]bool{"command": true, "builtin": true, "exec": true
 // (>&3).
 func stdoutRedirected(rs []*syntax.Redirect) bool {
 	for _, r := range rs {
-		if r.N != nil && r.N.Value != "1" {
+		if !fdIs(r.N, "1", "1") {
 			continue
 		}
 		switch r.Op {
