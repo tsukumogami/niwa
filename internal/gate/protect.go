@@ -550,7 +550,7 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 // LineGlobWrites returns every glob write target of a classified line: the
 // glob operands GlobWrites reads, then its redirect glob targets.
 func LineGlobWrites(r shellops.Result) []shellops.WriteTarget {
-	return GlobWrites(r.Commands)
+	return append(GlobWrites(r.Commands), r.RedirectGlobs...)
 }
 
 // foldKey maps every rune to the smallest rune of its case-folding orbit, so

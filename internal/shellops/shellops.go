@@ -567,6 +567,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.merge(first)
 		c.cmds = append(first.cmds, c.cmds...)
 		c.writes = append(first.writes, c.writes...)
+		c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
 		c.refs = append(first.refs, c.refs...)
 	}
 	c.arithVerdict()
