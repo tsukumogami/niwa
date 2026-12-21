@@ -177,7 +177,34 @@ func TestPWDKeptOrResetByBuiltins(t *testing.T) {
 		{`readonly PWD=.niwa; echo x > "$PWD"/authority.json`, `echo x > .niwa/authority.json`},
 		{`export PWD=repo; rm -f "$PWD"/main.go`, `rm -f repo/main.go`},
 		{`declare PWD=$Y; rm -f "$PWD"/.claude/settings.json`, `rm -f "$Y"/.claude/settings.json`},
+		// A function of a mover's name runs in its place and may not move,
+		// wherever the line defines it.
+		{`cd() { :; }; PWD=.claude; cd repo && rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`cd() { return 0; }; PWD=.claude; cd repo && echo x > "$PWD"/settings.json`, `echo x > .claude/settings.json`},
+		{`function cd { :; }; PWD=.claude; cd repo && cp x "$PWD"/settings.json`, `cp x .claude/settings.json`},
+		{`PWD=.claude; cd() { :; }; cd .. && sed -i s/a/b/ "$PWD"/settings.json`, `sed -i s/a/b/ .claude/settings.json`},
+		{`PWD=.claude; cd repo && rm -f "$PWD"/settings.json; cd() { :; }`, `rm -f .claude/settings.json`},
+		{`cd() { :; }; PWD=.claude; cd repo && cd sub && rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=.claude; cd "" && rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=.claude; cd "" && echo x > "$PWD"/settings.json`, `echo x > .claude/settings.json`},
+		// builtin runs the builtin, which sets PWD.
+		{`cd() { :; }; PWD=$Y; builtin cd .claude && rm -f "$PWD"/settings.json`, `cd .claude && rm -f settings.json`},
 	})
+	// enable -n and zsh's disable turn the builtin off, so a program of
+	// the name runs: the line is refused in every session.
+	env, _ := protectFixture(t)
+	for _, line := range []string{
+		`enable -n cd; PWD=.claude; cd repo && rm -f "$PWD"/settings.json`,
+		`disable cd; PWD=.claude; cd repo && rm -f "$PWD"/settings.json`,
+	} {
+		for _, shell := range sedWriteShells {
+			for _, s := range sedWriteSessions() {
+				if v := decideSedWrite(line, shell, s.b, env); v.Verdict == VerdictNone {
+					t.Errorf("%s, %s: %q: none, want refused", shell, s.name, line)
+				}
+			}
+		}
+	}
 }
 
 // A glob through $PWD the gate reads is expanded as the written-out glob
