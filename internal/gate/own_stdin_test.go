@@ -117,6 +117,34 @@ func TestZshTwoDigitFdIsStdin(t *testing.T) {
 	}
 }
 
+// TestTwoDigitFdIsStdinOutsideBash: dash, ash, posh and mksh take one digit
+// before a redirect, as zsh does, so in their text 10<<EOF is the word 10
+// and a here-document on standard input. sh is bash on some hosts and dash
+// on others, so only text bash itself parses reads a number of two or more
+// digits as another descriptor. Elsewhere it reads as both: standard
+// input, and the input the command had, joined.
+func TestTwoDigitFdIsStdinOutsideBash(t *testing.T) {
+	wantOwnStdinLike(t, []struct{ line, like string }{
+		{"sh -c \"sh -s 10<<EOF\ngh pr merge 1\nEOF\"", `echo gh pr merge 1 | sh -s`},
+		{"dash -c \"sh -s 10<<EOF\ngh pr merge 1\nEOF\"", `echo gh pr merge 1 | sh -s`},
+		{"ash -c \"sh 12<<EOF\ngh pr merge 1\nEOF\"", `echo gh pr merge 1 | sh`},
+		{"posh -c \"sh 10<<EOF\ngh pr merge 1\nEOF\"", `echo gh pr merge 1 | sh`},
+		{`mksh -c "sh -s 10<<<'gh pr merge 1'"`, `echo gh pr merge 1 | sh -s`},
+		{`ksh -c "sh -s 10<<<'gh pr merge 1'"`, `echo gh pr merge 1 | sh -s`},
+		{`printf 'sh -s 10<<EOF\ngh pr merge 1\nEOF\n' | sh`, `echo gh pr merge 1 | sh -s`},
+		{`printf 'sh -s 10<<EOF\ngh pr merge 1\nEOF\n' | dash`, `echo gh pr merge 1 | sh -s`},
+		{`sh -c "sh 10< x"`, `cmd | sh`},
+		{`sh -c "sh 10<&3"`, `cmd | sh`},
+		// Read as both, the input the command had is kept: in bash's
+		// text it is all the command reads.
+		{`sh -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`, `echo gh pr merge 1 | sh -s`},
+		{`bash -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`, `echo gh pr merge 1 | sh -s`},
+		{`sh -c "cat 10<<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
+		// eval runs in the shell around it.
+		{`sh -c "eval \"sh -s 10<<<'gh pr merge 1'\""`, `echo gh pr merge 1 | sh -s`},
+	})
+}
+
 func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
 	wantOwnStdinLikeUnder(t, sinkShells, pairs)
