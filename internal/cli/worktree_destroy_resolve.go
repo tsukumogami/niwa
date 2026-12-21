@@ -451,7 +451,7 @@ func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace
 		for _, r := range released {
 			fmt.Fprintf(cmd.ErrOrStderr(), "session %s: %s\n", st.SessionID, releasedLine(r))
 		}
-		printBranchWarning(cmd.ErrOrStderr(), state.BranchWarning)
+		printBranchWarning(cmd.ErrOrStderr(), state.BranchWarning, branchHint(state, prover))
 		fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s (%s) at %s\n",
 			st.SessionID, stripControlChars(st.Repo), stripControlChars(st.WorktreePath))
 	}

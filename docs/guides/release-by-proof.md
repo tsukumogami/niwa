@@ -126,7 +126,9 @@ that. Without one it can also ask GitHub itself, by the same check
 `niwa release add` makes, but it records no release when it does. A branch it
 keeps gets a warning naming the `niwa release add` command to run, from a
 person's shell outside the workspace's instances
-([worktree.md](worktree.md#the-worktree-branch-in-git)).
+([worktree.md](worktree.md#the-worktree-branch-in-git)). Its names are printed
+bare or in single quotes; when one wouldn't show in a terminal as it is, the
+warning prints no command and gives the branch's name with escapes.
 
 Before it deletes anything, the removal writes a removal record naming every
 item a release let go. When that record can't be written, nothing is removed:

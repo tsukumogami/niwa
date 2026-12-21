@@ -588,9 +588,10 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 			state.BranchWarning = proveAndDeleteBranch(ctx, gitInvoker, repoPath, branchName, prover)
 		} else {
 			state.BranchWarning = fmt.Sprintf(
-				"branch %s was not deleted: nothing was asked to show its commits are merged; review it and delete it by hand: git -C %s branch -D -- %s",
-				branchName, repoPath, branchName,
+				"branch %s was not deleted: nothing was asked to show its commits are merged; review it and delete it by hand",
+				branchName,
 			)
+			state.BranchByHand = &BranchByHand{RepoPath: repoPath, Branch: branchName}
 		}
 		haveRepo = false
 	}

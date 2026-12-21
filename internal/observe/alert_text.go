@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
 // An alert's text is built at send time from what the pass read, and dropped
@@ -51,9 +51,11 @@ var (
 	longRun = regexp.MustCompile(`[A-Za-z0-9\-_+/=]{32,}`)
 )
 
-// cleanText removes escape sequences and control characters from s. Line
-// breaks and tabs become spaces, so words they separated stay apart, and
-// runs of space collapse to one.
+// cleanText removes escape sequences, control characters and every other
+// character that shows as nothing (scrub.Invisible, the table every cleaner
+// shares) from s, and keeps at most scrub.MaxMarks combining marks after a
+// base. Line breaks and tabs become spaces, so words they separated stay
+// apart, and runs of space collapse to one.
 func cleanText(s string) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")
@@ -63,12 +65,12 @@ func cleanText(s string) string {
 		switch {
 		case r == '\n', r == '\r', r == '\t', r == '\u2028', r == '\u2029':
 			return ' '
-		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+		case scrub.Invisible(r):
 			return -1
 		}
 		return r
 	}, s)
-	return strings.Join(strings.Fields(s), " ")
+	return scrub.CapMarks(strings.Join(strings.Fields(s), " "))
 }
 
 // redactText replaces secret-shaped values in s with [redacted]: the value
