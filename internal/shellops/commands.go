@@ -194,7 +194,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.chain == nil {
 				sc.forgetMoves()
 			}
-			defer c.movedPWD(own, call, sc)
+			defer c.movedPWD(argv, own, call, sc)
 		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
@@ -1032,6 +1032,15 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 	return false
 }
 
+// isMover reports a name the shell's cd, chdir, pushd or popd goes by.
+func isMover(name string) bool {
+	switch foldName(name) {
+	case "cd", "chdir", "pushd", "popd":
+		return true
+	}
+	return false
+}
+
 // lineDefinesShift reports a line that defines a function named shift
 // anywhere: this walk has read one, or an earlier walk of the line did.
 func (c *classifier) lineDefinesShift() bool {
@@ -1043,8 +1052,13 @@ func (c *classifier) lineDefinesShift() bool {
 // list runs only after (classifier.chain), $PWD is the shell's directory
 // again. A move elsewhere may have failed and left PWD as it was, and
 // after readonly PWD (pwdFixed) a move leaves PWD naming the directory
-// before it. pushd -n and popd -n change the stack only.
-func (c *classifier) movedPWD(own []arg, call *syntax.CallExpr, sc *scope) {
+// before it. pushd -n and popd -n change the stack only, and an empty
+// operand (cd "") may not move. A function of the mover's name, which the
+// line may define anywhere (moverFunc, moverDefined), runs in place of the
+// builtin unless builtin, or bash's command, runs the builtin itself: the
+// function may not move, so PWD is left as it was. zsh's command runs an
+// external program, which doesn't move the shell.
+func (c *classifier) movedPWD(argv, own []arg, call *syntax.CallExpr, sc *scope) {
 	mayStay := false
 	if name := foldName(own[0].val); name == "pushd" || name == "popd" {
 		for _, a := range own[1:] {
@@ -1052,6 +1066,23 @@ func (c *classifier) movedPWD(own []arg, call *syntax.CallExpr, sc *scope) {
 				mayStay = true
 			}
 		}
+	}
+	for _, a := range own[1:] {
+		if a.literal && a.val == "" {
+			mayStay = true
+		}
+	}
+	bypass := false
+	for _, a := range argv[:len(argv)-len(own)] {
+		switch foldName(a.val) {
+		case "builtin":
+			bypass = true
+		case "command":
+			bypass = bypass || !c.zsh
+		}
+	}
+	if !bypass && (c.moverFunc || c.moverDefined) {
+		mayStay = true
 	}
 	switch {
 	case c.pwdFixed:

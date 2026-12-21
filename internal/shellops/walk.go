@@ -190,6 +190,10 @@ type classifier struct {
 	// leaves the positional parameters unknown (see run).
 	shiftDefined bool
 	shiftFunc    bool
+	// moverDefined and moverFunc are the same for a function named cd,
+	// chdir, pushd or popd: under moverFunc no move sets PWD (movedPWD).
+	moverDefined bool
+	moverFunc    bool
 	declAssoc    bool // assign is reading a declare -A argument
 	// firstCalls are the calls that can be a line's First command, one per
 	// reading of the line (firstCall); inFirst is set while walkCall is in
@@ -1653,10 +1657,12 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		if cmd.Name != nil {
 			c.defineFunc(cmd.Name.Value)
 			c.shiftDefined = c.shiftDefined || foldName(cmd.Name.Value) == "shift"
+			c.moverDefined = c.moverDefined || isMover(cmd.Name.Value)
 		}
 		for _, n := range cmd.Names {
 			c.defineFunc(n.Value)
 			c.shiftDefined = c.shiftDefined || foldName(n.Value) == "shift"
+			c.moverDefined = c.moverDefined || isMover(n.Value)
 		}
 		if cmd.Body != nil {
 			var names []string
