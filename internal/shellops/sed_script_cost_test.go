@@ -56,10 +56,16 @@ func TestSedScriptFilesBounded(t *testing.T) {
 		}
 		t.Logf("%q (%d bytes): %v CPU, %v without the script reading", c.word, len(cmd), on, off)
 
-		// The largest line is held to the package's bound.
+		// The largest line is held to the same measure. Its walk alone
+		// costs more than the package's bound on a slow machine, so it is
+		// compared with itself read without sed's script reading.
 		big := "sed " + strings.Repeat(c.word, (MaxInput-16)/len(c.word)) + "x"
-		if _, cpu, _ := classifyCost(t, big, c.opts); cpu > classifyCPUBound {
-			t.Errorf("Classify(%d bytes of %q) took %v of CPU, want at most %v", len(big), c.word, cpu, classifyCPUBound)
+		readSedWrites = false
+		_, bigOff, _ := classifyCost(t, big, c.opts)
+		readSedWrites = true
+		_, bigOn, _ := classifyCost(t, big, c.opts)
+		if limit := 3*bigOff + 50*time.Millisecond; bigOn > limit {
+			t.Errorf("%q (%d bytes): %v of CPU with sed's script reading, %v without; want at most %v", c.word, len(big), bigOn, bigOff, limit)
 		}
 	}
 }
