@@ -107,8 +107,8 @@ func createReviewInstance(t *testing.T, root, name string) string {
 // An .mcp.json the workspace's [instance.files] copies is in every review,
 // and a real review Create records the copy with no source to name, so the
 // one refusal line says both cases in fixed text: move the servers under
-// [mcp.servers], which a review doesn't get, and take the entry out, or
-// delete the file. Following it lets this review and a later one through.
+// [mcp.servers], which a review doesn't get, and take the entry out and
+// apply, or delete the file. Following it lets this review and a later one through.
 func TestMCPConfigFromTheFileTableNamesTheEntry(t *testing.T) {
 	root := setupDeclaredDispatchWorkspace(t, "\n[instance.files]\n\"mcp.json\" = \".mcp.json\"\n")
 	writeTestFile(t, filepath.Join(root, config.ConfigDir, "mcp.json"), `{"mcpServers":{}}`)
@@ -128,7 +128,7 @@ func TestMCPConfigFromTheFileTableNamesTheEntry(t *testing.T) {
 		".mcp.json exists in the review instance",
 		"if the workspace's [instance.files] copies .mcp.json, every review gets it",
 		"declare those servers under [mcp.servers] instead",
-		"take the entry out",
+		"take the entry out and apply;",
 		"delete the file, and a later pass tries the wake again",
 		dismissReviewHint(rec),
 	} {
