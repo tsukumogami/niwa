@@ -1809,8 +1809,10 @@ the next component, as bash's `globstar` does: with `build/a/cl` a link to
 `.claude`, `rm -rf build/**/hooks` is refused as `rm -rf build/a/cl/hooks`
 is. zsh's `***/` goes down a link to a directory as into a directory, at
 every level, so `rm -rf build/***/hooks` reaches the same hooks and any
-below a link further down; each directory is walked once, however many links
-lead to it. bash reads `***` as `*`, which that reading covers. The walk counts against the same 1,000 matches and 10,000
+below a link further down. Each link is followed once, but a directory
+reached through more than one followed link is read again under each path,
+as the shell reads it, within the entries bound. bash reads `***` as `*`,
+which that reading covers. The walk counts against the same 1,000 matches and 10,000
 entries, so a `**` over a large tree (`rm -rf node_modules/**/cache` in a
 big dependency tree) is refused past the limit as a wide one-level glob is.
 Write the depth out, or name the directories, to keep the expansion inside

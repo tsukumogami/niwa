@@ -1882,9 +1882,12 @@ func (g *globReader) foldedNames(d string) []string {
 // directory, at every level. bash reads *** as *, which this reading also
 // covers.
 //
-// A directory below is gone down once, however many in cur it is under or
-// links lead to it, and the walk shares the pattern's entry count, over past
-// MaxGlobEntries.
+// A path is gone down once, however many in cur it is under, and under
+// follow each link is followed once, keyed by where it leads. A real
+// directory below a followed link is keyed by its path through that link,
+// so one reached through several followed links is read again under each
+// path. The walk shares the pattern's entry count, over past
+// MaxGlobEntries, which bounds that.
 func globstar(cur []string, g *globReader, last, follow bool) (next []string, over bool) {
 	seen, walked := map[string]bool{}, map[string]bool{}
 	add := func(p string) {
