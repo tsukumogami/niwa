@@ -69,9 +69,9 @@ func TestGlobWritesLift(t *testing.T) {
 	b := holdingGlob("deps", []string{"public/*/node_modules"})
 	for _, tc := range []struct{ cmd, dir string }{
 		{"rm -rf public/niwa/node_modules/**/cache", inst},
-		{"rm -f public/niwa/node_modules/*/*.x", inst},
-		{"rm -rf public/niwa/node_modules/d0*/**", inst},
-		{"rmdir public/niwa/node_modules/*/*", inst},
+		{"rm -f public/niwa/node_modules/**/*.x", inst},
+		{"rm -rf public/niwa/node_modules/**", inst},
+		{"rmdir public/niwa/node_modules/**/cache", inst},
 		{"rm -rf node_modules/**/cache", filepath.Join(inst, "public", "niwa")},
 		{"cd public/niwa && rm -rf node_modules/**/cache", inst},
 		{"rm -rf .niwa/worktrees/niwa-bbbb2222/node_modules/**/cache", inst},
