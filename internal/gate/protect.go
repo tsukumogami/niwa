@@ -206,6 +206,22 @@ func ClaudeSessionWrite(p string, env PathEnv) string {
 	return ""
 }
 
+// sameSessionReason returns ClaudeSessionWrite's reason when every one of a
+// glob's matches gets that same reason, and "" when there are none or they
+// differ.
+func sameSessionReason(matches []string, env PathEnv) string {
+	if len(matches) == 0 {
+		return ""
+	}
+	r := ClaudeSessionWrite(matches[0], env)
+	for _, m := range matches[1:] {
+		if r == "" || ClaudeSessionWrite(m, env) != r {
+			return ""
+		}
+	}
+	return r
+}
+
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
 // under it.
 func inWakeTree(cs []string) bool {
@@ -272,7 +288,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts, full []string
-		stop := ""
+		stop, sessionReason := "", ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
@@ -289,6 +305,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
+			}
+			if hit && !over {
+				sessionReason = sameSessionReason(matches, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
@@ -338,9 +357,12 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			case named[w] && lifts == nil && full == nil:
 				op.Reason = ReasonParallelName
 			case !hasGlob(w.Path):
-				// A glob's matches may lie in several places, so it keeps
-				// the general reason.
 				op.Reason = ClaudeSessionWrite(w.Path, e)
+			default:
+				// A glob's matches may lie in several places: it gets a
+				// session directory's reason only when all of them lie in
+				// that one, and keeps the general reason otherwise.
+				op.Reason = sessionReason
 			}
 			out = append(out, op)
 		}
