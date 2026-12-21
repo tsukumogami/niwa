@@ -135,3 +135,15 @@ func TestZshTripleStarFollowsLinks(t *testing.T) {
 		{`echo x > build/***/settings.json`, `echo x > build/a/cl/settings.json`},
 	})
 }
+
+// bash's globstar counts a symbolic link to a directory among the
+// directories ** matches below the first level and opens it for the next
+// component, so build/**/hooks reaches the hooks through build/a/cl.
+func TestGlobstarCountsALinkBelowTheFirstLevel(t *testing.T) {
+	env := linkTargetFixture(t)
+	sameVerdictAsTwin(t, env, []string{"/bin/bash"}, false, []struct{ line, like string }{
+		{`shopt -s globstar; rm -rf build/**/hooks`, `rm -rf build/a/cl/hooks`},
+		{`shopt -s globstar; rm -f build/**/settings.json`, `rm -f build/a/cl/settings.json`},
+		{`shopt -s globstar; echo x > build/**/hooks/x.sh`, `echo x > build/a/cl/hooks/x.sh`},
+	})
+}
