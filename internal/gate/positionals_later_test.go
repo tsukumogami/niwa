@@ -32,6 +32,27 @@ func TestFunctionPositionalLaterCall(t *testing.T) {
 		// Two words alike in everything but which characters are quoted:
 		// the first is no glob of a name there, the second matches .claude.
 		{`f() { rm -f $1; }; f '.c*'*/settings.json; f .c**/settings.json`, `f() { rm -f $1; }; f '.c*'*/settings.json; rm -f .c**/settings.json`},
+		// The same, with a quoted tilde, which names no home directory.
+		{`f() { rm -f $1; }; f '~'/.config/niwa/config.toml; f ~/.config/niwa/config.toml`, `f() { rm -f $1; }; f '~'/.config/niwa/config.toml; rm -f ~/.config/niwa/config.toml`},
+		{`f() { rm -f "$1"; }; f '~'/.config/niwa/config.toml; f ~/.config/niwa/config.toml`, `f() { rm -f "$1"; }; f '~'/.config/niwa/config.toml; rm -f ~/.config/niwa/config.toml`},
+		// The same words under other values of a variable the body reads.
+		{`f() { rm -f "$D/$1"; }; D=a; (f settings.json); D=.claude; f settings.json`, `f() { rm -f "$D/$1"; }; D=a; (f settings.json); D=.claude; rm -f "$D/settings.json"`},
+		{`f() { $D "$1"; }; D=echo; (f x); D=rm; f ~/.config/niwa/config.toml`, `f() { $D "$1"; }; D=echo; (f x); D=rm; $D ~/.config/niwa/config.toml`},
+		{`f() { $D "$1"; }; D=echo; (f x); D=rm; f .claude/settings.json`, `f() { $D "$1"; }; D=echo; (f x); D=rm; $D .claude/settings.json`},
+	})
+}
+
+// A program, or a function of the line's, can't change the caller's
+// positional parameters, so a call's words keep their places after one the
+// walker doesn't follow: copying from a protected file is no write to it.
+func TestFunctionPositionalProgramKeepsWords(t *testing.T) {
+	env, _ := protectFixture(t)
+	positionalTwins(t, env, true, []struct{ line, like string }{
+		{`f() { mkdir -p d; cp "$2" "$1"; }; f out .claude/settings.json`, `mkdir -p d; cp .claude/settings.json out`},
+		{`f() { date; cat x | grep y; cp "$2" "$1"; }; f out .claude/settings.json`, `date; cat x | grep y; cp .claude/settings.json out`},
+		{`g() { set -- a b; }; f() { g; cp "$2" "$1"; }; f out .claude/settings.json`, `g() { set -- a b; }; g; cp .claude/settings.json out`},
+		{`f() { for i in 1 2; do date; done; cp "$2" "$1"; }; f out .claude/settings.json`, `for i in 1 2; do date; done; cp .claude/settings.json out`},
+		{`f() { false && date; cp "$2" "$1"; }; f out .claude/settings.json`, `false && date; cp .claude/settings.json out`},
 	})
 }
 
