@@ -27,12 +27,13 @@ func TestSudoSettings(t *testing.T) {
 // A word after sudo that starts with / and holds = is read both ways: as a
 // setting and as the command sudo runs. A script by its known name and a
 // program the line wrote both count, and the words after the setting are
-// still read.
+// still read: as the command after a setting, and as the arguments of an
+// unknown program, which may run them.
 func TestSudoSlashWordIsAlsoTheCommand(t *testing.T) {
 	runCases(t, []tcase{
 		{cmd: `sudo /w/x=y/merge-exec.sh`, want: "script"},
 		{cmd: `sudo -u x /w/x=y/merge-exec.sh --pr 1`, want: "script"},
-		{cmd: `sudo /w/x=y gh pr merge 1`, want: "pr-merge"},
+		{cmd: `sudo /w/x=y gh pr merge 1`, want: "pr-merge ?pr-merge"},
 		{cmd: `sudo /w/x=y ls`, want: ""},
 	})
 	cmd := `printf 'gh pr merge 1' > /tmp/a=b; chmod +x /tmp/a=b; sudo /tmp/a=b ls`
