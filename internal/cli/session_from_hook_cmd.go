@@ -339,16 +339,16 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 	// DestroySession reports a branch it declined to delete through
 	// BranchWarning rather than an error, so carry it: otherwise the message
 	// below asserts a clean rollback while a session branch survives.
-	return rolledBackError(base, state.BranchWarning)
+	return rolledBackError(base, state.BranchWarning, branchHint(state, prover))
 }
 
 // rolledBackError is the error a rolled-back create returns: the cause, and
 // the kept-branch warning when DestroySession left the branch. root.go prints
 // the error as it is, and the warning names a branch and path from a record,
-// so it is cleaned first.
-func rolledBackError(base error, branchWarning string) error {
+// so it is cleaned first. hint, from branchHint, follows it as it is.
+func rolledBackError(base error, branchWarning, hint string) error {
 	if branchWarning != "" {
-		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, stripControlChars(branchWarning))
+		return fmt.Errorf("%w (the partially created worktree was rolled back; %s%s)", base, stripControlChars(branchWarning), hint)
 	}
 	return fmt.Errorf("%w (the partially created worktree was rolled back)", base)
 }
@@ -498,7 +498,7 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		closeProver()
 		done()
 		if err == nil {
-			printKeptBranch(stderr, state, ended.BranchWarning)
+			printKeptBranch(stderr, state, ended.BranchWarning, branchHint(ended, prover))
 		}
 	} else {
 		// An already-terminal record: DestroySession

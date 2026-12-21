@@ -168,16 +168,22 @@ func TestWorktreeBranchProver_KeepCases(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ok, kept := proveTestBranch(newTestProver(c.forge, c.token, c.clone))
+			p := newTestProver(c.forge, c.token, c.clone)
+			ok, kept := proveTestBranch(p)
 			if ok {
 				t.Fatal("ProveBranch deleted the branch")
 			}
 			if !strings.Contains(kept, c.want) {
 				t.Errorf("kept text %q doesn't say %q", kept, c.want)
 			}
+			// The command follows the kept text, from keptHint, and isn't in
+			// it: cleaning the kept text must never change the command.
 			cmd := "`niwa release add inst --repo group/widget --branch " + proofBranch + " --pr " + c.pr + "`"
-			if !strings.Contains(kept, cmd) {
-				t.Errorf("kept text %q doesn't name %s", kept, cmd)
+			if strings.Contains(kept, "niwa release add") {
+				t.Errorf("kept text %q holds the release command", kept)
+			}
+			if hint := p.keptHint(kept); hint != "; to release it: "+cmd {
+				t.Errorf("keptHint = %q, want it to name %s", hint, cmd)
 			}
 			if !strings.Contains(kept, "outside the workspace's instances") {
 				t.Errorf("kept text %q doesn't say where to run it", kept)

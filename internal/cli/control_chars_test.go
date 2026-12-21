@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // stripControlChars removes what watch's cleaner removes: every control
@@ -36,18 +38,34 @@ func TestStripControlCharsRemovesWholeSequences(t *testing.T) {
 
 // A rolled-back worktree create carries DestroySession's kept-branch warning
 // into its error, which root.go prints as it is. The branch name and path in
-// it come from a record, so the warning is cleaned first (#1489).
+// it come from a record, so the warning is cleaned first (#1489). Cleaning
+// changes this name, so the line prints no command that would delete the
+// branch session/ab instead: it gives the name escaped (#1603).
 func TestRolledBackErrorCleansTheBranchWarning(t *testing.T) {
 	base := errors.New("niwa: error: installing content into worktree s1: boom")
-	warning := "branch session/a\x1b[2K\u202eb was not deleted (unmerged commits remain); review and delete manually: git -C /r branch -D -- session/a\x1b[2K\u202eb"
-	got := rolledBackError(base, warning).Error()
-	if strings.ContainsAny(got, "\x1b\u202e") || strings.Contains(got, "[2K") {
+	branch := "session/a\x1b[2K\u202eb"
+	st := worktree.SessionLifecycleState{
+		BranchWarning: "branch " + branch + " was not deleted: nothing was asked to show its commits are merged; review it and delete it by hand",
+		BranchByHand:  &worktree.BranchByHand{RepoPath: "/r", Branch: branch},
+	}
+	got := rolledBackError(base, st.BranchWarning, branchHint(st, nil)).Error()
+	// The escaped name in the note spells the sequence out as text; the
+	// cleaned warning before it holds none of it.
+	if strings.ContainsAny(got, "\x1b\u202e") || strings.Contains(strings.Split(got, "; no command")[0], "[2K") {
 		t.Errorf("rolledBackError = %q, want the warning cleaned", got)
 	}
-	if !strings.Contains(got, "branch session/ab was not deleted") || !strings.HasSuffix(got, "branch -D -- session/ab)") {
+	if !strings.Contains(got, "branch session/ab was not deleted") {
 		t.Errorf("rolledBackError = %q, want the cleaned warning kept", got)
 	}
-	if got := rolledBackError(base, "").Error(); !strings.HasSuffix(got, "(the partially created worktree was rolled back)") {
+	if strings.Contains(got, "branch -D") || !strings.Contains(got, `"session/a\x1b[2K\u202eb"`) {
+		t.Errorf("rolledBackError = %q, want no command and the name escaped", got)
+	}
+	st.BranchWarning = "branch session/x was not deleted: nothing was asked to show its commits are merged; review it and delete it by hand"
+	st.BranchByHand.Branch = "session/x"
+	if got := rolledBackError(base, st.BranchWarning, branchHint(st, nil)).Error(); !strings.HasSuffix(got, "; to delete it: git -C /r branch -D -- session/x)") {
+		t.Errorf("rolledBackError = %q, want the command last", got)
+	}
+	if got := rolledBackError(base, "", "").Error(); !strings.HasSuffix(got, "(the partially created worktree was rolled back)") {
 		t.Errorf("rolledBackError with no warning = %q", got)
 	}
 }
