@@ -52,6 +52,12 @@ A `--pr` value that is neither a pull request URL nor a number is refused with
 `release-proof-invalid`. Each of these refusals records nothing, whatever
 flags were given.
 
+`release add` asks the server `NIWA_GITHUB_API_URL` names when it is set, and
+records that server with the release. When it isn't GitHub's own API,
+`niwa release list` and the line a session destroy prints for a release
+follow the proof with `via <server>`, so a release checked somewhere else
+shows as such.
+
 ## When niwa can't check
 
 When niwa can't ask the forge at all, the release is refused with

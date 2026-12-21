@@ -275,12 +275,16 @@ func within(p, dir string) bool {
 
 // filterPATH drops every PATH entry niwa won't start a program from: an
 // empty or relative entry, which resolves against whatever directory a
-// command runs in, an entry that doesn't resolve, and one that resolves,
-// through symlinks, inside the workspace root, where an agent could have
-// planted a binary. Each entry kept is its resolved form, once.
+// command runs in, an entry that doesn't resolve, one whose resolved
+// directory anyone can write without the sticky bit, where any account could
+// plant a program, and one that resolves, through symlinks, inside the
+// workspace root, where an agent could have planted a binary. Each entry
+// kept is its resolved form, once, in PATH's order.
 //
 // This is a narrow control: the agent runs as the person and can write other
-// directories on their PATH, which niwa can't tell from the person's own.
+// directories on their PATH, which niwa can't tell from the person's own. A
+// group-writable directory is kept, since Ubuntu's umask 002 and Homebrew
+// leave the person's own directories that way.
 func filterPATH(pathEnv, root string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -289,7 +293,7 @@ func filterPATH(pathEnv, root string) []string {
 			continue
 		}
 		resolved, err := filepath.EvalSymlinks(entry)
-		if err != nil {
+		if err != nil || worldWritable(resolved) {
 			continue
 		}
 		if within(resolved, root) || seen[resolved] {
@@ -299,6 +303,17 @@ func filterPATH(pathEnv, root string) []string {
 		out = append(out, resolved)
 	}
 	return out
+}
+
+// worldWritable reports whether anyone can write dir and it lacks the sticky
+// bit, or its mode can't be read. With the sticky bit, as on /tmp, only a
+// file's owner can replace it.
+func worldWritable(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return true
+	}
+	return info.Mode().Perm()&0o002 != 0 && info.Mode()&os.ModeSticky == 0
 }
 
 // lookIn finds name in dirs as an executable regular file, refusing one that
