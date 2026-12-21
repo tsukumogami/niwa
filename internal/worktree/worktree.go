@@ -662,6 +662,14 @@ func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch 
 			return kept
 		}
 	}
+	// update-ref skips the check git branch -d makes for a branch another
+	// worktree has checked out, so it is made here: deleting such a branch
+	// would leave that checkout on a branch that no longer exists.
+	if where, ok := checkedOutAt(ctx, git, repoPath, branch); !ok {
+		return fmt.Sprintf("branch %s was not deleted: the worktrees that may have it checked out can't be read", branch)
+	} else if where != "" {
+		return fmt.Sprintf("branch %s was not deleted: it is checked out in %s", branch, where)
+	}
 	// The delete names the proven tip as the old value, so git refuses it
 	// when the branch moved after the proof, and a commit made since is kept.
 	cmd := git.CommandContext(ctx, "-C", repoPath, "update-ref", "-d", "refs/heads/"+branch, tip)
@@ -673,6 +681,25 @@ func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch 
 		return fmt.Sprintf("branch %s was not deleted: it moved after its commits were shown merged, or deleting it failed: %s", branch, gitFailure(err, stderr.String()))
 	}
 	return ""
+}
+
+// checkedOutAt returns the path of a worktree of repoPath, the main clone
+// included, that has branch checked out, or "" when none has. It reads
+// for-each-ref's worktreepath, not git worktree list: the removal sweep's
+// invoker refuses every git worktree call. false means the read failed, so
+// it can't be told.
+func checkedOutAt(ctx context.Context, git GitInvoker, repoPath, branch string) (string, bool) {
+	ref := "refs/heads/" + branch
+	out, err := git.CommandContext(ctx, "-C", repoPath, "for-each-ref", "--format=%(refname)%00%(worktreepath)", ref).Output()
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if name, path, ok := strings.Cut(line, "\x00"); ok && name == ref {
+			return path, true
+		}
+	}
+	return "", true
 }
 
 // tipInOriginDefault reports whether tip is in the clone's remote-tracking

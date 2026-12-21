@@ -926,10 +926,12 @@ pushed and never merged has; and it can't tell that a squash-merged branch was
 merged. The branch is deleted, locally only, when one of these holds:
 
 - its tip is in origin's default branch as the clone's
-  `refs/remotes/origin/<default>` has it, with the default read from
-  `refs/remotes/origin/HEAD` or else from the repository's branch in the
-  workspace configuration (a branch with no commits of its own is the usual
-  case). The branch's own upstream is never read;
+  `refs/remotes/origin/<default>` has it (a branch with no commits of its own
+  is the usual case). The default is the branch the workspace configuration
+  records for the repository, or, when it records none, the branch
+  `refs/remotes/origin/HEAD` names; origin/HEAD pointing outside origin's
+  branches, or a `session/` default, names no default. The branch's own
+  upstream is never read;
 - a release recorded for that branch at that commit lets it go
   ([release-by-proof.md](release-by-proof.md));
 - GitHub shows exactly one pull request in the repository the workspace
@@ -970,7 +972,9 @@ branch being deleted, or a ref the clone doesn't have. Either way the tip has
 to be in a `refs/remotes/origin/` ref, so its commits stay there and only the
 local branch goes. The delete names
 the tip the proof was about, so a branch that moved after the proof is kept,
-with a warning.
+with a warning. A proven branch that another worktree of the clone has
+checked out, the main clone included, is kept too, with a warning naming
+where, as `git branch -d` would refuse it.
 
 To remove the branch regardless of merge status, pass `--force`, which deletes
 it with `git branch -D` as before:
