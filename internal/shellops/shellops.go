@@ -106,6 +106,7 @@ const (
 	ReasonDepth            = "depth"
 	ReasonNonLiteralWord   = "nonliteral-word"
 	ReasonGlobWord         = "glob-word"
+	ReasonGlobDir          = "glob-dir" // a glob as cd's directory matches several names
 	ReasonRunTime          = "run-time"
 	ReasonNonLiteralText   = "nonliteral-text"
 	ReasonForeignShell     = "foreign-shell"
@@ -419,7 +420,9 @@ type Result struct {
 	// no file matches. Only the filesystem can say whether one does, so the
 	// gate expands them and, when one matches, reads the line again with
 	// the matched names in its place (Options.Matches). A word whose
-	// directory isn't known isn't listed.
+	// directory isn't known isn't listed. A cd, chdir or pushd operand that
+	// is a glob is listed the same way (cdGlob): the first reading leaves the
+	// directory unknown, and the second moves into the one name it matched.
 	PatternWords []PatternWord
 }
 
@@ -512,7 +515,9 @@ type Options struct {
 	// listed (Result.PatternWords) to the names its pattern matched in its
 	// directory, as zsh would hand them on. Under zsh's grammar each such
 	// word reads as those names in its place, as zsh runs it with
-	// EXTENDED_GLOB set; every other reading keeps the literal word.
+	// EXTENDED_GLOB set; every other reading keeps the literal word. A cd
+	// operand's names are read in both grammars: one is the directory cd
+	// moves to, and several leave it unresolved.
 	Matches map[PatternWord][]string
 }
 

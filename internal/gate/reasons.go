@@ -154,6 +154,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonDepth:             "run the inner command directly",
 	shellops.ReasonNonLiteralWord:    "write the command name literally",
 	shellops.ReasonGlobWord:          "write the command name without glob characters",
+	shellops.ReasonGlobDir:           "write the directory out, without glob characters",
 	shellops.ReasonRunTime:           "run the listed script by its path",
 	shellops.ReasonWrittenScript:     "the line writes this script, so its text isn't known; run the write and the script as separate commands",
 	shellops.ReasonNonLiteralText:    "pass the shell literal text, or run the command directly",
