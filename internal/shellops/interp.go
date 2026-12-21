@@ -258,7 +258,14 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		for _, o := range operands[start:] {
 			if o.literal {
 				c.addContentWrite(o.val, sc, via)
+			} else {
+				c.addEditGlob(o, sc, via)
 			}
+		}
+		// A glob in the program's or script's place may expand to it and
+		// files after it.
+		for _, o := range append(append([]arg{}, code...), operands[:start]...) {
+			c.addEditGlob(o, sc, via)
 		}
 	}
 	if codeGiven {

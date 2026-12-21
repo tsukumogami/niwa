@@ -1386,7 +1386,11 @@ The gate expands a glob a command writes through and checks each match, up to
 (`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
 a glob operand of `tee` or `rm`, since the shell writes the file the pattern
 expands to, and it gets the same verdict and reason the `tee` form of the
-same glob gets. A glob past that is refused, since
+same glob gets. So does a glob file operand of an in-place edit: `sed -i`
+(and BSD sed's `-I`), `perl -i`, `ruby -i`, `gawk -i inplace` and
+`gofmt -w`, so `sed -i s/a/b/ .claude/settings.js*` is refused. A glob in
+the edit's script or program place counts too, since its expansion may be
+the script and the files after it. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
