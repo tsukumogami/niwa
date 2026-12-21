@@ -1134,9 +1134,11 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 }
 
 // walkStmtsIn is walkStmts for a list whose standard input is in (nil for
-// none known): that of the group or subshell they make up, or of a process
-// substitution. The first statement reads it; each later one reads
-// whatever the earlier ones left, taken as unknown text (restOf).
+// none known): that of the group, subshell, loop or branch they make up, of
+// a process substitution, or of the text eval runs. The first statement
+// reads it; each later one reads whatever the earlier ones left (restOf):
+// literal text marked partial, which a reader takes both as that text and
+// as unknown text.
 func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
