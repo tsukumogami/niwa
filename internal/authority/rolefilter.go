@@ -35,6 +35,12 @@ const (
 	// ReasonWritesInOverlay is an overlay role's writes, which are dropped:
 	// only the base config gives a role writes.
 	ReasonWritesInOverlay = "writes-in-overlay"
+	// ReasonGlobWritePattern is a glob_writes entry refused at load;
+	// Problem says why.
+	ReasonGlobWritePattern = "glob-write-pattern"
+	// ReasonGlobWritesInOverlay is an overlay role's glob_writes, which are
+	// dropped: only the base config gives a role glob_writes.
+	ReasonGlobWritesInOverlay = "glob-writes-in-overlay"
 )
 
 // RoleDiagnostic is one load-time report line about a role entry: an
@@ -77,6 +83,10 @@ func (d RoleDiagnostic) String() string {
 		return fmt.Sprintf("%s role %s writes entry %s dropped (%s): %s", d.Layer, d.Role, quote(d.Write), detail, d.Problem)
 	case d.Reason == ReasonWritesInOverlay:
 		return fmt.Sprintf("%s role %s writes ignored (%s): only the base config gives a role writes", d.Layer, d.Role, detail)
+	case d.Reason == ReasonGlobWritePattern:
+		return fmt.Sprintf("%s role %s glob_writes entry %s dropped (%s): %s", d.Layer, d.Role, quote(d.Write), detail, d.Problem)
+	case d.Reason == ReasonGlobWritesInOverlay:
+		return fmt.Sprintf("%s role %s glob_writes ignored (%s): only the base config gives a role glob_writes", d.Layer, d.Role, detail)
 	case d.Reason == ReasonRoleLiftableInOverlay:
 		return fmt.Sprintf("%s [gate.commands] role_liftable ignored (%s): only the base config may set it", d.Layer, detail)
 	case d.Role == "":
@@ -150,10 +160,12 @@ func applyPipeline(words []string, pipeline []string) bool {
 // must then equal a role_liftable line word for word (a warning when it
 // doesn't); and an entry no ask rule covers is dropped with a warning.
 // The role_liftable list is checked first, for the errors, so a line
-// dropped from it lifts nothing. Each role's writes entries are checked
-// too (filterRoleWrites). Nothing here fails the load.
+// dropped from it lifts nothing. Each role's writes and glob_writes entries
+// are checked too (filterRoleWrites, filterRoleGlobWrites). Nothing here
+// fails the load.
 func FilterRoles(p *Policy, f RoleFilter) {
 	filterRoleWrites(p)
+	filterRoleGlobWrites(p)
 	if f.OverlayLiftable {
 		p.RoleDiagnostics = append(p.RoleDiagnostics, RoleDiagnostic{
 			Severity: SeverityWarning, Layer: RoleLayerOverlay, Reason: ReasonRoleLiftableInOverlay,

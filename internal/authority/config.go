@@ -347,20 +347,21 @@ func (v *validator) roles(raw any, layer string) (map[string][]Authority, map[st
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if k != "authorities" && k != "commands" && k != "reason" && k != "writes" {
-				v.invalid(roleKey+" key", k, "authorities, commands, reason, writes")
+			if k != "authorities" && k != "commands" && k != "reason" && k != "writes" && k != "glob_writes" {
+				v.invalid(roleKey+" key", k, "authorities, commands, reason, writes, glob_writes")
 			}
 		}
 		commands := v.roleCommands(body["commands"], roleKey)
 		writes := v.roleWrites(body["writes"], roleKey)
+		globWrites := v.roleGlobWrites(body["glob_writes"], roleKey)
 		list := v.list(body["authorities"], roleKey+" authorities")
 		if list == nil {
 			out[name] = []Authority{}
-			resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: []Authority{}, Commands: commands, Writes: writes}
+			resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: []Authority{}, Commands: commands, Writes: writes, GlobWrites: globWrites}
 			continue
 		}
 		out[name] = *list
-		resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: append([]Authority{}, *list...), Commands: commands, Writes: writes}
+		resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: append([]Authority{}, *list...), Commands: commands, Writes: writes, GlobWrites: globWrites}
 		if text := v.roleReason(body["reason"], roleKey); text != "" && len(*list) > 0 {
 			reasons[name] = make(map[Authority]string, len(*list))
 			for _, a := range *list {
