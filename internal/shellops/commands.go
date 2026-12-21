@@ -68,6 +68,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		if info.literal && a.Name.Value != runTimeVar {
 			assigns = append(assigns, a.Name.Value+"="+v)
 			env.vars[a.Name.Value] = v
+			delete(env.maybe, a.Name.Value)
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
 			delete(env.vars, a.Name.Value)
@@ -838,11 +839,12 @@ func (c *classifier) fedKey(sc *scope, in *stdin, body *syntax.Stmt, args []arg)
 // the ones the walk can read are part of the key (readNames), so calls
 // between which the line assigns other names share one, and whether a
 // command off the allowlist ran (broken) is part of it only when the walk
-// can run gh, the one reader of it. noPositional leaves the positional
-// parameters out, for a probe that forgets them.
+// can run gh (repoTarget reads it) or assign a variable, which may not
+// resolve after such a command (unsettled). noPositional leaves the
+// positional parameters out, for a probe that forgets them.
 func (c *classifier) varsKey(sc *scope, body *syntax.Stmt, noPositional bool, texts []string) string {
 	reads, all := c.readNames(sc, body, texts)
-	broken := sc.broken && (all || reads["gh"])
+	broken := sc.broken && (all || reads["gh"] || reads[assigns])
 	names := make([]string, 0, len(sc.vars))
 	for name := range sc.vars {
 		if noPositional && isPositionalVar(name) {
@@ -863,6 +865,10 @@ func (c *classifier) varsKey(sc *scope, body *syntax.Stmt, noPositional bool, te
 		b.WriteString(strconv.Quote(name))
 		b.WriteString("=")
 		b.WriteString(strconv.Quote(sc.vars[name]))
+		if sc.unsettled(name) {
+			// It stops resolving once the body runs a program.
+			b.WriteString("?")
+		}
 	}
 	return b.String()
 }
@@ -944,6 +950,7 @@ func (c *classifier) bodyNames(body *syntax.Stmt) []string {
 				note(x.Param.Value)
 			}
 		case *syntax.Assign:
+			set[assigns] = true
 			if x.Name != nil {
 				note(x.Name.Value)
 			}
@@ -961,10 +968,17 @@ func (c *classifier) bodyNames(body *syntax.Stmt) []string {
 	return toks
 }
 
+// assigns is the token nameTokens and bodyNames add for text that may
+// assign a variable. It can't be a name.
+const assigns = "="
+
 // nameTokens splits s into the runs of letters, digits and underscores
-// that could name a variable.
+// that could name a variable, and assigns when it holds an =.
 func nameTokens(s string) []string {
 	var out []string
+	if strings.Contains(s, "=") {
+		out = append(out, assigns)
+	}
 	start := -1
 	for i := 0; i <= len(s); i++ {
 		name := i < len(s) && (s[i] == '_' || s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || s[i] >= '0' && s[i] <= '9')

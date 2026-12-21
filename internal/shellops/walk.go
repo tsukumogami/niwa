@@ -292,6 +292,11 @@ type classifier struct {
 	// out again from the first stage on.
 	pipeOutOf *syntax.BinaryCmd
 	pipeOut   *stdin
+	// andInner is the && list the walk is about to read as the left side of
+	// another, and andNames what the right sides of the one just read
+	// assigned, handed up to it.
+	andInner *syntax.BinaryCmd
+	andNames map[string]bool
 	// pipeKeeps is whether every stage of the pipeline pipeKeepsOf keeps
 	// the variables (keepsVarsStmt), handed up the same way, so a long
 	// pipeline isn't read again from its first stage at every |.
@@ -697,6 +702,10 @@ type scope struct {
 	// breakOthers), so a loop knows whether its body dropped them when the
 	// scope was already broken before it (forgetChanges).
 	drops int
+	// maybe holds the variables last assigned where the assignment may not
+	// have run (mayRun): once broken, they don't resolve (unsettled). An
+	// assignment sure to run takes its name out.
+	maybe map[string]bool
 	// posFrom, when not 0, is the first positional parameter the walker
 	// can't place: a word of unknown field count was bound before it
 	// (bindPositional), or a shift it didn't follow ran (losePositional,
@@ -835,6 +844,7 @@ func (s *scope) setVar(name, v string) {
 		return
 	}
 	s.vars[name] = v
+	delete(s.maybe, name)
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -844,6 +854,7 @@ func (s *scope) setVar(name, v string) {
 // unsetVar forgets name's value: it is assigned, but not to a known value.
 func (s *scope) unsetVar(name string) {
 	delete(s.vars, name)
+	delete(s.maybe, name)
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -1078,6 +1089,7 @@ func (s *scope) clone() *scope {
 		broken:   s.broken,
 		sealed:   s.sealed,
 		drops:    s.drops,
+		maybe:    maps.Clone(s.maybe),
 		aliases:  make(map[string]*alias, len(s.aliases)),
 		dir:      s.dir,
 		dirKnown: s.dirKnown,
@@ -1151,6 +1163,7 @@ func (s *scope) breakVars() {
 	}
 	s.broken = true
 	s.drops++
+	s.maybe = nil
 	s.vars = map[string]string{}
 }
 
@@ -1226,6 +1239,7 @@ func (s *scope) breakOthers() {
 	from := s.posFrom
 	s.broken = true
 	s.drops++
+	s.maybe = nil
 	s.vars = kept
 	s.posFrom = from
 }
@@ -1246,8 +1260,59 @@ func (s *scope) lookup(name string) (string, bool) {
 	if s.sealed && !isPositionalVar(name) {
 		return "", false
 	}
+	if s.broken && s.unsettled(name) {
+		return "", false
+	}
 	v, ok := s.vars[name]
 	return v, ok
+}
+
+// unsettled reports a variable that may hold something other than what the
+// walk last saw assigned: one assigned where the assignment may not have
+// run (maybe), or one an attribute on the line may keep from storing it
+// (lineFacts.altered). lookup reads it until a command off the allowlist
+// runs, and as unknown after.
+func (s *scope) unsettled(name string) bool {
+	if isPositionalVar(name) {
+		return false
+	}
+	return s.maybe[name] || s.facts != nil && (s.facts.alteredAny || s.facts.altered[name])
+}
+
+// assignedIn is the variables walk assigns or forgets in s.
+func (s *scope) assignedIn(walk func()) map[string]bool {
+	outer := s.written
+	s.written = map[string]bool{}
+	walk()
+	names := s.written
+	s.written = outer
+	if outer != nil {
+		for name := range names {
+			outer[name] = true
+		}
+	}
+	return names
+}
+
+// mayRun is walk for commands that may not run, or run in a process of
+// their own: a branch of an if or a case, the right side of && or ||, a
+// command in the background. What they assign may not be what a variable
+// holds after them (maybe).
+func (s *scope) mayRun(walk func()) {
+	s.unsettle(s.assignedIn(walk))
+}
+
+// unsettle adds names to maybe.
+func (s *scope) unsettle(names map[string]bool) {
+	for name := range names {
+		if _, ok := s.vars[name]; !ok || isPositionalVar(name) {
+			continue
+		}
+		if s.maybe == nil {
+			s.maybe = map[string]bool{}
+		}
+		s.maybe[name] = true
+	}
 }
 
 // isPositionalVar reports a positional parameter, $#, $@ or $*: the names a
@@ -1335,6 +1400,9 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
 		c.noteLineFuncs(f)
+		if sc.facts != nil {
+			sc.facts.noteAltered(f)
+		}
 		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
@@ -1640,6 +1708,11 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.captured++
 		defer func() { c.captured-- }()
 	}
+	if call, ok := s.Cmd.(*syntax.CallExpr); s.Background || s.Coprocess || ok && len(call.Args) == 0 && len(s.Redirs) > 0 {
+		// Assignments with a redirect that fails may not be made.
+		sc.mayRun(func() { c.walkStmtBody(s, sc, depth, via, in) })
+		return
+	}
 	c.walkStmtBody(s, sc, depth, via, in)
 }
 
@@ -1798,11 +1871,18 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 	case *syntax.IfClause:
 		first := in
 		for cl := cmd; cl != nil; cl = cl.Else {
-			c.cond++
-			c.walkStmtsIn(cl.Cond, sc, depth, via, first)
-			c.cond--
+			cond := func() {
+				c.cond++
+				c.walkStmtsIn(cl.Cond, sc, depth, via, first)
+				c.cond--
+			}
+			if cl == cmd {
+				cond()
+			} else {
+				sc.mayRun(cond)
+			}
 			first = restOf(in)
-			c.walkStmtsIn(cl.Then, sc, depth, via, first)
+			sc.mayRun(func() { c.walkStmtsIn(cl.Then, sc, depth, via, first) })
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
@@ -1853,7 +1933,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			if i > 0 && cmd.Items[i-1].Op != syntax.Break {
 				arm = restOf(in)
 			}
-			c.walkStmtsIn(it.Stmts, sc, depth, via, arm)
+			sc.mayRun(func() { c.walkStmtsIn(it.Stmts, sc, depth, via, arm) })
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
@@ -1923,7 +2003,8 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
-			c.walkStmtsIn(cmd.Try.Stmts, sc, depth, via, in)
+			// An error may end it part way.
+			sc.mayRun(func() { c.walkStmtsIn(cmd.Try.Stmts, sc, depth, via, in) })
 		}
 		if cmd.Always != nil {
 			c.walkStmtsIn(cmd.Always.Stmts, sc, depth, via, restOf(in))
@@ -1937,7 +2018,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
-			c.walkStmt(cmd.Stmt, sc, depth, via, in)
+			sc.mayRun(func() { c.walkStmt(cmd.Stmt, sc, depth, via, in) })
 		}
 	case *syntax.DeclClause:
 		c.walkDecl(cmd, sc, depth, via)
@@ -2158,6 +2239,7 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	for name := range after.written {
 		delete(dst.vars, name)
+		delete(dst.maybe, name)
 	}
 	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
 		dst.dirKnown = false
@@ -2247,7 +2329,7 @@ func (c *classifier) itemsText(wi *syntax.WordIter, sc *scope) string {
 // later uses in the body.
 func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
-	n.vars = map[string]string{}
+	n.vars, n.maybe = map[string]string{}, nil
 	n.broken, n.sealed = false, false
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
@@ -2331,15 +2413,34 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		// Inside a group reading a pipe (| (cd d && sh)), the right side
 		// reads what the left left.
 		pre := c.bareExecInput(b.X, sc, in)
+		// In A && B && C, C runs only after B did, so what B assigns is
+		// settled in C and unsettled only after the whole list.
+		inner := c.andInner == b
+		c.andInner, c.andNames = nil, nil
+		if x, ok := b.X.Cmd.(*syntax.BinaryCmd); ok && b.Op == syntax.AndStmt && x.Op == syntax.AndStmt &&
+			!b.X.Negated && !b.X.Background && !b.X.Coprocess {
+			c.andInner = x
+		}
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
+		left := c.andNames
+		c.andInner, c.andNames = nil, nil
 		right := restOf(in)
 		if next := c.execInput(b.X, pre, in); next != nil {
 			// exec < f && sh: the right side reads what the left's exec set.
 			right = next.orNone()
 		}
-		c.walkStmt(b.Y, sc, depth, via, right)
+		names := sc.assignedIn(func() { c.walkStmt(b.Y, sc, depth, via, right) })
+		c.andNames = nil
+		for name := range left {
+			names[name] = true
+		}
+		if inner {
+			c.andNames = names
+		} else {
+			sc.unsettle(names)
+		}
 	}
 }
 
