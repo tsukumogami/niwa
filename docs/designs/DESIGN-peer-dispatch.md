@@ -1143,8 +1143,9 @@ mode, wait on it, stop it, retire it, clean it up, destroy it or reset it (it
 isn't in the launcher's subtree, nor in that of any session above it), and its
 messages aren't a parent's word, since the block names no address. `niwa
 retask` and `niwa resume` check no caller today, for a parentless session or a
-child, so a launcher can still run either by name; a caller check is listed
-under Open follow-ups.
+child, so a launcher can still run either by name. Leaving them open is
+deliberate before general availability; a later caller check is listed under
+Open follow-ups.
 
 **Accepted consequence: narrowing the launcher doesn't reach the sessions it
 started with no parent.** When a person takes a grant from a session, for

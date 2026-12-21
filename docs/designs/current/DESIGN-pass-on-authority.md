@@ -721,7 +721,9 @@ and timestamps, stored and printed where the record already is.
   right is placed through `callerplace.Place`; an identified session is
   refused with `person-only`, an unplaced caller with `caller-unplaced`. A
   child's record never inherits `pass_on`, so the right reaches one hop. All
-  these checks run before dispatch writes anything.
+  these checks run before dispatch writes anything. Parentless dispatch later
+  adds a line of parentless successors at launch and leaves the child refusal
+  to whatever the simplest build gives; see the peer-dispatch PRD's R16a.
 - *Keeping children armed after the carrier is gone.* `passable` returns
   nothing once the carrier's instance is gone, even if its root copy remains,
   and nothing when the root copy can't be read or its member can't be parsed.
