@@ -145,6 +145,10 @@ const (
 	// ReasonFindPathsFromFile marks a find that reads its search paths from
 	// a file (-files0-from) and writes what it matches.
 	ReasonFindPathsFromFile = "find-paths-from-file"
+	// ReasonSedScriptFile marks a sed that reads its script from a file
+	// (-f, --file) that [gate.scripts] doesn't list, which can hold any
+	// command: w writing a file, or e running shell text.
+	ReasonSedScriptFile = "sed-script-file"
 	// ReasonMovedJoined marks a relative write target after a cd -, popd or
 	// other stack move the walker can't follow though it is already joined
 	// to its list by &&: a file sourced since the pushd may have changed
