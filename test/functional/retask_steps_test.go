@@ -480,8 +480,21 @@ func theWorkerIsStillOneSessionUnderItsDispatchHandle(ctx context.Context) error
 	}
 	listed := s.stdout
 	s.stdout, s.stderr, s.exitCode = stdout, stderr, code
-	if !strings.Contains(listed, "resume: claude attach "+rs.handle+"\n") {
+	// The line is the attach command up to the handle, then the note that
+	// it's for a person at a terminal.
+	resumeLine := ""
+	for _, l := range strings.Split(listed, "\n") {
+		if strings.HasPrefix(l, "  resume: ") {
+			resumeLine = l
+			break
+		}
+	}
+	cmd, note, _ := strings.Cut(strings.TrimPrefix(resumeLine, "  resume: "), "  #")
+	if cmd != "claude attach "+rs.handle {
 		return fmt.Errorf("niwa list doesn't print resume: claude attach %s:\n%s", rs.handle, listed)
+	}
+	if note != " for a person at a terminal; a session uses niwa sessions and niwa stop" {
+		return fmt.Errorf("niwa list's resume line lacks the note for a person at a terminal: %q", resumeLine)
 	}
 
 	mappings, err := mappingsNaming(s, rs.instanceName)

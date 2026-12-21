@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Every continuation refusal over the review's settings names a way out, as
@@ -74,6 +75,49 @@ func TestSettingsFileRefusalsNameAWayOut(t *testing.T) {
 	}
 }
 
+// An .mcp.json the workspace's file table copies into the instance is in
+// every review: deleting it only lets this one wake, so the refusal names
+// the table and the entry's source instead of leaving the delete as the
+// whole way out.
+func TestMCPConfigFromTheFileTableNamesTheEntry(t *testing.T) {
+	_, rec, _ := settingsReview(t)
+	writeReviewSettings(t, rec, ".mcp.json", `{}`)
+	st, err := workspace.LoadState(rec.InstancePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(rec.InstancePath, ".mcp.json")
+	hash, err := workspace.HashFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.ManagedFiles = append(st.ManagedFiles, workspace.ManagedFile{
+		Path:        p,
+		ContentHash: hash,
+		Sources:     []workspace.SourceEntry{{Kind: workspace.SourceKindPlaintext, SourceID: "mcp.json"}},
+	})
+	if err := workspace.SaveState(rec.InstancePath, st); err != nil {
+		t.Fatal(err)
+	}
+
+	err = checkReviewSettingsFiles(rec.InstancePath, rec, snapshotReviewSettings(rec.InstancePath))
+	if err == nil {
+		t.Fatal("the settings-file check let the review through")
+	}
+	got := err.Error()
+	for _, w := range []string{
+		".mcp.json exists in the review instance",
+		"the workspace's file table copies it into every review",
+		`from "mcp.json" in the workspace config`,
+		"[instance.files]",
+		dismissReviewHint(rec),
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the refusal lacks %q: %s", w, got)
+		}
+	}
+}
+
 func TestUnusableDigestRefusalsNameAWayOut(t *testing.T) {
 	_, rec, _ := settingsReview(t)
 	rerun := "delete the files it names and run it again"
@@ -114,6 +158,10 @@ func TestDigestPathListShortensALongPath(t *testing.T) {
 	for _, long := range []string{
 		".claude/" + strings.Repeat("a", 250),
 		".claude/" + strings.Repeat("\u00e9", 200),
+		// The cut is by the quoted length: a control byte and a byte
+		// that isn't UTF-8 each quote as four bytes.
+		".claude/" + strings.Repeat("\x01", 200),
+		".claude/" + strings.Repeat("\xff", 200),
 	} {
 		got := digestPathList([]string{long, short})
 		first, rest, ok := strings.Cut(got, ", ")
