@@ -510,7 +510,9 @@ The out-of-date line comes first when the last pass saw the pull request's
 head move past the commit the draft was written for. The draft was written
 by a session that read the pull request's own text, so niwa cleans it before
 printing: escape sequences, control characters other than newline and tab,
-bidi marks and zero-width characters are removed. It reads only a regular
+bidi marks, zero-width characters and the other characters that show as
+nothing (the Hangul fillers and the variation selectors among them) are
+removed, and no character keeps more than 30 combining marks. It reads only a regular
 file inside the review's instance, with no link followed anywhere in its
 path, and at most its first 1 MiB. A review with no draft yet says so and
 exits 1. A draft that is there but can't be read is refused with

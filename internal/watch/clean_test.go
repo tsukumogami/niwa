@@ -271,9 +271,9 @@ func TestCleanFollowsTheDefaultIgnorableTables(t *testing.T) {
 	})
 }
 
-// A title or a line keeps at most maxMarks combining marks after each base
-// character, the stream-safe limit, so a stack of them can't paint over the
-// lines around it. A draft keeps them all.
+// A title, a line and a draft keep at most scrub.MaxMarks combining marks
+// after each base character, the stream-safe limit, which bounds how tall a
+// stack can grow. A draft counts afresh on each line (#1603).
 func TestCleanCapsStackedCombiningMarks(t *testing.T) {
 	acute := "\u0301"
 	marks := func(n int) string { return strings.Repeat(acute, n) }
@@ -299,7 +299,7 @@ func TestCleanCapsStackedCombiningMarks(t *testing.T) {
 		})
 	}
 	zalgo := "a" + marks(200) + "\nb" + marks(200)
-	if got := CleanDraft(zalgo); got != zalgo {
-		t.Errorf("CleanDraft kept %d of %d marks; a draft isn't capped", strings.Count(got, acute), strings.Count(zalgo, acute))
+	if got, want := CleanDraft(zalgo), "a"+marks(30)+"\nb"+marks(30); got != want {
+		t.Errorf("CleanDraft kept %d of %d marks, want 30 on each line", strings.Count(got, acute), strings.Count(zalgo, acute))
 	}
 }

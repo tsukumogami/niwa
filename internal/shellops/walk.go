@@ -309,7 +309,7 @@ func newClassifier(opts Options) *classifier {
 func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
-		Commands:   dedupe(c.cmds, commandKey),
+		Commands:   dedupeCommands(c.cmds),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
 			// Removes is in the key: the same path removed by name and
 			// written through stays two targets.
@@ -331,6 +331,39 @@ func (c *classifier) result() Result {
 // NonLiteral in Argv, so Patterns is what tells rm a/* from rm b/*.
 func commandKey(x Command) string {
 	return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Patterns, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
+}
+
+// dedupeCommands drops repeated commands as dedupe does, keeping the first,
+// but a word any copy marks Globbed stays marked. The two grammars can read
+// one word differently ($D[a] is a glob to bash and a subscript to zsh), and
+// branches can hold the same command with and without a glob (cd "$D"x and
+// cd "$D"*), so the copy kept mustn't decide whether the shell may expand
+// it.
+func dedupeCommands(xs []Command) []Command {
+	at := map[string]int{}
+	var out []Command
+	for _, x := range xs {
+		k := commandKey(x)
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			out = append(out, x)
+			continue
+		}
+		if len(x.Globbed) == 0 {
+			continue
+		}
+		// A new slice: the kept copy's may be shared with other commands.
+		g := make([]bool, len(x.Globbed))
+		copy(g, x.Globbed)
+		for j, b := range out[i].Globbed {
+			if j < len(g) && b {
+				g[j] = true
+			}
+		}
+		out[i].Globbed = g
+	}
+	return out
 }
 
 func dedupe[T any](xs []T, key func(T) string) []T {

@@ -277,7 +277,9 @@ You must name one of two flags, and `alert set` refuses without one:
 
 - `--include-text` sends the session's label (its name, or else its working
   directory) and what it waits on: the question, or the tool and its
-  command. That text is cleaned of control characters, redacted of common
+  command. That text is cleaned of control characters and the other
+  characters that show as nothing, with no character keeping more than 30
+  combining marks, redacted of common
   secret shapes (`TOKEN=` and the like, `--password` and similar flags, an
   `Authorization:` header, and any unbroken run of 32 or more key-like
   characters), and cut to 200 characters.
