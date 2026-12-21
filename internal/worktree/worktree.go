@@ -473,6 +473,12 @@ func CreateSession(ctx context.Context, params CreateSessionParams) (sessionID, 
 // attach-lock guard, then the dirty guard, then teardown. Both guards refuse
 // before remover is called.
 func DestroySession(ctx context.Context, instanceRoot, sessionID string, force bool, gitInvoker GitInvoker, remover WorktreeRemover) (SessionLifecycleState, error) {
+	return destroySession(ctx, instanceRoot, sessionID, force, gitInvoker, remover, nil)
+}
+
+// destroySession is DestroySession, with the branch deleted through
+// proveAndDeleteBranch when prover is set and force isn't.
+func destroySession(ctx context.Context, instanceRoot, sessionID string, force bool, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
 	if gitInvoker == nil {
 		return SessionLifecycleState{}, errors.New("git invoker not configured")
 	}
@@ -565,6 +571,11 @@ func DestroySession(ctx context.Context, instanceRoot, sessionID string, force b
 		haveRepo = false
 	}
 
+	if haveRepo && prover != nil && !force {
+		state.BranchWarning = proveAndDeleteBranch(ctx, gitInvoker, repoPath, state.EffectiveBranchName(), prover)
+		haveRepo = false
+	}
+
 	if haveRepo {
 		// Delete the session branch. With force=false, use git branch -d which
 		// only succeeds when the branch is already merged; unmerged branches are
@@ -618,9 +629,101 @@ type BranchProver interface {
 }
 
 // DestroySessionProving is DestroySession without force, deleting the
-// session's branch only on a proof that loses nothing.
+// session's branch only on a proof that loses nothing, never by `git branch
+// -d`: that deletes a branch whose upstream holds its tip, which a branch
+// pushed and never merged has. The branch is deleted, with `git branch -D`,
+// when its tip is in origin's default branch as the clone's
+// refs/remotes/origin/<default> holds it (the default read from
+// refs/remotes/origin/HEAD, else prover's recorded default), or when prover
+// proves it. Otherwise it is kept and BranchWarning is prover's reason. The
+// worktree is removed either way, as DestroySession removes it.
 func DestroySessionProving(ctx context.Context, instanceRoot, sessionID string, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
-	return DestroySession(ctx, instanceRoot, sessionID, false, gitInvoker, remover)
+	if prover == nil {
+		return SessionLifecycleState{}, errors.New("branch prover not configured")
+	}
+	return destroySession(ctx, instanceRoot, sessionID, false, gitInvoker, remover, prover)
+}
+
+// proveAndDeleteBranch deletes branch in the repository at repoPath when
+// nothing is lost by it, and returns the warning for a branch it keeps or
+// fails to delete, or "".
+func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch string, prover BranchProver) string {
+	tip, err := gitLine(ctx, git, repoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	if err != nil || !fullCommitID(tip) {
+		return fmt.Sprintf("branch %s was not deleted: its tip can't be read", branch)
+	}
+	if !tipInOriginDefault(ctx, git, repoPath, tip, prover.RecordedDefaultBranch()) {
+		ok, kept := prover.ProveBranch(ctx, repoPath, branch, tip)
+		if !ok {
+			if kept == "" {
+				kept = fmt.Sprintf("branch %s was not deleted: nothing shows its commits are merged", branch)
+			}
+			return kept
+		}
+	}
+	cmd := git.CommandContext(ctx, "-C", repoPath, "branch", "-D", "--", branch)
+	var stderr bytes.Buffer
+	if cmd.Stderr == nil {
+		cmd.Stderr = &stderr
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Sprintf("branch %s holds only merged commits, but deleting it failed: %s", branch, gitFailure(err, stderr.String()))
+	}
+	return ""
+}
+
+// tipInOriginDefault reports whether tip is in the clone's remote-tracking
+// ref for origin's default branch. The default is the branch
+// refs/remotes/origin/HEAD names under refs/remotes/origin/, else recorded.
+// The branch's own upstream is never read, and a default ref that is itself
+// a symbolic ref shows nothing: it could name the branch being deleted.
+func tipInOriginDefault(ctx context.Context, git GitInvoker, repoPath, tip, recorded string) bool {
+	const prefix = "refs/remotes/origin/"
+	def := ""
+	if target, err := gitLine(ctx, git, repoPath, "symbolic-ref", "--quiet", prefix+"HEAD"); err == nil {
+		if name, ok := strings.CutPrefix(target, prefix); ok && name != "HEAD" {
+			def = name
+		}
+	}
+	if def == "" {
+		def = recorded
+	}
+	if def == "" || strings.HasPrefix(def, "-") || strings.ContainsAny(def, " \t\r\n") {
+		return false
+	}
+	ref := prefix + def
+	if err := git.CommandContext(ctx, "-C", repoPath, "symbolic-ref", "--quiet", ref).Run(); err == nil {
+		return false
+	}
+	return git.CommandContext(ctx, "-C", repoPath, "merge-base", "--is-ancestor", tip, ref).Run() == nil
+}
+
+// gitLine runs git in dir through git and returns its output's first line.
+func gitLine(ctx context.Context, git GitInvoker, dir string, args ...string) (string, error) {
+	cmd := git.CommandContext(ctx, append([]string{"-C", dir}, args...)...)
+	var out bytes.Buffer
+	if cmd.Stdout == nil {
+		cmd.Stdout = &out
+	}
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\n")
+	return line, nil
+}
+
+// fullCommitID reports whether s is a full SHA-1 or SHA-256 commit id.
+func fullCommitID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // StdGitInvoker is the production GitInvoker. Sibling of

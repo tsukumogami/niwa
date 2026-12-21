@@ -919,25 +919,57 @@ directory or no scripts for the event is a no-op.
 
 ## The worktree branch in git
 
-`niwa worktree destroy` does NOT unconditionally delete the `session/<id>`
-branch. The default uses `git branch -d`, which removes the branch only if it's
-already merged. If the branch has unmerged commits, niwa leaves it and prints a
-warning to stderr before the `session: destroyed` line, naming the manual
-deletion command.
+`niwa worktree destroy` removes the worktree and deletes its `session/<id>`
+branch only when deleting it loses nothing. It doesn't use `git branch -d`,
+which also deletes a branch whose upstream holds its tip, as a branch that was
+pushed and never merged has; and it can't tell that a squash-merged branch was
+merged. The branch is deleted, locally only, when one of these holds:
 
-To remove the branch regardless of merge status, pass `--force`:
+- its tip is in origin's default branch as the clone's
+  `refs/remotes/origin/<default>` has it, with the default read from
+  `refs/remotes/origin/HEAD` or else from the repository's branch in the
+  workspace configuration (a branch with no commits of its own is the usual
+  case). The branch's own upstream is never read;
+- a release recorded for that branch at that commit lets it go
+  ([release-by-proof.md](release-by-proof.md));
+- GitHub shows exactly one pull request in the repository the workspace
+  configuration names, whose head is that repository owner's branch of this
+  name (a fork's branch of the same name doesn't count), merged into the
+  default branch, with the tip in its last head. This is the same check
+  `niwa release add` makes. It only reads from GitHub and records nothing.
+
+Anything else keeps the branch: no pull request, several, one that's open or
+was closed without merging, a tip with commits the pull request doesn't hold, a
+repository that isn't on github.com, no GitHub login, or no answer from GitHub.
+The worktree is removed either way. A kept branch gets a warning on stderr,
+before the `session: destroyed` line, that says why and names the command
+that releases it:
+
+```bash
+niwa release add <instance> --repo <repo> --branch session/<id> --pr <number>
+```
+
+`niwa release add` refuses to run inside an instance or from a dispatched
+session, so run it from a person's shell outside the workspace's instances,
+such as the workspace root. A later removal of the instance then lets the
+branch go.
+
+This proof is `niwa worktree destroy`'s alone. The rollback of a worktree
+whose creation failed, the hook teardown and the reap sweep still delete the
+branch with `git branch -d`.
+
+To remove the branch regardless of merge status, pass `--force`, which deletes
+it with `git branch -D` as before:
 
 ```bash
 niwa worktree destroy <id> --force
 ```
 
-To clean up branches by hand after reviewing the work, from inside the repo
-(not the worktree):
+To list the worktree branches a clone still has, from inside the repo (not
+the worktree):
 
 ```bash
-git branch -d session/<id>    # safe: fails if unmerged
-git branch -D session/<id>    # unsafe: deletes regardless
-git branch --list 'session/*' # list all worktree branches
+git branch --list 'session/*'
 ```
 
 ## Command reference

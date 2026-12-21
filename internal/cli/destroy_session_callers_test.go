@@ -110,6 +110,23 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 			name := fn.Name.Name
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
+				if ok && isSelector(call.Fun, "worktree", "DestroySessionProving") {
+					// `niwa worktree destroy` without --force: the swept
+					// call, with no force argument and a branch prover
+					// after the remover. Only that destroy proves.
+					found[name]++
+					pos := fset.Position(call.Pos())
+					if name != "destroyOneWorktree" {
+						t.Errorf("%s: %s calls DestroySessionProving; only destroyOneWorktree proves a branch before deleting it", pos, name)
+						return true
+					}
+					if len(call.Args) != 6 || !isIdent(call.Args[3], "swept") || !isIdent(call.Args[4], "swept") {
+						t.Errorf("%s: destroyOneWorktree's DestroySessionProving call does not pass the swept worktree as git invoker and remover", pos)
+						return true
+					}
+					swept++
+					return true
+				}
 				if !ok || !isSelector(call.Fun, "worktree", "DestroySession") {
 					return true
 				}

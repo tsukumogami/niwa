@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
@@ -105,16 +106,35 @@ func TestWorktreeBranchProver_MergedPullRequestProves(t *testing.T) {
 func TestWorktreeBranchProver_RecordedReleaseProves(t *testing.T) {
 	f := &stubProofForge{listErr: errors.New("must not be called")}
 	rel := release.Release{
-		Item:   release.Item{Repo: "group/widget", Kind: release.KindBranch, Name: proofBranch},
-		Commit: proofTip,
-		Proof:  "https://github.com/acme/widget/pull/7",
+		Item:       release.Item{Repo: "group/widget", Kind: release.KindBranch, Name: proofBranch},
+		Commit:     proofTip,
+		Proof:      "https://github.com/acme/widget/pull/7",
+		Checked:    true,
+		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{"test"}},
+		ReleasedAt: time.Now(),
 	}
-	ok, kept := proveTestBranch(newTestProver(f, "", "", rel))
+	home, root := t.TempDir(), t.TempDir()
+	prevHome := userHomeDir
+	userHomeDir = func() string { return home }
+	t.Cleanup(func() { userHomeDir = prevHome })
+	p := newTestProver(f, "", "", rel)
+	p.root = root
+	ok, kept := proveTestBranch(p)
 	if !ok {
 		t.Fatalf("a recorded release kept the branch: %s", kept)
 	}
 	if len(f.listed) != 0 {
 		t.Errorf("asked GitHub %v with a recorded release", f.listed)
+	}
+	// As in every removal a release lets an item go in, the removal record
+	// is written before the branch is deleted.
+	recs, err := release.Removals(home, root, time.Now().Add(time.Minute), "inst")
+	if err != nil || len(recs) != 1 || len(recs[0].Released) != 1 || recs[0].Released[0].Item.Name != proofBranch {
+		t.Errorf("removal records %+v (%v); want one naming %s", recs, err, proofBranch)
+	}
+	p.takeBack(&strings.Builder{})
+	if recs, _ := release.Removals(home, root, time.Now().Add(time.Minute), "inst"); len(recs) != 0 {
+		t.Errorf("takeBack left removal records %+v", recs)
 	}
 	// A release pinned to another commit doesn't apply.
 	rel.Commit = proofHead

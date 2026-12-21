@@ -28,8 +28,8 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
   # ---------------------------------------------------------------------
   # Destroy by session id, merged branch: the whole worktree goes.
   #
-  # The worktree's branch carries no commits of its own, so it is already
-  # merged into what the clone has checked out and `git branch -d` removes it.
+  # The worktree's branch carries no commits of its own, so its tip is in
+  # the clone's refs/remotes/origin/<default> and destroy deletes it.
   # The destroyed line is the enriched, session-resolved one -- it names the
   # worktree id, its repo and its path, because a caller who asked by session
   # needs to be told which worktrees of which instance went.
@@ -84,8 +84,9 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
   # Destroy by session id, unmerged branch: the worktree goes, the branch
   # stays, and the command still succeeds.
   #
-  # A commit inside the worktree puts the branch ahead of the clone, so
-  # `git branch -d` refuses. That refusal is not a failure of the teardown:
+  # A commit inside the worktree puts the branch ahead of origin's default
+  # branch, and the repository isn't on github.com, so no merged pull
+  # request can prove it. Keeping it is not a failure of the teardown:
   # the directory is removed and the record ends, the branch is kept so the
   # work is not discarded, one warning says so on stderr, and the exit code
   # is 0. Exactly one warning, because exactly one worktree was kept.
@@ -128,7 +129,8 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
     And the session worktree directory does not exist
     # The commits are still reachable, and the developer was told once.
     And the last worktree branch exists in repo "app" of the dispatch instance
-    And the error output has exactly one line containing "unmerged commits remain"
+    And the error output has exactly one line containing "was not deleted"
+    And the error output has exactly one line containing "niwa release add"
     # What teardown must not touch.
     And the session mapping exists for session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     And the dispatch instance still exists
