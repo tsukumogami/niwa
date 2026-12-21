@@ -1174,18 +1174,28 @@ directory), whatever members they name, since the gate doesn't read the
 archive. One that may extract outside it (`tar -P`, `unzip -:`) or that the
 gate can't read counts anywhere. `git checkout` and `git restore` of a path
 write any listed name at or below it (`git checkout other -- .`); `git restore
---staged` alone writes no file. A `dd of=` or `sed -i` target and a zsh
+--staged` alone writes no file. A `git checkout` word before `--` names the
+branch or commit, and so does the first of several words with no `--`. A lone
+word is a path when it's a listed name or a word no ref can be: `.`, `..`,
+one ending in `/`, or one starting with `./`, `../` or `/`. So `git checkout .
+&& sh merge-exec.sh` counts, as `git checkout -- merge-exec.sh` does, and
+`git checkout main` doesn't. A `dd of=` or `sed -i` target and a zsh
 redirection whose brace expansion names the script (`> "$D"/merge-exec.s{h,}`),
 in a directory known only at run time, count by file name. A write through `~`
 run through `"$HOME"` counts, as the two are the same directory.
 
+A copy, move or link into a directory known only at run time that may bring a
+listed name (`cp -r /tmp/x "$D"`, `rsync -a /tmp/x/ "$D"/`,
+`cp /tmp/x/merge-exec.sh "$D"/`) counts for a run through a directory known
+only at run time (`sh "$D"/merge-exec.sh`), and not for a run the gate can
+place: `cp merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script away and
+stays a plain run.
+
 Some writes onto a listed name still aren't read as writes, and the run after
-them is matched as a plain run of the listed script: a copy into a directory
-known only at run time (`cp /tmp/x/merge-exec.sh "$D"/`), since `cp
-merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script away and must stay
-a plain run; a branch switch (`git checkout other`, `git switch`), `git reset
---hard`, `git merge`, `git pull`, `git stash`, `git apply` and `patch`; and
-other archive programs (`7z`, `cpio`, `ditto`, `pax`).
+them is matched as a plain run of the listed script: a branch switch (`git
+checkout other`, `git switch`), `git checkout -f`, `git reset --hard`, `git
+merge`, `git pull`, `git stash`, `git apply` and `patch`; and other archive
+programs (`7z`, `cpio`, `ditto`, `pax`).
 
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
