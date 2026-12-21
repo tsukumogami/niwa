@@ -44,7 +44,7 @@ func decideHomeWrite(t *testing.T, cmd, dir string, env PathEnv, b Binding) Verd
 	o.Home = env.Home
 	o.HomeOf = LookupHome
 	r := shellops.Classify(cmd, o)
-	ws := append(append([]shellops.WriteTarget{}, r.Writes...), GlobWrites(r.Commands)...)
+	ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
 	e := env
 	e.Cwd = dir
 	ops := ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, e)
