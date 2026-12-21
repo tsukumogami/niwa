@@ -10,14 +10,16 @@ import (
 // TestPipeIntoFuncAndEval covers pipe input reaching the body of a function
 // the line defines, when the function is called in a pipe stage, and the
 // text eval runs. Each line must get the verdict and rule of the plain line
-// it stands for, which is never none, with both host shell hints and in all
-// three kinds of session. As in a group, only the first command run reads
-// the input and a later one reads what was left, as unknown text. Harmless
-// lines, and a function that calls itself, stay at none.
+// it stands for, which is never none, with both host shell hints and in five
+// sessions, one of them granted every authority. As in a group, only the
+// first command run reads the input, and a later one gets both readings of
+// what was left: the input's text and unknown text. Harmless lines, and a
+// function that calls itself, stay at none.
 func TestPipeIntoFuncAndEval(t *testing.T) {
 	const (
 		merge   = "echo gh pr merge 1 | sh"
 		unknown = `echo "$Y" | sh`
+		both    = `echo gh pr merge 1 | sh; echo "$Y" | sh`
 	)
 	rows := []struct{ line, like string }{
 		{"f() { sh; }; echo gh pr merge 1 | f", merge},
@@ -26,15 +28,15 @@ func TestPipeIntoFuncAndEval(t *testing.T) {
 		{"f() { g; }; g() { sh; }; echo gh pr merge 1 | f", merge},
 		{"a() { b; }; b() { c; }; c() { d; }; d() { e; }; e() { sh; }; echo gh pr merge 1 | a", merge},
 		{"f() { sh; }; echo gh pr merge 1 | (f)", merge},
-		{"f() { sh; }; echo gh pr merge 1 | { cd d && f; }", unknown},
+		{"f() { sh; }; echo gh pr merge 1 | { cd d && f; }", both},
 		{`f() { sh; }; echo "$Y" | f`, unknown},
-		{"f() { cat; sh; }; echo gh pr merge 1 | f", unknown},
-		{"f() { while read l; do sh; done; }; echo gh pr merge 1 | f", unknown},
+		{"f() { cat; sh; }; echo gh pr merge 1 | f", both},
+		{"f() { while read l; do sh; done; }; echo gh pr merge 1 | f", both},
 		{"echo gh pr merge 1 | eval sh", merge},
 		{"echo gh pr merge 1 | (eval sh)", merge},
 		{"echo gh pr merge 1 | { eval sh; }", merge},
 		{`echo "$Y" | eval sh`, unknown},
-		{"echo gh pr merge 1 | eval 'cat; sh'", unknown},
+		{"echo gh pr merge 1 | eval 'cat; sh'", both},
 		{"f() { eval sh; }; echo gh pr merge 1 | f", merge},
 	}
 	harmless := []string{
@@ -51,7 +53,9 @@ func TestPipeIntoFuncAndEval(t *testing.T) {
 	}
 	sessions := []Binding{
 		bound(authority.Autonomous, ""),
+		bound(authority.Autonomous, "", allAuthorities...),
 		notDispatched(false),
+		notDispatched(true),
 		unusable(authority.ReasonRecordMissing),
 	}
 	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
@@ -69,7 +73,9 @@ func TestPipeIntoFuncAndEval(t *testing.T) {
 			for i, b := range sessions {
 				want := Decide(in(row.like), p, binder(b), "default")
 				got := Decide(in(row.line), p, binder(b), "default")
-				if want.Verdict == VerdictNone {
+				// The session granted every authority (1) lets a plain merge
+				// through; every other one stops it.
+				if want.Verdict == VerdictNone && i != 1 {
 					t.Fatalf("%s session %d: %q gets none", shell, i, row.like)
 				}
 				if got.Verdict != want.Verdict || got.Rule != want.Rule {

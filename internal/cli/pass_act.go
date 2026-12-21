@@ -202,7 +202,10 @@ func changedReason(diffs []string) string {
 // policy, the pass's first process listing, and where kept units are
 // recorded.
 type passActor struct {
-	ctx     context.Context
+	ctx context.Context
+	// passCtx, when set, is the pass's own context while ctx is a unit's
+	// budget: the unit is judged under ctx and acted on under passCtx.
+	passCtx context.Context
 	root    string
 	jobsDir string
 	// now is the pass's one clock reading, the rule's Policy.Now.
@@ -490,7 +493,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// could lose a keep, so it counts as not reached and stays. An
 		// acting pass gets the unreached verdict too, to count it.
 		out.outcome.Reason, out.outcome.Reach = "its sessions' facts could not be read in time", reachCut
-		out.judged = &unitVerdict{Name: name}
+		out.judged = &unitVerdict{Name: name, OutOfTime: outOfTimeSessionFacts}
 		return out
 	}
 	unit.Sessions = sessions
@@ -552,16 +555,37 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	out.outcome.Checks = verdict.Checks
 	out.outcome.Marked = unit.Marked
 	out.outcome.Judged = true
-	if a.ctx.Err() != nil && verdict.Kind != removal.Reap {
-		// The deadline cut the evaluation short: the unit keeps, and counts
-		// as cut short in its unit record and the not-reached count.
+	ranOut := ""
+	if a.ctx.Err() != nil {
+		// The unit's budget, or the pass's deadline, ended during its
+		// judgment: the unit keeps, whatever the verdict says, and counts as
+		// cut short in its unit record and the not-reached count. It is
+		// never acted on, in either mode.
 		out.outcome.Reach = reachCut
+		ranOut = string(verdict.OutOfTime)
+		if ranOut == "" {
+			ranOut = outOfTimeAfterChecks
+		}
+		if verdict.Kind == removal.Reap {
+			verdict.Kind = removal.Keep
+			verdict.Checks = append([]removal.Check{{Name: removal.CheckName(ranOut), Class: removal.KeepCouldNotCheck,
+				Evidence: "the unit's time ran out before its judgment finished"}}, verdict.Checks...)
+			out.outcome.Checks = verdict.Checks
+		}
 	}
 	if a.verdictOnly {
-		// A unit the deadline cut short mid-evaluation has a verdict built
-		// from checks that didn't finish: it counts as not reached.
-		out.judged = &unitVerdict{Name: name, Reached: a.ctx.Err() == nil, Verdict: verdict, Over: over}
+		// A unit cut short mid-evaluation has a verdict built from checks
+		// that didn't finish: it counts as not reached, naming the check
+		// that ran out of time.
+		out.judged = &unitVerdict{Name: name, Reached: ranOut == "", Verdict: verdict, Over: over, OutOfTime: ranOut}
 		return out
+	}
+	if a.passCtx != nil {
+		// The unit's budget bounds its judgment, not its removal: the gate,
+		// the flip, the removal and the on-reap command run under the
+		// pass's deadline, as before units had budgets, so the budget never
+		// cuts a removal part-way. A unit whose budget ended is kept above.
+		a.ctx = a.passCtx
 	}
 	if verdict.Kind != removal.Reap {
 		first, _ := verdict.First()
@@ -1186,8 +1210,13 @@ func listedSessionReason(owners []workspace.SessionMapping, rows []claudeSession
 func (a *passActor) claudeListing() ([]claudeSessionRow, error) {
 	s := a.sessions
 	if !s.listed {
-		s.listed = true
-		s.rows, s.err = listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
+		rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
+		if err != nil && a.ctx.Err() != nil {
+			// The unit's own budget ended the listing: a later unit, with
+			// time of its own, lists again rather than inherit the failure.
+			return rows, err
+		}
+		s.listed, s.rows, s.err = true, rows, err
 	}
 	return s.rows, s.err
 }

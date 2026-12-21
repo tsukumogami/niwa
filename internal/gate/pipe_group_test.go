@@ -11,13 +11,16 @@ import (
 // subshell, a { } group or another compound command (a loop, if or case).
 // Each line must get the verdict and rule of the plain line it stands for,
 // which is never none, with both host shell hints and in all three kinds of
-// session. Only the first command run is given the input; a later one, or
-// any command in a loop, reads whatever is left, which is taken as unknown
-// text. Harmless lines stay at none.
+// session, one of them granted every authority. Only the first command run
+// is given the input; a later one, or any command in a loop, reads some part
+// of it or none, so it gets both readings: the input's text as it stands,
+// and unknown text. A process substitution's commands read their input the
+// same way. Harmless lines stay at none.
 func TestPipeIntoGroup(t *testing.T) {
 	const (
 		merge   = "echo gh pr merge 1 | sh"
 		unknown = `echo "$Y" | sh`
+		both    = `echo gh pr merge 1 | sh; echo "$Y" | sh`
 	)
 	rows := []struct{ line, like string }{
 		{"echo gh pr merge 1 | (sh)", merge},
@@ -27,22 +30,29 @@ func TestPipeIntoGroup(t *testing.T) {
 		{"echo gh pr merge 1 | { (sh); }", merge},
 		{`echo "$Y" | (sh)`, unknown},
 		{`echo "$Y" | { sh; }`, unknown},
-		{"echo gh pr merge 1 | (cat; sh)", unknown},
-		{"echo gh pr merge 1 | { read x; sh; }", unknown},
-		{"echo gh pr merge 1 | (cd d && sh)", unknown},
-		{"echo gh pr merge 1 | { cd d; sh; }", unknown},
+		{"echo gh pr merge 1 | (cat; sh)", both},
+		{"echo gh pr merge 1 | (true; sh)", both},
+		{"echo gh pr merge 1 | { read x; sh; }", both},
+		{"echo gh pr merge 1 | (cd d && sh)", both},
+		{"echo gh pr merge 1 | { cd d; sh; }", both},
 		{"echo gh pr merge 1 | (cat) | sh", unknown},
 		{"(sh) <<EOF\ngh pr merge 1\nEOF", merge},
-		{"echo gh pr merge 1 | while read l; do sh; done", unknown},
+		{"echo gh pr merge 1 | while read l; do sh; done", both},
 		{"echo gh pr merge 1 | while read l; do $l; done", unknown},
-		{"echo gh pr merge 1 | until false; do sh; done", unknown},
-		{"echo gh pr merge 1 | for x in a; do sh; done", unknown},
-		{"echo gh pr merge 1 | select x in a; do sh; done", unknown},
-		{"echo gh pr merge 1 | if true; then sh; fi", unknown},
+		{"echo gh pr merge 1 | until false; do sh; done", both},
+		{"echo gh pr merge 1 | for x in a; do sh; done", both},
+		{"echo gh pr merge 1 | select x in a; do sh; done", both},
+		{"echo gh pr merge 1 | if true; then sh; fi", both},
 		{"echo gh pr merge 1 | if sh; then :; fi", merge},
 		{"echo gh pr merge 1 | case x in *) sh;; esac", merge},
-		{"echo gh pr merge 1 | case x in a) :;& *) sh;; esac", unknown},
+		{"echo gh pr merge 1 | case x in a) :;& *) sh;; esac", both},
 		{`echo "$Y" | while read l; do sh; done`, unknown},
+		{"echo gh pr merge 1 > >(sh)", merge},
+		{"echo gh pr merge 1 > >(cat; sh)", both},
+		{"echo gh pr merge 1 > >(true; sh)", both},
+		{"echo gh pr merge 1 | tee >(cat; sh)", both},
+		{"echo gh pr merge 1 | cat <(true; sh)", both},
+		{"echo gh pr merge 1 | cat <(true; python3)", `echo gh pr merge 1 | python3; echo "$Y" | python3`},
 	}
 	harmless := []string{
 		"echo x | (cd d && make)",
@@ -56,7 +66,9 @@ func TestPipeIntoGroup(t *testing.T) {
 	}
 	sessions := []Binding{
 		bound(authority.Autonomous, ""),
+		bound(authority.Autonomous, "", allAuthorities...),
 		notDispatched(false),
+		notDispatched(true),
 		unusable(authority.ReasonRecordMissing),
 	}
 	for _, shell := range []string{"/bin/bash", "/bin/zsh"} {
@@ -74,7 +86,9 @@ func TestPipeIntoGroup(t *testing.T) {
 			for i, b := range sessions {
 				want := Decide(in(row.like), p, binder(b), "default")
 				got := Decide(in(row.line), p, binder(b), "default")
-				if want.Verdict == VerdictNone {
+				// The session granted every authority (1) lets a plain merge
+				// through; every other one stops it.
+				if want.Verdict == VerdictNone && i != 1 {
 					t.Fatalf("%s session %d: %q gets none", shell, i, row.like)
 				}
 				if got.Verdict != want.Verdict || got.Rule != want.Rule {

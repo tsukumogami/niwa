@@ -388,6 +388,25 @@ func TestRetaskStubModelsCopyRule(t *testing.T) {
 	})
 }
 
+// ownFlagNames lists the flags c defines itself, in the order its flag set
+// visits them. Executing a command through rootCmd changes that set for good:
+// cobra merges the root's persistent flags into it and adds its own --help.
+// So a test that executes c, run a second time in the same process (go test
+// -count=2), would see flags the first run left behind. A merged flag is the
+// root's own *pflag.Flag, and cobra marks the help flag it adds with
+// FlagSetByCobraAnnotation, so both are skipped by identity and mark, not by
+// name: a flag c defined under either name would still be listed.
+func ownFlagNames(c *cobra.Command) []string {
+	var names []string
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		if rootCmd.PersistentFlags().Lookup(f.Name) == f || len(f.Annotations[cobra.FlagSetByCobraAnnotation]) > 0 {
+			return
+		}
+		names = append(names, f.Name)
+	})
+	return names
+}
+
 func TestRetaskCommandSurface(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
 	found := false
@@ -399,8 +418,7 @@ func TestRetaskCommandSurface(t *testing.T) {
 	if !found {
 		t.Fatal("retask is not registered on the root command")
 	}
-	var flags []string
-	retaskCmd.Flags().VisitAll(func(f *pflag.Flag) { flags = append(flags, f.Name) })
+	flags := ownFlagNames(retaskCmd)
 	if !slices.Equal(flags, []string{retaskInterruptFlag, retaskJSONFlag}) {
 		t.Errorf("retask defines flags %q; it takes only --%s and --%s", flags, retaskInterruptFlag, retaskJSONFlag)
 	}
