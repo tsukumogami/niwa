@@ -194,6 +194,11 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// pipeOut is what the pipeline pipeOutOf writes, handed up by
+	// walkBinary to the | whose left side it is, so that | doesn't work it
+	// out again from the first stage on.
+	pipeOutOf *syntax.BinaryCmd
+	pipeOut   *stdin
 }
 
 func newClassifier(opts Options) *classifier {
@@ -1747,9 +1752,23 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
 		c.captured++
+		c.pipeOutOf = nil
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
 		c.captured--
-		out := c.pipeOutput(b.X, sc, in)
+		// The parser nests a pipeline to the left: when the left side is a
+		// pipeline its walk just worked out what it writes, from the same
+		// scope and input, and handed it up. Otherwise (a walk cut short)
+		// it is worked out here.
+		var out *stdin
+		if xb, ok := b.X.Cmd.(*syntax.BinaryCmd); ok && xb == c.pipeOutOf && c.pipeOut != nil {
+			out = c.pipeOut
+		} else {
+			out = c.pipeOutput(b.X, sc, in)
+		}
+		c.pipeOutOf, c.pipeOut = nil, nil
+		// What this pipeline writes, for a | above it, from the scope as it
+		// stands before the last stage's walk.
+		mine := c.pipeOutput(b.Y, sc, out)
 		last := c.copy(sc)
 		c.walkStmt(b.Y, last, depth, via, out)
 		// zsh runs a pipeline's last command in this shell (bash does
@@ -1760,6 +1779,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()
 		}
+		c.pipeOutOf, c.pipeOut = b, mine
 	default:
 		// The left of && and || is a condition: a list there is no chain.
 		c.cond++
@@ -1875,11 +1895,12 @@ func execRedirect(s *syntax.Stmt) bool {
 // the paths it searches (findPaths), and a filter stage after it (sort,
 // grep, head, tee, ...) passes them on: in is what the stage reads.
 func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
-	// The parser nests a pipeline to the left, and each | works out its
-	// left side's output again from the first stage on, so a pipeline of n
-	// stages evaluates about n*n/2 stages' words: they are counted, and
-	// once the budget trips nothing more is worked out.
-	if c.tripped {
+	// walkBinary hands each pipeline's output up to the | above it, so this
+	// runs once per stage. Where a walk was cut short it goes back through
+	// the earlier stages: each stage, whatever its kind, and each stage's
+	// words are counted, and once the budget trips nothing more is worked
+	// out.
+	if c.tripped || !c.step() {
 		return &stdin{literal: false}
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
@@ -1891,6 +1912,15 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	if !c.charge(len(call.Args)) {
 		return &stdin{literal: false}
+	}
+	// A brace expansion can make many words of one: the stage's walk has
+	// expanded them once already, and what it writes is taken as unknown
+	// rather than expanding them again. Unknown text read by a shell is
+	// unresolved, as the expanded text would be at best.
+	for _, w := range call.Args {
+		if v, active, _ := c.wordParts(w, sc); hasBraceExpansion(v, active) {
+			return &stdin{literal: false}
+		}
 	}
 	argv := c.evalArgs(call.Args, sc)
 	if len(argv) == 0 || !argv[0].literal {
