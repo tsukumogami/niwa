@@ -72,6 +72,12 @@ func TestZshExtendedGlobRunTimeDirNames(t *testing.T) {
 		{`"$D"/merge-exec.^x x`, `./merge-exec.* x`},
 		{`$D/gi^x push --force origin main`, `./gi* push --force origin main`},
 	}, nil)
+	wantGlobGroupNone(t, []string{
+		`sh "$D"/notes.^x`,
+		`bash $D/setup.sh~1`,
+		`"$D"/build~x --release`,
+		`$D/bin/fmt#x -l .`,
+	}, nil)
 }
 
 // TestZshExtendedGlobOperandsReadLiteral: a word that is a glob only through

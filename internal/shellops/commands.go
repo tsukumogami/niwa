@@ -1977,10 +1977,16 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if !w.literal {
 		// $D/merge*.sh: a glob in a directory known only at run time
 		// reads by its file-name part as the same glob in a literal
-		// directory does.
+		// directory does, and so does a file-name part that is a pattern
+		// only under EXTENDED_GLOB ($D/gi^x).
 		var runTimeGlob []Kind
-		if w.glob && w.baseLit && strings.Contains(w.val, NonLiteral) {
-			runTimeGlob = c.globCouldBe(w.pattern())
+		if w.baseLit && strings.Contains(w.val, NonLiteral) {
+			switch {
+			case w.glob:
+				runTimeGlob = c.globCouldBe(w.pattern())
+			case w.xpat != "":
+				runTimeGlob = c.globCouldBe(w.xpat)
+			}
 		}
 		switch {
 		case w.glob && !strings.Contains(w.val, NonLiteral):
@@ -2862,6 +2868,11 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
 	case op.baseLit:
+		// Under EXTENDED_GLOB the file-name part may be a pattern
+		// ($D/merge-exec.^x), matched as a run-time-directory glob is.
+		if op.xpat != "" && c.globCouldBeScript(op.xpat) {
+			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
+		}
 		if c.scriptWritten(op, sc) {
 			c.unresolved(ReasonWrittenScript, c.catalog(), argvW, sc, via)
 		}
