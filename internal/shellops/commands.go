@@ -1644,10 +1644,12 @@ var shells = map[string]dialect{
 
 // shellAliases are other names of the shells above: the restricted rbash,
 // rksh and rzsh, which run the same commands bar a few builtins, and the
-// pdksh family, read in bash's grammar as ksh is.
+// pdksh family, read in bash's grammar as ksh is, and the static builds and
+// mksh's release names (mksh-R59 once its version is cut off).
 var shellAliases = map[string]string{
 	"rbash": "bash", "rksh": "ksh", "rzsh": "zsh",
 	"oksh": "ksh", "loksh": "ksh", "pdksh": "ksh", "lksh": "ksh",
+	"bash-static": "bash", "zsh-static": "zsh", "mksh-static": "mksh", "mksh-r": "mksh",
 }
 
 // shellDialect returns the grammar a shell's text is read in, when base
@@ -1679,6 +1681,15 @@ func isDigit(b byte) bool { return '0' <= b && b <= '9' }
 func isShell(base string) bool {
 	_, ok := shellDialect(base)
 	return ok
+}
+
+// IsShell reports whether a command's file name (the last part of its
+// path) names a POSIX shell the classifier reads text for: sh, bash, zsh,
+// the ksh family and the others in shells, their restricted and static
+// names, and any of them with a version after it. The gate fails such a
+// command safe when its policy can't load, since it can run a script.
+func IsShell(name string) bool {
+	return isShell(foldName(name))
 }
 
 // foreignShells take -c text, a script or stdin that mvdan/sh can't parse.
