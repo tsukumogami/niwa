@@ -633,21 +633,25 @@ func TestUnmatchedBracesLinear(t *testing.T) {
 
 // TestLauncherUnlistedOptionsBounded covers a launcher line made of options
 // its row doesn't list. Each is read both as a flag and as taking the next
-// word, so the walk must visit each of its states once, and a reading that
-// starts another launcher must count against the step budget. A walk that
-// replays the rest of the line per option takes seconds on either line.
+// word, so the walk must visit each of its states once, and the rest of the
+// line each reading hands on (another launcher, or any command) must count
+// against the step budget. A walk that replays the rest of the line per
+// option, or classifies each reading's command uncounted, takes seconds.
 func TestLauncherUnlistedOptionsBounded(t *testing.T) {
 	for _, cmd := range []string{
 		"uv run " + strings.Repeat("-Z ", 8000) + "rm -f .claude/settings.json",
 		"uv run " + strings.Repeat("-a uv ", 4000) + "run rm -f .claude/settings.json",
 		"uv run " + strings.Repeat("-Z ", (MaxInput-40)/3) + "rm -f .claude/settings.json",
 		"uv run " + strings.Repeat("-a uv ", (MaxInput-40)/6) + "run rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a x ", (MaxInput-40)/5) + "rm -f .claude/settings.json",
+		"poetry run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
 	} {
 		r, cpu, _ := classifyCost(t, cmd, testOpts())
 		if cpu > classifyCPUBound/10 {
-			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[7:12], cpu, classifyCPUBound/10)
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound/10)
 		}
-		t.Logf("%q...: %v CPU, %q", cmd[7:12], cpu, summary(r))
+		t.Logf("%q... (%d bytes): %v CPU, %q", cmd[:16], len(cmd), cpu, summary(r))
 	}
 }
 
