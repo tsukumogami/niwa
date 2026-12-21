@@ -2186,11 +2186,62 @@ whose count isn't a literal number, one under a condition or in an `&&` or
 after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
 nothing binds `$@`, a loop with no `in` list writes the match.
 
-The gate doesn't follow a `shift` in a loop or in a pipeline: after one, it
-no longer knows the parameters, and a write of one isn't checked against
-the words the shell was given. Nor is a write of a parameter without a known
-place once a loop's body has copied it to another variable (`g=$f`) or a
-command substitution has changed it (`$(basename "$1")`).
+A `shift` or `set` in a loop or a pipeline leaves the parameters without a
+known place after it, as the loop may not run: `sh -c 'for x in a b; do
+shift; done; rm -f "$1"' sh a .niwa/x` checks both words. So does any
+command that may change them that the gate doesn't follow: `source` and
+`.`, `eval`, `trap`, an alias, a precommand word such as `builtin` or
+`command`, a command name known only at run time, and zsh's `read` into
+`argv`. A program can't change them, and a function the line defines gets
+parameters of its own for its call, so neither moves them. The gate doesn't
+check a write of a parameter once a loop's body has copied it to another
+variable (`g=$f`) or a command substitution has changed it (`$(basename
+"$1")`).
+
+A call to a function the line defines binds the call's words to the body's
+positional parameters the same way, so `f() { rm -f "$1"; }; f
+.claude/settings.json` is denied as `rm -f .claude/settings.json` is, and
+so are `"$2"`, `"$@"`, a loop with no `in` list, a `shift` and a parameter
+passed on to another function the line defines (`f() { g "$1"; }`). A gap,
+a word without a known place and a glob work as they do for `-c` text. The
+body is read with its words only when it could write a parameter: a body
+that only reads one (`die() { echo "$2" >&2; exit "$1"; }`) is read as
+before, and so is a call with no literal or glob word after its name. The
+gate decides that from the body and the functions it passes a parameter on
+to, once for each set of variables the call sees, whatever directory it
+runs in. Every call is read with its own words: a call after another, or
+after a `cd` to a directory known only at run time, is checked as the first
+is (`f x; f .claude/settings.json`). `set --`, `set -` with words, and `set` with a
+first word that isn't an option replace the parameters, on the line, in a
+function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
+is denied, and its new words are bound as a call's are. These leave the
+parameters without a known place: a `set` with an option word known only
+at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one that isn't a
+plain command (in an `&&` or `||` list, a pipeline, a condition, a loop or a
+subshell), and every `set` on a line that defines a function named `set`
+anywhere, before or after it, in a function body or another shell's text
+included. Two of the ones that may not run still bind their words: one
+where nothing has bound the parameters yet, since they're empty there and
+its words are all a read could find (`true && set -- .claude/settings.json;
+rm -f "$1"` is denied, and so is the same with the `set` in an `if` or a
+loop), and one whose words start with `"$@"` while every parameter has a
+known place (`[ "$W" = none ] || set -- "$@" --worker "$W"`), which keeps
+them and adds its own. Once every parameter has a known place, `"$@"` is
+each of them in turn, a gap read as `"$2"` would be. A read of a parameter
+after any of the others may be any of the words the call or the shell was
+given, the words the parameters held before it, or any literal or glob
+word that `set` gives, and each is checked in its place: `f() { false &&
+set -- x; rm -f "$1"; }; f .claude/settings.json` is denied, and so is
+`set -- .claude/settings.json; true && set -- x; rm -f "$1"`. A `shift`
+the gate doesn't follow leaves the words it may have moved the same way,
+and a word of unknown count among a `set`'s words leaves the words after
+it (`set -- $X .claude/settings.json; rm -f "$2"`). A function
+defined after such a `set` reads its call's words, not the `set`'s, so `f
+notes.txt` there checks only `notes.txt`; but where the `set` left the
+parameters without a known place and the line also reads one outside the
+function body, the body's `"$1"` is checked against the `set`'s words too.
+`command f` runs a program named `f`, not the line's function, so it
+binds nothing.
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
