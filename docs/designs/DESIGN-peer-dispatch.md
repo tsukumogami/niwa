@@ -264,8 +264,9 @@ instance no dispatch made (see "First" below). A dispatch from a
 plain terminal, outside any agent session, has no launcher: it makes a
 parentless session whether or not it passes `--no-parent`, writes
 `relation: "parentless"` with empty parent fields, and is capped by the root
-share as today. That includes a person at a terminal inside a dispatched
-instance, whose dispatch today takes that instance's dispatch as parent.
+share as today. A person at a terminal inside a worker's instance gets this
+only if it falls out of the build for free; nothing here is designed for it
+(PRD R3).
 
 **At launch, the check stays and reads the launcher's root record.** A
 `--no-parent` dispatch goes through `callerCap` and `CapByDispatcher`, then
@@ -328,15 +329,15 @@ carrier can't pass the right itself on. For a `--no-parent` dispatch from an
 identified launcher, `passOnCaller` lets the request through and
 `passOnDispatcher` checks each right against `Held` plus `PassOn` from the
 cap built from the launcher's root record: an authority it holds or may pass
-on (R16a). Anything else is refused with `past-dispatcher`. A child dispatch
-from an identified session is still refused `person-only`, and a dispatch
-from an agent session niwa can't identify `caller-unplaced`. Whether a
-session that received the right this way may give it again, at launch, to a
-parentless session of its own is an open question for the owner, answered
-before step 1 is built. Allowing it needs nothing new; refusing it needs a
-mark on each pass-on entry saying it was a launch gift, since today an entry
-holds only `authority` and `since` and can't tell a launch gift from a right
-a person gave. The answer decides whether that mark is added.
+on (R16a). Anything else is refused with `past-dispatcher`. A dispatch from an
+agent session niwa can't identify is still refused `caller-unplaced`. A
+session that received the right at launch holds it in its own root record's
+`PassOn`, so its own `--no-parent --pass-on` dispatch passes the same check:
+the right runs down a line of parentless successors, each launch bounded by
+what the giver holds or may pass on, inside the ceiling, and this needs
+nothing new. For a child dispatch the design neither blocks nor enables the
+right: `passOnCaller`'s `person-only` refusal stays as it is today, the
+simplest build, and the owner accepts that.
 
 **After launch, the live walk stops at the session.** `dispatchersOf` in
 `internal/cli/grant_resolve.go` is the one function that lists the dispatches
@@ -1190,8 +1191,9 @@ session hides nothing about where it came from. A launcher niwa can't place is
 recorded as `stripped`, as for a child.
 
 **Who may start one.** Any session allowed to dispatch may start a parentless
-session, and only a person can act on it afterwards. The owner chose that,
-with no restricting setting for now.
+session, and afterwards only a person can act on it, apart from `niwa retask`
+and `niwa resume`, which stay open to the launcher by choice for now. The
+owner chose that, with no restricting setting for now.
 
 **External input and supply chain.** Nothing new is downloaded or executed.
 The one new input, `relation`, is read as a closed value. There is no new
@@ -1226,7 +1228,9 @@ one line.
 - The launch check carries more weight for a parentless session than for a
   child, since no later read repeats it.
 - `niwa retask` and `niwa resume` don't check their caller, so a launcher can
-  still run either on a parentless session by name.
+  still run either on a parentless session by name. This is deliberate for
+  now: before general availability the owner leans toward flexibility over
+  safety.
 - A damaged root record makes a session, a child included, read as
   parentless and out of its launcher's reach until a person restores it.
 - Routing the session's koto questions to the owner rests on koto's
@@ -1251,13 +1255,6 @@ one line.
 These are left open on purpose. This design proposes them and files no issue
 for them; whoever takes the build decides when each is filed.
 
-- **A second launch gift of the pass-on right.** Whether a session that
-  received the right at launch may give it on again, at launch, to a
-  parentless session of its own waits on the owner and is answered before
-  step 1. A "no" adds a launch-gift mark on pass-on entries and a refusal
-  criterion; a "yes" rewords PRD R16a and the pass-on PRD's R14 to allow
-  repeated launch gifts.
-
 - **A command that binds a session to a parent.** Not scoped, and no
   requirement covers it. It would make a running session the child of
   another, mostly for parentless sessions but of use elsewhere, and notify the
@@ -1270,7 +1267,9 @@ for them; whoever takes the build decides when each is filed.
   adds the option only when `niwa dispatch --help` lists it, so the removal
   breaks nothing; a follow-up there can delete that code.
 - **A caller check on `niwa retask` and `niwa resume`.** Neither checks its
-  caller today. The check would reuse the dispatch subtree helper the way
+  caller today, and that is left as it is by choice before general
+  availability. Once the toolkit matures, a launcher may be refused both on a
+  parentless session too, beside the commands PRD R8 lists. The check would reuse the dispatch subtree helper the way
   `niwa stop` does, and give both the same outside-the-subtree refusal.
 - **A listing of the parentless sessions a session started.** After taking a
   grant from a launcher, a person finds its parentless sessions through

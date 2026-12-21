@@ -144,9 +144,10 @@ give sessions a way to start work with more than they may give.
   terminal, with no calling session, makes a parentless session and records
   the mark, with or without the option. It is otherwise recorded and bounded
   as such a dispatch is today, by the root share, and the mark changes no
-  reader's answer there, since there is no launcher to stop following. That
-  includes a person at a terminal inside a dispatched instance, whose
-  dispatch no longer takes that instance's dispatch as parent. A dispatch
+  reader's answer there, since there is no launcher to stop following. A
+  person at a terminal inside a worker's instance getting a parentless session
+  this way isn't required: it stays only if it falls out of the build for
+  free, and nothing is designed for it. A dispatch
   from an agent session niwa can't identify is parentless too, but it isn't
   bounded by the root share: as today, it may give no named authority, only
   the roles the machine configuration gives a session a person bound at the
@@ -164,9 +165,9 @@ give sessions a way to start work with more than they may give.
   launcher may not give is refused with the same refusal a child dispatch
   gets, and one that asks for something the launcher may pass on without
   holding is allowed as a child's is. With no `--level`, the session takes the
-  launcher's level when that is narrower, as a child does. A pass-on right is
-  the exception: a child dispatch from a session can't ask for one at all,
-  and a parentless one is checked as R16a says.
+  launcher's level when that is narrower, as a child does. A pass-on right
+  asked for by a parentless dispatch is checked as R16a says; for a child
+  dispatch this feature neither blocks nor enables one (R16a).
 - **R5. The launcher isn't read again.** After launch no read of a parentless
   session's authority (`niwa authority check`, `niwa authority show`, the
   workspace gate, a dispatch the session runs, a change a person makes to it)
@@ -269,13 +270,14 @@ give sessions a way to start work with more than they may give.
   the new session can give that authority to sessions it starts, as a
   successor to the launcher would need. Asking for the right for an authority
   the launcher neither holds nor may pass on is refused with
-  `past-dispatcher`. A session still can't give the right to a child it
-  dispatches; only a person does. A right given this way stays after launch
-  (R5). Given for an authority the launcher only may pass on, the right
-  travels one hop further than the pass-on feature's one-hop rule allows; this
-  is the one exception to it. Whether a session that received the right this
-  way may give it on again, at launch, to a parentless session of its own is
-  an open question for the owner, answered before this is built.
+  `past-dispatcher`. A right given this way stays after launch (R5). The
+  session that receives it may give it on the same way, at launch, to a
+  parentless session of its own, and so on down a line of successors; each
+  launch is bounded by what the giver holds or may pass on, inside the
+  workspace's grant ceiling. This feature neither blocks nor enables a
+  session giving the right to a child it dispatches, and adds no work for
+  either: whatever the simplest build gives is acceptable (today's code
+  refuses it with `person-only`).
 
 ### The option and its errors
 
@@ -346,8 +348,7 @@ Starting a parentless session and its records:
 - [ ] A dispatch run from a plain terminal outside any session, once with
   `--no-parent` and once without, succeeds both times, records the parentless
   mark with empty parent fields, and `niwa authority check` for it answers as
-  for such a dispatch today. So does one run by a person at a terminal inside
-  a dispatched instance (R3).
+  for such a dispatch today (R3).
 - [ ] A session running at the workspace root dispatches without the option
   and gets a child that names it as dispatcher. A session that dispatches
   from inside another session's instance gets a child of itself, not of that
@@ -378,8 +379,9 @@ Launch, and after it:
   it, and both still hold after a person takes `merge-pr` from the launcher,
   and with an `[authority.root]` that leaves `merge-pr` out. The same dispatch
   asking `--pass-on cut-release`, which the launcher neither holds nor may pass
-  on, is refused and creates nothing; a child dispatch with `--pass-on` run by
-  a session is still refused with `person-only` (R16a, R5).
+  on, is refused and creates nothing. The parentless session then starts a
+  parentless session of its own with `--pass-on merge-pr`, and `niwa
+  authority show` there lists `merge-pr` as one it may pass on (R16a, R5).
 - [ ] After `merge-pr` is taken from the launcher, once by changing its role
   and once with `niwa authority change --remove merge-pr`, and with no new
   dispatch: `niwa authority check --point merge-pr` in the parentless session
@@ -541,6 +543,9 @@ Not scoped here and carrying no requirements.
 - **`--parent` on dispatch.** `niwa dispatch` may later gain `--parent` as
   shorthand for dispatching a parentless session and then binding it to a
   parent, with both parents notified.
+- **Refusing a launcher retask and resume.** Once the toolkit matures, a
+  launcher may be refused `niwa retask` and `niwa resume` on a parentless
+  session too, beside the commands R8 lists.
 
 ## Known Limitations
 
@@ -549,9 +554,11 @@ Not scoped here and carrying no requirements.
   it gone there removes it from each with `niwa authority change`, or takes it
   from the role they share or the workspace's ceiling, which reach every
   session. `niwa lineage show` names the launcher of each.
-- `niwa retask` and `niwa resume` don't check their caller today, so a
-  launcher can still run either on a parentless session by name. This feature
-  adds no caller check to them.
+- `niwa retask` and `niwa resume` don't check their caller, so a launcher can
+  still run either on a parentless session by name. This is a deliberate
+  choice for now: before general availability the owner leans toward
+  flexibility over safety and won't lock a person or their sessions out of
+  control. Future Work names the later refusal.
 - Reading a damaged mark as parentless has a cost. A session that can edit or
   damage one of its root records escapes its launcher's cap and direction.
   Since a session read as parentless takes its role as configured now with no
@@ -597,6 +604,13 @@ Not scoped here and carrying no requirements.
   be turned from one kind into the other. A launcher that should have kept
   control, or a session started as the wrong kind, is for the future bind
   command (see Future Work).
+- **Retask and resume stay open to the launcher.** The owner ruled that they
+  keep working as they do now; the cost is the second known limitation above.
+- **The pass-on right runs down a line of parentless successors.** The owner
+  ruled that a session given the right at launch may give it on, at launch,
+  to a parentless session of its own, each launch bounded by what the giver
+  holds or may pass on, inside the ceiling. Whether a session may give the
+  right to a child is left to whatever the simplest build gives.
 - **Any dispatching session may start one.** The owner ruled that no role or
   workspace switch gates it for now; one can follow if it's misused.
 - **Nothing kept only for older versions.** The work is before general

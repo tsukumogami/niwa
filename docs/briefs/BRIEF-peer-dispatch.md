@@ -173,9 +173,11 @@ before any policy load or launch, and nothing is started.
   (`niwa authority change`); this feature decides only how it treats a
   parentless session.
 - Who may give a session the right to pass on an authority it doesn't hold.
-  That exists too, and only a person gives it, with one addition here: a
-  launcher may give a parentless session, at launch, the right for an
-  authority it holds or may itself pass on, which a successor needs.
+  That exists too, with one addition here: a launcher may give a parentless
+  session, at launch, the right for an authority it holds or may itself pass
+  on, which a successor needs, and that session may do the same down a line
+  of successors. Whether a session may give the right to a child is left to
+  whatever the simplest build gives.
 - A role-level or workspace-level switch restricting who may start
   parentless sessions. Any session allowed to dispatch may start one, with no
   restricting setting for now.
