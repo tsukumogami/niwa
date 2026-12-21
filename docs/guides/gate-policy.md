@@ -92,7 +92,15 @@ How the entries match:
   or `GH_REPO` counts the same behind either; after `sudo --` such a word is
   the command's name, as sudo reads it. After `sudo`, such a word that
   starts with `/` is also read as the command, since sudo may run a path
-  holding `=` (`sudo /opt/a=b/tool`). A last word ending in `.`
+  holding `=` (`sudo /opt/a=b/tool`). A setting given through `systemd-run
+  -E` or `--setenv`, or `run0 --setenv`, counts as one after `env` does, and
+  a setting whose name isn't literal could be any name, as after `env`. With
+  `sudo -s` or `-i`, sudo joins the command's words for the shell's `-c`,
+  escaping everything but letters, digits, `_`, `-` and `$`; when the words
+  hold a `$` or a newline, the joined text is also read as that shell reads
+  it, so `sudo -s '$SHELL' -c 'gh pr merge 1'` counts as the merge it runs.
+  sudo's `-h` takes a host only attached (`-h<host>`); alone it never takes
+  the next word. A last word ending in `.`
   matches any word with that prefix, so `git config alias.` matches
   `git config alias.m ...`. A rule that matches only through a word the
   shell may expand to file names is treated as unresolved.
@@ -539,8 +547,8 @@ The gate knows the place of an absolute directory, and of a relative one only
 while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
 `popd` or `cd -`, with an option of parallel's that may move the jobs (`--wd`
 and its other names, `-S`, `--profile`), or behind a program that may run its
-command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
-and any program the gate doesn't know), the name counts as the input. Write the
+command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `run0`,
+`git`, and any program the gate doesn't know), the name counts as the input. Write the
 directory as an absolute path there, with a suffix after the name, since a
 copy under the input's own name counts only where parallel runs `cp` itself.
 It counts as the input too when the path after the name goes back up
