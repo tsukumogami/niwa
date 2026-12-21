@@ -332,10 +332,15 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 	// DestroySession reports a branch it declined to delete through
 	// BranchWarning rather than an error, so carry it: otherwise the message
 	// below asserts a clean rollback while a session branch survives.
-	if state.BranchWarning != "" {
-		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, state.BranchWarning)
-	}
+	return rolledBackError(base, state.BranchWarning)
+}
 
+// rolledBackError is the error a rolled-back create returns: the cause, and
+// the kept-branch warning when DestroySession left the branch.
+func rolledBackError(base error, branchWarning string) error {
+	if branchWarning != "" {
+		return fmt.Errorf("%w (the partially created worktree was rolled back; %s)", base, branchWarning)
+	}
 	return fmt.Errorf("%w (the partially created worktree was rolled back)", base)
 }
 
