@@ -87,7 +87,7 @@ type worktreeBranchProver struct {
 	// keptWarning is the last warning ProveBranch kept the branch with, and
 	// keptWords and keptPR the release command it names: the instance, the
 	// repository and the branch, and the pull request's number or
-	// "<number>". keptHint prints the command after the warning.
+	// "NUMBER". keptHint prints the command after the warning.
 	keptWarning string
 	keptWords   []string
 	keptPR      string
@@ -106,8 +106,11 @@ func (p *worktreeBranchProver) keptHint(warning string) string {
 	if warning != p.keptWarning || len(p.keptWords) != 3 {
 		return ""
 	}
-	format := "`niwa release add %s --repo %s --branch %s --pr " + strings.ReplaceAll(p.keptPR, "%", "%%") + "`"
-	return pasteHint("; to release it: ", p.keptWords[2], format, p.keptWords...)
+	// The command ends the line with nothing around it (backticks copied
+	// with it would make a command substitution), and -- comes before the
+	// instance, so an instance named -x is an operand.
+	format := "niwa release add --repo %s --branch %s --pr " + strings.ReplaceAll(p.keptPR, "%", "%%") + " -- %s"
+	return pasteHint("; to release it: ", p.keptWords[2], format, p.keptWords[1], p.keptWords[2], p.keptWords[0])
 }
 
 // takeBack drops the removal record ProveBranch wrote, for a branch that
@@ -206,7 +209,9 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 	if rel, err := filepath.Rel(p.instanceRoot, repoPath); err == nil {
 		repo = filepath.ToSlash(rel)
 	}
-	pr := "<number>"
+	// A plain word: <number> pasted into a shell is two redirects. Pasted
+	// unchanged, --pr NUMBER is refused as no pull request.
+	pr := "NUMBER"
 	// keep is the warning a kept branch gets. The release command it asks for
 	// isn't in it: keptHint prints that after the warning, from the words
 	// recorded here, so cleaning the warning never changes the command.

@@ -734,8 +734,9 @@ func purposeFromHookName(name string) string {
 // as U+FFFD, and keeps the rest, ordinary spaces included. It is the sanitizer for the
 // hook's `name` and for values from the session mapping store and worktree
 // lifecycle records that reach a terminal, including the kept-branch
-// warning, which carries a record-supplied branch name into a copy-pasteable
-// `git branch -D` line.
+// warning, which carries a record-supplied branch name. The command a
+// kept-branch line ends with isn't cleaned here: pasteWord prints it only
+// when this cleaner would leave every word of it as it is.
 func stripControlChars(s string) string {
 	return watch.CleanLine(s)
 }

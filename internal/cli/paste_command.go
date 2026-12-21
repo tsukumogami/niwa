@@ -49,20 +49,28 @@ func pasteCommand(format string, words ...string) (string, bool) {
 
 // pasteHint is what a kept-branch line ends with: lead and the command, or,
 // when a word of it can't be pasted as it is, a note that no command is
-// printed, with the branch's name in Go's escaped form so a person can still
-// tell which branch it is. The escaped name comes from a record too, so it is
-// given only when scrubbing would leave it as it is (no token in it, no run
-// of spaces, at most 400 characters); otherwise the note says it can't be
-// shown exactly either.
+// printed, with the branch's name in Go's escaped form (escapedName) so a
+// person can still tell which branch it is. The escaped name comes from a
+// record too, so it is given only when scrubbing would leave it as it is (no
+// token in it, no run of spaces, at most 400 characters); otherwise the note
+// says it can't be shown exactly either.
 func pasteHint(lead, branch, format string, words ...string) string {
 	if cmd, ok := pasteCommand(format, words...); ok {
 		return lead + cmd
 	}
 	const note = "; no command is printed, because a name it would hold doesn't show as it is in a terminal"
-	if esc := strconv.QuoteToASCII(branch); removal.ScrubEvidence(esc, 400) == esc {
+	if esc := escapedName(branch); removal.ScrubEvidence(esc, 400) == esc {
 		return note + "; the branch's name, with escapes, is " + esc
 	}
 	return note + ", and the branch's name can't be shown exactly either"
+}
+
+// escapedName is s as a double-quoted Go string with only printable ASCII in
+// it (strconv.QuoteToASCII), and $, ` and ! escaped as well (\x24, \x60,
+// \x21), since a shell expands them inside double quotes. It still reads
+// back as s with strconv.Unquote.
+func escapedName(s string) string {
+	return strings.NewReplacer("$", `\x24`, "`", `\x60`, "!", `\x21`).Replace(strconv.QuoteToASCII(s))
 }
 
 // branchHint is the end of the line for a destroy's kept-branch warning: the
