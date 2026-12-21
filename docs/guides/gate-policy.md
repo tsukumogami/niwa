@@ -1306,7 +1306,9 @@ ordinary file next to a protected one can be refused; a `[:` with no closing
 range: bash matches it against the name's own case, so `[!S]` matches the `s`
 in `settings.json`, but the gate compares names with case folded and can't
 tell `[!S]` from `[!s]`. `rm -f .claude/[!s]ettings.json` is refused for that
-reason. A glob with no match is left as written by
+reason. A glob command word, and a glob `gh api` endpoint, is matched against
+gated programs, shells, scripts and command rules the same way, so `cu[!x]l`
+could be `curl` and `g[!I]t` could be `git`. A glob with no match is left as written by
 bash, and a write makes a file of that name, so the pattern itself is checked
 as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
 `rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
