@@ -110,6 +110,23 @@ func TestInterpreterThroughLaunchers(t *testing.T) {
 	wantVerdict(t, merge, v, VerdictDeny, "unresolved")
 }
 
+// A launcher line the launcher reader doesn't follow (another verb, or a
+// word before the verb it can't read) is read as any unknown program is, so
+// a gated command among its words stays unresolved, as it was before the
+// launchers were read.
+func TestLauncherWithAnotherVerbStaysUnresolved(t *testing.T) {
+	_, inst := protectFixture(t)
+	for _, cmd := range []string{
+		"uv tool run gh pr merge 1",
+		"uv $SUB run gh pr merge 1",
+		"poetry self gh pr merge 1",
+		"bundle $X exec gh pr merge 1",
+	} {
+		v := decideIn(cmd, inst, Floor(), bound(authority.Autonomous, ""), "default")
+		wantVerdict(t, cmd, v, VerdictDeny, "unresolved")
+	}
+}
+
 // awk reading its program from a file (-f, --file) is like a script whose
 // body isn't read: its operands are checked as a script's arguments are, so
 // a protected operand is a gate-write. An inline program's operands are
