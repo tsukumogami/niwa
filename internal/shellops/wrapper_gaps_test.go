@@ -22,6 +22,9 @@ func TestSudoShellJoinsTheWords(t *testing.T) {
 		`sudo --sh '$SHELL' -c 'gh pr merge 1'`,
 		`sudo FOO=1 -s '$SHELL' -c 'gh pr merge 1'`,
 		"sudo -s 'g\nh' pr merge 1",
+		// sudo drops an empty word from the string it builds, so the
+		// shell finds the command after it.
+		`sudo -s '' gh pr merge 1`,
 	} {
 		if got := summary(Classify(c, testOpts())); !strings.Contains(got, "pr-merge") {
 			t.Errorf("Classify(%q) = %q, want the merge the shell runs", c, got)
@@ -56,6 +59,9 @@ func TestSetenvReadAsEnvReadsIt(t *testing.T) {
 			"systemd-run --setenv=",
 			"systemd-run -E",
 			"systemd-run --user -E ",
+			"systemd-run -qE ",
+			"systemd-run -qE",
+			"systemd-run -qGE ",
 			"run0 --setenv ",
 			"run0 --setenv=",
 			"run0 -u x --setenv ",
@@ -76,6 +82,33 @@ func TestRun0RunsTheCommandAfterItsOptions(t *testing.T) {
 		{cmd: `run0 --setenv FOO=1 sh -c 'gh pr merge 1'`, want: "pr-merge"},
 		{cmd: `run0 -u x ls`, want: ""},
 		{cmd: `run0 --setenv FOO=1 ls`, want: ""},
+	})
+}
+
+// With -i or --via-shell, run0 joins the command's words with plain spaces,
+// escaping nothing, and runs the string with the user's shell -c (systemd's
+// exec-invoke.c, EXEC_COMMAND_VIA_SHELL). The shell then reads ; && | and
+// the rest in it, so the line is read as that shell text too, besides as
+// the words it was.
+func TestRun0ViaShellJoinsTheWords(t *testing.T) {
+	for _, c := range []string{
+		`run0 --via-shell echo x ';' gh pr merge 1`,
+		`run0 -i echo x '&&' gh pr merge 1`,
+		`run0 --via-shell true '|' gh pr merge 1`,
+		`run0 -u root --via-shell echo x ';' gh pr merge 1`,
+		`run0 -i 'echo x; gh pr merge 1'`,
+		`run0 --via echo x ';' gh pr merge 1`,
+		`run0 -u root -i -- echo x ';' gh pr merge 1`,
+	} {
+		if got := summary(Classify(c, testOpts())); !strings.Contains(got, "pr-merge") {
+			t.Errorf("Classify(%q) = %q, want the merge the shell runs", c, got)
+		}
+	}
+	runCases(t, []tcase{
+		{cmd: `run0 -i gh pr merge 1`, want: "pr-merge"},
+		{cmd: `run0 -i ls -la`, want: ""},
+		{cmd: `run0 --via-shell echo hi`, want: ""},
+		{cmd: `run0 echo x ';' gh pr view 1`, want: ""},
 	})
 }
 
