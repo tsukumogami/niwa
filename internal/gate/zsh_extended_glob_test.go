@@ -60,6 +60,20 @@ func TestZshExtendedGlobProgramNames(t *testing.T) {
 	}, nil)
 }
 
+// TestZshExtendedGlobRunTimeDirNames: a program or script name in a
+// directory known only at run time reads its file-name part's extended
+// pattern as the same name in a literal directory does.
+func TestZshExtendedGlobRunTimeDirNames(t *testing.T) {
+	wantGlobGroupLike(t, []struct{ line, like string }{
+		{`sh "$D"/merge-exec.^x`, `sh merge-exec.*`},
+		{`sh $D/merge-exec.^x`, `sh merge-exec.*`},
+		{`source "$D"/merge-exec.^x`, `source merge-exec.*`},
+		{`sh "$D"/merge-exec.sh~x`, `sh "$D"/merge-exec.s[h]`},
+		{`"$D"/merge-exec.^x x`, `./merge-exec.* x`},
+		{`$D/gi^x push --force origin main`, `./gi* push --force origin main`},
+	}, nil)
+}
+
 // TestZshExtendedGlobOperandsReadLiteral: a word that is a glob only through
 // an EXTENDED_GLOB operator, outside a program name or a write target, reads
 // as the literal word it is with the option off, as each line's quoted
