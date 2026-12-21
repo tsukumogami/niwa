@@ -710,7 +710,8 @@ func purposeFromHookName(name string) string {
 // (only the introducer of one that breaks off), every C0 and C1 control
 // character (tab, newline and carriage return too: a purpose is one line of
 // metadata), the line and paragraph separators, the bidi marks and the
-// zero-width and other invisible characters, shows a byte that isn't UTF-8
+// zero-width and other default-ignorable characters, keeps at most 30
+// combining marks after each base character, shows a byte that isn't UTF-8
 // as U+FFFD, and keeps the rest, ordinary spaces included. It is the sanitizer for the
 // hook's `name` and for values from the session mapping store and worktree
 // lifecycle records that reach a terminal, including the kept-branch
