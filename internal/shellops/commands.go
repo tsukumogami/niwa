@@ -271,6 +271,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.addFuncCall(f, argv[0].val)
 		}
 		if c.funcNames[argv[0].val] {
+			c.feedFunc(argv[0].val, sc, depth, via, in)
 			sc.dirKnown = false
 			sc.forgetMoves()
 			if why := c.funcReach[argv[0].val]; why != "" {
@@ -349,6 +350,158 @@ func (c *classifier) addFuncCall(f, g string) {
 	if c.funcNames[g] && c.funcReach[g] != "" {
 		c.raiseReach(f, c.funcReach[g])
 	}
+}
+
+// feedFunc walks the body of the function f again for a call reading in, a
+// pipe or a redirect: its body was walked where it is defined, with no
+// input, and a shell in it (f() { sh; }; echo ... | f) reads the call's.
+// The walk is on a copy of the scope, as the directory the body may change
+// is already left unfollowed by the call.
+//
+// The walk follows the functions as they are defined at the call: f's
+// body, and the bodies of the functions it calls, as they stand then. So a
+// function defined again, plainly, by eval or inside a body, has its new
+// body walked, whether f is that function or calls it.
+//
+// Three things bound it. A body being walked for a call already (one that
+// calls itself, directly or through another) isn't walked again inside it.
+// A body is walked once for each input and directory, whatever the call's
+// variables, as the walk at its definition is once whatever they are, for
+// as long as every function name the walk looked up still holds the body
+// it held then (fedWalk): so ten functions each calling the next four times
+// cost a few walks each, not four to the tenth, and a script that defines
+// more functions after a call doesn't walk the call's callees again. And
+// every walk charges the step budget. The depth stays the caller's: a call
+// is no new text to parse. A body eval defines is new each time its text is
+// walked, but each such text is a layer of depth, which MaxDepth bounds.
+func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin) {
+	if in == nil || c.tripped {
+		return
+	}
+	body := c.funcBodies[f]
+	c.consultFunc(f, body)
+	if body == nil || c.funcFed[body] {
+		return
+	}
+	key := fedMemo{body: body, key: fedKey(sc, in)}
+	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
+		c.reuseWalk(w)
+		return
+	}
+	if c.funcFed == nil {
+		c.funcFed, c.funcFedWith = map[*syntax.Stmt]bool{}, map[fedMemo]*fedWalk{}
+	}
+	w := &fedWalk{}
+	c.fedStack = append(c.fedStack, w)
+	c.funcFed[body] = true
+	c.walkStmt(body, c.copy(sc), depth, via, in)
+	delete(c.funcFed, body)
+	c.fedStack = c.fedStack[:len(c.fedStack)-1]
+	c.funcFedWith[key] = w
+	c.reuseWalk(w)
+}
+
+// fedMemo is a body feedFunc has walked and the directory and input it
+// walked it with (fedKey).
+type fedMemo struct {
+	body *syntax.Stmt
+	key  string
+}
+
+// fedWalk is what one walk of feedFunc's depended on and left behind: read
+// holds each function name it, or a walk inside it, looked up before
+// defining it, with the body the name held then (nil for none), and
+// defined each name it defined, with the body it left the name holding.
+// The walk stands for another of the same body, directory and input while
+// every name in read holds the same body.
+type fedWalk struct {
+	read, defined map[string]*syntax.Stmt
+}
+
+// consultFunc records that the walks in progress looked up the function f
+// and found body: the innermost one depends on it, unless it defined f
+// itself before looking.
+func (c *classifier) consultFunc(f string, body *syntax.Stmt) {
+	if len(c.fedStack) == 0 {
+		return
+	}
+	w := c.fedStack[len(c.fedStack)-1]
+	if _, ok := w.defined[f]; ok {
+		return
+	}
+	if _, ok := w.read[f]; ok {
+		return
+	}
+	if w.read == nil {
+		w.read = map[string]*syntax.Stmt{}
+	}
+	w.read[f] = body
+}
+
+// bindFunc makes f's body body, for the walk in progress too.
+func (c *classifier) bindFunc(f string, body *syntax.Stmt) {
+	if c.funcBodies == nil {
+		c.funcBodies = map[string]*syntax.Stmt{}
+	}
+	c.funcBodies[f] = body
+	if len(c.fedStack) == 0 {
+		return
+	}
+	w := c.fedStack[len(c.fedStack)-1]
+	if w.defined == nil {
+		w.defined = map[string]*syntax.Stmt{}
+	}
+	w.defined[f] = body
+}
+
+// stillBound reports whether every name w read holds the body it held.
+// Each name checked is a step: a chain of n functions checks n names at
+// each of n calls.
+func (c *classifier) stillBound(w *fedWalk) bool {
+	if !c.charge(len(w.read)) {
+		return false
+	}
+	for f, b := range w.read {
+		if c.funcBodies[f] != b {
+			return false
+		}
+	}
+	return true
+}
+
+// reuseWalk passes what the walk w read and defined to the walk that
+// called it, and makes the definitions it made again, as the body runs
+// them each time it is called. Each name passed on is a step. With no
+// walk around it, only the definitions are made again.
+func (c *classifier) reuseWalk(w *fedWalk) {
+	if !c.charge(len(w.defined)) {
+		return
+	}
+	if len(c.fedStack) > 0 {
+		if !c.charge(len(w.read)) {
+			return
+		}
+		for f, b := range w.read {
+			c.consultFunc(f, b)
+		}
+	}
+	for f, b := range w.defined {
+		c.bindFunc(f, b)
+	}
+}
+
+// fedKey names the directory a call runs in and the input it reads, for
+// feedFunc. Whether the input is partial is part of it: a call on the rest
+// of the text gets the unresolved reading a call on the whole text doesn't.
+func fedKey(sc *scope, in *stdin) string {
+	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
+	for _, p := range in.findPaths {
+		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
+	}
+	for i, p := range parts {
+		parts[i] = strconv.Quote(p)
+	}
+	return strings.Join(parts, " ")
 }
 
 // defineFunc records that the line defines the function f: from here on a
@@ -1891,7 +2044,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case base == "git":
 		c.git(rest, argvW, sc, depth, nameVia)
 	case base == "eval":
-		c.eval(rest, sc, depth, nameVia)
+		c.eval(rest, sc, depth, nameVia, in)
 	case base == "source" || base == ".":
 		if len(rest) > 0 && isStdinPath(rest[0]) {
 			c.stdinText(in, dialectHost, argvW, c.copy(sc), depth)
@@ -2370,7 +2523,7 @@ func (c *classifier) globCouldBe(pattern string) []Kind {
 }
 
 // eval re-parses its words as shell text when they're all literal.
-func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
+func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdin) {
 	if len(rest) == 0 {
 		return
 	}
@@ -2384,8 +2537,10 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 	}
 	// eval joins its words with spaces and runs the result as written, in
 	// this shell. The text is walked on a copy, so the directory it may
-	// change isn't followed here.
+	// change isn't followed here. Its first command reads eval's standard
+	// input.
 	walked := c.copy(sc)
+	c.textIn = in
 	c.classifyExact(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText)
 	c.ranText(sc, walked)
 }
