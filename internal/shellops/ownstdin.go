@@ -1,7 +1,6 @@
 package shellops
 
 import (
-	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -196,8 +195,10 @@ func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 // A bare exec with an input redirect on standard input (bareExecStdin)
 // makes that redirect's text the shell's input, as stmtStdin reads it with
 // nothing fed in. Text known in full (a here-string, a literal
-// here-document, <&-) is then what the later commands read. A file or
-// descriptor may fail to open, which leaves the input as it was, so they
+// here-document, <&-) is then what the later commands read, when no
+// redirect of the exec's, on any descriptor, can fail (execCantFail). A
+// file or descriptor may fail to open, and bash outside POSIX mode then
+// skips the whole exec and leaves the input as it was, so otherwise they
 // read what was left of in as well (joined). <&0 changes nothing.
 //
 // When s runs such an exec elsewhere in this shell (execsStdin), in a body
@@ -218,7 +219,7 @@ func (c *classifier) execInput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		if next == nil {
 			return nil
 		}
-		if !next.literal {
+		if !next.literal || !execCantFail(s) {
 			next = c.withLeft(in, next)
 		}
 		return fromBody(next)
@@ -229,6 +230,16 @@ func (c *classifier) execInput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	return nil
 }
 
+// orNone is in, or nil when in is empty text known in full (exec <&-, or a
+// here-string of nothing): the later commands read nothing, as with no
+// input, and a function they call isn't walked again for it.
+func (in *stdin) orNone() *stdin {
+	if in.literal && in.text == "" && len(in.findPaths) == 0 {
+		return nil
+	}
+	return in
+}
+
 // withLeft is next joined after what was left of in (restOf).
 func (c *classifier) withLeft(in, next *stdin) *stdin {
 	if in == nil {
@@ -237,19 +248,78 @@ func (c *classifier) withLeft(in, next *stdin) *stdin {
 	return c.joinInputs([]*stdin{restOf(in), next})
 }
 
+// cmdWord is w's text as the shell reads it when w is literal (quotes and
+// backslashes removed: \exec and 'exec' are exec), and "" otherwise.
+func cmdWord(w *syntax.Word) string {
+	if len(w.Parts) == 1 {
+		if l, ok := w.Parts[0].(*syntax.Lit); ok && !strings.Contains(l.Value, `\`) {
+			return l.Value
+		}
+	}
+	var b strings.Builder
+	for _, p := range w.Parts {
+		switch x := p.(type) {
+		case *syntax.Lit:
+			t, _ := unescapeUnquoted(x.Value)
+			b.WriteString(t)
+		case *syntax.SglQuoted:
+			if x.Dollar {
+				return ""
+			}
+			b.WriteString(x.Value)
+		case *syntax.DblQuoted:
+			for _, q := range x.Parts {
+				l, ok := q.(*syntax.Lit)
+				if !ok {
+					return ""
+				}
+				b.WriteString(unescapeDouble(l.Value))
+			}
+		default:
+			return ""
+		}
+	}
+	return b.String()
+}
+
+// execCantFail reports whether no redirect of s can fail: each is a
+// here-string, a here-document or a close (<&-, >&-), on any descriptor.
+// Opening a file and duplicating a descriptor can fail.
+func execCantFail(s *syntax.Stmt) bool {
+	for _, r := range s.Redirs {
+		switch r.Op {
+		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		case syntax.DplIn, syntax.DplOut:
+			if r.Word == nil || r.Word.Lit() != "-" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // bareExecStdin is the redirects on standard input of s when s is a bare
-// exec (after any command or builtin, with any assignments), whose
-// redirects stay on the shell itself, and nil otherwise. A number counts
-// when it is 0 (0, 00): one of two or more digits opens another descriptor
-// in bash, and in zsh and dash makes exec run a command of that name, after
-// which nothing runs.
+// exec (after any command or builtin, with any assignments, spelled \exec or
+// quoted, with or without --), whose redirects stay on the shell itself,
+// and nil otherwise. A number counts when it is 0 (0, 00): one of two or
+// more digits opens another descriptor in bash, and in zsh and dash makes
+// exec run a command of that name, after which nothing runs.
 func bareExecStdin(s *syntax.Stmt) []*syntax.Redirect {
 	call, ok := s.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) == 0 || len(s.Redirs) == 0 || call.Args[len(call.Args)-1].Lit() != "exec" {
+	if !ok || len(s.Redirs) == 0 {
 		return nil
 	}
-	for _, a := range call.Args[:len(call.Args)-1] {
-		if w := a.Lit(); w != "command" && w != "builtin" {
+	args := call.Args
+	if len(args) > 0 && cmdWord(args[len(args)-1]) == "--" {
+		args = args[:len(args)-1]
+	}
+	if len(args) == 0 || cmdWord(args[len(args)-1]) != "exec" {
+		return nil
+	}
+	for _, a := range args[:len(args)-1] {
+		if w := cmdWord(a); w != "command" && w != "builtin" {
 			return nil
 		}
 	}
@@ -282,24 +352,41 @@ type execScan struct {
 	runs  bool
 	many  bool
 	calls []string
+	// set holds calls while the scan is built, once it has a few.
+	set map[string]bool
 }
 
-const maxExecCalls = 64
+const maxExecCalls = 256
 
 func (e *execScan) addCall(name string) {
 	if e.many {
 		return
 	}
-	for _, n := range e.calls {
-		if n == name {
+	if e.set == nil && len(e.calls) >= 8 {
+		e.set = make(map[string]bool, 2*len(e.calls))
+		for _, n := range e.calls {
+			e.set[n] = true
+		}
+	}
+	if e.set != nil {
+		if e.set[name] {
 			return
+		}
+	} else {
+		for _, n := range e.calls {
+			if n == name {
+				return
+			}
 		}
 	}
 	if len(e.calls) == maxExecCalls {
-		e.many, e.calls = true, nil
+		e.many, e.calls, e.set = true, nil, nil
 		return
 	}
 	e.calls = append(e.calls, name)
+	if e.set != nil {
+		e.set[name] = true
+	}
 }
 
 func (e *execScan) add(x *execScan) {
@@ -339,10 +426,10 @@ func (c *classifier) execScanOf(s *syntax.Stmt) *execScan {
 		case len(bareExecStdin(s)) > 0:
 			e.runs = true
 		case len(cmd.Args) == 0:
-		case cmd.Args[0].Lit() == "eval":
+		case cmdWord(cmd.Args[0]) == "eval":
 			e.add(c.evalScan(cmd.Args[1:]))
-		case cmd.Args[0].Lit() != "":
-			e.addCall(cmd.Args[0].Lit())
+		case cmdWord(cmd.Args[0]) != "":
+			e.addCall(cmdWord(cmd.Args[0]))
 		}
 	case *syntax.Block:
 		list(cmd.Stmts)
@@ -373,6 +460,7 @@ func (c *classifier) execScanOf(s *syntax.Stmt) *execScan {
 	if c.execScans == nil {
 		c.execScans = map[*syntax.Stmt]*execScan{}
 	}
+	e.set = nil
 	c.execScans[s] = e
 	return e
 }
@@ -452,61 +540,161 @@ func mentionsExec(w *syntax.Word) bool {
 
 // execsStdin reports whether running s may run a bare exec on standard
 // input in this shell (execScan), in its own syntax or in the body of a
-// function it calls, as the functions stand now. Each function looked at is
-// a step, and is looked at once.
+// function it calls as the functions stand now (execGraph). It looks only
+// at s's own scan and the bodies its calls name, so it costs no steps: the
+// work it stands on was charged when each body was added to the graph.
 //
 // A function's body is walked where it is defined, and eval text where it
-// runs, so a body that holds such an exec has had it walked (sawExec)
-// before any call can reach it: until then no function is looked at. A
-// search that finds none finds none in every body it looked at, which holds
-// until a function's body changes (funcGen).
+// runs, so a body that holds such an exec has had it walked (seen) before
+// any call can reach it. Until then no call can run one, and the bindings
+// made wait in pending, to be added in order once one has been.
 func (c *classifier) execsStdin(s *syntax.Stmt) bool {
 	e := c.execScanOf(s)
-	if e.runs || !c.sawExec || (len(e.calls) == 0 && !e.many) {
-		return e.runs
-	}
-	seen := map[*syntax.Stmt]bool{}
-	var reach func(e *execScan) bool
-	reach = func(e *execScan) bool {
-		if e.runs {
-			return true
-		}
-		found := false
-		look := func(name string) {
-			body := c.funcBodies[name]
-			c.consultFunc(name, body)
-			if found || body == nil || seen[body] || c.execNone[body] == c.funcGen+1 || !c.step() {
-				return
-			}
-			seen[body] = true
-			found = reach(c.execScanOf(body))
-		}
-		if e.many {
-			names := make([]string, 0, len(c.funcBodies))
-			for name := range c.funcBodies {
-				names = append(names, name)
-			}
-			slices.Sort(names)
-			for _, name := range names {
-				look(name)
-			}
-			return found
-		}
-		for _, name := range e.calls {
-			look(name)
-		}
-		return found
-	}
-	if reach(e) {
+	if e.runs {
 		return true
 	}
-	if c.execNone == nil {
-		c.execNone = map[*syntax.Stmt]int{}
+	if len(e.calls) == 0 && !e.many || !c.exec.seen {
+		return false
 	}
-	for body := range seen {
-		c.execNone[body] = c.funcGen + 1
+	if !c.flushExec() {
+		return false
 	}
-	return false
+	c.noteExecMarks(len(c.exec.marked))
+	for _, name := range e.calls {
+		body := c.funcBodies[name]
+		c.consultFunc(name, body)
+		if body != nil && c.exec.marked[body] {
+			return true
+		}
+	}
+	return e.many && len(c.exec.marked) > 0
+}
+
+// execGraph marks the function bodies that may run a bare exec on standard
+// input in the shell that calls them: their own syntax holds one (execScan),
+// or a function they call names a marked body. A mark is never taken back:
+// a name bound to a marked body once may have made a caller marked that a
+// later binding would leave unmarked, which reads that caller's calls as
+// exec ones, the stricter reading. Each body is scanned once, at its first
+// binding, and that is charged to the step budget, one step for the body
+// and one for each call it names, which pays for every mark and edge it
+// adds. A body that calls more than maxExecCalls names stands for one that
+// calls every function (many).
+type execGraph struct {
+	seen    bool
+	pending []execEdge
+	marked  map[*syntax.Stmt]bool
+	scanned map[*syntax.Stmt]bool
+	// names holds the names each body has been bound to; callers the
+	// bodies whose syntax calls each name, and sent how many of them a
+	// marked body bound to the name has marked.
+	names   map[*syntax.Stmt][]string
+	named   map[execEdge]bool
+	callers map[string][]*syntax.Stmt
+	sent    map[string]int
+	many    []*syntax.Stmt
+}
+
+type execEdge struct {
+	name string
+	body *syntax.Stmt
+}
+
+// noteBinding records that name now holds body, for execGraph: in the graph
+// once the walk has seen a bare exec on standard input, and in pending until
+// then. It reports false when the step budget is spent, and the walk has
+// tripped.
+func (c *classifier) noteBinding(name string, body *syntax.Stmt) bool {
+	if body == nil {
+		return true
+	}
+	if !c.exec.seen {
+		c.exec.pending = append(c.exec.pending, execEdge{name, body})
+		return true
+	}
+	return c.flushExec() && c.bindExec(name, body)
+}
+
+// flushExec adds the pending bindings to the graph, in the order they were
+// made.
+func (c *classifier) flushExec() bool {
+	for len(c.exec.pending) > 0 {
+		p := c.exec.pending[0]
+		c.exec.pending = c.exec.pending[1:]
+		if !c.bindExec(p.name, p.body) {
+			c.exec.pending = nil
+			return false
+		}
+	}
+	c.exec.pending = nil
+	return true
+}
+
+// bindExec adds to execGraph that name holds body, and marks what that
+// makes reach an exec. It reports false when the step budget is spent.
+func (c *classifier) bindExec(name string, body *syntax.Stmt) bool {
+	g := &c.exec
+	if g.marked == nil {
+		g.marked, g.scanned, g.names, g.named = map[*syntax.Stmt]bool{}, map[*syntax.Stmt]bool{}, map[*syntax.Stmt][]string{}, map[execEdge]bool{}
+		g.callers, g.sent = map[string][]*syntax.Stmt{}, map[string]int{}
+	}
+	if k := (execEdge{name, body}); !g.named[k] {
+		g.named[k] = true
+		g.names[body] = append(g.names[body], name)
+	}
+	e := c.execScanOf(body)
+	if !g.scanned[body] {
+		if !c.charge(1 + len(e.calls)) {
+			return false
+		}
+		g.scanned[body] = true
+		for _, n := range e.calls {
+			g.callers[n] = append(g.callers[n], body)
+		}
+		if e.many {
+			g.many = append(g.many, body)
+		}
+	}
+	reaches := e.runs || (e.many && len(g.marked) > 0)
+	for _, n := range e.calls {
+		if b := c.funcBodies[n]; b != nil && g.marked[b] {
+			reaches = true
+			break
+		}
+	}
+	var work []*syntax.Stmt
+	if reaches && !g.marked[body] {
+		work = append(work, body)
+	}
+	if g.marked[body] {
+		work = g.send(name, work)
+	}
+	for len(work) > 0 {
+		b := work[len(work)-1]
+		work = work[:len(work)-1]
+		if g.marked[b] {
+			continue
+		}
+		if len(g.marked) == 0 {
+			work = append(work, g.many...)
+		}
+		g.marked[b] = true
+		for _, n := range g.names[b] {
+			if c.funcBodies[n] == b {
+				work = g.send(n, work)
+			}
+		}
+	}
+	return true
+}
+
+// send adds to work the callers of name that no marked body bound to it has
+// marked yet.
+func (g *execGraph) send(name string, work []*syntax.Stmt) []*syntax.Stmt {
+	cs := g.callers[name]
+	work = append(work, cs[g.sent[name]:]...)
+	g.sent[name] = len(cs)
+	return work
 }
 
 // readsHeredoc reports whether s has a here-document or here-string that

@@ -413,9 +413,26 @@ type fedMemo struct {
 // defining it, with the body the name held then (nil for none), and
 // defined each name it defined, with the body it left the name holding.
 // The walk stands for another of the same body, directory and input while
-// every name in read holds the same body.
+// every name in read holds the same body. When it asked whether a call runs
+// an exec (execsStdin), marks is the fewest bodies execGraph had marked at
+// any ask, and it stands only while that many still are: a body marked
+// since may change an answer.
 type fedWalk struct {
 	read, defined map[string]*syntax.Stmt
+	asked         bool
+	marks         int
+}
+
+// noteExecMarks records on the walk in progress that it asked execGraph
+// while it had marked n bodies.
+func (c *classifier) noteExecMarks(n int) {
+	if len(c.fedStack) == 0 {
+		return
+	}
+	w := c.fedStack[len(c.fedStack)-1]
+	if !w.asked || n < w.marks {
+		w.asked, w.marks = true, n
+	}
 }
 
 // consultFunc records that the walks in progress looked up the function f
@@ -444,7 +461,9 @@ func (c *classifier) bindFunc(f string, body *syntax.Stmt) {
 		c.funcBodies = map[string]*syntax.Stmt{}
 	}
 	c.funcBodies[f] = body
-	c.funcGen++
+	if !c.noteBinding(f, body) {
+		return
+	}
 	if len(c.fedStack) == 0 {
 		return
 	}
@@ -459,7 +478,7 @@ func (c *classifier) bindFunc(f string, body *syntax.Stmt) {
 // Each name checked is a step: a chain of n functions checks n names at
 // each of n calls.
 func (c *classifier) stillBound(w *fedWalk) bool {
-	if !c.charge(len(w.read)) {
+	if !c.charge(len(w.read)) || (w.asked && w.marks != len(c.exec.marked)) {
 		return false
 	}
 	for f, b := range w.read {
@@ -484,6 +503,9 @@ func (c *classifier) reuseWalk(w *fedWalk) {
 		}
 		for f, b := range w.read {
 			c.consultFunc(f, b)
+		}
+		if w.asked {
+			c.noteExecMarks(w.marks)
 		}
 	}
 	for f, b := range w.defined {

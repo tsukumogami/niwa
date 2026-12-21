@@ -68,15 +68,10 @@ type classifier struct {
 	// one, that the walk is inside: a command's output there is read by the
 	// line (Emits).
 	captured int
-	// execScans memoizes execScanOf by statement. sawExec: the walk has
-	// walked a bare exec on standard input (execsStdin). execNone holds
-	// funcGen+1 for each function body a search found no such exec in
-	// while the bodies stood as at funcGen, which counts the changes to
-	// funcBodies.
+	// execScans memoizes execScanOf by statement; exec marks the function
+	// bodies that may run a bare exec on standard input (execsStdin).
 	execScans map[*syntax.Stmt]*execScan
-	sawExec   bool
-	execNone  map[*syntax.Stmt]int
-	funcGen   int
+	exec      execGraph
 	// funcEmits is the text each defined function's body writes, kept for
 	// a call whose output is redirected; curFunc is the key the body being
 	// walked collects under, and funcDepth numbers those keys.
@@ -1109,7 +1104,6 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			bodies := maps.Clone(c.funcBodies)
 			walk(zf, true, c.copy(sc))
 			c.funcBodies = bodies
-			c.funcGen++
 			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
@@ -1198,7 +1192,7 @@ func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via
 			execs++
 		}
 		if next := c.execInput(s, sc, in); next != nil {
-			in, whole = next, i+1
+			in, whole = next.orNone(), i+1
 		}
 	}
 }
@@ -1443,7 +1437,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case nil:
 	case *syntax.CallExpr:
 		if len(bareExecStdin(s)) > 0 {
-			c.sawExec = true
+			c.exec.seen = true
 		}
 		n := len(c.cmds)
 		c.walkCall(cmd, sc, depth, via, in)
@@ -1956,7 +1950,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		right := restOf(in)
 		if next := c.execInput(b.X, sc, in); next != nil {
 			// exec < f && sh: the right side reads what the left's exec set.
-			right = next
+			right = next.orNone()
 		}
 		c.walkStmt(b.Y, sc, depth, via, right)
 	}
