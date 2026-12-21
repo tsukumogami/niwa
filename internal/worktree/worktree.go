@@ -247,6 +247,13 @@ func validateRecordBranchName(branchName string) error {
 	return nil
 }
 
+// ValidRecordBranchName reports whether a session record's branch name passes
+// the check DestroySession makes before the name reaches git
+// (validateRecordBranchName).
+func ValidRecordBranchName(branchName string) bool {
+	return validateRecordBranchName(branchName) == nil
+}
+
 // worktreeHasUncommittedChanges reports whether worktreePath has uncommitted
 // git changes. Unlike reset's uncommitted-changes check, which runs through
 // the removal pass's git, this guard still runs bare `git status --porcelain`
@@ -514,12 +521,16 @@ func destroySession(ctx context.Context, instanceRoot, sessionID string, force b
 	// genuinely live holder is never silently reaped. The message references
 	// the recovery command and the holder PID; callers pattern-match the
 	// ErrSessionAttached sentinel to surface the SESSION_ATTACHED error code.
+	//
+	// The session is named by the id this was called with, which reading the
+	// record already checked is 8 lowercase hex, not by the record's
+	// session_id field, which nothing checks.
 	if attachState, attachAvail, _ := ReadAttachState(worktreePath, false); attachAvail == AttachAttached && !force {
 		return state, fmt.Errorf(
 			"%w: session %s is currently attached (pid=%d, started=%s); "+
 				"run `niwa session detach %s --force` to release the attach lock first, "+
 				"or pass force=true to destroy regardless",
-			ErrSessionAttached, state.SessionID, attachState.OwnerPID, attachState.StartedAt, state.SessionID,
+			ErrSessionAttached, sessionID, attachState.OwnerPID, attachState.StartedAt, sessionID,
 		)
 	}
 

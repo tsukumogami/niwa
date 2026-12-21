@@ -245,6 +245,17 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 	return emitRefusalIfJSON(destroyJSON, cmd.OutOrStdout(), "destroy", request, destroyCommand(cmd, args))
 }
 
+// forceDestroyWaiver is the refusal's line naming --force for the instance
+// directory name: the command, or, when the name can't be pasted as it is,
+// the subcommand and a note that no command is printed.
+func forceDestroyWaiver(name string) string {
+	const lead = "--force destroys the instance anyway and deletes this work; from the workspace root: "
+	if cmd, ok := destroyPasteCommand(name, "--force"); ok {
+		return lead + cmd
+	}
+	return lead + "niwa destroy --force, naming the instance; " + noCommandNote
+}
+
 // destroyCommand is niwa destroy's body; runDestroy prints the refusal
 // document for the error it returns under --json.
 func destroyCommand(cmd *cobra.Command, args []string) error {
@@ -622,7 +633,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 
 			refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 				withWorktrees(findings, judging.listed).
-				withWaiver(fmt.Sprintf("--force destroys the instance anyway and deletes this work; from the workspace root: niwa destroy --force %s", filepath.Base(instanceDir)))
+				withWaiver(forceDestroyWaiver(filepath.Base(instanceDir)))
 			if !refusal.empty() {
 				if force {
 					waived = refusal.waived()
