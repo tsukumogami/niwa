@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // countingGit points the policy's git at a script that logs each call's
@@ -160,5 +161,58 @@ func TestHeldByContentBatchFailureFallsBackToEach(t *testing.T) {
 	}
 	if n := calls("merge-tree"); n < 14 {
 		t.Fatalf("a failed batch should be answered one pair at a time; saw %d merge-tree calls", n)
+	}
+}
+
+// A unit whose every pending commit is merged by content, but whose batched
+// merge runs past the evaluation's deadline, is kept, with the repository
+// check named as what ran out of time, both when the question only reads
+// (niwa reap --verdict-only's read-only scan) and when the pass acts: a
+// check cut short is never read as one that found nothing.
+func TestHeldByContentCutShortKeeps(t *testing.T) {
+	for _, readOnly := range []bool{true, false} {
+		t.Run(fmt.Sprintf("read-only=%v", readOnly), func(t *testing.T) {
+			h := newHeldFixture(t)
+			for i := 0; i < 3; i++ {
+				gitRun(t, h.clone, "checkout", "-q", "main")
+				gitRun(t, h.clone, "checkout", "-q", "-b", fmt.Sprintf("squashed-%d", i))
+				commitFile(t, h.clone, fmt.Sprintf("s%d.txt", i), "s\n", fmt.Sprintf("squashed %d", i))
+				writeFile(t, filepath.Join(h.other, fmt.Sprintf("s%d.txt", i)), "s\n")
+			}
+			gitRun(t, h.clone, "checkout", "-q", "main")
+			gitRun(t, h.other, "add", ".")
+			gitRun(t, h.other, "commit", "-q", "-m", "squash of the three branches")
+			gitRun(t, h.other, "push", "-q", "origin", "main")
+
+			policy := func() Policy {
+				p := h.policy(t)
+				if readOnly {
+					p.Env.EnableReadOnlyScan()
+				}
+				return p
+			}
+			if v := Evaluate(context.Background(), h.unit(), policy()); v.Kind != Reap {
+				t.Fatalf("verdict %s %+v with time enough; want the merged branches held", v.Kind, v.Checks)
+			}
+
+			p := policy()
+			real, _ := exec.LookPath("git")
+			dir := t.TempDir()
+			slow := filepath.Join(dir, "git")
+			script := "#!/bin/sh\ncase \" $* \" in *' merge-tree --stdin '*) exec sleep 30;; esac\nexec " + real + " \"$@\"\n"
+			if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			p.Env.Git = slow
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			v := Evaluate(ctx, h.unit(), p)
+			if v.Kind == Reap {
+				t.Fatalf("a unit whose content check was cut short came back removable: %+v", v.Checks)
+			}
+			if v.OutOfTime != CheckRepository {
+				t.Errorf("OutOfTime = %q; want the repository check", v.OutOfTime)
+			}
+		})
 	}
 }
