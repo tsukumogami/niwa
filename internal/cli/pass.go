@@ -19,9 +19,25 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// passDeadline bounds one pass over every unit. A variable so a test can
-// watch a pass run out of time without waiting for it.
+// passDeadline bounds one pass over every unit, except a verdict-only pass
+// run without a pass deadline (NoPassDeadline), whose setup alone it bounds.
+// A unit's judgment gets a share of it (passUnitShareDivisor). A variable so
+// a test can watch a pass run out of time without waiting for it.
 var passDeadline = 30 * time.Second
+
+// passUnitShareDivisor bounds the judgment of one unit of a pass to the
+// pass's deadline divided by it, capped by what the pass has left: a unit
+// whose checks are slow is cut short and kept, and the pass goes on to the
+// next, so one slow unit can't use the whole pass. Half leaves a second unit
+// time to start after a slow first one, while a slow but removable unit
+// still has most of the pass. A cut unit records that it was reached, so
+// the next pass takes it after the units it never started.
+const passUnitShareDivisor = 2
+
+// verdictUnitDeadline bounds the work on one instance of a verdict-only pass
+// with no deadline of its own (passScope.NoPassDeadline). A variable so a
+// test can shorten it.
+var verdictUnitDeadline = 30 * time.Second
 
 // newRemovalEnv resolves the rule's environment for a pass. A variable so a
 // test can admit its local file remotes.
@@ -57,6 +73,14 @@ type passScope struct {
 	// Instance, when set, is the one instance a verdict-only pass judges,
 	// by its directory's name. Empty judges every instance.
 	Instance string
+	// NoPassDeadline drops the shared deadline of a verdict-only pass: each
+	// unit gets verdictUnitDeadline of its own, however long the pass runs,
+	// so every unit is judged or named as cut short. Only niwa reap
+	// --verdict-only sets it; an acting pass ignores it.
+	NoPassDeadline bool
+	// OnVerdict, when set, is handed each verdict of a verdict-only pass as
+	// soon as the unit is judged, in the order of res.Verdicts.
+	OnVerdict func(unitVerdict)
 }
 
 // passUnit is one unit a pass takes in turn. never, when set, says why the
@@ -152,9 +176,12 @@ type passResult struct {
 // tombstone an older niwa's interrupted pass left is renamed back first,
 // when no pass holds it.
 //
-// The whole pass runs under one deadline. A unit the pass can't reach before
-// it is left in place, and the next pass asks again; the random order keeps
-// one slow unit from starving the same others every time.
+// The whole pass runs under one deadline, and each unit under a budget of its
+// own capped by what the pass has left (passUnitShareDivisor). A unit whose
+// budget runs out is cut short and kept, and the pass goes on to the next; a
+// unit the pass can't reach before the deadline is left in place, and the
+// next pass asks again. A verdict-only pass with scope.NoPassDeadline has no
+// shared deadline: each unit gets verdictUnitDeadline.
 //
 // The pass runs only inside the niwa command that called it: it starts no
 // daemon, timer or background process. Each git call runs in its own
@@ -178,8 +205,24 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		return res, fmt.Errorf("unknown pass mode %d", mode)
 	}
 	verdictOnly := mode == passVerdictOnly
-	ctx, cancel := context.WithTimeout(ctx, passDeadline)
-	defer cancel()
+	unitBudget := passDeadline / passUnitShareDivisor
+	var setupCtx context.Context
+	if verdictOnly && scope.NoPassDeadline {
+		// No shared deadline: each unit gets its own budget, and the setup
+		// before the units keeps the pass's bound.
+		unitBudget = verdictUnitDeadline
+		var cancelSetup context.CancelFunc
+		setupCtx, cancelSetup = context.WithTimeout(ctx, passDeadline)
+		defer cancelSetup()
+	} else {
+		// An acting pass runs inside commands that wait on it (reap, the
+		// dispatch and launch paths, the launch refusal's way out), so it
+		// keeps one bound for the whole pass.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, passDeadline)
+		defer cancel()
+		setupCtx = ctx
+	}
 
 	// The workspace configuration says what the rule counts as disposable
 	// and where build trees are. An invalid [session.removal] or build_trees
@@ -277,7 +320,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		for _, t := range targets {
 			instances = append(instances, t.InstancePath)
 		}
-		a.setup(ctx, instances)
+		a.setup(setupCtx, instances)
 	}
 
 	// The stopped units of an acting pass: the over question, when the
@@ -376,6 +419,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 				name := reapTargetName(left.reapTarget)
 				if verdictOnly {
 					res.Verdicts = append(res.Verdicts, unitVerdict{Name: name})
+					if scope.OnVerdict != nil {
+						scope.OnVerdict(unitVerdict{Name: name})
+					}
 				}
 				res.Outcomes = append(res.Outcomes, unitOutcome{Name: name, InstancePath: left.InstancePath, Kind: outcomeUnreached,
 					Reason: "the pass's time ran out", SessionID: left.SessionID, Reach: reachNone})
@@ -406,13 +452,27 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// A verdict-only pass makes the same re-read and evaluation, reading
 		// the lock without taking it (except for a workspace with an over
 		// command), records the verdict, and stops there.
-		take := a.takeUnit(t, steps)
+		//
+		// Each unit runs under its own budget, capped by what the pass has
+		// left, so a unit whose checks are slow is cut short and kept rather
+		// than leaving every unit after it unreached.
+		unitCtx, cancelUnit := context.WithTimeout(ctx, unitBudget)
+		// A copy per unit, so the unit's contexts stay with it: what units
+		// share (the listing cache, the sessions, the policy) is behind
+		// pointers set in setup, and takeUnit changes only the copy's ctx.
+		u := *a
+		u.ctx, u.passCtx = unitCtx, ctx
+		take := u.takeUnit(t, steps)
+		cancelUnit()
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
 		res.Trimmed += take.trimmed
 		res.Outcomes = append(res.Outcomes, take.outcome)
 		switch {
 		case judged != nil && verdictOnly:
 			res.Verdicts = append(res.Verdicts, *judged)
+			if scope.OnVerdict != nil {
+				scope.OnVerdict(*judged)
+			}
 		case judged != nil && !judged.Reached:
 			// An acting pass's unit whose facts read didn't finish: left in
 			// place, unjudged, like a unit the deadline never reached.
