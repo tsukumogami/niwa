@@ -20,6 +20,11 @@ func TestEchoBraceWordsIntoShell(t *testing.T) {
 		{line: "echo {rm,x} -f .claude/settings.json | bash", write: ".claude/settings.json"},
 		{line: "echo gh pr merge {1,2} | sh", kind: PRMerge},
 		{line: "echo gh pr merge {1,2} | bash", kind: PRMerge},
+		{line: `\echo rm -f .claude/{settings,x}.json | sh`, write: ".claude/settings.json"},
+		{line: `e\cho rm -f .claude/{settings,x}.json | sh`, write: ".claude/settings.json"},
+		{line: `/bin/ech\o rm -f .claude/{settings,x}.json | sh`, write: ".claude/settings.json"},
+		{line: `\echo gh pr merge {1,2} | sh`, kind: PRMerge},
+		{line: `\print gh pr merge {1,2} | zsh`, kind: PRMerge},
 	} {
 		rows = append(rows, r,
 			row{"bash -c '" + r.line + "'", r.write, r.kind},

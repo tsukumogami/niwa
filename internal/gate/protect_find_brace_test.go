@@ -22,6 +22,17 @@ func TestFindPathsThroughBraceWords(t *testing.T) {
 		"find .claude | head -n{1,2}",
 		"find .claude | sort -u | grep {x,y}",
 		"find {.claude,x} | sort",
+		`\find .clau{de,}`,
+		`fin\d .clau{de,}`,
+		`/usr/bin/fin\d .clau{de,}`,
+		`\gfind {.claude,x}`,
+		`find .claude | \grep -e{a,b}`,
+		`find .claude | gre\p -e{a,b}`,
+		`find .claude | \sort {-u,}`,
+		`find .claude | \head -n{1,2}`,
+		`find .claude | \cat {-u,}`,
+		`find .claude | \uniq {-u,}`,
+		`find .claude | \tee {a,b}`,
 	} {
 		for _, line := range []string{src + " | xargs rm", src + ` | while read f; do rm "$f"; done`} {
 			lines = append(lines, line, "bash -c '"+line+"'", "zsh -c '"+line+"'")
