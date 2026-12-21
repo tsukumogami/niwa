@@ -2,6 +2,7 @@ package watch
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -20,8 +21,10 @@ const MaxTitleBytes = 1024
 //     or the ESC goes, so the text after it is still shown;
 //   - removes every C0 and C1 control character, DEL included, so a tab or a
 //     carriage return goes too, and the line and paragraph separators;
-//   - removes the bidi marks, the zero-width characters, the invisible math
-//     operators, the soft hyphen and the combining grapheme joiner;
+//   - removes the bidi marks, the zero-width characters and every other
+//     format character but the number signs that show (the tag characters
+//     among them), the combining grapheme joiner, the Hangul fillers, the
+//     Khmer inherent vowels and the variation selectors;
 //   - shows each byte that isn't valid UTF-8 as U+FFFD;
 //   - cuts what is left to MaxTitleBytes on a UTF-8 boundary, with no marker.
 //
@@ -119,6 +122,36 @@ func dropRune(r rune) bool {
 	case r == 0x200b, r == 0x200c, r == 0x200d, r == 0x2060, r == 0xfeff, r == 0x180e:
 		return true
 	case r >= 0x2061 && r <= 0x2064, r == 0x00ad, r == 0x034f:
+		return true
+	case unicode.Is(unicode.Cf, r):
+		// Every other format character, such as the tag characters, the
+		// deprecated format characters and the interlinear annotation
+		// characters, but the number signs, which show.
+		return !numberSign(r)
+	case r == 0x115f, r == 0x1160, r == 0x3164, r == 0xffa0:
+		// The Hangul fillers, which show as a letter's width of blank.
+		return true
+	case r == 0x17b4, r == 0x17b5:
+		// The Khmer inherent vowels.
+		return true
+	case r >= 0x180b && r <= 0x180d, r == 0x180f,
+		r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0100 && r <= 0xe01ef:
+		// The variation selectors.
+		return true
+	case r == 0x2065:
+		// Unassigned, so in no category, but reserved as invisible.
+		return true
+	}
+	return false
+}
+
+// numberSign reports whether r is one of the format characters that show a
+// mark spanning the digits after them: the Arabic, Syriac and Kaithi number
+// signs and the Arabic pound and piastre marks.
+func numberSign(r rune) bool {
+	switch {
+	case r >= 0x0600 && r <= 0x0605, r == 0x06dd, r == 0x070f,
+		r == 0x0890, r == 0x0891, r == 0x08e2, r == 0x110bd, r == 0x110cd:
 		return true
 	}
 	return false
