@@ -194,6 +194,16 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// funcBodies holds the body of each function the line defines, as last
+	// defined, and funcFed the functions whose bodies are being walked
+	// again for a call that reads standard input (feedFunc). funcFedWith
+	// holds each input and directory a body has been walked with already.
+	funcBodies  map[string]*syntax.Stmt
+	funcFed     map[string]bool
+	funcFedWith map[string]bool
+	// textIn is the standard input of the text eval runs: walkText hands
+	// it to the text's first command and clears it.
+	textIn *stdin
 }
 
 func newClassifier(opts Options) *classifier {
@@ -979,6 +989,8 @@ func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int,
 // leaves noHelp as it finds it: callers use classifyText or
 // classifyExact, never walkText.
 func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
+	in := c.textIn
+	c.textIn = nil
 	if c.tripped || !c.step() {
 		return
 	}
@@ -1019,7 +1031,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// Read before the walk, so a definition anywhere in the text counts,
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
-		c.walkStmts(f.Stmts, sc, depth, via)
+		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
 	switch d {
@@ -1459,6 +1471,12 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.defining = append(append([]string(nil), saved...), names...)
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
 			c.defining = saved
+			if c.funcBodies == nil {
+				c.funcBodies = map[string]*syntax.Stmt{}
+			}
+			for _, n := range names {
+				c.funcBodies[n] = cmd.Body
+			}
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
@@ -1932,9 +1950,12 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
 	}
-	// A subshell or group of one command writes what it writes, as far as
-	// a find's names go: find .claude | (sort) | xargs rm removes under
-	// .claude. Its text is left unknown.
+	// A subshell or group writes what its commands write, as far as a
+	// find's names go: find .claude | (sort; true) | xargs rm removes under
+	// .claude. The first command reads the input and a later one what was
+	// left (restOf), which still holds the find's names. Each path is kept
+	// once: two filters passing the same names on would otherwise double
+	// the list at every such stage. Its text is left unknown.
 	var inner []*syntax.Stmt
 	switch g := s.Cmd.(type) {
 	case *syntax.Subshell:
@@ -1942,11 +1963,23 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	case *syntax.Block:
 		inner = g.Stmts
 	}
-	if len(inner) == 1 && len(s.Redirs) == 0 {
-		if c.tripped || !c.step() {
-			return &stdin{literal: false}
+	if len(inner) > 0 && len(s.Redirs) == 0 {
+		var paths []arg
+		seen := map[arg]bool{}
+		read := in
+		for _, st := range inner {
+			if c.tripped || !c.step() {
+				return &stdin{literal: false}
+			}
+			for _, p := range c.pipeOutput(st, sc, read).findPaths {
+				if !seen[p] {
+					seen[p] = true
+					paths = append(paths, p)
+				}
+			}
+			read = restOf(in)
 		}
-		return &stdin{literal: false, findPaths: c.pipeOutput(inner[0], sc, in).findPaths}
+		return &stdin{literal: false, findPaths: paths}
 	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {

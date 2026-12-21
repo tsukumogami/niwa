@@ -271,6 +271,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.addFuncCall(f, argv[0].val)
 		}
 		if c.funcNames[argv[0].val] {
+			c.feedFunc(argv[0].val, sc, depth, via, in)
 			sc.dirKnown = false
 			sc.forgetMoves()
 			if why := c.funcReach[argv[0].val]; why != "" {
@@ -349,6 +350,51 @@ func (c *classifier) addFuncCall(f, g string) {
 	if c.funcNames[g] && c.funcReach[g] != "" {
 		c.raiseReach(f, c.funcReach[g])
 	}
+}
+
+// feedFunc walks the body of the function f again for a call reading in, a
+// pipe or a redirect: its body was walked where it is defined, with no
+// input, and a shell in it (f() { sh; }; echo ... | f) reads the call's.
+// The walk is on a copy of the scope, as the directory the body may change
+// is already left unfollowed by the call.
+//
+// Three things bound it. A function whose body is being walked for a call
+// already (one that calls itself, directly or through another) isn't
+// walked again inside it. A body is walked once for each input and
+// directory, whatever the call's variables, as the walk at its definition
+// is once whatever they are: so ten functions each calling the next four
+// times cost a few walks each, not four to the tenth. And every walk
+// charges the step budget. The depth stays the caller's: a call is no new
+// text to parse.
+func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin) {
+	body := c.funcBodies[f]
+	if in == nil || body == nil || c.funcFed[f] || c.tripped {
+		return
+	}
+	key := fedKey(f, sc, in)
+	if c.funcFedWith[key] {
+		return
+	}
+	if c.funcFed == nil {
+		c.funcFed, c.funcFedWith = map[string]bool{}, map[string]bool{}
+	}
+	c.funcFedWith[key] = true
+	c.funcFed[f] = true
+	c.walkStmt(body, c.copy(sc), depth, via, in)
+	delete(c.funcFed, f)
+}
+
+// fedKey names a function, the directory a call to it runs in and the
+// input it reads, for feedFunc.
+func fedKey(f string, sc *scope, in *stdin) string {
+	parts := []string{f, sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), in.text}
+	for _, p := range in.findPaths {
+		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
+	}
+	for i, p := range parts {
+		parts[i] = strconv.Quote(p)
+	}
+	return strings.Join(parts, " ")
 }
 
 // defineFunc records that the line defines the function f: from here on a
@@ -1888,7 +1934,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case base == "git":
 		c.git(rest, argvW, sc, depth, nameVia)
 	case base == "eval":
-		c.eval(rest, sc, depth, nameVia)
+		c.eval(rest, sc, depth, nameVia, in)
 	case base == "source" || base == ".":
 		if len(rest) > 0 && isStdinPath(rest[0]) {
 			c.stdinText(in, dialectHost, argvW, c.copy(sc), depth)
@@ -2367,7 +2413,7 @@ func (c *classifier) globCouldBe(pattern string) []Kind {
 }
 
 // eval re-parses its words as shell text when they're all literal.
-func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
+func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdin) {
 	if len(rest) == 0 {
 		return
 	}
@@ -2381,8 +2427,10 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 	}
 	// eval joins its words with spaces and runs the result as written, in
 	// this shell. The text is walked on a copy, so the directory it may
-	// change isn't followed here.
+	// change isn't followed here. Its first command reads eval's standard
+	// input.
 	walked := c.copy(sc)
+	c.textIn = in
 	c.classifyExact(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText)
 	c.ranText(sc, walked)
 }
