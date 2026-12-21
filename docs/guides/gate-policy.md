@@ -1033,18 +1033,45 @@ lifts them:
   met a `.niwa`, `.claude`, `.git`, `.mcp.json`, `.niwa-launch` or lineage
   name, or a symbolic link to a protected path. So with the entry
   `public/niwa`, `rm -rf public/niwa/**/cache` is refused, since the
-  checkout's `.git` is read first. A link elsewhere, such as a `.bin` entry
-  in `node_modules`, is fine: `rm` takes a link away by its name.
+  checkout's `.git` is read first. A link elsewhere that the glob's last
+  name matches, such as a `.bin` entry in `node_modules`, is fine: `rm` takes
+  a link at the last name away by its name. A link anywhere else stops the
+  lift, by the shape and line rules below.
+
+Only one shape of glob is lifted: the directory it starts in, then at most
+one component that is `**` alone, then the last name, glob or literal, as in
+`node_modules/**/cache`, `node_modules/**/*.x`, `node_modules/**` and
+`node_modules/*.log`. A component before the last name that is anything
+else may stand for a link to somewhere the gate never read, so these aren't
+lifted: a `*` or a literal name there (`node_modules/*/*.x`,
+`node_modules/**/sub/cache`), a second `**`, zsh's `***`, a `**` inside a
+longer word (`d**`), a trailing `/` or `/.` (which makes `rm` follow a link at
+the last name), a zsh glob qualifier (`(N)`, `(@)`) and an extended glob.
+Write `node_modules/**/*.x` where `node_modules/*/*.x` was meant. Where bash's
+`globstar` is off, which the gate can't tell, `**` is `*`, so a `**` before
+the last name is lifted only while every symbolic link directly in the
+directory the glob starts in leads to a directory below it, as pnpm's links
+do.
+
+Nor is a removal lifted on a line that may make a link or run another `rm`:
+the line rule for reading a removal by name (under protected paths) applies.
+So `ln -s ... node_modules/x/y; rm -rf node_modules/**/cache`, `git checkout x
+&& rm ...`, `tar xf a.tar; rm ...`, `cp`, `mv`, `rsync`, `unzip`, a script, a
+function or `eval` on the same line keep the removal refused. Run the
+removal on a line of its own.
 
 A `writes` entry never lifts a glob, and a `glob_writes` entry lifts nothing
 but these removals.
 
-**An entry vouches for the part of the tree the gate didn't read.** Past the
-bounds the gate stops looking, so a `.git` or `.niwa` sitting deeper in the
-listed tree, past where the expansion stopped, is removed with the rest when
-the glob reaches it. The gate reads `*` and `**` as the shells do by default,
-not matching a name that starts with a dot, so `rm -rf node_modules/**/cache`
-reaches no `.git` there; with bash's `dotglob` or zsh's `GLOB_DOTS` set it
+**An entry vouches for the real directories below its directory that the
+gate didn't read.** Past the bounds the gate stops looking, so a `.git` or
+`.niwa` sitting deeper in the listed tree, past where the expansion stopped,
+is removed with the rest when the glob reaches it. The shape rule above keeps
+the glob from going through a link there, but not from what sits in those
+directories. The gate reads `*` and `**` as the shells do by default, not
+matching a name that starts with a dot, so `rm -rf node_modules/**/cache`
+reaches no `.git` there; with bash's `dotglob` or `GLOBIGNORE` set (setting
+`GLOBIGNORE` turns on dot matching as `dotglob` does), or zsh's `GLOB_DOTS`, it
 can. List only trees whose contents a tool rebuilds, such as dependency or
 build output directories, never a tree that may hold a checkout or a
 workspace.
@@ -1437,7 +1464,19 @@ judged as written, so a link named `.claude` stays protected. A path ending
 in `/` or `/.`, or with a glob other than a whole `**` before its last name
 (`rm -rf build/*/cl`), is read through every link as before (`rm -rf build/cl/` removes what `.claude` holds), and so is
 any other write to a link's name (`echo x > build/link.json`, `cp`, `mv`, or
-`ln -sf` over it). The check covers the Edit, Write, MultiEdit and NotebookEdit
+`ln -sf` over it). A removal is read by name only on a line whose `rm` is
+the system's and which can't make the link it removes: every command on the
+line has to be one niwa knows makes no link and runs nothing else (`rm`,
+`rmdir`, `unlink`, `echo`, `cd`, `ls`, `cat`, `mkdir`, `touch`, `test`, `true`,
+`set`, `sleep` and a few more, and the wrappers `command`, `env`, `sudo`, `nice`
+and `nohup`), named bare or from `/bin`, `/usr/bin`, `/sbin` or `/usr/sbin`,
+and the line must define no function or alias, set no `PATH=` word, and write
+no `PATH`, zsh `path`, or zsh or bash table of functions, aliases or hashed
+commands. On any other line a removal is read through the link as any write
+is: `rm() { ...; }; rm build/cl`, `./build/rm build/cl`,
+`PATH=./build:$PATH rm build/cl`, and `ln -sfn .claude build/cl; rm build/cl`
+are refused. `command rm`, `env rm`, `sudo rm` and `/bin/rm` keep the
+by-name reading. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
 `dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir`,
