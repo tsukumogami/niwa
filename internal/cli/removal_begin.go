@@ -115,8 +115,8 @@ func stagedRemainsReason(dir string) string {
 	if !stagedremove.HasStaging(dir) {
 		return ""
 	}
-	name := removal.ScrubEvidence(filepath.Base(dir), 80)
-	return fmt.Sprintf("instance %s is half-removed and holds the remains of an earlier removal, which this command doesn't read; finish it with: niwa destroy %s", name, name)
+	base := filepath.Base(dir)
+	return fmt.Sprintf("instance %s is half-removed and holds the remains of an earlier removal, which this command doesn't read; finish it with: %s", removal.ScrubEvidence(base, 80), destroyWay(base))
 }
 
 // markerUnreadableError is the refusal for a directory whose marker, or the

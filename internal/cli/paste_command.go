@@ -1,50 +1,45 @@
 package cli
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/paste"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
-// pasteWord is s as one word of a command a person may paste into sh, bash
-// or zsh, and whether it can be one. The words come from session records and
-// directory names, so a word is used only when it shows as it is: when
-// neither cleaner a kept-branch line goes through (stripControlChars and
-// removal.ScrubEvidence) would change it. A word that prints as something
-// else, with an invisible character dropped, combining marks cut past the
-// cap or a token redacted, could name another branch or path than the one
-// niwa means. A plain word (plainWord) is used bare; any other goes in single
-// quotes, which the three shells read literally; a single quote inside is
-// written as a closing quote, a backslash-escaped quote and an opening quote.
-// So shell syntax in a branch name (git allows ; $ | & ` and the rest) is
-// only ever text, and a word starting with =, # or ~ is quoted too.
-func pasteWord(s string) (string, bool) {
-	if s == "" || !utf8.ValidString(s) || stripControlChars(s) != s || removal.ScrubEvidence(s, utf8.RuneCountInString(s)) != s {
+// pasteWord and pasteCommand write a word of a command a person may paste,
+// or say it can't be one (paste.Word, paste.Command). The package is shared
+// with sessionattach, which prints a command of its own.
+var (
+	pasteWord    = paste.Word
+	pasteCommand = paste.Command
+)
+
+// noCommandNote is what a line says in place of a command one of whose
+// words, from a record or a directory name, can't be pasted as it is.
+const noCommandNote = "no command is printed, because its name doesn't show as it is in a terminal"
+
+// destroyPasteCommand is `niwa destroy <name>` for the instance directory
+// name, or false when the name can't be pasted as it is or starts with a
+// dash, which destroy would read as one of its flags.
+func destroyPasteCommand(name string) (string, bool) {
+	q, ok := paste.Operand(name)
+	if !ok {
 		return "", false
 	}
-	if plainWord(s) {
-		return s, true
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", true
+	return "niwa destroy " + q, true
 }
 
-// pasteCommand is format with each word in place of a %s, as pasteWord
-// writes it, or false when a word can't be pasted as it is. format is fixed
-// text niwa writes; only the words come from records and directory names.
-func pasteCommand(format string, words ...string) (string, bool) {
-	args := make([]any, len(words))
-	for i, w := range words {
-		q, ok := pasteWord(w)
-		if !ok {
-			return "", false
-		}
-		args[i] = q
+// destroyWay is how a refusal ends that sends a person to `niwa destroy`:
+// the command, or, when the name can't be pasted as it is, the subcommand
+// and a note that no command is printed.
+func destroyWay(name string) string {
+	if cmd, ok := destroyPasteCommand(name); ok {
+		return cmd
 	}
-	return fmt.Sprintf(format, args...), true
+	return "niwa destroy, naming the instance; " + noCommandNote
 }
 
 // pasteHint is what a kept-branch line ends with: lead and the command, or,
@@ -83,20 +78,4 @@ func branchHint(st worktree.SessionLifecycleState, p *worktreeBranchProver) stri
 		return pasteHint("; to delete it: ", h.Branch, "git -C %s branch -D -- %s", h.RepoPath, h.Branch)
 	}
 	return p.keptHint(st.BranchWarning)
-}
-
-// plainWord reports whether s can stand bare in sh, bash and zsh: letters,
-// digits and ._/+@,:- only, and = anywhere but first, where zsh expands it.
-func plainWord(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
-		case strings.IndexByte("._/+@,:-", c) >= 0:
-		case c == '=' && i > 0:
-		default:
-			return false
-		}
-	}
-	return true
 }

@@ -627,12 +627,20 @@ func runFromHookSubagentStop(cmd *cobra.Command, payload hookPayload) error {
 	}
 	unchanged, reason, err := worktree.WorktreeUnchanged(context.Background(), state, worktree.StdGitInvoker{})
 	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: keeping worktree %s: could not check it for changes: %v\n", state.WorktreePath, err)
+		fmt.Fprintf(stderr, "niwa: warning: keeping worktree %s: could not check it for changes: %s\n",
+			stripControlChars(state.WorktreePath), stripControlChars(err.Error()))
 		return nil
 	}
 	if !unchanged {
-		fmt.Fprintf(stderr, "niwa: notice: keeping worktree %s because %s. Remove it with `niwa worktree destroy %s` when it's no longer needed.\n",
-			state.WorktreePath, reason, state.SessionID)
+		// The record was found by its file name; its session_id field is
+		// what the command would name, so it is used only in the form niwa
+		// writes. The reason can name a file in the worktree.
+		remove := "Remove it with niwa worktree destroy when it's no longer needed; its record's session id isn't one niwa writes, so no command is printed."
+		if worktree.ValidSessionID(state.SessionID) {
+			remove = "Remove it with `niwa worktree destroy " + state.SessionID + "` when it's no longer needed."
+		}
+		fmt.Fprintf(stderr, "niwa: notice: keeping worktree %s because %s. %s\n",
+			stripControlChars(state.WorktreePath), stripControlChars(reason), remove)
 		return nil
 	}
 	teardownHookSession(stderr, instanceRoot, state.SessionID, hookEventSubagentStop)
