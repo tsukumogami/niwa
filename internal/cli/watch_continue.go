@@ -534,11 +534,11 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	if pre.err == nil {
 		before, err := watch.ReviewSettingsDigest(inst)
 		if err != nil {
-			return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken before re-applying its settings")
+			return false, "", digestUnusable(rec, "the review instance's settings digest can't be taken before re-applying its settings", "")
 		}
 		window, err := watch.ReviewSettingsDigestChanges(pre.digest, before)
 		if err != nil {
-			return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digests can't be compared")
+			return false, "", digestUnusable(rec, "the review instance's settings digests can't be compared", before)
 		}
 		if len(window) > 0 {
 			return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, before))
@@ -576,7 +576,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 
 	post, err := watch.ReviewSettingsDigest(inst)
 	if err != nil {
-		return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken after re-applying its settings")
+		return false, "", digestUnusable(rec, "the review instance's settings digest can't be taken after re-applying its settings", "")
 	}
 	// post becomes the record's baseline, so it must differ from pre only by
 	// the re-apply. Anything else changed between the pre-apply digest and now
@@ -585,7 +585,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	// The re-apply rewrites .claude/settings.json and nothing else.
 	window, err := watch.ReviewSettingsDigestChanges(pre.digest, post)
 	if err != nil {
-		return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digests can't be compared")
+		return false, "", digestUnusable(rec, "the review instance's settings digests can't be compared", post)
 	}
 	window = slices.DeleteFunc(window, func(p string) bool { return p == ".claude/settings.json" })
 	if len(window) > 0 {
@@ -621,11 +621,15 @@ const (
 // read, since then there is nothing to tell niwa's file from another.
 //
 // Every refusal is a *watchDeferError that names the file and never its
-// content.
+// content, and names a way out. .mcp.json isn't in the settings digest, so
+// deleting it lets a later pass wake the review. A settings.local.json is, so
+// its refusal gives the digest's discard advice: an edited file is deleted
+// with the instance, an added one is named to delete first.
 func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
 	recorded := rec.SettingsDigest
 	if _, err := os.Lstat(filepath.Join(inst, reviewMCPConfigRel)); err == nil {
-		return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it", reviewMCPConfigRel)
+		return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it; delete the file and a later pass tries the wake again, or, to drop the review, delete the file first, then %s",
+			reviewMCPConfigRel, dismissReviewHint(rec))
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return watchDefer(watchDeferSettingsFile, "%s in the review instance can't be checked", reviewMCPConfigRel)
 	}
@@ -643,7 +647,8 @@ func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSet
 		}
 	}
 	return watchDefer(watchDeferSettingsFile,
-		"%s exists in the review instance and isn't the file niwa wrote when it staged the review, and the session would load it", reviewLocalSettingsRel)
+		"%s exists in the review instance and isn't the file niwa wrote when it staged the review, and the session would load it; %s",
+		reviewLocalSettingsRel, digestDiscardAdvice(rec, cur.digest))
 }
 
 // checkStagedDigest refuses the wake when the staged record holds no
@@ -656,7 +661,7 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 			"the staged record holds no settings digest, so the review instance can't be checked; %s", digestDiscardAdvice(rec, cur.digest))
 	}
 	if cur.err != nil {
-		return watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken")
+		return digestUnusable(rec, "the review instance's settings digest can't be taken", "")
 	}
 	changed, err := watch.ReviewSettingsDigestChanges(rec.SettingsDigest, cur.digest)
 	if err != nil {
@@ -705,6 +710,18 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 // digestMaxNamed caps how many changed paths a digest refusal names.
 const digestMaxNamed = 10
 
+// digestPathMax caps the bytes of one path a digest refusal names. A longer
+// path keeps its start and ends in "...": the refusal can name it twice, and
+// the start is enough to find the file in the instance.
+const digestPathMax = 80
+
+// digestUnusable is the settings-digest refusal for a digest that can't be
+// taken or compared: what failed, then the discard advice, given the current
+// digest when one was taken ("" when it wasn't).
+func digestUnusable(rec watch.StagedRecord, what, current string) error {
+	return watchDefer(watchDeferSettingsDigest, "%s; %s", what, digestDiscardAdvice(rec, current))
+}
+
 // digestRefusalText is the settings-digest refusal: the changed paths,
 // relative to the instance and quoted, what that means and what to do. It
 // names no content and no value.
@@ -745,8 +762,8 @@ func digestDiscardAdvice(rec watch.StagedRecord, current string) string {
 		digestPathList(paths), verb, them, dismissReviewHint(rec), freshReviewAfterDiscard)
 }
 
-// digestPathList quotes up to digestMaxNamed changed paths and counts the
-// rest.
+// digestPathList quotes up to digestMaxNamed changed paths, each cut to
+// digestPathMax bytes, and counts the rest.
 func digestPathList(changed []string) string {
 	named := changed
 	if len(named) > digestMaxNamed {
@@ -754,6 +771,9 @@ func digestPathList(changed []string) string {
 	}
 	quoted := make([]string, len(named))
 	for i, p := range named {
+		if len(p) > digestPathMax {
+			p = cutAtRuneBoundary(p, digestPathMax-3) + "..."
+		}
 		quoted[i] = strconv.Quote(p)
 	}
 	list := strings.Join(quoted, ", ")

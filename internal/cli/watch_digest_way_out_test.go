@@ -89,15 +89,18 @@ func TestUnusableDigestRefusalsNameAWayOut(t *testing.T) {
 	}
 
 	// A pre-wake digest that doesn't parse can't be compared with the
-	// instance as it stands before the re-apply.
+	// instance as it stands before the re-apply. The recorded digest and the
+	// current one both read, and nothing changed between them, so the advice
+	// is discard alone, with no file to delete first.
 	_, _, err = runReviewWakeGate(io.Discard, rec.InstancePath, rec, false, nil, reviewSettingsSnapshot{digest: "{"})
 	if err == nil || !strings.Contains(err.Error(), "can't be compared") {
 		t.Fatalf("want a can't-be-compared refusal, got %v", err)
 	}
-	for _, w := range []string{dismissReviewHint(rec), rerun} {
-		if !strings.Contains(err.Error(), w) {
-			t.Errorf("the can't-be-compared refusal lacks %q: %s", w, err)
-		}
+	if !strings.Contains(err.Error(), dismissReviewHint(rec)) {
+		t.Errorf("the can't-be-compared refusal lacks %q: %s", dismissReviewHint(rec), err)
+	}
+	if strings.Contains(err.Error(), "delete") {
+		t.Errorf("the can't-be-compared refusal asks for a step discard doesn't need: %s", err)
 	}
 }
 

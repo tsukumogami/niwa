@@ -329,7 +329,16 @@ or a directory, keeps the review (see
 include one of those, the line names them and says to delete them before you
 discard. A review whose record holds no digest, or one that can't be read,
 can't be compared, so the line says to delete whatever files discard names
-and run it again.
+and run it again. A digest of the instance that can't be taken gets the same
+advice; one that can't be compared with the instance as it stands is judged
+against the record's digest, as a changed one is. A path longer than 80 bytes
+is named by its start, ending in `...`.
+
+A `settings-file` line names a way out too. For a
+`.claude/settings.local.json` niwa didn't write, it's the same discard advice,
+since that file is in the digest. `.mcp.json` isn't, so its line says that
+deleting the file lets a later pass try the wake again, and that to drop the
+review you delete the file first, then discard it.
 
 Only a head that moved forward from the one the review started from is
 continued. If the PR was force-pushed or rebased, or its head was rewound
