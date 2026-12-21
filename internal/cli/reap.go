@@ -271,7 +271,8 @@ have its object modification times refreshed by git (a mirror whose own
 chain leads back inside the root is copied instead). Each instance gets 30
 seconds of its own, with no limit on the whole run, and each verdict is
 printed as soon as the instance is judged; one whose time ran out is printed
-as not reached, naming the check that ran out of time. --json prints the same as a niwa.verdicts/v1
+as not reached, naming the check that ran out of time, and one whose instance
+was removed after the pass listed it says so. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every
 older field. When the workspace's removal settings are invalid, or the pass
 can't run, or the instances can't be listed or the working directory can't be

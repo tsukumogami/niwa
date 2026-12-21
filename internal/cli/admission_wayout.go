@@ -66,7 +66,7 @@ func formatWayOut(vs []unitVerdict, judged bool, hint string) string {
 	for _, u := range kept {
 		name := removal.ScrubEvidence(u.Name, verdictNameMax)
 		if !u.Reached {
-			fmt.Fprintf(&b, "    %s: not reached\n", name)
+			fmt.Fprintf(&b, "    %s: %s\n", name, u.verdictLabel())
 			continue
 		}
 		c, ok := u.Verdict.First()
