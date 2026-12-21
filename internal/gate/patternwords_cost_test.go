@@ -117,7 +117,7 @@ func TestPatternWordsCountBounded(t *testing.T) {
 	for _, c := range []struct {
 		n     int
 		limit bool
-	}{{5, false}, {maxPatternWords, true}} {
+	}{{2, false}, {maxPatternWords, true}} {
 		start := time.Now()
 		r := patternLine(inst, words(c.n))
 		took := time.Since(start)
@@ -144,5 +144,81 @@ func TestPatternWordsCountBounded(t *testing.T) {
 	}
 	if r := patternLine(inst, "cd wide && ls f^x"); !patternHasReason(r, shellops.ReasonLimit) {
 		t.Errorf("a pattern word over %d entries: not unresolved limit", MaxGlobEntries)
+	}
+}
+
+// TestPatternWordsWorkCounted: the work of a line's pattern words is counted
+// (globReader.cost), not timed. Each scan of a directory costs its entries
+// and one, and each name checked costs one, against maxPatternCost for the
+// whole line; a scan can pass it by one directory at most, which
+// MaxGlobEntries bounds. A directory several words read is read once, so
+// its entries count once against MaxGlobEntries.
+func TestPatternWordsWorkCounted(t *testing.T) {
+	_, inst := protectFixture(t)
+	wide := filepath.Join(inst, "wide")
+	const entries = 9000
+	for i := 0; i < entries; i++ {
+		writeFile(t, filepath.Join(wide, fmt.Sprintf("f%05d", i)), "")
+	}
+	tree := filepath.Join(inst, "tree")
+	for i := 0; i < 30; i++ {
+		for j := 0; j < 30; j++ {
+			writeFile(t, filepath.Join(tree, fmt.Sprintf("d%02d", i), fmt.Sprintf("e%02d", j), "f"), "")
+		}
+	}
+	in := func(dir string, n int, pattern func(int) string) []shellops.PatternWord {
+		var ws []shellops.PatternWord
+		for i := 0; i < n; i++ {
+			p := pattern(i)
+			ws = append(ws, shellops.PatternWord{Word: p, Pattern: p, Dir: dir})
+		}
+		return ws
+	}
+	q := func(i int) string { return fmt.Sprintf("q%d*", i) }
+	ceiling := maxPatternCost + globOpenCost + MaxGlobEntries + 1
+
+	// Two words over one directory: two scans, one read. Read twice, its
+	// entries would pass MaxGlobEntries.
+	_, over, cost := resolvePatternWords(in(wide, 2, q))
+	if want := globOpenCost + 2*(entries+1); over || cost != want {
+		t.Errorf("2 words over %d entries: over %v, cost %d, want false, %d", entries, over, cost, want)
+	}
+	// 64 words over 300 entries are inside the budget.
+	small := filepath.Join(inst, "small")
+	for i := 0; i < 300; i++ {
+		writeFile(t, filepath.Join(small, fmt.Sprintf("f%03d", i)), "")
+	}
+	want := globOpenCost + maxPatternWords*301
+	if _, over, cost := resolvePatternWords(in(small, maxPatternWords, q)); over || cost != want {
+		t.Errorf("%d words over 300 entries: over %v, cost %d, want false, %d", maxPatternWords, over, cost, want)
+	}
+	// Opening a directory costs globOpenCost, so a walk of many empty or
+	// small directories is bounded as a scan of a large one is.
+	if _, over, _ := resolvePatternWords(in(tree, 1, func(int) string { return "*/*/x*" })); !over {
+		t.Errorf("a word opening the 930 directories of a tree: not over")
+	}
+	for _, c := range []struct {
+		name string
+		ws   []shellops.PatternWord
+	}{
+		{"64 words over one large directory", in(wide, maxPatternWords, q)},
+		{"64 words each matching every name", in(wide, maxPatternWords, func(i int) string { return fmt.Sprintf("f*%d*", i%10) })},
+		{"64 words walking a tree", in(tree, maxPatternWords, func(i int) string { return fmt.Sprintf("*/*/f%d*", i) })},
+		{"64 words walking a tree with **", in(tree, maxPatternWords, func(i int) string { return fmt.Sprintf("**/f%d*", i) })},
+	} {
+		start := time.Now()
+		_, over, cost := resolvePatternWords(c.ws)
+		took := time.Since(start)
+		if cost > ceiling {
+			t.Errorf("%s: cost %d, past %d", c.name, cost, ceiling)
+		}
+		if cost > maxPatternCost && !over {
+			t.Errorf("%s: cost %d past maxPatternCost and not over", c.name, cost)
+		}
+		// A loose sanity bound only.
+		if took > patternWatchdog/4 {
+			t.Errorf("%s took %v", c.name, took)
+		}
+		t.Logf("%s: over %v, cost %d, %v", c.name, over, cost, took)
 	}
 }

@@ -8,11 +8,22 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// maxPatternWords bounds the pattern words one line's expansion reads. Each
-// is a glob the gate expands with its own MaxGlobEntries and MaxGlobMatches
-// bounds, so the count bounds the directory reads; past it the line is
-// unresolved with ReasonLimit, as a glob write past its bounds is a write.
+// maxPatternWords bounds the distinct pattern words one line's expansion
+// reads, a word counted once for each directory it is read in. Past it the
+// line is unresolved with ReasonLimit, as a glob write past its bounds is a
+// write.
 const maxPatternWords = 64
+
+// maxPatternCost bounds the work of all of one line's pattern words
+// together (globReader.cost): 20,000 names tested, such as 64 words over a
+// directory of 300 entries or two over one of 9,000, with each directory
+// opened costing globOpenCost of it, so about 200 directories at most. The
+// worst of those takes under 10 ms on a developer machine, and stays a small
+// part of the gate's 1.5 s watchdog on a runner 15 times slower. Their
+// directories are read once each, and the entries read across the line
+// count against MaxGlobEntries; each pattern's matches count against
+// MaxGlobMatches. Past any of them the line is unresolved with ReasonLimit.
+const maxPatternCost = 20000
 
 // ClassifyLine classifies a command line as shellops.Classify does, and
 // then reads the words that are globs only through zsh's EXTENDED_GLOB
@@ -54,22 +65,34 @@ func ClassifyLine(text string, opts shellops.Options) shellops.Result {
 // ResolvePatternWords expands each pattern word's pattern in its directory
 // and returns the names that exist for those that match one, written as
 // the word was: relative to the directory for a relative pattern. over is
-// set past maxPatternWords words, or when an expansion runs past the glob
-// bounds; the matches are then nil.
+// set past maxPatternWords words, or when the expansions run past the glob
+// bounds or past maxPatternCost between them; the matches are then nil.
 func ResolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.PatternWord][]string, over bool) {
+	matches, over, _ = resolvePatternWords(ws)
+	return matches, over
+}
+
+// resolvePatternWords is ResolvePatternWords, with the cost the line's
+// expansions came to (globReader.cost).
+func resolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.PatternWord][]string, over bool, cost int) {
 	if len(ws) > maxPatternWords {
-		return nil, true
+		return nil, true, 0
 	}
+	g := newGlobReader()
+	g.maxCost = maxPatternCost
 	for _, w := range ws {
 		if !filepath.IsAbs(w.Dir) || w.Pattern == "" {
 			continue
 		}
-		found, past := expandGlob(w.Pattern, w.Dir)
+		found, past := expandGlobShared(w.Pattern, w.Dir, g)
 		if past {
-			return nil, true
+			return nil, true, g.cost
 		}
 		var names []string
 		for _, m := range found {
+			if g.charge(0) {
+				return nil, true, g.cost
+			}
 			if _, err := os.Lstat(m); err != nil {
 				continue
 			}
@@ -90,7 +113,7 @@ func ResolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.Patter
 		}
 		matches[w] = names
 	}
-	return matches, false
+	return matches, false, g.cost
 }
 
 // catalogOf is every operation a line read under opts could be, sorted as

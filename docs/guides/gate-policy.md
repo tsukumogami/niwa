@@ -1795,12 +1795,19 @@ zsh's own expansions are refused too: with a file named `main`,
 unresolved. Quote the operator (`'x#'`, `'HEAD^'`, `'main~:refs/heads/dev'`)
 or escape it (`HEAD\^`) to lift any of these.
 
-The expansion has limits. Each word is a glob with the glob bounds
-(`MaxGlobEntries` entries read, `MaxGlobMatches` names), and a line has at
-most 64 distinct such words. Past either bound the line is unresolved with
-the reason `limit`, whether or not anything matches, so `ls q1^x q2^x ...`
-with 65 different words is refused. Quote the operators or split the line
-to lift it. A word is read only where the directory is known, so a word in
+The expansion has limits, and they hold for the whole line, not for each
+word. A line has at most 64 distinct such words, a word counted once for
+each directory it's read in, so 33 words before a `cd` and the same 33
+after it count as 66. Each directory is read once however many words read
+it, the entries read across the line count against `MaxGlobEntries`, and
+each word's names against `MaxGlobMatches`. The work of all the words
+together has one budget: each name a word tests costs one, and opening a
+directory costs a hundred. That's 20,000 in all, such as 64 words over a
+directory of 300 names, two over one of 9,000, or about 200 directories
+opened. Past any of these the line is unresolved with the reason `limit`,
+whether or not anything matches, so `ls q1^x q2^x ...` with 65 different
+words is refused, and so is a line of 64 such words in a directory of
+9,000 files. Quote the operators or split the line to lift it. A word is read only where the directory is known, so a word in
 a function body, or after a call to a function, a sourced file or a `cd` to
 a directory known only at run time, keeps its literal reading: `f() { git
 push --forc^x origin x; }; f` gets nothing even with `--force` planted. A
