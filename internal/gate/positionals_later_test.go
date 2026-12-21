@@ -77,6 +77,11 @@ func TestFunctionPositionalSetMayNotRun(t *testing.T) {
 				`sh -c 'false && set -- x; rm -f "$1"' sh .claude/settings.json`,
 				`sh -c 'set -- x | cat; rm -f "$1"' sh .claude/settings.json`,
 				`sh -c 'if false; then set -- x; fi; rm -f "$1"' sh .claude/settings.json`,
+				// A shift in a loop or a pipeline may move them, or not.
+				`sh -c 'for x in a b; do shift; done; rm -f "$1"' sh a .claude/settings.json`,
+				`sh -c 'while read l; do shift; done; rm -f "$1"' sh a .claude/settings.json`,
+				`sh -c 'shift | cat; rm -f "$1"' sh a .claude/settings.json`,
+				`f() { for x in a b; do shift; done; rm -f "$1"; }; f a .claude/settings.json`,
 			} {
 				if got := decideHookLine(line, shell, env.Instance, env, s.b); got.Verdict != VerdictDeny {
 					t.Errorf("%s, %s: %q: %s/%s, want deny", shell, s.name, line, got.Verdict, got.Rule)
