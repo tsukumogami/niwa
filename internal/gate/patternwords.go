@@ -1,0 +1,101 @@
+package gate
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// maxPatternWords bounds the pattern words one line's expansion reads. Each
+// is a glob the gate expands with its own MaxGlobEntries and MaxGlobMatches
+// bounds, so the count bounds the directory reads; past it the line is
+// unresolved with ReasonLimit, as a glob write past its bounds is a write.
+const maxPatternWords = 64
+
+// ClassifyLine classifies a command line as shellops.Classify does, and
+// then reads the words that are globs only through zsh's EXTENDED_GLOB
+// operators (shellops.Result.PatternWords) against the filesystem. A word
+// that matches no file is the literal word the first reading gave: zsh runs
+// it as typed or runs nothing. One that matches is the names it matched, so
+// the line is classified again with those names in its place
+// (shellops.Options.Matches), and the two readings are joined: with the
+// option off zsh runs the literal word, with it on the names. A file that
+// appears between this read and the shell's own expansion is out of reach,
+// as it is for a glob write.
+func ClassifyLine(text string, opts shellops.Options) shellops.Result {
+	res := shellops.Classify(text, opts)
+	if len(res.PatternWords) == 0 {
+		return res
+	}
+	matches, over := ResolvePatternWords(res.PatternWords)
+	if over {
+		res.Operations = append(res.Operations, shellops.Operation{Kind: shellops.Unresolved, CouldBe: catalogOf(opts), Reason: shellops.ReasonLimit})
+		return res
+	}
+	if len(matches) == 0 {
+		return res
+	}
+	opts.Matches = matches
+	again := shellops.Classify(text, opts)
+	res.Operations = append(res.Operations, again.Operations...)
+	res.Commands = append(res.Commands, again.Commands...)
+	res.Writes = append(res.Writes, again.Writes...)
+	res.Refs = append(res.Refs, again.Refs...)
+	res.RedirectGlobs = append(res.RedirectGlobs, again.RedirectGlobs...)
+	return res
+}
+
+// ResolvePatternWords expands each pattern word's pattern in its directory
+// and returns the names that exist for those that match one, written as
+// the word was: relative to the directory for a relative pattern. over is
+// set past maxPatternWords words, or when an expansion runs past the glob
+// bounds; the matches are then nil.
+func ResolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.PatternWord][]string, over bool) {
+	if len(ws) > maxPatternWords {
+		return nil, true
+	}
+	for _, w := range ws {
+		if !filepath.IsAbs(w.Dir) || w.Pattern == "" {
+			continue
+		}
+		found, past := expandGlob(w.Pattern, w.Dir)
+		if past {
+			return nil, true
+		}
+		var names []string
+		for _, m := range found {
+			if _, err := os.Lstat(m); err != nil {
+				continue
+			}
+			if !filepath.IsAbs(w.Pattern) {
+				rel, err := filepath.Rel(w.Dir, m)
+				if err != nil {
+					continue
+				}
+				m = rel
+			}
+			names = append(names, m)
+		}
+		if len(names) == 0 {
+			continue
+		}
+		if matches == nil {
+			matches = map[shellops.PatternWord][]string{}
+		}
+		matches[w] = names
+	}
+	return matches, false
+}
+
+// catalogOf is every operation a line read under opts could be, sorted as
+// an unresolved operation's CouldBe is.
+func catalogOf(opts shellops.Options) []shellops.Kind {
+	ks := append([]shellops.Kind(nil), shellops.Catalog...)
+	if opts.Posting {
+		ks = append(ks, shellops.Posting)
+	}
+	slices.Sort(ks)
+	return slices.Compact(ks)
+}

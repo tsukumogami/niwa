@@ -380,6 +380,25 @@ type Result struct {
 	// the shell expands the pattern, so they stay out of Writes and the
 	// gate expands them against the filesystem.
 	RedirectGlobs []WriteTarget
+	// PatternWords are the command words that are globs only through zsh's
+	// EXTENDED_GLOB operators (grap^x, --forc^x, merge~x), each with the
+	// pattern it is with the option on and the directory it would expand in.
+	// The line reads each as its literal word, which is what zsh runs when
+	// no file matches. Only the filesystem can say whether one does, so the
+	// gate expands them and, when one matches, reads the line again with
+	// the matched names in its place (Options.Matches). A word whose
+	// directory isn't known isn't listed.
+	PatternWords []PatternWord
+}
+
+// PatternWord is one of Result.PatternWords: Word as the line gives it,
+// Pattern the glob it is under EXTENDED_GLOB, escaped as WriteTarget.Path
+// is and read wide (widenZshExtended), and Dir the absolute directory the
+// command runs in.
+type PatternWord struct {
+	Word    string
+	Pattern string
+	Dir     string
 }
 
 // Unresolved reports whether any operation is unresolved.
@@ -457,6 +476,12 @@ type Options struct {
 	// RepoRoot is the root of the git repository holding Cwd, or empty
 	// outside one. A relative SourcedKeepsDir entry names a file there.
 	RepoRoot string
+	// Matches maps a pattern word an earlier Classify of the same line
+	// listed (Result.PatternWords) to the names its pattern matched in its
+	// directory, as zsh would hand them on. Under zsh's grammar each such
+	// word reads as those names in its place, as zsh runs it with
+	// EXTENDED_GLOB set; every other reading keeps the literal word.
+	Matches map[PatternWord][]string
 }
 
 // Limits. They count work, not time, so a command gets the same answer on
@@ -576,6 +601,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.cmds = append(first.cmds, c.cmds...)
 		c.writes = append(first.writes, c.writes...)
 		c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
+		c.patternWords = append(first.patternWords, c.patternWords...)
 		c.refs = append(first.refs, c.refs...)
 	}
 	c.arithVerdict()
