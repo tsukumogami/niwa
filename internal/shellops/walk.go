@@ -194,6 +194,13 @@ type classifier struct {
 	// leaves the positional parameters unknown (see run).
 	shiftDefined bool
 	shiftFunc    bool
+	// setDefined and setFunc are the same for a function named set: under
+	// either no set binds words (setPositional), and a probe, which runs
+	// none of the line's functions, still sees the name.
+	setDefined bool
+	setFunc    bool
+	// pipeSetters: pipeChangesPositional's answer for each pipeline.
+	pipeSetters map[*syntax.BinaryCmd]bool
 	// moverDefined and moverFunc are the same for a function named cd,
 	// chdir, pushd or popd: under moverFunc no move sets PWD (movedPWD).
 	moverDefined bool
@@ -1050,10 +1057,72 @@ func (s *scope) dirOrEmpty() string {
 	return ""
 }
 
-// breakVars stops later $NAME references from resolving.
+// breakVars stops later $NAME references from resolving. Positional
+// parameters a call or set bound still hold words, which the command may or
+// may not have changed: like a shift the walker doesn't follow, it leaves
+// them unplaced (losePositional) rather than unknown, so a later read may be
+// any of them.
 func (s *scope) breakVars() {
+	if s.posFrom == 0 {
+		for name := range s.vars {
+			if isPositionalVar(name) {
+				s.posFrom = 1
+				break
+			}
+		}
+	}
 	s.broken = true
 	s.vars = map[string]string{}
+}
+
+// holdsPositional reports positional parameters bound or lost in s: only
+// then do breakVars and breakOthers differ.
+func (s *scope) holdsPositional() bool {
+	if s.posFrom > 0 {
+		return true
+	}
+	for name := range s.vars {
+		if isPositionalVar(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// pipeChangesPositional is mayChangePositional for the pipeline b, kept for
+// each pipeline so a long one, which nests to the left, reads each stage
+// once.
+func (c *classifier) pipeChangesPositional(b *syntax.BinaryCmd, sc *scope) bool {
+	if v, ok := c.pipeSetters[b]; ok {
+		return v
+	}
+	v := false
+	if x, ok := b.X.Cmd.(*syntax.BinaryCmd); ok && (x.Op == syntax.Pipe || x.Op == syntax.PipeAll) && b.X.Redirs == nil && !b.X.Negated {
+		v = c.pipeChangesPositional(x, sc)
+	} else {
+		v = mayChangePositional(b.X, sc)
+	}
+	v = v || mayChangePositional(b.Y, sc)
+	if c.pipeSetters == nil {
+		c.pipeSetters = map[*syntax.BinaryCmd]bool{}
+	}
+	c.pipeSetters[b] = v
+	return v
+}
+
+// breakOthers is breakVars for a command that can't change the positional
+// parameters (mayChangePositional): they keep what they held, known or lost.
+func (s *scope) breakOthers() {
+	kept := map[string]string{}
+	for name, v := range s.vars {
+		if isPositionalVar(name) {
+			kept[name] = v
+		}
+	}
+	from := s.posFrom
+	s.broken = true
+	s.vars = kept
+	s.posFrom = from
 }
 
 func (s *scope) lookup(name string) (string, bool) {
@@ -1063,11 +1132,21 @@ func (s *scope) lookup(name string) (string, bool) {
 	if name == runTimeVar {
 		return "", false
 	}
-	if s.broken {
+	// breakVars empties vars, so a positional parameter held after it was
+	// bound since, by a function call's words (callPositional) or a set --
+	// the walker follows: those words are known whatever the command that
+	// broke the scope did.
+	if s.broken && !isPositionalVar(name) {
 		return "", false
 	}
 	v, ok := s.vars[name]
 	return v, ok
+}
+
+// isPositionalVar reports a positional parameter, $#, $@ or $*: the names a
+// call or set -- binds.
+func isPositionalVar(name string) bool {
+	return name == "#" || name == "@" || name == "*" || positionalName(name)
 }
 
 // classifyText parses text in the given dialect and walks every reading,
@@ -1672,11 +1751,13 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		if cmd.Name != nil {
 			c.defineFunc(cmd.Name.Value)
 			c.shiftDefined = c.shiftDefined || foldName(cmd.Name.Value) == "shift"
+			c.setDefined = c.setDefined || foldName(cmd.Name.Value) == "set"
 			c.moverDefined = c.moverDefined || isMover(cmd.Name.Value)
 		}
 		for _, n := range cmd.Names {
 			c.defineFunc(n.Value)
 			c.shiftDefined = c.shiftDefined || foldName(n.Value) == "shift"
+			c.setDefined = c.setDefined || foldName(n.Value) == "set"
 			c.moverDefined = c.moverDefined || isMover(n.Value)
 		}
 		if cmd.Body != nil {
@@ -1925,9 +2006,19 @@ func movedBy(walked *scope) string {
 }
 
 // forgetChanges makes dst forget what after changed relative to entry.
+// Positional parameters a pass replaced or lost are lost after it
+// (losePositional), not unknown: the pass may not have run, so a later read
+// may still be any word they held.
 func forgetChanges(dst, entry, after *scope) {
 	if after.broken {
-		dst.breakVars()
+		dst.breakOthers()
+	}
+	lose := after.posFrom != entry.posFrom
+	for name := range after.written {
+		lose = lose || isPositionalVar(name)
+	}
+	if lose {
+		losePositional(dst)
 	}
 	for name := range after.written {
 		delete(dst.vars, name)
@@ -2074,7 +2165,13 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 			sc.loseDir(why)
 		}
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
-			sc.breakVars()
+			// zsh runs the last stage in this shell, which may set the
+			// positional parameters (cat | set -- x).
+			if sc.holdsPositional() && c.pipeChangesPositional(b, sc) {
+				sc.breakVars()
+			} else {
+				sc.breakOthers()
+			}
 		}
 		c.pipeOutOf, c.pipeOut = b, mine
 	default:

@@ -311,8 +311,62 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		allowed = c.allowlistedArgv(own, sc)
 	}
 	if !allowed {
-		sc.breakVars()
+		if mayChangePositionalArgv(argv, sc) {
+			sc.breakVars()
+		} else {
+			sc.breakOthers()
+		}
 	}
+}
+
+// positionalSetters are the builtins that may change the shell's own
+// positional parameters, or run text that does. A program can't, and a
+// function the line defines gets parameters of its own for its call.
+var positionalSetters = map[string]bool{"set": true, "shift": true, "source": true, ".": true, "eval": true, "trap": true}
+
+// mayChangePositionalArgv reports a command that may change the positional
+// parameters of the shell it runs in: a name known only at run time, an
+// alias, a precommand word (builtin set), one of positionalSetters, or
+// zsh's read into argv. walkCall loses them after it (breakVars) and keeps
+// them after any other command it doesn't follow (breakOthers).
+func mayChangePositionalArgv(argv []arg, sc *scope) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	if !argv[0].literal {
+		return true
+	}
+	if _, ok := sc.aliases[argv[0].val]; ok {
+		return true
+	}
+	name := foldName(argv[0].val)
+	switch name {
+	case "builtin", "command", "noglob", "nocorrect", "-", "exec":
+		return true
+	case "read":
+		return slices.ContainsFunc(argv[1:], func(a arg) bool { return !a.literal || a.val == "argv" })
+	}
+	return positionalSetters[name]
+}
+
+// mayChangePositional is mayChangePositionalArgv for each simple command in
+// n, read from its text: a command word that isn't plain text may be any.
+func mayChangePositional(n syntax.Node, sc *scope) bool {
+	found := false
+	syntax.Walk(n, func(n syntax.Node) bool {
+		x, ok := n.(*syntax.CallExpr)
+		if found || !ok || len(x.Args) == 0 {
+			return !found
+		}
+		var argv []arg
+		for _, w := range x.Args {
+			lit := w.Lit()
+			argv = append(argv, arg{val: lit, literal: lit != ""})
+		}
+		found = mayChangePositionalArgv(argv, sc)
+		return !found
+	})
+	return found
 }
 
 // assignsName reports whether one of a command's prefix assignments names
@@ -472,6 +526,11 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	c.reuseWalk(w)
 }
 
+// probeDir is the directory positionalWrites' probe runs in: absolute, and
+// not holding findMatch, so only a write built from a positional parameter
+// names the match.
+const probeDir = "/niwa-probe-dir-5c2e09"
+
 // positionalWrites reports whether body, walked in a probe with every
 // positional parameter standing for the match, writes a path or moves to a
 // directory built from one, or globs a pattern that holds one: only then can
@@ -489,24 +548,29 @@ func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, v
 	if !c.mentionsPositional(body) {
 		return false
 	}
-	k := fedMemo{body: body, key: fedKey(sc, nil)}
+	k := fedMemo{body: body, key: varsKey(sc, true)}
 	if v, ok := c.posWrites[k]; ok {
 		return v
 	}
 	c.posWrites[k] = false
 	// The probe runs none of the line's functions: a call in the body is
 	// to a program it doesn't know, which keeps a probe to one walk of one
-	// body.
+	// body. It runs in a known directory of its own (probeDir), so its
+	// answer is the same whether or not the walker follows the caller's.
 	sub := c.probeMatch(func(sub *classifier) {
 		cs := sub.copy(sc)
 		forgetPositional(cs, -1)
 		cs.posFrom = 0
+		cs.dir, cs.dirKnown = probeDir, true
 		sub.walkStmt(body, cs, depth, via, nil)
 	})
 	// A set -- in the body binds words of its own, which the walk at the
 	// definition, reading a body that may never run, doesn't follow
-	// (setPositional): the walk with the call's words does.
-	v := sub.setWords || slices.ContainsFunc(sub.writes, func(w WriteTarget) bool {
+	// (setPositional): the walk with the call's words does. A read of a
+	// positional parameter the probe can't place (a set or shift that may
+	// not run, a command that may change them) may be any of the call's
+	// words, which the walk with them probes for each (unplacedCall).
+	v := sub.setWords || sub.lostRead || slices.ContainsFunc(sub.writes, func(w WriteTarget) bool {
 		return strings.Contains(w.Path, findMatch) || strings.Contains(w.Dir, findMatch) || strings.Contains(w.NameIn, findMatch)
 	}) || slices.ContainsFunc(sub.cmds, globsMatch)
 	// A body passing its words on to a function the line defines that
@@ -749,7 +813,36 @@ func fedKey(sc *scope, in *stdin) string {
 	for i, p := range parts {
 		parts[i] = strconv.Quote(p)
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(parts, " ") + varsKey(sc, false)
+}
+
+// varsKey is the variables a walk in sc reads, for feedFunc's and
+// positionalWrites' memos: a body, or a function it calls, reading $D
+// writes elsewhere when D holds something else. A broken scope reads none
+// but its positional parameters (scope.lookup), and after the first call to
+// a function the line defines every scope is broken, so a script's later
+// calls share one key. noPositional leaves the positional parameters out,
+// for a probe that forgets them.
+func varsKey(sc *scope, noPositional bool) string {
+	names := make([]string, 0, len(sc.vars))
+	for name := range sc.vars {
+		if noPositional && isPositionalVar(name) {
+			continue
+		}
+		if _, ok := sc.lookup(name); ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	var b strings.Builder
+	b.WriteString(" " + strconv.FormatBool(sc.broken) + " " + strconv.Itoa(sc.posFrom))
+	for _, name := range names {
+		b.WriteString(" ")
+		b.WriteString(strconv.Quote(name))
+		b.WriteString("=")
+		b.WriteString(strconv.Quote(sc.vars[name]))
+	}
+	return b.String()
 }
 
 // defineFunc records that the line defines the function f: from here on a
@@ -1228,7 +1321,7 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 		// set -- changes only the positional parameters, which
 		// setPositional binds or forgets; a function named set may do
 		// anything, and an option may change more.
-		return len(argv) >= 2 && argv[1].literal && argv[1].val == "--" && !c.funcNames["set"]
+		return len(argv) >= 2 && argv[1].literal && argv[1].val == "--" && !c.lineDefinesSet()
 	}
 	return false
 }
@@ -1246,6 +1339,12 @@ func isMover(name string) bool {
 // anywhere: this walk has read one, or an earlier walk of the line did.
 func (c *classifier) lineDefinesShift() bool {
 	return c.shiftFunc || c.shiftDefined
+}
+
+// lineDefinesSet is lineDefinesShift for set: a function named set anywhere
+// on the line, or one a probe's caller has read.
+func (c *classifier) lineDefinesSet() bool {
+	return c.setFunc || c.setDefined || c.funcNames["set"]
 }
 
 // movedPWD notes what a cd, chdir, pushd or popd leaves in PWD. The shell
@@ -5227,7 +5326,7 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 	if !replace {
 		return
 	}
-	if c.funcNames["set"] || c.probeHold > 0 {
+	if c.lineDefinesSet() || c.probeHold > 0 {
 		losePositional(sc)
 		return
 	}
@@ -5246,15 +5345,20 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 	c.setWords = true
 }
 
-// argsKey is a function call's words as feedFunc's memo tells them apart.
+// argsKey is a function call's words as feedFunc's memo tells them apart:
+// every field the walk binds (bindPositional) or the probe of an unplaced
+// read fills in (unplacedCall), so two words alike in their text but not in
+// what of it is quoted, a tilde, an extended glob or $PWD never share a walk.
 func argsKey(args []arg) string {
 	var b strings.Builder
 	for _, a := range args {
 		b.WriteString(" ")
-		b.WriteString(strconv.Quote(a.val))
-		b.WriteString(strconv.FormatBool(a.literal))
-		b.WriteString(strconv.FormatBool(a.oneField))
-		b.WriteString(strconv.FormatBool(a.glob))
+		for _, s := range []string{a.val, a.pat, a.xpat, a.pwdAbs} {
+			b.WriteString(strconv.Quote(s))
+		}
+		for _, f := range []bool{a.literal, a.oneField, a.glob, a.tilde, a.last} {
+			b.WriteString(strconv.FormatBool(f))
+		}
 	}
 	return b.String()
 }

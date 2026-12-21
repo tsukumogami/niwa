@@ -616,10 +616,10 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	c.settleIFS()
 	// A function named shift anywhere on the line may run in place of any
 	// shift on it, before its definition included: the second walk follows
-	// no shift (shiftFunc).
+	// no shift (shiftFunc). The same holds for set (setFunc).
 	// So may a function named cd, chdir, pushd or popd in place of a move:
 	// the second walk lets no move set PWD (moverFunc).
-	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc || c.moverDefined && !c.moverFunc {
+	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc || c.setDefined && !c.setFunc || c.moverDefined && !c.moverFunc {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
@@ -640,6 +640,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
 		c.lead = lead
 		c.shiftFunc = first.shiftFunc || first.shiftDefined
+		c.setFunc = first.setFunc || first.setDefined
 		c.moverFunc = first.moverFunc || first.moverDefined
 		walk(c)
 		for _, o := range first.ops {
@@ -667,6 +668,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.bash = from.bash
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
+	c.setFunc = from.setFunc || from.setDefined
 	c.moverFunc = from.moverFunc
 	c.copyRedefined = from.copyRedefined
 	// A probe asks of the same bodies as its caller (positionalWrites).
@@ -680,6 +682,7 @@ func (c *classifier) inherit(from *classifier) {
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
 	c.shiftDefined = c.shiftDefined || sub.shiftDefined
+	c.setDefined = c.setDefined || sub.setDefined
 	c.moverDefined = c.moverDefined || sub.moverDefined
 	c.copyRedefined = c.copyRedefined || sub.copyRedefined
 	if sub.tripped {
