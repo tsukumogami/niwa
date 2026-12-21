@@ -89,6 +89,9 @@ func TakeWakeAuthority(root, sessionID string, now time.Time, window time.Durati
 	if err != nil {
 		return false
 	}
+	if checkLaunchStore(root, SessionStateDirName) != nil {
+		return false
+	}
 	at, readErr := readWakeAuthority(path)
 	if errors.Is(readErr, fs.ErrNotExist) {
 		return false
@@ -108,6 +111,9 @@ func TakeWakeAuthority(root, sessionID string, now time.Time, window time.Durati
 func ClearWakeAuthority(root, sessionID string) error {
 	path, err := WakeAuthorityPath(root, sessionID)
 	if err != nil {
+		return err
+	}
+	if err := checkLaunchStore(root, SessionStateDirName); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
