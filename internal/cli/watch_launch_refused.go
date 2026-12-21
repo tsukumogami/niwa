@@ -47,7 +47,7 @@ type launchSetupFailedError struct {
 func (e *launchSetupFailedError) Error() string {
 	msg := "the host can't launch Claude Code: " + e.err.Error() + "; fix the host's setup, and a later pass stages it again"
 	if e.kept != "" {
-		msg += fmt.Sprintf("; the failed launch's instance %s was kept, %s", e.kept, keptInstanceWay(e.kept))
+		msg += fmt.Sprintf("; the failed launch's instance %s was kept, %s", stripControlChars(e.kept), keptInstanceWay(e.kept))
 	}
 	return msg
 }
@@ -61,6 +61,7 @@ func keptInstanceWay(kept string) string {
 	}
 	return "remove it with niwa destroy once you no longer need it; " + noCommandNote
 }
+
 func (e *launchSetupFailedError) Unwrap() error { return e.err }
 
 // launchBackoffError is a stage that provisioned nothing because the PR's
@@ -93,7 +94,7 @@ func recordRefusedLaunch(w io.Writer, root string, pr github.PRRef, refused *lau
 	fmt.Fprintf(w, "niwa watch: Claude Code refused the review launch for %s at head %s: %s; the head stays unrecorded and %s\n",
 		name, refused.head, reason, retry)
 	if refused.kept != "" {
-		fmt.Fprintf(w, "niwa watch: the refused launch's instance %s was kept; %s\n", refused.kept, keptInstanceWay(refused.kept))
+		fmt.Fprintf(w, "niwa watch: the refused launch's instance %s was kept; %s\n", stripControlChars(refused.kept), keptInstanceWay(refused.kept))
 	}
 }
 

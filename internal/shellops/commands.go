@@ -82,6 +82,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	var argv []arg
 	c.asRelative(c.pwdRelCall(call, sc, depth, via), func() { argv = c.evalArgs(call.Args, sc) })
 	c.notePWDAbs(argv, call, sc, depth, via)
+	c.noteFilled(argv, call, sc, depth, via, home)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
@@ -448,8 +449,9 @@ func (c *classifier) addFuncCall(f, g string) {
 // (f() { sh; }; echo ... | f) reads the call's input, as a "$1" in it
 // (f() { rm -f "$1"; }; f x) reads the call's first word. The call's words
 // bind the body's positional parameters as a shell's -c words bind its
-// own (bindPositional), with $0 kept: a literal word binds its place, and a
-// word only known at run time leaves it, and every place after it, unknown.
+// own (bindPositional), with $0 kept: a literal word, or one holding a plain
+// $PWD or $HOME the walker reads (filledWords), binds its place, and a word
+// only known at run time leaves it, and every place after it, unknown.
 // The walk is on a copy of the scope, as the directory the body may change
 // is already left unfollowed by the call.
 //
@@ -478,6 +480,9 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	if body == nil || c.funcFed[body] {
 		return
 	}
+	// A word holding $PWD or $HOME is the path the shell fills in, for the
+	// walk and its memo key alike.
+	args = filledWords(args)
 	if len(args) > 0 && (!slices.ContainsFunc(args, func(a arg) bool { return a.literal || a.glob }) || !c.positionalWrites(body, sc, depth, via)) {
 		// The call's words are all known only at run time, which bind
 		// nothing the walk at the definition didn't have, or don't change
@@ -3598,6 +3603,26 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0, nil)
 }
 
+// withFilled is a as the shell hands it on when a $PWD or $HOME in it was
+// filled in (arg.filled): env -C "$PWD"/x runs in the directory's x.
+func withFilled(a arg) arg {
+	if a.literal || a.filled == "" {
+		return a
+	}
+	return arg{val: a.filled, literal: true, via: a.via}
+}
+
+// filledWords is words as the shell passes them on, each read through
+// withFilled: f "$PWD"/x binds $1 to the directory's x, as sh -c's words
+// and set's do.
+func filledWords(words []arg) []arg {
+	out := make([]arg, len(words))
+	for i, w := range words {
+		out[i] = withFilled(w)
+	}
+	return out
+}
+
 // chdirOpt reads env's -C and --chdir and sudo's -D and --chdir at rest[i]:
 // the directory the command runs in and how many words the option takes.
 // The value is attached (-Cdir, --chdir=dir), the next word, or the rest of
@@ -3615,7 +3640,7 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 	default:
 		return arg{}, 0, false
 	}
-	a := rest[i]
+	a := withFilled(rest[i])
 	if !a.literal && !a.oneField {
 		// An unquoted expansion may split into several words, one of
 		// them the command.
@@ -3626,7 +3651,7 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 		if !a.literal || i+1 >= len(rest) {
 			return arg{}, 0, false
 		}
-		return rest[i+1], 2, true
+		return withFilled(rest[i+1]), 2, true
 	}
 	// value is the directory attached to the option: the rest of the
 	// word, known only at run time when the word holds an expansion
@@ -5266,7 +5291,7 @@ func (c *classifier) unplacedCall(body *syntax.Stmt, words, may []arg, sc *scope
 // match is filled with each word after $0 and each of may, the words a set
 // the walker lost the parameters for may have bound (scope.posMay).
 func (c *classifier) unplacedProbe(words, may []arg, walk func(sub *classifier)) {
-	cands := slices.Concat(words[min(1, len(words)):], may)
+	cands := filledWords(slices.Concat(words[min(1, len(words)):], may))
 	if c.tripped || len(cands) == 0 {
 		return
 	}
@@ -5304,8 +5329,10 @@ func (c *classifier) unplacedProbe(words, may []arg, walk func(sub *classifier))
 // them, and $@ and $* to the matched file when any of them holds it, or to
 // the one word there is. $# holds the word count, literal or not, so shift
 // can move them (shiftPositional) and a loop over them can skip a gap. A
-// word only known at run time binds nothing.
+// word only known at run time binds nothing, but one holding a plain $PWD
+// or $HOME the walker reads binds the path it fills in (filledWords).
 func bindPositional(sc *scope, words []arg) {
+	words = filledWords(words)
 	match := false
 	// A word of unknown field count ($X, "$@", $(cmd)) may make any
 	// number of words, so it and every word after it have no known place:
@@ -5581,7 +5608,7 @@ func extendsPositional(sc *scope, words []arg) bool {
 // literal or glob word among them, so the parameters are lost even where
 // nothing bound them before.
 func mayBindPositional(sc *scope, words []arg) {
-	for _, w := range words {
+	for _, w := range filledWords(words) {
 		if w.literal || w.glob {
 			sc.posMay = append(slices.Clip(sc.posMay), w)
 			sc.posFrom = max(sc.posFrom, 1)

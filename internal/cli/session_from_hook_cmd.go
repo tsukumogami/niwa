@@ -464,7 +464,7 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		// directory are left as they were, and no git call or DestroySession
 		// runs. The hook still succeeds.
 		fmt.Fprintf(stderr, "niwa: warning: keeping the worktree of session %s on %s: the session record can't be read: %v\n",
-			sessionID, event, removal.ScrubEvidence(readErr.Error(), 400))
+			stripControlChars(sessionID), event, removal.ScrubEvidence(readErr.Error(), 400))
 		return
 	}
 	releaseHookAttachLock(stderr, instanceRoot, sessionID, state)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/paste"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // Warnings inspects a session worktree for uncommitted changes, untracked
@@ -65,11 +66,16 @@ func Warnings(worktreePath, branchName string, w io.Writer) {
 // record's, and git's ref rules allow ; $ | & ` and quotes in it, so it goes
 // through paste.Operand: one word, bare or single-quoted, that shows as it
 // is and doesn't start with a dash, which git push would read as an option.
+// The command is printed only for a name the record's own check passes
+// (worktree.ValidRecordBranchName) that doesn't start with +, which git push
+// reads as a force push.
 func pushHint(branch string) string {
-	if q, ok := paste.Operand(branch); ok {
-		return "push with `git push -u origin " + q + "`"
+	if worktree.ValidRecordBranchName(branch) && !strings.HasPrefix(branch, "+") {
+		if q, ok := paste.Operand(branch); ok {
+			return "push with `git push -u origin " + q + "`"
+		}
 	}
-	return "push it by hand; no command is printed, because the branch's name doesn't show as it is in a terminal"
+	return "push it by hand; no command is printed, because the branch's name isn't one niwa can print as it is to paste"
 }
 
 // classifyStatus runs `git status --porcelain` in the worktree and splits the
