@@ -1318,10 +1318,19 @@ func patterns(argv []arg) []string {
 			if out == nil {
 				out = make([]string, len(argv))
 			}
-			out[i] = a.val
+			out[i] = a.pattern()
 		}
 	}
 	return out
+}
+
+// pattern is a glob word as a pattern (arg.pat), or its value for a glob
+// built without one, which holds no quoted glob character.
+func (a arg) pattern() string {
+	if a.pat != "" {
+		return a.pat
+	}
+	return a.val
 }
 
 func words(argv []arg) []string {
