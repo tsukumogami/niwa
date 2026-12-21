@@ -56,7 +56,7 @@ func TestDestroyScan_UnforcedEndsWithItsContext(t *testing.T) {
 		t.Fatalf("the fixture's scan made only %d git calls; the test needs more", calls)
 	}
 	if live > 0 {
-		t.Errorf("%d git calls after the context ended were built under a context that hadn't", live)
+		t.Errorf("the scan check ran out of time, yet %d git calls after that were built under a context that hadn't ended", live)
 	}
 	if res.err == nil {
 		t.Fatal("a scan whose context ended returned no error, so nothing keeps the unit")
