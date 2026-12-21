@@ -1195,6 +1195,41 @@ substitution reads the command's own standard input:
 runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
 `diff <(ls a) <(ls b)`, gets nothing.
 
+A command's own input redirect is what it reads, ahead of the pipe before
+it: `tee >(sh) <<<'gh pr merge 1'` counts as the merge, and
+`echo safe | tee >(sh) < x` and `tee >(sh) <&3` read a file or descriptor
+the gate can't read, so they're unresolved. Bash reads only the last input
+redirect. zsh, whose `MULTIOS` option is on by default, reads every one in
+turn, and a pipe is one of them for the command the pipe feeds, so the gate
+reads them all: `sh <<<'gh pr merge 1' <<<'echo hi'` and
+`echo gh pr merge 1 | sh <<<'echo hi'` count as the merge. When the pipe
+feeds a group, loop or subshell, it joins that compound's own redirects
+(`echo gh pr merge 1 | { sh; } <<<'echo hi'` counts as the merge), and a
+command inside the body starts with its own redirect list, so its
+here-string or here-document replaces what the body inherits, as in bash:
+`ls | while read f; do sh <<<'echo ok'; done` reads only the here-string and
+gets nothing. When one of the inputs is text the gate can't read, the
+line is unresolved and counts as what the other inputs hold as well:
+`echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
+started, as the merge's pipe form is. Only a redirect on standard input
+counts: one with no number, or with a number whose value is 0 (`0`, `00`,
+`000`). A number of two or more digits is standard input too everywhere but
+text bash itself parses: zsh, dash, ash, posh and mksh take one digit before
+a redirect and read `10<<<x` as the word `10` and a here-string on standard
+input. So it counts in the zsh reading of the line and in text zsh runs. In
+text sh, dash, ash, posh, ksh, mksh or yash runs, and in text a shell the
+gate can't name runs, it counts as both: what the command reads is the input
+it had and that redirect's text, joined, since sh is bash on some hosts and
+dash on others. `sh -c "sh -s 10<<EOF ..."` and `echo .. | dash` holding
+`sh -s 10<<EOF` read the here-document, and `sh -c "echo gh pr merge 1 | sh
+-s 10<<<'echo hi'"` still counts as the merge. A here-string, here-document
+or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`, and `10<<<x` in
+the bash reading of the line and in `bash -c`'s text) isn't what the command
+reads, so `cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
+`tee >(sh) 3< x` reads nothing. A shell or interpreter that reads that
+descriptor through `<&3` or `/dev/fd/3` is unresolved; xargs doesn't check
+the paths in text it reads that way.
+
 Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
 is unresolved: the code reads the command's standard input, and it can set
 `reply` to replace the word's matches with any words. So
