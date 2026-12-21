@@ -1711,8 +1711,8 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 			continue
 		}
 		var next []string
-		if c == "**" {
-			if cur, over = globstar(cur, g, i == len(parts)-1); over {
+		if c == "**" || c == "***" {
+			if cur, over = globstar(cur, g, i == len(parts)-1, c == "***"); over {
 				return nil, true
 			}
 			globbed = true
@@ -1869,17 +1869,23 @@ func (g *globReader) foldedNames(d string) []string {
 // what zsh's **/ reaches, and bash's with globstar set. The gate can't tell
 // whether globstar is set, and this reading is never narrower than * is.
 // Every entry directly in the directory counts, as * matches it, so a link
-// there is read as * reads it; below that only real directories count and
-// a link is never walked. That is zsh's **/, which follows no link, but not
-// all of bash's: bash's globstar also counts a linked directory as a match
-// and then opens it for the next component, except where every directory
-// component is **. The gate reads none of what such a link leads to, so a
-// glob_writes lift takes a ** before the last name only as the pattern's
-// first component (liftShape). A trailing ** also
+// there is read as * reads it; below that real directories count, and so
+// does a link, which is never walked. That is zsh's **/, which follows no
+// link, widened to bash's: bash's globstar also counts a linked directory
+// as a match and then opens it for the next component, except where every
+// directory component is **. The walk reads none of what such a link leads
+// to, so a glob_writes lift takes a ** before the last name only as the
+// pattern's first component (liftShape). A trailing ** also
 // reaches every file below, as bash's globstar does (zsh reads it as *).
-// A directory below is gone down once, however many in cur it is under,
-// and the walk shares the pattern's entry count, over past MaxGlobEntries.
-func globstar(cur []string, g *globReader, last bool) (next []string, over bool) {
+//
+// follow is zsh's ***/, which goes down a link to a directory as into a
+// directory, at every level. bash reads *** as *, which this reading also
+// covers.
+//
+// A directory below is gone down once, however many in cur it is under or
+// links lead to it, and the walk shares the pattern's entry count, over past
+// MaxGlobEntries.
+func globstar(cur []string, g *globReader, last, follow bool) (next []string, over bool) {
 	seen, walked := map[string]bool{}, map[string]bool{}
 	add := func(p string) {
 		if !seen[p] {
@@ -1908,11 +1914,24 @@ func globstar(cur []string, g *globReader, last bool) (next []string, over bool)
 				}
 				for _, e := range list {
 					p := joinRaw(q, e.Name())
-					if depth == 0 || last || e.IsDir() {
+					dir, link := e.IsDir(), e.Type()&os.ModeSymlink != 0
+					if depth == 0 || last || dir || link {
 						add(p)
 					}
-					if e.IsDir() && !walked[p] {
-						walked[p] = true
+					key := p
+					if follow && link {
+						if g.charge(0) {
+							return nil, true
+						}
+						if info, err := os.Stat(p); err == nil && info.IsDir() {
+							dir = true
+							if r, err := filepath.EvalSymlinks(p); err == nil {
+								key = r
+							}
+						}
+					}
+					if dir && !walked[key] {
+						walked[key] = true
 						below = append(below, p)
 					}
 				}
