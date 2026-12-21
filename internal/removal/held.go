@@ -619,11 +619,60 @@ func (st *store) objectTypes(ctx context.Context, ids []string) (map[string]stri
 
 // isAncestorOfSome reports whether commit c is an ancestor of one of tips.
 // A rev-list pre-filter asks whether any tip reaches it at all, and
-// merge-base --is-ancestor then confirms it against one tip.
+// merge-base --is-ancestor then confirms it against one tip: the first of
+// the first maxConfirmTips tips that reaches it.
+//
+// The first tip is asked directly. Past it, the first tip that reaches c is
+// found with the pre-filter's own question asked of ever longer leading runs
+// of the tips (two, four, eight, and so on, then halving), so finding it costs
+// at most about a dozen git calls rather than one per tip tried. A clone with
+// many stale branches judged against many live tips otherwise starts
+// hundreds of git processes, which on a busy host is the whole of a pass's
+// time.
 func (st *store) isAncestorOfSome(ctx context.Context, c string, tips []string) (bool, error) {
 	if len(tips) == 0 {
 		return false, nil
 	}
+	ok, err := st.reachedBySome(ctx, c, tips)
+	if err != nil || !ok {
+		return false, err
+	}
+	confirm := tips
+	if len(confirm) > maxConfirmTips {
+		confirm = confirm[:maxConfirmTips]
+		if ok, err := st.reachedBySome(ctx, c, confirm); err != nil || !ok {
+			// Only a tip past the confirmation's bound reaches it: left
+			// unheld, as the bound says.
+			return false, err
+		}
+	}
+	// The first tip is asked directly, as most commits are reached by it.
+	code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, confirm[0])
+	if err != nil {
+		return false, err
+	}
+	if code == 0 {
+		return st.confirmChain(ctx, c, confirm[0])
+	}
+	first, err := st.firstReaching(ctx, c, confirm, 1)
+	if err != nil {
+		return false, err
+	}
+	code, err = st.exitOf(ctx, "merge-base", "--is-ancestor", c, confirm[first])
+	if err != nil {
+		return false, err
+	}
+	if code != 0 {
+		// rev-list and merge-base disagree about the same history: confirm
+		// against each tip in turn instead, as the search would have found.
+		return st.confirmEach(ctx, c, confirm)
+	}
+	return st.confirmChain(ctx, c, confirm[first])
+}
+
+// reachedBySome asks whether some tip in tips reaches commit c: a rev-list of
+// c that excludes every tip lists nothing exactly when one of them does.
+func (st *store) reachedBySome(ctx context.Context, c string, tips []string) (bool, error) {
 	cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-list", "--max-count=1", "--stdin")
 	if err != nil {
 		return false, err
@@ -638,32 +687,69 @@ func (st *store) isAncestorOfSome(ctx context.Context, c string, tips []string) 
 	if err != nil {
 		return false, fmt.Errorf("walking the proof remote's history: %v", err)
 	}
-	if len(bytes.TrimSpace(out)) > 0 {
-		// Some commit reachable from c is reachable from no tip, c itself.
-		return false, nil
-	}
-	for i, tip := range tips {
-		if i == maxConfirmTips {
+	// Some commit reachable from c is reachable from no tip: c itself.
+	return len(bytes.TrimSpace(out)) == 0, nil
+}
+
+// firstReaching is the index of the first tip that reaches c, given that one
+// of tips does and none of the first known do. Whether a leading run of the
+// tips reaches c only turns from no to yes as the run grows, so the run's
+// length is doubled until it does and then bisected.
+func (st *store) firstReaching(ctx context.Context, c string, tips []string, known int) (int, error) {
+	// lo is a run length known not to reach c, hi one known to.
+	lo, hi := known, len(tips)
+	for n := 2 * max(known, 1); n < len(tips); n *= 2 {
+		ok, err := st.reachedBySome(ctx, c, tips[:n])
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			hi = n
 			break
 		}
+		lo = n
+	}
+	for hi-lo > 1 {
+		mid := lo + (hi-lo)/2
+		ok, err := st.reachedBySome(ctx, c, tips[:mid])
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return hi - 1, nil
+}
+
+// confirmEach confirms c against each tip in turn, the first that reaches it
+// deciding.
+func (st *store) confirmEach(ctx context.Context, c string, tips []string) (bool, error) {
+	for _, tip := range tips {
 		code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, tip)
 		if err != nil {
 			return false, err
 		}
 		if code == 0 {
-			// The answer rests on the commits from tip down to c; each is
-			// re-hashed before it counts (verifyObjects).
-			chain, err := st.ancestryPath(ctx, c, tip)
-			if err != nil {
-				return false, err
-			}
-			if err := st.verifyObjects(ctx, append(chain, c)); err != nil {
-				return false, err
-			}
-			return true, nil
+			return st.confirmChain(ctx, c, tip)
 		}
 	}
 	return false, nil
+}
+
+// confirmChain re-hashes the commits from tip down to c, which the answer
+// rests on, before it counts (verifyObjects).
+func (st *store) confirmChain(ctx context.Context, c, tip string) (bool, error) {
+	chain, err := st.ancestryPath(ctx, c, tip)
+	if err != nil {
+		return false, err
+	}
+	if err := st.verifyObjects(ctx, append(chain, c)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ancestryPath lists the commits on a path from tip down to c, c excluded:

@@ -199,6 +199,11 @@ type Verdict struct {
 	// Discard is what the unit's discard record released. The kept-set move
 	// takes its files.
 	Discard DiscardRelease
+	// OutOfTime is the check during which the evaluation's context ended,
+	// empty when it didn't: the check that ran out of time, and every check
+	// after it ran on an ended context. A caller names it for a unit it
+	// counts as cut short.
+	OutOfTime CheckName
 }
 
 // First returns the first keeping check, the one that decided the verdict.
@@ -528,6 +533,11 @@ func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (
 		for _, c := range checks[name](ctx, u, p, s) {
 			c.Name = name
 			v.Checks = append(v.Checks, c)
+		}
+		if v.OutOfTime == "" && ctx.Err() != nil {
+			// The first check that ended on an ended context: it ran out of
+			// time, or the time ran out just before it started.
+			v.OutOfTime = name
 		}
 	}
 	v.Keep = *s.keepRead(u)
