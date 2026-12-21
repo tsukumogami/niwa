@@ -108,6 +108,9 @@ func TestWrittenScriptGaps(t *testing.T) {
 		// directory may be that path's (".", or the listed name itself),
 		// unless what was copied is the run's own file.
 		{`cp /tmp/x/merge-exec.sh "$D"/ && sh merge-exec.sh`, wrote, false},
+		{`cp "$PWD"/build/merge-exec.sh "$D"/ && sh merge-exec.sh`, wrote, false},
+		{`cp -r scripts "$D" && sh scripts/merge-exec.sh`, `echo 'gh pr merge 1' > scripts/merge-exec.sh && sh scripts/merge-exec.sh`, false},
+		{`cp "$PWD"/merge-exec.sh "$D"/ && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
 		{`rsync -a /tmp/x/ "$D"/ && sh merge-exec.sh`, wrote, false},
 		{`cp -r /tmp/x "$D" && sh merge-exec.sh`, wrote, false},
 		{`mv /tmp/x "$D" && sh merge-exec.sh`, wrote, false},
@@ -240,6 +243,8 @@ func TestWrittenScriptGapsHarmless(t *testing.T) {
 				`git checkout "$B" && sh merge-exec.sh`,
 				`cp merge-exec.sh "$D"/ && sh merge-exec.sh`,
 				`cp ./merge-exec.sh "$D" && sh ./merge-exec.sh`,
+				`cp "$PWD"/merge-exec.sh "$D"/ && sh merge-exec.sh`,
+				`cp ${PWD}/merge-exec.sh "$D" && sh ./merge-exec.sh`,
 				`mv merge-exec.sh "$D"/ && sh merge-exec.sh`,
 				`cp a.txt "$D"/ && sh merge-exec.sh`,
 				`cp src "$D"/ && sh merge-exec.sh`,
