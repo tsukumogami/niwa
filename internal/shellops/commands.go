@@ -5099,6 +5099,9 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 // found.
 func (c *classifier) probeMatch(walk func(sub *classifier)) *classifier {
 	sub := run(c.opts, c, func(sub *classifier) {
+		// The probe walks text parsed in the walk's grammar, so it reads
+		// it in that grammar: zsh's argv=(...) sets the parameters there.
+		sub.zsh = c.zsh
 		sub.probing, sub.probeRead = true, map[string]*scope{}
 		walk(sub)
 	})
