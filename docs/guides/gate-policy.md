@@ -1682,9 +1682,13 @@ directory service counts as unknown. Write the path out to get past either.
 A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
 
 - It's read as the hook's home only in a path on the line itself: a redirect
-  target, an operand a command writes, and the directory of a `cd` or
-  `pushd`. So `echo x > "$HOME/.claude/settings.json"` and `cd $HOME/.claude
-  && echo x > settings.json` are denied as their `~` spellings are. In text
+  target, an operand a command writes (one a program wrapper such as `env`,
+  `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs included), and the
+  directory of a `cd`, `pushd`, `env -C` or `sudo -D`. So `echo x >
+  "$HOME/.claude/settings.json"`, `cd $HOME/.claude && echo x >
+  settings.json`, `sudo rm -f "$HOME"/.claude/settings.json` and `find . -name
+  x -exec rm -f "$HOME"/.claude/settings.json \;` are denied as their `~`
+  spellings are. In text
   a shell or another program runs (`eval`, `bash -c`, a pipe into a shell,
   `GIT_SSH_COMMAND`, `EDITOR`, a trap handler, a function body, `ssh`), it
   stays a variable niwa doesn't know.
@@ -1698,7 +1702,6 @@ Some examples, not a full list:
 - a write after the line may have changed `HOME` to a value niwa doesn't
   know, or under a `HOME=` prefix on the same command;
 - one inside text a shell runs;
-- one by a command another program starts (`sudo`, `env`, `find -exec`);
 - one through another variable set from `$HOME`;
 - one whose target is a variable, after a `cd` to a `$HOME` directory;
 - one to an item of a `for` loop;
@@ -1707,14 +1710,18 @@ Some examples, not a full list:
 A plain `$PWD` or `${PWD}`, in double quotes or not, is read as the
 directory the line is in, where niwa follows it, in a redirect target, an
 operand a command writes, an operand of a command a program wrapper such as
-`env`, `sudo`, `nohup` or `nice` runs, and the directory a `cd`, `chdir` or
-`pushd` moves to, and nowhere else. So `rm -f "$PWD"/.claude/settings.json`
+`env`, `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs, and the
+directory a `cd`, `chdir`, `pushd`, `env -C` or `sudo -D` moves to, and
+nowhere else. So `rm -f "$PWD"/.claude/settings.json`
 and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
 written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
 written-out glob is. The shell fills in `$PWD` before the wrapper runs, so
 `env rm -f "$PWD/.claude/settings.json"` and `sudo rm -rf "$PWD"` are denied
-as their bare forms are, and `cd "$PWD"/.claude && rm -f settings.json` as
-`cd .claude && rm -f settings.json` is. `$(pwd)` isn't read this way: a line
+as their bare forms are, `xargs rm -f "$PWD"/.claude/settings.json` and
+`find . -exec rm -f "$PWD"/.claude/settings.json \;` as the same lines with the
+path written out are, and `cd "$PWD"/.claude && rm -f settings.json` and
+`env -C "$PWD"/.claude rm -f settings.json` as `cd .claude && rm -f
+settings.json` is. `$(pwd)` isn't read this way: a line
 may define a `pwd` function that prints something else, so after
 `cd "$(pwd)"/x` niwa doesn't know the directory, as after any `cd` to a value
 known only at run time. It's read under the rule `~+` follows, and only while

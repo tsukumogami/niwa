@@ -82,6 +82,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	var argv []arg
 	c.asRelative(c.pwdRelCall(call, sc, depth, via), func() { argv = c.evalArgs(call.Args, sc) })
 	c.notePWDAbs(argv, call, sc, depth, via)
+	c.noteFilled(argv, call, sc, depth, via, home)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
@@ -3590,6 +3591,15 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0, nil)
 }
 
+// withFilled is a as the shell hands it on when a $PWD or $HOME in it was
+// filled in (arg.filled): env -C "$PWD"/x runs in the directory's x.
+func withFilled(a arg) arg {
+	if a.literal || a.filled == "" {
+		return a
+	}
+	return arg{val: a.filled, literal: true, via: a.via}
+}
+
 // chdirOpt reads env's -C and --chdir and sudo's -D and --chdir at rest[i]:
 // the directory the command runs in and how many words the option takes.
 // The value is attached (-Cdir, --chdir=dir), the next word, or the rest of
@@ -3607,7 +3617,7 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 	default:
 		return arg{}, 0, false
 	}
-	a := rest[i]
+	a := withFilled(rest[i])
 	if !a.literal && !a.oneField {
 		// An unquoted expansion may split into several words, one of
 		// them the command.
@@ -3618,7 +3628,7 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 		if !a.literal || i+1 >= len(rest) {
 			return arg{}, 0, false
 		}
-		return rest[i+1], 2, true
+		return withFilled(rest[i+1]), 2, true
 	}
 	// value is the directory attached to the option: the rest of the
 	// word, known only at run time when the word holds an expansion

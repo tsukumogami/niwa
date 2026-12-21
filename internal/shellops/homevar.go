@@ -13,8 +13,9 @@ import (
 // there loses the unresolved verdict an unknown one gets. A path the line
 // itself writes or moves to is different: filled in, it can only name one
 // more file. So this file reads $HOME and ${HOME} as the home directory in
-// three places only, a redirect target, an operand of a command that writes,
-// and the directory of a cd or pushd, and in each it adds a write target
+// three places only, a redirect target, an operand of a command that writes
+// (one find, fd or xargs runs among them), and the directory of a cd, pushd,
+// env -C or sudo -D (noteFilled), and in each it adds a write target
 // beside what the walk already recorded. It never changes or removes an
 // operation, and it adds no unresolved one of its own; the second reading
 // counts towards the limits on a line's size, though, so a very long line may
@@ -141,19 +142,16 @@ func (c *classifier) addHomeWrite(p, dir, via string) {
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, HomeVar: true, Removes: c.removing})
 }
 
-// homeWriter reports a command whose writes homeWrites reads. A find that
-// runs a command is left out: that command isn't on the line by itself.
-func homeWriter(base string, rest []arg) bool {
+// homeWriter reports a command whose writes homeWrites reads. find, fd and
+// xargs count with the command they run: the shell fills in that command's
+// words before they start, so find . -exec rm -f "$HOME"/x \; removes the
+// home directory's x. A write that names an input in a directory
+// (WriteTarget.NameIn) is kept whole (keepFilledNameIn).
+func homeWriter(base string) bool {
 	switch {
 	case writers[base], base == "sed", base == "gsed", base == "gofmt", base == "rsync":
 		return true
-	case base == "find" || base == "gfind":
-		for _, a := range rest {
-			switch a.val {
-			case "-exec", "-execdir", "-ok", "-okdir":
-				return false
-			}
-		}
+	case runsFilled(base):
 		return true
 	}
 	switch interpreterFamily(base) {
@@ -165,21 +163,34 @@ func homeWriter(base string, rest []arg) bool {
 
 // homeWrites records the files a command writes when its operands are read
 // with $HOME filled in. The command is read in a sub-classifier, from which
-// only the absolute write targets are kept.
+// only the absolute write targets are kept. A program wrapper (env, sudo,
+// nohup, nice) is read the same way, as pwdWrites reads one: the shell fills
+// in $HOME before the wrapper runs, so sudo rm -f "$HOME"/x removes the
+// caller's x, as sudo rm -f ~/x does.
 func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via string) {
 	argv := c.homeArgs(call, sc)
-	if len(argv) == 0 || !argv[0].literal || !homeWriter(foldName(path.Base(argv[0].val)), argv[1:]) {
+	if len(argv) == 0 || !argv[0].literal {
 		return
 	}
+	lead := foldName(path.Base(argv[0].val))
+	if !homeWriter(lead) && !isWrapper(lead) {
+		return
+	}
+	pwd := runsFilled(lead) && usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via)
 	sub := run(c.opts, c, func(sub *classifier) {
 		sub.zsh = c.zsh
-		if args := sub.homeArgs(call, sc); len(args) > 0 {
+		var args []arg
+		sub.withVars(pwd, true, func() { args = builtinTarget(sub.evalArgs(call.Args, sc)) })
+		if len(args) > 0 {
 			sub.dispatch(args, nil, sub.copy(sc), depth, via, nil)
 		}
 	})
 	c.absorb(sub)
 	prev := c.removing
 	for _, w := range sub.writes {
+		if c.keepFilledNameIn(w, via, true) {
+			continue
+		}
 		if path.IsAbs(w.Path) {
 			c.removing = w.Removes
 			c.addHomeWrite(w.Path, sc.dirOrEmpty(), via)
