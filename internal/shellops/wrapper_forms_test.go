@@ -28,6 +28,16 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 		{"script -- gh pr merge 1", "pr-merge"},
 		{"script -q -- gh pr merge 1", "pr-merge"},
 		{"script -q f -- git checkout -- x", ""},
+		// A -- right after an option that takes a value is that value, as
+		// util-linux's own separator search reads it: the next -- is the
+		// separator.
+		{"script -I -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
+		{"script -T -- -- gh pr merge 1", "pr-merge"},
+		{"script --log-io -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
+		{"script -qI -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
+		{"script -c -- f -- gh pr merge 1", "pr-merge"},
+		{"script $X -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
+		{"script -I -- f -- make", ""},
 		// Bash's keyword runs a program named -v: that reading stays
 		// unresolved alongside the time program's.
 		{"time -v gh pr merge 1", "pr-merge ?pr-merge"},

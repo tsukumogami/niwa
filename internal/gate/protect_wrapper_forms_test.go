@@ -74,6 +74,11 @@ func TestWrapperFormsHandOnTheirCommand(t *testing.T) {
 		"time -v rm -f .claude/settings.json":                rmf,
 		"time -o x rm -f .claude/settings.json":              rmf,
 		"time -p -o x rm -f .claude/settings.json":           rmf,
+		// A -- right after an option that takes a value is that value, as
+		// util-linux script's own separator search reads it.
+		"script -I -- f -- rm -f .claude/settings.json":       rmf,
+		"script -T -- -- rm -f .claude/settings.json":         rmf,
+		"script --log-io -- f -- rm -f .claude/settings.json": rmf,
 	}, inst, env)
 	wantNoGateWrite(t, []string{
 		"script -q f ls -la",
