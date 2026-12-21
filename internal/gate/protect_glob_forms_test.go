@@ -57,6 +57,25 @@ func TestGlobBracketNegationAndClasses(t *testing.T) {
 	}
 }
 
+// A negated bracket is matched against the name's own case, as bash matches
+// it: [!S] matches the s on disk, and [!A-Z] the a. The gate folds case
+// before matching, which would make [!S] exclude s too, so a negated bracket
+// whose members could fold is read as any one character instead.
+func TestGlobNegatedLetterKeepsItsCase(t *testing.T) {
+	env, inst := protectFixture(t)
+	auth := filepath.Join(inst, ".niwa", "authority.json")
+	settings := filepath.Join(inst, ".claude", "settings.json")
+	wantDeniedAsWritten(t, map[string]string{
+		"rm -f .claude/[!S]ettings.json":           "rm -f " + settings,
+		"tee .claude/setting[!S].json < /dev/null": "tee " + settings + " < /dev/null",
+		"rm -f .claude/[!A-Z]ettings.json":         "rm -f " + settings,
+		"rm -f .claude/settings.jso[!M-O]":         "rm -f " + settings,
+		"rm -f .niwa/[!A]uthority.json":            "rm -f " + auth,
+		"rm -f .niwa/[!A-Z]uthority.json":          "rm -f " + auth,
+		"rm -f .niwa/[^B-Z]uthority.json":          "rm -f " + auth,
+	}, inst, env)
+}
+
 // A quoted or escaped ! or ^ in a bracket is a member, not a negation, as
 // bash reads it: [\!s], ["!"s] and ['!'s] are the set {!, s} and match
 // settings.json. The gate gets the pattern with every quoted glob character
