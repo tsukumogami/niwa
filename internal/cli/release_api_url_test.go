@@ -69,3 +69,32 @@ func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseAPIURL_TestBuildAcceptsOnlyLoopbackHTTP covers what niwa's test
+// build lets through for its fake forge: plain http on a loopback address
+// with no user or password, and nothing else that fails watch's check.
+func TestReleaseAPIURL_TestBuildAcceptsOnlyLoopbackHTTP(t *testing.T) {
+	prev := releaseAPIURLLoopbackHTTP
+	t.Cleanup(func() { releaseAPIURLLoopbackHTTP = prev })
+	releaseAPIURLLoopbackHTTP = func() bool { return true }
+	for url, ok := range map[string]bool{
+		"http://127.0.0.1:41234":          true,
+		"http://[::1]:41234/api":          true,
+		"https://ghe.example/api/v3":      true,
+		"http://ghe.example/api/v3":       false,
+		"http://10.0.0.1:41234":           false,
+		"http://u:p@127.0.0.1:41234":      false,
+		"http://127.0.0.1:41234/\x1b[2K":  false,
+		"ftp://127.0.0.1:41234":           false,
+		"http://localhost.example:41234/": false,
+	} {
+		t.Setenv("NIWA_GITHUB_API_URL", url)
+		got, err := releaseAPIURL("inst")
+		if ok && (err != nil || got != url) {
+			t.Errorf("%q: got %q, %v; want it accepted", url, got, err)
+		}
+		if !ok && err == nil {
+			t.Errorf("%q: accepted, want release-api-url-invalid", url)
+		}
+	}
+}

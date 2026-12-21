@@ -171,6 +171,7 @@ const (
 	ReasonReleaseNotAuthorized   = "release-not-authorized"
 	ReasonReleaseInsideInstance  = "release-inside-instance"
 	ReasonReleaseUnwritten       = "release-unwritten"
+	ReasonReleaseAPIURLInvalid   = "release-api-url-invalid"
 	ReasonRemovalRecordUnwritten = "removal-record-unwritten"
 )
 
@@ -260,6 +261,7 @@ var reasons = []Reason{
 	{ReasonReleaseNotAuthorized, "The release authorizer refused the caller before the forge was asked; nothing was recorded."},
 	{ReasonReleaseInsideInstance, "release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed."},
 	{ReasonReleaseUnwritten, "The instance's release file couldn't be written; the releases it held before are as they were."},
+	{ReasonReleaseAPIURLInvalid, "NIWA_GITHUB_API_URL is set but isn't an https URL free of a user, a password and control characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, --unchecked or not."},
 
 	// Cleanup and destroy.
 	{ReasonRemovalRecordUnwritten, "The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch."},

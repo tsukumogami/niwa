@@ -2513,6 +2513,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `release-not-authorized` | release add | The release authorizer refused the caller before the forge was asked; nothing was recorded |
 | `release-inside-instance` | release add, release withdraw | release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed |
 | `release-unwritten` | release add, release withdraw | The instance's release file couldn't be written; the releases it held before are as they were |
+| `release-api-url-invalid` | release add | `NIWA_GITHUB_API_URL` is set but isn't an https URL free of a user, a password and control characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, `--unchecked` or not |
 | `removal-record-unwritten` | destroy, cleanup, worktree destroy | The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch |
 
 From `watch decide`, `busy` means a watcher pass held the workspace's watch
