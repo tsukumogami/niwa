@@ -20,6 +20,20 @@ func TestVariableKeepsItsValueAcrossPrograms(t *testing.T) {
 	})
 }
 
+// A function the line defines whose body can't assign a variable keeps
+// them as a program does.
+func TestVariableKeepsItsValueAcrossFunctionsThatDontAssign(t *testing.T) {
+	env, _ := protectFixture(t)
+	positionalTwins(t, env, false, []struct{ line, like string }{
+		{`say() { echo "$*" >&2; }; E=.claude/settings.json; say hi; rm -f "$E"`, `say() { echo "$*" >&2; }; say hi; rm -f .claude/settings.json`},
+		{`lower() { printf '%s\n' "$1" | LC_ALL=C tr A-Z a-z; }; E=.claude/settings.json; lower X; rm -f "$E"`, `lower() { printf '%s\n' "$1" | LC_ALL=C tr A-Z a-z; }; lower X; rm -f .claude/settings.json`},
+		{`b() { ls; }; c() { b; git status; }; E=.claude/settings.json; c; rm -f "$E"`, `b() { ls; }; c() { b; git status; }; c; rm -f .claude/settings.json`},
+		{`die() { echo "$*" >&2; exit 1; }; E=.claude/settings.json; [ -f x ] || die no; rm -f "$E"`, `die() { echo "$*" >&2; exit 1; }; [ -f x ] || die no; rm -f .claude/settings.json`},
+		{`f() { local E=$1; echo "$E"; }; E=.claude/settings.json; f x; rm -f "$E"`, `f() { local E=$1; echo "$E"; }; f x; rm -f .claude/settings.json`},
+		{`f() ( E=x; cd /; eval "$1" ); E=.claude/settings.json; f y; rm -f "$E"`, `f() ( E=x; cd /; eval "$1" ); f y; rm -f .claude/settings.json`},
+	})
+}
+
 // A variable assigned after a command that drops the variables holds what
 // it was assigned: the write through it lands where the word names, as on
 // a line that writes the word itself.
@@ -76,6 +90,20 @@ func TestVariableChangedAfterAssignmentStaysUnknown(t *testing.T) {
 				// A program of a name the line defines as a function or
 				// alias is that function or alias.
 				{`ls() { E=x; }; E=.claude/settings.json; ls; rm -f "$E"`, `ls() { E=x; }; ls; rm -f "$U"`},
+				// A function whose body may assign, in any form, or calls
+				// one that may.
+				{`a() { (( E++ )); }; E=.claude/settings.json; a; rm -f "$E"`, `a() { (( E++ )); }; a; rm -f "$U"`},
+				{`a() { for E in x; do :; done; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { for E in x; do :; done; }; a; rm -f "$U"`},
+				{`a() { printf -v E x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { printf -v E x; }; a; rm -f "$U"`},
+				{`a() { export E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { export E=x; }; a; rm -f "$U"`},
+				{`a() { : "${E:=x}"; }; E=.claude/settings.json; unset E; a; rm -f "$E"`, `a() { : "${E:=x}"; }; unset E; a; rm -f "$U"`},
+				{`a() { E=x; }; b() { a; }; E=.claude/settings.json; b; rm -f "$E"`, `a() { E=x; }; b() { a; }; b; rm -f "$U"`},
+				{`a() { [[ $1 -eq 1 ]]; }; E=.claude/settings.json; a "$v"; rm -f "$E"`, `a() { [[ $1 -eq 1 ]]; }; a "$v"; rm -f "$U"`},
+				{`a() { E=x; local E; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { E=x; local E; }; a; rm -f "$U"`},
+				{`a() { local -g E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { local -g E=x; }; a; rm -f "$U"`},
+				{`a() { [ -n "$1" ] && local E; E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { [ -n "$1" ] && local E; E=x; }; a; rm -f "$U"`},
+				{`a() { local E & E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { local E & E=x; }; a; rm -f "$U"`},
+				{`a() { return $((E=1)); }; E=.claude/settings.json; a; rm -f "$E"`, `a() { return $((E=1)); }; a; rm -f "$U"`},
 			} {
 				got := decideHookLine(p.line, shell, env.Instance, env, s.b)
 				want := decideHookLine(p.like, shell, env.Instance, env, s.b)

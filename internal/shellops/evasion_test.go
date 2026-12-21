@@ -320,11 +320,12 @@ func TestLaterAssignmentsInLoopsAndFunctions(t *testing.T) {
 		{name: "function", cmd: `X=echo; f() { $X pr merge 1; }; X=gh; f`, want: all},
 		{name: "nested function", cmd: `X=echo; outer() { inner() { $X pr merge 1; }; inner; }; X=gh; outer`, want: all},
 		{name: "function git config", cmd: `f() { git log; }; ` + pager + `; f`, want: all},
-		// The first iteration still resolves. The gh call in the body is off
-		// the allowlist, so, as in a straight line, nothing resolves after
-		// it, and later iterations come after it.
-		{name: "assigned first in loop", cmd: `for i in 1 2; do X=gh; $X pr merge 1; done`, want: "pr-merge " + all},
-		{name: "gh in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; done`, want: "pr-merge " + all},
+		// gh is a program, which can't change X, so every iteration runs
+		// gh. A read in the body may, so the iterations after it don't
+		// resolve, as in a straight line.
+		{name: "assigned first in loop", cmd: `for i in 1 2; do X=gh; $X pr merge 1; done`, want: "pr-merge"},
+		{name: "gh in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; done`, want: "pr-merge"},
+		{name: "read in loop body", cmd: `X=gh; for i in 1 2; do $X pr merge $i; read Y; done`, want: "pr-merge " + all},
 		// Controls: a loop that doesn't write X and runs only allowlisted
 		// commands, and an assignment before the use in a function body,
 		// still resolve.
