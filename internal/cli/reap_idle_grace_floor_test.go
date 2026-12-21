@@ -127,7 +127,7 @@ func reapActivityInstance(t *testing.T, name string, age time.Duration) (int, []
 	}
 
 	destroyed := stubDestroyAll(t)
-	n, err := reapWorkspace(root, t.TempDir(), now)
+	n, err := reapWorkspace(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}

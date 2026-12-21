@@ -19,7 +19,7 @@ func reapGateCount(t *testing.T, settings string) ([]string, string) {
 	stubDestroyAll(t)
 	out := captureReapStderr(t)
 	appendBeforeRemoveConfig(t, root, settings)
-	res, err := runPass(context.Background(), root, passActAll, passScope{JobsDir: t.TempDir(), Now: time.Now()})
+	res, err := runPass(context.Background(), root, passActAll, passScope{JobsDir: emptyJobsRoot(t), Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,10 +31,16 @@ func relHomeFixture(t *testing.T, claudeConfigDir string) (home, jobsDir string)
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", claudeConfigDir)
 	t.Setenv("CODEX_HOME", "")
+	jobsDir = filepath.Join(home, ".claude", "jobs")
 	if claudeConfigDir != "" && filepath.IsAbs(claudeConfigDir) {
-		return home, filepath.Join(claudeConfigDir, "jobs")
+		jobsDir = filepath.Join(claudeConfigDir, "jobs")
 	}
-	return home, filepath.Join(home, ".claude", "jobs")
+	// The jobs directory exists, as it does once Claude Code has run: a
+	// missing one says nothing about any session (#1409).
+	if err := os.MkdirAll(jobsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home, jobsDir
 }
 
 // claudeConfigCases is CLAUDE_CONFIG_DIR unset and set to an absolute path.
@@ -218,7 +225,7 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 	}
 	check := func(c sessionCandidate) ([]string, error) {
 		b := newCleanupBlockers("target", c.InstanceName)
-		ids := cleanupSharedCheck(c, readCleanupSharing(c), b)
+		ids := cleanupSharedCheck(context.Background(), c, readCleanupSharing(c), &cleanupListing{}, b)
 		return ids, b.refusal()
 	}
 

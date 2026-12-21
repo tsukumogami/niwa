@@ -78,7 +78,7 @@ func TestRemovalGate_RefusalSparesAndExitZeroRemoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	inst := reapableInstance(t, root, "test-ws-kept", reapDeadSessionID)
 	stubDestroyRemoving(t)
 	out := captureReapStderr(t)
@@ -149,7 +149,7 @@ func TestRemovalGate_NothingDeclaredStartsNoProcess(t *testing.T) {
 	onReapShell = stub
 	t.Cleanup(func() { onReapShell = prev })
 
-	n, err := reapWorkspace(root, t.TempDir(), time.Now())
+	n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, envOut, cwdOut, stdinOut))
 	stubDestroyAll(t)
 	captureReapStderr(t)
 
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -247,7 +247,7 @@ func TestRemovalGate_ReasonIsBoundedAndSanitized(t *testing.T) {
 	out := captureReapStderr(t)
 	appendBeforeRemoveConfig(t, root, `command = "printf 'first\\n'; printf 'a\\033[31mred\\342\\200\\256x%0300d\\n' 0; exit 3"`)
 
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	kept := keptLines(out.String())
@@ -284,7 +284,7 @@ func TestRemovalGate_TimeoutAndStartFailureSpare(t *testing.T) {
 		appendBeforeRemoveConfig(t, root, "command = \"sleep 5\"\ntimeout = \"1s\"")
 
 		start := time.Now()
-		if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if elapsed := time.Since(start); elapsed > 4*time.Second {
@@ -307,7 +307,7 @@ func TestRemovalGate_TimeoutAndStartFailureSpare(t *testing.T) {
 		onReapShell = filepath.Join(t.TempDir(), "no-such-shell")
 		t.Cleanup(func() { onReapShell = prev })
 
-		if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if len(*destroyed) != 0 {
@@ -392,7 +392,7 @@ func TestRemovalGate_SilentNonZeroNamesTheStatus(t *testing.T) {
 	out := captureReapStderr(t)
 	appendBeforeRemoveConfig(t, root, `command = "exit 7"`)
 
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if kept := keptLines(out.String()); len(kept) != 1 || !strings.HasSuffix(kept[0], "before_remove exited with status 7") {

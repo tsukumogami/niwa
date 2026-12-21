@@ -173,14 +173,14 @@ func TestActivity_StaleRecordButLockHeld_Spared(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, _, err := selectReapTargets(root, t.TempDir(), now)
+	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
 	if len(targets) != 0 {
 		t.Fatalf("selected %d target(s), want 0: a writer holds the session's lock, so a worker is in that directory now", len(targets))
 	}
-	if _, err := reapWorkspace(root, t.TempDir(), now); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), now); err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
 	if len(*destroyed) != 0 {
@@ -221,7 +221,7 @@ func TestActivity_StaleRecordNoLock_Reclaimed(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	n, err := reapWorkspace(root, t.TempDir(), now)
+	n, err := reapWorkspace(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestActivity_AbandonedLockFile_Reclaimed(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	n, err := reapWorkspace(root, t.TempDir(), now)
+	n, err := reapWorkspace(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
@@ -322,7 +322,7 @@ func TestActivity_RecentlyWorkedIn_Spared(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	n, err := reapWorkspace(root, t.TempDir(), now)
+	n, err := reapWorkspace(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
@@ -405,7 +405,7 @@ func TestActivity_UnreadableLock_SparesAndReports(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectReapTargets(root, t.TempDir(), now)
+	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestActivity_UnreadableLock_SparesAndReports(t *testing.T) {
 	if !strings.Contains(spared[0].Reason, string(ag)) {
 		t.Errorf("spared reason = %q, want it to name %s", spared[0].Reason, ag)
 	}
-	if _, err := reapWorkspace(root, t.TempDir(), now); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), now); err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
 	if len(*destroyed) != 0 {
@@ -539,7 +539,7 @@ func TestActivity_AnotherSessionsRecordDoesNotAnswerForThisOne(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectReapTargets(root, t.TempDir(), now)
+	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -549,7 +549,7 @@ func TestActivity_AnotherSessionsRecordDoesNotAnswerForThisOne(t *testing.T) {
 	if len(spared) != 1 {
 		t.Fatalf("spared %d, want 1: a mapping its agent's records do not describe is a question the sweep cannot answer, and it has to say so", len(spared))
 	}
-	if _, err := reapWorkspace(root, t.TempDir(), now); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), now); err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
 	if len(*destroyed) != 0 {
@@ -592,7 +592,7 @@ func TestActivity_SecondSessionInTheInstanceStaysReclaimable(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	n, err := reapWorkspace(root, t.TempDir(), now)
+	n, err := reapWorkspace(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("reapWorkspace: %v", err)
 	}
@@ -899,7 +899,7 @@ func TestActivity_ReclamationOnIdlenessIsAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	targets, _, err := selectReapTargets(root, t.TempDir(), now)
+	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -930,7 +930,7 @@ func TestActivity_ReclamationOnIdlenessIsAnnounced(t *testing.T) {
 // ordinary reclamation would be one more thing to learn to skim.
 func TestPresenceReclamationIsNotAnnounced(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, "test-ws-presence-quiet")
