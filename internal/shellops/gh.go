@@ -844,7 +844,7 @@ func containsSeg(segs []string, s string) bool {
 // graphql may still send a mutation.
 func globCouldBeGraphQL(pattern string) bool {
 	last := strings.ToLower(pattern[strings.LastIndexByte(pattern, '/')+1:])
-	ok, err := path.Match(last, "graphql")
+	ok, err := path.Match(GoPattern(last), "graphql")
 	return ok || err != nil
 }
 

@@ -11,7 +11,11 @@ func TestPatternCouldMatchReadsShellBrackets(t *testing.T) {
 		want          bool
 	}{
 		{"cu[!x]l", "curl", true},
-		{"cu[!r]l", "curl", false},
+		{"cu[!.]l", "cu.l", false},
+		{"cu[!.]l", "curl", true},
+		// A negated letter is wider than bash: callers fold case.
+		{"cu[!r]l", "curl", true},
+		{"cu[!a-z]l", "curl", true},
 		{"GH_TOK[!x]N", "GH_TOKEN", true},
 		{`cu[\!x]l`, "curl", false},
 		{`cu[\!x]l`, "cu!l", true},

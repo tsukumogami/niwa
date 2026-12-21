@@ -2058,7 +2058,7 @@ func (c *classifier) known(base string) bool {
 // globCouldBe lists what a glob command word could match among gated
 // programs, shells, wrappers, interpreters and listed scripts.
 func (c *classifier) globCouldBe(pattern string) []Kind {
-	pat := foldName(path.Base(pattern))
+	pat := GoPattern(foldName(path.Base(pattern)))
 	match := func(name string) bool {
 		ok, err := path.Match(pat, name)
 		return err != nil || ok

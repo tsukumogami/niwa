@@ -24,6 +24,10 @@ func TestGlobCommandWordReadsShellBrackets(t *testing.T) {
 		{"ba[!x]h -c 'gh pr merge 1'", "ba[^x]h -c 'gh pr merge 1'"},
 		{"[[:g]i[!x] push --force origin main", "[[:g]i[^x] push --force origin main"},
 		{"gh api graph[!x]l", "gh api graph[^x]l"},
+		// Bash matches [!I] against the i on disk, and [!A-Z] too.
+		{"g[!I]t push --force origin main", "g[^x]t push --force origin main"},
+		{"g[!A-Z]t push --force origin main", "g[^x]t push --force origin main"},
+		{"cu[!R]l x", "cu[^x]l x"},
 	} {
 		for i, b := range []Binding{bound(authority.Autonomous, ""), notDispatched(false)} {
 			ref := decideCmd(tc.same, p, b, "default")
