@@ -358,17 +358,19 @@ func unzipExtract(rest []arg) (extract, unsure bool, dirs []arg) {
 // so any listed name below it counts. A path git matches as a pattern (a
 // glob character or a leading :) or reads from a file
 // (--pathspec-from-file) makes a listed name anywhere count. restore with
-// --staged and no --worktree writes the index only. A checkout's word the
-// walker can't read is most often a branch, so it isn't read as a path
-// unless it follows --; a restore's is a path. Switching branches, which
-// rewrites every file the branches differ in, isn't read here.
+// --staged and no --worktree writes the index only. A checkout's words
+// before -- name the branch or commit, as does its first word with no --
+// when more follow, or a lone word that isn't a listed name; a word the
+// walker can't read there isn't a path either. A restore's words are all
+// paths. Switching branches, which rewrites every file the branches differ
+// in, isn't read here.
 func (c *classifier) gitPathWrites(name string, args []arg, sc *scope) {
 	valued := map[string]bool{"-b": true, "-B": true, "--orphan": true, "--conflict": true}
 	if name == "restore" {
 		valued = map[string]bool{"-s": true, "--source": true, "--conflict": true}
 	}
 	staged, worktree := false, false
-	var paths []arg
+	var paths, before []arg
 	ended := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -378,8 +380,14 @@ func (c *classifier) gitPathWrites(name string, args []arg, sc *scope) {
 			if ended || name == "restore" {
 				paths = append(paths, a)
 			}
-		case ended || !strings.HasPrefix(v, "-") || v == "-":
+		case ended:
 			paths = append(paths, a)
+		case !strings.HasPrefix(v, "-") || v == "-":
+			if name == "checkout" {
+				before = append(before, a)
+			} else {
+				paths = append(paths, a)
+			}
 		case v == "--":
 			ended = true
 		case strings.HasPrefix(v, "--pathspec-from-file"):
@@ -407,6 +415,17 @@ func (c *classifier) gitPathWrites(name string, args []arg, sc *scope) {
 	}
 	if name == "restore" && staged && !worktree {
 		return
+	}
+	// git checkout's words before -- name a branch or commit, then paths.
+	// With a --, every one before it is the branch or commit. Without, the
+	// first is when more follow, and a lone word is a branch unless it is
+	// a listed name: a branch switch isn't read as a write here.
+	switch {
+	case ended:
+	case len(before) > 1:
+		paths = append(before[1:], paths...)
+	case len(before) == 1 && c.scripts[foldName(path.Base(before[0].val))]:
+		paths = append(before, paths...)
 	}
 	for _, p := range paths {
 		switch {
