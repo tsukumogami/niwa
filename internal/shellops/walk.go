@@ -2969,7 +2969,7 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
-		a.pat = escapeQuotedGlob(v, active)
+		a.pat = matchPattern(v, active)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)

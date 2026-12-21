@@ -670,6 +670,14 @@ func TestShellExpansions(t *testing.T) {
 		{cmd: `script -qc 'gh pr merge 12' /dev/null`, want: "pr-merge"},
 		{cmd: `env -iS 'gh pr merge 12'`, want: "pr-merge"},
 		{cmd: `echo 'gh pr merge 12' | bash -euo pipefail`, want: "pr-merge"},
+		// A qualifier filters what the pattern before it matches, and a
+		// group is read as a star: neither hides the program a word names.
+		{cmd: `gi?(.) push --force origin main`, want: "?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `gi@(t) push --force origin main`, want: "?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `s?(N) -c "$X"`, want: all},
+		{cmd: `./merge-exec.s*(.) x`, want: "?script"},
+		// A glob command word may expand to an unlisted program too.
+		{cmd: `./merge-exec.s* pr merge 12`, want: "?pr-merge,script"},
 		{cmd: `echo 12 | xargs -tn 1 gh pr merge`, want: "pr-merge"},
 		{cmd: `gh api -X GET -X PUT repos/o/r/pulls/12/merge`, want: "pr-merge"},
 		{cmd: `gh api -X PUT -X GET repos/o/r/pulls/12/merge`, want: ""},
