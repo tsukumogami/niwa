@@ -113,8 +113,11 @@ func TestZshExtendedGlobWriteNeedsMatch(t *testing.T) {
 	wantGlobGroupLike(t, []struct{ line, like string }{
 		{`cp x .claude/settings.json~bak`, `cp x .claude/settings.json`},
 		{`echo x > .niwa/authority.json~bak`, `echo x > .niwa/authority.json`},
+		{`rm -f .claude/settings.json~`, `rm -f .claude/settings.json`},
 	}, &env)
 	wantGlobGroupNone(t, []string{
+		`rm -f '.claude/settings.json~'`,
+		`rm -f .claude/settings.json\~`,
 		`cp x repo/notes.txt~bak`,
 		`echo x > repo/main.go~`,
 		`rm -f .claude/HEAD~1`,

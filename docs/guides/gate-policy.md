@@ -1479,7 +1479,10 @@ read as `git`. A write target is also written through the pattern, expanded
 against the session's directory the way a glob target is: `cp x
 .claude/settings.json~bak` is refused as the write to `.claude/settings.json`
 when that file exists, and `cp x repo/notes.txt~bak` names only the literal
-file when `repo/notes.txt` doesn't. A `^` that starts a path component
+file when `repo/notes.txt` doesn't. An editor's backup name reads the same
+way: `rm -f .claude/settings.json~` is refused when `.claude/settings.json`
+exists, since with the option on `settings.json~` matches that file. Quoting
+the name (`rm -f '.claude/settings.json~'`) lifts it. A `^` that starts a path component
 (`.claude/^x`), or an operator in a word that already holds `*`, `?` or `[`,
 makes the word a glob in every place, as before.
 
