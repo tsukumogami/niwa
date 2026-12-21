@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,6 +34,31 @@ func TestGlobDirThroughParent(t *testing.T) {
 		{`cd repo && env -C ../.cl* rm -f settings.json`, `cd repo && env -C ../.claude rm -f settings.json`},
 		{`cd repo && sudo -D ../.cl* rm -f settings.json`, `cd repo && sudo -D ../.claude rm -f settings.json`},
 	})
+}
+
+// Through a link, .. leads where the link's target's parent is, not where
+// the text's is, so a glob through it can match a different file of the
+// same name on each reading. Those are two matches, not one: with x a link
+// to .claude/hooks and a directory hooks beside it, x/../h* is unresolved.
+func TestGlobDirThroughLinkedParent(t *testing.T) {
+	env, inst := protectFixture(t)
+	writeFile(t, filepath.Join(inst, "hooks", "pre_tool_use", "x"), "x\n")
+	if err := os.Symlink(filepath.Join(inst, ".claude", "hooks"), filepath.Join(inst, "x")); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{
+				`env -C x/../h* rm -rf pre_tool_use`,
+				`sudo -D x/../h* rm -rf pre_tool_use`,
+				`cd -P x && cd ../h* && rm -rf pre_tool_use`,
+			} {
+				if got := decideClassifiedLine(line, shell, env, s.b); got.Verdict == VerdictNone {
+					t.Errorf("%s, %s: %q: none, want it refused", shell, s.name, line)
+				}
+			}
+		}
+	}
 }
 
 // A glob attached to the option (-C.cl*, --chdir=.cl*) is the whole word's
