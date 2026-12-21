@@ -5866,12 +5866,22 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 		// A script file listed in [gate.scripts] is read as running that
 		// script, by the rule a shell's script operand is (listedScript);
 		// any other is unresolved, as is a listed one the line wrote first.
+		// Each operation carries the whole argv, so a line of many -f words
+		// records the unresolved one once and each listed script once:
+		// recording one per word costs the line's length times its words.
+		var listed map[string]bool
+		unresolved := false
 		for _, f := range scriptFiles {
 			b, how, ok := c.listedScript(f, via)
-			if ok {
+			if ok && !listed[b+"\x00"+how] {
+				if listed == nil {
+					listed = map[string]bool{}
+				}
+				listed[b+"\x00"+how] = true
 				c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: how})
 			}
-			if !ok || f.literal && c.contentWritten(f.val, sc) {
+			if !unresolved && (!ok || f.literal && c.contentWritten(f.val, sc)) {
+				unresolved = true
 				c.unresolved(ReasonSedScriptFile, c.catalog(), argvW, sc, via)
 			}
 		}
