@@ -491,10 +491,14 @@ func (c *classifier) reuseWalk(w *fedWalk) {
 }
 
 // fedKey names the directory a call runs in and the input it reads, for
-// feedFunc. Whether the input is partial is part of it: a call on the rest
-// of the text gets the unresolved reading a call on the whole text doesn't.
+// feedFunc. Every field of the input is part of it: a call on the rest of
+// the text (partial) gets the unresolved reading a call on the whole text
+// doesn't, zsh's joined input reads its known text too, and a body-marked
+// input isn't joined with the definition's own redirects. A walk reused
+// across any of them would read the second call as the first.
 func fedKey(sc *scope, in *stdin) string {
-	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
+	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text,
+		in.known, strconv.FormatBool(in.inherited), strconv.FormatBool(in.body)}
 	for _, p := range in.findPaths {
 		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
 	}
