@@ -56,6 +56,11 @@ func cleanText(s string, limit int, keepLines bool) string {
 	} else {
 		b.Grow(len(s))
 	}
+	// A control string that starts after the last terminator has none, so
+	// its introducer alone goes without a scan of the rest of the text. One
+	// that starts before it scans only up to the terminator it then takes,
+	// so the pass stays linear.
+	lastTerm := lastTerminator(s)
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		switch {
@@ -69,7 +74,7 @@ func cleanText(s string, limit int, keepLines bool) string {
 			i++
 			continue
 		case r == 0x1b:
-			i += escapeLen(s[i:])
+			i += escapeLen(s[i:], i+2 <= lastTerm)
 			continue
 		case r == 0x9b:
 			// The 8-bit CSI: its parameters and final byte go with it.
@@ -78,7 +83,10 @@ func cleanText(s string, limit int, keepLines bool) string {
 		case r == 0x90 || r == 0x98 || r == 0x9d || r == 0x9e || r == 0x9f:
 			// The 8-bit DCS, SOS, OSC, PM and APC: a string up to its
 			// terminator, or the introducer alone when none follows.
-			i += size + max(stringBodyLen(s[i+size:]), 0)
+			i += size
+			if i <= lastTerm {
+				i += max(stringBodyLen(s[i:]), 0)
+			}
 			continue
 		case keepLines && (r == '\n' || r == '\t'):
 		case dropRune(r):
@@ -120,8 +128,9 @@ func dropRune(r rune) bool {
 // starts with ESC. An ESC at the end of the text is one byte. A control
 // string with no terminator is its two-byte introducer alone, and an ESC
 // whose intermediate bytes aren't followed by a final byte is the ESC alone,
-// so the text after a broken sequence is still shown.
-func escapeLen(s string) int {
+// so the text after a broken sequence is still shown. mayEnd is false when no
+// terminator starts after the introducer, which spares the scan.
+func escapeLen(s string, mayEnd bool) int {
 	if len(s) < 2 {
 		return len(s)
 	}
@@ -129,6 +138,9 @@ func escapeLen(s string) int {
 	case '[':
 		return 2 + csiBodyLen(s[2:])
 	case ']', 'P', 'X', '^', '_':
+		if !mayEnd {
+			return 2
+		}
 		return 2 + max(stringBodyLen(s[2:]), 0)
 	}
 	// ESC, any intermediate bytes (0x20-0x2f), then one final byte.
@@ -159,6 +171,12 @@ func csiBodyLen(s string) int {
 		}
 	}
 	return len(s)
+}
+
+// lastTerminator is where the last control-string terminator in s starts
+// (BEL, ESC \ or the 8-bit ST), or -1 when s has none.
+func lastTerminator(s string) int {
+	return max(strings.LastIndexByte(s, 0x07), strings.LastIndex(s, "\x1b\\"), strings.LastIndex(s, "\u009c"))
 }
 
 // stringBodyLen is the length of a control string's body and its terminator
