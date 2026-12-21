@@ -175,7 +175,7 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			}
 			fmt.Fprintf(stderr, "niwa: removed unchanged worktree %s: the Claude Code session that asked for it has ended\n",
 				removal.ScrubEvidence(st.WorktreePath, 400))
-			printKeptBranch(stderr, st, ended.BranchWarning)
+			printKeptBranch(stderr, st, ended.BranchWarning, branchHint(ended, prover))
 			removed++
 		}
 	}

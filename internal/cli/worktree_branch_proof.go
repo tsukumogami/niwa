@@ -84,6 +84,33 @@ type worktreeBranchProver struct {
 	// release it names, when a release proved the branch.
 	record   string
 	released []release.Release
+	// keptWarning is the last warning ProveBranch kept the branch with, and
+	// keptWords and keptPR the release command it names: the instance, the
+	// repository and the branch, and the pull request's number or
+	// "NUMBER". keptHint prints the command after the warning.
+	keptWarning string
+	keptWords   []string
+	keptPR      string
+}
+
+// keptHint is the release command to print after warning, when ProveBranch
+// kept the branch with that warning, or "". A warning the destroy wrote
+// itself, such as the proof running out of time, names no command, even if
+// a late proof recorded one.
+func (p *worktreeBranchProver) keptHint(warning string) string {
+	if p == nil || warning == "" {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if warning != p.keptWarning || len(p.keptWords) != 3 {
+		return ""
+	}
+	// The command ends the line with nothing around it (backticks copied
+	// with it would make a command substitution), and -- comes before the
+	// instance, so an instance named -x is an operand.
+	format := "niwa release add --repo %s --branch %s --pr " + strings.ReplaceAll(p.keptPR, "%", "%%") + " -- %s"
+	return pasteHint("; to release it: ", p.keptWords[2], format, p.keptWords[1], p.keptWords[2], p.keptWords[0])
 }
 
 // takeBack drops the removal record ProveBranch wrote, for a branch that
@@ -182,16 +209,22 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 	if rel, err := filepath.Rel(p.instanceRoot, repoPath); err == nil {
 		repo = filepath.ToSlash(rel)
 	}
-	pr := "<number>"
+	// A plain word: <number> pasted into a shell is two redirects. Pasted
+	// unchanged, --pr NUMBER is refused as no pull request.
+	pr := "NUMBER"
+	// keep is the warning a kept branch gets. The release command it asks for
+	// isn't in it: keptHint prints that after the warning, from the words
+	// recorded here, so cleaning the warning never changes the command.
 	keep := func(why string) (bool, string) {
 		p.mu.Lock()
-		failure := p.liveFailure
-		p.mu.Unlock()
-		if failure != "" {
-			why += "; the default branch couldn't be read from the repository's URL: " + failure
+		defer p.mu.Unlock()
+		if p.liveFailure != "" {
+			why += "; the default branch couldn't be read from the repository's URL: " + p.liveFailure
 		}
-		return false, fmt.Sprintf("branch %s was not deleted: %s. If a merged pull request holds its commits, run `niwa release add %s --repo %s --branch %s --pr %s` from a person's shell outside the workspace's instances, such as the workspace root; a later removal of the instance then lets the branch go",
-			branch, why, filepath.Base(p.instanceRoot), repo, branch, pr)
+		warning := fmt.Sprintf("branch %s was not deleted: %s. If a merged pull request holds its commits, release the branch from a person's shell outside the workspace's instances, such as the workspace root; a later removal of the instance then lets the branch go",
+			branch, why)
+		p.keptWarning, p.keptWords, p.keptPR = warning, []string{filepath.Base(p.instanceRoot), repo, branch}, pr
+		return false, warning
 	}
 
 	// A release recorded for the branch at this commit is enough on its
@@ -270,15 +303,17 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 
 // printKeptBranch prints, when a destroy kept the session's branch, the line
 // that says so and why. The branch and worktree path come from the session
-// record and the reason can quote either, so all of it is scrubbed.
-func printKeptBranch(w io.Writer, st worktree.SessionLifecycleState, warning string) {
+// record and the reason can quote either, so all of it is scrubbed. hint,
+// from branchHint, ends the line as it is: it is a command pasteCommand
+// checked, or a note with the name escaped and scrubbed.
+func printKeptBranch(w io.Writer, st worktree.SessionLifecycleState, warning, hint string) {
 	if warning == "" {
 		return
 	}
 	branch := st.EffectiveBranchName()
 	reason := strings.TrimPrefix(warning, "branch "+branch+" was not deleted: ")
-	fmt.Fprintf(w, "niwa: kept branch %s of worktree %s: %s\n",
-		removal.ScrubEvidence(branch, 200), removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(reason, 1200))
+	fmt.Fprintf(w, "niwa: kept branch %s of worktree %s: %s%s\n",
+		removal.ScrubEvidence(branch, 200), removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(reason, 1200), hint)
 }
 
 // proofLine is s up to its first line break.
