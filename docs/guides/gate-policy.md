@@ -1182,9 +1182,12 @@ turn, and a pipe into the command is one of them, so the gate reads them all:
 count as the merge. When one of the inputs is text the gate can't read, the
 line is unresolved and counts as what the other inputs hold as well:
 `echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
-started, as the merge's pipe form is. An input redirect on another
-descriptor, such as `3< x`, is read as standard input too, which is never
-narrower.
+started, as the merge's pipe form is. Only a redirect on standard input
+counts: a here-string, here-document or file on another descriptor (`3<<<x`,
+`4<<EOF`, `{fd}< x`) isn't what the command reads, so
+`cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
+`tee >(sh) 3< x` reads nothing. A command reads that descriptor only through
+`<&3` or `/dev/fd/3`, which are unresolved.
 
 Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
 is unresolved: the code reads the command's standard input, and it can set

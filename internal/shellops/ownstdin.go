@@ -16,8 +16,10 @@ var readOwnStdin = true
 // In bash the last input redirect is what the command reads: a
 // here-document or here-string gives its text, a file (< or <>) or another
 // descriptor (<&N) text the walker can't know, <&- nothing, and <&0 leaves
-// the input as it is. As before, a here-document or a < on another
-// descriptor counts too, which is never narrower.
+// the input as it is. Only a redirect on standard input counts (no number,
+// or 0): a here-document, here-string or file on another descriptor (3<<<x,
+// 4<<EOF, {fd}<x) is open on that descriptor, and the command reads it only
+// through <&3 or /dev/fd/3, which are read as text the walker can't know.
 //
 // zsh, with its MULTIOS option on as it is by default, reads every input
 // redirect in turn, and a pipe into the command is one of them: cat bar |
@@ -52,19 +54,23 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 				}
 			}
 		case syntax.Hdoc, syntax.DashHdoc:
-			if r.Hdoc != nil {
+			switch {
+			case !stdinFd:
+			case r.Hdoc != nil:
 				v, info := c.heredocValue(r)
 				next = &stdin{text: v, literal: info.literal}
-			} else {
+			default:
 				next = &stdin{text: "", literal: true}
 			}
 		case syntax.WordHdoc:
-			if r.Word != nil {
+			if stdinFd && r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
 				next = &stdin{text: v + "\n", literal: info.literal}
 			}
 		case syntax.RdrIn:
-			next = &stdin{literal: false}
+			if stdinFd {
+				next = &stdin{literal: false}
+			}
 		}
 		if next == nil {
 			continue
