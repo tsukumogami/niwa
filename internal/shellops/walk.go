@@ -198,10 +198,14 @@ type classifier struct {
 	// defined, and funcFed the bodies being walked again for a call that
 	// reads standard input (feedFunc). funcFedWith holds each input and
 	// directory a body has been walked with already. Both go by the body,
-	// not the name, as a name defined again holds another body.
+	// not the name, as a name defined again holds another body. funcDefs
+	// counts the definitions walked so far: a walk at one count stands for
+	// another only when no function, the body's callees included, has been
+	// defined between them.
 	funcBodies  map[string]*syntax.Stmt
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]bool
+	funcDefs    int
 	// textIn is the standard input of the text eval runs: walkText hands
 	// it to the text's first command and clears it.
 	textIn *stdin
@@ -1494,6 +1498,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			for _, n := range names {
 				c.funcBodies[n] = cmd.Body
 			}
+			c.funcDefs++
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev

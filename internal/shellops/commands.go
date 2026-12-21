@@ -358,24 +358,28 @@ func (c *classifier) addFuncCall(f, g string) {
 // The walk is on a copy of the scope, as the directory the body may change
 // is already left unfollowed by the call.
 //
-// The call runs the body f holds at that point, so a function defined
-// again, plainly, by eval or inside its own body, has its new body walked.
+// The walk follows the functions as they are defined at the call: f's
+// body, and the bodies of the functions it calls, as they stand then. So a
+// function defined again, plainly, by eval or inside a body, has its new
+// body walked, whether f is that function or calls it.
 //
 // Three things bound it. A body being walked for a call already (one that
 // calls itself, directly or through another) isn't walked again inside it.
 // A body is walked once for each input and directory, whatever the call's
-// variables, as the walk at its definition is once whatever they are: so
-// ten functions each calling the next four times cost a few walks each,
-// not four to the tenth. And every walk charges the step budget. The depth
-// stays the caller's: a call is no new text to parse. A body eval defines
-// is new each time its text is walked, but each such text is a layer of
-// depth, which MaxDepth bounds.
+// variables, as the walk at its definition is once whatever they are, until
+// any function is defined again (funcDefs): so ten functions each calling
+// the next four times cost a few walks each, not four to the tenth. And
+// every walk charges the step budget, which a fan-out whose bodies each
+// define a function reaches, as unresolved. The depth stays the caller's:
+// a call is no new text to parse. A body eval defines is new each time its
+// text is walked, but each such text is a layer of depth, which MaxDepth
+// bounds.
 func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin) {
 	body := c.funcBodies[f]
 	if in == nil || body == nil || c.funcFed[body] || c.tripped {
 		return
 	}
-	key := fedMemo{body: body, key: fedKey(sc, in)}
+	key := fedMemo{body: body, defs: c.funcDefs, key: fedKey(sc, in)}
 	if c.funcFedWith[key] {
 		return
 	}
@@ -388,10 +392,12 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	delete(c.funcFed, body)
 }
 
-// fedMemo is a body feedFunc has walked and the directory and input it
-// walked it with (fedKey).
+// fedMemo is a body feedFunc has walked, the count of definitions walked
+// before it (funcDefs), which stands for what the functions it calls were
+// bound to, and the directory and input it walked it with (fedKey).
 type fedMemo struct {
 	body *syntax.Stmt
+	defs int
 	key  string
 }
 
