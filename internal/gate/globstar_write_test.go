@@ -208,3 +208,62 @@ func TestGlobstarLargeTreeFailsClosed(t *testing.T) {
 	}
 	t.Logf("big/**/*.x reached the bounds in %v", took)
 }
+
+// TestGlobstarWalkCostNearBudget: a ** over a tree just inside
+// MaxGlobEntries costs within a small factor of reading the same tree's
+// directories once, so the budget bounds the walk's time as it bounds the
+// entries read.
+func TestGlobstarWalkCostNearBudget(t *testing.T) {
+	_, inst := protectFixture(t)
+	root := filepath.Join(inst, "wide")
+	const dirs, files = 90, 100 // 9,090 entries below wide/, under 10,000
+	for i := 0; i < dirs; i++ {
+		for j := 0; j < files; j++ {
+			writeFile(t, filepath.Join(root, fmt.Sprintf("p%d", i/10), fmt.Sprintf("q%d", i), fmt.Sprintf("f%d.o", j)), "")
+		}
+	}
+	readAll := func() int {
+		n, level := 0, []string{root}
+		for len(level) > 0 {
+			var below []string
+			for _, q := range level {
+				list, err := os.ReadDir(q)
+				if err != nil {
+					continue
+				}
+				n += len(list)
+				for _, e := range list {
+					if e.IsDir() {
+						below = append(below, filepath.Join(q, e.Name()))
+					}
+				}
+			}
+			level = below
+		}
+		return n
+	}
+	if n := readAll(); n >= MaxGlobEntries {
+		t.Fatalf("tree holds %d entries, want fewer than %d", n, MaxGlobEntries)
+	}
+	pattern := filepath.Join(root, "**", "none.x")
+	if _, over := expandGlob(pattern, inst); over {
+		t.Fatalf("wide/**/none.x is over the bounds")
+	}
+	best := func(f func()) time.Duration {
+		b := time.Duration(1 << 62)
+		for i := 0; i < 5; i++ {
+			start := time.Now()
+			f()
+			if d := time.Since(start); d < b {
+				b = d
+			}
+		}
+		return b
+	}
+	bare := best(func() { readAll() })
+	walk := best(func() { expandGlob(pattern, inst) })
+	if limit := 3*bare + 10*time.Millisecond; walk > limit {
+		t.Errorf("wide/**/none.x: %v, a bare read of the tree: %v; want at most %v", walk, bare, limit)
+	}
+	t.Logf("near the budget: ** %v, bare read %v", walk, bare)
+}
