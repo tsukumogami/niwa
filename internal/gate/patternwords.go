@@ -32,6 +32,7 @@ func ClassifyLine(text string, opts shellops.Options) shellops.Result {
 	matches, over := ResolvePatternWords(res.PatternWords)
 	if over {
 		res.Operations = append(res.Operations, shellops.Operation{Kind: shellops.Unresolved, CouldBe: catalogOf(opts), Reason: shellops.ReasonLimit})
+		res.RemovalByName = false
 		return res
 	}
 	if len(matches) == 0 {
@@ -44,6 +45,9 @@ func ClassifyLine(text string, opts shellops.Options) shellops.Result {
 	res.Writes = append(res.Writes, again.Writes...)
 	res.Refs = append(res.Refs, again.Refs...)
 	res.RedirectGlobs = append(res.RedirectGlobs, again.RedirectGlobs...)
+	// A removal is by name only when both readings say so: the matched
+	// names may set PATH or name another rm.
+	res.RemovalByName = res.RemovalByName && again.RemovalByName
 	return res
 }
 
