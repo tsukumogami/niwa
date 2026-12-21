@@ -1875,11 +1875,21 @@ func execRedirect(s *syntax.Stmt) bool {
 // the paths it searches (findPaths), and a filter stage after it (sort,
 // grep, head, tee, ...) passes them on: in is what the stage reads.
 func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+	// The parser nests a pipeline to the left, and each | works out its
+	// left side's output again from the first stage on, so a pipeline of n
+	// stages evaluates about n*n/2 stages' words: they are counted, and
+	// once the budget trips nothing more is worked out.
+	if c.tripped {
+		return &stdin{literal: false}
+	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
 	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
+		return &stdin{literal: false}
+	}
+	if !c.charge(len(call.Args)) {
 		return &stdin{literal: false}
 	}
 	argv := c.evalArgs(call.Args, sc)
