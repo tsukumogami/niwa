@@ -51,7 +51,11 @@ func processStart(pid int) (time.Time, error) {
 // readable by every user), and a zombie stays that way until it is reaped. A refused read is
 // told apart by the stat read after it, and an exiting process is returned
 // as ErrNoProcess, since it is gone for every purpose the caller has
-// (niwa#1500).
+// (niwa#1500). One live process reads the same for a moment: when a thread
+// other than the leader of a multithreaded process calls exec, the old
+// leader exits under the process's pid before the new program takes it
+// over. A gone answer only sends discard's hook wait to look again, and the
+// next look lists the process anew, so that moment costs one more look.
 func readProcessIdentity(pid int) (processIdentity, error) {
 	if pid <= 0 {
 		return processIdentity{}, ErrNoProcess

@@ -845,8 +845,8 @@ environment from `/proc/<pid>/environ` on Linux and through the
 `KERN_PROCARGS2` sysctl on macOS. A process's name, working directory or
 parent never counts. A process that is already exiting counts as gone:
 Linux refuses even its own user's read of an exiting process's environment,
-and niwa tells that refusal apart by the exit flag in `/proc/<pid>/stat`. Discard doesn't wait for any other process in the
-instance (another session's, one with no session id, another user's, or one
+and niwa tells that refusal apart by the exit flag in `/proc/<pid>/stat`.
+Discard doesn't wait for any other process in the instance (another session's, one with no session id, another user's, or one
 whose environment can't be read); the rule keeps the instance for it as
 before, and discard prints a line naming the process and why it didn't
 wait. A process of the session's that is still running after the wait
