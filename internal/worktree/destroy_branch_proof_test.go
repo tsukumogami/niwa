@@ -334,3 +334,23 @@ func TestDestroySessionProving_ABranchThatMovedAfterTheProofIsKept(t *testing.T)
 		t.Error("no warning for a delete that refused")
 	}
 }
+
+// A proven branch that another worktree has checked out (here the main
+// clone) is kept, with a warning naming where: deleting it would leave that
+// checkout on a branch that no longer exists. git branch -d refuses the same.
+func TestDestroySessionProving_ABranchCheckedOutElsewhereIsKept(t *testing.T) {
+	f := newProofFixture(t, true)
+	mustGit(t, "-C", f.worktreePath, "checkout", "--quiet", "--detach")
+	mustGit(t, "-C", f.repoPath, "checkout", "--quiet", f.branch)
+	p := &fakeProver{recorded: "main", ok: true}
+	state := f.destroy(t, p)
+	if !f.branchExists(t) {
+		t.Fatalf("branch %s was deleted while the main clone has it checked out", f.branch)
+	}
+	if !strings.Contains(state.BranchWarning, "checked out") || !strings.Contains(state.BranchWarning, f.repoPath) {
+		t.Errorf("BranchWarning = %q, want it to say the branch is checked out in %s", state.BranchWarning, f.repoPath)
+	}
+	if got := mustGit(t, "-C", f.repoPath, "symbolic-ref", "HEAD"); got != "refs/heads/"+f.branch {
+		t.Errorf("main clone HEAD = %q, want it still on refs/heads/%s", got, f.branch)
+	}
+}
