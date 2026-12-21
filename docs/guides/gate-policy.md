@@ -1310,7 +1310,14 @@ combined short options such as `-al`, anywhere before a `--`, `--link` or
 an abbreviation of it, or any non-literal argument before a `--`, which may
 expand to `-l`), since its sources then share an inode with the new name.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
-`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`cp` and `ln`. A sed script's own writes count too, with or without `-i`:
+the file after a `w` or `W` command or an `s` command's `w` flag, so
+`sed -n 'w .claude/settings.json' x` is refused as the in-place edit is.
+GNU sed opens those files as it reads the script, so one ahead of a syntax
+error still counts, and in an unquoted script word with a glob the name is
+read as that glob. `r` and `R` only read a file. A script read from a file
+(`-f`, `--file`) can hold any command, so the line is unresolved with reason
+`sed-script-file`; write the script on the line with `-e`. Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
