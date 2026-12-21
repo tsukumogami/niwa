@@ -312,8 +312,10 @@ the old head, and runs them again after the stop in case something wrote
 into the instance in between. A `.claude/settings.local.json` in the
 instance passes only when it's the file niwa's plugin pre-warm wrote while
 provisioning the instance, byte for byte as staging recorded it; one written
-or changed since, and any `.mcp.json`, refuses the wake (niwa writes none
-into a review instance, so one there is something else's). When a check fails,
+or changed since, and any `.mcp.json`, refuses the wake. niwa generates no
+`.mcp.json` for a review, but it copies your `[instance.files]` into the
+review instance as it does into any instance, so an entry whose destination
+is `.mcp.json` puts one in every review. When a check fails,
 or the session is busy or holds for a person, the pass prints one line
 saying why and tries again later:
 
@@ -331,14 +333,19 @@ discard. A review whose record holds no digest, or one that can't be read,
 can't be compared, so the line says to delete whatever files discard names
 and run it again. A digest of the instance that can't be taken gets the same
 advice; one that can't be compared with the instance as it stands is judged
-against the record's digest, as a changed one is. A path longer than 80 bytes
-is named by its start, ending in `...`.
+against the record's digest, as a changed one is. A path whose quoted form
+is longer than 80 bytes is named by its start, ending in `...`; a control
+byte or a byte that isn't UTF-8 counts as the four bytes it's quoted as.
 
 A `settings-file` line names a way out too. For a
 `.claude/settings.local.json` niwa didn't write, it's the same discard advice,
 since that file is in the digest. `.mcp.json` isn't, so its line says that
 deleting the file lets a later pass try the wake again, and that to drop the
-review you delete the file first, then discard it.
+review you delete the file first, then discard it. When the instance state
+records the `.mcp.json` as a file your file table copied there, the line says
+so instead and names the entry's source in your workspace config: deleting
+the file lets only this review wake, and the next review is refused the same
+way until you take that entry out of `[instance.files]`.
 
 Only a head that moved forward from the one the review started from is
 continued. If the PR was force-pushed or rebased, or its head was rewound

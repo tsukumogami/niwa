@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -605,10 +606,14 @@ const (
 // or .mcp.json in the review instance. cur is the instance's digest as the
 // caller took it; rec is the staged record, whose digest is the recorded one.
 //
-// .mcp.json is never part of a review, so it refuses on existence: niwa
-// writes none into a review instance, even for a workspace that declares
-// [mcp.servers] (the apply generates no MCP servers there), so any .mcp.json
-// in one is a file something else wrote.
+// .mcp.json refuses on existence. The review apply generates no MCP servers,
+// even for a workspace that declares [mcp.servers], but it copies the
+// workspace's [instance.files] verbatim, so a table entry whose destination
+// is .mcp.json puts one in every review. Then the instance state records it
+// as a managed file with the entry's source, and the refusal names that
+// source and the table: deleting the file lets this review wake, and the next
+// one is refused the same way until the entry goes. Any other .mcp.json is a
+// file something else wrote.
 //
 // .claude/settings.local.json is niwa's own when the instance was
 // provisioned with plugins to pre-warm: `claude plugin install --scope
@@ -628,6 +633,10 @@ const (
 func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
 	recorded := rec.SettingsDigest
 	if _, err := os.Lstat(filepath.Join(inst, reviewMCPConfigRel)); err == nil {
+		if src := fileTableSource(inst, reviewMCPConfigRel); src != "" {
+			return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it; the workspace's file table copies it into every review from %s in the workspace config, so deleting it lets only this review wake: take that entry out of [instance.files], then delete the file and a later pass tries the wake again, or, to drop the review, delete the file first, then %s",
+				reviewMCPConfigRel, digestPathList([]string{src}), dismissReviewHint(rec))
+		}
 		return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it; delete the file and a later pass tries the wake again, or, to drop the review, delete the file first, then %s",
 			reviewMCPConfigRel, dismissReviewHint(rec))
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -649,6 +658,28 @@ func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSet
 	return watchDefer(watchDeferSettingsFile,
 		"%s exists in the review instance and isn't the file niwa wrote when it staged the review, and the session would load it; %s",
 		reviewLocalSettingsRel, digestDiscardAdvice(rec, cur.digest))
+}
+
+// fileTableSource returns the workspace-config source a file table copied to
+// rel in the instance, as the instance state records it, or "" when the state
+// can't be read or holds no managed file there with a plaintext source.
+func fileTableSource(inst, rel string) string {
+	st, err := workspace.LoadState(inst)
+	if err != nil || st == nil {
+		return ""
+	}
+	want := filepath.Join(inst, filepath.FromSlash(rel))
+	for _, mf := range st.ManagedFiles {
+		if filepath.Clean(mf.Path) != want {
+			continue
+		}
+		for _, s := range mf.Sources {
+			if s.Kind == workspace.SourceKindPlaintext && s.SourceID != "" {
+				return s.SourceID
+			}
+		}
+	}
+	return ""
 }
 
 // checkStagedDigest refuses the wake when the staged record holds no
@@ -710,7 +741,8 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 // digestMaxNamed caps how many changed paths a digest refusal names.
 const digestMaxNamed = 10
 
-// digestPathMax caps the bytes of one path a digest refusal names. A longer
+// digestPathMax caps the quoted bytes of one path a digest refusal names, not
+// counting the quotes. A longer
 // path keeps its start and ends in "...": the refusal can name it twice, and
 // the start is enough to find the file in the instance.
 const digestPathMax = 80
@@ -763,7 +795,7 @@ func digestDiscardAdvice(rec watch.StagedRecord, current string) string {
 }
 
 // digestPathList quotes up to digestMaxNamed changed paths, each cut to
-// digestPathMax bytes, and counts the rest.
+// digestPathMax quoted bytes, and counts the rest.
 func digestPathList(changed []string) string {
 	named := changed
 	if len(named) > digestMaxNamed {
@@ -771,16 +803,37 @@ func digestPathList(changed []string) string {
 	}
 	quoted := make([]string, len(named))
 	for i, p := range named {
-		if len(p) > digestPathMax {
-			p = cutAtRuneBoundary(p, digestPathMax-3) + "..."
-		}
-		quoted[i] = strconv.Quote(p)
+		quoted[i] = quoteCut(p, digestPathMax)
 	}
 	list := strings.Join(quoted, ", ")
 	if extra := len(changed) - len(named); extra > 0 {
 		list += fmt.Sprintf(" and %d more", extra)
 	}
 	return list
+}
+
+// quoteCut quotes p, cut so that the quoted text inside the quotes holds at
+// most max bytes: a longer path keeps whole quoted characters from its start
+// and ends in "...". The cut counts the quoted form, so a control byte or a
+// byte that isn't UTF-8, quoted as four bytes, counts as four.
+func quoteCut(p string, max int) string {
+	q := strconv.Quote(p)
+	if len(q)-2 <= max {
+		return q
+	}
+	var b strings.Builder
+	budget := max - 3
+	for i := 0; i < len(p); {
+		_, size := utf8.DecodeRuneInString(p[i:])
+		piece := strconv.Quote(p[i : i+size])
+		piece = piece[1 : len(piece)-1]
+		if b.Len()+len(piece) > budget {
+			break
+		}
+		b.WriteString(piece)
+		i += size
+	}
+	return `"` + b.String() + `..."`
 }
 
 // readReviewSettings reads the instance's .claude/settings.json: the
