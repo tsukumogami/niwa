@@ -123,6 +123,11 @@ type scanConfig struct {
 	// the store's objects directory (WithRemoteFetch). It is not a builder:
 	// it starts its own git and returns no command.
 	fetch RemoteFetchFunc
+	// remoteReads, when set, holds the answers of this pass's ls-remote
+	// calls, each under the key remoteKey names for the call: the exact URL
+	// it reaches and its arguments.
+	remoteReads *RemoteReadCache
+	remoteKey   RemoteKeyFunc
 	// objectEnv is what a repository's later calls add to their environment
 	// once fetch filled stores for it: GIT_ALTERNATE_OBJECT_DIRECTORIES
 	// naming those stores.
@@ -171,6 +176,51 @@ type RemoteFetchFunc func(ctx context.Context, dir, remote string, ids []string)
 // remote's default branch is never judged.
 func WithRemoteFetch(fn RemoteFetchFunc) ScanOption {
 	return func(c *scanConfig) { c.fetch = fn }
+}
+
+// RemoteReadCache holds the answers a removal pass's scans got from their
+// ls-remote calls, so the scan of every instance after the first that names
+// the same remote reads it from here rather than from the network. It lives
+// as long as the value does: the caller makes one per pass. Only answers are
+// kept: a call that failed or timed out is made again by the next scan that
+// needs it, as it was before the cache.
+type RemoteReadCache struct {
+	mu  sync.Mutex
+	out map[string]string
+}
+
+// NewRemoteReadCache is an empty cache, for one pass.
+func NewRemoteReadCache() *RemoteReadCache {
+	return &RemoteReadCache{out: map[string]string{}}
+}
+
+func (c *RemoteReadCache) get(key string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out, ok := c.out[key]
+	return out, ok
+}
+
+func (c *RemoteReadCache) put(key, out string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.out[key] = out
+}
+
+// RemoteKeyFunc names the call a scan's ls-remote at dir makes: the exact URL
+// it reaches and the arguments it passes, the same for two calls only when
+// they ask the same remote the same question. ok is false when it can't name
+// it; the call then runs uncached.
+type RemoteKeyFunc func(ctx context.Context, dir string, args []string) (key string, ok bool)
+
+// WithRemoteReadCache keeps the scan's ls-remote answers in c, under the key
+// key names for each call, and answers a call from c when it holds one.
+func WithRemoteReadCache(c *RemoteReadCache, key RemoteKeyFunc) ScanOption {
+	return func(cfg *scanConfig) {
+		if c != nil && key != nil {
+			cfg.remoteReads, cfg.remoteKey = c, key
+		}
+	}
 }
 
 // CaseTwinFunc drops from untracked, the paths a status printed as untracked
@@ -1301,8 +1351,28 @@ func githubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 // gitNetwork runs a git command that talks to a remote, built by the scan's
 // builder, bounded by the scan's network timeout, with credential prompts
 // disabled so it fails instead of waiting for input. The error carries git's
-// stderr so a finding can say what went wrong.
+// stderr so a finding can say what went wrong. An ls-remote the pass's
+// RemoteReadCache already answered isn't made again.
 func gitNetwork(cfg scanConfig, dir string, args ...string) (string, error) {
+	if cfg.remoteReads == nil || len(args) == 0 || args[0] != "ls-remote" {
+		return gitNetworkCall(cfg, dir, args...)
+	}
+	key, ok := cfg.remoteKey(cfg.baseContext(), dir, args)
+	if !ok {
+		return gitNetworkCall(cfg, dir, args...)
+	}
+	if out, ok := cfg.remoteReads.get(key); ok {
+		return out, nil
+	}
+	out, err := gitNetworkCall(cfg, dir, args...)
+	if err == nil {
+		cfg.remoteReads.put(key, out)
+	}
+	return out, err
+}
+
+// gitNetworkCall is gitNetwork's call itself, under the network timeout.
+func gitNetworkCall(cfg scanConfig, dir string, args ...string) (string, error) {
 	timeout := cfg.networkTimeout
 	ctx, cancel := context.WithTimeout(cfg.baseContext(), timeout)
 	defer cancel()
