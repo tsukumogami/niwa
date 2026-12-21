@@ -339,13 +339,14 @@ byte or a byte that isn't UTF-8 counts as the four bytes it's quoted as.
 
 A `settings-file` line names a way out too. For a
 `.claude/settings.local.json` niwa didn't write, it's the same discard advice,
-since that file is in the digest. `.mcp.json` isn't, so its line says that
-deleting the file lets a later pass try the wake again, and that to drop the
-review you delete the file first, then discard it. When the instance state
-records the `.mcp.json` as a file your file table copied there, the line says
-so instead and names the entry's source in your workspace config: deleting
-the file lets only this review wake, and the next review is refused the same
-way until you take that entry out of `[instance.files]`.
+since that file is in the digest. `.mcp.json` isn't, and niwa can't tell a
+copy your `[instance.files]` made from a file something else wrote, so its
+line covers both. If an `[instance.files]` entry copies `.mcp.json`, every
+review gets the file, and deleting it lets only this review wake: declare
+those servers under `[mcp.servers]` instead, which your ordinary instances
+keep and a review doesn't get, take the entry out, and apply. Otherwise,
+deleting the file lets a later pass try the wake again. To drop the review,
+delete the file first, then discard it.
 
 Only a head that moved forward from the one the review started from is
 continued. If the PR was force-pushed or rebased, or its head was rewound

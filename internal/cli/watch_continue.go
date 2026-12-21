@@ -609,11 +609,10 @@ const (
 // .mcp.json refuses on existence. The review apply generates no MCP servers,
 // even for a workspace that declares [mcp.servers], but it copies the
 // workspace's [instance.files] verbatim, so a table entry whose destination
-// is .mcp.json puts one in every review. Then the instance state records it
-// as a managed file with the entry's source, and the refusal names that
-// source and the table: deleting the file lets this review wake, and the next
-// one is refused the same way until the entry goes. Any other .mcp.json is a
-// file something else wrote.
+// is .mcp.json puts one in every review: deleting the file lets this review
+// wake, and the next one is refused the same way until the entry goes. A
+// review Create records that copy with no source, so the refusal can't tell
+// it from a file something else wrote, and says both cases in fixed text.
 //
 // .claude/settings.local.json is niwa's own when the instance was
 // provisioned with plugins to pre-warm: `claude plugin install --scope
@@ -633,11 +632,7 @@ const (
 func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
 	recorded := rec.SettingsDigest
 	if _, err := os.Lstat(filepath.Join(inst, reviewMCPConfigRel)); err == nil {
-		if src := fileTableSource(inst, reviewMCPConfigRel); src != "" {
-			return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it; the workspace's file table copies it into every review from %s in the workspace config, so deleting it lets only this review wake: take that entry out of [instance.files], then delete the file and a later pass tries the wake again, or, to drop the review, delete the file first, then %s",
-				reviewMCPConfigRel, digestPathList([]string{src}), dismissReviewHint(rec))
-		}
-		return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it; delete the file and a later pass tries the wake again, or, to drop the review, delete the file first, then %s",
+		return watchDefer(watchDeferSettingsFile, "%[1]s exists in the review instance, and the session would load it; if the workspace's [instance.files] copies %[1]s, every review gets it: declare those servers under [mcp.servers] instead, which ordinary instances keep and a review doesn't, and take the entry out; otherwise delete the file, and a later pass tries the wake again, or, to drop the review, delete it first, then %[2]s",
 			reviewMCPConfigRel, dismissReviewHint(rec))
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return watchDefer(watchDeferSettingsFile, "%s in the review instance can't be checked", reviewMCPConfigRel)
@@ -658,28 +653,6 @@ func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSet
 	return watchDefer(watchDeferSettingsFile,
 		"%s exists in the review instance and isn't the file niwa wrote when it staged the review, and the session would load it; %s",
 		reviewLocalSettingsRel, digestDiscardAdvice(rec, cur.digest))
-}
-
-// fileTableSource returns the workspace-config source a file table copied to
-// rel in the instance, as the instance state records it, or "" when the state
-// can't be read or holds no managed file there with a plaintext source.
-func fileTableSource(inst, rel string) string {
-	st, err := workspace.LoadState(inst)
-	if err != nil || st == nil {
-		return ""
-	}
-	want := filepath.Join(inst, filepath.FromSlash(rel))
-	for _, mf := range st.ManagedFiles {
-		if filepath.Clean(mf.Path) != want {
-			continue
-		}
-		for _, s := range mf.Sources {
-			if s.Kind == workspace.SourceKindPlaintext && s.SourceID != "" {
-				return s.SourceID
-			}
-		}
-	}
-	return ""
 }
 
 // checkStagedDigest refuses the wake when the staged record holds no
