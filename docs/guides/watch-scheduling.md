@@ -345,6 +345,22 @@ isn't, or a line or paragraph separator (U+2028, U+2029), which breaks the
 line in a terminal. Each pass gets its GitHub token the way a hand-run one does, from
 `gh auth token`, at the time it runs.
 
+Two zero-width characters are allowed in paths and `LANG`: the non-joiner
+(U+200C) and the joiner (U+200D), which are part of ordinary Persian and
+Indic words and of many emoji, so a folder may well be named with them.
+`NIWA_GITHUB_API_URL`, `GH_HOST`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`
+refuse them like the rest.
+
+One `PATH` entry with a refused character refuses the install; it isn't
+dropped the way an entry other users can write to is. The message names each
+such entry by its position in `PATH` and shows the character as its code
+point, as in `PATH entry 3 (/opt/a<U+202E>b)`. Rename the directory or take
+the entry off `PATH`, then install again. The message for the workspace root,
+the home directory, a binary or another path shows the path the same way:
+rename the file or directory that has the character in its name, then install
+again. For a variable that isn't a path, the message names the code point but
+not the value.
+
 Install and the scheduled pass's preflight share one set of value checks.
 Every pass reruns them before it polls GitHub, in this order:
 

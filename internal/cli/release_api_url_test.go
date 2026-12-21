@@ -38,6 +38,8 @@ func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
 		{"bare fragment", "https://ghe.example/api/v3#", false},
 		{"format character", "https://ghe.example/api/v3\u202e", false},
 		{"line separator", "https://ghe.example/api/v3\u2028", false},
+		{"zero-width non-joiner", "https://ghe.example/api\u200c/v3", false},
+		{"zero-width joiner", "https://ghe.example/api\u200d/v3", false},
 	} {
 		for _, unchecked := range []bool{false, true} {
 			t.Run(c.name, func(t *testing.T) {
