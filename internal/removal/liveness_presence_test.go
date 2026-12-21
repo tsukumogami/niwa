@@ -143,7 +143,7 @@ func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
 			other := os.Getuid() + 1
 			currentUID = func() int { return other }
 			t.Cleanup(func() { currentUID = os.Getuid })
-		}, "isn't owned by the current user"},
+		}, "isn't yours"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base, err := os.MkdirTemp("/tmp", "niwa-cut-")
@@ -175,7 +175,7 @@ func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
 			}
 			for _, dir := range []string{"/home/a/.claude/jobs", "/Users/someone/.claude/jobs", "/home/" + strings.Repeat("u", 32) + "/.claude/jobs"} {
 				root.Dir = dir
-				checkRootFaultCut(t, rootFaultReason(root, destroy, "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", agent.AgentClaude), dir, tc.why)
+				checkRootFaultCut(t, rootFaultReason(root, destroy, "CLAUDE_CONFIG_DIR", agent.AgentClaude), dir, tc.why)
 			}
 		})
 	}
@@ -257,7 +257,7 @@ func TestSessionStatePresence(t *testing.T) {
 	// A root that can't be trusted is named, with what is wrong with it and
 	// the two ways out: fix the directory or the variable that moves it, or
 	// destroy an instance the person knows is finished.
-	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", "niwa destroy <name>"}
+	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "set CLAUDE_CONFIG_DIR, or", "niwa destroy <name>"}
 	for _, tc := range []struct {
 		name   string
 		setup  func(t *testing.T) string
@@ -368,7 +368,7 @@ func TestSessionStatePresence(t *testing.T) {
 // can't be read. Each root's group is the user's primary group, the group the
 // old same-gid rule trusted.
 func TestSessionStateGroupWritableRoot(t *testing.T) {
-	rootWayOut := []string{"Claude Code's jobs directory", "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", "niwa destroy <name>"}
+	rootWayOut := []string{"Claude Code's jobs directory", "set CLAUDE_CONFIG_DIR, or", "niwa destroy <name>"}
 	privateGroup := func(uint32) (bool, error) { return true, nil }
 	sharedGroup := func(uint32) (bool, error) { return false, nil }
 	unreadableGroup := func(uint32) (bool, error) { return false, errors.New("/etc/group can't be read") }

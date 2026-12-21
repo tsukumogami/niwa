@@ -443,21 +443,26 @@ someone deleted by hand. For a jobs directory fault, the kept line gives what
 is wrong and the directory's path first, then the ways out: fix it, set
 `CLAUDE_CONFIG_DIR` to the directory Claude Code uses, or run
 `niwa destroy <name>` for an instance you know is finished, which doesn't wait
-on this reading. The explanation goes last, so the line keeps the fault and the
-path when it's cut at 200 characters. A directory that is missing, isn't a
-directory, is a symlink or isn't yours names the path with the fault:
+on this reading. The explanation goes last. The kept line cuts the reason at
+200 characters, marking the cut with `...`, so under a jobs directory of
+ordinary length the fault, the path and the ways out all survive it, and only
+the explanation is cut. A directory that is missing, isn't a directory, is a
+symlink or isn't yours names the path with the fault. As printed:
 
 ```
-Claude Code's jobs directory /home/a/.claude/jobs isn't owned by the current user; fix it, set CLAUDE_CONFIG_DIR to the directory Claude Code uses, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was deleted
+Claude Code's jobs directory /home/a/.claude/jobs isn't yours; fix it, set CLAUDE_CONFIG_DIR, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was ...
 ```
 
 A mode fault names the `chmod go-w` or `chmod g-w` that clears it, with the
 path, right after the fault, and the explanation (which group, or what
-couldn't be read) goes last:
+couldn't be read) goes last, where the cut takes it first. As printed:
 
 ```
-Claude Code's jobs directory is writable by its group 1000; fix it with chmod g-w /home/a/.claude/jobs, set CLAUDE_CONFIG_DIR to the directory Claude Code uses, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was deleted (group 1000 isn't the user's private group)
+Claude Code's jobs directory is writable by its group 1000; fix it with chmod g-w /home/a/.claude/jobs, set CLAUDE_CONFIG_DIR, or run niwa destroy <name> if the instance is finished; niwa can't tel...
 ```
+
+A jobs directory deep enough that the line can't hold the ways out still
+shows the fault and the path, so the line says what to look at.
 
 This is the whole rule: **entry present = live, entry gone = deleted.** Job-entry
 presence is a faithful proxy for "the session still exists in the Agent View,"

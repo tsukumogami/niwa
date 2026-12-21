@@ -249,11 +249,11 @@ func SessionState(env LivenessEnv, recorded, sessionID, instancePath string) (Se
 // session, under jobstate.CheckPresence's rules. The reason for an unreadable
 // answer names what failed: the entry and why, or the root, what is wrong with
 // it and the way out, which is to fix the root or the variable that moves it,
-// or to destroy an instance the person knows is finished. A mode fault gives
-// its chmod with the path right after the fault, and what explains it last,
-// so the kept line, which cuts a reason at 200 characters, keeps the fix.
-// Any other root's path goes last, so a cut keeps what is wrong and the way
-// out.
+// or to destroy an instance the person knows is finished. Every root fault
+// gives what is wrong and the path first (a mode fault's path inside its
+// chmod), then the way out, and what explains it last, so the kept line,
+// which cuts a reason at 200 characters, keeps the fault, the path and the
+// way out (rootFaultReason). An entry's reason ends with the jobs root.
 func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent.Agent, sessionID string) (SessionVerdict, string) {
 	destroy := "run niwa destroy <name> if the instance is finished"
 	setVar := ""
@@ -284,7 +284,7 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	}
 	var root *jobstate.RootError
 	if errors.As(err, &root) {
-		return SessionUnreadable, rootFaultReason(root, destroy, setVar, ag)
+		return SessionUnreadable, rootFaultReason(root, destroy, records.HomeEnv, ag)
 	}
 	why := "it can't be read"
 	if err != nil {
@@ -300,11 +300,13 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 
 // rootFaultReason is the reason for a jobs root niwa won't trust. The way out
 // comes straight after the fault, with the path; the explanation goes last,
-// where a cut costs least. The kept line cuts a reason at 200 characters.
-func rootFaultReason(root *jobstate.RootError, destroy, setVar string, ag agent.Agent) string {
+// where a cut costs least. The kept line cuts a reason at 200 characters, and
+// the way out is kept short (the variable is named, not explained) so that
+// under a jobs directory of normal length it survives the cut whole.
+func rootFaultReason(root *jobstate.RootError, destroy, homeEnv string, ag agent.Agent) string {
 	alt := destroy
-	if setVar != "" {
-		alt = setVar + ", or " + destroy
+	if homeEnv != "" {
+		alt = "set " + homeEnv + ", or " + destroy
 	}
 	if root.Fix != "" {
 		// A mode fault names its fix ready to copy, path included.
