@@ -3282,15 +3282,20 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 }
 
 // inDir is the scope a wrapper's command runs in: sc, or a copy of it moved
-// into the directory a chdirOpt named, as cd would move it. A directory
-// named - is the directory of that name, not OLDPWD (prefixOld), and one
-// that can't be read leaves the directory unknown.
+// into the directory a chdirOpt named, as cd would move it. env and sudo
+// call chdir on the name as given, so one starting with - (env -C -) is
+// the directory of that name, not OLDPWD or an option, and one that can't
+// be read leaves the directory unknown.
 func (c *classifier) inDir(sc *scope, dir *arg) *scope {
 	if dir == nil {
 		return sc
 	}
+	d := *dir
+	if d.literal && strings.HasPrefix(d.val, "-") {
+		d.val = "./" + d.val
+	}
 	moved := c.copy(sc)
-	c.cd([]arg{{val: "cd", literal: true}, *dir}, moved, false, true)
+	c.cd([]arg{{val: "cd", literal: true}, d}, moved, false, true)
 	return moved
 }
 
@@ -3440,13 +3445,17 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
 		c.argv0Given = true
 	}
-	if dir != nil && slices.ContainsFunc(rest[i:], func(a arg) bool { return a.glob }) {
+	if dir != nil {
 		// The shell expands a glob in its own directory, before the
 		// command moves, and the command takes the names it gives in the
 		// new one. The command is read where the shell is, and the
 		// commands that reading records name the directory their glob
 		// operands' names land in (NamesIn), for the gate to join. It is
-		// read in that directory too, below, as its other words are.
+		// read in that directory too, below, as its other words are. The
+		// reading where the shell is stands for every command, glob or
+		// not: it is the one the gate gave before it followed the
+		// directory, and a directory it can't name (env -C "$D") leaves
+		// it the only reading of a relative name.
 		here := c.copy(sc)
 		from := len(c.cmds)
 		c.dispatch(rest[i:], nil, here, depth, via, in)
