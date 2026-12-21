@@ -605,6 +605,24 @@ func DestroySession(ctx context.Context, instanceRoot, sessionID string, force b
 	return state, nil
 }
 
+// BranchProver decides, for DestroySessionProving, whether a session branch
+// whose tip no local ref shows merged may be deleted.
+type BranchProver interface {
+	// RecordedDefaultBranch is the repository's default branch as the
+	// workspace records it, or "" when it records none.
+	RecordedDefaultBranch() string
+	// ProveBranch reports whether branch, at tip, in the repository at
+	// repoPath may be deleted and, when it may not, the warning that says
+	// why.
+	ProveBranch(ctx context.Context, repoPath, branch, tip string) (ok bool, kept string)
+}
+
+// DestroySessionProving is DestroySession without force, deleting the
+// session's branch only on a proof that loses nothing.
+func DestroySessionProving(ctx context.Context, instanceRoot, sessionID string, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
+	return DestroySession(ctx, instanceRoot, sessionID, false, gitInvoker, remover)
+}
+
 // StdGitInvoker is the production GitInvoker. Sibling of
 // workspace.StdGitInvoker() — duplicated here so the worktree package stays a
 // leaf and does not import workspace.
