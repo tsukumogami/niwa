@@ -86,6 +86,21 @@ func TestWrittenScriptGaps(t *testing.T) {
 		{`git checkout other merge-exec.sh && sh merge-exec.sh`, wrote, false},
 		{`git checkout other d && sh d/merge-exec.sh`, wroteD, false},
 		{`git checkout other -- merge-exec.sh && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
+		// A lone word no ref can be is a path, restored from the index.
+		{`git checkout . && sh merge-exec.sh`, wrote, false},
+		{`git checkout ./ && sh merge-exec.sh`, wrote, false},
+		{`git checkout d/ && sh d/merge-exec.sh`, wroteD, false},
+		{`git checkout ./d && sh d/merge-exec.sh`, wroteD, false},
+		{`cd d && git checkout .. && sh ../merge-exec.sh`, wrote, false},
+		// A word that may be the commit, then a path.
+		{`git checkout "$B" d && sh d/merge-exec.sh`, wroteD, false},
+		// A copy, move or link into a directory known only at run time,
+		// for a run through such a directory.
+		{`cp -r /tmp/x "$D" && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
+		{`cp -r -t "$D" /tmp/x && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
+		{`mv /tmp/x "$D" && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
+		{`rsync -a /tmp/x/ "$D"/ && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
+		{`cp /tmp/x/merge-exec.sh "$D"/ && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
 		{`git restore -SW merge-exec.sh && sh merge-exec.sh`, wrote, false},
 		{`git checkout other -- '*.sh' && sh merge-exec.sh`, wrote, false},
 		{`git -C d checkout other -- merge-exec.sh && sh d/merge-exec.sh`, wroteD, false},
@@ -204,6 +219,12 @@ func TestWrittenScriptGapsHarmless(t *testing.T) {
 				`git checkout -b topic && sh merge-exec.sh`,
 				`git restore --staged merge-exec.sh && sh merge-exec.sh`,
 				`git checkout other -- docs && sh merge-exec.sh`,
+				`git checkout -f && sh merge-exec.sh`,
+				`git checkout - && sh merge-exec.sh`,
+				`git checkout "$B" && sh merge-exec.sh`,
+				`cp merge-exec.sh "$D"/ && sh merge-exec.sh`,
+				`cp -r /tmp/x "$D" && sh merge-exec.sh`,
+				`rsync -a /tmp/x/ "$D"/ && sh merge-exec.sh`,
 			} {
 				for _, form := range scriptRuntimeForms(line) {
 					if v := decideInPlace(form, shell, s.b, nil); v.Verdict != plain.Verdict || v.Rule != plain.Rule {
@@ -221,6 +242,8 @@ func TestWrittenScriptGapsHarmless(t *testing.T) {
 				`git checkout -b topic && sh "$D"/merge-exec.sh`,
 				`git checkout other -- && sh "$D"/merge-exec.sh`,
 				`git checkout main; sh "$D"/merge-exec.sh`,
+				`git checkout "$B" && sh "$D"/merge-exec.sh`,
+				`cp a.txt "$D"/ && sh "$D"/merge-exec.sh`,
 			} {
 				for _, form := range scriptRuntimeForms(line) {
 					if v := decideInPlace(form, shell, s.b, nil); v.Verdict != plainD.Verdict || v.Rule != plainD.Rule {
