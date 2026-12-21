@@ -314,8 +314,8 @@ var sweptCallers = []sweptCaller{
 	{
 		// The rollback always returns an error, the original cause with the
 		// outcome appended: a rollback that removed the worktree reads as the
-		// destroy functions' success line, and any other outcome is the
-		// error itself.
+		// destroy functions' success line, whether or not its branch stayed,
+		// and any other outcome is the error itself.
 		name: "reconcileFailedHookCreate",
 		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
 			var stderr bytes.Buffer
@@ -323,7 +323,7 @@ var sweptCallers = []sweptCaller{
 			if err == nil || !errors.Is(err, errCallerCause) {
 				t.Fatalf("reconcileFailedHookCreate = %v; want the cause wrapped", err)
 			}
-			if strings.HasSuffix(err.Error(), "(the partially created worktree was rolled back)") {
+			if strings.Contains(err.Error(), "(the partially created worktree was rolled back") {
 				return "session: destroyed " + st.SessionID, stderr.String(), nil
 			}
 			return "", stderr.String(), err

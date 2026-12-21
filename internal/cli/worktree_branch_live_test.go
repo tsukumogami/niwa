@@ -5,11 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -20,30 +20,15 @@ import (
 // test here reaches a real remote.
 type liveProofFixture struct {
 	*verdictFixture
-	bare string
 }
 
-// newLiveProofFixture builds the fixture. defaultBranch is the
-// configuration's [workspace] default_branch, or "" for none.
+// newLiveProofFixture builds the fixture on newSingleVerdictFixture's live
+// origin. defaultBranch is the configuration's [workspace] default_branch,
+// or "" for none.
 func newLiveProofFixture(t *testing.T, defaultBranch string) *liveProofFixture {
 	t.Helper()
-	f := newSingleVerdictFixture(t, "")
-	// newSingleVerdictFixture gives the clone the refs cloneOriginRefs sets;
-	// here they come from the push alone.
-	passGit(t, f.repoPath, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
-	passGit(t, f.repoPath, "update-ref", "-d", "refs/remotes/origin/main")
-	bare := filepath.Join(canonicalTempDir(t), "myrepo.git")
-	passGit(t, f.repoPath, "init", "-q", "--bare", "-b", "main", bare)
-	passGit(t, f.repoPath, "remote", "add", "origin", "file://"+bare)
-	passGit(t, f.repoPath, "push", "-q", "origin", "main")
-	lf := &liveProofFixture{verdictFixture: f, bare: bare}
-	lf.config(t, "file://"+bare, defaultBranch)
-
-	prev := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
-		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
-	}
-	t.Cleanup(func() { newRemovalEnv = prev })
+	lf := &liveProofFixture{verdictFixture: newSingleVerdictFixture(t, "")}
+	lf.config(t, "file://"+lf.bare, defaultBranch)
 	return lf
 }
 
@@ -314,6 +299,49 @@ func TestWorktreeBranchLive_ReapDeletesABranchTheLiveDefaultHolds(t *testing.T) 
 	}
 	if branchInRepo(t, f.repoPath, st.EffectiveBranchName()) {
 		t.Errorf("branch %s was kept; the live default holds its tip\nstderr:\n%s", st.EffectiveBranchName(), stderr)
+	}
+}
+
+// A sweep whose every read of the default fails the same way, as with the
+// network down, keeps each branch with its own line and then says once that
+// every read failed alike; a sweep that made one read says nothing more.
+func TestWorktreeBranchLive_ReapWithEveryReadFailingSaysSoOnce(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			f := newLiveProofFixture(t, "main")
+			t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
+			jobs := scratchJobsDir(t)
+			var sts []worktree.SessionLifecycleState
+			for i := 0; i < n; i++ {
+				st := createHookWorktreeFor(t, f.createFlowFixture, "down-"+strconv.Itoa(i), otherSessionID, idleTranscript(t, 48*time.Hour))
+				backdate(t, f.createFlowFixture, st, 48*time.Hour)
+				sts = append(sts, st)
+			}
+			f.config(t, "file://"+filepath.Join(canonicalTempDir(t), "gone", "myrepo.git"), "main")
+
+			removed, stderr := sweep(t, f.createFlowFixture, jobs)
+			if removed != n {
+				t.Fatalf("sweep removed %d, want %d\nstderr:\n%s", removed, n, stderr)
+			}
+			for _, st := range sts {
+				if !branchInRepo(t, f.repoPath, st.EffectiveBranchName()) {
+					t.Errorf("branch %s was deleted with its default unreadable\nstderr:\n%s", st.EffectiveBranchName(), stderr)
+				}
+				wantKeptBranchLine(t, st, stderr)
+			}
+			summary := "niwa: the default branch couldn't be read for any of the "
+			got := strings.Count(stderr, summary)
+			want := 0
+			if n > 1 {
+				want = 1
+			}
+			if got != want {
+				t.Fatalf("stderr has %d summary lines, want %d:\n%s", got, want, stderr)
+			}
+			if want == 1 && !strings.Contains(stderr, summary+"2 branches this sweep checked, each failing the same way: fatal:") {
+				t.Errorf("the summary doesn't count the reads or name git's failure:\n%s", stderr)
+			}
+		})
 	}
 }
 

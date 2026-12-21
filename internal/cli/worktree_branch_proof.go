@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/github"
@@ -14,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/remoteurl"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // branchProofForge is what the worktree branch proof asks GitHub: the pull
@@ -36,12 +39,22 @@ func (f *githubReleaseForge) ListPullsByHead(ctx context.Context, repoOwner, rep
 	return pulls, releaseForgeErr(err)
 }
 
-// worktreeBranchProver proves, for `niwa worktree destroy`, that deleting a
-// session branch loses nothing, when no local ref shows it: a release
-// recorded for the branch at its tip, or exactly one pull request in the
-// clone's repository on github.com, from that repository's own branch,
-// merged into the default branch with the tip in its last head. It only
-// reads; it writes no release and touches no remote branch.
+// branchLiveDefault reads a repository's default branch and its live tip
+// from url through env. A variable so tests can see every URL the proof
+// reads; the cli tests' TestMain refuses any that isn't a local file URL.
+var branchLiveDefault = func(ctx context.Context, env *removal.Env, url, recorded string) (string, string, error) {
+	return env.LiveDefault(ctx, url, recorded)
+}
+
+// worktreeBranchProver proves, for every unforced destroy of a session
+// worktree (`niwa worktree destroy`, the hook teardown, the failed-create
+// rollback and the reap sweep), that deleting a session branch loses
+// nothing: the default branch's live tip on the repository's URL holds the
+// branch's tip (LiveDefault), a release is recorded for the branch at its
+// tip, or exactly one pull request in the clone's repository on github.com,
+// from that repository's own branch, was merged into the default branch with
+// the tip in its last head. It only reads; it writes no release, fetches
+// nothing and touches no remote branch.
 type worktreeBranchProver struct {
 	instanceRoot string
 	// recorded is the repository's default branch as the workspace
@@ -52,8 +65,17 @@ type worktreeBranchProver struct {
 	// can rewrite.
 	cloneURL string
 	releases release.Set
+	env      *removal.Env
 	token    func() string
 	forge    branchProofForge
+
+	// mu guards what follows and record and released below: a proof past
+	// its deadline can still be running while the destroy reads them.
+	mu sync.Mutex
+	// liveAsked is whether LiveDefault read the URL, and liveFailure why
+	// that read failed, scrubbed for a terminal line, or "".
+	liveAsked   bool
+	liveFailure string
 
 	// root and created place the removal record a release's proof writes.
 	root    string
@@ -67,8 +89,18 @@ type worktreeBranchProver struct {
 // takeBack drops the removal record ProveBranch wrote, for a branch that
 // was kept after all.
 func (p *worktreeBranchProver) takeBack(w io.Writer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	takeBackRemovalRecord(w, p.root, p.record)
 	p.record, p.released = "", nil
+}
+
+// releasedNow is the releases a proof let the branch go on, read under the
+// lock.
+func (p *worktreeBranchProver) releasedNow() []release.Release {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.released
 }
 
 // newWorktreeBranchProver builds the prover for repo's session branch in the
@@ -100,12 +132,48 @@ func newWorktreeBranchProver(ctx context.Context, instanceRoot, repo string) (*w
 		p.releases = release.Load(home, root, filepath.Base(instanceRoot), created)
 	}
 	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	p.env = env
 	p.token = func() string { return env.GitHubToken(ctx) }
 	p.forge = worktreeProofForge(p.token)
 	return p, env.Close
 }
 
-func (p *worktreeBranchProver) RecordedDefaultBranch() string { return p.recorded }
+// LiveDefault reads the default branch (the recorded one, else the one the
+// URL's HEAD names) and its tip from the repository's URL in the workspace
+// configuration, through the removal environment: in no repository, so the
+// clone's remotes and insteadOf never apply, with the person's global and
+// system git configuration set aside, no prompt, and only the person's own
+// credential helpers. A failure is remembered for ProveBranch's warning.
+func (p *worktreeBranchProver) LiveDefault(ctx context.Context, repoPath string) (string, string, string) {
+	if p.env == nil || p.cloneURL == "" {
+		return "", "", ""
+	}
+	name, tip, err := branchLiveDefault(ctx, p.env, p.cloneURL, p.recorded)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.liveAsked = true
+	if err != nil {
+		p.liveFailure = removal.ScrubEvidence(proofLine(err.Error()), 300)
+		return "", "", p.liveFailure
+	}
+	return name, tip, ""
+}
+
+// liveRead reports whether LiveDefault read the URL and, when that read
+// failed, why, with the URL itself taken out so failures of the same kind on
+// different repositories read the same.
+func (p *worktreeBranchProver) liveRead() (asked bool, failure string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.liveAsked || p.liveFailure == "" {
+		return p.liveAsked, ""
+	}
+	failure = p.liveFailure
+	if u := removal.ScrubEvidence(p.cloneURL, 300); u != "" {
+		failure = strings.ReplaceAll(failure, u, "<url>")
+	}
+	return true, failure
+}
 
 // ProveBranch reports whether branch, at tip, may be deleted and, when it
 // may not, the warning that says why and names the release command.
@@ -116,6 +184,12 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 	}
 	pr := "<number>"
 	keep := func(why string) (bool, string) {
+		p.mu.Lock()
+		failure := p.liveFailure
+		p.mu.Unlock()
+		if failure != "" {
+			why += "; the default branch couldn't be read from the repository's URL: " + failure
+		}
 		return false, fmt.Sprintf("branch %s was not deleted: %s. If a merged pull request holds its commits, run `niwa release add %s --repo %s --branch %s --pr %s` from a person's shell outside the workspace's instances, such as the workspace root; a later removal of the instance then lets the branch go",
 			branch, why, filepath.Base(p.instanceRoot), repo, branch, pr)
 	}
@@ -123,9 +197,18 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 	// A release recorded for the branch at this commit is enough on its
 	// own. As every removal a release lets an item go in, the removal
 	// record is written before anything is deleted; one that can't be
-	// written keeps the branch.
+	// written keeps the branch. A proof whose deadline has passed writes
+	// none: the destroy has already kept the branch. The check and the
+	// write hold the lock, and the destroy's deadline ends ctx before it
+	// returns, so a record is either written before that, and taken back
+	// with the kept branch, or not written at all.
 	item := release.Item{Repo: repo, Kind: release.KindBranch, Name: branch}
 	if rel, ok := p.releases.Applies(repo, item, tip); ok {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if ctx.Err() != nil {
+			return false, fmt.Sprintf("branch %s was not deleted: the proof that its commits are merged ran out of time", branch)
+		}
 		name, err := writeRemovalRecord(p.root, release.Removal{
 			Instance:      filepath.Base(p.instanceRoot),
 			Created:       p.created,
@@ -183,6 +266,19 @@ func (p *worktreeBranchProver) ProveBranch(ctx context.Context, repoPath, branch
 		return keep(v.Detail)
 	}
 	return true, ""
+}
+
+// printKeptBranch prints, when a destroy kept the session's branch, the line
+// that says so and why. The branch and worktree path come from the session
+// record and the reason can quote either, so all of it is scrubbed.
+func printKeptBranch(w io.Writer, st worktree.SessionLifecycleState, warning string) {
+	if warning == "" {
+		return
+	}
+	branch := st.EffectiveBranchName()
+	reason := strings.TrimPrefix(warning, "branch "+branch+" was not deleted: ")
+	fmt.Fprintf(w, "niwa: kept branch %s of worktree %s: %s\n",
+		removal.ScrubEvidence(branch, 200), removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(reason, 1200))
 }
 
 // proofLine is s up to its first line break.

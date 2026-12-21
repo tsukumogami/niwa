@@ -793,6 +793,7 @@ func TestReapVerdictOnlySkipsTheWorktreeSweep(t *testing.T) {
 	defer resetSessionCreateFlags(t)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "24h")
 	scratchJobsDir(t)
+	liveCreateFlowOrigin(t, f)
 	st := createHookWorktreeFor(t, f, "idle", otherSessionID, idleTranscript(t, 48*time.Hour))
 	backdate(t, f, st, 48*time.Hour)
 

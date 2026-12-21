@@ -84,8 +84,8 @@ type SessionLifecycleState struct {
 	// means none was recorded, which never qualifies; a baseline with no files
 	// is still a recorded one, hence the pointer.
 	IgnoredFingerprints *IgnoredFingerprints `json:"ignored_fingerprints,omitempty"`
-	// BranchWarning is set in the destroy response when git branch -d fails
-	// (unmerged commits remain). Never written to disk; only present in the
+	// BranchWarning is set in the destroy response when an unforced destroy
+	// keeps the session branch, saying why. Never written to disk; only present in the
 	// CLI response for that call. The json tag is intentionally omitted
 	// so serialization cannot accidentally persist this field.
 	BranchWarning string `json:"-"`

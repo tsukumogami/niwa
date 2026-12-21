@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeProver answers DestroySessionProving's two questions from fixed
@@ -22,10 +23,6 @@ type fakeProver struct {
 	liveAsked int
 	asked     []string // "<branch>@<tip>"
 }
-
-// RecordedDefaultBranch answers the question an older interface asked; the
-// live read carries the recorded default now.
-func (p *fakeProver) RecordedDefaultBranch() string { return "" }
 
 func (p *fakeProver) LiveDefault(ctx context.Context, repoPath string) (string, string, string) {
 	p.mu.Lock()
@@ -384,5 +381,51 @@ func TestDestroySession_UnforcedWithNoProverKeepsTheBranch(t *testing.T) {
 				t.Errorf("BranchWarning = %q, want it to name %q", state.BranchWarning, want)
 			}
 		})
+	}
+}
+
+// hungProver blocks in both calls until released, ignoring its context, as
+// a prover stuck on a network read that never returns would.
+type hungProver struct {
+	release chan struct{}
+}
+
+func (p *hungProver) LiveDefault(ctx context.Context, repoPath string) (string, string, string) {
+	<-p.release
+	return "", "", ""
+}
+
+func (p *hungProver) ProveBranch(ctx context.Context, repoPath, branch, tip string) (bool, string) {
+	<-p.release
+	return true, ""
+}
+
+// A prover that never returns can't hold the destroy past
+// BranchProofDeadline: the branch is kept with a warning naming the
+// deadline, and a yes the prover gives after it is dropped.
+func TestDestroySessionProving_AHungProverKeepsWithinTheDeadline(t *testing.T) {
+	prev := BranchProofDeadline
+	BranchProofDeadline = 300 * time.Millisecond
+	t.Cleanup(func() { BranchProofDeadline = prev })
+	f := newProofFixture(t)
+	p := &hungProver{release: make(chan struct{})}
+	start := time.Now()
+	state := f.destroy(t, p)
+	took := time.Since(start)
+	close(p.release)
+	if !f.branchExists(t) {
+		t.Fatalf("branch %s was deleted on a proof that never finished", f.branch)
+	}
+	if !strings.Contains(state.BranchWarning, "didn't finish within 300ms") {
+		t.Errorf("BranchWarning = %q, want it to name the deadline", state.BranchWarning)
+	}
+	// The destroy's own git calls come on top of the deadline; two seconds
+	// is far more than they take.
+	if took > BranchProofDeadline+2*time.Second {
+		t.Errorf("the destroy took %s with a %s proof deadline", took, BranchProofDeadline)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !f.branchExists(t) {
+		t.Errorf("branch %s was deleted after the deadline, on the prover's late yes", f.branch)
 	}
 }
