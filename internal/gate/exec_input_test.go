@@ -33,7 +33,6 @@ sh`, `sh <<<'gh pr merge 1'`},
 		{`bash -c "exec < x; sh"`, `sh < x`},
 		{`zsh -c "exec < x; sh"`, `sh < x`},
 		{`eval "exec < x; sh"`, `sh < x`},
-		{`echo hi | sh -c "exec <<<'gh pr merge 1'; sh"`, `sh <<<'gh pr merge 1'`},
 		// Past the body that runs it, in the same shell.
 		{`{ exec < x; }; sh`, `sh < x`},
 		{`if true; then exec < x; fi; sh`, `sh < x`},
@@ -78,22 +77,17 @@ func TestExecInputStaysInItsShell(t *testing.T) {
 		`eval 'exec 3< x'; sh`,
 		`eval 'exec > out.txt'; sh`,
 		`eval "exec {fd}< x"; sh`,
-		// The exec's own text replaces what the group read, when none of
-		// its redirects can fail.
-		`echo 'gh pr merge 1' | { exec <<<'echo hi'; sh; }`,
-		`echo 'gh pr merge 1' | { exec <<<'echo hi' 3<<<'x' 4>&-; sh; }`,
+		// The group reads nothing after an exec whose every redirect is a
+		// close on a numbered or the default descriptor, which can't fail.
+		`echo 'gh pr merge 1' | { exec <&-; sh; }`,
 		`echo 'gh pr merge 1' | { exec 3<&- <&-; sh; }`,
-		// /dev/null is empty text, and opening it doesn't fail.
+		`echo 'gh pr merge 1' | { exec 0<&- 9>&-; sh; }`,
+		`bash -c "exec <&-; sh" <<<'gh pr merge 1'`,
+		// /dev/null is empty text.
 		`exec < /dev/null; sh`,
 		`exec 0< /dev/null; sh`,
 		`exec <> /dev/null; sh`,
 		`N=/dev/null; exec < "$N"; sh`,
-		`echo 'gh pr merge 1' | { exec < /dev/null; sh; }`,
-		`echo 'gh pr merge 1' | { exec < /dev/null; true; sh; }`,
-		`echo 'gh pr merge 1' | { exec < /dev/null 2> /dev/null; sh; }`,
-		`echo 'gh pr merge 1' | { exec 2> /dev/null <<<'echo hi'; sh; }`,
-		`bash -c "exec < /dev/null; sh" <<<'gh pr merge 1'`,
-		`zsh -c "exec < /dev/null; sh" <<<'gh pr merge 1'`,
 	})
 }
 
@@ -114,6 +108,44 @@ func TestExecInputThatMayFailKeepsTheInput(t *testing.T) {
 		{`echo 'gh pr merge 1' | { exec < /dev/nullx; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
 		{`echo 'gh pr merge 1' | { exec < /dev/null 2> err.txt; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
 		{`echo 'gh pr merge 1' | { exec < "$N"; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		// A named descriptor ({name}) may fail on any redirect: {fd}<&- with
+		// fd unset or not a number is an ambiguous redirect, and {UID} and
+		// {BASH_VERSINFO} are readonly, so the assignment fails.
+		{`echo 'gh pr merge 1' | { exec {fd}<&- <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { unset fd; exec {fd}<&- <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { fd=x; exec {fd}<&- <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec {fd}>&- <&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec {UID}< /dev/null <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec {BASH_VERSINFO}<<<'x' <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec {fd}<&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec {fd}< /dev/null; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec {fd}<<<'echo hi' <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { eval "exec {fd}<&- <<<'echo hi'"; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { eval 'exec {UID}< /dev/null <<<"echo hi"'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | sh -c "exec {fd}<&- <<<'echo hi'; sh"`, `echo 'gh pr merge 1' | sh -c "true; sh"`},
+		{`echo 'gh pr merge 1' | bash -c "exec {BASH_VERSINFO}<<<'x' <<<'echo hi'; sh"`, `echo 'gh pr merge 1' | bash -c "true; sh"`},
+		{`bash -c "exec {fd}>&- <&-; sh" <<<'gh pr merge 1'`, `bash -c "true; sh" <<<'gh pr merge 1'`},
+		{`zsh -c "exec {fd}<&- <<<'echo hi'; sh" <<<'gh pr merge 1'`, `zsh -c "true; sh" <<<'gh pr merge 1'`},
+		// A here-document or here-string needs a temporary file under bash
+		// 3.2, under any bash for a document past the pipe buffer, and under
+		// zsh, so an unwritable TMPDIR makes it fail.
+		{`echo 'gh pr merge 1' | { exec <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { TMPDIR=/nonexistent; exec <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec <<<'echo hi' 3<<<'x' 4>&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{"echo 'gh pr merge 1' | { exec <<EOF\necho hi\nEOF\nsh; }", `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec 2> /dev/null <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec 3<&- <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`zsh -c "exec <<<'echo hi'; sh" <<<'gh pr merge 1'`, `zsh -c "true; sh" <<<'gh pr merge 1'`},
+		{`echo hi | sh -c "exec <<<'gh pr merge 1'; sh"`, `sh <<<'gh pr merge 1'`},
+		// Any open needs a free descriptor, and ulimit -n can leave none.
+		{`echo 'gh pr merge 1' | { exec < /dev/null; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { ulimit -n 3; exec < /dev/null; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec < /dev/null; true; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec < /dev/null 2> /dev/null; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`bash -c "exec < /dev/null; sh" <<<'gh pr merge 1'`, `bash -c "true; sh" <<<'gh pr merge 1'`},
+		{`zsh -c "exec < /dev/null; sh" <<<'gh pr merge 1'`, `zsh -c "true; sh" <<<'gh pr merge 1'`},
+		// A descriptor of two or more digits may be past the limit.
+		{`echo 'gh pr merge 1' | { exec 10<&- <&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
 	})
 }
 
