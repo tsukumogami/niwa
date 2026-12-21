@@ -1796,7 +1796,8 @@ nothing: `changed` and `entry` are `null` and the notice is `none`.
 
 The root copy is the one every later change, wake and resume reads, so a
 change written there stands even when the instance's copy can't be written
-after it. The call still exits 0, still wakes the session, and adds
+after it. The call exits as it would otherwise (0, or 9 when the notice is
+pending), still wakes the session, and adds
 `instance_copy` with `{"state": "unwritten", "problem": <text>}`; the text
 form prints a line saying the instance copy wasn't written. A later call that
 changes nothing writes the root copy's bytes to an instance copy that differs
@@ -1809,8 +1810,10 @@ the same steps as `niwa retask`. When the change gave or took away the pass-on
 right, the notice names everything the session may pass on after it, as
 `niwa authority check` reads it from the workspace root's copy, or says it may
 pass on nothing. A `pending` notice is not a refusal: the
-change stands and the call exits 0, and the session's next wake, by `niwa
-retask` or a later change, carries the notice. The `reason` is one of the
+change stands and the call exits 9, with this document the only thing on
+standard output (no refusal follows it). The session's next wake, by `niwa
+retask`, a `niwa watch` or observer wake, `niwa resume` or a later change,
+carries the notice. The `reason` is one of the
 retask words above (`busy`, `held-for-person`, `job-entry-gone` and the
 rest). A session not dispatched refuses with `not-dispatched`, an unknown
 target with `unknown-target`, and a missing `--session` or `--add`, an

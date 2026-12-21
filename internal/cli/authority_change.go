@@ -297,6 +297,12 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 		ctx = context.Background()
 	}
 	err := authorityChange(ctx, out, cmd.ErrOrStderr(), jsonOut, cmd.Flags().Changed(authorityChangeSessionFlag), target, flags, wsSet, wsValue)
+	// A change whose notice is pending isn't a refusal: the result is
+	// already printed, and the run exits 9.
+	var pending *exitCodeError
+	if errors.As(err, &pending) && pending.code == clidoc.ExitNoticePending {
+		return err
+	}
 	return emitRefusalIfJSON(jsonOut, out, authorityChangeCommand, request, err)
 }
 
@@ -519,7 +525,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 // what tells it.
 func noticePendingExit(sessionID string, werr error) error {
 	word, detail := refusalReasonAndDetail(werr)
-	why := strings.Join(strings.Fields(stripControlChars(detail)), " ")
+	why := strings.TrimRight(strings.Join(strings.Fields(stripControlChars(detail)), " "), ".")
 	tellNow := ""
 	if word == retaskBusy {
 		why = "it is in the middle of a turn"
