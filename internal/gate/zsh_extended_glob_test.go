@@ -1,7 +1,9 @@
 package gate
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -285,6 +287,26 @@ func TestZshExtendedGlobOperandRemovalByName(t *testing.T) {
 			for _, line := range append(lines, `env PATH=1 rm -f repo/*.json`) {
 				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictDeny || v.Rule != RuleGateWrite {
 					t.Errorf("%s, %s: %s with PATH=1 there: %s/%s, want deny/gate-write", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+	// Past the pattern words' bound nothing is known of what they match, so
+	// no removal on the line is by name, a literal one included: the removal
+	// through the link is a write, which a session that would only be asked
+	// about the line's limit is denied. A dispatched session is denied the
+	// limit itself.
+	var many []string
+	for i := 0; i < maxPatternWords+1; i++ {
+		many = append(many, fmt.Sprintf("q%d^x", i))
+	}
+	over := "ls " + strings.Join(many, " ") + "; "
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{`env PA^x=1 rm -rf lk2`, `rm -rf lk2`} {
+				v := decideGlobGroup(over+line, shell, s.b, &env)
+				if v.Verdict != VerdictDeny || (v.Rule != RuleGateWrite && v.Rule != RuleUnresolved) {
+					t.Errorf("%s, %s: <65 pattern words>; %s with PATH=1 there: %s/%s, want deny/gate-write or deny/unresolved", shell, s.name, line, v.Verdict, v.Rule)
 				}
 			}
 		}

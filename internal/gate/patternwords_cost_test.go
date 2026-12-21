@@ -147,6 +147,36 @@ func TestPatternWordsCountBounded(t *testing.T) {
 	}
 }
 
+// TestPatternWordsLongNamesCharged: a name test costs what matching does,
+// and a star before a long literal piece tries the piece at every place in
+// the name: about the name's length times the piece's. Long names under such
+// patterns are charged for it, so the line reaches the limit long before
+// its time is near the watchdog, as a few names under a short pattern don't.
+func TestPatternWordsLongNamesCharged(t *testing.T) {
+	_, inst := protectFixture(t)
+	long := filepath.Join(inst, "long")
+	for i := 0; i < 300; i++ {
+		writeFile(t, filepath.Join(long, strings.Repeat("b", 250)+fmt.Sprintf("%03d", i)), "")
+	}
+	for _, piece := range []int{50, 249} {
+		var ws []string
+		for i := 0; i < maxPatternWords; i++ {
+			ws = append(ws, "a#"+strings.Repeat("b", piece)+fmt.Sprintf("c%d", i))
+		}
+		start := time.Now()
+		r := patternLine(inst, "cd long && ls "+strings.Join(ws, " "))
+		took := time.Since(start)
+		if !patternHasReason(r, shellops.ReasonLimit) {
+			t.Errorf("64 words with a %d-byte piece after a star over 300 names of 253 bytes: not unresolved limit", piece)
+		}
+		// A loose sanity bound only, which holds under -race too.
+		if took > patternWatchdog/4 {
+			t.Errorf("64 words with a %d-byte piece over 300 long names took %v", piece, took)
+		}
+		t.Logf("64 words with a %d-byte piece over 300 long names: %v", piece, took)
+	}
+}
+
 // TestPatternWordsWorkCounted: the work of a line's pattern words is counted
 // (globReader.cost), not timed. Each scan of a directory costs its entries
 // and one, and each name checked costs one, against maxPatternCost for the
