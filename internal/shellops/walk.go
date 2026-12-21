@@ -2724,8 +2724,9 @@ type arg struct {
 	// pat, for a glob, is val as a pattern: every glob character the shell
 	// doesn't read as one (quoted or escaped on the line) is backslashed,
 	// so a matcher reads [\!s] as the set {!, s} and \* as a star. Only
-	// what expands the glob reads it (patterns, a redirect target); every
-	// other reader gets val, the text the shell hands on.
+	// what expands the glob or matches it against a name reads it
+	// (patterns, a redirect target, globCouldBe, globCouldBeGraphQL);
+	// every other reader gets val, the text the shell hands on.
 	pat     string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion

@@ -261,7 +261,7 @@ func patternMatches(entry, pattern string, command, prefix bool) bool {
 	if command {
 		pp = path.Base(pp)
 	}
-	if ok, err := path.Match(pp, ep); err == nil && ok {
+	if ok, err := path.Match(shellops.GoPattern(pp), ep); err == nil && ok {
 		return true
 	}
 	if !prefix {

@@ -1368,9 +1368,11 @@ matches it against the name's own case, so `[!S]` matches the `s` in
 `settings.json`, but the gate compares names with case folded and can't tell
 `[!S]` from `[!s]`, and it doesn't look inside a range. So
 `rm -f .claude/[!s]ettings.json` is refused. A negated bracket of other
-characters, such as `[!.]`, is matched exactly. A glob with no match is left
-as written by
-bash, and a write makes a file of that name, so the pattern itself is checked
+characters, such as `[!.]`, is matched exactly. A glob command word, and a
+glob `gh api` endpoint, is matched against gated programs, shells, scripts
+and command rules the same way, so `cu[!x]l` could be `curl` and `g[!I]t`
+could be `git`. A glob with no match is left as written by bash, and a write
+makes a file of that name, so the pattern itself is checked
 as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
 `rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
 a role's `writes` entry, matched or not; name the files.
