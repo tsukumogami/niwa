@@ -3141,6 +3141,11 @@ type arg struct {
 	// last: find's {} before +, one or more matched files that end the
 	// command's words.
 	last bool
+	// pwdAbs, for a word that starts with $PWD where the walker reads the
+	// directory (pwdReadable), is the absolute path it names with $PWD
+	// filled in. Only a copy into a directory known only at run time reads
+	// it, to place its own source (intoRunTime).
+	pwdAbs string
 }
 
 type wordInfo struct {

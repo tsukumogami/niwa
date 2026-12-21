@@ -81,6 +81,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// (pwdRelCall).
 	var argv []arg
 	c.asRelative(c.pwdRelCall(call, sc, depth, via), func() { argv = c.evalArgs(call.Args, sc) })
+	c.notePWDAbs(argv, call, sc, depth, via)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}

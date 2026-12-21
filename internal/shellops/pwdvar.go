@@ -181,6 +181,26 @@ func (c *classifier) pwdRelCall(call *syntax.CallExpr, sc *scope, depth int, via
 	return usesVar("PWD", call.Args...) && c.pwdRelative(sc, depth, via) && c.pwdShaped(call.Args, sc)
 }
 
+// notePWDAbs sets pwdAbs on each word of argv that starts with $PWD, where
+// the walker reads the directory and every $PWD starts its word
+// (pwdShaped): cp "$PWD"/merge-exec.sh "$D"/ copies the script that a run
+// of merge-exec.sh names, as cp ./merge-exec.sh "$D"/ does.
+func (c *classifier) notePWDAbs(argv []arg, call *syntax.CallExpr, sc *scope, depth int, via string) {
+	if !usesVar("PWD", call.Args...) || !c.pwdReadable(sc, depth, via) || !c.pwdShaped(call.Args, sc) {
+		return
+	}
+	var abs []arg
+	c.withPWD(func() { abs = c.evalArgs(call.Args, sc) })
+	if len(abs) != len(argv) {
+		return
+	}
+	for i, a := range abs {
+		if a.literal && !argv[i].literal && path.IsAbs(a.val) {
+			argv[i].pwdAbs = path.Clean(a.val)
+		}
+	}
+}
+
 // pwdWrites records the files a command writes when its operands are read
 // with $PWD filled in, as homeWrites does for $HOME: the command is read in
 // a sub-classifier, from which only the absolute write targets are kept, and
