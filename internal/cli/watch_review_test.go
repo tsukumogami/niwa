@@ -693,7 +693,8 @@ func TestPrintWatchReviewMargin(t *testing.T) {
 		"verdict: COMMENT (the draft suggests APPROVE)\ndigest: abc\n" +
 		"the instance draft is newer than the captured copy; --recapture replaces the copy\n" +
 		"body:\n| Fine.\n| digest: forged\n| body:\n" +
-		"comment on a.go, line 2 to 4 RIGHT:\n| One.\n| account: forged\n"
+		"comment on a.go, line 2 to 4 RIGHT:\n| One.\n| account: forged\n" +
+		"check before sending:\n  nothing to check\n"
 	if out.String() != want {
 		t.Fatalf("printed:\n%s\nwant:\n%s", out.String(), want)
 	}

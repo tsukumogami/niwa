@@ -263,7 +263,9 @@ type WatchReview struct {
 	Body             string          `json:"body"`
 	Comments         []ReviewComment `json:"comments"`
 	Digest           string          `json:"digest"`
-	CapturedAt       string          `json:"captured_at"`
+	// Check lists what in the text does more on GitHub than its words show.
+	Check      ReviewCheck `json:"check"`
+	CapturedAt string      `json:"captured_at"`
 	// InstanceDraft is one of the InstanceDraft words.
 	InstanceDraft string        `json:"instance_draft"`
 	ReviewNeed    ReviewNeed    `json:"review_need"`
@@ -279,6 +281,59 @@ type ReviewComment struct {
 	StartLine *int    `json:"start_line"`
 	StartSide *string `json:"start_side"`
 	Body      string  `json:"body"`
+}
+
+// ReviewCheck is the "check before sending" block of a captured draft. Every
+// string in it is built by niwa from a narrow pattern, never copied from the
+// text, so it is safe to show as it is. Each list is an empty array when
+// there is nothing of its kind.
+type ReviewCheck struct {
+	Links         []ReviewCheckLink    `json:"links"`
+	Mentions      []ReviewCheckName    `json:"mentions"`
+	References    []ReviewCheckName    `json:"references"`
+	Hidden        []ReviewCheckHidden  `json:"hidden"`
+	Suggestions   []ReviewCheckPlace   `json:"suggestions"`
+	SlashCommands []ReviewCheckName    `json:"slash_commands"`
+	HighEntropy   []ReviewCheckEntropy `json:"high_entropy"`
+	// ConfirmEntropy is true when HighEntropy lists anything.
+	ConfirmEntropy bool `json:"confirm_entropy"`
+}
+
+// ReviewCheckPlace names where an item is: Where is "body" or
+// "comments[<i>]", and Line counts from 1.
+type ReviewCheckPlace struct {
+	Where string `json:"where"`
+	Line  int    `json:"line"`
+}
+
+// ReviewCheckLink is a link or an image: Kind is "link" or "image", and Host
+// the host in ASCII, empty when niwa can't read one it can show.
+type ReviewCheckLink struct {
+	ReviewCheckPlace
+	Kind string `json:"kind"`
+	Host string `json:"host"`
+}
+
+// ReviewCheckName is a mention, a cross-reference or a slash command.
+type ReviewCheckName struct {
+	ReviewCheckPlace
+	Name string `json:"name"`
+	Team bool   `json:"team,omitempty"`
+}
+
+// ReviewCheckHidden is a block GitHub would hide: Kind is "html-comment",
+// "details" or "link-definition".
+type ReviewCheckHidden struct {
+	ReviewCheckPlace
+	Kind string `json:"kind"`
+}
+
+// ReviewCheckEntropy is a long high-entropy run, named by where it starts and
+// how long it is, never by its characters.
+type ReviewCheckEntropy struct {
+	ReviewCheckPlace
+	Column int `json:"column"`
+	Length int `json:"length"`
 }
 
 // ReviewNeed is the state of the need the review raised.

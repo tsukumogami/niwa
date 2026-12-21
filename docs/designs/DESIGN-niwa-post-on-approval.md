@@ -1112,7 +1112,18 @@ reads niwa's stores, never the instance.
   on standard input (bunki), or through `$EDITOR` on a private copy (a
   terminal). It validates and rewrites the store, and prints the new
   document and digest. `--verdict <v>` sets the verdict that would be
-  sent, which changes the digest.
+  sent, which changes the digest. Standard input is read when it isn't a
+  terminal and neither `--verdict` nor `--editor` was given; a terminal,
+  or `--editor`, opens the editor; `--verdict` on its own reads no text,
+  so bunki can change the verdict without resending the text. The
+  editor's copy is a 0600 file in a fresh 0700 directory under the host
+  store's `review-drafts/`, removed afterwards, and read back without
+  following a link. The editor runs before the instance lock is taken, so
+  a person in an editor never holds up a watch pass; under the lock the
+  store is read again and the edit is refused with `draft-not-current`
+  when its digest moved while the editor was open. With no captured copy
+  edit refuses with `draft-missing`: it never captures and never reads the
+  instance file. It reads the account again, as `open` does.
 - `niwa watch review send <handle> [--verdict <v> | --expect <digest>]`
   runs the caller gate, prints the preview, reads the typed code from
   `/dev/tty`, and posts. It prints `niwa.watch.post/v1` with the attempt it
@@ -1158,12 +1169,21 @@ allowlist: printable characters in the letter, mark, number, punctuation,
 symbol and space-separator categories, plus newline and tab. Everything
 else is refused, which covers control characters, bidirectional
 overrides, zero-width and other format characters, tag characters and
-variation selectors. The "check before sending" block lists every link
+variation selectors. The caps are 65536 characters for a body or a
+comment (GitHub's own limit), 4096 bytes for a path and 100 comments. The
+allowlist and caps sit in the draft check that capture, edit, and every
+write and read of the store run, so a stored copy that fails them is
+refused on read rather than shown. A refusal names the field, the line
+and the column. The "check before sending" block lists every link
 and image host (shown in punycode when it isn't ASCII), every `@` mention
 and team mention, every cross-reference to another issue or pull request,
-and every block GitHub would hide. niwa draws the preview's frame and the
+and every block GitHub would hide (HTML comments, collapsed `<details>`
+and link definitions). Punycode is RFC 3492 after lower-casing, without
+IDNA mapping, which is enough for a non-ASCII host never to read as an
+ASCII one. niwa draws the preview's frame and the
 check block in a fixed form the body can't imitate: each body line is
-printed behind a `| ` margin. The draft's `verdict` is kept in the store
+printed behind a `| ` margin, and the check block follows the text with
+no margin. The draft's `verdict` is kept in the store
 as `suggested_verdict` and is never sent. The store's own `verdict` starts
 as `COMMENT` and changes only through `review edit --verdict` or `send
 --verdict`, which is an edit made before the preview. The digest covers
@@ -1174,7 +1194,10 @@ comment holding a GitHub `suggestion` block is listed in the check block,
 since GitHub turns it into an apply button under the person's name, and
 so is a line that starts with a bot slash command such as `/lgtm` or
 `/approve`. A long run of high-entropy characters is listed in the check
-block and needs its own confirmation (Decision 3). Strings that come from
+block and needs its own confirmation (Decision 3): a run of 32 or more
+base64 or URL-safe characters that mixes at least two of upper case,
+lower case and digits at 3.5 bits a character or more, which a full
+commit id meets too. Strings that come from
 GitHub (titles, logins) have control characters stripped before they reach
 the terminal.
 
@@ -1224,7 +1247,9 @@ configured, no need is raised and the post record says `no-need`.
    review). niwa checks the epoch, the session is idle and the file is
    safe, then copies the draft into `review-drafts/<handle>.json`.
 4. Edits go through `review edit`. Each one rewrites the store and
-   changes the digest.
+   prints the digest, which moves whenever the text, the verdict or the
+   account changed; a change to the draft's suggested verdict alone
+   leaves it where it was.
 5. `review send` runs the caller gate, then reads the post record before
    anything else. If it holds a `posted` attempt, the send takes the
    settlement-only path: no code, no diff or head check, and it settles

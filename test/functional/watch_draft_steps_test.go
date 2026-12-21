@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,11 +101,18 @@ type boundedRun struct {
 // runBounded runs argv from cwd with env, killed at bound. A run that hit
 // the bound is an error.
 func runBounded(cwd string, env, argv []string, bound time.Duration) (boundedRun, error) {
+	return runBoundedWithStdin(cwd, env, argv, bound, nil)
+}
+
+// runBoundedWithStdin is runBounded with stdin as the command's standard
+// input; nil is the null device.
+func runBoundedWithStdin(cwd string, env, argv []string, bound time.Duration, stdin io.Reader) (boundedRun, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), bound)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = cwd
 	cmd.Env = env
+	cmd.Stdin = stdin
 	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
