@@ -1684,7 +1684,9 @@ A plain `$HOME` or `${HOME}`, in double quotes or not, follows two rules:
 - It's read as the hook's home only in a path on the line itself: a redirect
   target, an operand a command writes (one a program wrapper such as `env`,
   `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs included), and the
-  directory of a `cd`, `pushd`, `env -C` or `sudo -D`. So `echo x >
+  directory of a `cd`, `pushd`, `env -C` or `sudo -D`, and a word bound to
+  a positional parameter (`f "$HOME"/x`, `sh -c '...' sh "$HOME"/x`, `set --
+  "$HOME"/x`). So `echo x >
   "$HOME/.claude/settings.json"`, `cd $HOME/.claude && echo x >
   settings.json`, `sudo rm -f "$HOME"/.claude/settings.json` and `find . -name
   x -exec rm -f "$HOME"/.claude/settings.json \;` are denied as their `~`
@@ -1710,9 +1712,10 @@ Some examples, not a full list:
 A plain `$PWD` or `${PWD}`, in double quotes or not, is read as the
 directory the line is in, where niwa follows it, in a redirect target, an
 operand a command writes, an operand of a command a program wrapper such as
-`env`, `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs, and the
-directory a `cd`, `chdir`, `pushd`, `env -C` or `sudo -D` moves to, and
-nowhere else. So `rm -f "$PWD"/.claude/settings.json`
+`env`, `sudo`, `nohup` or `nice`, or `find`, `fd` or `xargs`, runs, the
+directory a `cd`, `chdir`, `pushd`, `env -C` or `sudo -D` moves to, and a
+word a function the line defines, a shell's `-c` text or `set` binds to a
+positional parameter, and nowhere else. So `rm -f "$PWD"/.claude/settings.json`
 and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
 written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
 written-out glob is. The shell fills in `$PWD` before the wrapper runs, so
@@ -2171,7 +2174,9 @@ literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
 rm "$f"; done`). A loop with no `in` list writes each positional parameter
 a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
 Every literal word after the text is bound, past `$9` too (`${10}`), and
-`${!#}` is the last of them. A word known only at run time that is one
+`${!#}` is the last of them. So is a word holding a plain `$PWD` or `$HOME`
+the gate reads, as the path the shell fills in (`sh -c 'rm "$1"' sh
+"$PWD"/.niwa/x` is read as `sh -c 'rm "$1"' sh .niwa/x`). A word known only at run time that is one
 word whatever it holds (`"$X"`) leaves a gap the loop skips. One that may
 make any number of words, or none (`$X`, `"$@"`, `"${a[@]}"`, `$(cmd)`),
 leaves it and every later word without a known place, and `$#` unknown; so
