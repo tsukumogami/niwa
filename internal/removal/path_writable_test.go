@@ -8,12 +8,14 @@ import (
 	"testing"
 )
 
-// A PATH directory anyone can write without the sticky bit is one any
-// account could plant a program in, so filterPATH drops it (#1603). The
-// person's own directories under their usual modes survive in their order:
-// 0755 ones like /usr/bin, /opt/homebrew/bin and ~/.local/bin, a 0775 one
-// as Ubuntu's umask 002 and Homebrew make, and a world-writable one with
-// the sticky bit set. Each fixture sets its mode, whatever the umask.
+// A PATH directory anyone can write is one any account could plant a
+// program in, so filterPATH drops it (#1603), with the sticky bit or
+// without: the sticky bit, as on /tmp, stops others replacing a file that
+// is there but not adding a new one, such as /tmp/git. The person's own
+// directories under their usual modes survive in their order: 0755 ones
+// like /usr/bin, /opt/homebrew/bin and ~/.local/bin, and a 0775 one as
+// Ubuntu's umask 002 and Homebrew make. Each fixture sets its mode,
+// whatever the umask.
 func TestFilterPATHDropsAWorldWritableDirectory(t *testing.T) {
 	base := t.TempDir()
 	base, _ = filepath.EvalSymlinks(base)
@@ -27,7 +29,7 @@ func TestFilterPATHDropsAWorldWritableDirectory(t *testing.T) {
 		{"open", 0o777, false},
 		{"opt/homebrew/bin", 0o755, true},
 		{"usr/local/bin", 0o775, true},
-		{"sticky", 0o777 | os.ModeSticky, true},
+		{"sticky", 0o777 | os.ModeSticky, false},
 		{"open-to-others", 0o757, false},
 		{"usr/bin", 0o755, true},
 	}

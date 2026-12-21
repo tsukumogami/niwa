@@ -98,6 +98,16 @@ refusal there is `release-not-authorized`, and nothing is recorded. This
 release ships an authorizer that allows every caller; it is the place a later
 policy plugs in.
 
+`release add` sends your GitHub token to the server `NIWA_GITHUB_API_URL`
+names, or to GitHub's own API when it's unset. A set value has to pass the
+same check `niwa watch` makes on that variable: an https URL that names a
+host, with no user or password, no query or fragment and no control
+character. Anything else is refused with
+`release-api-url-invalid` before the authorizer or the forge is asked, with
+`--unchecked` or without, and nothing is recorded. The refusal names the
+reason but not the value. niwa's own test build also accepts plain http on a
+loopback address, for its fake forge; a release build never does.
+
 ## When a release stops applying
 
 A release applies only while its item still points at the commit it was

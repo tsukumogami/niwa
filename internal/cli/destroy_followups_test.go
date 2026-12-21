@@ -35,16 +35,29 @@ func TestForceDestroyWaiver_PastesTheNameOrNoCommand(t *testing.T) {
 
 // destroy reads a name after -- as its instance, not a flag, so the hints'
 // `niwa destroy -- <name>` does what it says. A new flag set holding
-// destroy's flags is parsed; the flags themselves are shared, so the line
-// parsed sets none of them, and the test checks --force stayed unset.
+// destroy's flags parses the line, and destroy's own argument check takes
+// what is left. cobra's Find and ParseFlags aren't used: both merge the
+// root's persistent flags into destroy's flag set for good, which other tests
+// list. The flags AddFlagSet shares are destroy's own, so each is put back to
+// its default and marked unset afterwards.
 func TestDestroyTakesANameAfterDoubleDash(t *testing.T) {
+	t.Cleanup(func() {
+		destroyCmd.Flags().VisitAll(func(f *pflag.Flag) {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		})
+	})
 	fs := pflag.NewFlagSet("destroy", pflag.ContinueOnError)
 	fs.AddFlagSet(destroyCmd.Flags())
 	if err := fs.Parse([]string{"--", "--force"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := fs.Args(); len(got) != 1 || got[0] != "--force" {
-		t.Fatalf("args after -- = %q, want [--force]", got)
+	args := fs.Args()
+	if len(args) != 1 || args[0] != "--force" {
+		t.Fatalf("args after -- = %q, want [--force]", args)
+	}
+	if err := destroyCmd.ValidateArgs(args); err != nil {
+		t.Fatalf("destroy refused the name after --: %v", err)
 	}
 	if destroyForce || fs.Changed("force") {
 		t.Fatal("the name after -- set destroy's --force")
