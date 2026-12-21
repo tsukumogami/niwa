@@ -991,11 +991,16 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				if known && gate.ParallelConfigWrite(expanded, env) {
 					op.Reason = gate.ReasonParallelConfig
 				}
-				// No role lifts a path starting with ~: the tool writes
-				// under a home directory, and the lift is judged on the path
-				// as given. A path with space around it may be trimmed first.
+				// No role lifts a path starting with ~: the tool may take
+				// it literally, and the lift is judged on the path as given.
+				// When the expanded path could be lifted, the reason says to
+				// write it in full. A path with space around it may be
+				// trimmed first.
 				q := trimEditPath(p)
 				if strings.HasPrefix(q, "~") {
+					if known && q == p && (gate.LiftPath(expanded, env) != "" || gate.FullLiftPath(expanded, env, false) != "") {
+						op.LiftStop = gate.StopTilde
+					}
 					break
 				}
 				lift := gate.LiftPath(q, env)
@@ -1013,6 +1018,14 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				}
 			}
 			in.Operations = []shellops.Operation{op}
+		} else if gate.HomeUnreadParallel(expanded, env) || expanded != p && gate.HomeUnreadParallel(p, env) {
+			// Neither home can be read, so parallel's configuration under
+			// one isn't protected by place: a path named like it is
+			// unresolved.
+			if g.policyErr != nil {
+				return g.policyFailure()
+			}
+			in.Operations = []shellops.Operation{{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.GateWrite}, Reason: gate.ReasonHomeUnread, Argv: []string{tool}}}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {

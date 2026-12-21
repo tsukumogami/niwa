@@ -150,6 +150,29 @@ func ParallelConfigWrite(p string, env PathEnv) bool {
 	return !ProtectedWrite(p, env)
 }
 
+// HomeUnreadParallel reports whether p is named like GNU parallel's
+// configuration under a home directory (a .parallel or .config/parallel
+// directory or what is in one, or a .parallelrc) while neither env.Home nor
+// env.AccountHome is an absolute path. ProtectedWrite builds that protection
+// from those homes, so with neither it can't place parallel's own: such a
+// write is unresolved rather than let through. p is matched as written and
+// with its links resolved; a relative p with no Cwd is matched as given.
+func HomeUnreadParallel(p string, env PathEnv) bool {
+	if p == "" || filepath.IsAbs(env.Home) || filepath.IsAbs(env.AccountHome) {
+		return false
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return parallelNamed(splitFold(filepath.Clean(p)))
+	}
+	for _, q := range append(resolved, written) {
+		if parallelNamed(splitFold(q)) {
+			return true
+		}
+	}
+	return false
+}
+
 // WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
 // wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
 // marker (on), its needed stamp, its records under sessions/ or its log. It
@@ -307,6 +330,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				op.Reason = ReasonParallelName
 			}
 			out = append(out, op)
+		} else if HomeUnreadParallel(w.Path, e) {
+			out = append(out, shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.GateWrite}, Reason: ReasonHomeUnread, Dir: w.Dir, Via: w.Via})
 		}
 	}
 	return out
