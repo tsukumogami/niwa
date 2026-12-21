@@ -1690,7 +1690,11 @@ nothing since the last `cd` niwa followed (a sourced file, `eval` text, a
 trap handler) may have moved the shell. A `PWD=` prefix on the same command
 doesn't change it: the shell expands the command's words before the prefix
 takes effect, so `PWD=/tmp rm -f "$PWD"/.claude/settings.json` removes the
-line's own file and is denied as that path.
+line's own file and is denied as that path. With no command name it's the
+other way round: bash makes the assignments before it opens the redirects, so
+`PWD=.claude > "$PWD"/settings.json` writes `.claude/settings.json` and is
+denied as that path. zsh's manual doesn't give the order, so niwa checks the
+target read with the value before the assignment too.
 
 Where niwa doesn't follow the directory, `$PWD` is read as the relative path
 at the same point: `"$PWD"/rest` and `${PWD}/rest` as `rest`, and `"$PWD"`
@@ -1705,7 +1709,16 @@ form is. Only a word that starts with `$PWD`, alone or before a `/`, is read
 this way.
 
 After a `PWD=` assignment, `$PWD` is the value assigned, as for any variable,
-and one niwa doesn't know (`PWD=$Y`, `read PWD`) leaves `$PWD` unknown. A
+and one niwa doesn't know (`PWD=$Y`, `read PWD`) leaves `$PWD` unknown.
+`declare`, `typeset`, `export` and `readonly` with a value assign it the same
+way, and `export PWD` or `readonly PWD` with no value leaves `$PWD` as the
+directory. A `cd`, `pushd` or `popd` sets `PWD` to the directory it moves to,
+so after an assigned value `$PWD` is read as the directory again for the rest
+of the `&&` list of simple commands the move is on (`PWD=$Y; cd repo && rm -f
+"$PWD"/main.go` is read as `cd repo && rm -f main.go`). After a `;`, once the
+list ends, or in a list holding a pipeline, the move may have failed and left
+the value as it was. Once `PWD` is made read-only, a
+move doesn't change it, and `$PWD` after a move is unknown. A
 `PWD=` prefix on a call to a function the line defines counts as an
 assignment, since it may outlast the call, and so does a call to any of the
 line's functions once one of their bodies assigns `PWD`. `${PWD}x`, `x$PWD`,
