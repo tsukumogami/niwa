@@ -1301,7 +1301,12 @@ after a `cd` the gate can't follow, and one by a path the gate reads, since
 `$D` may be `.` or the listed name itself. The one exception is a copy of the
 run's own file: `cp merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script
 away and stays a plain run, except after a `cd` the gate can't follow, where it
-can't tell the two paths apart. An unquoted destination such as `$D/` may split
+can't tell the two paths apart. The source may name the run's file through
+`$PWD` too (`cp "$PWD"/merge-exec.sh "$D"/`). A directory copied before a run
+of a listed name counts even when it can't overwrite the file that runs:
+`cp -r scripts "$D" && sh scripts/merge-exec.sh` is refused like any other
+copy into `"$D"`. To run such a script, make the copy and the run separate
+commands. An unquoted destination such as `$D/` may split
 into options at run time (`D='-r /tmp/e'`), so it may make the copy recursive.
 
 Some writes onto a listed name still aren't read as writes, and the run after
@@ -1682,13 +1687,51 @@ and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
 written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
 written-out glob is. It's read under the rule `~+` follows, and only while
 nothing since the last `cd` niwa followed (a sourced file, `eval` text, a
-trap handler) may have moved the shell. After a `PWD=` assignment, the
-value assigned is read, as for any variable. In text a shell or another
-program runs, in a function body, under a `PWD=` prefix on the same command,
-and after a `cd` niwa can't follow, `$PWD` stays a variable niwa doesn't
-know, and so does `$OLDPWD` everywhere. A role's `writes` entry never lifts
-a write through `$PWD`, since it isn't one fixed word: write the path out,
-relative or in full, to have the entry lift it.
+trap handler) may have moved the shell. A `PWD=` prefix on the same command
+doesn't change it: the shell expands the command's words before the prefix
+takes effect, so `PWD=/tmp rm -f "$PWD"/.claude/settings.json` removes the
+line's own file and is denied as that path. With no command name it's the
+other way round: bash makes the assignments before it opens the redirects, so
+`PWD=.claude > "$PWD"/settings.json` writes `.claude/settings.json` and is
+denied as that path. zsh's manual doesn't give the order, so niwa checks the
+target read with the value before the assignment too.
+
+Where niwa doesn't follow the directory, `$PWD` is read as the relative path
+at the same point: `"$PWD"/rest` and `${PWD}/rest` as `rest`, and `"$PWD"`
+alone as `.`. That holds in a function body and a trap handler, after a `cd`,
+a sourced file or a function call niwa can't follow, after a `cd -` with no
+move of the line's to undo, and in text `eval` or a shell runs. The line then
+gets exactly the verdict the same line with the relative path written out
+gets, whatever niwa's reading of a relative path there is: `source x.sh; rm
+-f "$PWD"/main.go` is refused as `source x.sh; rm -f main.go` is, and
+`bash -c 'rm -f "$PWD"/.claude/settings.json'` is denied as the written-out
+form is. Only a word that starts with `$PWD`, alone or before a `/`, is read
+this way.
+
+After a `PWD=` assignment, `$PWD` is the value assigned, as for any variable,
+and one niwa doesn't know (`PWD=$Y`, `read PWD`) leaves `$PWD` unknown.
+`declare`, `typeset`, `export` and `readonly` with a value assign it the same
+way, and `export PWD` or `readonly PWD` with no value leaves `$PWD` as the
+directory. A `cd`, `pushd` or `popd` sets `PWD` to the directory it moves to,
+so after an assigned value `$PWD` is read as the directory again for the rest
+of the `&&` list of simple commands the move is on (`PWD=$Y; cd repo && rm -f
+"$PWD"/main.go` is read as `cd repo && rm -f main.go`). After a `;`, once the
+list ends, or in a list holding a pipeline, the move may have failed and left
+the value as it was. So may a `cd ""`, and a move on a line that defines a
+function named `cd`, `chdir`, `pushd` or `popd`, before the move or after
+it: the function runs in place of the builtin and may not move. `builtin cd`
+still sets `PWD`, and so does `command cd` in bash. Once `PWD` is made
+read-only, a move doesn't change it, and `$PWD` after a move is unknown. A
+`PWD=` prefix on a call to a function the line defines counts as an
+assignment, since it may outlast the call, and so does a call to any of the
+line's functions once one of their bodies assigns `PWD`. `${PWD}x`, `x$PWD`,
+`${PWD%/*}` and `$(pwd)` stay words niwa doesn't know, and so does `$OLDPWD`
+everywhere. A function body is read where it's defined, so one defined before
+a `PWD=$Y` and called after it still reads `$PWD` as the relative path, which
+refuses at least what an unknown value would. Where niwa reads `$PWD` as the
+directory, a role's `writes` entry doesn't lift the write, since it isn't one
+fixed word: write the path out, relative or in full, to have the entry lift
+it.
 
 The gate expands a glob a command writes through and checks each match, up to
 1,000 matches and 10,000 directory entries. Only what the whole pattern

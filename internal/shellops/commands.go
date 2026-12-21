@@ -77,7 +77,11 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// that what the command runs writes (eval text, a sourced file) is the
 	// line's own.
 	env.prefixEnv = false
-	argv := c.evalArgs(call.Args, sc)
+	// rm "$PWD"/f where the walker can't read the directory is rm f
+	// (pwdRelCall).
+	var argv []arg
+	c.asRelative(c.pwdRelCall(call, sc, depth, via), func() { argv = c.evalArgs(call.Args, sc) })
+	c.notePWDAbs(argv, call, sc, depth, via)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
@@ -134,7 +138,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if home {
 		homeArgv = c.homeArgs(call, sc)
 	}
-	if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via, call.Assigns) {
+	if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via) {
 		// Read before the command runs, as the shell expands its words.
 		c.pwdWrites(call, sc, depth, via)
 	}
@@ -190,6 +194,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.chain == nil {
 				sc.forgetMoves()
 			}
+			defer c.movedPWD(argv, own, call, sc)
 		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
@@ -278,6 +283,11 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.feedFunc(argv[0].val, sc, depth, via, in)
 			sc.dirKnown = false
 			sc.forgetMoves()
+			// A PWD= prefix on a function call may outlast it (POSIX leaves
+			// that unspecified), and a body may write PWD itself.
+			if c.funcPWD || assignsName(call.Assigns, "PWD") {
+				sc.noteWrite("PWD")
+			}
 			if why := c.funcReach[argv[0].val]; why != "" {
 				sc.loseDir(why)
 			}
@@ -292,6 +302,17 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if !allowed {
 		sc.breakVars()
 	}
+}
+
+// assignsName reports whether one of a command's prefix assignments names
+// name.
+func assignsName(assigns []*syntax.Assign, name string) bool {
+	for _, a := range assigns {
+		if a.Name != nil && a.Name.Value == name {
+			return true
+		}
+	}
+	return false
 }
 
 // moveRank orders the reasons a function call can leave the caller's
@@ -1011,10 +1032,64 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 	return false
 }
 
+// isMover reports a name the shell's cd, chdir, pushd or popd goes by.
+func isMover(name string) bool {
+	switch foldName(name) {
+	case "cd", "chdir", "pushd", "popd":
+		return true
+	}
+	return false
+}
+
 // lineDefinesShift reports a line that defines a function named shift
 // anywhere: this walk has read one, or an earlier walk of the line did.
 func (c *classifier) lineDefinesShift() bool {
 	return c.shiftFunc || c.shiftDefined
+}
+
+// movedPWD notes what a cd, chdir, pushd or popd leaves in PWD. The shell
+// sets PWD to the directory a move reaches, so after one the rest of an &&
+// list runs only after (classifier.chain), $PWD is the shell's directory
+// again. A move elsewhere may have failed and left PWD as it was, and
+// after readonly PWD (pwdFixed) a move leaves PWD naming the directory
+// before it. pushd -n and popd -n change the stack only, and an empty
+// operand (cd "") may not move. A function of the mover's name, which the
+// line may define anywhere (moverFunc, moverDefined), runs in place of the
+// builtin unless builtin, or bash's command, runs the builtin itself: the
+// function may not move, so PWD is left as it was. zsh's command runs an
+// external program, which doesn't move the shell.
+func (c *classifier) movedPWD(argv, own []arg, call *syntax.CallExpr, sc *scope) {
+	mayStay := false
+	if name := foldName(own[0].val); name == "pushd" || name == "popd" {
+		for _, a := range own[1:] {
+			if !a.literal || strings.HasPrefix(a.val, "-") && strings.Contains(a.val, "n") {
+				mayStay = true
+			}
+		}
+	}
+	for _, a := range own[1:] {
+		if a.literal && a.val == "" {
+			mayStay = true
+		}
+	}
+	bypass := false
+	for _, a := range argv[:len(argv)-len(own)] {
+		switch foldName(a.val) {
+		case "builtin":
+			bypass = true
+		case "command":
+			bypass = bypass || !c.zsh
+		}
+	}
+	if !bypass && (c.moverFunc || c.moverDefined) {
+		mayStay = true
+	}
+	switch {
+	case c.pwdFixed:
+		sc.noteWrite("PWD")
+	case !mayStay && c.chain != nil && !assignsName(call.Assigns, "PWD"):
+		sc.pwdReset = true
+	}
 }
 
 // cd follows a cd, chdir or pushd into sc's directory. prefixHome says the
@@ -2185,9 +2260,20 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// PWD among them; walkCall follows the directory it may change. One
 		// that only sets the environment leaves HOME.
 		if c.envSource {
+			same := c.pwdSame(sc)
 			sc.noteEnvSource()
+			if same {
+				sc.notePWDLater()
+			}
 		} else {
+			// One that sets PWD itself is rare; one that changes directory
+			// is what walkCall follows, so $PWD after it is still read as
+			// the relative path (pwdLater).
+			same := c.pwdSame(sc)
 			sc.noteWrite("")
+			if same {
+				sc.notePWDLater()
+			}
 		}
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)

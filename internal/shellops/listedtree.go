@@ -100,6 +100,7 @@ func (c *classifier) intoRunTime(sources []arg, trees bool, sc *scope) {
 			r.own = contentAbs(s.val, sc.dirOrEmpty())
 		case !s.glob && s.baseLit && s.base != "":
 			r.name = foldName(s.base)
+			r.own = s.pwdAbs
 		case s.glob && !trees && !c.globCouldBeScript(s.pattern()):
 			continue
 		default:

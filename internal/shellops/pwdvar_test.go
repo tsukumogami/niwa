@@ -74,6 +74,32 @@ func TestPWDNotRead(t *testing.T) {
 	}
 }
 
+// Where the directory isn't followed but PWD still holds the shell's,
+// "$PWD"/a is read as the relative ./a, the write the shell makes there; a
+// PWD the line assigned a value it can't know leaves it unread.
+func TestPWDReadRelative(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		read bool
+	}{
+		{`cd "$X" && rm -f "$PWD"/a`, true},
+		{`source ./env.sh; echo x > "${PWD}"/a`, true},
+		{`f() { rm -f "$PWD"/a; }; f`, true},
+		{`cd "$X" && bash -c 'rm -f "$PWD"/a'`, true},
+		{`trap 'echo x > "$PWD/a"' EXIT`, true},
+		{`g() { cd "$X"; }; g; rm -f "$PWD"/a`, true},
+		{`PWD=$Y; cd "$X"; rm -f "$PWD"/a`, false},
+		{`g() { PWD=$Y; }; g; rm -f "$PWD"/a`, false},
+		{`g() { :; }; PWD=/x g; rm -f "$PWD"/a`, false},
+		{`cd "$X" && rm -f "$PWD"x/a`, false},
+	} {
+		r := Classify(tc.cmd, tildeOptions())
+		if got := writePaths(r)["./a"]; got != tc.read {
+			t.Errorf("%s: writes %+v, want ./a recorded %v", tc.cmd, r.Writes, tc.read)
+		}
+	}
+}
+
 // $PWD is read only where a path is written: elsewhere the word is a
 // run-time value as before, so reading it adds a write target and changes
 // nothing else.
