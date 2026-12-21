@@ -82,6 +82,10 @@ func TestWrittenScriptGaps(t *testing.T) {
 		{`git checkout other -- d && sh d/merge-exec.sh`, wroteD, false},
 		{`git checkout other -- . && sh merge-exec.sh`, wrote, false},
 		{`git checkout -- merge-exec.sh && sh merge-exec.sh`, wrote, false},
+		{`git checkout merge-exec.sh && sh merge-exec.sh`, wrote, false},
+		{`git checkout other merge-exec.sh && sh merge-exec.sh`, wrote, false},
+		{`git checkout other d && sh d/merge-exec.sh`, wroteD, false},
+		{`git checkout other -- merge-exec.sh && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
 		{`git restore -SW merge-exec.sh && sh merge-exec.sh`, wrote, false},
 		{`git checkout other -- '*.sh' && sh merge-exec.sh`, wrote, false},
 		{`git -C d checkout other -- merge-exec.sh && sh d/merge-exec.sh`, wroteD, false},
@@ -204,6 +208,23 @@ func TestWrittenScriptGapsHarmless(t *testing.T) {
 				for _, form := range scriptRuntimeForms(line) {
 					if v := decideInPlace(form, shell, s.b, nil); v.Verdict != plain.Verdict || v.Rule != plain.Rule {
 						t.Errorf("%s, %s: %s: %s/%s %q, want %s/%s as sh merge-exec.sh", shell, s.name, form, v.Verdict, v.Rule, v.Reason, plain.Verdict, plain.Rule)
+					}
+				}
+			}
+			// A branch or commit checked out writes no path of its own,
+			// even for a script whose directory is known only at run time:
+			// the words before -- name it, and so does a lone word that
+			// isn't a listed name.
+			plainD := decideInPlace(`sh "$D"/merge-exec.sh`, shell, s.b, nil)
+			for _, line := range []string{
+				`git checkout main && sh "$D"/merge-exec.sh`,
+				`git checkout -b topic && sh "$D"/merge-exec.sh`,
+				`git checkout other -- && sh "$D"/merge-exec.sh`,
+				`git checkout main; sh "$D"/merge-exec.sh`,
+			} {
+				for _, form := range scriptRuntimeForms(line) {
+					if v := decideInPlace(form, shell, s.b, nil); v.Verdict != plainD.Verdict || v.Rule != plainD.Rule {
+						t.Errorf("%s, %s: %s: %s/%s %q, want %s/%s as a plain run", shell, s.name, form, v.Verdict, v.Rule, v.Reason, plainD.Verdict, plainD.Rule)
 					}
 				}
 			}
