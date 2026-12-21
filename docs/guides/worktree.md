@@ -954,7 +954,8 @@ session, so run it from a person's shell outside the workspace's instances,
 such as the workspace root. A later removal of the instance then lets the
 branch go.
 
-This proof is `niwa worktree destroy`'s alone. The rollback of a worktree
+This proof is `niwa worktree destroy`'s alone, by worktree id or by session.
+The rollback of a worktree
 whose creation failed, the hook teardown and the reap sweep still delete the
 branch with `git branch -d`.
 
