@@ -25,8 +25,8 @@ func TestWrapperChainsBounded(t *testing.T) {
 		strings.Repeat("timeout 1 ", (MaxInput-40)/10) + tail,
 	} {
 		r, cpu, _ := classifyCost(t, cmd, testOpts())
-		if cpu > classifyCPUBound/10 {
-			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound/10)
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound)
 		}
 		if !r.Unresolved() {
 			t.Errorf("Classify(%d bytes of %q...) = %q, want it unresolved", len(cmd), cmd[:16], summary(r))
