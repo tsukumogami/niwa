@@ -467,18 +467,26 @@ func (c *classifier) lookupWrites(argv []arg, sc *scope) {
 		return
 	}
 	base := foldName(path.Base(argv[0].val))
+	flag, flagWriter := flagNameWriters[base]
+	if !flagWriter && !nameWriters[base] {
+		return
+	}
 	// The option letters before the first name: read -A/-a and declare
 	// -A write an array or hash, declare -n a nameref, zparseopts -A a
-	// hash it names.
-	letters := ""
+	// hash it names. Each word is looked at on its own: joining them would
+	// cost the square of a line of thousands of options.
+	var upperA, lowerA, lowerN bool
 	for _, a := range argv[1:] {
 		if !a.literal || len(a.val) < 2 || a.val[0] != '-' {
 			break
 		}
-		letters += a.val[1:]
+		letters := a.val[1:]
+		upperA = upperA || strings.Contains(letters, "A")
+		lowerA = lowerA || strings.Contains(letters, "a")
+		lowerN = lowerN || strings.Contains(letters, "n")
 	}
-	keyed := strings.Contains(letters, "A") || base == "read" && strings.Contains(letters, "a")
-	nameref := strings.Contains(letters, "n") && base != "export" && base != "read"
+	keyed := upperA || base == "read" && lowerA
+	nameref := lowerN && base != "export" && base != "read"
 	// Only a name written literally counts: a target known only at run
 	// time (printf -v "$v") naming a lookup array is out of scope. An
 	// unquoted subscript reads as a glob (BASH_CMDS[cat]) but is written
@@ -487,7 +495,7 @@ func (c *classifier) lookupWrites(argv []arg, sc *scope) {
 		written := a.literal || a.glob && !strings.Contains(a.val, NonLiteral)
 		return written && c.lookupArrayWord(a.val, keyed, nameref)
 	}
-	if flag, ok := flagNameWriters[base]; ok {
+	if flagWriter {
 		for i := 1; i < len(argv); i++ {
 			a := argv[i]
 			switch {
@@ -503,9 +511,6 @@ func (c *classifier) lookupWrites(argv []arg, sc *scope) {
 				}
 			}
 		}
-		return
-	}
-	if !nameWriters[base] {
 		return
 	}
 	for _, a := range argv[1:] {
