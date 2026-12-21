@@ -25,7 +25,9 @@ func privateDir(t *testing.T) string {
 }
 
 func TestCheckNoControl(t *testing.T) {
-	for _, v := range []string{"a\nb", "a\x00b", "a\x1bb", "a\u009bb", "a\tb"} {
+	// Format characters (Cf) too: a bidi override or a zero-width character
+	// makes a value read as something it isn't (#1619).
+	for _, v := range []string{"a\nb", "a\x00b", "a\x1bb", "a\u009bb", "a\tb", "a\u202eb", "a\u200bb", "a\ufeffb"} {
 		if CheckNoControl("X", v) == nil {
 			t.Errorf("CheckNoControl(%q) passed", v)
 		}
@@ -130,6 +132,10 @@ func TestCheckEndpointValue(t *testing.T) {
 		{"HTTPS_PROXY", "http://proxy.example.com:3128?token=x"},
 		{"HTTP_PROXY", "proxy.example.com:3128?"},
 		{"HTTPS_PROXY", "http://proxy.example.com:3128/#token"},
+		// A bare # opens an empty fragment that url.URL doesn't record (#1619).
+		{"NIWA_GITHUB_API_URL", "https://ghe.example.com/api/v3#"},
+		{"HTTPS_PROXY", "http://proxy.example.com:3128/#"},
+		{"NIWA_GITHUB_API_URL", "https://ghe.example.com/api/v3\u202e"},
 		{"NO_PROXY", "localhost\nevil"},
 	}
 	for _, tc := range bad {
