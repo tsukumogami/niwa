@@ -430,6 +430,9 @@ func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckR
 			for _, w := range RoleWritesFor(p, []string{name}, source) {
 				r.Writes = append(r.Writes, w.Pattern)
 			}
+			for _, w := range RoleGlobWritesFor(p, []string{name}, source) {
+				r.GlobWrites = append(r.GlobWrites, w.Pattern)
+			}
 		}
 		out = append(out, r)
 	}

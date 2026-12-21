@@ -553,6 +553,12 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			}
 		case op.Encloses:
 			it.why = reasonGateWriteEncloses
+		case op.GlobRoot != "":
+			// A removal through a glob past the bounds: only a held role's
+			// glob_writes entry naming where it starts lets it through.
+			it.decide = globWriteDecide(it, op)
+		case op.GlobOver:
+			it.why = reasonGlobOver
 		case op.LiftStop != "":
 			it.why = lift.stopped(op.LiftStop)
 		case len(op.LiftFull) > 0:

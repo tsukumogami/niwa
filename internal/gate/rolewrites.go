@@ -354,6 +354,74 @@ func absIn(p string, env PathEnv) string {
 	return filepath.Clean(p)
 }
 
+// globLiftRoot returns the instance-relative directory a role's glob_writes
+// entry must name, at or above it, for w, a write through a glob past the
+// expansion bounds, to be lifted, a worktree's directory mapped to its
+// repository's checkout (mapWorktree). It returns "" when no entry can lift
+// it: w isn't a removal (rm, rmdir or unlink) or names its files through a
+// directory parallel gives; the directory its first glob character is in
+// can't mean one place below the instance root (placeOf), is the instance
+// root or a component named ~, is covered by an anchor or above one, is
+// protected by its pattern or names a protected component; the pattern
+// could name a protected path below it (globMayProtect); or the part of the
+// tree the expansion read before going over holds a protected name or a
+// link to a protected path. What it didn't read the gate never sees: that
+// is what an entry vouches for.
+func globLiftRoot(w shellops.WriteTarget, env PathEnv) string {
+	if !w.Removes || w.Name != "" || w.NameIn != "" || HasDotDot(w.Path) {
+		return ""
+	}
+	root := globBase(w.Path)
+	pl, ok := placeOf(root, env)
+	if !ok || pl.rel[0] == "~" {
+		return ""
+	}
+	a := newAnchors(env)
+	for _, q := range []string{pl.at, pl.real} {
+		if a.covers(q) || a.holdsBelow(q) || patternProtected(splitFold(q)) || neverLift(splitFold(q)) {
+			return ""
+		}
+	}
+	rel, ok := mapWorktree(pl.rel, env)
+	if !ok {
+		return ""
+	}
+	for _, c := range rel {
+		if holdsName(c) {
+			return ""
+		}
+	}
+	pattern := w.Path
+	if !filepath.IsAbs(pattern) {
+		pattern = joinRaw(env.Cwd, pattern)
+	}
+	pattern = filepath.Clean(pattern)
+	if globMayProtect(splitFold(pattern)) || !readPartClean(pattern, env) {
+		return ""
+	}
+	return strings.Join(rel, "/")
+}
+
+// readPartClean expands pattern again, keeping what it reads, and reports
+// whether no entry read is a protected name (holdsName) or a symbolic link
+// to a path ProtectedWrite protects. A link elsewhere, such as an npm .bin
+// entry, is no hit: rm takes a link off by its name.
+func readPartClean(pattern string, env PathEnv) bool {
+	g := &globReader{read: map[string]dirRead{}}
+	expandGlobWith(pattern, g)
+	for d, r := range g.read {
+		for _, e := range r.list {
+			if holdsName(e.Name()) {
+				return false
+			}
+			if e.Type()&os.ModeSymlink != 0 && ProtectedWrite(joinRaw(d, e.Name()), env) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // neverLift reports whether the folded path cs names a component no role
 // lifts a write through.
 func neverLift(cs []string) bool {
@@ -547,6 +615,39 @@ func gateWriteDecide(it *item, op *shellops.Operation, r liftReasons) func(Bindi
 			return sevDeny, RuleGateWrite, liftedByReason(r.what, e)
 		}
 		return sevDeny, RuleGateWrite, r.liftable
+	}
+}
+
+// globWriteFor returns the first of entries that names the directory root,
+// an instance-relative path, or one above it.
+func globWriteFor(root string, entries []authority.RoleWrite) (authority.RoleWrite, bool) {
+	rel := strings.Split(root, "/")
+	for _, e := range entries {
+		if authority.MatchGlobWrite(e.Pattern, rel) {
+			return e, true
+		}
+	}
+	return authority.RoleWrite{}, false
+}
+
+// globWriteDecide decides a removal through a glob past the expansion
+// bounds that a glob_writes entry could lift (Operation.GlobRoot): a session
+// not judged record-unusable holding a role whose entry names the directory
+// the glob starts in, or one above it, gets it through, named by the role
+// and entry; any other is denied with a reason naming the declared entry
+// that would lift it, or the key that could. A writes entry never lifts it.
+func globWriteDecide(it *item, op *shellops.Operation) func(Binding, session, bool) (severity, string, string) {
+	return func(b Binding, s session, _ bool) (severity, string, string) {
+		if s != sessUnusable {
+			if e, ok := globWriteFor(op.GlobRoot, b.RoleGlobWrites); ok {
+				it.grant = true
+				return sevNone, RuleRolePrefix + e.Role, "role " + e.Role + " glob_writes entry " + e.Pattern + " (" + e.Source + ")"
+			}
+		}
+		if e, ok := globWriteFor(op.GlobRoot, b.DeclaredGlobWrites); ok {
+			return sevDeny, RuleGateWrite, reasonGlobOverRemoval + "; role " + e.Role + "'s glob_writes entry \"" + e.Pattern + "\" lifts it for a session holding role " + e.Role
+		}
+		return sevDeny, RuleGateWrite, reasonGlobOverLiftable
 	}
 }
 

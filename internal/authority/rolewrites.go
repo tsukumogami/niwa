@@ -146,11 +146,21 @@ const SourceDeclared = "declared"
 // is an invalid value naming the key. The entries are checked later, by
 // filterRoleWrites, so a bad one is dropped rather than failing the load.
 func (v *validator) roleWrites(raw any, roleKey string) []string {
+	return v.rolePaths(raw, roleKey+" writes", "a list of paths relative to the instance root, or ~/ paths naming a tool's own configuration")
+}
+
+// roleGlobWrites validates a role's optional glob_writes key as roleWrites
+// does writes; filterRoleGlobWrites checks the entries.
+func (v *validator) roleGlobWrites(raw any, roleKey string) []string {
+	return v.rolePaths(raw, roleKey+" glob_writes", "a list of directories relative to the instance root")
+}
+
+// rolePaths reads a role key holding a list of strings: an absent key gives
+// none, and a value that isn't such a list is an invalid value naming key.
+func (v *validator) rolePaths(raw any, key, accepted string) []string {
 	if raw == nil {
 		return nil
 	}
-	key := roleKey + " writes"
-	const accepted = "a list of paths relative to the instance root, or ~/ paths naming a tool's own configuration"
 	items, ok := asList(raw)
 	if !ok {
 		v.invalid(key, render(raw), accepted)

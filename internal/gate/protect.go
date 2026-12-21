@@ -331,7 +331,10 @@ func inWakeTree(cs []string) bool {
 // existing directory, whose refusal may say to name the file instead. An
 // operation a role can lift then carries the lift paths of every path the
 // line's command writes, not only its own, and one only a .. or a link on the
-// way keeps from a lift carries them as LiftFull. No role lifts a glob. A
+// way keeps from a lift carries them as LiftFull. No role's writes entry
+// lifts a glob. A glob past the bounds is marked GlobOver, and a removal
+// through one that a glob_writes entry could lift carries the directory it
+// starts in as GlobRoot (globLiftRoot). A
 // target with a NameIn counts only where a write to that directory would touch
 // a protected path, or the directory's place isn't known.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
@@ -377,13 +380,17 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			protects = protectedRemoval
 		}
 		var lifts, full []string
-		stop, sessionReason := "", ""
+		stop, sessionReason, globRoot := "", "", ""
+		globOver := false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			// Past the bounds a glob $HOME places counts when its literal
 			// part is protected, or a component after the glob could be a
 			// protected name.
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e) || globMayProtect(splitFold(filepath.Clean(w.Path))))
+			if globOver = hit; globOver {
+				globRoot = globLiftRoot(w, e)
+			}
 			// Nor is it read more narrowly than with each ** as a single *,
 			// which may stay inside the bounds where the walk didn't.
 			if starred := starsOnly(w.Path); over && !hit && starred != w.Path {
@@ -456,7 +463,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts, LiftFull: full}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftStop: stop, LiftPaths: lifts, LiftFull: full, GlobOver: globOver, GlobRoot: globRoot}
 			switch {
 			case wakeHit:
 				op.Reason = ReasonWakeFiles
@@ -1604,10 +1611,15 @@ func HasDotDot(p string) bool {
 // MaxGlobMatches; the paths a component passes on are bounded by the entries
 // read.
 func expandGlobPath(pattern string) (matches []string, over bool) {
+	return expandGlobWith(pattern, &globReader{read: map[string]dirRead{}})
+}
+
+// expandGlobWith is expandGlobPath reading through g, which keeps every
+// directory it read, the one it went over on included.
+func expandGlobWith(pattern string, g *globReader) (matches []string, over bool) {
 	vol := filepath.VolumeName(pattern)
 	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := []string{vol + string(filepath.Separator)}
-	g := &globReader{read: map[string]dirRead{}}
 	globbed := false
 	for i, c := range parts {
 		if c == "" || c == "." {

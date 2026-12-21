@@ -242,6 +242,16 @@ type Operation struct {
 	// written in full, when only a .. or a link on the way stops a lift. It
 	// decides the refusal's wording; no role lifts the write as it is.
 	LiftFull []string
+	// GlobOver, for Kind GateWrite, says the write is through a glob that
+	// ran past the gate's expansion bounds, so the gate didn't see every
+	// path it may reach.
+	GlobOver bool
+	// GlobRoot, for such a write that is a removal a role's glob_writes
+	// entry may lift, is the instance-relative directory the glob starts in,
+	// a worktree's mapped to its repository's checkout; an entry naming it
+	// or a directory above it lifts the removal. Empty when no entry can.
+	// The gate's write resolver sets both.
+	GlobRoot string
 	// Argv is the command the operation came from, after wrappers were
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string

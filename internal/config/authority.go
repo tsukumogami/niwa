@@ -183,7 +183,7 @@ func filterRoleCommands(p *authority.Policy, cfg *WorkspaceConfig, overlay *Work
 	gp, _, gerr := GatePolicy(cfg, overlay, global)
 	if gerr != nil {
 		for name, r := range p.ResolvedRoles {
-			r.Commands, r.Writes = nil, nil
+			r.Commands, r.Writes, r.GlobWrites = nil, nil, nil
 			p.ResolvedRoles[name] = r
 		}
 		return
