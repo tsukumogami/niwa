@@ -21,10 +21,15 @@ const MaxTitleBytes = 1024
 //     or the ESC goes, so the text after it is still shown;
 //   - removes every C0 and C1 control character, DEL included, so a tab or a
 //     carriage return goes too, and the line and paragraph separators;
-//   - removes the bidi marks, the zero-width characters and every other
-//     format character but the number signs that show (the tag characters
-//     among them), the combining grapheme joiner, the Hangul fillers, the
-//     Khmer inherent vowels and the variation selectors;
+//   - removes every character Unicode says shows as nothing: every format
+//     character but the number signs that show (the bidi marks, the
+//     zero-width characters and the tag characters among them), every other
+//     default-ignorable code point, assigned or not (the combining grapheme
+//     joiner, the Hangul fillers and the Khmer inherent vowels among them),
+//     and the variation selectors;
+//   - keeps at most maxMarks (30) combining marks after each base character
+//     and drops the rest, so a stack of them can't paint over the lines
+//     around it. A rune the cleaner removes doesn't end the run;
 //   - shows each byte that isn't valid UTF-8 as U+FFFD;
 //   - cuts what is left to MaxTitleBytes on a UTF-8 boundary, with no marker.
 //
@@ -43,16 +48,20 @@ func CleanLine(s string) string {
 // CleanDraft is the cleaner a review's draft goes through before niwa prints
 // it. A draft is written by a session that read pull-request author content,
 // so it is as untrusted as a title. CleanDraft does what CleanTitle does with
-// two differences: it keeps newline and tab, since a draft is many lines, and
-// it cuts nothing (the reader bounds how much it reads). A carriage return is
-// removed like any other control character.
+// three differences: it keeps newline and tab, since a draft is many lines,
+// it cuts nothing (the reader bounds how much it reads), and it keeps every
+// combining mark. A carriage return is removed like any other control
+// character.
 func CleanDraft(s string) string {
 	return cleanText(s, -1, true)
 }
 
 // cleanText is the one loop behind CleanTitle and CleanDraft. limit is the
-// most bytes kept, or negative for no limit; keepLines keeps newline and tab.
+// most bytes kept, or negative for no limit; keepLines keeps newline and tab
+// and lifts the cap on combining marks, since only a draft keeps lines.
 func cleanText(s string, limit int, keepLines bool) string {
+	capMarks := !keepLines
+	marks := 0 // combining marks kept since the last base character
 	var b strings.Builder
 	if limit >= 0 {
 		b.Grow(min(len(s), limit))
@@ -74,6 +83,7 @@ func cleanText(s string, limit int, keepLines bool) string {
 				return b.String()
 			}
 			b.WriteString(replacement)
+			marks = 0
 			i++
 			continue
 		case r == 0x1b:
@@ -96,6 +106,15 @@ func cleanText(s string, limit int, keepLines bool) string {
 			i += size
 			continue
 		}
+		if unicode.Is(unicode.M, r) {
+			if capMarks && marks >= maxMarks {
+				i += size
+				continue
+			}
+			marks++
+		} else {
+			marks = 0
+		}
 		if limit >= 0 && b.Len()+size > limit {
 			break
 		}
@@ -108,50 +127,32 @@ func cleanText(s string, limit int, keepLines bool) string {
 // replacement is what a byte that isn't UTF-8 is shown as.
 const replacement = "\ufffd"
 
+// maxMarks is the most combining marks a title or a line keeps after one base
+// character: the stream-safe limit of Unicode's normalization annex.
+const maxMarks = 30
+
 // dropRune reports whether r is a control character, a line or paragraph
-// separator, a bidi mark or a zero-width or other invisible character.
+// separator, or a character Unicode says shows as nothing. The last are
+// taken from the standard's own tables rather than listed: every format
+// character (the bidi marks, the zero-width characters, the tag characters
+// among them) but the prepended concatenation marks, every other
+// default-ignorable code point (the Hangul fillers, the Khmer inherent vowels,
+// the combining grapheme joiner, and the unassigned ones reserved to show as
+// nothing), and the variation selectors.
 func dropRune(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+		// The C0 and C1 controls and DEL.
 		return true
 	case r == 0x2028, r == 0x2029:
+		// The line and paragraph separators.
 		return true
-	case r == 0x061c, r == 0x200e, r == 0x200f,
-		r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
-		return true
-	case r == 0x200b, r == 0x200c, r == 0x200d, r == 0x2060, r == 0xfeff, r == 0x180e:
-		return true
-	case r >= 0x2061 && r <= 0x2064, r == 0x00ad, r == 0x034f:
-		return true
-	case unicode.Is(unicode.Cf, r):
-		// Every other format character, such as the tag characters, the
-		// deprecated format characters and the interlinear annotation
-		// characters, but the number signs, which show.
-		return !numberSign(r)
-	case r == 0x115f, r == 0x1160, r == 0x3164, r == 0xffa0:
-		// The Hangul fillers, which show as a letter's width of blank.
-		return true
-	case r == 0x17b4, r == 0x17b5:
-		// The Khmer inherent vowels.
-		return true
-	case r >= 0x180b && r <= 0x180d, r == 0x180f,
-		r >= 0xfe00 && r <= 0xfe0f, r >= 0xe0100 && r <= 0xe01ef:
-		// The variation selectors.
-		return true
-	case r == 0x2065:
-		// Unassigned, so in no category, but reserved as invisible.
-		return true
-	}
-	return false
-}
-
-// numberSign reports whether r is one of the format characters that show a
-// mark spanning the digits after them: the Arabic, Syriac and Kaithi number
-// signs and the Arabic pound and piastre marks.
-func numberSign(r rune) bool {
-	switch {
-	case r >= 0x0600 && r <= 0x0605, r == 0x06dd, r == 0x070f,
-		r == 0x0890, r == 0x0891, r == 0x08e2, r == 0x110bd, r == 0x110cd:
+	case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
+		// Format characters that show a mark spanning the digits after
+		// them: the Arabic, Syriac and Kaithi number signs and the Arabic
+		// pound and piastre marks.
+		return false
+	case unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
 		return true
 	}
 	return false

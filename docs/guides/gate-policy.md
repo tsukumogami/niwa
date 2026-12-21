@@ -589,15 +589,19 @@ could run: not on a line whose program is one of a few that run nothing
 they're given, whatever options a glob turns out to be (`cp`, `mv`, `rm`,
 `ln`, `ls`, `cat`, `grep`, `head`, `tail`, `diff`, `echo` to the terminal
 and the like), on a line of nothing but such programs as plain commands.
-A line that sets `PATH`, zsh's `path` or any other variable (in front of
-the command or as a statement of its own, `export PATH=.` included),
-defines a function, writes to a process substitution (`> >(sh)`) or starts
-a coprocess isn't quiet, nor is one with any other command on it. So
-`cp [!.]* "$dest"` isn't denied, while `./run [!.]* "$d"`,
-`rsync -a [!.]* "$d"` (a glob can expand to a file named `-e`),
-`PATH=. cp [!.]* "$d"`, `ls -d [!.]* "$x" > >(sh)` and
-`ls -d [!.]* "$x" | sh` are, and the reason names the fix: start the glob
-with `./` (`./[!.]*`), which can be neither `authority` nor an option.
+A plain `cd` with no glob of its own may stand on that line too, and any of
+its statements may run in the background with `&`. A line that sets `PATH`,
+`CDPATH`, zsh's `path` or any other variable (in front of the command or as
+a statement of its own, `export PATH=.` included), defines a function,
+writes to a process substitution (`> >(sh)`), starts a coprocess or
+disowns a job with zsh's `&|` or `&!` isn't quiet, nor is one with any
+other command on it, `wait` and `pushd` among them. So `cp [!.]* "$dest"`,
+`cp [!.]* "$dest" &` and `cd "$D" && cp [!.]* "$dest"` aren't denied, while
+`./run [!.]* "$d"`, `rsync -a [!.]* "$d"` (a glob can expand to a file
+named `-e`), `PATH=. cp [!.]* "$d"`, `cd [!.]* "$d"`,
+`ls -d [!.]* "$x" > >(sh)` and `ls -d [!.]* "$x" | sh` are, and the reason
+names the fix: start the glob with `./` (`./[!.]*`), which can be neither
+`authority` nor an option.
 The word check
 denies any line holding `bind-root` as a whole word in any case, which
 catches wrappers the classifier doesn't see through (`script`, `timeout`,
@@ -1591,10 +1595,14 @@ commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
 `ln`, `link`, `touch` and `shred`, of `gofmt -w`, and of `git rm` unless it
 has `--cached` or `-n` (`--dry-run`), which leave the work tree alone; a word
 of `gofmt`'s known only at run time may be `-w`, so its literal operands
-count then. The same goes for a `cp` that makes hard links (`-l` or `l` among
-combined short options such as `-al`, anywhere before a `--`, `--link` or
-an abbreviation of it, or any non-literal argument before a `--`, which may
-expand to `-l`), since its sources then share an inode with the new name.
+count then. The same goes for a `cp` that makes links in place of copies:
+hard links (`-l` or `l` among combined short options such as `-al`,
+`--link` or an abbreviation of it) or symbolic ones (`-s` or `s` among
+combined short options such as `-rs`, `--symbolic-link` or an abbreviation
+of it down to `--sy`), anywhere before a `--`, or any non-literal argument
+before a `--`, which may expand to `-l`. Its new names then lead to its
+sources, so `cp -s .claude/settings.json s.json` is refused as
+`ln -s .claude/settings.json s.json` is.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
 `cp` and `ln`. A sed script's own writes count too, with or without `-i`:
 the file after a `w` or `W` command or an `s` command's `w` flag, so
@@ -1613,7 +1621,20 @@ shell's run of it is, through a directory known only at run time too
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
-only. An existing file with more than one link is also compared by device and
+only. A protected name at the instance or the workspace root that is itself
+a symbolic link protects where it leads as the name is protected, since a
+write there writes the name: with `.claude/settings.local.json` a link to
+`dot/settings.json`, `echo x > dot/settings.json` is refused, and with
+`.claude` a link to `dotclaude`, so are writes to `dotclaude/settings.json`
+and under `dotclaude/hooks/`, while `dotclaude/notes.md` stays open as
+`.claude/notes.md` is. The names read are `.claude` and its settings files
+and `hooks`, `skills`, `commands` and `agents` directories, `.niwa`'s
+`authority.json` and `workspace.toml`, `.git`, `.mcp.json`, `.niwa-launch`
+and the lineage directories. A link that leads nowhere yet protects the path
+it names, which a write through it would create. A protected name that is a
+link elsewhere (in a repository's own `.claude`) is followed when it is
+written through, but a write to where it leads by another path isn't
+compared with it. An existing file with more than one link is also compared by device and
 inode against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
@@ -1719,7 +1740,9 @@ of the `&&` list of simple commands the move is on (`PWD=$Y; cd repo && rm -f
 list ends, or in a list holding a pipeline, the move may have failed and left
 the value as it was. So may a `cd ""`, and a move on a line that defines a
 function named `cd`, `chdir`, `pushd` or `popd`, before the move or after
-it: the function runs in place of the builtin and may not move. `builtin cd`
+it: the function runs in place of the builtin and may not move. In zsh any
+keyed write to the `functions` hash (`functions[cd]=:`, `functions+=(cd
+:)`) counts as such a definition, whatever its key. `builtin cd`
 still sets `PWD`, and so does `command cd` in bash. Once `PWD` is made
 read-only, a move doesn't change it, and `$PWD` after a move is unknown. A
 `PWD=` prefix on a call to a function the line defines counts as an
@@ -1785,9 +1808,17 @@ does with `globstar` set. The gate can't tell whether `globstar` is set, so
 it reads `**` that way under both shells, and `rm -f .claude/**/*.sh` is
 refused as `rm -f .claude/hooks/pre_tool_use/gate-online.sh` is. A trailing
 `**` also reaches every file below, as bash's `globstar` does. Every entry
-directly in the directory counts, as `*` matches it, but below that the walk
-goes only through real directories and never down a link, as neither shell
-follows one. The walk counts against the same 1,000 matches and 10,000
+directly in the directory counts, as `*` matches it. Below that the walk goes
+only through real directories and never down a link, as neither shell's
+`**` follows one, but a link it passes counts as a match and is opened for
+the next component, as bash's `globstar` does: with `build/a/cl` a link to
+`.claude`, `rm -rf build/**/hooks` is refused as `rm -rf build/a/cl/hooks`
+is. zsh's `***/` goes down a link to a directory as into a directory, at
+every level, so `rm -rf build/***/hooks` reaches the same hooks and any
+below a link further down. Each link is followed once, but a directory
+reached through more than one followed link is read again under each path,
+as the shell reads it, within the entries bound. bash reads `***` as `*`,
+which that reading covers. The walk counts against the same 1,000 matches and 10,000
 entries, so a `**` over a large tree (`rm -rf node_modules/**/cache` in a
 big dependency tree) is refused past the limit as a wide one-level glob is.
 Write the depth out, or name the directories, to keep the expansion inside

@@ -17,8 +17,8 @@ import (
 //     niwa word or a run-time program word after it, or an assignment,
 //     function or coprocess before it) is denied by that rule whenever it
 //     was before, so none of them becomes none or an ask;
-//   - only a quiet program's line, with nothing before or after it, stops
-//     being denied, and at least one does.
+//   - only a quiet program's line, with nothing before it but a plain cd
+//     and nothing after it but &, stops being denied, and at least one does.
 func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 	quiet := []string{"cp", "mv", "rm -f", "ls -d", "cat", "grep -l x", "echo", "head", "du", "diff", "chmod 644"}
 	runners := []string{
@@ -29,10 +29,14 @@ func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 	}
 	globs := []string{"[!.]*", "*", "auth[!x]rity", "a*", "[Z-a]uthority", "'auth'*"}
 	tails := []string{`"$x"`, "bind-$X", `"$@"`}
-	sinks := []string{"", " | sh", " | bash -s", " > f; sh f", "; $X", " | xargs niwa", " && niwa authority check", " > >(sh)", " 2> >(sh)"}
-	// What comes before the command: an assignment that changes where it
-	// comes from or what it loads, or a function that takes its name.
-	prefixes := []string{"", "PATH=. ", "LD_PRELOAD=./x.so ", "PATH=.; ", "export PATH=.; ", "path=(. $path); ", `cp() { ./x "$@"; }; `, "coproc sh; "}
+	sinks := []string{"", " &", " | sh", " | bash -s", " > f; sh f", "; $X", " | xargs niwa", " && niwa authority check", " > >(sh)", " 2> >(sh)", " & sh", " & $X", " |& sh", " &> >(sh)"}
+	// What comes before the command: a plain cd, an assignment that changes
+	// where it comes from, what it loads or where cd goes, or a function
+	// that takes its name.
+	prefixes := []string{"", `cd "$D" && `, `cd "$D"; `, "PATH=. ", "LD_PRELOAD=./x.so ", "PATH=.; ", "export PATH=.; ", "path=(. $path); ", `cp() { ./x "$@"; }; `, "coproc sh; ", `CDPATH=.; cd "$D" && `, `cd() { sh; }; cd "$D" && `}
+	// Only these leave a quiet program's line unable to make a niwa line.
+	harmlessSink := map[string]bool{"": true, " &": true}
+	harmlessPrefix := map[string]bool{"": true, `cd "$D" && `: true, `cd "$D"; `: true}
 
 	type row struct {
 		line    string
@@ -45,7 +49,7 @@ func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 				for _, g := range globs {
 					for _, tl := range tails {
 						for _, s := range sinks {
-							rows = append(rows, row{line: pre + p + " " + g + " " + tl + s, harmful: !isQuiet || s != "" || pre != ""})
+							rows = append(rows, row{line: pre + p + " " + g + " " + tl + s, harmful: !isQuiet || !harmlessSink[s] || !harmlessPrefix[pre]})
 						}
 					}
 				}

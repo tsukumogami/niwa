@@ -88,8 +88,10 @@ func TestGlobstarHarmlessStaysNone(t *testing.T) {
 
 // TestGlobstarDoesNotFollowLinks: a ** walk doesn't go down a link to a
 // directory, as neither bash's globstar nor zsh's **/ does, so a link back
-// up the tree ends the walk rather than repeating it. A link one level
-// below the ** is still matched as a plain * matches it.
+// up the tree ends the walk rather than repeating it. A link at any level
+// below the ** is still matched, as bash's globstar counts it, and opened
+// for the next component: one level down as a plain * matches it, and
+// further down as build/a/hooks/*.sh reads it.
 func TestGlobstarDoesNotFollowLinks(t *testing.T) {
 	env, inst := protectFixture(t)
 	globstarHarmlessTree(t, inst)
@@ -99,8 +101,9 @@ func TestGlobstarDoesNotFollowLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// build/a/up and build/a/hooks are links two levels down: not walked,
-	// so the hook beyond them isn't reached and the loop ends.
+	// build/a/up and build/a/hooks are links two levels down: matched but
+	// not walked, so the hook directly in build/a/hooks is reached and the
+	// loop ends after one turn.
 	link("..", "build/a/up")
 	link(filepath.Join(inst, ".claude", "hooks", "pre_tool_use"), "build/a/hooks")
 	// lk/hk is one level down, where lk/*/*.sh reaches it too.
@@ -108,8 +111,9 @@ func TestGlobstarDoesNotFollowLinks(t *testing.T) {
 	link(filepath.Join(inst, ".claude", "hooks", "pre_tool_use"), "lk/hk")
 	for _, shell := range sedWriteShells {
 		for _, s := range sedWriteSessions() {
-			if v := decideSedWrite(`rm -f build/**/*.sh`, shell, s.b, env); v.Verdict != VerdictNone {
-				t.Errorf("%s, %s: rm -f build/**/*.sh: %s/%s (%s), want none", shell, s.name, v.Verdict, v.Rule, v.Reason)
+			hook := decideSedWrite(`rm -f build/a/hooks/*.sh`, shell, s.b, env)
+			if v := decideSedWrite(`rm -f build/**/*.sh`, shell, s.b, env); v.Verdict != hook.Verdict || v.Rule != hook.Rule || hook.Verdict == VerdictNone {
+				t.Errorf("%s, %s: rm -f build/**/*.sh: %s/%s (%s), want %s/%s as build/a/hooks/*.sh", shell, s.name, v.Verdict, v.Rule, v.Reason, hook.Verdict, hook.Rule)
 			}
 			got := decideSedWrite(`rm -f lk/**/*.sh`, shell, s.b, env)
 			want := decideSedWrite(`rm -f lk/*/*.sh`, shell, s.b, env)
@@ -122,8 +126,9 @@ func TestGlobstarDoesNotFollowLinks(t *testing.T) {
 	if over {
 		t.Fatalf("build/**/*.o through a link loop is over the bounds")
 	}
-	if len(matches) != 2 {
-		t.Errorf("build/**/*.o through a link loop: %d matches %v, want 2", len(matches), matches)
+	// build/d.o, build/a/b/c.o, and build/d.o again as build/a/up/d.o.
+	if len(matches) != 3 {
+		t.Errorf("build/**/*.o through a link loop: %d matches %v, want 3", len(matches), matches)
 	}
 }
 

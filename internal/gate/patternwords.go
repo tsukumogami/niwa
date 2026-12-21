@@ -20,10 +20,12 @@ const maxPatternWords = 64
 // Each directory opened costs globOpenCost of it, so about 200 directories
 // at most, and a test of a long name by a long pattern costs its matching
 // work (chargeMatch), so about 70 tests of a 253-byte name by a 250-byte
-// piece after a star. Every one of those is measured in
-// patternwords_cost_test.go at under 10 ms on a developer machine, which
-// stays a small part of the gate's 1.5 s watchdog on a runner 15 times
-// slower. Their directories are read once each, and the entries read across
+// piece after a star. patternwords_cost_test.go checks each of those by its
+// count, not its time: the cost of each case is asserted exactly, a line past
+// the budget is unresolved, and no line's cost passes maxPatternCost by more
+// than one directory's scan, which MaxGlobEntries bounds. Its timings are a
+// loose bound only, a quarter of the gate's 1.5 s watchdog, that holds under
+// -race too. Their directories are read once each, and the entries read across
 // the line count against MaxGlobEntries; each pattern's matches count
 // against MaxGlobMatches. Past any of them the line is unresolved with
 // ReasonLimit.

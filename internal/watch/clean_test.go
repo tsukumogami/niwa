@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -196,6 +197,11 @@ func TestCleanDropsInvisibleRanges(t *testing.T) {
 		{"Mongolian free variation selector four", 0x180f, 0x180f},
 		{"variation selectors", 0xfe00, 0xfe0f},
 		{"variation selectors supplement", 0xe0100, 0xe01ef},
+		{"unassigned default ignorables before the specials", 0xfff0, 0xfff8},
+		{"unassigned default ignorable before the language tag", 0xe0000, 0xe0000},
+		{"unassigned default ignorables between the language tag and the tags", 0xe0002, 0xe001f},
+		{"unassigned default ignorables after the tags", 0xe0080, 0xe00ff},
+		{"unassigned default ignorables after the variation selectors", 0xe01f0, 0xe0fff},
 	}
 	cleaners := map[string]func(string) string{"CleanTitle": CleanTitle, "CleanLine": CleanLine, "CleanDraft": CleanDraft}
 	for _, d := range drop {
@@ -217,5 +223,83 @@ func TestCleanDropsInvisibleRanges(t *testing.T) {
 				t.Errorf("number sign U+%04X: %s(%q) = %q, want it kept", r, name, in, got)
 			}
 		}
+	}
+}
+
+// The cleaner follows the standard's own tables: every code point in
+// Other_Default_Ignorable_Code_Point and Variation_Selector is dropped, and so
+// is every format character but the prepended concatenation marks, which are
+// kept. A table Go's unicode package grows in a later Unicode version is
+// covered with no change here.
+func TestCleanFollowsTheDefaultIgnorableTables(t *testing.T) {
+	cleaners := map[string]func(string) string{"CleanTitle": CleanTitle, "CleanLine": CleanLine, "CleanDraft": CleanDraft}
+	each := func(tab *unicode.RangeTable, f func(rune)) {
+		for _, r16 := range tab.R16 {
+			for r := rune(r16.Lo); r <= rune(r16.Hi); r += rune(r16.Stride) {
+				f(r)
+			}
+		}
+		for _, r32 := range tab.R32 {
+			for r := rune(r32.Lo); r <= rune(r32.Hi); r += rune(r32.Stride) {
+				f(r)
+			}
+		}
+	}
+	dropped := func(table string) func(rune) {
+		return func(r rune) {
+			if unicode.Is(unicode.Prepended_Concatenation_Mark, r) {
+				return
+			}
+			in := "a" + string(r) + "b"
+			for name, clean := range cleaners {
+				if got := clean(in); got != "ab" {
+					t.Errorf("%s U+%04X: %s(%q) = %q, want %q", table, r, name, in, got, "ab")
+				}
+			}
+		}
+	}
+	each(unicode.Other_Default_Ignorable_Code_Point, dropped("Other_Default_Ignorable_Code_Point"))
+	each(unicode.Variation_Selector, dropped("Variation_Selector"))
+	each(unicode.Cf, dropped("Cf"))
+	each(unicode.Prepended_Concatenation_Mark, func(r rune) {
+		in := "a" + string(r) + "1"
+		for name, clean := range cleaners {
+			if got := clean(in); got != in {
+				t.Errorf("prepended concatenation mark U+%04X: %s(%q) = %q, want it kept", r, name, in, got)
+			}
+		}
+	})
+}
+
+// A title or a line keeps at most maxMarks combining marks after each base
+// character, the stream-safe limit, so a stack of them can't paint over the
+// lines around it. A draft keeps them all.
+func TestCleanCapsStackedCombiningMarks(t *testing.T) {
+	acute := "\u0301"
+	marks := func(n int) string { return strings.Repeat(acute, n) }
+	for _, tc := range []struct {
+		name, in, want string
+	}{
+		{name: "thirty kept", in: "a" + marks(30) + "b", want: "a" + marks(30) + "b"},
+		{name: "past thirty dropped", in: "a" + marks(45) + "b", want: "a" + marks(30) + "b"},
+		{name: "each base counts afresh", in: "a" + marks(40) + "b" + marks(40), want: "a" + marks(30) + "b" + marks(30)},
+		{name: "marks with no base", in: marks(40) + "b", want: marks(30) + "b"},
+		{name: "mixed kinds of mark", in: "a" + strings.Repeat("\u0301\u0489\u0903", 15) + "b", want: "a" + strings.Repeat("\u0301\u0489\u0903", 10) + "b"},
+		{name: "a dropped rune doesn't start a new count", in: "a" + marks(20) + "\u200d" + marks(20) + "b", want: "a" + marks(30) + "b"},
+		{name: "an escape doesn't start a new count", in: "a" + marks(20) + "\x1b[1m" + marks(20) + "b", want: "a" + marks(30) + "b"},
+		{name: "a dropped newline doesn't start a new count", in: "a" + marks(20) + "\n" + marks(20) + "b", want: "a" + marks(30) + "b"},
+		{name: "an invalid byte is a base", in: "a" + marks(30) + "\xff" + marks(30), want: "a" + marks(30) + "\ufffd" + marks(30)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for name, clean := range map[string]func(string) string{"CleanTitle": CleanTitle, "CleanLine": CleanLine} {
+				if got := clean(tc.in); got != tc.want {
+					t.Errorf("%s kept %d marks of %d, want %d\n got %q\nwant %q", name, strings.Count(got, acute), strings.Count(tc.in, acute), strings.Count(tc.want, acute), got, tc.want)
+				}
+			}
+		})
+	}
+	zalgo := "a" + marks(200) + "\nb" + marks(200)
+	if got := CleanDraft(zalgo); got != zalgo {
+		t.Errorf("CleanDraft kept %d of %d marks; a draft isn't capped", strings.Count(got, acute), strings.Count(zalgo, acute))
 	}
 }

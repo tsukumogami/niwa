@@ -1689,7 +1689,16 @@ var zshLookupArrays = map[string]bool{
 // write to one of bash's lookup arrays, or, in the zsh walk, a keyed write
 // to one of zsh's (an element, a whole array or hash, read -A, declare -A,
 // or a nameref to it).
+//
+// Every caller is a write, so a keyed write to zsh's functions, which
+// defines a function of any name it sets (functions[cd]=:, functions+=(cd
+// :)), is also noted as a function that may stand for a mover
+// (moverDefined), whatever its key: a key known only at run time could be
+// cd, and one written out costs only a second walk.
 func (c *classifier) lookupName(name string, keyed bool) bool {
+	if c.zsh && keyed && name == "functions" {
+		c.moverDefined = true
+	}
 	return bashLookupArrays[name] || c.zsh && keyed && zshLookupArrays[name]
 }
 
@@ -6202,14 +6211,15 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 	return strings.Join(parts, sep), true
 }
 
-// cpLinks reports whether a cp's arguments ask for hard links: -l, or l
-// among combined short options (-al; what follows a t is -t's directory), or
-// --link or an abbreviation of it
-// down to --l, anywhere before a -- (GNU cp reads options after its
-// operands too). Its sources then share an inode with the new names, so a
-// later write through a link writes the source, and the sources count as
-// written, as ln's do. A non-literal argument before a -- may expand to -l,
-// so it counts as one.
+// cpLinks reports whether a cp's arguments ask for links in place of
+// copies: hard links (-l, --link or an abbreviation of it down to --l) or
+// symbolic ones (-s, --symbolic-link or an abbreviation of it down to --sy,
+// the shortest no other cp option shares), alone or among combined short
+// options (-al, -rs; what follows a t is -t's directory), anywhere before a
+// -- (GNU cp reads options after its operands too). The new names then lead
+// to the sources, so a later write through one writes the source, and the
+// sources count as written, as ln's do. A non-literal argument before a --
+// may expand to -l, so it counts as one.
 func cpLinks(rest []arg) bool {
 	for _, a := range rest {
 		if !a.literal {
@@ -6219,11 +6229,12 @@ func cpLinks(rest []arg) bool {
 		case a.val == "--":
 			return false
 		case strings.HasPrefix(a.val, "--"):
-			if name, _, _ := strings.Cut(a.val, "="); len(name) >= 3 && strings.HasPrefix("--link", name) {
+			name, _, _ := strings.Cut(a.val, "=")
+			if len(name) >= 3 && strings.HasPrefix("--link", name) || len(name) >= 4 && strings.HasPrefix("--symbolic-link", name) {
 				return true
 			}
 		case strings.HasPrefix(a.val, "-"):
-			if flags, _, _ := strings.Cut(a.val[1:], "t"); strings.Contains(flags, "l") {
+			if flags, _, _ := strings.Cut(a.val[1:], "t"); strings.ContainsAny(flags, "ls") {
 				return true
 			}
 		}
