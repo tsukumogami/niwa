@@ -150,6 +150,29 @@ func ParallelConfigWrite(p string, env PathEnv) bool {
 	return !ProtectedWrite(p, env)
 }
 
+// HomeUnreadParallel reports whether p is named like GNU parallel's
+// configuration under a home directory (a .parallel or .config/parallel
+// directory or what is in one, or a .parallelrc) while neither env.Home nor
+// env.AccountHome is an absolute path. ProtectedWrite builds that protection
+// from those homes, so with neither it can't place parallel's own: such a
+// write is unresolved rather than let through. p is matched as written and
+// with its links resolved; a relative p with no Cwd is matched as given.
+func HomeUnreadParallel(p string, env PathEnv) bool {
+	if p == "" || filepath.IsAbs(env.Home) || filepath.IsAbs(env.AccountHome) {
+		return false
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return parallelNamed(splitFold(filepath.Clean(p)))
+	}
+	for _, q := range append(resolved, written) {
+		if parallelNamed(splitFold(q)) {
+			return true
+		}
+	}
+	return false
+}
+
 // WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
 // wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
 // marker (on), its needed stamp, its records under sessions/ or its log. It
@@ -204,6 +227,22 @@ func ClaudeSessionWrite(p string, env PathEnv) string {
 		}
 	}
 	return ""
+}
+
+// sameSessionReason returns ClaudeSessionWrite's reason when every one of a
+// glob's matches gets that same reason, and "" when there are none or they
+// differ.
+func sameSessionReason(matches []string, env PathEnv) string {
+	if len(matches) == 0 {
+		return ""
+	}
+	r := ClaudeSessionWrite(matches[0], env)
+	for _, m := range matches[1:] {
+		if r == "" || ClaudeSessionWrite(m, env) != r {
+			return ""
+		}
+	}
+	return r
 }
 
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
@@ -272,10 +311,28 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts, full []string
-		stop := ""
+		stop, sessionReason := "", ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
-			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			// Past the bounds a glob $HOME places counts when its literal
+			// part is protected, or a name written after the glob is.
+			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e) || patternProtected(splitFold(filepath.Clean(w.Path))))
+			// Nor is it read more narrowly than with each ** as a single *,
+			// which may stay inside the bounds where the walk didn't.
+			if starred := starsOnly(w.Path); over && !hit && starred != w.Path {
+				if sm, sover := expandGlob(starred, e.Cwd); !sover {
+					matches = sm
+					if len(sm) == 0 && w.Name == "" {
+						matches = []string{unescapeGlob(starred)}
+					}
+				}
+			}
+			// With no match the shell leaves the pattern as written, its
+			// quotes removed, and a write through it makes a file of that
+			// name.
+			if !over && len(matches) == 0 && w.Name == "" {
+				matches = []string{unescapeGlob(w.Path)}
+			}
 			if w.Name != "" {
 				matches, e.Cwd = namesIn(w, matches), env.Cwd
 			}
@@ -289,6 +346,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
+			}
+			if hit && !over {
+				sessionReason = sameSessionReason(matches, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
@@ -338,11 +398,16 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			case named[w] && lifts == nil && full == nil:
 				op.Reason = ReasonParallelName
 			case !hasGlob(w.Path):
-				// A glob's matches may lie in several places, so it keeps
-				// the general reason.
 				op.Reason = ClaudeSessionWrite(w.Path, e)
+			default:
+				// A glob's matches may lie in several places: it gets a
+				// session directory's reason only when all of them lie in
+				// that one, and keeps the general reason otherwise.
+				op.Reason = sessionReason
 			}
 			out = append(out, op)
+		} else if HomeUnreadParallel(w.Path, e) {
+			out = append(out, shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.GateWrite}, Reason: ReasonHomeUnread, Dir: w.Dir, Via: w.Via})
 		}
 	}
 	return out
@@ -1291,8 +1356,21 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 
+// starsOnly returns p with each component that is ** alone written as *.
+func starsOnly(p string) string {
+	cs := strings.Split(p, string(filepath.Separator))
+	for i, c := range cs {
+		if c == "**" {
+			cs[i] = "*"
+		}
+	}
+	return strings.Join(cs, string(filepath.Separator))
+}
+
 // globBase is the directory the pattern p's first glob character is in, not
-// cleaned: . when it is in p's first component.
+// cleaned and with its escapes removed: . when it is in p's first component.
+// An escaped glob character counts as one, which can only give a directory
+// higher up.
 func globBase(p string) string {
 	i := strings.LastIndexByte(p[:strings.IndexAny(p, "*?[")], filepath.Separator)
 	switch {
@@ -1301,7 +1379,24 @@ func globBase(p string) string {
 	case i == 0:
 		return p[:1]
 	}
-	return p[:i]
+	return unescapeGlob(p[:i])
+}
+
+// unescapeGlob removes the backslash before each character a pattern
+// escapes, giving the name the shell reads for a part with no glob in it.
+// shellops escapes a glob word's quoted glob characters this way.
+func unescapeGlob(p string) string {
+	if !strings.Contains(p, `\`) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' && i+1 < len(p) {
+			i++
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
 }
 
 // expandGlob expands a glob path against the filesystem the way a shell
@@ -1334,25 +1429,32 @@ func HasDotDot(p string) bool {
 }
 
 // expandGlobPath expands one absolute pattern, its .. components kept in the
-// matches.
+// matches. A component that is ** alone is expanded by globstar.
 func expandGlobPath(pattern string) (matches []string, over bool) {
 	vol := filepath.VolumeName(pattern)
 	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := []string{vol + string(filepath.Separator)}
 	entries := 0
-	for _, c := range parts {
+	for i, c := range parts {
 		if c == "" || c == "." {
 			continue
 		}
 		var next []string
+		if c == "**" {
+			if cur, over = globstar(cur, &entries, i == len(parts)-1); over {
+				return nil, true
+			}
+			continue
+		}
 		if !hasGlob(c) {
+			c = unescapeGlob(c)
 			for _, d := range cur {
 				next = append(next, joinRaw(d, c))
 			}
 			cur = next
 			continue
 		}
-		fc := foldKey(c)
+		fc := shellops.GoPattern(foldKey(c))
 		for _, d := range cur {
 			list, err := os.ReadDir(d)
 			if err != nil {
@@ -1375,6 +1477,61 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 		cur = next
 	}
 	return cur, false
+}
+
+// globstar expands a component that is ** alone, for each directory in cur,
+// to that directory and the run of directories below it, none included:
+// what zsh's **/ reaches, and bash's with globstar set. The gate can't tell
+// whether globstar is set, and this reading is never narrower than * is.
+// Every entry directly in the directory counts, as * matches it, so a link
+// there is read as * reads it; below that only real directories count and
+// a link is never walked, as neither shell follows one. A trailing ** also
+// reaches every file below, as bash's globstar does (zsh reads it as *).
+// The walk shares the pattern's entry count, and is over past
+// MaxGlobEntries entries or MaxGlobMatches results.
+func globstar(cur []string, entries *int, last bool) (next []string, over bool) {
+	seen := map[string]bool{}
+	add := func(p string) bool {
+		if !seen[p] {
+			seen[p] = true
+			next = append(next, p)
+		}
+		return len(next) <= MaxGlobMatches
+	}
+	for _, d := range cur {
+		if !last && !add(d) {
+			return nil, true
+		}
+		level := []string{d}
+		for depth := 0; len(level) > 0; depth++ {
+			var below []string
+			for _, q := range level {
+				list, err := os.ReadDir(q)
+				if err != nil {
+					continue
+				}
+				// A trailing ** matches its directory only when it is one.
+				if depth == 0 && last && !add(q) {
+					return nil, true
+				}
+				*entries += len(list)
+				if *entries > MaxGlobEntries {
+					return nil, true
+				}
+				for _, e := range list {
+					p := joinRaw(q, e.Name())
+					if (depth == 0 || last || e.IsDir()) && !add(p) {
+						return nil, true
+					}
+					if e.IsDir() {
+						below = append(below, p)
+					}
+				}
+			}
+			level = below
+		}
+	}
+	return next, false
 }
 
 // linkCount returns a file's hard-link count from its platform stat record

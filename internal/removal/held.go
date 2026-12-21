@@ -127,7 +127,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	}
 	var storeErrs []string
 	if len(pending) > 0 && len(answers) > 0 {
-		held, errs := e.heldInStore(ctx, st, t, o, answers, commitsOf(pending))
+		held, errs := e.heldInStore(ctx, t, o, answers, commitsOf(pending))
 		storeErrs = errs
 		var still []ref
 		for _, rf := range pending {
@@ -332,26 +332,23 @@ func (e *Env) remoteRefs(ctx context.Context, st *store, url string) (lsRemoteRe
 }
 
 // heldInStore runs the checks that read objects, all of them in scratch
-// stores: it fetches the commits of every proof remote's tips into st, holds
-// each pending commit that is an ancestor of one, then, for the rest, fetches
-// each default branch whole into a second store, brings the rest in from the
-// unit as a pack and holds each one merge-tree finds merged by content.
+// stores: it has the commits of every proof remote's tips fetched into one,
+// holds each pending commit that is an ancestor of one, then, for the rest,
+// has each default branch fetched whole into a second store, brings the rest
+// in from the unit as a pack and holds each one merge-tree finds merged by
+// content. Either store may be one an earlier unit of the pass fetched from
+// the same remotes for the same ids (shared.go).
 // It returns the commits it found held and why any step couldn't run, which
 // keeps.
-func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOpts, answers []proofAnswer, pending []string) (map[string]bool, []string) {
+func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers []proofAnswer, pending []string) (map[string]bool, []string) {
 	held := map[string]bool{}
-	var errs []string
-	for _, a := range answers {
-		err := st.fetchCommits(ctx, a.pr.url, wantsOf(a.refs))
-		switch {
-		case errors.Is(err, errStoreCap), errors.Is(err, errStoreUnusable):
-			// The fetch was killed; nothing the store holds is trusted to
-			// be complete, so nothing is held through it.
-			return map[string]bool{}, append(errs, "scratch store unusable: "+err.Error())
-		case err != nil:
-			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its history: %v", err)))
-		}
+	// The commits of every listed ref, fetched from each proof remote: the
+	// pass's kept store when an earlier unit fetched the same (shared.go).
+	st, done, errs, failed := e.ancestryStore(ctx, answers)
+	if failed {
+		return held, errs
 	}
+	defer done()
 
 	ids := append([]string(nil), pending...)
 	for _, a := range answers {
@@ -401,43 +398,35 @@ func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOp
 	// merge by content runs in a second store that holds each default
 	// branch's whole history and nothing else: the only history merge-tree
 	// reads besides the unit's own commits, which packInto brings in. It is
-	// fetched only now, when some commit is left that ancestry didn't hold.
-	cst, err := e.newStore()
-	if err != nil {
-		return held, append(errs, "scratch store unusable: "+err.Error())
-	}
-	defer cst.remove()
-	for _, a := range answers {
-		var want []string
+	// fetched only now, when some commit is left that ancestry didn't hold,
+	// or is the pass's kept one, put back after this unit's use (shared.go).
+	wants := make([][]string, len(answers))
+	for i, a := range answers {
 		for _, r := range a.refs {
 			if r.Name == "HEAD" && types[r.OID] == "commit" {
-				want = append(want, r.OID)
-			}
-		}
-		err := cst.fetch(ctx, a.pr.url, want)
-		switch {
-		case errors.Is(err, errStoreCap):
-			return held, append(errs, "scratch store unusable: "+err.Error())
-		case err != nil:
-			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
-		}
-	}
-	if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
-		return held, append(errs, "scratch store unusable: "+err.Error())
-	}
-	for _, c := range rest {
-		for _, d := range defaults {
-			merged, err := cst.mergedByContent(ctx, d, c)
-			if err != nil {
-				errs = append(errs, "scratch store unusable: "+err.Error())
-				break
-			}
-			if merged {
-				held[c] = true
-				break
+				wants[i] = append(wants[i], r.OID)
 			}
 		}
 	}
+	e.withContentStore(ctx, answers, wants, &errs, func(cst *store) {
+		if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
+			errs = append(errs, "scratch store unusable: "+err.Error())
+			return
+		}
+		for _, c := range rest {
+			for _, d := range defaults {
+				merged, err := cst.mergedByContent(ctx, d, c)
+				if err != nil {
+					errs = append(errs, "scratch store unusable: "+err.Error())
+					break
+				}
+				if merged {
+					held[c] = true
+					break
+				}
+			}
+		}
+	})
 	return held, errs
 }
 
@@ -619,11 +608,60 @@ func (st *store) objectTypes(ctx context.Context, ids []string) (map[string]stri
 
 // isAncestorOfSome reports whether commit c is an ancestor of one of tips.
 // A rev-list pre-filter asks whether any tip reaches it at all, and
-// merge-base --is-ancestor then confirms it against one tip.
+// merge-base --is-ancestor then confirms it against one tip: the first of
+// the first maxConfirmTips tips that reaches it.
+//
+// The first tip is asked directly. Past it, the first tip that reaches c is
+// found with the pre-filter's own question asked of ever longer leading runs
+// of the tips (two, four, eight, and so on, then halving), so finding it costs
+// at most about a dozen git calls rather than one per tip tried. A clone with
+// many stale branches judged against many live tips otherwise starts
+// hundreds of git processes, which on a busy host is the whole of a pass's
+// time.
 func (st *store) isAncestorOfSome(ctx context.Context, c string, tips []string) (bool, error) {
 	if len(tips) == 0 {
 		return false, nil
 	}
+	ok, err := st.reachedBySome(ctx, c, tips)
+	if err != nil || !ok {
+		return false, err
+	}
+	confirm := tips
+	if len(confirm) > maxConfirmTips {
+		confirm = confirm[:maxConfirmTips]
+		if ok, err := st.reachedBySome(ctx, c, confirm); err != nil || !ok {
+			// Only a tip past the confirmation's bound reaches it: left
+			// unheld, as the bound says.
+			return false, err
+		}
+	}
+	// The first tip is asked directly, as most commits are reached by it.
+	code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, confirm[0])
+	if err != nil {
+		return false, err
+	}
+	if code == 0 {
+		return st.confirmChain(ctx, c, confirm[0])
+	}
+	first, err := st.firstReaching(ctx, c, confirm, 1)
+	if err != nil {
+		return false, err
+	}
+	code, err = st.exitOf(ctx, "merge-base", "--is-ancestor", c, confirm[first])
+	if err != nil {
+		return false, err
+	}
+	if code != 0 {
+		// rev-list and merge-base disagree about the same history: confirm
+		// against each tip in turn instead, as the search would have found.
+		return st.confirmEach(ctx, c, confirm)
+	}
+	return st.confirmChain(ctx, c, confirm[first])
+}
+
+// reachedBySome asks whether some tip in tips reaches commit c: a rev-list of
+// c that excludes every tip lists nothing exactly when one of them does.
+func (st *store) reachedBySome(ctx context.Context, c string, tips []string) (bool, error) {
 	cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-list", "--max-count=1", "--stdin")
 	if err != nil {
 		return false, err
@@ -638,32 +676,69 @@ func (st *store) isAncestorOfSome(ctx context.Context, c string, tips []string) 
 	if err != nil {
 		return false, fmt.Errorf("walking the proof remote's history: %v", err)
 	}
-	if len(bytes.TrimSpace(out)) > 0 {
-		// Some commit reachable from c is reachable from no tip, c itself.
-		return false, nil
-	}
-	for i, tip := range tips {
-		if i == maxConfirmTips {
+	// Some commit reachable from c is reachable from no tip: c itself.
+	return len(bytes.TrimSpace(out)) == 0, nil
+}
+
+// firstReaching is the index of the first tip that reaches c, given that one
+// of tips does and none of the first known do. Whether a leading run of the
+// tips reaches c only turns from no to yes as the run grows, so the run's
+// length is doubled until it does and then bisected.
+func (st *store) firstReaching(ctx context.Context, c string, tips []string, known int) (int, error) {
+	// lo is a run length known not to reach c, hi one known to.
+	lo, hi := known, len(tips)
+	for n := 2 * max(known, 1); n < len(tips); n *= 2 {
+		ok, err := st.reachedBySome(ctx, c, tips[:n])
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			hi = n
 			break
 		}
+		lo = n
+	}
+	for hi-lo > 1 {
+		mid := lo + (hi-lo)/2
+		ok, err := st.reachedBySome(ctx, c, tips[:mid])
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return hi - 1, nil
+}
+
+// confirmEach confirms c against each tip in turn, the first that reaches it
+// deciding.
+func (st *store) confirmEach(ctx context.Context, c string, tips []string) (bool, error) {
+	for _, tip := range tips {
 		code, err := st.exitOf(ctx, "merge-base", "--is-ancestor", c, tip)
 		if err != nil {
 			return false, err
 		}
 		if code == 0 {
-			// The answer rests on the commits from tip down to c; each is
-			// re-hashed before it counts (verifyObjects).
-			chain, err := st.ancestryPath(ctx, c, tip)
-			if err != nil {
-				return false, err
-			}
-			if err := st.verifyObjects(ctx, append(chain, c)); err != nil {
-				return false, err
-			}
-			return true, nil
+			return st.confirmChain(ctx, c, tip)
 		}
 	}
 	return false, nil
+}
+
+// confirmChain re-hashes the commits from tip down to c, which the answer
+// rests on, before it counts (verifyObjects).
+func (st *store) confirmChain(ctx context.Context, c, tip string) (bool, error) {
+	chain, err := st.ancestryPath(ctx, c, tip)
+	if err != nil {
+		return false, err
+	}
+	if err := st.verifyObjects(ctx, append(chain, c)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ancestryPath lists the commits on a path from tip down to c, c excluded:

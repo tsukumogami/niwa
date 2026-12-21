@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -18,14 +19,24 @@ const (
 	// unioned, since the host shell is zsh on macOS and usually bash on
 	// Linux.
 	dialectHost dialect = iota
+	// dialectBash is bash's grammar for text a shell other than bash runs
+	// (sh, dash, ksh and the rest) or one the walker can't name.
 	dialectBash
 	dialectZsh
+	// dialectBashOnly is bash's grammar for text bash itself runs. It
+	// differs from dialectBash only in a redirect's number (onStdin).
+	dialectBashOnly
 )
 
 // classifier holds the state of one Classify call.
 type classifier struct {
 	opts Options
 	zsh  bool // the walk is in zsh's grammar
+	// bash: the walk is in text bash itself parses: dialectBashOnly, or
+	// the bash reading of the line or of text the shell around it runs
+	// (eval, an alias) while that shell is bash. Only there is a number of
+	// two or more digits before a redirect another descriptor (onStdin).
+	bash bool
 	// probing: the walk is a probe (probeWrites), where a shell's -c text
 	// sees its positional parameters bound to the words after it, and a
 	// positional parameter nothing binds, or a variable read fills, stands
@@ -67,6 +78,10 @@ type classifier struct {
 	// redirectGlobs are the output redirects whose target is a glob
 	// pattern (Result.RedirectGlobs).
 	redirectGlobs []WriteTarget
+	// xpats maps a literal word to the pattern zsh's EXTENDED_GLOB makes
+	// of it (arg.xpat), for addWrite: a write target is also written
+	// through that pattern, as a glob target the gate expands.
+	xpats map[string]string
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -194,11 +209,33 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// readPWD and pwdUnsure are readHome and homeUnsure for $PWD (withPWD,
+	// noteHome).
+	readPWD   bool
+	pwdUnsure bool
+	// funcBodies holds the body of each function the line defines, as last
+	// defined, and funcFed the bodies being walked again for a call that
+	// reads standard input (feedFunc). funcFedWith holds each input and
+	// directory a body has been walked with already, and what that walk
+	// read and defined (fedWalk). Both go by the body, not the name, as a
+	// name defined again holds another body. fedStack holds the walks in
+	// progress, innermost last.
+	funcBodies  map[string]*syntax.Stmt
+	funcFed     map[*syntax.Stmt]bool
+	funcFedWith map[fedMemo]*fedWalk
+	fedStack    []*fedWalk
+	// pipeOut is what the pipeline pipeOutOf writes, handed up by
+	// walkBinary to the | whose left side it is, so that | doesn't work it
+	// out again from the first stage on.
+	pipeOutOf *syntax.BinaryCmd
+	pipeOut   *stdin
 }
 
 func newClassifier(opts Options) *classifier {
 	c := &classifier{
-		opts:        opts,
+		opts: opts,
+		// The line's bash reading is the bash host's.
+		bash:        true,
 		opSeen:      map[string]bool{},
 		scripts:     map[string]bool{},
 		relWF:       map[string]bool{},
@@ -282,6 +319,15 @@ func (c *classifier) charge(n int) bool {
 		c.tripped = true
 	}
 	return !c.tripped
+}
+
+// handOn counts the words a wrapper or runner hands on to be classified as a
+// command of their own, and reports whether the budget still holds. Each
+// level of a chain (nice nice ..., npx npx ...) classifies the rest of the
+// line again, so a long chain runs the budget out rather than taking time
+// it never counts.
+func (c *classifier) handOn(words []arg) bool {
+	return c.charge(len(words))
 }
 
 // copy, child and remoteCopy build a new scope from sc and charge the step
@@ -955,7 +1001,7 @@ func (s *scope) lookup(name string) (string, bool) {
 func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, via string) {
 	outer := c.noHelp
 	c.noHelp = true
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 	c.noHelp = outer
 }
 
@@ -963,13 +1009,22 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 // the line itself, eval, sh -c and the like. The help shortcuts stay as
 // the caller has them (off still, when an outer route turned them off).
 func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int, via string) {
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 }
 
-// walkText parses text in the given dialect and walks every reading. It
-// leaves noHelp as it finds it: callers use classifyText or
-// classifyExact, never walkText.
-func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
+// classifyExactIn is classifyExact for text whose standard input is in: a
+// shell's -c text or eval's text, whose commands inherit the input of the
+// command that runs them. The first reads it and each later one what may
+// be left (walkStmtsIn).
+func (c *classifier) classifyExactIn(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
+	c.walkText(text, d, sc, depth, via, in)
+}
+
+// walkText parses text in the given dialect and walks every reading, with
+// standard input in (nil for none known). It leaves noHelp as it finds
+// it: callers use classifyText, classifyExact or classifyExactIn, never
+// walkText.
+func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() {
 		return
 	}
@@ -979,10 +1034,10 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	// Text a command runs (eval, alias text, a trap) isn't part of the
 	// && list that command is on: its own moves aren't the list's.
-	// Nor is it a path on the line, where $HOME is read.
-	outerChain, outerHome := c.chain, c.readHome
-	c.chain, c.readHome = nil, false
-	defer func() { c.chain, c.readHome = outerChain, outerHome }()
+	// Nor is it a path on the line, where $HOME and $PWD are read.
+	outerChain, outerHome, outerPWD := c.chain, c.readHome, c.readPWD
+	c.chain, c.readHome, c.readPWD = nil, false, false
+	defer func() { c.chain, c.readHome, c.readPWD = outerChain, outerHome, outerPWD }()
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
@@ -991,8 +1046,12 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	startLead, endLead := c.lead, true
 	defer func() { c.lead = endLead && c.lead }()
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
-		outer := c.zsh
+		outer, outerBash := c.zsh, c.bash
 		c.zsh = zsh
+		// Host text runs in the shell around it, so its bash reading is
+		// bash's only while that shell is.
+		c.bash = !zsh && (d == dialectBashOnly || d == dialectHost && outerBash)
+		defer func() { c.bash = outerBash }()
 		c.lead = startLead
 		defer func() { endLead = endLead && c.lead }()
 		if depth == 0 && via == "" {
@@ -1010,15 +1069,47 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// Read before the walk, so a definition anywhere in the text counts,
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
-		c.walkStmts(f.Stmts, sc, depth, via)
+		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
+	// both walks two readings of the text, first and then f, the one what
+	// follows the text sees.
+	both := func(first *syntax.File, firstZsh bool, f *syntax.File) {
+		// A write the first reading marks up the chain (HOME, PWD,
+		// OLDPWD, see noteWrite) reaches what follows the text, not the
+		// second reading's start, where a ~ or cd - before the write still
+		// reads as it would.
+		hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		// Each reading starts from the functions defined before the text:
+		// the first reading's definitions are bodies of its own parse,
+		// which the second must not call before it defines its own. What
+		// follows the text sees the second reading's.
+		bodies := maps.Clone(c.funcBodies)
+		walk(first, firstZsh, c.copy(sc))
+		c.funcBodies = bodies
+		zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
+		walk(f, false, sc)
+		sc.homeWritten = sc.homeWritten || zh
+		sc.pwdWritten = sc.pwdWritten || zp
+		sc.oldWritten = sc.oldWritten || zo
+		sc.stackWritten = sc.stackWritten || zs
+	}
 	switch d {
-	case dialectBash:
+	case dialectBash, dialectBashOnly:
 		f, err := parse(text, syntax.LangBash)
 		if err != nil {
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
+		}
+		if d == dialectBash && hasNumberWord(f) {
+			// sh is dash on some hosts, and dash, ash, posh and mksh take
+			// one digit before a redirect (splitNumberWords): read the
+			// text as they do too.
+			if df, err := parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
+				both(df, false, f)
+				return
+			}
 		}
 		walk(f, false, sc)
 	case dialectZsh:
@@ -1027,25 +1118,17 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
 		}
+		splitNumberWords(f)
 		walk(f, true, sc)
 	default:
 		zf, zerr := parse(text, syntax.LangZsh)
 		bf, berr := parse(text, syntax.LangBash)
+		if zerr == nil {
+			splitNumberWords(zf)
+		}
 		switch {
 		case zerr == nil && berr == nil:
-			// A write the zsh reading marks up the chain (HOME, PWD,
-			// OLDPWD, see noteWrite) reaches what follows the text, not
-			// the bash reading's start, where a ~ or cd - before the write
-			// still reads as it would.
-			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			walk(zf, true, c.copy(sc))
-			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
-			walk(bf, false, sc)
-			sc.homeWritten = sc.homeWritten || zh
-			sc.pwdWritten = sc.pwdWritten || zp
-			sc.oldWritten = sc.oldWritten || zo
-			sc.stackWritten = sc.stackWritten || zs
+			both(zf, true, bf)
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -1099,13 +1182,26 @@ func hasEdgeBrace(f *syntax.File) bool {
 }
 
 func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via string) {
+	c.walkStmtsIn(stmts, sc, depth, via, nil)
+}
+
+// walkStmtsIn is walkStmts for a list whose standard input is in (nil for
+// none known): that of the group, subshell, loop or branch they make up, of
+// a process substitution, or of the text eval runs. The first statement
+// reads it; each later one reads whatever the earlier ones left (restOf):
+// literal text marked partial, which a reader takes both as that text and
+// as unknown text.
+func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
-	for _, s := range stmts {
+	for i, s := range stmts {
 		if c.tripped {
 			return
 		}
-		c.walkStmt(s, sc, depth, via, nil)
+		if i == 1 {
+			in = restOf(in)
+		}
+		c.walkStmt(s, sc, depth, via, fromBody(in))
 		if execRedirect(s) {
 			// exec >f sends every later command's output to f.
 			c.captured++
@@ -1145,9 +1241,84 @@ func plainAndList(b *syntax.BinaryCmd) bool {
 type stdin struct {
 	text    string
 	literal bool
+	// known, when literal is false, is the text of the inputs the walker
+	// does know in zsh's joined inputs (stmtStdin): the command reads it as
+	// well as text the walker can't know, so a reader flags the unknown
+	// text and reads this too.
+	known string
+	// inherited: in one shell's reading the command reads the input it
+	// inherited rather than this, as with a number of two or more digits
+	// before the only input redirect (stmtStdin). A reader whose inherited
+	// input is text the walker can't know (cat's) reads both.
+	inherited bool
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
+	// partial: the command reads some part of text, all of it or none
+	// (restOf). A reader of literal text walks it and also counts the read
+	// as unresolved, so the line gets both readings.
+	partial bool
+	// body: the input reached this command from the group, loop or other
+	// body around it (walkStmtsIn), not from a pipe into it or a
+	// compound's own redirects. zsh's pipe is an input redirect of the
+	// command it feeds, so a command in a body starts with its own
+	// redirect list, and an input redirect there replaces this input
+	// rather than joining it (stmtStdin).
+	body bool
+}
+
+// fedByPipe is in as the command a pipe feeds reads it: not from a body,
+// whatever stage before it passed it on.
+func fedByPipe(in *stdin) *stdin {
+	if in == nil || !in.body {
+		return in
+	}
+	fed := *in
+	fed.body = false
+	return &fed
+}
+
+// fromBody is in as the commands of a body read it (stdin.body).
+func fromBody(in *stdin) *stdin {
+	if in == nil || in.body {
+		return in
+	}
+	marked := *in
+	marked.body = true
+	return &marked
+}
+
+// restOf is what a command reads after an earlier one in the same group
+// read from in: some part of it, or nothing, which isn't known. Literal
+// text is kept, marked partial: the command may read all of it, as when
+// the earlier one reads nothing (true; sh), or only a part, which counts as
+// unknown text, so a reader gets both readings and neither can make the
+// line looser than the other. Names a find prints are still under its
+// paths, and input known to be empty stays empty.
+func restOf(in *stdin) *stdin {
+	if in == nil || (in.literal && in.text == "") {
+		return in
+	}
+	if in.literal {
+		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths, body: in.body}
+	}
+	return &stdin{literal: false, findPaths: in.findPaths, body: in.body}
+}
+
+// timeProgramStmt returns the statement after time read as the time program
+// runs it, or nil when that reading adds nothing. Bash's time keyword takes
+// only -p, so time -v cmd runs a program named -v there. Where time is the
+// program instead (sh, dash, a shell without the keyword), -v and the rest
+// are its options and cmd is what it runs.
+func timeProgramStmt(s *syntax.Stmt) *syntax.Stmt {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || !strings.HasPrefix(call.Args[0].Lit(), "-") {
+		return nil
+	}
+	word := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: "time"}}}
+	alt := *s
+	alt.Cmd = &syntax.CallExpr{Assigns: call.Assigns, Args: append([]*syntax.Word{word}, call.Args...)}
+	return &alt
 }
 
 // walkStmt walks one statement. in is the standard input a pipeline feeds
@@ -1172,12 +1343,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
-	c.sweep(s, sc, depth, via)
+	c.sweep(s, sc, depth, via, in)
 
 	// Redirects: write targets and here-documents.
 	for _, r := range s.Redirs {
-		// stdinFd: the redirect is on standard input (no number, or 0).
-		stdinFd := r.N == nil || r.N.Value == "0"
 		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
 			// {NAME}>f sets NAME to the descriptor bash opens.
 			c.noteHome(strings.Trim(r.N.Value, "{}"))
@@ -1193,27 +1362,16 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				} else if info.glob {
 					c.braceRedirect(r.Word, sc, via)
+				} else if info.baseLit {
+					// > "$D"/s.sh: the file name is known, its directory
+					// isn't.
+					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
-			}
-			if r.Op == syntax.RdrInOut && stdinFd {
-				// <> opens the file for reading too: its contents aren't
-				// known.
-				in = &stdin{literal: false}
+				c.pwdRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.DplIn:
-			// <&N reads standard input from another descriptor, whose
-			// text the walker doesn't follow; <&- closes it and <&0
-			// changes nothing.
-			if stdinFd && r.Word != nil {
-				switch v, info := c.wordValue(r.Word, sc); {
-				case info.literal && v == "-":
-					in = &stdin{literal: true}
-				case info.literal && v == "0":
-				default:
-					in = &stdin{literal: false}
-				}
-			}
+			// Standard input from another descriptor: stmtStdin.
 		case syntax.DplOut:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
@@ -1224,28 +1382,20 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				} else if info.glob {
 					// >& with a word that isn't a descriptor is &>.
 					c.braceRedirect(r.Word, sc, via)
+				} else if info.baseLit && strings.Contains(v, "/") {
+					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, s, sc, depth, via)
 			}
-		case syntax.Hdoc, syntax.DashHdoc:
-			if r.Hdoc != nil {
-				v, info := c.heredocValue(r)
-				in = &stdin{text: v, literal: info.literal}
-			} else {
-				in = &stdin{text: "", literal: true}
-			}
-		case syntax.WordHdoc:
-			if r.Word != nil {
-				v, info := c.wordValue(r.Word, sc)
-				in = &stdin{text: v + "\n", literal: info.literal}
-			}
-		case syntax.RdrIn:
-			// Input from a file: its contents aren't known.
-			in = &stdin{literal: false, text: ""}
+		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrIn:
+			// Here-documents, here-strings and input files: stmtStdin.
 		default:
 			c.unmodelled(sc, via)
 		}
 	}
+	// What the command reads, after its own input redirects.
+	in = c.stmtStdin(s, sc, in)
 
 	// A compound command whose output is redirected sends everything its
 	// body writes there.
@@ -1323,23 +1473,29 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
-		c.walkStmts(cmd.Stmts, sc, depth, via)
+		c.walkStmtsIn(cmd.Stmts, sc, depth, via, in)
 	case *syntax.Subshell:
-		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
+		c.walkStmtsIn(cmd.Stmts, c.copy(sc), depth, via, in)
+	// A compound command reading a pipe or a redirect passes it on: the
+	// first command it runs reads it, and any other reads what was left
+	// (restOf). A loop runs its commands again, so every one in it reads
+	// what was left.
 	case *syntax.IfClause:
+		first := in
 		for cl := cmd; cl != nil; cl = cl.Else {
 			c.cond++
-			c.walkStmts(cl.Cond, sc, depth, via)
+			c.walkStmtsIn(cl.Cond, sc, depth, via, first)
 			c.cond--
-			c.walkStmts(cl.Then, sc, depth, via)
+			first = restOf(in)
+			c.walkStmtsIn(cl.Then, sc, depth, via, first)
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
 		c.loop(sc, func(sc *scope) {
 			c.cond++
-			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.walkStmtsIn(cmd.Cond, sc, depth, via, restOf(in))
 			c.cond--
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.ForClause:
 		// The word list (in the statement's sweep) and a C-style loop's
@@ -1365,15 +1521,21 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				// walker doesn't read as it.
 				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.RepeatClause:
 		c.loop(sc, func(sc *scope) {
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.CaseClause:
-		for _, it := range cmd.Items {
-			c.walkStmts(it.Stmts, sc, depth, via)
+		// One arm runs: its first command reads the input. An arm a ;& or
+		// ;;& falls into reads what was left.
+		for i, it := range cmd.Items {
+			arm := in
+			if i > 0 && cmd.Items[i-1].Op != syntax.Break {
+				arm = restOf(in)
+			}
+			c.walkStmtsIn(it.Stmts, sc, depth, via, arm)
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
@@ -1401,6 +1563,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.defining = append(append([]string(nil), saved...), names...)
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
 			c.defining = saved
+			for _, n := range names {
+				c.bindFunc(n, cmd.Body)
+			}
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
@@ -1422,14 +1587,17 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
-			c.walkStmts(cmd.Try.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Try.Stmts, sc, depth, via, in)
 		}
 		if cmd.Always != nil {
-			c.walkStmts(cmd.Always.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Always.Stmts, sc, depth, via, restOf(in))
 		}
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
 			c.walkStmt(cmd.Stmt, sc, depth, via, in)
+			if alt := timeProgramStmt(cmd.Stmt); alt != nil {
+				c.walkStmt(alt, sc, depth, via, in)
+			}
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
@@ -1738,9 +1906,26 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
 		c.captured++
+		c.pipeOutOf = nil
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
 		c.captured--
-		out := c.pipeOutput(b.X, sc, in)
+		// The parser nests a pipeline to the left: when the left side is a
+		// pipeline its walk just worked out what it writes, from the same
+		// scope and input, and handed it up. Otherwise (a walk cut short)
+		// it is worked out here.
+		var out *stdin
+		if xb, ok := b.X.Cmd.(*syntax.BinaryCmd); ok && xb == c.pipeOutOf && c.pipeOut != nil {
+			out = c.pipeOut
+		} else {
+			out = c.pipeOutput(b.X, sc, in)
+		}
+		c.pipeOutOf, c.pipeOut = nil, nil
+		// The last stage is the command this pipe feeds, whatever body the
+		// pipeline is in (stdin.body).
+		out = fedByPipe(out)
+		// What this pipeline writes, for a | above it, from the scope as it
+		// stands before the last stage's walk.
+		mine := c.pipeOutput(b.Y, sc, out)
 		last := c.copy(sc)
 		c.walkStmt(b.Y, last, depth, via, out)
 		// zsh runs a pipeline's last command in this shell (bash does
@@ -1751,12 +1936,15 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()
 		}
+		c.pipeOutOf, c.pipeOut = b, mine
 	default:
 		// The left of && and || is a condition: a list there is no chain.
+		// Inside a group reading a pipe (| (cd d && sh)), the right side
+		// reads what the left left.
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
-		c.walkStmt(b.Y, sc, depth, via, nil)
+		c.walkStmt(b.Y, sc, depth, via, restOf(in))
 	}
 }
 
@@ -1831,7 +2019,7 @@ var prefixWords = map[string]bool{"command": true, "builtin": true, "exec": true
 // (>&3).
 func stdoutRedirected(rs []*syntax.Redirect) bool {
 	for _, r := range rs {
-		if r.N != nil && r.N.Value != "1" {
+		if !fdIs(r.N, "1", "1") {
 			continue
 		}
 		switch r.Op {
@@ -1866,12 +2054,75 @@ func execRedirect(s *syntax.Stmt) bool {
 // the paths it searches (findPaths), and a filter stage after it (sort,
 // grep, head, tee, ...) passes them on: in is what the stage reads.
 func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+	// walkBinary hands each pipeline's output up to the | above it, so this
+	// runs once per stage. Where a walk was cut short it goes back through
+	// the earlier stages: each stage, whatever its kind, and each stage's
+	// words are counted, and once the budget trips nothing more is worked
+	// out.
+	if c.tripped || !c.step() {
+		return &stdin{literal: false}
+	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
+	}
+	// A subshell or group writes what its commands write, as far as a
+	// find's names go: find .claude | (sort; true) | xargs rm removes under
+	// .claude. The first command reads the input and a later one what was
+	// left (restOf), which still holds the find's names. Each path is kept
+	// once: two filters passing the same names on would otherwise double
+	// the list at every such stage. Its text is left unknown. Each inner
+	// call charges its own step.
+	var inner []*syntax.Stmt
+	switch g := s.Cmd.(type) {
+	case *syntax.Subshell:
+		inner = g.Stmts
+	case *syntax.Block:
+		inner = g.Stmts
+	}
+	if len(inner) > 0 && len(s.Redirs) == 0 {
+		var paths []arg
+		seen := map[arg]bool{}
+		read := in
+		for _, st := range inner {
+			if c.tripped {
+				return &stdin{literal: false}
+			}
+			for _, p := range c.pipeOutput(st, sc, read).findPaths {
+				if !seen[p] {
+					seen[p] = true
+					paths = append(paths, p)
+				}
+			}
+			read = restOf(in)
+		}
+		return &stdin{literal: false, findPaths: paths}
 	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return &stdin{literal: false}
+	}
+	if !c.charge(len(call.Args)) {
+		return &stdin{literal: false}
+	}
+	// A brace expansion can make many words of one, and the stage's walk
+	// has expanded them once already. Where the command name alone says
+	// what the stage writes (it is literal, has no brace or backslash of
+	// its own, since the raw text of \grep or fin\d names nothing here,
+	// and isn't one whose words make its output below), the words aren't
+	// expanded again: a filter fed by a find passes on the find's paths,
+	// and anything else writes unknown text, as it would after expanding.
+	if braceWords(c, call.Args, sc) {
+		name := ""
+		if lit := call.Args[0].Lit(); lit != "" && !strings.ContainsAny(lit, "{}\\") {
+			name = foldName(path.Base(lit))
+		}
+		switch {
+		case name == "" || pipeOutputWords[name]:
+		case pipeFilters[name] && in != nil && len(in.findPaths) > 0:
+			return &stdin{literal: false, findPaths: in.findPaths}
+		default:
+			return &stdin{literal: false}
+		}
 	}
 	argv := c.evalArgs(call.Args, sc)
 	if len(argv) == 0 || !argv[0].literal {
@@ -1915,7 +2166,24 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	case "find", "gfind":
 		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
-		if len(argv) == 1 {
+		if len(argv) == 1 && readOwnStdin && readsHeredoc(s, c.zsh, c.bash) {
+			// cat prints what it reads: the last input redirect, or under
+			// zsh every input (stmtStdin).
+			out := c.stmtStdin(s, sc, in)
+			if out == nil || !out.inherited {
+				return out
+			}
+			// In one shell's reading cat prints its own input, which the
+			// walker can't know, so it stands with the redirect's text.
+			known := out.known
+			if out.literal {
+				known = out.text
+			}
+			return &stdin{literal: false, known: known, findPaths: out.findPaths}
+		}
+		// A here-document on another descriptor isn't what cat prints:
+		// such a cat reads as one with none.
+		if len(argv) == 1 && !readOwnStdin {
 			for _, r := range s.Redirs {
 				if (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil {
 					v, info := c.heredocValue(r)
@@ -1929,6 +2197,23 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		}
 	}
 	return &stdin{literal: false}
+}
+
+// pipeOutputWords are the commands whose words pipeOutput reads to work out
+// what they write: the text echo, print and printf write, the paths a find
+// prints names under, and cat's here-document.
+var pipeOutputWords = map[string]bool{
+	"echo": true, "print": true, "printf": true, "find": true, "gfind": true, "cat": true,
+}
+
+// braceWords reports whether any of words holds an active brace expansion.
+func braceWords(c *classifier, words []*syntax.Word, sc *scope) bool {
+	for _, w := range words {
+		if v, active, _ := c.wordParts(w, sc); hasBraceExpansion(v, active) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainPrintfFormat reports whether printf prints format as it stands, apart
@@ -1945,7 +2230,9 @@ func plainPrintfFormat(format string) bool {
 // words: arguments, assignment values, redirect targets, unquoted
 // here-document bodies, case subjects and patterns, loop words, arithmetic
 // and test expressions. Nested statements are left to the structural walk.
-func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
+// in is the statement's own standard input; a process substitution's
+// commands read what procSubstInput gives them.
+func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	visit := func(n syntax.Node) bool {
 		if c.tripped || !c.step() {
 			return false
@@ -1959,8 +2246,12 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			c.captured--
 			return false
 		case *syntax.ProcSubst:
+			var feed *stdin
+			if readProcSubstInput {
+				feed = c.procSubstInput(s, x, sc, in)
+			}
 			c.captured++
-			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.walkStmtsIn(x.Stmts, c.copy(sc), depth, via, feed)
 			c.captured--
 			return false
 		case *syntax.ParamExp:
@@ -2720,7 +3011,20 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 
 // arg is one evaluated word.
 type arg struct {
-	val     string
+	val string
+	// pat, for a glob, is val as a pattern: every glob character the shell
+	// doesn't read as one (quoted or escaped on the line) is backslashed,
+	// so a matcher reads [\!s] as the set {!, s} and \* as a star. Only
+	// what expands the glob or matches it against a name reads it
+	// (patterns, a redirect target, globCouldBe, globCouldBeGraphQL);
+	// every other reader gets val, the text the shell hands on.
+	pat string
+	// xpat, for a word that is a glob only through zsh's EXTENDED_GLOB
+	// operators (HEAD~1, .claude/settings.json~x, gi^x), is the pattern it
+	// is with the option on; the word itself stays literal, as it is with
+	// the option off. A program name (walkCall, scriptOperand) and a write
+	// target (addWrite, through classifier.xpats) read it too.
+	xpat    string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
 	tilde   bool // see wordInfo.tilde
@@ -2840,7 +3144,7 @@ func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
 				c.tildeUnresolved(sc, pickVia(via, a.via))
 			}
 		case a.glob && a.val != "" && !strings.Contains(a.val, NonLiteral):
-			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.val, Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
+			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
 		case brace && a.literal && a.val != "":
 			c.addContentWrite(a.val, sc, pickVia(via, a.via))
 		}
@@ -2889,6 +3193,12 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 		if !c.grow(0, total) {
 			alts, ok = nil, false
 		}
+		// Each word it makes is work as well: a long pipeline of stages
+		// that each fan out runs the step budget out rather than taking
+		// time it never counts.
+		if ok && !c.charge(len(alts)) {
+			alts, ok = nil, false
+		}
 	}
 	switch {
 	case ok:
@@ -2902,15 +3212,61 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 				// {a,"$x"} the shell still makes the word a.
 				own.literal = true
 			}
-			out = append(out, finishArg(a.s, a.active, own, c.zsh))
+			out = append(out, c.noteXpat(finishArg(a.s, a.active, own, c.zsh)))
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
 		out = append(out, arg{val: v, glob: true, tilde: info.tilde, via: info.via})
 	default:
-		out = append(out, finishArg(v, active, info, c.zsh))
+		out = append(out, c.noteXpat(finishArg(v, active, info, c.zsh)))
 	}
 	return out
+}
+
+// noteXpat records a's EXTENDED_GLOB pattern, if it has one, for addWrite,
+// and returns a.
+func (c *classifier) noteXpat(a arg) arg {
+	if a.xpat != "" && a.literal {
+		if c.xpats == nil {
+			c.xpats = map[string]string{}
+		}
+		c.xpats[a.val] = a.xpat
+	}
+	return a
+}
+
+// mustMatch makes a pattern that holds no wildcard (the x of x~y) one that
+// still names its file only when the file exists, by setting its last
+// character in brackets: the gate expands a glob target against the
+// filesystem and reads one that matches nothing as the word written, which
+// for zsh is the word as typed (NO_NOMATCH) or no command at all (NOMATCH),
+// never the stem.
+func mustMatch(p string) string {
+	if hasActiveGlob(p) || p == "" {
+		return p
+	}
+	last := p[len(p)-1]
+	if len(p) > 1 && p[len(p)-2] == '\\' {
+		return p
+	}
+	if 'a' <= last && last <= 'z' || 'A' <= last && last <= 'Z' || '0' <= last && last <= '9' || last == '.' || last == '_' || last == '-' {
+		return p[:len(p)-1] + "[" + string(last) + "]"
+	}
+	return p
+}
+
+// hasActiveGlob reports a *, ? or [ in an escaped pattern that no backslash
+// quotes.
+func hasActiveGlob(p string) bool {
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\':
+			i++
+		case '*', '?', '[':
+			return true
+		}
+	}
+	return false
 }
 
 func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
@@ -2920,6 +3276,9 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
+		a.pat = matchPattern(v, active, zsh)
+	} else if zsh && readZshExtendedGlob && scanZshExtended(v, active) {
+		a.xpat = matchPattern(v, active, zsh)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)
@@ -2936,7 +3295,7 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 	if hasBraceExpansion(v, active) {
 		info.glob = true
 	}
-	a := finishArg(v, active, info, c.zsh)
+	a := c.noteXpat(finishArg(v, active, info, c.zsh))
 	return a.val, wordInfo{literal: a.literal, glob: a.glob, tilde: a.tilde, via: a.via, base: a.base, baseLit: a.baseLit}
 }
 
@@ -3181,11 +3540,41 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 	return b.String(), active, info
 }
 
+// escapeQuotedGlob returns a glob word's value as a pattern: every glob
+// character the shell doesn't read as one (quoted or escaped on the line,
+// which active says) gets a backslash, so a matcher reads [\!s] as the set
+// {!, s} and '*'.c as a literal star, as the shell does.
+func escapeQuotedGlob(v string, active []bool) string {
+	quoted := func(i int) bool {
+		return i < len(active) && !active[i] && strings.IndexByte(`*?[]\!^`, v[i]) >= 0
+	}
+	first := -1
+	for i := 0; i < len(v); i++ {
+		if quoted(i) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return v
+	}
+	var b strings.Builder
+	b.WriteString(v[:first])
+	for i := first; i < len(v); i++ {
+		if quoted(i) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
+}
+
 // scanGlob reports an active glob character: * ? [, ( for zsh's glob
 // grouping and qualifiers (bash refuses an unquoted ( inside a word, so only
 // a zsh reading gets here with one), and in the zsh walk a leading ^,
 // zsh's negation under EXTENDED_GLOB, which a user's startup files may set.
-// bash never reads ^ as a glob.
+// bash never reads ^ as a glob. zsh's other EXTENDED_GLOB operators are
+// scanZshExtended's.
 func scanGlob(v string, active []bool, zsh bool) bool {
 	for i := 0; i < len(v) && i < len(active); i++ {
 		if !active[i] {
@@ -3209,20 +3598,47 @@ func scanGlob(v string, active []bool, zsh bool) bool {
 	return false
 }
 
+// scanZshExtended reports an active EXTENDED_GLOB operator scanGlob doesn't
+// read: a ^ inside a path component, or a ~ or # after the word's first
+// character (widenZshExtended reads them). Such a word with no other glob
+// character is read as the literal word it is with the option off (HEAD~1,
+// HEAD^, out/{#}); only a program name and a write target also read it as
+// the pattern it is with the option on (arg.xpat).
+func scanZshExtended(v string, active []bool) bool {
+	for i := 1; i < len(v) && i < len(active); i++ {
+		if active[i] && (v[i] == '^' || v[i] == '~' || v[i] == '#') {
+			return true
+		}
+	}
+	return false
+}
+
 // globQualifiers reads a zsh glob qualifier list that runs code: e<d>code<d>
 // runs code as shell text for every file the glob matches, and +name calls
 // a shell function, which the walker can't see. The scan is loose on
 // purpose: every e is taken as the start of an e qualifier, so text in
 // another qualifier's argument may be read as code too, which can only add
 // operations.
+//
+// Under zsh's grammar an e qualifier is also unresolved, literal code or
+// not: the code can set reply (or REPLY) to replace the word's matches with
+// any words, which the walker can't evaluate, and it reads the command's
+// standard input, a pipe's text included. Its code is still read as shell
+// text, so a resolved kind it names is kept. Bash's grammar reads the word
+// as an extended glob, which runs nothing.
 func (c *classifier) globQualifiers(a arg, sc *scope, depth int) {
 	if !a.hasQual {
 		return
 	}
 	q := a.qual
+	marked := false
 	for i := 0; i < len(q); i++ {
 		switch {
 		case q[i] == 'e' && i+1 < len(q):
+			if c.zsh && zshQualifierUnread && !marked {
+				marked = true
+				c.unresolved(ReasonNonLiteralText, c.catalog(), []string{a.val}, sc, ViaShellText)
+			}
 			d := q[i+1]
 			end := d
 			switch d {
@@ -3337,6 +3753,9 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	}
 	if c.readHome && name == "HOME" {
 		return c.homeDir(sc)
+	}
+	if c.readPWD && name == "PWD" {
+		return c.pwdDir(sc)
 	}
 	return "", false
 }

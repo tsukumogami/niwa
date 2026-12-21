@@ -115,6 +115,9 @@ type Env struct {
 
 	mu       sync.Mutex
 	lsRemote map[string]lsRemoteResult
+	// shared are the scratch stores the held check keeps for the pass, by
+	// what was fetched into them (shared.go).
+	shared map[string]*sharedStore
 
 	// scanStores are the scratch stores ScanFetch filled for niwa destroy's
 	// scan, by their objects directory: the only alternates a scan's call

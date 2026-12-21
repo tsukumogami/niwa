@@ -76,7 +76,7 @@ against every source including a role, and the session is retasked so its
 resume message names its roles, authorities, level and the changes since it
 was last told. When the session is busy, held for a person or otherwise not
 wakeable, the change stands and the notice waits, kept with the record so it
-survives destroy and resume, and the command exits 0 and reports the notice
+survives destroy and resume, and the command exits 9 and reports the notice
 as `pending` with retask's own reason.
 
 That turns into five technical problems:

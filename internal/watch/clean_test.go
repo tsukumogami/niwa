@@ -3,6 +3,7 @@ package watch
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -15,7 +16,8 @@ func TestCleanDraft(t *testing.T) {
 		{name: "other controls dropped", in: "a\x07\x08\x0b\x0c\x7f\u0085b", want: "ab"},
 		{name: "escapes deleted whole", in: "x\x1b]0;evil\x07y\x1b]8;;https://x.example\x1b\\z\x1b]8;;\x1b\\", want: "xyz"},
 		{name: "bidi and zero-width", in: "a\u202eb\u200bc", want: "abc"},
-		{name: "invalid utf-8", in: "a\xffb", want: "ab"},
+		{name: "invalid utf-8", in: "a\xffb", want: "a\ufffdb"},
+		{name: "unterminated osc keeps the lines after it", in: "a\x1b]x\nb", want: "ax\nb"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := CleanDraft(tc.in); got != tc.want {
@@ -52,7 +54,7 @@ func TestCleanTitle(t *testing.T) {
 		{name: "del and nul", in: "a\x7f\x00b", want: "ab"},
 		{name: "bidi marks", in: "a\u202eb\u2066c\u200fd\u061ce", want: "abcde"},
 		{name: "zero-width", in: "a\u200bb\u200dc\ufeffd\u2060e", want: "abcde"},
-		{name: "invalid utf-8", in: "a\xffb\xc3", want: "ab"},
+		{name: "invalid utf-8", in: "a\xffb\xc3", want: "a\ufffdb\ufffd"},
 		{name: "everything together", in: "\x1b[1mRe\u202efactor\u200b the\u0085 \x1b]0;x\x07cache", want: "Refactor the cache"},
 		{name: "non-ascii kept", in: "Ação: corrigir 日本", want: "Ação: corrigir 日本"},
 	} {
@@ -89,5 +91,79 @@ func TestCleanTitleCutCountsCleanedBytes(t *testing.T) {
 	in := strings.Repeat("\x1b[31m", 500) + strings.Repeat("a", MaxTitleBytes)
 	if got := CleanTitle(in); got != strings.Repeat("a", MaxTitleBytes) {
 		t.Errorf("cleaned title is %d bytes, want %d a's", len(got), MaxTitleBytes)
+	}
+	// A bad byte becomes U+FFFD, three bytes, which counts against the cut:
+	// the first fits, the second doesn't.
+	in = strings.Repeat("a", MaxTitleBytes-4) + "\xff\xff"
+	if got, want := CleanTitle(in), strings.Repeat("a", MaxTitleBytes-4)+"\ufffd"; got != want {
+		t.Errorf("cleaned title is %d bytes ending %q, want %d ending %q", len(got), got[max(0, len(got)-6):], len(want), want[len(want)-6:])
+	}
+}
+
+// A control string with no terminator loses only its introducer, so a run of
+// introducers mustn't make the cleaner look for a terminator once per
+// introducer. A review draft can be 1 MiB.
+func TestCleanUnterminatedStringsLinear(t *testing.T) {
+	for _, intro := range []string{"\x1b]", "\u009d", "\x1bP"} {
+		in := strings.Repeat(intro, (1<<20)/len(intro))
+		done := make(chan string, 1)
+		start := time.Now()
+		go func() { done <- CleanDraft(in) }()
+		select {
+		case got := <-done:
+			if strings.ContainsAny(got, "\x1b\u009d") {
+				t.Errorf("%q x %d: an introducer is left in the cleaned text", intro, len(in)/len(intro))
+			}
+			t.Logf("%q x %d: %v", intro, len(in)/len(intro), time.Since(start))
+		case <-time.After(time.Second):
+			t.Errorf("%q x %d: cleaning took over a second", intro, len(in)/len(intro))
+		}
+	}
+}
+
+// A control string with no terminator (OSC, DCS, SOS, PM or APC, in its ESC
+// or 8-bit form) loses only its introducer, so the text after it, a remedy
+// line among it, is still shown, as it is after a broken CSI. An ESC whose
+// intermediate bytes aren't followed by a final byte loses only the ESC.
+// Terminated sequences, and an ESC with its final byte, still go whole.
+func TestCleanLineKeepsTextAfterABrokenSequence(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"a\x1b]0;evil", "a0;evil"},
+		{"branch x\x1b] was not deleted; git branch -D -- x", "branch x was not deleted; git branch -D -- x"},
+		{"a\x1bPqb", "aqb"},
+		{"a\x1bXb", "ab"},
+		{"a\x1b^b", "ab"},
+		{"a\x1b_b", "ab"},
+		{"a\u009d0;x", "a0;x"},
+		{"a\u0090q", "aq"},
+		{"a\u0098b", "ab"},
+		{"a\u009eb", "ab"},
+		{"a\u009fb", "ab"},
+		{"a\x1b(\x01b", "a(b"},
+		{"ab\x1b(", "ab("},
+		{"a\x1b( Bc", "ac"},
+		{"a\x1bcb", "ab"},
+		{"a\x1b]0;t\x07b", "ab"},
+		{"a\x1b]8;;https://x.example\x1b\\link\x1b]8;;\x1b\\b", "alinkb"},
+		{"a\u009d0;t\u009cb", "ab"},
+		{"a\x1bPq\x1b\\b", "ab"},
+		{"a\x1b]x\x1b]0;t\x07b", "ab"},
+		{"ab\x1b[31", "ab"},
+		{"a\xffb", "a\ufffdb"},
+	} {
+		if got := CleanLine(tc.in); got != tc.want {
+			t.Errorf("CleanLine(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+// The invisible math operators, the soft hyphen and the combining grapheme
+// joiner are dropped with the zero-width characters.
+func TestCleanDropsMoreInvisibleRunes(t *testing.T) {
+	in := "a\u2061b\u2062c\u2063d\u2064e\u00adf\u034fg"
+	for name, clean := range map[string]func(string) string{"CleanTitle": CleanTitle, "CleanLine": CleanLine, "CleanDraft": CleanDraft} {
+		if got := clean(in); got != "abcdefg" {
+			t.Errorf("%s(%q) = %q, want %q", name, in, got, "abcdefg")
+		}
 	}
 }

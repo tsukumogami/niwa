@@ -110,7 +110,7 @@ func TestWatchDiscard_WaitsForTheSessionsOwnHookAndRemovesTheInstance(t *testing
 	d, rec := stagedReview(t)
 	// Long enough that the hook still runs when discard looks for it, on a
 	// slow host too, and well inside discard's wait.
-	hookIn(t, rec.InstancePath, 4*time.Second, "CLAUDE_CODE_SESSION_ID="+rec.SessionID)
+	hook := hookIn(t, rec.InstancePath, 4*time.Second, "CLAUDE_CODE_SESSION_ID="+rec.SessionID)
 
 	began := time.Now()
 	out, err := runDiscard(t, "github", true, "")
@@ -121,7 +121,9 @@ func TestWatchDiscard_WaitsForTheSessionsOwnHookAndRemovesTheInstance(t *testing
 		t.Errorf("discard took %s; it should end soon after the hook does", took)
 	}
 	if strings.Contains(out, "the removal rule kept its instance") || strings.Contains(out, "discard didn't wait") {
-		t.Fatalf("a hook of the review's own session, still running, keeps the instance:\n%s", out)
+		// The hook's pid tells whether a process named here is the hook
+		// itself or another process in the instance (niwa#1500).
+		t.Fatalf("a hook of the review's own session (pid %d), still running, keeps the instance:\n%s", hook, out)
 	}
 	if !slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the instance wasn't destroyed:\n%s", out)

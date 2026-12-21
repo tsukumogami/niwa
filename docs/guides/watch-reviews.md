@@ -312,8 +312,10 @@ the old head, and runs them again after the stop in case something wrote
 into the instance in between. A `.claude/settings.local.json` in the
 instance passes only when it's the file niwa's plugin pre-warm wrote while
 provisioning the instance, byte for byte as staging recorded it; one written
-or changed since, and any `.mcp.json`, refuses the wake (niwa writes none
-into a review instance, so one there is something else's). When a check fails,
+or changed since, and any `.mcp.json`, refuses the wake. niwa generates no
+`.mcp.json` for a review, but it copies your `[instance.files]` into the
+review instance as it does into any instance, so an entry whose destination
+is `.mcp.json` puts one in every review. When a check fails,
 or the session is busy or holds for a person, the pass prints one line
 saying why and tries again later:
 
@@ -329,7 +331,22 @@ or a directory, keeps the review (see
 include one of those, the line names them and says to delete them before you
 discard. A review whose record holds no digest, or one that can't be read,
 can't be compared, so the line says to delete whatever files discard names
-and run it again.
+and run it again. A digest of the instance that can't be taken gets the same
+advice; one that can't be compared with the instance as it stands is judged
+against the record's digest, as a changed one is. A path whose quoted form
+is longer than 80 bytes is named by its start, ending in `...`; a control
+byte or a byte that isn't UTF-8 counts as the four bytes it's quoted as.
+
+A `settings-file` line names a way out too. For a
+`.claude/settings.local.json` niwa didn't write, it's the same discard advice,
+since that file is in the digest. `.mcp.json` isn't, and niwa can't tell a
+copy your `[instance.files]` made from a file something else wrote, so its
+line covers both. If an `[instance.files]` entry copies `.mcp.json`, every
+review gets the file, and deleting it lets only this review wake: declare
+those servers under `[mcp.servers]` instead, which your ordinary instances
+keep and a review doesn't get, take the entry out, and apply. Otherwise,
+deleting the file lets a later pass try the wake again. To drop the review,
+delete the file first, then discard it.
 
 Only a head that moved forward from the one the review started from is
 continued. If the PR was force-pushed or rebased, or its head was rewound
@@ -843,15 +860,18 @@ can prove it: it runs as your user, and the `CLAUDE_CODE_SESSION_ID` in the
 environment it started with is the review's session id. niwa reads that
 environment from `/proc/<pid>/environ` on Linux and through the
 `KERN_PROCARGS2` sysctl on macOS. A process's name, working directory or
-parent never counts. Discard doesn't wait for any other process in the
-instance (another session's, one with no session id, another user's, or one
-whose environment can't be read); the rule keeps the instance for it as
-before, and discard prints a line naming the process and why it didn't
-wait. A process of the session's that is still running after the wait
-keeps the instance too, with a line saying so. Discard never stops one of
-these processes: a hook may be writing state when it's interrupted, and the
-instance waits for the normal lifecycle instead. The rule itself is
-unchanged, and asked the same way after the wait:
+parent never counts. A process that is already exiting counts as gone:
+Linux refuses even its own user's read of an exiting process's environment,
+and niwa tells that refusal apart by what `/proc/<pid>/stat` shows: a
+zombie or dead state, or the kernel's exiting flag. Discard doesn't wait for
+any other process in the instance (another session's, one with no session
+id, another user's, or one whose environment can't be read); the rule keeps
+the instance for it as before, and discard prints a line naming the process
+and why it didn't wait. A process of the session's that is still running
+after the wait keeps the instance too, with a line saying so. Discard never
+stops one of these processes: a hook may be writing state when it's
+interrupted, and the instance waits for the normal lifecycle instead. The
+rule itself is unchanged, and asked the same way after the wait:
 
 ```
 niwa watch: staged review for acme/api#12 (handle watch_acme_api_12): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id

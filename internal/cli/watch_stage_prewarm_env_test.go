@@ -69,7 +69,7 @@ func TestStageReview_PrewarmEnvStrippedBeforeDigest(t *testing.T) {
 	if err != nil || !kept {
 		t.Fatalf("staged digest doesn't pin the stripped pre-warm file: kept=%v err=%v", kept, err)
 	}
-	if err := checkReviewSettingsFiles(inst, rec.SettingsDigest, snapshotReviewSettings(inst)); err != nil {
+	if err := checkReviewSettingsFiles(inst, rec, snapshotReviewSettings(inst)); err != nil {
 		t.Fatalf("the wake check refuses the stripped pre-warm file: %v", err)
 	}
 }
