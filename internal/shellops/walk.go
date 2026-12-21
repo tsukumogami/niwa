@@ -195,12 +195,13 @@ type classifier struct {
 	readHome   bool
 	homeUnsure bool
 	// funcBodies holds the body of each function the line defines, as last
-	// defined, and funcFed the functions whose bodies are being walked
-	// again for a call that reads standard input (feedFunc). funcFedWith
-	// holds each input and directory a body has been walked with already.
+	// defined, and funcFed the bodies being walked again for a call that
+	// reads standard input (feedFunc). funcFedWith holds each input and
+	// directory a body has been walked with already. Both go by the body,
+	// not the name, as a name defined again holds another body.
 	funcBodies  map[string]*syntax.Stmt
-	funcFed     map[string]bool
-	funcFedWith map[string]bool
+	funcFed     map[*syntax.Stmt]bool
+	funcFedWith map[fedMemo]bool
 	// textIn is the standard input of the text eval runs: walkText hands
 	// it to the text's first command and clears it.
 	textIn *stdin

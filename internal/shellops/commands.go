@@ -358,38 +358,48 @@ func (c *classifier) addFuncCall(f, g string) {
 // The walk is on a copy of the scope, as the directory the body may change
 // is already left unfollowed by the call.
 //
-// Three things bound it. A function whose body is being walked for a call
-// already (one that calls itself, directly or through another) isn't
-// walked again inside it. A body is walked once for each input and
-// directory, whatever the call's variables, as the walk at its definition
-// is once whatever they are: so ten functions each calling the next four
-// times cost a few walks each, not four to the tenth. And every walk
-// charges the step budget. The depth stays the caller's: a call is no new
-// text to parse.
+// The call runs the body f holds at that point, so a function defined
+// again, plainly, by eval or inside its own body, has its new body walked.
+//
+// Three things bound it. A body being walked for a call already (one that
+// calls itself, directly or through another) isn't walked again inside it.
+// A body is walked once for each input and directory, whatever the call's
+// variables, as the walk at its definition is once whatever they are: so
+// ten functions each calling the next four times cost a few walks each,
+// not four to the tenth. And every walk charges the step budget. The depth
+// stays the caller's: a call is no new text to parse. A body eval defines
+// is new each time its text is walked, but each such text is a layer of
+// depth, which MaxDepth bounds.
 func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin) {
 	body := c.funcBodies[f]
-	if in == nil || body == nil || c.funcFed[f] || c.tripped {
+	if in == nil || body == nil || c.funcFed[body] || c.tripped {
 		return
 	}
-	key := fedKey(f, sc, in)
+	key := fedMemo{body: body, key: fedKey(sc, in)}
 	if c.funcFedWith[key] {
 		return
 	}
 	if c.funcFed == nil {
-		c.funcFed, c.funcFedWith = map[string]bool{}, map[string]bool{}
+		c.funcFed, c.funcFedWith = map[*syntax.Stmt]bool{}, map[fedMemo]bool{}
 	}
 	c.funcFedWith[key] = true
-	c.funcFed[f] = true
+	c.funcFed[body] = true
 	c.walkStmt(body, c.copy(sc), depth, via, in)
-	delete(c.funcFed, f)
+	delete(c.funcFed, body)
 }
 
-// fedKey names a function, the directory a call to it runs in and the
-// input it reads, for feedFunc. Whether the input is partial is part of
-// it: a call on the rest of the text gets the unresolved reading a call on
-// the whole text doesn't.
-func fedKey(f string, sc *scope, in *stdin) string {
-	parts := []string{f, sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
+// fedMemo is a body feedFunc has walked and the directory and input it
+// walked it with (fedKey).
+type fedMemo struct {
+	body *syntax.Stmt
+	key  string
+}
+
+// fedKey names the directory a call runs in and the input it reads, for
+// feedFunc. Whether the input is partial is part of it: a call on the rest
+// of the text gets the unresolved reading a call on the whole text doesn't.
+func fedKey(sc *scope, in *stdin) string {
+	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
 	for _, p := range in.findPaths {
 		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
 	}
