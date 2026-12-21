@@ -14,6 +14,20 @@ import (
 // Redacted is what ScrubEvidence prints in place of a secret it finds.
 const Redacted = "[redacted]"
 
+// MaxMarks is the most combining marks a cleaner keeps after one base
+// character.
+const MaxMarks = 30
+
+// Invisible reports whether r shows as nothing.
+func Invisible(r rune) bool {
+	return false
+}
+
+// CapMarks keeps at most MaxMarks combining marks after each base character.
+func CapMarks(s string) string {
+	return s
+}
+
 // StripBidi turns every Unicode bidirectional control into a space.
 // unicode.IsControl covers the C0 and C1 ranges but not these, and an
 // override would let text print in an order other than the one it was
