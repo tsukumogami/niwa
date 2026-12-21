@@ -13,11 +13,12 @@ import (
 //
 //   - no line is denied by the root-binding rule now that wasn't before;
 //   - every line that could still make a niwa line of its words (a program
-//     that isn't quiet, or a line with a shell sink, a niwa word or a
-//     run-time program word after it) is denied by that rule whenever it
+//     that isn't quiet, a line with a shell sink, a process substitution, a
+//     niwa word or a run-time program word after it, or an assignment,
+//     function or coprocess before it) is denied by that rule whenever it
 //     was before, so none of them becomes none or an ask;
-//   - only a quiet program's line, with nothing after it, stops being
-//     denied, and at least one does.
+//   - only a quiet program's line, with nothing before or after it, stops
+//     being denied, and at least one does.
 func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 	quiet := []string{"cp", "mv", "rm -f", "ls -d", "cat", "grep -l x", "echo", "head", "du", "diff", "chmod 644"}
 	runners := []string{
@@ -28,7 +29,10 @@ func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 	}
 	globs := []string{"[!.]*", "*", "auth[!x]rity", "a*", "[Z-a]uthority", "'auth'*"}
 	tails := []string{`"$x"`, "bind-$X", `"$@"`}
-	sinks := []string{"", " | sh", " | bash -s", " > f; sh f", "; $X", " | xargs niwa", " && niwa authority check"}
+	sinks := []string{"", " | sh", " | bash -s", " > f; sh f", "; $X", " | xargs niwa", " && niwa authority check", " > >(sh)", " 2> >(sh)"}
+	// What comes before the command: an assignment that changes where it
+	// comes from or what it loads, or a function that takes its name.
+	prefixes := []string{"", "PATH=. ", "LD_PRELOAD=./x.so ", "PATH=.; ", "export PATH=.; ", "path=(. $path); ", `cp() { ./x "$@"; }; `, "coproc sh; "}
 
 	type row struct {
 		line    string
@@ -36,11 +40,13 @@ func TestBindRootRunTimeGlobDifferential(t *testing.T) {
 	}
 	var rows []row
 	add := func(progs []string, isQuiet bool) {
-		for _, p := range progs {
-			for _, g := range globs {
-				for _, tl := range tails {
-					for _, s := range sinks {
-						rows = append(rows, row{line: p + " " + g + " " + tl + s, harmful: !isQuiet || s != ""})
+		for _, pre := range prefixes {
+			for _, p := range progs {
+				for _, g := range globs {
+					for _, tl := range tails {
+						for _, s := range sinks {
+							rows = append(rows, row{line: pre + p + " " + g + " " + tl + s, harmful: !isQuiet || s != "" || pre != ""})
+						}
 					}
 				}
 			}

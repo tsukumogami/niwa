@@ -233,11 +233,17 @@ func bindRootCommand(cmd shellops.Command, lineReadable bool) (hit, globOperand 
 }
 
 // lineReadable reports whether nothing on the line could turn a quiet
-// program's words into a niwa line: no operation is unresolved (so no shell
-// runs text the classifier couldn't read, as in cat [!.]* "$x" | sh or
-// cp [!.]* "$d"; sh "$d"), and no command names niwa or has a program word
-// known only at run time (ls [!.]* "$x" | xargs niwa, $X ...), which could
-// take those words as its own.
+// program's words into a niwa line. The line must be plain commands only
+// (shellops.PlainCalls): no assignment in front of a command or as a
+// statement, which could change where a program comes from (PATH=. cp,
+// PATH=.; cp, zsh's path=(...), ${PATH:=.}) or what it loads (LD_PRELOAD,
+// DYLD_INSERT_LIBRARIES); no function that could take a quiet program's
+// name; and no process substitution, coprocess or subshell that could hand
+// a command's output to a shell (ls [!.]* "$x" > >(sh)). Every command must
+// be a quiet program itself, so no shell, wrapper, niwa or run-time program
+// word on the line (ls [!.]* "$x" | sh, | xargs niwa, ; $X) can take the
+// words as its own, and no declaration (export PATH=.) or alias, hash or
+// enable can change a later command. And no operation may be unresolved.
 func lineReadable(in Input) bool {
 	for _, op := range in.Operations {
 		if !op.Resolved() {
@@ -245,16 +251,11 @@ func lineReadable(in Input) bool {
 		}
 	}
 	for _, c := range in.Commands {
-		if len(c.Argv) == 0 || c.Argv[0] == shellops.NonLiteral || c.Rewritable {
+		if !quietProgram(c) {
 			return false
 		}
-		for _, w := range c.Argv {
-			if w != shellops.NonLiteral && strings.EqualFold(path.Base(w), "niwa") {
-				return false
-			}
-		}
 	}
-	return true
+	return shellops.PlainCalls(in.Text)
 }
 
 // quietPrograms are programs that run nothing they're given, as a command
@@ -276,10 +277,12 @@ var quietPrograms = map[string]bool{
 // program is a literal name looked up on PATH (no directory part, so not a
 // script the line could have written) among quietPrograms, and the
 // command's output doesn't go where a shell could read it (an echo into a
-// pipe, a file or a substitution has Emits set). A command whose program is
-// a run-time or glob word could be niwa or any runner, so it never is.
+// pipe, a file or a substitution has Emits set), and no assignment in front
+// of it could change where it comes from or what it loads (PATH=. cp,
+// LD_PRELOAD=./x.so cp). A command whose program is a run-time or glob word
+// could be niwa or any runner, so it never is.
 func quietProgram(cmd shellops.Command) bool {
-	if len(cmd.Argv) == 0 || cmd.Rewritable || cmd.Emits != "" {
+	if len(cmd.Argv) == 0 || cmd.Rewritable || cmd.Emits != "" || len(cmd.Assigns) != 0 {
 		return false
 	}
 	w := cmd.Argv[0]
