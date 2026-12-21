@@ -2028,10 +2028,17 @@ line is, as the shell expands it before the command runs. One match is the
 directory the line moves to, so `cd .cl* && rm -f settings.json` is denied as
 `cd .claude && rm -f settings.json` is, and `cd rep* && rm -f main.go` is
 checked in `repo`. Several matches give the command several operands, which
-bash refuses and zsh reads as a substitution, so the line is unresolved
-there, even for a write to an open file. One with no match leaves the
-directory unknown, as before. The glob is expanded within the same bounds as
-the line's other pattern words.
+shells read differently: recent bash refuses them, the bash 3.2 macOS ships
+moves to the first, and zsh reads two as a substitution. So the line is
+unresolved there (`glob-dir`), even for a write to an open file, and a
+harmless line such as `cd build* && make` is refused when more than one name
+matches. One with no match leaves the directory unknown, as before. The glob
+is matched more widely than the shell matches it: without regard to case,
+and with names that start with a dot, so `cd doc*` matches both `docs` and
+`Dockerfile`, and `cd *eb*` both `web` and `.webpack`. That only ever finds
+more matches, so it only refuses more. Writing the directory out (`cd
+build`) is the way round. The glob is expanded within the same bounds as the
+line's other pattern words.
 
 The gate follows the previous directory and the directory stack the line
 itself builds, through moves known to have succeeded. A `cd` that fails
