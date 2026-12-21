@@ -725,9 +725,17 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 }
 
 // LineGlobWrites returns every glob write target of a classified line: the
-// glob operands GlobWrites reads, then its redirect glob targets.
+// glob operands GlobWrites reads, then its redirect glob targets. On a line
+// whose rm may not be the system's or which may make a link, none is marked
+// as a removal (shellops.Result.RemovalByName).
 func LineGlobWrites(r shellops.Result) []shellops.WriteTarget {
-	return append(GlobWrites(r.Commands), r.RedirectGlobs...)
+	out := append(GlobWrites(r.Commands), r.RedirectGlobs...)
+	if !r.RemovalByName {
+		for i := range out {
+			out[i].Removes = false
+		}
+	}
+	return out
 }
 
 // foldKey maps every rune to the smallest rune of its case-folding orbit, so

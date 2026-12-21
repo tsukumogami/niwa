@@ -2036,6 +2036,13 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	}
 	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
+	for _, a := range argv {
+		// A qualifier chooses matches by what they are or lead to, and its
+		// pattern reaches the gate without it (removalByName).
+		if a.hasQual && sc.facts != nil {
+			sc.facts.qualified = true
+		}
+	}
 
 	// A program the line writes (./s with printf ... > s, or "$D"/s with
 	// printf ... > "$D"/s): its content isn't known. A name with no

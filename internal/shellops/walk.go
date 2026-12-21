@@ -279,7 +279,9 @@ func (c *classifier) result() Result {
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
-			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix
+			// Removes is in the key: the same path removed by name and
+			// written through stays two targets.
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix + "|" + strconv.FormatBool(x.Removes)
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
@@ -594,6 +596,8 @@ type scope struct {
 	// (addHomeAt). Any other move clears it.
 	homeAt string
 	tags   map[string]bool // tags the line creates with git tag
+	// facts is shared by every scope of the line, as tags is (lineFacts).
+	facts  *lineFacts
 	gitCfg map[string]string
 	// cfgUnknown: git may run with configuration this scope can't see, as
 	// in a function body the line calls after setting GIT_CONFIG_*.
@@ -730,6 +734,9 @@ func (s *scope) noteWrite(name string) {
 				break
 			}
 		}
+	}
+	if s != nil && s.facts != nil && (name == "" || runLookup[name]) {
+		s.facts.lookupWritten = true
 	}
 	if s != nil && (name == "" || name == "PWD") {
 		for p := s; p != nil; p = p.up {
@@ -879,6 +886,7 @@ func (s *scope) remoteScope() *scope {
 		aliases:       map[string]*alias{},
 		dir:           s.dir,
 		tags:          s.tags,
+		facts:         s.facts,
 		gitCfg:        make(map[string]string, len(s.gitCfg)),
 		cfgUnknown:    s.cfgUnknown,
 		exported:      map[string]bool{},
@@ -900,6 +908,7 @@ func (s *scope) spent() *scope {
 		broken:        true,
 		aliases:       map[string]*alias{},
 		tags:          s.tags,
+		facts:         s.facts,
 		gitCfg:        map[string]string{},
 		cfgUnknown:    true,
 		exported:      map[string]bool{},
@@ -928,6 +937,7 @@ func (s *scope) clone() *scope {
 		// command creates still names a tag for a later push, and a
 		// wider tag set only reads more pushes as tag pushes.
 		tags:          s.tags,
+		facts:         s.facts,
 		gitCfg:        make(map[string]string, len(s.gitCfg)),
 		cfgUnknown:    s.cfgUnknown,
 		exported:      make(map[string]bool, len(s.exported)),

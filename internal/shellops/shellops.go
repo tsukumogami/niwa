@@ -335,7 +335,8 @@ type WriteTarget struct {
 	HomeVar bool
 	// Removes says the target is an operand of rm, rmdir or unlink, which
 	// take away the name they're given and never write through a link
-	// there or into another name of the same file.
+	// there or into another name of the same file. It is set only on a line
+	// whose rm is the system's and which makes no link (Result.RemovalByName).
 	Removes bool
 	// NameIn, when set, is a directory the command gives an input's name in
 	// (parallel cp {} out/{/}), relative to the line's own directory unless
@@ -394,6 +395,12 @@ type Result struct {
 	// the shell expands the pattern, so they stay out of Writes and the
 	// gate expands them against the filesystem.
 	RedirectGlobs []WriteTarget
+	// RemovalByName says rm, rmdir and unlink on the line remove the names
+	// they're given: the line runs the system's, and makes no link they
+	// could be given (removalByName). Where it is false no write target is
+	// marked Removes, and a caller reading glob operands of the line's
+	// Commands marks none either.
+	RemovalByName bool
 }
 
 // Unresolved reports whether any operation is unresolved.
@@ -520,13 +527,21 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
+	facts := &lineFacts{}
 	c := run(opts, nil, func(c *classifier) {
-		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
+		sc := newScope(opts.Cwd)
+		sc.facts = facts
+		c.classifyExact(cmd, dialectHost, sc, 0, "") // the line as the shell runs it
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	res = c.result()
+	if res.RemovalByName = removalByName(res.Commands, facts, len(c.funcBodies)); !res.RemovalByName {
+		for i := range res.Writes {
+			res.Writes[i].Removes = false
+		}
+	}
 	if !bareGh(cmd) {
 		// Only a bare gh command keeps a lookup target; the walker's own
 		// reasons for dropping one stay as defence in depth.

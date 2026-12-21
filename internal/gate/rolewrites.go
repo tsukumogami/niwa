@@ -365,10 +365,18 @@ func absIn(p string, env PathEnv) string {
 // protected by its pattern or names a protected component; the pattern
 // could name a protected path below it (globMayProtect); or the part of the
 // tree the expansion read before going over holds a protected name or a
-// link to a protected path. What it didn't read the gate never sees: that
-// is what an entry vouches for.
+// link to a protected path. Nor is a pattern liftShape refuses: past the
+// directory it starts in, only whole ** components may come before the last
+// name, so nothing the removal goes through on the way can be a link the
+// gate didn't read. What it didn't read the gate never sees: that is what an
+// entry vouches for, and it vouches only for real directories below that
+// directory.
 func globLiftRoot(w shellops.WriteTarget, env PathEnv) string {
 	if !w.Removes || w.Name != "" || w.NameIn != "" || HasDotDot(w.Path) {
+		return ""
+	}
+	shaped, starBefore := liftShape(w.Path)
+	if !shaped {
 		return ""
 	}
 	root := globBase(w.Path)
@@ -396,30 +404,91 @@ func globLiftRoot(w shellops.WriteTarget, env PathEnv) string {
 		pattern = joinRaw(env.Cwd, pattern)
 	}
 	pattern = filepath.Clean(pattern)
-	if globMayProtect(splitFold(pattern)) || !readPartClean(pattern, env) {
+	if globMayProtect(splitFold(pattern)) || !readPartClean(pattern, starBefore, env) {
 		return ""
 	}
 	return strings.Join(rel, "/")
 }
 
+// liftShape reports whether the glob pattern p, as written, has a shape a
+// glob_writes entry may lift: the literal directory it starts in, at most
+// one component that is ** alone, then one last name, glob or literal, with
+// no trailing / or /. (which make rm follow a link at the last name). Only
+// an exact ** counts: zsh's *** follows links, and a ** inside a longer word
+// is a * (or, under zsh's GLOB_STAR_SHORT, a ** that may be a ***). A * or a
+// literal name before the last name may stand for a link, and so may a
+// second **, which is a * where bash's globstar is off. No glob qualifier
+// or extended glob, whose ( ) may choose by what a link leads to, is lifted.
+// before reports a ** before the last name.
+func liftShape(p string) (ok, before bool) {
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.ContainsAny(p, "()") {
+		return false, false
+	}
+	cs := strings.Split(p, "/")
+	first := -1
+	for i, c := range cs {
+		if hasGlob(c) {
+			first = i
+			break
+		}
+	}
+	last := len(cs) - 1
+	if first < 0 {
+		return false, false
+	}
+	for _, c := range cs[first:last] {
+		if c != "**" || before {
+			return false, false
+		}
+		before = true
+	}
+	if l := cs[last]; l == "" || l == "." || l == ".." || l != "**" && strings.Contains(l, "**") {
+		return false, false
+	}
+	return true, before
+}
+
 // readPartClean expands pattern again, keeping what it reads, and reports
 // whether no entry read is a protected name (holdsName) or a symbolic link
 // to a path ProtectedWrite protects. A link elsewhere, such as an npm .bin
-// entry, is no hit: rm takes a link off by its name.
-func readPartClean(pattern string, env PathEnv) bool {
+// entry, is no hit: rm takes a link off by its name. With a ** before the
+// last name (starBefore), which is a * where bash's globstar is off and the
+// gate can't tell whether it is, a link directly in the directory the
+// pattern starts in is gone through, so each must lead to a directory below
+// that one.
+func readPartClean(pattern string, starBefore bool, env PathEnv) bool {
 	g := &globReader{read: map[string]dirRead{}}
 	expandGlobWith(pattern, g)
+	root := filepath.Clean(globBase(pattern))
 	for d, r := range g.read {
+		atRoot := starBefore && filepath.Clean(d) == root
 		for _, e := range r.list {
 			if holdsName(e.Name()) {
 				return false
 			}
-			if e.Type()&os.ModeSymlink != 0 && ProtectedWrite(joinRaw(d, e.Name()), env) {
+			if e.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if ProtectedWrite(joinRaw(d, e.Name()), env) || atRoot && !leadsBelow(joinRaw(d, e.Name()), root) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// leadsBelow reports whether the link at p resolves to a path below the
+// directory root, as the file system has them now.
+func leadsBelow(p, root string) bool {
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	top, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(real, top+string(filepath.Separator))
 }
 
 // neverLift reports whether the folded path cs names a component no role
