@@ -244,10 +244,11 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
-			// With no match the shell leaves the pattern as written, and
-			// a write through it makes a file of that name.
+			// With no match the shell leaves the pattern as written, its
+			// quotes removed, and a write through it makes a file of that
+			// name.
 			if !over && len(matches) == 0 && w.Name == "" {
-				matches = []string{w.Path}
+				matches = []string{unescapeGlob(w.Path)}
 			}
 			if w.Name != "" {
 				matches, e.Cwd = namesIn(w, matches), env.Cwd
@@ -1230,7 +1231,9 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 
 // globBase is the directory the pattern p's first glob character is in, not
-// cleaned: . when it is in p's first component.
+// cleaned and with its escapes removed: . when it is in p's first component.
+// An escaped glob character counts as one, which can only give a directory
+// higher up.
 func globBase(p string) string {
 	i := strings.LastIndexByte(p[:strings.IndexAny(p, "*?[")], filepath.Separator)
 	switch {
@@ -1239,7 +1242,24 @@ func globBase(p string) string {
 	case i == 0:
 		return p[:1]
 	}
-	return p[:i]
+	return unescapeGlob(p[:i])
+}
+
+// unescapeGlob removes the backslash before each character a pattern
+// escapes, giving the name the shell reads for a part with no glob in it.
+// shellops escapes a glob word's quoted glob characters this way.
+func unescapeGlob(p string) string {
+	if !strings.Contains(p, `\`) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' && i+1 < len(p) {
+			i++
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
 }
 
 // expandGlob expands a glob path against the filesystem the way a shell
@@ -1284,6 +1304,7 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 		}
 		var next []string
 		if !hasGlob(c) {
+			c = unescapeGlob(c)
 			for _, d := range cur {
 				next = append(next, joinRaw(d, c))
 			}
@@ -1362,7 +1383,8 @@ func shellPattern(c string) string {
 // bracketEnd returns the index of the ] closing the bracket expression
 // opened at c[open], or -1, and whether it holds a [:x:], [=x=] or [.x.]
 // form. A ] right after the opening [, or after its ! or ^, is a member, as
-// the shell reads it.
+// the shell reads it, and so is a [ starting a [: [= or [. form that never
+// closes.
 func bracketEnd(c string, open int) (int, bool) {
 	i := open + 1
 	if i < len(c) && (c[i] == '!' || c[i] == '^') {
@@ -1377,13 +1399,11 @@ func bracketEnd(c string, open int) (int, bool) {
 		case c[i] == '\\':
 			i++
 		case c[i] == '[' && i+1 < len(c) && strings.IndexByte(":=.", c[i+1]) >= 0:
-			closer := string(c[i+1]) + "]"
-			j := strings.Index(c[i+2:], closer)
-			if j < 0 {
-				return -1, false
+			// With no closing :] =] or .] the [ is an ordinary member.
+			if j := strings.Index(c[i+2:], string(c[i+1])+"]"); j >= 0 {
+				class = true
+				i += 2 + j + 1
 			}
-			class = true
-			i += 2 + j + 1
 		case c[i] == ']':
 			return i, class
 		}

@@ -2904,6 +2904,8 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
+		v = escapeQuotedGlob(v, active)
+		a.val = v
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)
@@ -3170,6 +3172,35 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 // a zsh reading gets here with one), and in the zsh walk a leading ^,
 // zsh's negation under EXTENDED_GLOB, which a user's startup files may set.
 // bash never reads ^ as a glob.
+// escapeQuotedGlob returns a glob word's value as a pattern: every glob
+// character the shell doesn't read as one (quoted or escaped on the line,
+// which active says) gets a backslash, so a matcher reads [\!s] as the set
+// {!, s} and '*'.c as a literal star, as the shell does.
+func escapeQuotedGlob(v string, active []bool) string {
+	quoted := func(i int) bool {
+		return i < len(active) && !active[i] && strings.IndexByte(`*?[]\!^`, v[i]) >= 0
+	}
+	first := -1
+	for i := 0; i < len(v); i++ {
+		if quoted(i) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return v
+	}
+	var b strings.Builder
+	b.WriteString(v[:first])
+	for i := first; i < len(v); i++ {
+		if quoted(i) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
+}
+
 func scanGlob(v string, active []bool, zsh bool) bool {
 	for i := 0; i < len(v) && i < len(active); i++ {
 		if !active[i] {
