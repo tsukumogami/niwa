@@ -377,8 +377,16 @@ func TestDestroySession_UnforcedWithNoProverKeepsTheBranch(t *testing.T) {
 			if !f.branchExists(t) {
 				t.Fatalf("branch %s was deleted with no proof", f.branch)
 			}
-			if want := "git -C " + f.repoPath + " branch -D -- " + f.branch; !strings.Contains(state.BranchWarning, want) {
-				t.Errorf("BranchWarning = %q, want it to name %q", state.BranchWarning, want)
+			if !strings.Contains(state.BranchWarning, "delete it by hand") {
+				t.Errorf("BranchWarning = %q, want it to ask for a delete by hand", state.BranchWarning)
+			}
+			// The command is the caller's to print: the warning holds none,
+			// and the state names the clone and branch it would take.
+			if strings.Contains(state.BranchWarning, "branch -D") {
+				t.Errorf("BranchWarning = %q holds a command", state.BranchWarning)
+			}
+			if h := state.BranchByHand; h == nil || h.RepoPath != f.repoPath || h.Branch != f.branch {
+				t.Errorf("BranchByHand = %+v, want clone %s and branch %s", h, f.repoPath, f.branch)
 			}
 		})
 	}
