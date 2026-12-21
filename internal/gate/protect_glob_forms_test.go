@@ -94,6 +94,7 @@ func TestGlobQuotedBracketCharactersAreMembers(t *testing.T) {
 		`tee .claude/[\!s]ettings.json < /dev/null`: "tee " + settings + " < /dev/null",
 		`cp repo/main.go .claude/[\!s]ettings.json`: "cp repo/main.go " + settings,
 		`cd .claude && rm -f [\!s]ettings.json`:     "rm -f " + settings,
+		`echo x > .claude/["!"s]ettings.json`:       "echo x > " + settings,
 		`rm -f .claude/"settings"[.]json`:           "rm -f " + settings,
 		`rm -f '.claude/settings'.js[o]n`:           "rm -f " + settings,
 	}, inst, env)
@@ -110,6 +111,7 @@ func TestGlobQuotedBracketCharactersAreMembers(t *testing.T) {
 		`rm -f repo/["^"m]ain.go`,
 		// A quoted * matches only itself, so this names no settings file.
 		`rm -f .claude/'*'.json*`,
+		`echo x > .claude/'*'.json*`,
 	} {
 		if ops := gateWrites(cmd, inst, env); len(ops) != 0 {
 			t.Errorf("%s: ops %+v, want none", cmd, ops)
