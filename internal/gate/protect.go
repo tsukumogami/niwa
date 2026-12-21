@@ -1369,6 +1369,8 @@ func shellPattern(c string) string {
 			return b.String()
 		case class:
 			b.WriteByte('?')
+		case (c[i+1] == '!' || c[i+1] == '^') && negatedFolds(c[i+2:end]):
+			b.WriteByte('?')
 		case c[i+1] == '!':
 			b.WriteString("[^")
 			b.WriteString(c[i+2 : end+1])
@@ -1378,6 +1380,25 @@ func shellPattern(c string) string {
 		i = end
 	}
 	return b.String()
+}
+
+// negatedFolds reports whether the members of a negated bracket expression
+// (body, between the ! or ^ and the closing ]) hold a letter with another
+// case or a range. Bash matches a negated bracket against the name's own
+// case, so [!S] matches an s, but the name is case-folded before matching,
+// and [^S] would then exclude it. A range may span such letters (an escaped
+// - is counted as one too). The caller reads the bracket as any one
+// character, which only widens the set.
+func negatedFolds(body string) bool {
+	for i, r := range body {
+		if r == '-' && i > 0 && i < len(body)-1 {
+			return true
+		}
+		if unicode.SimpleFold(r) != r {
+			return true
+		}
+	}
+	return false
 }
 
 // bracketEnd returns the index of the ] closing the bracket expression

@@ -73,6 +73,8 @@ func TestGlobNegatedLetterKeepsItsCase(t *testing.T) {
 		"rm -f .niwa/[!A]uthority.json":            "rm -f " + auth,
 		"rm -f .niwa/[!A-Z]uthority.json":          "rm -f " + auth,
 		"rm -f .niwa/[^B-Z]uthority.json":          "rm -f " + auth,
+		// Wider than bash: the gate can't tell [!s] from [!S].
+		"rm -f .claude/[!s]ettings.json": "rm -f " + settings,
 	}, inst, env)
 }
 
