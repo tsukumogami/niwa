@@ -99,6 +99,14 @@ func TestCommandDirectoryOptions(t *testing.T) {
 		{`env --chdir=- rm -f settings.json`, `(cd ./- && rm -f settings.json)`},
 		{`cd repo && cd .. && env -C - rm -f settings.json`, `(cd ./- && rm -f settings.json)`},
 		{`sudo -D - rm -f settings.json`, `(cd ./- && sudo rm -f settings.json)`},
+		// A value known only at run time, in the option's own word, is
+		// the directory as it is in a word of its own.
+		{`env --chdir="$D" touch .claude/settings.json`, `(cd "$D" && touch .claude/settings.json)`},
+		{`env -C"$D" rm -f .claude/settings.json`, `(cd "$D" && rm -f .claude/settings.json)`},
+		{`env -iC"$D" rm -f .claude/settings.json`, `(cd "$D" && env -i rm -f .claude/settings.json)`},
+		{`env --ch="$D" sed -i s/a/b/ ../.claude/settings.json`, `(cd "$D" && sed -i s/a/b/ ../.claude/settings.json)`},
+		{`sudo --chdir="$D" rm -f .claude/settings.json`, `(cd "$D" && sudo rm -f .claude/settings.json)`},
+		{`sudo -D"$D" tee .claude/settings.json`, `(cd "$D" && sudo tee .claude/settings.json)`},
 		{`sudo -D .claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
 		{`sudo --chdir=.claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
 		{`sudo --chdir .claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
