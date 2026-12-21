@@ -259,7 +259,11 @@ func bareExecStdin(s *syntax.Stmt) []*syntax.Redirect {
 			continue
 		}
 		switch r.Op {
-		case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		case syntax.DplIn:
+			if r.Word == nil || r.Word.Lit() != "0" {
+				rs = append(rs, r)
+			}
+		case syntax.RdrIn, syntax.RdrInOut, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 			rs = append(rs, r)
 		}
 	}
@@ -336,9 +340,7 @@ func (c *classifier) execScanOf(s *syntax.Stmt) *execScan {
 			e.runs = true
 		case len(cmd.Args) == 0:
 		case cmd.Args[0].Lit() == "eval":
-			for _, a := range cmd.Args[1:] {
-				e.runs = e.runs || mentionsExec(a)
-			}
+			e.add(c.evalScan(cmd.Args[1:]))
 		case cmd.Args[0].Lit() != "":
 			e.addCall(cmd.Args[0].Lit())
 		}
@@ -373,6 +375,63 @@ func (c *classifier) execScanOf(s *syntax.Stmt) *execScan {
 	}
 	c.execScans[s] = e
 	return e
+}
+
+// evalScan is the execScan of the text eval runs, given its words: their
+// text joined with spaces, parsed and scanned, when every word is literal.
+// Otherwise, or when the text doesn't parse, any word holding the text exec
+// counts as running one (mentionsExec).
+func (c *classifier) evalScan(args []*syntax.Word) *execScan {
+	var b strings.Builder
+	literal := true
+	for i, a := range args {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		literal = literal && literalText(a, &b)
+	}
+	if literal {
+		if f, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(b.String()), ""); err == nil {
+			e := &execScan{}
+			for _, s := range f.Stmts {
+				e.add(c.execScanOf(s))
+			}
+			return e
+		}
+	}
+	for _, a := range args {
+		if mentionsExec(a) {
+			return &execScan{runs: true}
+		}
+	}
+	return noExecScan
+}
+
+// literalText writes w's text to b and reports whether w is literal: plain,
+// single-quoted or double-quoted text with no expansion.
+func literalText(w *syntax.Word, b *strings.Builder) bool {
+	for _, p := range w.Parts {
+		switch x := p.(type) {
+		case *syntax.Lit:
+			b.WriteString(x.Value)
+		case *syntax.SglQuoted:
+			if x.Dollar {
+				return false
+			}
+			b.WriteString(x.Value)
+		case *syntax.DblQuoted:
+			for _, q := range x.Parts {
+				l, ok := q.(*syntax.Lit)
+				if !ok {
+					return false
+				}
+				b.WriteString(l.Value)
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // mentionsExec reports whether word w holds the text exec anywhere: eval

@@ -74,6 +74,10 @@ func TestExecInputStaysInItsShell(t *testing.T) {
 		`exec < x; cat`,
 		`exec < x; while read l; do echo "$l"; done`,
 		`f() { exec < x; }; sh`,
+		`{ exec <&0; }; sh`,
+		`eval 'exec 3< x'; sh`,
+		`eval 'exec > out.txt'; sh`,
+		`eval "exec {fd}< x"; sh`,
 		// The exec's own text replaces what the group read.
 		`echo 'gh pr merge 1' | { exec <<<'echo hi'; sh; }`,
 	})
