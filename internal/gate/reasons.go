@@ -161,6 +161,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonRefspec:           "write the refspec literally",
 	shellops.ReasonDialect:           "use syntax bash and zsh both parse",
 	shellops.ReasonSedExec:           "drop sed's e command",
+	shellops.ReasonSedScriptFile:     "write the sed script on the line with -e, or list its file in [gate.scripts]",
 	shellops.ReasonFindPathsFromFile: "write the search path literally, not in a -files0-from file",
 	shellops.ReasonParallelOption:    "write parallel's options in full, with no PARALLEL variable or profile, or run the command without parallel",
 	shellops.ReasonTilde:             "niwa can't expand this ~ prefix; write the path out",
