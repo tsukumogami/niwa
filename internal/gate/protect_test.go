@@ -35,7 +35,7 @@ func gateWrites(cmd, dir string, env PathEnv) []shellops.Operation {
 	o := Floor().ShellopsOptions()
 	o.Cwd = dir
 	r := shellops.Classify(cmd, o)
-	ws := append(append([]shellops.WriteTarget{}, r.Writes...), GlobWrites(r.Commands)...)
+	ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
 	e := env
 	e.Cwd = dir
 	return ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, e)

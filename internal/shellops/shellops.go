@@ -366,6 +366,12 @@ type Result struct {
 	Commands   []Command
 	Writes     []WriteTarget
 	Refs       []RefTarget
+	// RedirectGlobs are the output redirects whose target is a glob
+	// pattern (> .claude/settings.jso?), with the pattern as Path. Like a
+	// glob operand of a write-capable command, the file is known only once
+	// the shell expands the pattern, so they stay out of Writes and the
+	// gate expands them against the filesystem.
+	RedirectGlobs []WriteTarget
 }
 
 // Unresolved reports whether any operation is unresolved.
@@ -561,6 +567,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.merge(first)
 		c.cmds = append(first.cmds, c.cmds...)
 		c.writes = append(first.writes, c.writes...)
+		c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
 		c.refs = append(first.refs, c.refs...)
 	}
 	c.arithVerdict()

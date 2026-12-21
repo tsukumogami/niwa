@@ -455,6 +455,10 @@ type HeldForPerson struct {
 	SetAt       string                   `json:"set_at,omitempty"`
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 	Unreadable  bool                     `json:"unreadable,omitempty"`
+	// Refused, with Unreadable, is the launch store's refusal when niwa
+	// won't read the directory a hold would be in. It is for text lines
+	// only and isn't part of the document.
+	Refused string `json:"-"`
 }
 
 // The words a session's mode fact takes. SetBy is who set the current mode:

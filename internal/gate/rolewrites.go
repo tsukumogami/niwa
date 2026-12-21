@@ -242,6 +242,10 @@ const (
 	stopGlob = "a glob (name the files)"
 )
 
+// StopTilde is the lift stop for an edit tool's path starting with ~, which
+// the tool may take literally: the same path written in full can be lifted.
+const StopTilde = "a path starting with ~ (write it in full)"
+
 // lineLift is what a line a role may lift a write on writes.
 type lineLift struct {
 	// paths are the lift paths of every path the line's command writes.

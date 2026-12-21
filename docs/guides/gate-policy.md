@@ -920,13 +920,22 @@ home from the user database, when that differs, stays refused, and so do
 entry's `parallel/` and an `$XDG_CONFIG_HOME/parallel/` outside home. No part
 of the path below the home directory may be a symbolic link, so a link that
 leads out of the entry is refused, as is everything under `~/.parallel` when
-`~/.parallel` itself is a link (as a dotfiles manager makes it). A directory
+`~/.parallel` itself is a link (as a dotfiles manager makes it). The same
+holds for `~/.config`: when it is a link into a dotfiles checkout, nothing
+under `~/.config/parallel/` is ever lifted, whatever the role's entries say,
+since the write would land in that checkout rather than under home.
+`~/.parallel/` and `~/.parallelrc` are unaffected by a linked `~/.config`; to
+let a role set parallel up in that layout, give it those paths instead, or
+change `~/.config/parallel/` from a terminal. A directory
 holding a protected name, a link or a hard link to another protected file,
 a hard link to one, a glob and a path with a `..` are refused as for
 repository entries. The forms that lift are the same: the edit tools given the
-full path (a path starting with `~` isn't lifted), or one Bash write from the
-table above as its own call, where `~/.parallelrc` and a `cd` into the home
-directory are read as the shell reads them. `niwa gate explain` reports a
+full path, or one Bash write from the table above as its own call, where
+`~/.parallelrc` and a `cd` into the home directory are read as the shell reads
+them. An edit tool given a path starting with `~` isn't lifted, since the tool
+may take the `~` literally; when the path written in full could be lifted, the
+refusal says `a path starting with ~ (write it in full) stops a role's lift`
+and names the edit tools with the full path. `niwa gate explain` reports a
 lifted write as `none` with rule `role:<name>` and a reason naming the entry,
 and the verdict log records it.
 
@@ -1184,6 +1193,15 @@ shows the operation's reason as `parallel-config`. The `PARALLEL_HOME`, `XDG_CON
 with, which is the session's. A value that a later command sets for itself and the hook
 never sees names a directory this list doesn't hold.
 
+The paths under home come from the hook's `HOME` and the account's home in
+the user database. When neither can be read, the gate can't place them, so a
+write to any path named like them (a `.parallel` or `.config/parallel`
+directory or what's in one, or a `.parallelrc`) is unresolved, through Bash
+or an edit tool, with the reason `home-unread` and a hint to set `HOME`. As
+for any unresolved operation, a dispatched session is refused and one no
+dispatch started is asked. Parallel's `will-cite` marker and its working
+directories stay free.
+
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
 them, so a session may write them. The directory itself, and everything else
@@ -1299,7 +1317,11 @@ Some examples, not a full list:
 - one in an alias.
 
 The gate expands a glob a command writes through and checks each match, up to
-1,000 matches and 10,000 directory entries. A glob past that is refused, since
+1,000 matches and 10,000 directory entries. A redirect's glob target
+(`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
+a glob operand of `tee` or `rm`, since the shell writes the file the pattern
+expands to, and it gets the same verdict and reason the `tee` form of the
+same glob gets. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
