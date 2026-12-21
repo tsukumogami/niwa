@@ -187,6 +187,14 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		// forgets both, for itself and what follows.
 		prev := sc.here()
 		homeAt := c.homeMove(own, homeArgv, sc)
+		// cd "$PWD"/x moves to the directory's x: the shell fills in $PWD
+		// before cd runs, as for a write's operand (pwdWrites).
+		moveTo := own
+		if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via) && c.pwdShaped(call.Args, sc) {
+			if filled := c.pwdArgs(call, sc); len(filled) == len(own) {
+				moveTo = filled
+			}
+		}
 		mover := false
 		switch foldName(own[0].val) {
 		case "cd", "chdir", "pushd", "popd":
@@ -203,7 +211,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				// zsh's cd +N and -N go to an entry of the stack.
 				sc.backToUnfollowed(c.chain != nil && sc.oldSet)
 			} else {
-				c.cd(own, sc, prefixHome, prefixOld)
+				c.cd(moveTo, sc, prefixHome, prefixOld)
 			}
 			// A plain cd replaces the stack's top entry: popd's next
 			// target is no longer only what the line built.
@@ -215,7 +223,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if last := own[len(own)-1]; len(own) != 2 || strings.HasPrefix(last.val, "-") || strings.HasPrefix(last.val, "+") {
 				sc.backToUnfollowed(c.chain != nil && sc.oldSet)
 			} else {
-				c.cd(own, sc, prefixHome, prefixOld)
+				c.cd(moveTo, sc, prefixHome, prefixOld)
 				sc.stack = append(slices.Clip(sc.stack), prev)
 			}
 			sc.old, sc.oldSet = prev, true
@@ -1153,6 +1161,9 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 		back("")
 		return
 	}
+	if m, ok := c.cdGlob(a, sc); ok {
+		a = m
+	}
 	if !a.literal || strings.HasPrefix(a.val, "-") {
 		sc.dirKnown = false
 		return
@@ -1199,6 +1210,41 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 	if path.IsAbs(a.val) {
 		sc.sourced = ""
 	}
+}
+
+// cdGlob reads a cd operand that is a glob as the shell does, expanded where
+// the shell is before cd runs. The walker doesn't read the filesystem, so it
+// lists the word (Result.PatternWords) for the gate to expand, and the gate
+// reads the line again with the names it matched (Options.Matches). One name
+// is the directory cd moves to, returned as a literal operand. Several give
+// cd several operands, which bash refuses and zsh reads as a substitution,
+// so where the shell ends up isn't known: that is unresolved, as a write
+// could follow it anywhere. A word with no match, or one not matched yet,
+// leaves the operand as it was.
+func (c *classifier) cdGlob(a arg, sc *scope) (arg, bool) {
+	if !a.glob || a.tilde || a.hasQual || a.procSubst || strings.Contains(a.val, NonLiteral) || c.probing {
+		return a, false
+	}
+	dir := sc.dirOrEmpty()
+	if !sc.dirKnown || !path.IsAbs(dir) {
+		return a, false
+	}
+	pw := PatternWord{Word: a.val, Pattern: a.pattern(), Dir: dir}
+	if !c.seenPattern[pw] {
+		if c.seenPattern == nil {
+			c.seenPattern = map[PatternWord]bool{}
+		}
+		c.seenPattern[pw] = true
+		c.patternWords = append(c.patternWords, pw)
+	}
+	names := c.opts.Matches[pw]
+	switch {
+	case len(names) == 1 && c.grow(0, len(names[0])):
+		return arg{val: names[0], literal: true, via: a.via}, true
+	case len(names) > 1:
+		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonGlobWord, Dir: dir})
+	}
+	return a, false
 }
 
 // plainCd reports whether argv is a cd with a directory and nothing else, or
