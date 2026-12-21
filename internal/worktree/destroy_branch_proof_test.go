@@ -231,12 +231,12 @@ func TestDestroySessionProving_SymbolicRefToTheBranchIsNoProof(t *testing.T) {
 	}
 }
 
-// The default branch is the one the workspace records.
-// refs/remotes/origin/HEAD counts only when it names that same branch, and a
-// session branch, or the branch being deleted, is never the default: an
-// origin/HEAD naming the branch's own remote-tracking ref, or another branch
-// that holds its tip, shows nothing about a merge.
-func TestDestroySessionProving_OnlyTheRecordedDefaultIsProof(t *testing.T) {
+// A session branch, or the branch being deleted, is never the default, and
+// a recorded default is the default: refs/remotes/origin/HEAD naming another
+// branch shows nothing. With no recorded default, origin/HEAD names it, but
+// never as the branch's own remote-tracking ref, a session branch or a ref
+// that isn't there.
+func TestDestroySessionProving_NoSessionOrSelfDefaultIsProof(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		recorded string // "" for none; self records the branch itself
@@ -247,9 +247,13 @@ func TestDestroySessionProving_OnlyTheRecordedDefaultIsProof(t *testing.T) {
 			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/"+f.branch, "refs/heads/"+f.branch)
 			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+f.branch)
 		}},
-		{"origin HEAD names another branch holding the tip", "", false, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/feature", "refs/heads/"+f.branch)
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature")
+		{"origin HEAD names a session branch", "", false, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/session/x", "refs/heads/"+f.branch)
+			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/session/x")
+		}},
+		{"origin HEAD names a missing ref", "", false, func(f proofFixture) {
+			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+f.branch)
+			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
 		}},
 		{"origin HEAD names another branch than the recorded default", "main", false, func(f proofFixture) {
 			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+f.branch)
@@ -282,16 +286,18 @@ func TestDestroySessionProving_OnlyTheRecordedDefaultIsProof(t *testing.T) {
 	}
 }
 
-// With no recorded default, origin/HEAD alone is no proof: the prover decides.
-func TestDestroySessionProving_OriginHeadAloneAsksTheProver(t *testing.T) {
+// With no recorded default, origin/HEAD naming origin's main names the
+// default: a branch whose tip refs/remotes/origin/main holds is deleted
+// without asking the prover, since that ref still holds its commits.
+func TestDestroySessionProving_OriginHeadNamesTheDefaultWhenNoneIsRecorded(t *testing.T) {
 	f := newProofFixture(t, true)
-	p := &fakeProver{kept: "branch kept: no proof"}
+	p := &fakeProver{kept: "should not be asked"}
 	f.destroy(t, p)
-	if !f.branchExists(t) {
-		t.Errorf("branch %s was deleted on origin/HEAD alone", f.branch)
+	if f.branchExists(t) {
+		t.Errorf("branch %s was kept; origin/HEAD names origin/main, which holds its tip", f.branch)
 	}
-	if len(p.asked) != 1 {
-		t.Errorf("prover asked %v, want once", p.asked)
+	if len(p.asked) != 0 {
+		t.Errorf("prover asked %v", p.asked)
 	}
 }
 
