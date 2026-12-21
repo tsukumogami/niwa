@@ -237,6 +237,14 @@ func TestLaunchStoreSymlinkRefusalSaysHowToClearIt(t *testing.T) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}
 	}
+	// A caller tells a refused store from a broken record by the sentinel,
+	// on a read as on a write.
+	if !errors.Is(err, ErrLaunchStoreRefused) {
+		t.Errorf("write refusal %q isn't ErrLaunchStoreRefused", err)
+	}
+	if _, err := ReadHold(root, storeTestSession); !errors.Is(err, ErrLaunchStoreRefused) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("read error = %v, want ErrLaunchStoreRefused and not not-exist", err)
+	}
 }
 
 // A store directory that isn't a directory, or that another user owns, is

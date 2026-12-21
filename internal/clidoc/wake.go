@@ -85,6 +85,14 @@ const (
 	WakeHoldAttachedOverdue      = "attached-overdue"
 	WakeHoldAttachUnknown        = "attach-unknown"
 	WakeHoldAttachUnknownOverdue = "attach-unknown-overdue"
+	// The words of a wake to a niwa watch review: its koto wait ended with no
+	// turn sent, or with niwa unable to tell; a person's answer niwa doesn't
+	// pass on; and koto's needs unreadable when the wake is due.
+	WakeHoldWaitClearedUnsent = "wait-cleared-unsent"
+	WakeHoldWaitClearUnknown  = "wait-clear-unknown"
+	WakeHoldOwnWords          = "own-words"
+	WakeHoldAnswerMismatch    = "answer-mismatch"
+	WakeHoldKotoUnreadable    = "koto-unreadable"
 )
 
 var wakeHoldReasons = []Reason{
@@ -114,6 +122,11 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldAttachedOverdue, "The session has been held attached for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session, which would lose text typed into the terminal and not sent"},
 	{WakeHoldAttachUnknown, "The session is live and idle with nothing in flight and no claude attach process for it is found, but Claude Code's status record for its process doesn't read unwatched true: the field is absent or false, the record can't be read or names another session, the session is listed with no pid, or the process search failed; niwa can't tell whether a terminal is attached, so it doesn't stop the session, and the record's attach_read says what was read"},
 	{WakeHoldAttachUnknownOverdue, "The session has been held attach-unknown for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session"},
+	{WakeHoldWaitClearedUnsent, "The session is a niwa watch review whose koto wait was ended for a turn that wasn't sent; the wait is spent, isn't counted towards the wake limit, and a person is alerted to send the turn by hand with niwa retask"},
+	{WakeHoldWaitClearUnknown, "The session is a niwa watch review whose koto wait niwa tried to end for a turn that wasn't sent, and koto couldn't say whether it ended; the wait is spent, isn't counted towards the wake limit, and a person is alerted"},
+	{WakeHoldOwnWords, "The session is a niwa watch review, and a person answered its need in their own words, which niwa doesn't pass on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn"},
+	{WakeHoldAnswerMismatch, "The session is a niwa watch review, and its need's question or the answer's option isn't in the form niwa raised it, so niwa doesn't pass the answer on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn"},
+	{WakeHoldKotoUnreadable, "The session is a niwa watch review, and koto's list of its needs can't be read when its wake is due; nothing is cleared or sent, the next pass tries again, and after 6 minutes a person is alerted"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in

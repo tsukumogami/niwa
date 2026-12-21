@@ -1200,6 +1200,20 @@ Only niwa writes them: a session that could write the switch would turn the
 wake pass on without the person's confirmation, and one that could write a
 record could mark a wait woken or held.
 
+A write under Claude Code's `session-env/` or `sessions/` directory (under
+`~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's `.claude/`) is
+`gate-write` too, but neither directory is the gate's, so its reason says
+what the file is: the scripts Claude Code sources before each Bash command,
+or the per-process session records niwa reads to place a caller. `niwa gate
+explain` shows the operation's reason as `session-env` or `session-records`.
+Only Claude Code writes them, and no role lifts a write there. A glob
+target, and interpreter code naming one of these paths, keep their own
+reasons. Making a directory there (`mkdir`, `mkdir -p`) is allowed, as
+`mkdir` is everywhere: an empty directory holds no script to source and no
+record to read, a write into it is refused on its own, and refusing the
+`mkdir` would need a lift that nothing else here has. A target built from a variable
+(`> "$D/x.sh"`) isn't seen here either, as for every protected path.
+
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
@@ -1285,7 +1299,11 @@ Some examples, not a full list:
 - one in an alias.
 
 The gate expands a glob a command writes through and checks each match, up to
-1,000 matches and 10,000 directory entries. A glob past that is refused, since
+1,000 matches and 10,000 directory entries. A redirect's glob target
+(`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
+a glob operand of `tee` or `rm`, since the shell writes the file the pattern
+expands to, and it gets the same verdict and reason the `tee` form of the
+same glob gets. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
@@ -1302,14 +1320,16 @@ refused too. A quoted `*`, `?` or `[` matches only itself. A bracket holding a
 POSIX class (`[[:alpha:]]`), an equivalence class or a collating symbol
 matches any one character, which is wider than bash, so a line naming an
 ordinary file next to a protected one can be refused; a `[:` with no closing
-`:]` is an ordinary member. So does a negated bracket holding a letter or a
-range: bash matches it against the name's own case, so `[!S]` matches the `s`
-in `settings.json`, but the gate compares names with case folded and can't
-tell `[!S]` from `[!s]`. `rm -f .claude/[!s]ettings.json` is refused for that
-reason. A glob command word, and a glob `gh api` endpoint, is matched against
-gated programs, shells, scripts and command rules the same way, so `cu[!x]l`
-could be `curl` and `g[!I]t` could be `git`. A glob with no match is left as written by
-bash, and a write makes a file of that name, so the pattern itself is checked
+`:]` is an ordinary member. A negated bracket holding a letter or any range,
+a range of digits (`[!0-9]`) included, also matches any one character: bash
+matches it against the name's own case, so `[!S]` matches the `s` in
+`settings.json`, but the gate compares names with case folded and can't tell
+`[!S]` from `[!s]`, and it doesn't look inside a range. So
+`rm -f .claude/[!s]ettings.json` is refused. A negated bracket of other
+characters, such as `[!.]`, is matched exactly. A glob command word, and a
+glob `gh api` endpoint, is matched against gated programs, shells, scripts
+and command rules the same way, so `cu[!x]l` could be `curl` and `g[!I]t`
+could be `git`. A glob with no match is left as written by bash, and a write makes a file of that name, so the pattern itself is checked
 as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
 `rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
 a role's `writes` entry, matched or not; name the files.

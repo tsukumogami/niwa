@@ -928,7 +928,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			opts.Shell = os.Getenv("SHELL")
 		}
 		res := shellops.Classify(text, opts)
-		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
+		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {
@@ -1012,6 +1012,12 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 						op.LiftFull = []string{full}
 					}
 				}
+			}
+			// Claude Code's session-env or sessions directory, which no role
+			// lifts: where nothing else set a reason or a lift, the reason
+			// names it.
+			if known && op.Reason == "" && op.LiftPaths == nil && op.LiftFull == nil {
+				op.Reason = gate.ClaudeSessionWrite(expanded, env)
 			}
 			in.Operations = []shellops.Operation{op}
 		}
