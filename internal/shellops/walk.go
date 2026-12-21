@@ -1934,13 +1934,14 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	// A brace expansion can make many words of one, and the stage's walk
 	// has expanded them once already. Where the command name alone says
-	// what the stage writes (it is literal, has no brace of its own, and
-	// isn't one whose words make its output below), the words aren't
+	// what the stage writes (it is literal, has no brace or backslash of
+	// its own, since the raw text of \grep or fin\d names nothing here,
+	// and isn't one whose words make its output below), the words aren't
 	// expanded again: a filter fed by a find passes on the find's paths,
 	// and anything else writes unknown text, as it would after expanding.
 	if braceWords(c, call.Args, sc) {
 		name := ""
-		if lit := call.Args[0].Lit(); lit != "" && !strings.ContainsAny(lit, "{}") {
+		if lit := call.Args[0].Lit(); lit != "" && !strings.ContainsAny(lit, "{}\\") {
 			name = foldName(path.Base(lit))
 		}
 		switch {

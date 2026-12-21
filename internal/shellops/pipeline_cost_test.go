@@ -3,7 +3,6 @@ package shellops
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestLongPipelineBounded covers a long pipeline of ordinary stages. The
@@ -32,15 +31,12 @@ func TestLongPipelineBounded(t *testing.T) {
 	}
 }
 
-// pipelineCPUBound is well under the gate hook's 1.5 s watchdog, so a
-// slower machine running the same work still answers in time.
-const pipelineCPUBound = 300 * time.Millisecond
-
 // TestPipelineStageShapesBounded covers long pipelines whose stages aren't
 // simple commands (a subshell, a group, a test, arithmetic, an assignment,
 // an if) or whose words expand to many (brace expansion), on their own and
-// run by bash -c and zsh -c. Each must answer well within the watchdog and
-// still deny the write at the end.
+// run by bash -c and zsh -c. Each must answer within classifyCPUBound, as
+// the other CPU tests do (race-enabled CI runs are several times slower),
+// and still deny the write at the end.
 func TestPipelineStageShapesBounded(t *testing.T) {
 	tail := "rm -f .claude/settings.json"
 	var lines []string
@@ -63,8 +59,8 @@ func TestPipelineStageShapesBounded(t *testing.T) {
 	}
 	for _, cmd := range lines {
 		r, cpu, _ := classifyCost(t, cmd, testOpts())
-		if cpu > pipelineCPUBound {
-			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:24], cpu, pipelineCPUBound)
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:24], cpu, classifyCPUBound)
 		}
 		wrote := false
 		for _, w := range r.Writes {
