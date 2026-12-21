@@ -1147,6 +1147,18 @@ A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run
 one, since the script's own `gh` calls meet that session's own permissions.
 
+A script's directory may be known only at run time: `sh "$D"/merge-exec.sh`
+is matched by its file name, and a glob there by its file-name part, so
+`sh "$D"/merge*.sh` and `"$D"/m* x` are refused as `sh merge*.sh` and
+`./m* x` are. A script the line wrote before running it holds whatever the
+line put there, so the run is unresolved, whoever holds the script's
+authority: `echo ... > s.sh && sh s.sh`, and the same through a directory
+known only at run time (`> "$D"/s.sh`), matched by file name. A `cp`, `mv`,
+`ln`, `install` or `rsync` onto a listed script's name counts as such a write
+whatever its source, as `cp x merge-exec.sh && sh merge-exec.sh` leaves
+another file under the listed name. No grant lifts either. Run the write and
+the script as separate commands, or name the script without glob characters.
+
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
 mapped to a fixed `deny`, `ask` or `allow` gets that verdict for every
