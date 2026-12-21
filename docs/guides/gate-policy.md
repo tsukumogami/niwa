@@ -1172,6 +1172,20 @@ substitution reads the command's own standard input:
 runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
 `diff <(ls a) <(ls b)`, gets nothing.
 
+A command's own input redirect is what it reads, ahead of the pipe before
+it: `tee >(sh) <<<'gh pr merge 1'` counts as the merge, and
+`echo safe | tee >(sh) < x` and `tee >(sh) <&3` read a file or descriptor
+the gate can't read, so they're unresolved. Bash reads only the last input
+redirect. zsh, whose `MULTIOS` option is on by default, reads every one in
+turn, and a pipe into the command is one of them, so the gate reads them all:
+`sh <<<'gh pr merge 1' <<<'echo hi'` and `echo gh pr merge 1 | sh <<<'echo hi'`
+count as the merge. When one of the inputs is text the gate can't read, the
+line is unresolved and counts as what the other inputs hold as well:
+`echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
+started, as the merge's pipe form is. An input redirect on another
+descriptor, such as `3< x`, is read as standard input too, which is never
+narrower.
+
 Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
 is unresolved: the code reads the command's standard input, and it can set
 `reply` to replace the word's matches with any words. So
