@@ -961,9 +961,14 @@ of a failed `niwa init --bootstrap` deletes the branch it just created with
 `git branch -D`, as `--force` does.
 
 The default branch this proof checks is the one the workspace records for the
-repository. `refs/remotes/origin/HEAD` only confirms it: when it names any
-other branch, or when the workspace records none, the local check shows
-nothing and the merged pull request or a release decides. The delete names
+repository (the repository's `branch`, else `[workspace] default_branch`).
+`refs/remotes/origin/HEAD` must name that same branch when it's there: when it
+names another, the local check shows nothing and the merged pull request or
+a release decides. When the workspace records none, the default is the branch
+`refs/remotes/origin/HEAD` names, unless that's a `session/` branch, the
+branch being deleted, or a ref the clone doesn't have. Either way the tip has
+to be in a `refs/remotes/origin/` ref, so its commits stay there and only the
+local branch goes. The delete names
 the tip the proof was about, so a branch that moved after the proof is kept,
 with a warning.
 

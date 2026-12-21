@@ -635,7 +635,8 @@ type BranchProver interface {
 // -d` naming the proven tip, when its tip is in origin's default branch as
 // the clone's refs/remotes/origin/<default> holds it (the default is
 // prover's recorded default, which refs/remotes/origin/HEAD, when present,
-// must name too), or when prover proves it. Otherwise it is kept and BranchWarning is prover's reason. The
+// must name too, else the branch origin/HEAD names), or when prover proves
+// it. Otherwise it is kept and BranchWarning is prover's reason. The
 // worktree is removed either way, as DestroySession removes it.
 func DestroySessionProving(ctx context.Context, instanceRoot, sessionID string, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
 	if prover == nil {
@@ -675,20 +676,33 @@ func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch 
 }
 
 // tipInOriginDefault reports whether tip is in the clone's remote-tracking
-// ref for origin's default branch, the branch the workspace records.
-// refs/remotes/origin/HEAD only confirms it: one that names any other branch
-// shows nothing, and with no recorded default nothing does. A session branch
-// or the branch being deleted is never the default, the branch's own
-// upstream is never read, and a default ref that is itself a symbolic ref
-// shows nothing: it could name the branch being deleted.
+// ref for origin's default branch. That is the branch the workspace records,
+// which refs/remotes/origin/HEAD, when present, must name too; with none
+// recorded, it is the branch origin/HEAD names. A session branch or the
+// branch being deleted is never the default, the branch's own upstream is
+// never read, and a default ref that is itself a symbolic ref shows nothing:
+// it could name the branch being deleted. A missing ref shows nothing either.
 func tipInOriginDefault(ctx context.Context, git GitInvoker, repoPath, branch, tip, recorded string) bool {
 	const prefix = "refs/remotes/origin/"
+	head := ""
+	if target, err := gitLine(ctx, git, repoPath, "symbolic-ref", "--quiet", prefix+"HEAD"); err == nil {
+		if name, ok := strings.CutPrefix(target, prefix); ok && name != "HEAD" {
+			head = name
+		} else {
+			// origin/HEAD naming something outside origin's branches
+			// names no default.
+			return false
+		}
+	}
 	def := recorded
-	if def == "" || def == branch || strings.HasPrefix(def, "session/") ||
-		strings.HasPrefix(def, "-") || strings.ContainsAny(def, " \t\r\n") {
+	switch {
+	case def == "":
+		def = head
+	case head != "" && head != def:
 		return false
 	}
-	if target, err := gitLine(ctx, git, repoPath, "symbolic-ref", "--quiet", prefix+"HEAD"); err == nil && target != prefix+def {
+	if def == "" || def == branch || strings.HasPrefix(def, "session/") ||
+		strings.HasPrefix(def, "-") || strings.ContainsAny(def, " \t\r\n") {
 		return false
 	}
 	ref := prefix + def
