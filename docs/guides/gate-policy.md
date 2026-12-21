@@ -773,7 +773,9 @@ an entry says, and their reason says no role lifts them:
   noticed;
 - a directory holding any protected name, a symbolic link, or such a hard
   link anywhere below it, or more than 10,000 entries;
-- a glob, since the shell expands it by its own rules when the line runs;
+- a glob, since the shell expands it by its own rules when the line runs (a
+  removal through a glob past the bounds is a `glob_writes` entry's to lift;
+  see [Letting a role remove through a glob past the bounds](#letting-a-role-remove-through-a-glob-past-the-bounds));
 - a path with a `..` in it or a symbolic link on its way (see below);
 - an edit tool's path that starts with `~` or has space around it (a
   no-break space or a byte order mark included), wherever the session stands,
@@ -978,6 +980,74 @@ review.** parallel reads these files on each run, whoever starts it, so a
 profile a session writes there shapes the commands of later sessions and of
 the person at their terminal. Give the role only to sessions whose job is
 setting parallel up, and read what they wrote.
+
+### Letting a role remove through a glob past the bounds
+
+A glob over a large tree, such as `rm -rf node_modules/**/cache` in a big
+dependency tree, runs past the 1,000 matches or 10,000 directory entries the
+gate reads (see [Protected paths](#protected-paths)), so the gate can't see
+every path it reaches and refuses it with `gate-write`. A role's
+`glob_writes` list lets a session holding the role remove through such a
+glob in the trees it names:
+
+```toml
+[authority.roles.deps]
+authorities = []
+glob_writes = ["public/*/node_modules"]
+```
+
+A session dispatched with `--role deps` (or bound at an instance root with it
+through `[[instance_roles]]`) then runs `rm -rf public/niwa/node_modules/**/cache`,
+and `niwa gate explain` reports it as `none` with rule `role:deps` and a
+reason naming the entry. The verdict log records it.
+
+An entry is a directory relative to the instance root, `/`-separated. `*`
+stands for one whole component and `**`, as the last component only, for
+any number of them, at least one. Components compare without case. An entry
+lifts a glob whose directory, the part before its first glob character, is
+the entry's directory or one below it. An entry naming a repository's
+checkout covers that repository's niwa worktrees, as a `writes` entry does.
+An entry that's empty, absolute, starts with `~`, names `.` or `..`, has an
+empty component or a partial wildcard such as `node_*`, is made of wildcards
+alone (`*`, `**`, `*/**`), or names `.niwa`, `.claude`, `.git`, `.mcp.json`,
+`.niwa-launch`, `.niwa-lineage` or `.niwa-lineage-authority` anywhere is
+refused at load with a warning naming the entry and why, and the rest of the
+role is kept. Only the base `workspace.toml` gives a role `glob_writes`: an
+overlay role's list is dropped with a warning saying so. `niwa authority
+check` and `niwa authority policy` show the list beside the role's `writes`.
+
+Only a removal is lifted: `rm`, `rmdir` and `unlink`.
+A redirect, `cp`, `mv`, `tee`, `touch`, `chmod`, `sed -i` or any other write
+past the bounds stays refused whatever the entries say, as does a removal
+through a directory `parallel` gives. The glob's directory has to mean one
+place, as for `writes` entries: no `..` and no symbolic link below the
+instance root. These are never lifted either, and their reason says no role
+lifts them:
+
+- a glob whose directory is protected, lies under a protected path, is
+  above one of the gate's own fixed paths, or has a protected name in it;
+- a glob that could name a protected name after its directory, written out
+  (`node_modules/**/.git`) or as a pattern that could match one
+  (`node_modules/*/.c*/settings.json`);
+- a glob whose expansion, in the part the gate read before it went over,
+  met a `.niwa`, `.claude`, `.git`, `.mcp.json`, `.niwa-launch` or lineage
+  name, or a symbolic link to a protected path. So with the entry
+  `public/niwa`, `rm -rf public/niwa/**/cache` is refused, since the
+  checkout's `.git` is read first. A link elsewhere, such as a `.bin` entry
+  in `node_modules`, is fine: `rm` takes a link away by its name.
+
+A `writes` entry never lifts a glob, and a `glob_writes` entry lifts nothing
+but these removals.
+
+**An entry vouches for the part of the tree the gate didn't read.** Past the
+bounds the gate stops looking, so a `.git` or `.niwa` sitting deeper in the
+listed tree, past where the expansion stopped, is removed with the rest when
+the glob reaches it. The gate reads `*` and `**` as the shells do by default,
+not matching a name that starts with a dot, so `rm -rf node_modules/**/cache`
+reaches no `.git` there; with bash's `dotglob` or zsh's `GLOB_DOTS` set it
+can. List only trees whose contents a tool rebuilds, such as dependency or
+build output directories, never a tree that may hold a checkout or a
+workspace.
 
 ### Help forms
 
@@ -1346,8 +1416,9 @@ explain` shows the operation's reason as `session-env` or `session-records`.
 Only Claude Code writes them, and no role lifts a write there. A glob target
 gets the same reason when every match lies in one of the two directories
 (`rm -f ~/.claude/sessions/*.json`). If any match lies outside that one
-directory, whether in the other one or anywhere else, or the glob reaches past
-the glob limit, it keeps the gate's own reason. Interpreter code naming one of
+directory, whether in the other one or anywhere else, it keeps the gate's own
+reason, and a glob past the glob limit gets the gate's reason for a glob past
+the expansion bounds. Interpreter code naming one of
 these paths keeps its own reason. Making a directory there (`mkdir`,
 `mkdir -p`) is allowed, as `mkdir` is everywhere: an empty directory holds no
 script to source and no record to read, a write into it is refused on its own,
@@ -1489,7 +1560,10 @@ option or run-time word that could make it the destination. A glob source
 rsync only reads (`rsync -a .claude/* /tmp/backup/`) doesn't count. With
 `$HOME`, an rsync or in-place edit glob is expanded under the `$HOME` rules
 below. A glob past that is refused, since
-a protected path may be among the rest. One that only `$HOME` places
+a protected path may be among the rest, and its reason says the glob is past
+the expansion bounds. Only a removal through one can be lifted, by a role's
+`glob_writes` entry (see "Letting a role remove through a glob past the
+bounds"). One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
 protected path, is under one, directly holds one, or is above one of the
@@ -1517,7 +1591,7 @@ follows one. The walk counts against the same 1,000 matches and 10,000
 entries, so a `**` over a large tree (`rm -rf node_modules/**/cache` in a
 big dependency tree) is refused past the limit as a wide one-level glob is.
 Write the depth out, or name the directories, to keep the expansion inside
-it. A `**` past the limit is never read more narrowly than the same pattern
+it, or list the tree in a role's `glob_writes`. A `**` past the limit is never read more narrowly than the same pattern
 with each `**` as a single `*`: where that stays inside the limit, its
 matches count, so `rm -f "$HOME/proj/"**/.c*/settings.json` over a large
 tree is refused when a `.claude/settings.json` sits one level down. A `**`
@@ -2380,8 +2454,8 @@ hook) and treat a missing or invalid answer like a failure document.
 
 `niwa gate` appends one JSON line to `~/.niwa/gate.log` for every hook call
 whose verdict is ask or deny, failures included, for every hook call a
-role's writes entry let through (its `rule` names the role and its `reason`
-the entry), and for every `explain` call. No other `none` from the hook is
+role's writes or glob_writes entry let through (its `rule` names the role
+and its `reason` the entry), and for every `explain` call. No other `none` from the hook is
 logged.
 
 ```json
