@@ -61,11 +61,15 @@ type classifier struct {
 	probeRead map[string]*scope
 	probeHold int
 	// lostRead: the shell text being walked read a positional parameter
-	// the walker can't place, so unplacedWrites probes it (shell).
-	lostRead bool
-	ops      []Operation
-	opSeen   map[string]bool
-	cmds     []Command
+	// the walker can't place, so unplacedWrites probes it (shell). lostMay
+	// holds the words the parameters may have held (scope.posMay) where
+	// such a read was: the probe checks those too.
+	lostRead    bool
+	lostMay     []arg
+	lostMaySeen map[string]bool
+	ops         []Operation
+	opSeen      map[string]bool
+	cmds        []Command
 	// captured counts the pipes' left sides, substitutions, compound
 	// commands with an output redirect and lists after a bare exec with
 	// one, that the walk is inside: a command's output there is read by the
@@ -637,7 +641,15 @@ type scope struct {
 	// (bindPositional), or a shift it didn't follow ran (losePositional,
 	// which makes it 1). It, a later one, $@ or $* may be any of the words
 	// the shell was given (lostPositional, unplacedWrites).
-	posFrom  int
+	posFrom int
+	// posMay are words the positional parameters may hold where the walker
+	// can't place them (mayBindPositional): those a set that may not run or
+	// a loop's pass (forgetChanges) may have bound, those bound before it or
+	// before a shift it doesn't follow (losePositional), and those after a
+	// word of unknown field count. A read of one may be any of them as well
+	// as any of the words the shell was given. A binding the walker follows
+	// clears it.
+	posMay   []arg
 	aliases  map[string]*alias
 	dir      string
 	dirKnown bool
@@ -933,7 +945,7 @@ func newScope(cwd string) *scope {
 func (s *scope) childScope() *scope {
 	n := s.clone()
 	n.vars = map[string]string{}
-	n.posFrom = 0 // a new shell gets its own positional parameters
+	n.posFrom, n.posMay = 0, nil // a new shell gets its own positional parameters
 	for k, v := range s.vars {
 		if s.exported[k] {
 			n.vars[k] = v
@@ -1030,6 +1042,7 @@ func (s *scope) clone() *scope {
 		stackBroken:  s.stackBroken,
 		stackWritten: s.stackWritten,
 		posFrom:      s.posFrom,
+		posMay:       slices.Clip(s.posMay),
 		parallelSet:  s.parallelSet,
 		elsewhere:    s.elsewhere,
 		physical:     s.physical,
@@ -1073,6 +1086,22 @@ func (s *scope) breakVars() {
 	}
 	s.broken = true
 	s.vars = map[string]string{}
+}
+
+// readLost notes a read of a positional parameter the walker can't place in
+// sc, and the words the parameters may hold there (scope.posMay).
+func (c *classifier) readLost(sc *scope) {
+	c.lostRead = true
+	for _, w := range sc.posMay {
+		k := argsKey([]arg{w})
+		if !c.lostMaySeen[k] {
+			if c.lostMaySeen == nil {
+				c.lostMaySeen = map[string]bool{}
+			}
+			c.lostMaySeen[k] = true
+			c.lostMay = append(c.lostMay, w)
+		}
+	}
 }
 
 // holdsPositional reports positional parameters bound or lost in s: only
@@ -1775,7 +1804,18 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			fs := c.funcScope(sc)
 			saved := c.defining
 			c.defining = append(append([]string(nil), saved...), names...)
+			// The words a set in the body may bind are the body's own: they
+			// are probed in the body alone, not in the text around it.
+			outerMay, outerSeen := c.lostMay, c.lostMaySeen
+			c.lostMay, c.lostMaySeen = nil, nil
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
+			may := c.lostMay
+			c.lostMay, c.lostMaySeen = outerMay, outerSeen
+			if len(may) > 0 && !c.probing {
+				c.unplacedProbe(nil, may, func(sub *classifier) {
+					sub.walkStmt(cmd.Body, sub.funcScope(sc), depth, via, nil)
+				})
+			}
 			c.defining = saved
 			if !c.pwdSame(fs) {
 				c.funcPWD = true
@@ -1905,7 +1945,7 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	}
 	writes := sub.matchInputs()
 	if lost && (writes.any() || slices.ContainsFunc(sub.cmds, globsMatch)) {
-		c.lostRead = true
+		c.readLost(sc)
 	}
 	c.addInputs(writes, func() {
 		for _, it := range items {
@@ -2013,12 +2053,23 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.broken {
 		dst.breakOthers()
 	}
-	lose := after.posFrom != entry.posFrom
+	lose := after.posFrom != entry.posFrom || len(after.posMay) != len(entry.posMay)
 	for name := range after.written {
 		lose = lose || isPositionalVar(name)
 	}
 	if lose {
+		// The words the pass bound, or may have, are among those a later
+		// read may be.
+		var may []arg
+		for name, v := range after.vars {
+			if name != "#" && isPositionalVar(name) && !strings.Contains(v, findMatch) {
+				may = append(may, arg{val: v, literal: true, oneField: true})
+			}
+		}
+		slices.SortFunc(may, func(a, b arg) int { return strings.Compare(a.val, b.val) })
+		may = append(may, after.posMay...)
 		losePositional(dst)
+		mayBindPositional(dst, may)
 	}
 	for name := range after.written {
 		delete(dst.vars, name)
@@ -2113,6 +2164,9 @@ func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.vars = map[string]string{}
 	n.broken = false
+	// A call binds the body's own positional parameters, so the words a
+	// set before the definition may have bound aren't what the body reads.
+	n.posMay = nil
 	n.dirKnown = false
 	n.homeAt = ""
 	n.homeWritten = true
@@ -2526,7 +2580,7 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string, in 
 			// of the words the shell was given: whether the text writes
 			// one is asked once it's read (unplacedWrites).
 			if x.Param != nil && lostPositional(sc, x.Param.Value) {
-				c.lostRead = true
+				c.readLost(sc)
 			}
 			// ${!x} reads the variable x's value names, subscript and all.
 			// An unknown x stays unresolved by design: its value may name
@@ -2545,7 +2599,7 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string, in 
 					// x naming a positional parameter reads it, and with an
 					// operator (${!n:-x}) the walker gives no value for it,
 					// so it isn't placed either.
-					c.lostRead = true
+					c.readLost(sc)
 				}
 			}
 			// An indexed array's subscript and a slice are arithmetic.
@@ -3373,59 +3427,71 @@ func quotedFields(parts []syntax.WordPart) bool {
 func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
-		if all, ok := positionalWords(w, sc); ok {
-			out = append(out, all...)
-			continue
-		}
-		v, active, info := c.wordParts(w, sc)
-		if c.opts.HomeOf != nil && assignTilde(v, active) {
-			info.tilde = true
-		}
-		// An unquoted expansion that comes out empty makes no word, in
-		// bash and zsh alike: `x=; $x gh pr merge 1` runs gh.
-		if v == "" && !info.fixed {
-			continue
-		}
-		// bash splits an unquoted expansion's value into words (zsh does
-		// only under shwordsplit; the bash reading covers it). Active
-		// whitespace can only come from an expansion, since the parser
-		// already split the word's own unquoted text.
-		if !c.zsh {
-			fields := splitFields(v, active)
-			if len(fields) == 0 && info.fixed {
-				// "" or "$empty": a quoted empty word stays a word.
-				fields = []braceAlt{{s: v, active: active}}
-			}
-			for _, f := range fields {
-				out = c.appendExpanded(out, f.s, f.active, info)
-			}
-			continue
-		}
-		from := len(out)
-		out = c.appendExpanded(out, v, active, info)
-		if c.patternIn(out[from:]) {
-			out = c.matchedWords(out, from, sc)
-		}
+		out = c.evalWord(out, w, sc)
 	}
 	return out
 }
 
-// positionalWords returns the words a word that is "$@" alone makes when the
-// walker knows every positional parameter and there are two or more: each
-// one, as it stands, a word of its own. With fewer, or with $@ bound to
-// one word (bindPositional), the word is read as any other expansion.
-func positionalWords(w *syntax.Word, sc *scope) ([]arg, bool) {
-	if len(w.Parts) != 1 || sc.posFrom != 0 {
-		return nil, false
+// evalWord appends the words w makes to out (evalArgs).
+func (c *classifier) evalWord(out []arg, w *syntax.Word, sc *scope) []arg {
+	if all, ok := c.positionalWords(w, sc); ok {
+		return append(out, all...)
+	}
+	v, active, info := c.wordParts(w, sc)
+	if c.opts.HomeOf != nil && assignTilde(v, active) {
+		info.tilde = true
+	}
+	// An unquoted expansion that comes out empty makes no word, in bash and
+	// zsh alike: `x=; $x gh pr merge 1` runs gh.
+	if v == "" && !info.fixed {
+		return out
+	}
+	// bash splits an unquoted expansion's value into words (zsh does only
+	// under shwordsplit; the bash reading covers it). Active whitespace can
+	// only come from an expansion, since the parser already split the
+	// word's own unquoted text.
+	if !c.zsh {
+		fields := splitFields(v, active)
+		if len(fields) == 0 && info.fixed {
+			// "" or "$empty": a quoted empty word stays a word.
+			fields = []braceAlt{{s: v, active: active}}
+		}
+		for _, f := range fields {
+			out = c.appendExpanded(out, f.s, f.active, info)
+		}
+		return out
+	}
+	from := len(out)
+	out = c.appendExpanded(out, v, active, info)
+	if c.patternIn(out[from:]) {
+		out = c.matchedWords(out, from, sc)
+	}
+	return out
+}
+
+// quotedAll reports a word that is "$@" alone, with no operator.
+func quotedAll(w *syntax.Word) bool {
+	if len(w.Parts) != 1 {
+		return false
 	}
 	q, ok := w.Parts[0].(*syntax.DblQuoted)
 	if !ok || q.Dollar || len(q.Parts) != 1 {
-		return nil, false
+		return false
 	}
 	p, ok := q.Parts[0].(*syntax.ParamExp)
-	if !ok || p.Param == nil || p.Param.Value != "@" || p.Excl || p.Names != 0 || p.Index != nil || p.Length ||
-		p.Width || p.IsSet || p.Flags != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil ||
-		len(p.Modifiers) > 0 || zshPrefixed(p) {
+	return ok && p.Param != nil && p.Param.Value == "@" && !p.Excl && p.Names == 0 && p.Index == nil && !p.Length &&
+		!p.Width && !p.IsSet && p.Flags == nil && p.Slice == nil && p.Repl == nil && p.Exp == nil &&
+		len(p.Modifiers) == 0 && !zshPrefixed(p)
+}
+
+// positionalWords returns the words a word that is "$@" alone makes when the
+// walker knows where every positional parameter is and there are two or
+// more: "$1" "$2" and on, each one a word of its own, as it stands when
+// bound and as "$k" reads when it is only known at run time (a gap). With
+// fewer, or with $@ bound to one word (bindPositional), the word is read as
+// any other expansion.
+func (c *classifier) positionalWords(w *syntax.Word, sc *scope) ([]arg, bool) {
+	if sc.posFrom != 0 || !quotedAll(w) {
 		return nil, false
 	}
 	if _, bound := sc.lookup("@"); bound {
@@ -3439,10 +3505,17 @@ func positionalWords(w *syntax.Word, sc *scope) ([]arg, bool) {
 	out := make([]arg, 0, n)
 	for k := 1; k <= n; k++ {
 		v, bound := sc.lookup(strconv.Itoa(k))
-		if !bound {
+		if bound {
+			out = append(out, arg{val: v, literal: true})
+			continue
+		}
+		gap := &syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: []syntax.WordPart{
+			&syntax.ParamExp{Param: &syntax.Lit{Value: strconv.Itoa(k)}},
+		}}}}
+		from := len(out)
+		if out = c.evalWord(out, gap, sc); len(out) != from+1 || out[from].literal {
 			return nil, false
 		}
-		out = append(out, arg{val: v, literal: true})
 	}
 	return out, true
 }

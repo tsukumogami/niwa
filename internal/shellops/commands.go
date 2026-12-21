@@ -511,13 +511,11 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 			zero = arg{val: v, literal: true}
 		}
 		callPositional(fs, args)
-		hold, outerRead := c.probeHold, c.lostRead
-		c.probeHold, c.lostRead = 0, false
+		outer := c.enterShell()
 		c.walkStmt(body, fs, depth, via, in)
-		read := c.lostRead
-		c.probeHold, c.lostRead = hold, outerRead
+		read, may := c.leaveShell(outer)
 		if read && !c.probing {
-			c.unplacedCall(body, append([]arg{zero}, args...), sc, depth, via)
+			c.unplacedCall(body, append([]arg{zero}, args...), may, sc, depth, via)
 		}
 	}
 	delete(c.funcFed, body)
@@ -560,7 +558,7 @@ func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, v
 	sub := c.probeMatch(func(sub *classifier) {
 		cs := sub.copy(sc)
 		forgetPositional(cs, -1)
-		cs.posFrom = 0
+		cs.posFrom, cs.posMay = 0, nil
 		cs.dir, cs.dirKnown = probeDir, true
 		sub.walkStmt(body, cs, depth, via, nil)
 	})
@@ -3300,17 +3298,15 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		// The new shell's statements run, or not, on their own terms: a
 		// condition around the shell's command doesn't hold its shift or
 		// its assignments (probeHold).
-		hold, outerRead := c.probeHold, c.lostRead
-		c.probeHold, c.lostRead = 0, false
+		outer := c.enterShell()
 		// -c text runs as written, and its commands inherit the shell's
 		// standard input: sh -c sh reads what is piped into sh -c.
 		c.classifyExactIn(text.val, d, cs, depth+1, ViaShellText, in)
-		read := c.lostRead
-		c.probeHold, c.lostRead = hold, outerRead
+		read, may := c.leaveShell(outer)
 		// In a probe a parameter nothing binds stands for the match
 		// already.
 		if read && !c.probing {
-			c.unplacedWrites(text.val, d, rest[i+1:], sc, depth)
+			c.unplacedWrites(text.val, d, rest[i+1:], may, sc, depth)
 		}
 		return
 	}
@@ -5169,8 +5165,8 @@ func (c *classifier) fillGlobs(cmds []Command, words []arg) {
 // with notes.txt x.json after the text writes .niwa/notes.txt and
 // .niwa/x.json. A command with a glob that holds the match is recorded for
 // each word too (fillGlobs). Text that only reads them records nothing.
-func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *scope, depth int) {
-	c.unplacedProbe(words, func(sub *classifier) {
+func (c *classifier) unplacedWrites(text string, d dialect, words, may []arg, sc *scope, depth int) {
+	c.unplacedProbe(words, may, func(sub *classifier) {
 		cs := sub.child(sc)
 		bindPositional(cs, words)
 		sub.classifyExact(text, d, cs, depth+1, ViaShellText)
@@ -5180,8 +5176,8 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 // unplacedCall is unplacedWrites for a call to a function the line defines,
 // with words its $0 and the call's words: f() { rm "$2"; }; f $X .niwa/x
 // may write .niwa/x, as $X may make no word.
-func (c *classifier) unplacedCall(body *syntax.Stmt, words []arg, sc *scope, depth int, via string) {
-	c.unplacedProbe(words, func(sub *classifier) {
+func (c *classifier) unplacedCall(body *syntax.Stmt, words, may []arg, sc *scope, depth int, via string) {
+	c.unplacedProbe(words, may, func(sub *classifier) {
 		cs := sub.copy(sc)
 		callPositional(cs, words[1:])
 		sub.walkStmt(body, cs, depth, via, nil)
@@ -5189,9 +5185,12 @@ func (c *classifier) unplacedCall(body *syntax.Stmt, words []arg, sc *scope, dep
 }
 
 // unplacedProbe is unplacedWrites with walk walking the text or body in a
-// probe, with its positional parameters bound to words.
-func (c *classifier) unplacedProbe(words []arg, walk func(sub *classifier)) {
-	if c.tripped || len(words) < 2 {
+// probe, with its positional parameters bound to words. A target holding the
+// match is filled with each word after $0 and each of may, the words a set
+// the walker lost the parameters for may have bound (scope.posMay).
+func (c *classifier) unplacedProbe(words, may []arg, walk func(sub *classifier)) {
+	cands := slices.Concat(words[min(1, len(words)):], may)
+	if c.tripped || len(cands) == 0 {
 		return
 	}
 	sub := c.probeMatch(walk)
@@ -5201,7 +5200,7 @@ func (c *classifier) unplacedProbe(words []arg, walk func(sub *classifier)) {
 			continue
 		}
 		seen[w] = true
-		for _, a := range words[1:] {
+		for _, a := range cands {
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
@@ -5213,7 +5212,7 @@ func (c *classifier) unplacedProbe(words []arg, walk func(sub *classifier)) {
 			lost = lost || t.Dir == "" && !path.IsAbs(t.Path)
 		}
 	}
-	c.fillGlobs(sub.cmds, words[1:])
+	c.fillGlobs(sub.cmds, cands)
 	// A relative target where the shell may be anywhere is unresolved
 	// (addWrite), which the probe recorded.
 	for _, o := range sub.ops {
@@ -5234,7 +5233,7 @@ func bindPositional(sc *scope, words []arg) {
 	// A word of unknown field count ($X, "$@", $(cmd)) may make any
 	// number of words, so it and every word after it have no known place:
 	// they bind nothing, and one may be any of the words (posFrom).
-	sc.posFrom = 0
+	sc.posFrom, sc.posMay = 0, nil
 	countKnown := true
 	for k, w := range words {
 		if w.last && k == len(words)-1 && k > 0 {
@@ -5326,8 +5325,16 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 	if !replace {
 		return
 	}
-	if c.lineDefinesSet() || c.probeHold > 0 {
+	// A set that may not run binds its words all the same where the
+	// parameters it may leave are no others the walker reads: none bound or
+	// lost outside a probe (where an unbound one stands for the match), or
+	// the same ones its words start with (set -- "$@" x). Its words are then
+	// the only ones a later read may be that the walker wouldn't read anyway.
+	held := c.lineDefinesSet() ||
+		c.probeHold > 0 && (c.probing || sc.holdsPositional()) && !extendsPositional(sc, argv[i:])
+	if held {
 		losePositional(sc)
+		mayBindPositional(sc, argv[i:])
 		return
 	}
 	zero := arg{oneField: true}
@@ -5342,6 +5349,11 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 	}
 	forgetPositional(sc, count)
 	bindPositional(sc, append([]arg{zero}, argv[i:]...))
+	if sc.posFrom > 0 {
+		// A word of unknown field count leaves the words after it without
+		// a known place: a read may be any of them.
+		mayBindPositional(sc, argv[i+sc.posFrom-1:])
+	}
 	c.setWords = true
 }
 
@@ -5414,15 +5426,89 @@ func losePositional(sc *scope) {
 			bound = true
 		}
 	}
-	for k := 1; !bound && k <= 9; k++ {
-		if _, ok := sc.lookup(strconv.Itoa(k)); ok {
-			bound = true
+	// The words bound now may still be there, or have moved down: a later
+	// read may be any of them (posMay). One holding the match in a probe
+	// stands for it already.
+	var was []arg
+	for k := 1; ; k++ {
+		v, ok := sc.lookup(strconv.Itoa(k))
+		if !ok {
+			if k > 9 {
+				break
+			}
+			continue
+		}
+		bound = true
+		if !strings.Contains(v, findMatch) {
+			was = append(was, arg{val: v, literal: true, oneField: true})
 		}
 	}
 	forgetPositional(sc, -1)
 	sc.posFrom = 0
 	if bound {
 		sc.posFrom = 1
+	}
+	mayBindPositional(sc, was)
+}
+
+// shellState is what enterShell sets aside for the text or body that binds
+// positional parameters of its own.
+type shellState struct {
+	hold    int
+	read    bool
+	may     []arg
+	maySeen map[string]bool
+}
+
+// enterShell starts the walk of text or a body with positional parameters
+// of its own (a -c text, a function call's body): a condition around it
+// doesn't hold what it runs (probeHold), and its lost reads are its own.
+func (c *classifier) enterShell() shellState {
+	s := shellState{c.probeHold, c.lostRead, c.lostMay, c.lostMaySeen}
+	c.probeHold, c.lostRead, c.lostMay, c.lostMaySeen = 0, false, nil, nil
+	return s
+}
+
+// leaveShell ends that walk: whether it read a parameter it couldn't place,
+// and the words a set may have bound there.
+func (c *classifier) leaveShell(s shellState) (bool, []arg) {
+	read, may := c.lostRead, c.lostMay
+	c.probeHold, c.lostRead, c.lostMay, c.lostMaySeen = s.hold, s.read, s.may, s.maySeen
+	return read, may
+}
+
+// extendsPositional reports words that start with the positional parameters
+// as the walker holds them, every one placed and their count known: a word
+// for each bound one with its value, and one known only at run time for
+// each gap ("$@" makes them, positionalWords).
+func extendsPositional(sc *scope, words []arg) bool {
+	v, ok := sc.lookup("#")
+	n, err := strconv.Atoi(v)
+	if !ok || err != nil || sc.posFrom > 0 || n == 0 || len(words) < n {
+		return false
+	}
+	for k := 1; k <= n; k++ {
+		cur, bound := sc.lookup(strconv.Itoa(k))
+		w := words[k-1]
+		if bound && !(w.literal && w.val == cur) || !bound && (w.literal || w.glob) {
+			return false
+		}
+	}
+	return true
+}
+
+// mayBindPositional notes words the positional parameters may hold where
+// the walker can't place them (scope.posMay): those a set that may not run
+// gives, those bound before it or before a shift it doesn't follow, and
+// those after a word of unknown field count. A later read of one may be any
+// literal or glob word among them, so the parameters are lost even where
+// nothing bound them before.
+func mayBindPositional(sc *scope, words []arg) {
+	for _, w := range words {
+		if w.literal || w.glob {
+			sc.posMay = append(slices.Clip(sc.posMay), w)
+			sc.posFrom = max(sc.posFrom, 1)
+		}
 	}
 }
 

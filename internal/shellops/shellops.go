@@ -573,6 +573,15 @@ func Classify(cmd string, opts Options) (res Result) {
 		sc := newScope(opts.Cwd)
 		sc.facts = facts
 		c.classifyExact(cmd, dialectHost, sc, 0, "") // the line as the shell runs it
+		// A read of a positional parameter after a set that may not run
+		// (true && set -- x; rm "$1") may be any word that set gave.
+		if c.lostRead && len(c.lostMay) > 0 && !c.probing {
+			c.unplacedProbe(nil, c.lostMay, func(sub *classifier) {
+				ps := newScope(opts.Cwd)
+				ps.facts = &lineFacts{}
+				sub.classifyExact(cmd, dialectHost, ps, 0, "")
+			})
+		}
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)

@@ -2217,9 +2217,28 @@ at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one that isn't a
 plain command (in an `&&` or `||` list, a pipeline, a condition, a loop or a
 subshell), and every `set` on a line that defines a function named `set`
 anywhere, before or after it, in a function body or another shell's text
-included. A read of a parameter after one of these may be any of the words,
-so each is checked in its place: `f() { false && set -- x; rm -f "$1"; }; f
-.claude/settings.json` is denied.
+included. Two of the ones that may not run still bind their words: one
+where nothing has bound the parameters yet, since they're empty there and
+its words are all a read could find (`true && set -- .claude/settings.json;
+rm -f "$1"` is denied, and so is the same with the `set` in an `if` or a
+loop), and one whose words start with `"$@"` while every parameter has a
+known place (`[ "$W" = none ] || set -- "$@" --worker "$W"`), which keeps
+them and adds its own. Once every parameter has a known place, `"$@"` is
+each of them in turn, a gap read as `"$2"` would be. A read of a parameter
+after any of the others may be any of the words the call or the shell was
+given, the words the parameters held before it, or any literal or glob
+word that `set` gives, and each is checked in its place: `f() { false &&
+set -- x; rm -f "$1"; }; f .claude/settings.json` is denied, and so is
+`set -- .claude/settings.json; true && set -- x; rm -f "$1"`. A `shift`
+the gate doesn't follow leaves the words it may have moved the same way,
+and a word of unknown count among a `set`'s words leaves the words after
+it (`set -- $X .claude/settings.json; rm -f "$2"`). A function
+defined after such a `set` reads its call's words, not the `set`'s, so `f
+notes.txt` there checks only `notes.txt`; but where the `set` left the
+parameters without a known place and the line also reads one outside the
+function body, the body's `"$1"` is checked against the `set`'s words too.
+`command f` runs a program named `f`, not the line's function, so it
+binds nothing.
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
