@@ -1344,7 +1344,9 @@ read as that glob. `r` and `R` only read a file. A script read from a file
 script on the line with `-e`, or list the file in `[gate.scripts]`: a
 `[gate.scripts]` entry lifts running the script and using it as a `sed -f`
 script, matched by the same rule, so `sed -f fix.sed x` is decided as
-`sh fix.sed` is. Paths are compared after resolving `..` and every symlink. A
+`sh fix.sed` is. A listed script file the line writes is unresolved as the
+shell's run of it is, through a directory known only at run time too
+(`echo p > "$D"/fix.sed && sed -f "$D"/fix.sed x`). Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
