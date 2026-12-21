@@ -1,0 +1,146 @@
+package gate
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+var sprintf = fmt.Sprintf
+
+// samePWDVerdict checks that each line gets the verdict and rule of its
+// like, in every session and under either host shell.
+func samePWDVerdict(t *testing.T, pairs []struct{ line, like string }) {
+	t.Helper()
+	env, inst := protectFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, s := range inPlaceSessions() {
+			for _, p := range pairs {
+				want := decideHookLine(p.like, shell, inst, env, s.b)
+				got := decideHookLine(p.line, shell, inst, env, s.b)
+				if got.Verdict != want.Verdict || got.Rule != want.Rule {
+					t.Errorf("%s, %s: %s: %s/%s %q, want %s/%s as %s", shell, s.name, p.line, got.Verdict, got.Rule, got.Reason, want.Verdict, want.Rule, p.like)
+				}
+			}
+		}
+	}
+}
+
+// pwdWrites are writes through $PWD, with %s where the $PWD word goes and
+// the path after it, so the relative twin is the line with "%s/" removed.
+var pwdWrites = []string{
+	`rm -f %s/.claude/settings.json`,
+	`echo x > %s/.claude/settings.json`,
+	`echo x >> %s/.niwa/authority.json`,
+	`sed -i s/a/b/ %s/.claude/settings.json`,
+	`sed -i s/a/b/ %s/.claude/*.json`,
+	`echo x > %s/.claude/*.json`,
+	`cp x %s/.claude/settings.json`,
+	`echo x | tee %s/.claude/settings.json`,
+	`rm -f %s/../.claude/settings.json`,
+	`rm -f %s/repo/main.go`,
+	`echo x > %s/notes.txt`,
+	`rm -rf %s/build/x`,
+}
+
+// A PWD= prefix takes effect after the shell has expanded the command's own
+// words and redirects, so $PWD there is still the directory the line is in:
+// the write is checked as the path written out.
+func TestPWDPrefixReadsTheLinesDirectory(t *testing.T) {
+	samePWDVerdict(t, []struct{ line, like string }{
+		{`PWD=/tmp rm -f "$PWD"/.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=/tmp echo x > "$PWD"/.claude/settings.json`, `echo x > .claude/settings.json`},
+		{`PWD=/tmp sed -i s/a/b/ "$PWD"/.claude/settings.json`, `sed -i s/a/b/ .claude/settings.json`},
+		{`PWD=/tmp cp x "${PWD}/.niwa/authority.json"`, `cp x .niwa/authority.json`},
+		{`echo x | PWD=/tmp tee "$PWD"/.claude/settings.json`, `echo x | tee .claude/settings.json`},
+		{`PWD=/tmp X=1 rm -f $PWD/.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD="$Y" rm -f "$PWD"/.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=/tmp rm -f "$PWD"/.claude/*.json`, `rm -f .claude/*.json`},
+		{`cd repo && PWD=/tmp rm -f "$PWD"/../.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=/tmp rm -f "$PWD"/repo/main.go`, `rm -f repo/main.go`},
+		{`PWD=/tmp echo x > "$PWD"/notes.txt`, `echo x > notes.txt`},
+		{`PWD=/tmp rm -rf "$PWD"/build/x`, `rm -rf build/x`},
+	})
+}
+
+// Where the gate doesn't follow the directory to a path, $PWD is read as
+// the relative path at the same point: in a function body, after a cd, a
+// sourced file or a function call it can't follow, after a cd - with no
+// move to undo, in a trap handler, and in text eval or a shell runs. The
+// verdict is the relative twin's.
+func TestPWDUnreadLikeRelative(t *testing.T) {
+	var pairs []struct{ line, like string }
+	for _, ctx := range []string{
+		`f() { %s; }; f`,
+		`cd "$D" && %s`,
+		`source x.sh; %s`,
+		`. "$HOME/.cargo/env"; %s`,
+		`g() { cd "$D"; }; g; %s`,
+		`cd - && %s`,
+		`trap '%s' EXIT`,
+		`eval '%s'`,
+		`bash -c '%s'`,
+		`sh -c '%s'`,
+	} {
+		for _, w := range pwdWrites {
+			rel := strings.Replace(w, "%s/", "", 1)
+			for _, pwd := range []string{`"$PWD"`, `${PWD}`, `"${PWD}"`} {
+				pairs = append(pairs, struct{ line, like string }{sprintf(ctx, sprintf(w, pwd)), sprintf(ctx, rel)})
+			}
+		}
+		pairs = append(pairs,
+			struct{ line, like string }{sprintf(ctx, `echo x > "$PWD/.claude/settings.json"`), sprintf(ctx, `echo x > .claude/settings.json`)},
+			struct{ line, like string }{sprintf(ctx, `rm -rf "$PWD"`), sprintf(ctx, `rm -rf .`)},
+		)
+	}
+	samePWDVerdict(t, pairs)
+}
+
+// After PWD is given a value, $PWD is that value: one the gate can't know
+// is read as any other variable it can't know is. That includes a PWD=
+// prefix on a function call, which may outlast the call, and a function
+// body that assigns PWD.
+func TestPWDAssignedLikeItsValue(t *testing.T) {
+	var pairs []struct{ line, like string }
+	for _, ctx := range []string{
+		`PWD=$Y; %s`,
+		`g() { :; }; PWD=/tmp g; %s`,
+		`g() { PWD=$Y; }; g; %s`,
+		`g() { PWD=$Y; }; h() { g; }; h; %s`,
+		`read -r PWD; %s`,
+	} {
+		for _, w := range pwdWrites {
+			pairs = append(pairs, struct{ line, like string }{sprintf(ctx, sprintf(w, `"$PWD"`)), sprintf(ctx, sprintf(w, `"$Y"`))})
+		}
+	}
+	pairs = append(pairs,
+		struct{ line, like string }{`PWD=/tmp; rm -f "$PWD"/.claude/settings.json`, `rm -f /tmp/.claude/settings.json`},
+		struct{ line, like string }{`PWD=repo; rm -f "$PWD"/main.go`, `rm -f repo/main.go`},
+	)
+	samePWDVerdict(t, pairs)
+}
+
+// A glob through $PWD the gate reads is expanded as the written-out glob
+// is, in every session.
+func TestPWDGlobWritesPinned(t *testing.T) {
+	samePWDVerdict(t, []struct{ line, like string }{
+		{`echo x > "$PWD"/.claude/*.json`, `echo x > .claude/*.json`},
+		{`sed -i s/a/b/ "$PWD"/.claude/*.json`, `sed -i s/a/b/ .claude/*.json`},
+		{`sed -i s/a/b/ ${PWD}/.claude/settings.js*`, `sed -i s/a/b/ .claude/settings.js*`},
+		{`echo x > "$PWD"/repo/*.go`, `echo x > repo/*.go`},
+	})
+}
+
+// $PWD in a word that isn't written reads as before.
+func TestPWDUnreadNotWritten(t *testing.T) {
+	samePWDVerdict(t, []struct{ line, like string }{
+		{`f() { ls "$PWD"/.claude; }; f`, `f() { ls .claude; }; f`},
+		{`f() { cat "$PWD"/.claude/settings.json; }; f`, `f() { cat .claude/settings.json; }; f`},
+		{`f() { cp "$PWD"/notes.txt /tmp/y; }; f`, `f() { cp notes.txt /tmp/y; }; f`},
+		{`cd "$D" && echo "$PWD"`, `cd "$D" && echo x`},
+		{`cd "$D" && grep x "$PWD"/notes.txt > /tmp/out.txt`, `cd "$D" && grep x notes.txt > /tmp/out.txt`},
+		{`bash -c 'ls "$PWD"/.claude'`, `bash -c 'ls .claude'`},
+		{`rm -f "$PWD"/repo/main.go`, `rm -f repo/main.go`},
+		{`echo x > "$PWD"/notes.txt`, `echo x > notes.txt`},
+	})
+}
