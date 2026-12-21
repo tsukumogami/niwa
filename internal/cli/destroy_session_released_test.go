@@ -41,3 +41,35 @@ func TestWorktreeDestroyBySession_SaysWhichReleaseLetTheBranchGo(t *testing.T) {
 		t.Errorf("stderr %q doesn't say %q", stderr, want)
 	}
 }
+
+// A branch the release proved but git then kept (here it is checked out in
+// the main clone, so git branch -D refuses it) gets no released line: the
+// destroy takes the proof back, and the release let nothing go.
+func TestWorktreeDestroyBySession_KeptBranchSaysNoRelease(t *testing.T) {
+	f := newVerdictFixture(t, removalUnique)
+	created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	putFile(t, filepath.Join(f.root, ".niwa", "instance.json"), `{"instance_name":"inst","created":"`+created.Format(time.RFC3339)+`"}`)
+	st := f.worktree(t, "kept")
+	passGit(t, st.WorktreePath, "commit", "-q", "--allow-empty", "-m", "work")
+	tip := strings.TrimSpace(passGitOut(t, st.WorktreePath, "rev-parse", "HEAD"))
+	branch := st.EffectiveBranchName()
+	if err := release.Put(userHomeDir(), f.ws, "inst", created, release.Release{
+		Item: release.Item{Repo: "public/myrepo", Kind: release.KindBranch, Name: branch}, Commit: tip,
+		Proof: "https://github.com/acme/myrepo/pull/7", Checked: true,
+		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{"test"}}, NiwaVersion: "dev", ReleasedAt: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	passGit(t, f.repoPath, "checkout", "-q", "--ignore-other-worktrees", branch)
+
+	_, stderr, _ := f.destroy(t, "worktree", verdictMappingID)
+	if !branchInRepo(t, f.repoPath, branch) {
+		t.Fatalf("branch %s was deleted though the main clone has it checked out\nstderr:\n%s", branch, stderr)
+	}
+	if !strings.Contains(stderr, "was not deleted") {
+		t.Fatalf("stderr doesn't warn that the branch was kept:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "released branch") {
+		t.Errorf("stderr names a release for a kept branch:\n%s", stderr)
+	}
+}
