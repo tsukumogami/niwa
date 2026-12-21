@@ -272,7 +272,10 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		if s.Mode.Unreadable && !realBasis(answer) {
 			keeps = append(keeps, undatedKeep(unread+"its mode record can't be read"))
 		}
-		if s.Wait.Unreadable {
+		switch {
+		case s.Wait.Unreadable && s.Wait.Refused != "":
+			keeps = append(keeps, undatedKeep(unread+"its wait record can't be read: "+s.Wait.Refused))
+		case s.Wait.Unreadable:
 			keeps = append(keeps, undatedKeep(unread+"its wait record can't be read"))
 		}
 		if k, ok := kotoWaitKeep(s.ID, s.KotoWait, p.WaitKeep, p.Now); ok {
