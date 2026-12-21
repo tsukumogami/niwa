@@ -28,6 +28,11 @@ func TestGlobCommandWordReadsShellBrackets(t *testing.T) {
 		{"g[!I]t push --force origin main", "g[^x]t push --force origin main"},
 		{"g[!A-Z]t push --force origin main", "g[^x]t push --force origin main"},
 		{"cu[!R]l x", "cu[^x]l x"},
+		// A quoted ! is a member, so each could be the gated script.
+		{`bash merge-exec[\!.]sh`, "bash merge-exec[.]sh"},
+		{`bash merge-exec["!."]sh`, "bash merge-exec[.]sh"},
+		{`bash merge-exec['!'.]sh`, "bash merge-exec[.]sh"},
+		{`bash land-merge[\!.]sh`, "bash land-merge[.]sh"},
 	} {
 		for i, b := range []Binding{bound(authority.Autonomous, ""), notDispatched(false)} {
 			ref := decideCmd(tc.same, p, b, "default")
