@@ -1202,6 +1202,8 @@ func newAnchors(env PathEnv) *anchors {
 			a.pathDirs = append(a.pathDirs, filepath.Clean(d))
 		}
 	}
+	a.addLinkTargets(env.WorkspaceRoot)
+	a.addLinkTargets(env.Instance)
 	// Each anchor is also kept with its symlinks resolved, so a home or
 	// temporary directory reached through a link still matches.
 	a.trees = withResolved(a.trees)
@@ -1213,6 +1215,66 @@ func newAnchors(env PathEnv) *anchors {
 	a.settingsDirs = withResolved(a.settingsDirs)
 	a.pathDirs = withResolved(a.pathDirs)
 	return a
+}
+
+// addLinkTargets adds, for each protected name directly in base that is a
+// symbolic link, the place it leads to, protected as the name is: writing
+// there writes the protected name, which the patterns, matching names, don't
+// see. The names read are the ones the patterns protect at base, the
+// settings documents and the directories Claude Code loads in its .claude,
+// and the authority record and workspace config in its .niwa. A link that leads
+// nowhere yet protects the path it names, which a write through it creates.
+func (a *anchors) addLinkTargets(base string) {
+	if base == "" || !filepath.IsAbs(base) {
+		return
+	}
+	target := func(p string) (string, bool) {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return "", false
+		}
+		return resolvePath(p), true
+	}
+	claude := filepath.Join(base, ".claude")
+	if t, ok := target(claude); ok {
+		// .claude itself, its settings documents and what Claude Code loads.
+		a.files = append(a.files, t)
+		a.settingsDirs = append(a.settingsDirs, t)
+		for _, d := range claudeDirs {
+			a.trees = append(a.trees, filepath.Join(t, d))
+		}
+	}
+	settings, _ := filepath.Glob(filepath.Join(claude, "settings*.json"))
+	for _, p := range settings {
+		if t, ok := target(p); ok {
+			a.files = append(a.files, t)
+		}
+	}
+	for _, d := range claudeDirs {
+		if t, ok := target(filepath.Join(claude, d)); ok {
+			a.trees = append(a.trees, t)
+		}
+	}
+	// .niwa itself is among niwaDirs, which are kept resolved; a file in it
+	// may still be a link out of it.
+	niwa := filepath.Join(base, ".niwa")
+	for _, f := range []string{"authority.json", "workspace.toml"} {
+		if t, ok := target(filepath.Join(niwa, f)); ok {
+			a.files = append(a.files, t)
+		}
+	}
+	if t, ok := target(filepath.Join(base, ".git")); ok {
+		a.files = append(a.files, t, filepath.Join(t, "config"))
+		a.trees = append(a.trees, filepath.Join(t, "hooks"))
+	}
+	if t, ok := target(filepath.Join(base, ".mcp.json")); ok {
+		a.files = append(a.files, t)
+	}
+	for _, n := range []string{".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage"} {
+		if t, ok := target(filepath.Join(base, n)); ok {
+			a.trees = append(a.trees, t)
+		}
+	}
 }
 
 func withResolved(ps []string) []string {
@@ -1674,8 +1736,8 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 			continue
 		}
 		var next []string
-		if c == "**" {
-			if cur, over = globstar(cur, g, i == len(parts)-1); over {
+		if c == "**" || c == "***" {
+			if cur, over = globstar(cur, g, i == len(parts)-1, c == "***"); over {
 				return nil, true
 			}
 			globbed = true
@@ -1832,17 +1894,26 @@ func (g *globReader) foldedNames(d string) []string {
 // what zsh's **/ reaches, and bash's with globstar set. The gate can't tell
 // whether globstar is set, and this reading is never narrower than * is.
 // Every entry directly in the directory counts, as * matches it, so a link
-// there is read as * reads it; below that only real directories count and
-// a link is never walked. That is zsh's **/, which follows no link, but not
-// all of bash's: bash's globstar also counts a linked directory as a match
-// and then opens it for the next component, except where every directory
-// component is **. The gate reads none of what such a link leads to, so a
-// glob_writes lift takes a ** before the last name only as the pattern's
-// first component (liftShape). A trailing ** also
+// there is read as * reads it; below that real directories count, and so
+// does a link, which is never walked. That is zsh's **/, which follows no
+// link, widened to bash's: bash's globstar also counts a linked directory
+// as a match and then opens it for the next component, except where every
+// directory component is **. The walk reads none of what such a link leads
+// to, so a glob_writes lift takes a ** before the last name only as the
+// pattern's first component (liftShape). A trailing ** also
 // reaches every file below, as bash's globstar does (zsh reads it as *).
-// A directory below is gone down once, however many in cur it is under,
-// and the walk shares the pattern's entry count, over past MaxGlobEntries.
-func globstar(cur []string, g *globReader, last bool) (next []string, over bool) {
+//
+// follow is zsh's ***/, which goes down a link to a directory as into a
+// directory, at every level. bash reads *** as *, which this reading also
+// covers.
+//
+// A path is gone down once, however many in cur it is under, and under
+// follow each link is followed once, keyed by where it leads. A real
+// directory below a followed link is keyed by its path through that link,
+// so one reached through several followed links is read again under each
+// path. The walk shares the pattern's entry count, over past
+// MaxGlobEntries, which bounds that.
+func globstar(cur []string, g *globReader, last, follow bool) (next []string, over bool) {
 	seen, walked := map[string]bool{}, map[string]bool{}
 	add := func(p string) {
 		if !seen[p] {
@@ -1871,11 +1942,24 @@ func globstar(cur []string, g *globReader, last bool) (next []string, over bool)
 				}
 				for _, e := range list {
 					p := joinRaw(q, e.Name())
-					if depth == 0 || last || e.IsDir() {
+					dir, link := e.IsDir(), e.Type()&os.ModeSymlink != 0
+					if depth == 0 || last || dir || link {
 						add(p)
 					}
-					if e.IsDir() && !walked[p] {
-						walked[p] = true
+					key := p
+					if follow && link {
+						if g.charge(0) {
+							return nil, true
+						}
+						if info, err := os.Stat(p); err == nil && info.IsDir() {
+							dir = true
+							if r, err := filepath.EvalSymlinks(p); err == nil {
+								key = r
+							}
+						}
+					}
+					if dir && !walked[key] {
+						walked[key] = true
 						below = append(below, p)
 					}
 				}
