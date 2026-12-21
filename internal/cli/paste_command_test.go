@@ -94,7 +94,7 @@ func TestKeptBranchLinesPasteExactlyOrNotAtAll(t *testing.T) {
 					cmd  string
 				}{
 					{"by hand", byHand, "git -C " + wantClone + " branch -D -- " + wantBranch},
-					{"release", released, "`niwa release add inst --repo " + wantClone + " --branch " + wantBranch + " --pr 7`"},
+					{"release", released, "niwa release add --repo " + wantClone + " --branch " + wantBranch + " --pr 7 -- inst"},
 				} {
 					hint := branchHint(c.st, p)
 					var warn, kept bytes.Buffer
@@ -115,10 +115,56 @@ func TestKeptBranchLinesPasteExactlyOrNotAtAll(t *testing.T) {
 						if !strings.Contains(line, c.cmd) {
 							t.Errorf("%s %s: %q, want it to hold the command %s", printer, c.what, line, c.cmd)
 						}
+						// The command ends the line bare: backticks copied
+						// with it would make a command substitution.
+						if !strings.HasSuffix(strings.TrimRight(line, ")\n"), c.cmd) || strings.Contains(hint, "`") && !strings.Contains(c.cmd, "`") {
+							t.Errorf("%s %s: %q, want the command %s to end the line with nothing around it", printer, c.what, line, c.cmd)
+						}
 					}
 				}
 			})
 		}
+	}
+}
+
+// The release command parses as release add's own flags read it: the repo,
+// branch and pull request from their flags and the instance as the one
+// operand, after --, so an instance named -inst is an operand, not a flag.
+func TestReleaseHintParsesAsReleaseAdd(t *testing.T) {
+	for _, inst := range []string{"inst", "-inst", "--repo"} {
+		p := &worktreeBranchProver{keptWarning: "w", keptWords: []string{inst, "group/widget", "session/ab"}, keptPR: "7"}
+		hint := p.keptHint("w")
+		cmd, ok := strings.CutPrefix(hint, "; to release it: niwa release add ")
+		if !ok {
+			t.Fatalf("%s: keptHint = %q, want a release add command", inst, hint)
+		}
+		c := newReleaseAddCmd()
+		if err := c.ParseFlags(strings.Fields(cmd)); err != nil {
+			t.Fatalf("%s: %q doesn't parse: %v", inst, cmd, err)
+		}
+		repo, _ := c.Flags().GetString(releaseRepoFlag)
+		branch, _ := c.Flags().GetString(releaseBranchFlag)
+		pr, _ := c.Flags().GetString(releasePRFlag)
+		if args := c.Flags().Args(); len(args) != 1 || args[0] != inst || repo != "group/widget" || branch != "session/ab" || pr != "7" {
+			t.Errorf("%s: %q parses as instance %q, repo %q, branch %q, pr %q", inst, cmd, args, repo, branch, pr)
+		}
+	}
+}
+
+// The escaped name a line gives in place of a command is in double quotes,
+// so it holds no $, backtick or !, which a shell expands there even when
+// the name is copied as it is.
+func TestPasteHintEscapedNameExpandsNothing(t *testing.T) {
+	branch := "session/$(x)`y`!z\u3164"
+	hint := pasteHint("; to delete it: ", branch, "git -C %s branch -D -- %s", "/r", branch)
+	if !strings.Contains(hint, "no command is printed") || strings.ContainsAny(hint, "$`!") {
+		t.Errorf("pasteHint = %q, want the note and the name with $, ` and ! escaped", hint)
+	}
+	if want := `"session/\x24(x)\x60y\x60\x21z\u3164"`; !strings.HasSuffix(hint, want) {
+		t.Errorf("pasteHint = %q, want it to end with %s", hint, want)
+	}
+	if got, err := strconv.Unquote(hint[strings.LastIndex(hint, ` "`)+1:]); err != nil || got != branch {
+		t.Errorf("the escaped name reads back as %q, %v, want %q", got, err, branch)
 	}
 }
 

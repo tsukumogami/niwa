@@ -178,7 +178,7 @@ func TestWorktreeBranchProver_KeepCases(t *testing.T) {
 			}
 			// The command follows the kept text, from keptHint, and isn't in
 			// it: cleaning the kept text must never change the command.
-			cmd := "`niwa release add inst --repo group/widget --branch " + proofBranch + " --pr " + c.pr + "`"
+			cmd := "niwa release add --repo group/widget --branch " + proofBranch + " --pr " + c.pr + " -- inst"
 			if strings.Contains(kept, "niwa release add") {
 				t.Errorf("kept text %q holds the release command", kept)
 			}
@@ -258,7 +258,7 @@ func TestWorktreeDestroy_KeepsABranchNoPullRequestHolds(t *testing.T) {
 	if !branchInRepo(t, fx.repoPath, branch) {
 		t.Fatalf("branch %s was deleted with no pull request", branch)
 	}
-	for _, want := range []string{"warning:", "no pull request", "`niwa release add ", "--branch " + branch, "outside the workspace's instances"} {
+	for _, want := range []string{"warning:", "no pull request", "to release it: niwa release add --repo ", "--branch" + branch, "outside the workspace's instances"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q doesn't say %q", stderr, want)
 		}
@@ -280,7 +280,7 @@ func TestWorktreeDestroyBySession_KeepsABranchNothingHoldsNamingReleaseAdd(t *te
 	if !branchInRepo(t, f.repoPath, st.EffectiveBranchName()) {
 		t.Fatalf("branch %s was deleted though nothing holds its tip", st.EffectiveBranchName())
 	}
-	for _, want := range []string{"was not deleted", "`niwa release add ", "--branch " + st.EffectiveBranchName(), "outside the workspace's instances"} {
+	for _, want := range []string{"was not deleted", "to release it: niwa release add --repo ", "--branch" + st.EffectiveBranchName(), "outside the workspace's instances"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q doesn't say %q", stderr, want)
 		}
