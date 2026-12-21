@@ -1013,6 +1013,12 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 					}
 				}
 			}
+			// Claude Code's session-env or sessions directory, which no role
+			// lifts: where nothing else set a reason or a lift, the reason
+			// names it.
+			if known && op.Reason == "" && op.LiftPaths == nil && op.LiftFull == nil {
+				op.Reason = gate.ClaudeSessionWrite(expanded, env)
+			}
 			in.Operations = []shellops.Operation{op}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
