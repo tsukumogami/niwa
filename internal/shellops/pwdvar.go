@@ -147,6 +147,13 @@ func (c *classifier) pwdArgs(call *syntax.CallExpr, sc *scope) (argv []arg) {
 	return argv
 }
 
+// isWrapper reports whether base is a program wrapper the walker reads the
+// command of (wrappers). builtin and command are stripped before this.
+func isWrapper(base string) bool {
+	_, ok := wrappers[base]
+	return ok
+}
+
 // addPWDWrite records a write target $PWD gave.
 func (c *classifier) addPWDWrite(p, dir, via string) {
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via})
@@ -204,10 +211,16 @@ func (c *classifier) notePWDAbs(argv []arg, call *syntax.CallExpr, sc *scope, de
 // pwdWrites records the files a command writes when its operands are read
 // with $PWD filled in, as homeWrites does for $HOME: the command is read in
 // a sub-classifier, from which only the absolute write targets are kept, and
-// its absolute glob operands are recorded for the gate to expand.
+// its absolute glob operands are recorded for the gate to expand. A program
+// wrapper (env, sudo, nohup, nice) is read the same way, since the shell
+// fills in $PWD before the wrapper runs: env rm -f "$PWD"/x writes the
+// directory's x, as rm -f "$PWD"/x does, whatever directory env -C moves to.
 func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via string) {
 	argv := c.pwdArgs(call, sc)
-	if len(argv) == 0 || !argv[0].literal || !homeWriter(foldName(path.Base(argv[0].val)), argv[1:]) {
+	if len(argv) == 0 || !argv[0].literal {
+		return
+	}
+	if lead := foldName(path.Base(argv[0].val)); !homeWriter(lead, argv[1:]) && !isWrapper(lead) {
 		return
 	}
 	sub := run(c.opts, c, func(sub *classifier) {
