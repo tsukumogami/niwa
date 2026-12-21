@@ -111,20 +111,23 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if ok && isSelector(call.Fun, "worktree", "DestroySessionProving") {
-					// `niwa worktree destroy` without --force: the swept
-					// call, with no force argument and a branch prover
-					// after the remover. Only that destroy proves.
+					// `niwa worktree destroy` without --force, by worktree
+					// id or by session: the swept call, with no force
+					// argument and a branch prover after the remover. Only
+					// that command proves.
 					found[name]++
 					pos := fset.Position(call.Pos())
-					if name != "destroyOneWorktree" {
-						t.Errorf("%s: %s calls DestroySessionProving; only destroyOneWorktree proves a branch before deleting it", pos, name)
+					if name != "destroyOneWorktree" && name != "destroySessionWorktrees" {
+						t.Errorf("%s: %s calls DestroySessionProving; only niwa worktree destroy proves a branch before deleting it", pos, name)
 						return true
 					}
 					if len(call.Args) != 6 || !isIdent(call.Args[3], "swept") || !isIdent(call.Args[4], "swept") {
-						t.Errorf("%s: destroyOneWorktree's DestroySessionProving call does not pass the swept worktree as git invoker and remover", pos)
+						t.Errorf("%s: %s's DestroySessionProving call does not pass the swept worktree as git invoker and remover", pos, name)
 						return true
 					}
-					swept++
+					if name == "destroyOneWorktree" {
+						swept++
+					}
 					return true
 				}
 				if !ok || !isSelector(call.Fun, "worktree", "DestroySession") {
@@ -137,7 +140,9 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 					return true
 				}
 				switch name {
-				case "destroySessionWorktrees", "reconcileFailedHookCreate":
+				case "destroySessionWorktrees":
+					t.Errorf("%s: destroySessionWorktrees calls DestroySession; niwa worktree destroy by session proves the branch with DestroySessionProving", pos)
+				case "reconcileFailedHookCreate":
 					if !isIdent(call.Args[4], "swept") || !isIdent(call.Args[5], "swept") {
 						t.Errorf("%s: %s does not pass the swept worktree as git invoker and remover", pos, name)
 					}
