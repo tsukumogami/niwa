@@ -1932,21 +1932,19 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	if !c.charge(len(call.Args)) {
 		return &stdin{literal: false}
 	}
-	// A brace expansion can make many words of one: the stage's walk has
-	// expanded them once already, and what it writes is taken as unknown
-	// rather than expanding them again. Unknown text read by a shell is
-	// unresolved, as the expanded text would be at best. The command name
-	// alone decides, when it is literal and has no brace of its own: a
-	// filter fed by a find still passes on the find's paths, and a find's
-	// words are expanded, since its paths are where the names it prints
-	// are.
+	// A brace expansion can make many words of one, and the stage's walk
+	// has expanded them once already. Where the command name alone says
+	// what the stage writes (it is literal, has no brace of its own, and
+	// isn't one whose words make its output below), the words aren't
+	// expanded again: a filter fed by a find passes on the find's paths,
+	// and anything else writes unknown text, as it would after expanding.
 	if braceWords(c, call.Args, sc) {
 		name := ""
 		if lit := call.Args[0].Lit(); lit != "" && !strings.ContainsAny(lit, "{}") {
 			name = foldName(path.Base(lit))
 		}
 		switch {
-		case name == "" || name == "find" || name == "gfind":
+		case name == "" || pipeOutputWords[name]:
 		case pipeFilters[name] && in != nil && len(in.findPaths) > 0:
 			return &stdin{literal: false, findPaths: in.findPaths}
 		default:
@@ -2009,6 +2007,13 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		}
 	}
 	return &stdin{literal: false}
+}
+
+// pipeOutputWords are the commands whose words pipeOutput reads to work out
+// what they write: the text echo, print and printf write, the paths a find
+// prints names under, and cat's here-document.
+var pipeOutputWords = map[string]bool{
+	"echo": true, "print": true, "printf": true, "find": true, "gfind": true, "cat": true,
 }
 
 // braceWords reports whether any of words holds an active brace expansion.
@@ -2984,6 +2989,12 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 			total += len(a.s)
 		}
 		if !c.grow(0, total) {
+			alts, ok = nil, false
+		}
+		// Each word it makes is work as well: a long pipeline of stages
+		// that each fan out runs the step budget out rather than taking
+		// time it never counts.
+		if ok && !c.charge(len(alts)) {
 			alts, ok = nil, false
 		}
 	}
