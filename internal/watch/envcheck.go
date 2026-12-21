@@ -79,12 +79,18 @@ func (e *EnvValueError) Error() string {
 }
 
 // CheckNoControl refuses a value or path holding a newline, a NUL or any other
-// control character. Such a value could end a line of a unit file or the
-// crontab, or put a terminal escape in front of whoever reads it.
+// control character, or a format character (Unicode category Cf: the bidi
+// controls, zero-width characters and the byte-order mark). A control
+// character could end a line of a unit file or the crontab, or put a terminal
+// escape in front of whoever reads it; a format character makes a value read
+// as something it isn't.
 func CheckNoControl(name, value string) error {
 	for _, r := range value {
 		if unicode.IsControl(r) {
 			return &EnvValueError{Name: name, Reason: fmt.Sprintf("holds a control character (%U)", r)}
+		}
+		if unicode.Is(unicode.Cf, r) {
+			return &EnvValueError{Name: name, Reason: fmt.Sprintf("holds a format character (%U)", r)}
 		}
 	}
 	return nil
@@ -292,7 +298,7 @@ func CheckEndpointValue(name, value string) error {
 		if u.Host == "" {
 			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
-		if hasQueryOrFragment(u) {
+		if hasQueryOrFragment(u, value) {
 			return &EnvValueError{Name: name, Reason: "must not carry a query or fragment"}
 		}
 	case "GH_HOST":
@@ -322,18 +328,20 @@ func CheckEndpointValue(name, value string) error {
 		if u.Host == "" {
 			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
-		if hasQueryOrFragment(u) {
+		if hasQueryOrFragment(u, value) {
 			return &EnvValueError{Name: name, Reason: "must not carry a query or fragment"}
 		}
 	}
 	return nil
 }
 
-// hasQueryOrFragment reports whether u carries a query (an empty one written
-// as a bare "?" included) or a fragment. A token placed there would be written
-// into the unit file or crontab block, which hold no credentials.
-func hasQueryOrFragment(u *url.URL) bool {
-	return u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != ""
+// hasQueryOrFragment reports whether u, parsed from raw, carries a query (an
+// empty one written as a bare "?" included) or a fragment (a bare "#"
+// included, which url.URL doesn't record, so raw is read for it). A token
+// placed there would be written into the unit file or crontab block, which
+// hold no credentials.
+func hasQueryOrFragment(u *url.URL, raw string) bool {
+	return u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || strings.Contains(raw, "#")
 }
 
 // bareHostName reports whether s is a DNS host name: dot-separated labels of

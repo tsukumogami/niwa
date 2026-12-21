@@ -336,8 +336,12 @@ names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`.
 
 Credentials are never written to a unit file, the crontab or the install
 record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
-`HTTP_PROXY` value that carries a user, a password, a query or a fragment,
-with or without a scheme, since a token could ride in any of them. Each pass gets its GitHub token the way a hand-run one does, from
+`HTTP_PROXY` value that carries a user, a password, a query or a fragment (a
+bare `?` or `#` included), with or without a scheme, since a token could ride
+in any of them. Every captured value and path is refused when it holds a
+control character, or a format character such as a bidi control, a
+zero-width character or a byte-order mark, which makes a value read as
+something it isn't. Each pass gets its GitHub token the way a hand-run one does, from
 `gh auth token`, at the time it runs.
 
 Install and the scheduled pass's preflight share one set of value checks.
