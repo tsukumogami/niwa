@@ -1,0 +1,99 @@
+package gate
+
+import "testing"
+
+// TestTeeReadsItsOwnInputRedirect: tee writes into >(sh) what it reads,
+// and a here-string, here-document or input redirect on tee's own line is
+// what it reads, not the pipe before it. Each line gets the verdict of its
+// pipe form in every session and under either host shell.
+func TestTeeReadsItsOwnInputRedirect(t *testing.T) {
+	pairs := []struct{ line, like string }{
+		{`tee >(sh) <<<'gh pr merge 1'`, `echo gh pr merge 1 | sh`},
+		{`tee >(sh) <<<"$Y"`, `echo "$Y" | sh`},
+		{`tee >(sh) < x`, `cmd | sh`},
+		{`echo safe | tee >(sh) < x`, `cmd | sh`},
+		{"tee >(sh) <<EOF\ngh pr merge 1\nEOF", `echo gh pr merge 1 | sh`},
+		{"tee >(bash) <<-EOF\n\tgh pr merge 1\n\tEOF", `echo gh pr merge 1 | bash`},
+		{`tee >(sh) <&3`, `cmd | sh`},
+		{`tee >(sh) <> x`, `cmd | sh`},
+		{`tee /dev/null >(sh) <<<'gh pr merge 1'`, `echo gh pr merge 1 | sh`},
+		{`echo safe | tee >(sh) <<<'gh pr merge 1'`, `echo gh pr merge 1 | sh`},
+		// cat prints the last input redirect, not the first here-string.
+		{`cat <<<'echo hi' <<<'gh pr merge 1' | sh`, `echo gh pr merge 1 | sh`},
+		{`cat <<<'echo hi' < x | sh`, `cmd | sh`},
+		{`cat > >(sh) <<<'echo hi' <<<'gh pr merge 1'`, `echo gh pr merge 1 | sh`},
+	}
+	wantOwnStdinLike(t, pairs)
+}
+
+// TestZshReadsEveryInput: under zsh's MULTIOS, which is on by default and
+// which the hook reads every line in that zsh can parse, a command with two
+// or more input redirects reads all of them in turn, and a pipe into it is
+// one of them (cat bar | sort <foo is cat bar foo | sort). So a shell or
+// tee given two inputs reads both, never only the last.
+func TestZshReadsEveryInput(t *testing.T) {
+	pairs := []struct{ line, like string }{
+		{`sh <<<'gh pr merge 1' <<<'echo hi'`, `echo gh pr merge 1 | sh`},
+		{`echo gh pr merge 1 | sh <<<'echo hi'`, `echo gh pr merge 1 | sh`},
+		{`sh <<<"$Y" <<<'echo hi'`, `echo "$Y" | sh`},
+		{`sh < x <<<'echo hi'`, `cmd | sh`},
+		{`echo "$Y" | sh <<<'echo hi'`, `echo "$Y" | sh`},
+		{"sh <<A <<B\ngh pr merge 1\nA\necho hi\nB", `echo gh pr merge 1 | sh`},
+		{`bash -s <<<'gh pr merge 1' <<<'echo hi'`, `echo gh pr merge 1 | bash -s`},
+		{`echo 'gh pr merge 1' | tee >(sh) <<<safe`, `echo gh pr merge 1 | sh`},
+		{`tee >(sh) <<<'gh pr merge 1' <<<safe`, `echo gh pr merge 1 | sh`},
+	}
+	wantOwnStdinLike(t, pairs)
+}
+
+func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
+	t.Helper()
+	checks := map[string]bool{}
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			for _, p := range pairs {
+				got := decideUnder(p.line, shell, s.b)
+				want := decideUnder(p.like, shell, s.b)
+				if want.Verdict != VerdictNone {
+					checks[p.like] = true
+				}
+				if got.Verdict != want.Verdict || got.Rule != want.Rule {
+					t.Errorf("%s, %s: %q: %s/%s, want %s/%s as %s", shell, s.name, p.line, got.Verdict, got.Rule, want.Verdict, want.Rule, p.like)
+				}
+			}
+		}
+	}
+	for _, p := range pairs {
+		if !checks[p.like] {
+			t.Errorf("%s gets none in every session; the pair checks nothing", p.like)
+		}
+	}
+}
+
+// TestOwnStdinHarmlessStayNone: inputs that hold no gated command, and
+// commands that don't run what they read, get no verdict.
+func TestOwnStdinHarmlessStayNone(t *testing.T) {
+	lines := []string{
+		`tee >(sh) <<<'echo hi'`,
+		`tee >(cat) <<<'gh pr merge 1'`,
+		`tee out.txt <<<hi`,
+		`echo hi | tee >(grep x) < x`,
+		`tee >(sh) <&-`,
+		`sh <<<'echo hi'`,
+		`sh <<<'echo hi' <<<'echo ok'`,
+		`echo hi | sh <<<'echo ok'`,
+		`cat <<<'gh pr merge 1' <<<b`,
+		`echo 'gh pr merge 1' | cat <<<b`,
+		`echo hi | grep x < x`,
+		"sh <<A <<B\necho hi\nA\necho ok\nB",
+	}
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			for _, line := range lines {
+				if v := decideUnder(line, shell, s.b); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %q: %s/%s %q, want none", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
+				}
+			}
+		}
+	}
+}
