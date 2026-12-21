@@ -1164,6 +1164,22 @@ type stdin struct {
 	findPaths []arg
 }
 
+// timeProgramStmt returns the statement after time read as the time program
+// runs it, or nil when that reading adds nothing. Bash's time keyword takes
+// only -p, so time -v cmd runs a program named -v there. Where time is the
+// program instead (sh, dash, a shell without the keyword), -v and the rest
+// are its options and cmd is what it runs.
+func timeProgramStmt(s *syntax.Stmt) *syntax.Stmt {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || !strings.HasPrefix(call.Args[0].Lit(), "-") {
+		return nil
+	}
+	word := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: "time"}}}
+	alt := *s
+	alt.Cmd = &syntax.CallExpr{Assigns: call.Assigns, Args: append([]*syntax.Word{word}, call.Args...)}
+	return &alt
+}
+
 // walkStmt walks one statement. in is the standard input a pipeline feeds
 // it, or nil.
 func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
@@ -1444,6 +1460,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
 			c.walkStmt(cmd.Stmt, sc, depth, via, in)
+			if alt := timeProgramStmt(cmd.Stmt); alt != nil {
+				c.walkStmt(alt, sc, depth, via, in)
+			}
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
