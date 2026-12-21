@@ -1684,6 +1684,9 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 			}
 			folded := g.foldedNames(d)
 			for j, e := range list {
+				if g.chargeMatch(len(fc), len(folded[j])) {
+					return nil, true
+				}
 				ok, err := filepath.Match(fc, folded[j])
 				if err != nil || ok {
 					next = append(next, joinRaw(d, e.Name()))
@@ -1706,7 +1709,9 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 // With maxCost set, one reader is shared by every pattern a line expands
 // (expandGlobShared), and cost is the work they have done between them:
 // each scan of a directory, a cached one included, costs one and one more
-// for each entry it holds, each name checked for existence costs one, and
+// for each entry it holds, a name test whose pattern and name are long
+// costs its matching work as well (chargeMatch), each name checked for
+// existence costs one, and
 // opening a directory, which takes far longer than testing a name, costs
 // globOpenCost more. The expansion is over once cost passes maxCost, so the
 // work a line does is bounded whatever its patterns are and however many
@@ -1728,6 +1733,27 @@ type dirRead struct {
 // globOpenCost is what a directory's first read adds to globReader.cost,
 // on top of its scan.
 const globOpenCost = 100
+
+// globMatchUnit is the matching work one unit of globReader.cost stands for
+// (chargeMatch): a name test's work is at most the pattern's length times
+// the name's, since filepath.Match tries each piece after a star at every
+// place in the name and never goes back to an earlier star. A short pattern
+// over a short name costs nothing past its scan; a 250-byte piece over a
+// 253-byte name costs about 250.
+const globMatchUnit = 256
+
+// chargeMatch adds to g's cost the matching work of testing a name of
+// nameLen bytes against a pattern component of patLen bytes, past the one
+// unit the scan charged for it, and reports whether it is past maxCost. It
+// is charged before the test runs, so the work past the budget is never
+// done.
+func (g *globReader) chargeMatch(patLen, nameLen int) bool {
+	if g.maxCost == 0 {
+		return false
+	}
+	g.cost += patLen * nameLen / globMatchUnit
+	return g.cost > g.maxCost
+}
 
 func newGlobReader() *globReader {
 	return &globReader{read: map[string]*dirRead{}}

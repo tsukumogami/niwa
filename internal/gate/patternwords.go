@@ -44,6 +44,7 @@ func ClassifyLine(text string, opts shellops.Options) shellops.Result {
 	if over {
 		res.Operations = append(res.Operations, shellops.Operation{Kind: shellops.Unresolved, CouldBe: catalogOf(opts), Reason: shellops.ReasonLimit})
 		res.RemovalByName = false
+		notByName(res.Writes)
 		return res
 	}
 	if len(matches) == 0 {
@@ -59,7 +60,20 @@ func ClassifyLine(text string, opts shellops.Options) shellops.Result {
 	// A removal is by name only when both readings say so: the matched
 	// names may set PATH or name another rm.
 	res.RemovalByName = res.RemovalByName && again.RemovalByName
+	if !res.RemovalByName {
+		notByName(res.Writes)
+	}
 	return res
+}
+
+// notByName marks none of ws as a removal compared by name, as
+// shellops.Classify does for a line whose RemovalByName is false: the
+// first reading may have marked its literal removals before the joined
+// line lost it.
+func notByName(ws []shellops.WriteTarget) {
+	for i := range ws {
+		ws[i].Removes = false
+	}
 }
 
 // ResolvePatternWords expands each pattern word's pattern in its directory
