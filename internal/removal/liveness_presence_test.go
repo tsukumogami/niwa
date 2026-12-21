@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
 const presenceSessionID = "44444444-4444-4444-4444-444444444444"
@@ -110,6 +111,91 @@ func TestSessionStateModeFaultFixSurvivesTheCut(t *testing.T) {
 	}
 }
 
+// The jobs root's other faults take the same shape: the directory and what is
+// wrong with it come first, then the way out, and under a jobs directory of
+// normal length the kept line's 200-character cut keeps all of it, the
+// destroy hint whole. The directory is made under /tmp with a short name, not
+// t.TempDir(), whose path (long on macOS, and long on Linux from the test's
+// name) would leave room for no way out at all.
+func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
+	const destroy = "run niwa destroy <name> if the instance is finished"
+	for _, tc := range []struct {
+		name    string
+		arrange func(t *testing.T, jobs string)
+		why     string
+	}{
+		{"missing", func(*testing.T, string) {}, "doesn't exist"},
+		{"a symbolic link", func(t *testing.T, jobs string) {
+			target := filepath.Join(filepath.Dir(jobs), "elsewhere")
+			dirWithMode(t, target, 0o755)
+			if err := os.Symlink(target, jobs); err != nil {
+				t.Fatal(err)
+			}
+		}, "is a symlink"},
+		{"not a directory", func(t *testing.T, jobs string) {
+			if err := os.WriteFile(jobs, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "isn't a directory"},
+		// Not parallel: currentUID is package state.
+		{"not owned", func(t *testing.T, jobs string) {
+			dirWithMode(t, jobs, 0o755)
+			other := os.Getuid() + 1
+			currentUID = func() int { return other }
+			t.Cleanup(func() { currentUID = os.Getuid })
+		}, "isn't yours"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := os.MkdirTemp("/tmp", "niwa-cut-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(base) })
+			if err := os.Chmod(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			claude := filepath.Join(base, ".claude")
+			dirWithMode(t, claude, 0o755)
+			jobs := filepath.Join(claude, "jobs")
+			tc.arrange(t, jobs)
+
+			got, reason := SessionState(LivenessEnv{JobsDir: jobs, Home: base}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+			if got != SessionUnreadable {
+				t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
+			}
+			checkRootFaultCut(t, reason, jobs, tc.why)
+
+			// The same fault's words, from the presence read, under the
+			// jobs directories people have: a one-letter Linux account, a
+			// macOS one and a 32-character account name.
+			_, err = jobstate.CheckPresence(jobs, presenceSessionID, currentUID(), func(uint32) (bool, error) { return true, nil }, func(string) (bool, error) { return false, nil })
+			var root *jobstate.RootError
+			if !errors.As(err, &root) {
+				t.Fatalf("presence error = %v; want a jobs root fault", err)
+			}
+			for _, dir := range []string{"/home/a/.claude/jobs", "/Users/someone/.claude/jobs", "/home/" + strings.Repeat("u", 32) + "/.claude/jobs"} {
+				root.Dir = dir
+				checkRootFaultCut(t, rootFaultReason(root, destroy, "CLAUDE_CONFIG_DIR", agent.AgentClaude), dir, tc.why)
+			}
+		})
+	}
+}
+
+// checkRootFaultCut checks a jobs root fault's reason as the kept line shows
+// it, cut at 200 characters: it starts with the fault and the directory, and
+// it holds the destroy hint whole.
+func checkRootFaultCut(t *testing.T, reason, dir, why string) {
+	t.Helper()
+	const destroy = "run niwa destroy <name> if the instance is finished"
+	shown := ScrubEvidence(reason, 200)
+	if lead := "Claude Code's jobs directory " + dir + " " + why; !strings.HasPrefix(shown, lead) {
+		t.Errorf("the kept line %q doesn't start with %q", shown, lead)
+	}
+	if !strings.Contains(shown, destroy) {
+		t.Errorf("the kept line %q for %s doesn't hold the whole way out %q", shown, dir, destroy)
+	}
+}
+
 // The check before claude rm accepts a jobs root's write bits when a
 // directory on the way from the home directory to it is closed to other
 // accounts, as Claude Code makes ~/.claude (0700). The presence read takes
@@ -171,7 +257,7 @@ func TestSessionStatePresence(t *testing.T) {
 	// A root that can't be trusted is named, with what is wrong with it and
 	// the two ways out: fix the directory or the variable that moves it, or
 	// destroy an instance the person knows is finished.
-	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", "niwa destroy <name>"}
+	rootWayOut := []string{"Claude Code's jobs directory", "jobs", "set CLAUDE_CONFIG_DIR, or", "niwa destroy <name>"}
 	for _, tc := range []struct {
 		name   string
 		setup  func(t *testing.T) string
@@ -252,13 +338,18 @@ func TestSessionStatePresence(t *testing.T) {
 				}
 			}
 			// A mode fault gives the path in its chmod, straight after the
-			// fault; any other reason ends with it, so a reason cut short
+			// fault; any other jobs root fault gives it first, with the
+			// fault; an entry's reason ends with it, so a reason cut short
 			// keeps what is wrong.
 			switch {
 			case tc.want != SessionUnreadable || jobs == "":
 			case strings.Contains(reason, "chmod go-w "):
 				if !strings.Contains(reason, "chmod go-w "+jobs+",") {
 					t.Errorf("reason %q doesn't give chmod go-w with the jobs directory %s", reason, jobs)
+				}
+			case strings.HasPrefix(reason, "Claude Code's jobs directory "):
+				if !strings.HasPrefix(reason, "Claude Code's jobs directory "+jobs+" ") {
+					t.Errorf("reason %q doesn't give the jobs directory %s straight after naming it", reason, jobs)
 				}
 			case !strings.HasSuffix(reason, jobs):
 				t.Errorf("reason %q doesn't end with the jobs directory %s", reason, jobs)
@@ -277,7 +368,7 @@ func TestSessionStatePresence(t *testing.T) {
 // can't be read. Each root's group is the user's primary group, the group the
 // old same-gid rule trusted.
 func TestSessionStateGroupWritableRoot(t *testing.T) {
-	rootWayOut := []string{"Claude Code's jobs directory", "set CLAUDE_CONFIG_DIR to the directory Claude Code uses", "niwa destroy <name>"}
+	rootWayOut := []string{"Claude Code's jobs directory", "set CLAUDE_CONFIG_DIR, or", "niwa destroy <name>"}
 	privateGroup := func(uint32) (bool, error) { return true, nil }
 	sharedGroup := func(uint32) (bool, error) { return false, nil }
 	unreadableGroup := func(uint32) (bool, error) { return false, errors.New("/etc/group can't be read") }

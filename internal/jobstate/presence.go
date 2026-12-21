@@ -137,7 +137,8 @@ func rootFault(dir string, info fs.FileInfo, ownerUID int, groupPrivate func(gid
 	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(st.Uid) != ownerUID {
-		return RootError{Why: "isn't owned by the current user"}
+		// Short, so the kept line's cut leaves room for the way out.
+		return RootError{Why: "isn't yours"}
 	}
 	if perm&0o020 == 0 {
 		return RootError{}

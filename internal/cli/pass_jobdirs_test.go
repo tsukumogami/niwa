@@ -289,7 +289,10 @@ func TestPassJobDirs_AMissingJobsRootKeepsAnUnmarkedUnit(t *testing.T) {
 	if res.Reaped != 0 || len(*removed) != 0 {
 		t.Fatalf("reaped %d, removed %v; want the unit kept\n%s", res.Reaped, *removed, kept)
 	}
-	for _, want := range []string{"test-ws-pass", "jobs directory doesn't exist", "niwa destroy <name>"} {
+	// The kept line is cut at 200 characters: the fault and the directory
+	// come first and survive it, and under a long temporary directory the
+	// way out after them may not.
+	for _, want := range []string{"test-ws-pass", "Claude Code's jobs directory ", string(filepath.Separator) + "gone doesn't exist; fix it"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("kept line doesn't name %q:\n%s", want, kept)
 		}
