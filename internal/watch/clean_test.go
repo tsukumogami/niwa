@@ -167,3 +167,55 @@ func TestCleanDropsMoreInvisibleRunes(t *testing.T) {
 		}
 	}
 }
+
+// Every format character is dropped but the number signs, which show, and
+// so are the invisible characters that aren't format characters: the Hangul
+// fillers, the Khmer inherent vowels, the variation selectors and U+2065.
+func TestCleanDropsInvisibleRanges(t *testing.T) {
+	drop := []struct {
+		name   string
+		lo, hi rune
+	}{
+		{"bidi embeddings and overrides", 0x202a, 0x202e},
+		{"bidi isolates", 0x2066, 0x2069},
+		{"zero-width characters and marks", 0x200b, 0x200f},
+		{"unassigned default ignorable", 0x2065, 0x2065},
+		{"deprecated format characters", 0x206a, 0x206f},
+		{"interlinear annotation", 0xfff9, 0xfffb},
+		{"language tag", 0xe0001, 0xe0001},
+		{"tag characters", 0xe0020, 0xe007f},
+		{"Egyptian hieroglyph format controls", 0x13430, 0x1343f},
+		{"shorthand format controls", 0x1bca0, 0x1bca3},
+		{"musical format controls", 0x1d173, 0x1d17a},
+		{"Hangul choseong filler", 0x115f, 0x115f},
+		{"Hangul jungseong filler", 0x1160, 0x1160},
+		{"Hangul filler", 0x3164, 0x3164},
+		{"halfwidth Hangul filler", 0xffa0, 0xffa0},
+		{"Khmer inherent vowels", 0x17b4, 0x17b5},
+		{"Mongolian free variation selectors", 0x180b, 0x180d},
+		{"Mongolian free variation selector four", 0x180f, 0x180f},
+		{"variation selectors", 0xfe00, 0xfe0f},
+		{"variation selectors supplement", 0xe0100, 0xe01ef},
+	}
+	cleaners := map[string]func(string) string{"CleanTitle": CleanTitle, "CleanLine": CleanLine, "CleanDraft": CleanDraft}
+	for _, d := range drop {
+		for r := d.lo; r <= d.hi; r++ {
+			in := "a" + string(r) + "b"
+			for name, clean := range cleaners {
+				if got := clean(in); got != "ab" {
+					t.Errorf("%s: %s(%q) = %q, want %q", d.name, name, in, got, "ab")
+				}
+			}
+		}
+	}
+	// The number signs are format characters that show a mark over the
+	// digits after them, so they stay.
+	for _, r := range []rune{0x0600, 0x0601, 0x0602, 0x0603, 0x0604, 0x0605, 0x06dd, 0x070f, 0x0890, 0x0891, 0x08e2, 0x110bd, 0x110cd} {
+		in := "a" + string(r) + "1"
+		for name, clean := range cleaners {
+			if got := clean(in); got != in {
+				t.Errorf("number sign U+%04X: %s(%q) = %q, want it kept", r, name, in, got)
+			}
+		}
+	}
+}
