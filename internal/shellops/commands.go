@@ -491,10 +491,14 @@ func (c *classifier) reuseWalk(w *fedWalk) {
 }
 
 // fedKey names the directory a call runs in and the input it reads, for
-// feedFunc. Whether the input is partial is part of it: a call on the rest
-// of the text gets the unresolved reading a call on the whole text doesn't.
+// feedFunc. Every field of the input is part of it: a call on the rest of
+// the text (partial) gets the unresolved reading a call on the whole text
+// doesn't, zsh's joined input reads its known text too, and a body-marked
+// input isn't joined with the definition's own redirects. A walk reused
+// across any of them would read the second call as the first.
 func fedKey(sc *scope, in *stdin) string {
-	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
+	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text,
+		in.known, strconv.FormatBool(in.inherited), strconv.FormatBool(in.body)}
 	for _, p := range in.findPaths {
 		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
 	}
@@ -1967,13 +1971,28 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	}
 	nameVia := pickVia(via, w.via)
 	name := w.val
+	if w.literal && w.xpat != "" {
+		// Under EXTENDED_GLOB the name is a pattern (gi^x, git~x), which
+		// may expand to a gated program, as a glob name does.
+		if could := c.globCouldBe(w.xpat); len(could) > 0 {
+			c.unresolved(ReasonGlobWord, could, words(argv), sc, nameVia)
+			c.catchAll(argv, words(argv), sc, nameVia)
+			return
+		}
+	}
 	if !w.literal {
 		// $D/merge*.sh: a glob in a directory known only at run time
 		// reads by its file-name part as the same glob in a literal
-		// directory does.
+		// directory does, and so does a file-name part that is a pattern
+		// only under EXTENDED_GLOB ($D/gi^x).
 		var runTimeGlob []Kind
-		if w.glob && w.baseLit && strings.Contains(w.val, NonLiteral) {
-			runTimeGlob = c.globCouldBe(w.pattern())
+		if w.baseLit && strings.Contains(w.val, NonLiteral) {
+			switch {
+			case w.glob:
+				runTimeGlob = c.globCouldBe(w.pattern())
+			case w.xpat != "":
+				runTimeGlob = c.globCouldBe(w.xpat)
+			}
 		}
 		switch {
 		case w.glob && !strings.Contains(w.val, NonLiteral):
@@ -2835,6 +2854,13 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		// makes, which could run anything.
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 	case op.literal:
+		// Under EXTENDED_GLOB the script's name is a pattern
+		// (./merge-exec.^x), which may expand to a listed script.
+		if op.xpat != "" {
+			if could := c.globCouldBe(op.xpat); len(could) > 0 {
+				c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
+			}
+		}
 		if c.scriptWritten(op, sc) {
 			// The line writes this file: its text is whatever the line
 			// put there, which the walker doesn't hold.
@@ -2851,6 +2877,11 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
 	case op.baseLit:
+		// Under EXTENDED_GLOB the file-name part may be a pattern
+		// ($D/merge-exec.^x), matched as a run-time-directory glob is.
+		if op.xpat != "" && c.globCouldBeScript(op.xpat) {
+			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
+		}
 		if c.scriptWritten(op, sc) {
 			c.unresolved(ReasonWrittenScript, c.catalog(), argvW, sc, via)
 		}
@@ -5937,6 +5968,11 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 	}
 	dir := sc.dirOrEmpty()
 	own := c.probing && c.ownName
+	if xp, ok := c.xpats[p]; ok && !c.probing {
+		// Under EXTENDED_GLOB the word is a pattern (.claude/settings.json~x
+		// is .claude/settings.json): the shell writes what it matches.
+		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via})
+	}
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
 		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, ownName: own})

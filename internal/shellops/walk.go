@@ -81,6 +81,10 @@ type classifier struct {
 	// redirectGlobs are the output redirects whose target is a glob
 	// pattern (Result.RedirectGlobs).
 	redirectGlobs []WriteTarget
+	// xpats maps a literal word to the pattern zsh's EXTENDED_GLOB makes
+	// of it (arg.xpat), for addWrite: a write target is also written
+	// through that pattern, as a glob target the gate expands.
+	xpats map[string]string
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -2989,7 +2993,13 @@ type arg struct {
 	// what expands the glob or matches it against a name reads it
 	// (patterns, a redirect target, globCouldBe, globCouldBeGraphQL);
 	// every other reader gets val, the text the shell hands on.
-	pat     string
+	pat string
+	// xpat, for a word that is a glob only through zsh's EXTENDED_GLOB
+	// operators (HEAD~1, .claude/settings.json~x, gi^x), is the pattern it
+	// is with the option on; the word itself stays literal, as it is with
+	// the option off. A program name (walkCall, scriptOperand) and a write
+	// target (addWrite, through classifier.xpats) read it too.
+	xpat    string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
 	tilde   bool // see wordInfo.tilde
@@ -3177,15 +3187,61 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 				// {a,"$x"} the shell still makes the word a.
 				own.literal = true
 			}
-			out = append(out, finishArg(a.s, a.active, own, c.zsh))
+			out = append(out, c.noteXpat(finishArg(a.s, a.active, own, c.zsh)))
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
 		out = append(out, arg{val: v, glob: true, tilde: info.tilde, via: info.via})
 	default:
-		out = append(out, finishArg(v, active, info, c.zsh))
+		out = append(out, c.noteXpat(finishArg(v, active, info, c.zsh)))
 	}
 	return out
+}
+
+// noteXpat records a's EXTENDED_GLOB pattern, if it has one, for addWrite,
+// and returns a.
+func (c *classifier) noteXpat(a arg) arg {
+	if a.xpat != "" && a.literal {
+		if c.xpats == nil {
+			c.xpats = map[string]string{}
+		}
+		c.xpats[a.val] = a.xpat
+	}
+	return a
+}
+
+// mustMatch makes a pattern that holds no wildcard (the x of x~y) one that
+// still names its file only when the file exists, by setting its last
+// character in brackets: the gate expands a glob target against the
+// filesystem and reads one that matches nothing as the word written, which
+// for zsh is the word as typed (NO_NOMATCH) or no command at all (NOMATCH),
+// never the stem.
+func mustMatch(p string) string {
+	if hasActiveGlob(p) || p == "" {
+		return p
+	}
+	last := p[len(p)-1]
+	if len(p) > 1 && p[len(p)-2] == '\\' {
+		return p
+	}
+	if 'a' <= last && last <= 'z' || 'A' <= last && last <= 'Z' || '0' <= last && last <= '9' || last == '.' || last == '_' || last == '-' {
+		return p[:len(p)-1] + "[" + string(last) + "]"
+	}
+	return p
+}
+
+// hasActiveGlob reports a *, ? or [ in an escaped pattern that no backslash
+// quotes.
+func hasActiveGlob(p string) bool {
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\':
+			i++
+		case '*', '?', '[':
+			return true
+		}
+	}
+	return false
 }
 
 func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
@@ -3195,7 +3251,9 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
-		a.pat = matchPattern(v, active)
+		a.pat = matchPattern(v, active, zsh)
+	} else if zsh && readZshExtendedGlob && scanZshExtended(v, active) {
+		a.xpat = matchPattern(v, active, zsh)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)
@@ -3212,7 +3270,7 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 	if hasBraceExpansion(v, active) {
 		info.glob = true
 	}
-	a := finishArg(v, active, info, c.zsh)
+	a := c.noteXpat(finishArg(v, active, info, c.zsh))
 	return a.val, wordInfo{literal: a.literal, glob: a.glob, tilde: a.tilde, via: a.via, base: a.base, baseLit: a.baseLit}
 }
 
@@ -3490,7 +3548,8 @@ func escapeQuotedGlob(v string, active []bool) string {
 // grouping and qualifiers (bash refuses an unquoted ( inside a word, so only
 // a zsh reading gets here with one), and in the zsh walk a leading ^,
 // zsh's negation under EXTENDED_GLOB, which a user's startup files may set.
-// bash never reads ^ as a glob.
+// bash never reads ^ as a glob. zsh's other EXTENDED_GLOB operators are
+// scanZshExtended's.
 func scanGlob(v string, active []bool, zsh bool) bool {
 	for i := 0; i < len(v) && i < len(active); i++ {
 		if !active[i] {
@@ -3509,6 +3568,21 @@ func scanGlob(v string, active []bool, zsh bool) bool {
 			if zsh && (i == 0 || v[i-1] == '/') {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// scanZshExtended reports an active EXTENDED_GLOB operator scanGlob doesn't
+// read: a ^ inside a path component, or a ~ or # after the word's first
+// character (widenZshExtended reads them). Such a word with no other glob
+// character is read as the literal word it is with the option off (HEAD~1,
+// HEAD^, out/{#}); only a program name and a write target also read it as
+// the pattern it is with the option on (arg.xpat).
+func scanZshExtended(v string, active []bool) bool {
+	for i := 1; i < len(v) && i < len(active); i++ {
+		if active[i] && (v[i] == '^' || v[i] == '~' || v[i] == '#') {
+			return true
 		}
 	}
 	return false

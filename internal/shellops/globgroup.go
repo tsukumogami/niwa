@@ -25,12 +25,18 @@ var readGlobGroups = true
 //     the list would miss the second. Code in the list is read by
 //     globQualifiers.
 //
-// A ( with no matching ) is left as it stands.
-func matchPattern(v string, active []bool) string {
-	if !readGlobGroups || len(active) != len(v) {
+// A ( with no matching ) is left as it stands. Under zsh's grammar the
+// EXTENDED_GLOB operators are read first (widenZshExtended).
+func matchPattern(v string, active []bool, zsh bool) string {
+	if len(active) != len(v) {
 		return escapeQuotedGlob(v, active)
 	}
-	v, active = widenGroups(v, active)
+	if zsh && readZshExtendedGlob {
+		v, active = widenZshExtended(v, active)
+	}
+	if readGlobGroups {
+		v, active = widenGroups(v, active)
+	}
 	return escapeQuotedGlob(v, active)
 }
 
