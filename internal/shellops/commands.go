@@ -1512,12 +1512,27 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
 // could follow it anywhere. A word with no match, or one not matched yet,
 // leaves the operand as it was.
 func (c *classifier) cdGlob(a arg, sc *scope) (arg, bool) {
+	names := c.globNames(a, sc)
+	switch {
+	case len(names) == 1 && c.grow(0, len(names[0])):
+		return arg{val: names[0], literal: true, via: a.via}, true
+	case len(names) > 1:
+		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonGlobDir, Dir: sc.dirOrEmpty()})
+	}
+	return a, false
+}
+
+// globNames lists a word that is a glob the shell expands (Result.PatternWords)
+// when the directory it is expanded in is known, and returns the names the
+// gate matched for it (Options.Matches): none on the first reading, or for a
+// word that matched nothing.
+func (c *classifier) globNames(a arg, sc *scope) []string {
 	if !a.glob || a.tilde || a.hasQual || a.procSubst || strings.Contains(a.val, NonLiteral) || c.probing {
-		return a, false
+		return nil
 	}
 	dir := sc.dirOrEmpty()
 	if !sc.dirKnown || !path.IsAbs(dir) {
-		return a, false
+		return nil
 	}
 	pw := PatternWord{Word: a.val, Pattern: a.pattern(), Dir: dir}
 	if !c.seenPattern[pw] {
@@ -1527,14 +1542,7 @@ func (c *classifier) cdGlob(a arg, sc *scope) (arg, bool) {
 		c.seenPattern[pw] = true
 		c.patternWords = append(c.patternWords, pw)
 	}
-	names := c.opts.Matches[pw]
-	switch {
-	case len(names) == 1 && c.grow(0, len(names[0])):
-		return arg{val: names[0], literal: true, via: a.via}, true
-	case len(names) > 1:
-		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonGlobDir, Dir: dir})
-	}
-	return a, false
+	return c.opts.Matches[pw]
 }
 
 // plainCd reports whether argv is a cd with a directory and nothing else, or
@@ -3656,6 +3664,48 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 	return arg{}, 0, false
 }
 
+// optionGlob reads a glob starting with - among env's or sudo's options
+// (env -C.cl*) as the shell does: expanded where the shell is before the
+// program runs, so the names it matched are the program's options. With one
+// name, or several none of which names a directory (chdirOpt), it returns
+// rest with those names as literal words in the glob's place. Several where
+// one names a directory are unresolved (nil words): the last directory given
+// wins, in the order the shell's collation sorts the names, and the gate
+// matches more names than the shell does. ok is false for any other word and
+// for one that matched nothing, which the program gets as written.
+func (c *classifier) optionGlob(base string, rest []arg, i int, sc *scope) (words []arg, ok bool) {
+	a := rest[i]
+	if base != "env" && base != "sudo" || !strings.HasPrefix(a.val, "-") {
+		return nil, false
+	}
+	found := c.globNames(a, sc)
+	if len(found) == 0 {
+		return nil, false
+	}
+	total := 0
+	for _, n := range found {
+		total += len(n)
+	}
+	if !c.grow(0, total) || !c.charge(len(found)+len(rest)) {
+		return nil, false
+	}
+	words = make([]arg, 0, len(rest)+len(found)-1)
+	words = append(words, rest[:i]...)
+	for _, n := range found {
+		words = append(words, arg{val: n, literal: true, via: a.via})
+	}
+	words = append(words, rest[i+1:]...)
+	if len(found) > 1 {
+		for k := i; k < i+len(found); k++ {
+			if _, _, chdir := chdirOpt(base, words, k); chdir {
+				c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonGlobDir, Dir: sc.dirOrEmpty()})
+				return nil, true
+			}
+		}
+	}
+	return words, true
+}
+
 // inDir is the scope a wrapper's command runs in: sc, or a copy of it moved
 // into the directory a chdirOpt named, as cd would move it. env and sudo
 // call chdir on the name as given, so one starting with - (env -C -) is
@@ -3686,6 +3736,17 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		a := rest[i]
 		if !a.literal {
+			if words, ok := c.optionGlob(base, rest, i, sc); ok {
+				if words == nil {
+					// Several names, one of them a directory: where
+					// the command runs isn't known.
+					dir = &arg{val: a.val}
+					i++
+					continue
+				}
+				rest = words
+				continue
+			}
 			// Only a directory option whose own part is written out
 			// (--chdir="$D") is read; any other word known only at run
 			// time ends the options.
