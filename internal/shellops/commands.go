@@ -338,6 +338,16 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		if c.sealsVars(argv, sc) {
 			sc.seal()
 		}
+	} else if own := builtinTarget(argv); !allowed && len(call.Assigns) > 0 && len(own) > 0 && !c.runsProgram(own[0].val, sc) {
+		// A prefix on a function call may outlast it (POSIX leaves that
+		// unspecified).
+		names := map[string]bool{}
+		for _, a := range call.Assigns {
+			if a.Name != nil {
+				names[a.Name.Value] = true
+			}
+		}
+		sc.unsettle(names)
 	}
 }
 

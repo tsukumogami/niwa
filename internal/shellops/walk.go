@@ -2383,7 +2383,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		// stands before the last stage's walk.
 		mine := c.pipeOutput(b.Y, sc, out)
 		last := c.copy(sc)
-		c.walkStmt(b.Y, last, depth, via, out)
+		names := last.assignedIn(func() { c.walkStmt(b.Y, last, depth, via, out) })
 		// zsh runs a pipeline's last command in this shell (bash does
 		// under lastpipe), so a directory it changes may be the line's.
 		if why := movedBy(last); why != "" {
@@ -2408,6 +2408,8 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		if last.sealed {
 			sc.seal()
 		}
+		// What the last stage assigns holds after it in zsh and not in bash.
+		sc.unsettle(names)
 		c.pipeOutOf, c.pipeOut = b, mine
 		c.pipeKeepsOf, c.pipeKeeps = b, keeps
 	default:
