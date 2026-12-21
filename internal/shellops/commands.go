@@ -2005,15 +2005,59 @@ var packageRunnerVerbs = map[string]map[string]bool{
 // packageRunnerValue are the runners' options that take the next word.
 var packageRunnerValue = opts("-p", "--package", "--registry", "--prefix", "-w", "--workspace", "--cache", "--userconfig", "-C", "--dir", "--filter")
 
+// runnerVerbs returns every place among npm's, pnpm's or yarn's leading
+// options where one of verbs may sit (pnpm -C x exec, npm --prefix x exec,
+// yarn --cwd x exec). An option with = takes nothing more, and any other is
+// read both as a flag and as taking the next word: the tools differ (-w is a
+// flag to pnpm and takes a value to npm). Each place is visited once, in
+// order.
+func runnerVerbs(rest []arg, verbs map[string]bool) []int {
+	if len(rest) == 0 {
+		return nil
+	}
+	if rest[0].literal && verbs[rest[0].val] {
+		return []int{0}
+	}
+	var at []int
+	reach := make([]bool, len(rest)+2)
+	reach[0] = true
+	for i, a := range rest {
+		if !reach[i] || !a.literal {
+			continue
+		}
+		if verbs[a.val] {
+			at = append(at, i)
+			continue
+		}
+		if !strings.HasPrefix(a.val, "-") || a.val == "-" || a.val == "--" {
+			continue
+		}
+		reach[i+1] = true
+		if !strings.Contains(a.val, "=") {
+			reach[i+2] = true
+		}
+	}
+	return at
+}
+
 // packageRunner reads a package runner's options and classifies the command
 // it runs, or the shell text of -c/--call. An option it doesn't know is
 // read as a flag: these runners' value options are the listed few.
 func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int, via string) {
 	if verbs, ok := packageRunnerVerbs[base]; ok {
-		if len(rest) == 0 || !rest[0].literal || !verbs[rest[0].val] {
+		at := runnerVerbs(rest, verbs)
+		if len(at) == 0 {
 			return
 		}
-		rest = rest[1:]
+		// Each further place the verb may sit is read as well, from the
+		// verb on, so the verb is the first word there.
+		for _, k := range at[1:] {
+			if !c.handOn(rest[k:]) {
+				return
+			}
+			c.packageRunner(base, rest[k:], sc, depth, via)
+		}
+		rest = rest[at[0]+1:]
 	}
 	i := 0
 	for i < len(rest) {
@@ -2595,7 +2639,14 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		v := a.val
 		if v == "--" {
-			i++
+			// -- ends the options, not the operands: timeout -- 1 cmd
+			// still takes 1 as its duration. The word after -- is read as
+			// the command too, as a line missing its operand would have
+			// it.
+			if positional > 0 && i+1 < len(rest) && c.handOn(rest[i+1:]) {
+				c.dispatch(rest[i+1:], nil, sc, depth, via, in)
+			}
+			i += 1 + positional
 			break
 		}
 		if base == "env" && strings.HasPrefix(v, "-") {
@@ -4820,6 +4871,49 @@ readings:
 	return cmds, guessed
 }
 
+// bsdScriptCommand returns where the command BSD script runs starts in
+// script [-adeFfkpqrw] [-t time] [-T fmt] [file [command ...]], or 0 when
+// the words hold none. GNU script runs no command after its file, so a line
+// read this way that is GNU script's only adds a reading: a long option is
+// skipped as a flag. A -c in a cluster (GNU script's, which BSD script
+// refuses) means there is none.
+func bsdScriptCommand(rest []arg) int {
+	i := 0
+	for i < len(rest) {
+		v := rest[i].val
+		if !rest[i].literal || v == "-" || !strings.HasPrefix(v, "-") {
+			break
+		}
+		if v == "--" {
+			i++
+			break
+		}
+		if strings.HasPrefix(v, "--") {
+			i++
+			continue
+		}
+		for k := 1; k < len(v); k++ {
+			if v[k] == 'c' {
+				return 0
+			}
+			if v[k] == 't' || v[k] == 'T' {
+				// -t and -T take a value: the rest of the cluster, or
+				// the next word.
+				if k == len(v)-1 {
+					i++
+				}
+				break
+			}
+		}
+		i++
+	}
+	// rest[i] is the file; the command follows it.
+	if i+1 >= len(rest) {
+		return 0
+	}
+	return i + 1
+}
+
 // shellTextWrapper handles watch, script -c, su -c, tmux and at/batch.
 func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
 	switch base {
@@ -4855,17 +4949,17 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			} else {
 				c.shellTextArg(text, sc, depth, ViaShellText)
 			}
-			return
+			if at := bsdScriptCommand(rest); base != "script" || at == 0 || i < at {
+				return
+			}
+			// A -c among the words BSD script runs as the command (cp -c)
+			// is that command's: read the command too.
+			break
 		}
-		if base == "script" && len(rest) >= 2 && !strings.HasPrefix(rest[len(rest)-2].val, "-") {
-			// BSD script: script [-q] file command...
-			for i := 0; i < len(rest); i++ {
-				if !strings.HasPrefix(rest[i].val, "-") {
-					if i+1 < len(rest) && c.handOn(rest[i+1:]) {
-						c.dispatch(rest[i+1:], nil, sc, depth, via, nil)
-					}
-					return
-				}
+		if base == "script" {
+			// BSD script: script [options] [file [command ...]].
+			if at := bsdScriptCommand(rest); at > 0 && c.handOn(rest[at:]) {
+				c.dispatch(rest[at:], nil, sc, depth, via, nil)
 			}
 		}
 	case "tmux":

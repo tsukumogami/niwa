@@ -1,6 +1,9 @@
 package shellops
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestWrapperFormsRunTheirCommand covers wrapper and runner forms whose
 // command was missed: a package runner's options before its verb, a
@@ -12,8 +15,10 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 		{"pnpm --dir x dlx gh pr merge 1", "pr-merge"},
 		{"npm --prefix x exec -- gh pr merge 1", "pr-merge"},
 		{"yarn --cwd x exec gh pr merge 1", "pr-merge"},
-		{"timeout -- 1 gh pr merge 1", "pr-merge"},
-		{"flock -- f gh pr merge 1", "pr-merge"},
+		// The word after -- is read as the command too, as before: the
+		// program named 1 or f stays unresolved.
+		{"timeout -- 1 gh pr merge 1", "pr-merge ?pr-merge"},
+		{"flock -- f gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -q f gh pr merge -s 1", "pr-merge"},
 		// Bash's keyword runs a program named -v: that reading stays
 		// unresolved alongside the time program's.
@@ -24,6 +29,29 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 	} {
 		if got := summary(Classify(tc.cmd, testOpts())); got != tc.want {
 			t.Errorf("Classify(%q) = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// TestWrapperFormsBounded covers long chains of the forms above, each level
+// handing the rest of the line on, and a runner line with a verb at many of
+// the places its options allow. Each runs the step budget out quickly.
+func TestWrapperFormsBounded(t *testing.T) {
+	tail := "rm -f .claude/settings.json"
+	for _, cmd := range []string{
+		strings.Repeat("script -q f ", 8000) + tail,
+		strings.Repeat("script f cp -c x ", 5000) + tail,
+		strings.Repeat("timeout -- 1 ", 7500) + tail,
+		strings.Repeat("pnpm -C x exec ", 6000) + tail,
+		"pnpm " + strings.Repeat("-z exec ", 12000) + tail,
+		"time -v " + strings.Repeat("nice ", 20000) + tail,
+	} {
+		r, cpu, _ := classifyCost(t, cmd, testOpts())
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound)
+		}
+		if !r.Unresolved() {
+			t.Errorf("Classify(%d bytes of %q...) = %q, want it unresolved", len(cmd), cmd[:16], summary(r))
 		}
 	}
 }
