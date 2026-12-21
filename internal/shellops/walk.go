@@ -249,15 +249,23 @@ type classifier struct {
 	funcPWD bool
 	// funcBodies holds the body of each function the line defines, as last
 	// defined, and funcFed the bodies being walked again for a call that
-	// reads standard input (feedFunc). funcFedWith holds each input and
-	// directory a body has been walked with already, and what that walk
-	// read and defined (fedWalk). Both go by the body, not the name, as a
-	// name defined again holds another body. fedStack holds the walks in
-	// progress, innermost last.
+	// reads standard input or passes words (feedFunc). funcFedWith holds
+	// each input, directory and set of words a body has been walked with
+	// already, and what that walk read and defined (fedWalk). Both go by
+	// the body, not the name, as a name defined again holds another body.
+	// fedStack holds the walks in progress, innermost last. posWrites holds,
+	// for each body and directory, whether a call's words can change what
+	// it writes (positionalWrites), shared with every probe, and
+	// posMentions whether a body's text may read them (mentionsPositional).
 	funcBodies  map[string]*syntax.Stmt
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
+	posWrites   map[fedMemo]bool
+	posMentions map[*syntax.Stmt]bool
+	// setWords: a set the walk followed replaced the positional
+	// parameters with its words (setPositional).
+	setWords bool
 	// pipeOut is what the pipeline pipeOutOf writes, handed up by
 	// walkBinary to the | whose left side it is, so that | doesn't work it
 	// out again from the first stage on.
@@ -3268,6 +3276,10 @@ func quotedFields(parts []syntax.WordPart) bool {
 func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
+		if all, ok := positionalWords(w, sc); ok {
+			out = append(out, all...)
+			continue
+		}
 		v, active, info := c.wordParts(w, sc)
 		if c.opts.HomeOf != nil && assignTilde(v, active) {
 			info.tilde = true
@@ -3299,6 +3311,43 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 		}
 	}
 	return out
+}
+
+// positionalWords returns the words a word that is "$@" alone makes when the
+// walker knows every positional parameter and there are two or more: each
+// one, as it stands, a word of its own. With fewer, or with $@ bound to
+// one word (bindPositional), the word is read as any other expansion.
+func positionalWords(w *syntax.Word, sc *scope) ([]arg, bool) {
+	if len(w.Parts) != 1 || sc.posFrom != 0 {
+		return nil, false
+	}
+	q, ok := w.Parts[0].(*syntax.DblQuoted)
+	if !ok || q.Dollar || len(q.Parts) != 1 {
+		return nil, false
+	}
+	p, ok := q.Parts[0].(*syntax.ParamExp)
+	if !ok || p.Param == nil || p.Param.Value != "@" || p.Excl || p.Names != 0 || p.Index != nil || p.Length ||
+		p.Width || p.IsSet || p.Flags != nil || p.Slice != nil || p.Repl != nil || p.Exp != nil ||
+		len(p.Modifiers) > 0 || zshPrefixed(p) {
+		return nil, false
+	}
+	if _, bound := sc.lookup("@"); bound {
+		return nil, false
+	}
+	v, known := sc.lookup("#")
+	n, err := strconv.Atoi(v)
+	if !known || err != nil || n < 2 {
+		return nil, false
+	}
+	out := make([]arg, 0, n)
+	for k := 1; k <= n; k++ {
+		v, bound := sc.lookup(strconv.Itoa(k))
+		if !bound {
+			return nil, false
+		}
+		out = append(out, arg{val: v, literal: true})
+	}
+	return out, true
 }
 
 // patternIn reports a word among as that EXTENDED_GLOB makes a pattern

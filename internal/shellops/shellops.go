@@ -664,6 +664,11 @@ func (c *classifier) inherit(from *classifier) {
 	c.shiftFunc = from.shiftFunc
 	c.moverFunc = from.moverFunc
 	c.copyRedefined = from.copyRedefined
+	// A probe asks of the same bodies as its caller (positionalWrites).
+	if from.posWrites == nil {
+		from.posWrites = map[fedMemo]bool{}
+	}
+	c.posWrites = from.posWrites
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.

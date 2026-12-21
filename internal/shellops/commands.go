@@ -251,6 +251,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
+			if foldName(own[0].val) == "set" {
+				c.setPositional(own, sc)
+			}
 		case "shift":
 			// shift moves every positional parameter down. On a line that
 			// defines a function named shift anywhere, no shift is
@@ -280,7 +283,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.addFuncCall(f, argv[0].val)
 		}
 		if c.funcNames[argv[0].val] {
-			c.feedFunc(argv[0].val, sc, depth, via, in)
+			c.feedFunc(argv[0].val, sc, depth, via, in, argv[1:])
 			sc.dirKnown = false
 			sc.forgetMoves()
 			// A PWD= prefix on a function call may outlast it (POSIX leaves
@@ -378,8 +381,13 @@ func (c *classifier) addFuncCall(f, g string) {
 }
 
 // feedFunc walks the body of the function f again for a call reading in, a
-// pipe or a redirect: its body was walked where it is defined, with no
-// input, and a shell in it (f() { sh; }; echo ... | f) reads the call's.
+// pipe or a redirect, or passing args: its body was walked where it is
+// defined, with no input and no positional parameters, and a shell in it
+// (f() { sh; }; echo ... | f) reads the call's input, as a "$1" in it
+// (f() { rm -f "$1"; }; f x) reads the call's first word. The call's words
+// bind the body's positional parameters as a shell's -c words bind its
+// own (bindPositional), with $0 kept: a literal word binds its place, and a
+// word only known at run time leaves it, and every place after it, unknown.
 // The walk is on a copy of the scope, as the directory the body may change
 // is already left unfollowed by the call.
 //
@@ -390,8 +398,8 @@ func (c *classifier) addFuncCall(f, g string) {
 //
 // Three things bound it. A body being walked for a call already (one that
 // calls itself, directly or through another) isn't walked again inside it.
-// A body is walked once for each input and directory, whatever the call's
-// variables, as the walk at its definition is once whatever they are, for
+// A body is walked once for each input, directory and set of words, whatever
+// the call's variables, as the walk at its definition is once whatever they are, for
 // as long as every function name the walk looked up still holds the body
 // it held then (fedWalk): so ten functions each calling the next four times
 // cost a few walks each, not four to the tenth, and a script that defines
@@ -399,8 +407,8 @@ func (c *classifier) addFuncCall(f, g string) {
 // every walk charges the step budget. The depth stays the caller's: a call
 // is no new text to parse. A body eval defines is new each time its text is
 // walked, but each such text is a layer of depth, which MaxDepth bounds.
-func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin) {
-	if in == nil || c.tripped {
+func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin, args []arg) {
+	if in == nil && len(args) == 0 || c.tripped {
 		return
 	}
 	body := c.funcBodies[f]
@@ -408,7 +416,16 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	if body == nil || c.funcFed[body] {
 		return
 	}
-	key := fedMemo{body: body, key: fedKey(sc, in)}
+	if len(args) > 0 && (!slices.ContainsFunc(args, func(a arg) bool { return a.literal || a.glob }) || !c.positionalWrites(body, sc, depth, via)) {
+		// The call's words are all known only at run time, which bind
+		// nothing the walk at the definition didn't have, or don't change
+		// what the body writes: that walk stands for this call.
+		if in == nil {
+			return
+		}
+		args = nil
+	}
+	key := fedMemo{body: body, key: fedKey(sc, in) + argsKey(args)}
 	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
 		c.reuseWalk(w)
 		return
@@ -419,11 +436,179 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	w := &fedWalk{}
 	c.fedStack = append(c.fedStack, w)
 	c.funcFed[body] = true
-	c.walkStmt(body, c.copy(sc), depth, via, in)
+	fs := c.copy(sc)
+	if len(args) == 0 {
+		c.walkStmt(body, fs, depth, via, in)
+	} else {
+		// The body's positional parameters are the call's: a condition
+		// around the call doesn't hold a shift in the body (probeHold),
+		// and a read of one the walker can't place is probed for each of
+		// the call's words (unplacedCall), as for sh -c.
+		zero := arg{oneField: true}
+		if v, bound := fs.lookup("0"); bound {
+			zero = arg{val: v, literal: true}
+		}
+		callPositional(fs, args)
+		hold, outerRead := c.probeHold, c.lostRead
+		c.probeHold, c.lostRead = 0, false
+		c.walkStmt(body, fs, depth, via, in)
+		read := c.lostRead
+		c.probeHold, c.lostRead = hold, outerRead
+		if read && !c.probing {
+			c.unplacedCall(body, append([]arg{zero}, args...), sc, depth, via)
+		}
+	}
 	delete(c.funcFed, body)
 	c.fedStack = c.fedStack[:len(c.fedStack)-1]
 	c.funcFedWith[key] = w
 	c.reuseWalk(w)
+}
+
+// positionalWrites reports whether body, walked in a probe with every
+// positional parameter standing for the match, writes a path or moves to a
+// directory built from one, or globs a pattern that holds one: only then can
+// a call's words change what the body writes, so only then does feedFunc
+// walk it again with them. Most bodies a script calls with words (die,
+// log) only print them, and a walk per call of each would cost a script
+// with a few hundred such calls more than the step budget holds. The answer
+// is kept for each body and directory, as feedFunc keeps its walks, whatever
+// the call's variables; a body that calls itself is read as writing none
+// inside its own probe, which already walks it.
+func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, via string) bool {
+	if c.posWrites == nil {
+		c.posWrites = map[fedMemo]bool{}
+	}
+	if !c.mentionsPositional(body) {
+		return false
+	}
+	k := fedMemo{body: body, key: fedKey(sc, nil)}
+	if v, ok := c.posWrites[k]; ok {
+		return v
+	}
+	c.posWrites[k] = false
+	// The probe runs none of the line's functions: a call in the body is
+	// to a program it doesn't know, which keeps a probe to one walk of one
+	// body.
+	sub := c.probeMatch(func(sub *classifier) {
+		cs := sub.copy(sc)
+		forgetPositional(cs, -1)
+		cs.posFrom = 0
+		sub.walkStmt(body, cs, depth, via, nil)
+	})
+	// A set -- in the body binds words of its own, which the walk at the
+	// definition, reading a body that may never run, doesn't follow
+	// (setPositional): the walk with the call's words does.
+	v := sub.setWords || slices.ContainsFunc(sub.writes, func(w WriteTarget) bool {
+		return strings.Contains(w.Path, findMatch) || strings.Contains(w.Dir, findMatch) || strings.Contains(w.NameIn, findMatch)
+	}) || slices.ContainsFunc(sub.cmds, globsMatch)
+	// A body passing its words on to a function the line defines that
+	// writes through its own (f() { g "$1"; }) writes what g does with them.
+	for _, g := range c.passesPositional(body) {
+		if v || c.tripped {
+			break
+		}
+		if gb := c.funcBodies[g]; gb != nil {
+			v = c.positionalWrites(gb, sc, depth, via)
+		}
+	}
+	c.posWrites[k] = v
+	return v
+}
+
+// passesPositional lists the functions the line defines that body calls
+// with a word naming a positional parameter, read from its text as
+// mentionsPositional reads it.
+func (c *classifier) passesPositional(body *syntax.Stmt) []string {
+	var out []string
+	syntax.Walk(body, func(n syntax.Node) bool {
+		x, ok := n.(*syntax.CallExpr)
+		if !ok || len(x.Args) < 2 || !c.funcNames[x.Args[0].Lit()] {
+			return true
+		}
+		for _, w := range x.Args[1:] {
+			if wordMentionsPositional(w) {
+				out = append(out, x.Args[0].Lit())
+				break
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// wordMentionsPositional reports a word holding an expansion that names a
+// positional parameter, or may (${!x}).
+func wordMentionsPositional(w *syntax.Word) bool {
+	found := false
+	syntax.Walk(w, func(n syntax.Node) bool {
+		if x, ok := n.(*syntax.ParamExp); ok && positionalExp(x) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// positionalExp reports an expansion that names a positional parameter or
+// their count ($1, ${2}, "$@", $*, $#, zsh's argv and ARGC), or may name
+// one (${!x}).
+func positionalExp(x *syntax.ParamExp) bool {
+	return x.Excl || x.Param != nil && (positionalName(x.Param.Value) || x.Param.Value == "#" ||
+		x.Param.Value == "argv" || x.Param.Value == "ARGC")
+}
+
+// positionalCmds are the commands that read or change the positional
+// parameters with no expansion naming one, or run text that may name one.
+var positionalCmds = map[string]bool{
+	"shift": true, "set": true, "getopts": true, "eval": true, "source": true, ".": true,
+	"alias": true, "trap": true,
+}
+
+// mentionsPositional reports whether body may read the positional
+// parameters, judged from its text alone so positionalWrites needn't probe
+// a body that can't: an expansion of one ($1, ${2}, "$@", $*, $#, zsh's
+// argv and ARGC), a for loop with no word list, a command word among
+// positionalCmds anywhere in a call, a command word only known at run time
+// (which may be any of them) or ${!x}, which may name one. A call to
+// another function needn't count: it gets positional parameters of its own,
+// and passes on the body's only through an expansion. The answer is kept
+// for each body, whose text doesn't change; the walk at its definition
+// already charged the budget for every node the scan reads again.
+func (c *classifier) mentionsPositional(body *syntax.Stmt) bool {
+	if v, ok := c.posMentions[body]; ok {
+		return v
+	}
+	found := false
+	syntax.Walk(body, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		switch x := n.(type) {
+		case *syntax.ParamExp:
+			if positionalExp(x) {
+				found = true
+			}
+		case *syntax.WordIter:
+			if !x.InPos.IsValid() {
+				found = true
+			}
+		case *syntax.CallExpr:
+			if len(x.Args) > 0 && x.Args[0].Lit() == "" {
+				found = true
+			}
+			for _, w := range x.Args {
+				if positionalCmds[w.Lit()] {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	if c.posMentions == nil {
+		c.posMentions = map[*syntax.Stmt]bool{}
+	}
+	c.posMentions[body] = found
+	return found
 }
 
 // fedMemo is a body feedFunc has walked and the directory and input it
@@ -545,10 +730,13 @@ func (c *classifier) reuseWalk(w *fedWalk) {
 // input isn't joined with the definition's own redirects. A walk reused
 // across any of them would read the second call as the first.
 func fedKey(sc *scope, in *stdin) string {
-	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text,
-		in.known, strconv.FormatBool(in.inherited), strconv.FormatBool(in.body)}
-	for _, p := range in.findPaths {
-		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
+	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in != nil)}
+	if in != nil {
+		parts = append(parts, strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text,
+			in.known, strconv.FormatBool(in.inherited), strconv.FormatBool(in.body))
+		for _, p := range in.findPaths {
+			parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
+		}
 	}
 	for i, p := range parts {
 		parts[i] = strconv.Quote(p)
@@ -1028,6 +1216,11 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 			return false
 		}
 		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
+	case "set":
+		// set -- changes only the positional parameters, which
+		// setPositional binds or forgets; a function named set may do
+		// anything, and an option may change more.
+		return len(argv) >= 2 && argv[1].literal && argv[1].val == "--" && !c.funcNames["set"]
 	}
 	return false
 }
@@ -4823,14 +5016,31 @@ func (c *classifier) fillGlobs(cmds []Command, words []arg) {
 // .niwa/x.json. A command with a glob that holds the match is recorded for
 // each word too (fillGlobs). Text that only reads them records nothing.
 func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *scope, depth int) {
-	if c.tripped || len(words) < 2 {
-		return
-	}
-	sub := c.probeMatch(func(sub *classifier) {
+	c.unplacedProbe(words, func(sub *classifier) {
 		cs := sub.child(sc)
 		bindPositional(cs, words)
 		sub.classifyExact(text, d, cs, depth+1, ViaShellText)
 	})
+}
+
+// unplacedCall is unplacedWrites for a call to a function the line defines,
+// with words its $0 and the call's words: f() { rm "$2"; }; f $X .niwa/x
+// may write .niwa/x, as $X may make no word.
+func (c *classifier) unplacedCall(body *syntax.Stmt, words []arg, sc *scope, depth int, via string) {
+	c.unplacedProbe(words, func(sub *classifier) {
+		cs := sub.copy(sc)
+		callPositional(cs, words[1:])
+		sub.walkStmt(body, cs, depth, via, nil)
+	})
+}
+
+// unplacedProbe is unplacedWrites with walk walking the text or body in a
+// probe, with its positional parameters bound to words.
+func (c *classifier) unplacedProbe(words []arg, walk func(sub *classifier)) {
+	if c.tripped || len(words) < 2 {
+		return
+	}
+	sub := c.probeMatch(walk)
 	seen, lost := map[WriteTarget]bool{}, false
 	for _, w := range sub.writes {
 		if seen[w] || !strings.Contains(w.Path, findMatch) && !strings.Contains(w.Dir, findMatch) {
@@ -4904,6 +5114,94 @@ func bindPositional(sc *scope, words []arg) {
 	if sc.posFrom == 0 && countKnown && len(words) > 0 {
 		sc.setVar("#", strconv.Itoa(len(words)-1))
 	}
+}
+
+// callPositional binds sc's positional parameters to a function call's
+// words, args, as a call does in the shell: the caller's are gone for the
+// body, and $0 is the shell's still. A $0 the walker doesn't know binds
+// nothing but keeps the places after it (bindPositional reads only a word
+// of unknown field count as losing them).
+func callPositional(sc *scope, args []arg) {
+	zero := arg{oneField: true}
+	if v, bound := sc.lookup("0"); bound {
+		zero = arg{val: v, literal: true}
+	}
+	forgetPositional(sc, -1)
+	bindPositional(sc, append([]arg{zero}, args...))
+}
+
+// setPositional follows what set, with its words argv, does to the
+// positional parameters: the words after its options, after --, or after a
+// lone - when any follow, replace them all (set -- with nothing after it
+// unsets them), and with none of those it leaves them. A word only known at
+// run time among the options may be any of them, zsh's -A and -s (an array,
+// a sort) aren't read, and a set that may not run, or may run a function of
+// the line's named set, may or may not replace them: the walker then can't
+// place any of them (losePositional), as after a shift it doesn't follow.
+func (c *classifier) setPositional(argv []arg, sc *scope) {
+	i, replace := 1, false
+	for ; i < len(argv); i++ {
+		a := argv[i]
+		if !a.literal {
+			losePositional(sc)
+			return
+		}
+		v := a.val
+		if v == "--" || v == "-" {
+			i++
+			replace = v == "--" || i < len(argv)
+			break
+		}
+		if len(v) < 2 || v[0] != '-' && v[0] != '+' {
+			replace = true
+			break
+		}
+		if strings.ContainsAny(v[1:], "As") {
+			losePositional(sc)
+			return
+		}
+		// -o (or a cluster ending in it) takes the next word.
+		if strings.HasSuffix(v, "o") && i+1 < len(argv) {
+			i++
+			if !argv[i].literal {
+				losePositional(sc)
+				return
+			}
+		}
+	}
+	if !replace {
+		return
+	}
+	if c.funcNames["set"] || c.probeHold > 0 {
+		losePositional(sc)
+		return
+	}
+	zero := arg{oneField: true}
+	if v, bound := sc.lookup("0"); bound {
+		zero = arg{val: v, literal: true}
+	}
+	count := -1
+	if v, known := sc.lookup("#"); known {
+		if n, err := strconv.Atoi(v); err == nil {
+			count = n
+		}
+	}
+	forgetPositional(sc, count)
+	bindPositional(sc, append([]arg{zero}, argv[i:]...))
+	c.setWords = true
+}
+
+// argsKey is a function call's words as feedFunc's memo tells them apart.
+func argsKey(args []arg) string {
+	var b strings.Builder
+	for _, a := range args {
+		b.WriteString(" ")
+		b.WriteString(strconv.Quote(a.val))
+		b.WriteString(strconv.FormatBool(a.literal))
+		b.WriteString(strconv.FormatBool(a.oneField))
+		b.WriteString(strconv.FormatBool(a.glob))
+	}
+	return b.String()
 }
 
 // shiftPositional is shift with its operands rest: when $# is known and the
