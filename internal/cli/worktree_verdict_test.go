@@ -37,7 +37,7 @@ type verdictFixture struct {
 
 // verdictConfig is the workspace configuration with removal appended.
 func verdictConfig(removal string) string {
-	return "[workspace]\nname = \"testws\"\n\n[repos.myrepo.claude]\nenabled = false\n\n" + removal
+	return "[workspace]\nname = \"testws\"\ndefault_branch = \"main\"\n\n[repos.myrepo.claude]\nenabled = false\n\n" + removal
 }
 
 const removalUnique = "[session.removal]\nignored_files = \"unique\"\n"
@@ -78,6 +78,7 @@ func newVerdictFixture(t *testing.T, removal string) *verdictFixture {
 	}
 	passGit(t, repoPath, "init", "-q", "-b", "main")
 	passGit(t, repoPath, "commit", "-q", "--allow-empty", "-m", "init")
+	cloneOriginRefs(t, repoPath)
 	for _, d := range []string{filepath.Join(ws, ".niwa", "sessions"), filepath.Join(inst, ".niwa", "sessions")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
@@ -107,7 +108,18 @@ func newSingleVerdictFixture(t *testing.T, removal string) *verdictFixture {
 	t.Cleanup(func() { resetSessionCreateFlags(t) })
 	isolateHome(t)
 	putFile(t, workspaceConfigPath(f.root), verdictConfig(removal))
+	cloneOriginRefs(t, f.repoPath)
 	return &verdictFixture{createFlowFixture: f, ws: f.root}
+}
+
+// cloneOriginRefs gives the repository the origin refs a clone has:
+// refs/remotes/origin/main at main's commit, and refs/remotes/origin/HEAD
+// naming it. `niwa worktree destroy` deletes a branch whose tip is in that
+// ref, as an untouched session branch's is.
+func cloneOriginRefs(t *testing.T, repoPath string) {
+	t.Helper()
+	passGit(t, repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/main")
+	passGit(t, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 }
 
 func putFile(t *testing.T, path, body string) {

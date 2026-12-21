@@ -112,11 +112,20 @@ refused with `release-item-unknown`.
 
 ## What a removal does with a release
 
-The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance and a
-forced `niwa worktree destroy` of a worktree whose directory is already gone
-all read the instance's releases. An item a release covers keeps nothing; it
-is listed as released, never as a loss. `niwa destroy --workspace` doesn't
-read releases yet, so it judges each instance as if it had none.
+The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, a
+forced `niwa worktree destroy` of a worktree whose directory is already gone,
+and `niwa worktree destroy` without `--force` all read the instance's
+releases. An item a release covers keeps nothing; it is listed as released,
+never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
+judges each instance as if it had none.
+
+`niwa worktree destroy` without `--force` deletes a session branch only when
+deleting it loses nothing, and a release for the branch at its tip is one way
+to show that. Without one it can also ask GitHub itself, by the same check
+`niwa release add` makes, but it records no release when it does. A branch it
+keeps gets a warning naming the `niwa release add` command to run, from a
+person's shell outside the workspace's instances
+([worktree.md](worktree.md#the-worktree-branch-in-git)).
 
 Before it deletes anything, the removal writes a removal record naming every
 item a release let go. When that record can't be written, nothing is removed:

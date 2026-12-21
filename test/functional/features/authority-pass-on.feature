@@ -65,8 +65,10 @@ Feature: a person can give a session the right to pass an authority on without h
     When I run "niwa dispatch hello-task --detach" from the workspace root
     Then the exit code is 0
     Given I keep the dispatch instance as the first dispatch
+    # The fake claude writes no transcript, so the session can't be told:
+    # the change stands with its notice pending, which exits 9.
     When I run "niwa authority change --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa --add-pass-on merge-pr" at a terminal
-    Then the exit code is 0
+    Then the exit code is 9
     And the output contains "pass-on added merge-pr"
     And the first dispatch's root copy carries the pass-on right "merge-pr" and an empty grant
     When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {first-instance} --point merge-pr"
@@ -78,7 +80,7 @@ Feature: a person can give a session the right to pass an authority on without h
     Then the check is bound with "merge-pr" granted from exactly "pass-on:dispatcher" and point "merge-pr" decided by "session"
     Given I note the last dispatch's authority record files
     When I run "niwa authority change --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa --remove-pass-on merge-pr" at a terminal
-    Then the exit code is 0
+    Then the exit code is 9
     And the output contains "pass-on removed merge-pr"
     When I run the check "niwa authority check --json --session bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb -C {instance} --point merge-pr"
     Then the check is bound with an empty grant and point "merge-pr" decided by "person" with author exclusion "on" and a source ending in "needs merge-pr"
