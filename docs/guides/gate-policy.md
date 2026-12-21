@@ -1295,6 +1295,16 @@ protected name after the glob (`rm -rf "$HOME/cache/"*/.git`) doesn't count
 there. A glob written with `~` or in full is refused past the limit wherever
 it is.
 
+Brackets match as bash reads them: `[!z]` is negated as `[^z]` is, so
+`rm -f .niwa/[!z]uthority.json` is refused. A bracket holding a POSIX class
+(`[[:alpha:]]`), an equivalence class or a collating symbol matches any one
+character, which is wider than bash, so a line naming an ordinary file next to
+a protected one can be refused. A glob with no match is left as written by
+bash, and a write makes a file of that name, so the pattern itself is checked
+as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
+`rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
+a role's `writes` entry, matched or not; name the files.
+
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:

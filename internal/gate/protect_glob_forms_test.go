@@ -73,6 +73,7 @@ func TestGlobWithNoMatchIsCheckedAsWritten(t *testing.T) {
 		"tee " + homeNiwa + "/zz* < /dev/null":      "tee " + filepath.Join(homeNiwa, "zz") + " < /dev/null",
 		"tee .niwa/[[:digit:]]zz.json < /dev/null":  "tee " + filepath.Join(niwaDir, "zz.json") + " < /dev/null",
 		"tee .niwa/no-dir*/x.json < /dev/null":      "tee " + filepath.Join(niwaDir, "x.json") + " < /dev/null",
+		"rm -f .git/hooks/*.sample":                 "rm -f " + filepath.Join(inst, ".git", "hooks", "x.sample"),
 	}, inst, env)
 	for _, cmd := range []string{
 		"tee repo/zz* < /dev/null",
