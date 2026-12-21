@@ -53,8 +53,14 @@ func Warnings(worktreePath, branchName string, w io.Writer) {
 	}
 	if ahead > 0 {
 		fmt.Fprintf(w, "warning: worktree has unpushed commits on %s\n", branchName)
-		fmt.Fprintf(w, "  ahead by %d commit(s); push with `git push -u origin %s`\n", ahead, branchName)
+		fmt.Fprintf(w, "  ahead by %d commit(s); %s\n", ahead, pushHint(branchName))
 	}
+}
+
+// pushHint is the end of the unpushed-commits detail: the command that
+// pushes branch.
+func pushHint(branch string) string {
+	return fmt.Sprintf("push with `git push -u origin %s`", branch)
 }
 
 // classifyStatus runs `git status --porcelain` in the worktree and splits the
