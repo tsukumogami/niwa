@@ -590,6 +590,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
+	c.bash = from.bash
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
 	c.copyRedefined = from.copyRedefined

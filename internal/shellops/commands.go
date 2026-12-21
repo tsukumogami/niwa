@@ -838,6 +838,8 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			}
 			if in != nil && in.literal {
 				text = append(text, in.text)
+			} else if in != nil && in.known != "" {
+				text = append(text, in.known)
 			}
 			f := c.textFacts(strings.Join(text, " "))
 			facts = &f
@@ -1795,7 +1797,7 @@ var runtimeArg = arg{val: NonLiteral, literal: false}
 // Tables. Program names are compared case-folded on their base name.
 
 var shells = map[string]dialect{
-	"bash": dialectBash, "sh": dialectBash, "dash": dialectBash, "ksh": dialectBash,
+	"bash": dialectBashOnly, "sh": dialectBash, "dash": dialectBash, "ksh": dialectBash,
 	"mksh": dialectBash, "yash": dialectBash, "posh": dialectBash, "ash": dialectBash,
 	"zsh": dialectZsh,
 }
@@ -2804,6 +2806,9 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 	}
 	if !in.literal || in.partial {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
+		if in.known != "" {
+			c.classifyText(in.known, d, sc, depth+1, ViaShellText)
+		}
 	}
 }
 
