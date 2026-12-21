@@ -102,6 +102,9 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 	t := interpTable[family]
 	var code []arg
 	codeGiven := false
+	// progFile: awk reads (some of) its program from a file, whose body
+	// isn't read.
+	progFile := false
 	inPlace := false
 	var operands []arg
 	base := ""
@@ -166,6 +169,12 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			}
 			continue
 		}
+		if family == "awk" && (strings.HasPrefix(v, "--file=") || len(v) > 2 && strings.HasPrefix(v, "-f") && v[1] != '-') {
+			// awk's program from a file named in the same word.
+			codeGiven, progFile = true, true
+			i++
+			continue
+		}
 		if eq := strings.IndexByte(v, '='); eq > 0 && t.code[v[:eq]] {
 			code = append(code, arg{val: v[eq+1:], literal: a.literal})
 			codeGiven = true
@@ -177,7 +186,7 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 				inPlace = true
 			}
 			if family == "awk" && (v == "-f" || v == "--file") {
-				codeGiven = true
+				codeGiven, progFile = true, true
 			}
 			if family == "php" && v == "-f" {
 				if i+1 < len(rest) {
@@ -253,10 +262,16 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		}
 	}
 	if codeGiven {
-		if family != "awk" {
+		switch {
+		case family != "awk":
+			c.interpreterArgs(operands, sc, removalVia(family, literalVals(code)))
+		case progFile:
+			// A program file's body isn't read, so it may write over the
+			// files it is given: they're checked as a script's arguments.
+			c.interpreterArgs(operands, sc, ViaInterpreterCode)
+		default:
 			// awk's operands are files it reads; only its program
 			// (print >, getline, system) can name a file it writes.
-			c.interpreterArgs(operands, sc, removalVia(family, literalVals(code)))
 		}
 		c.readCode(family, code, argvW, sc, via)
 		return
@@ -357,6 +372,17 @@ func (c *classifier) interpreterPaths(family, text string, sc *scope, wordVia st
 		// A word right after ) or ] is a method or property (.write),
 		// not a file name.
 		if w == "" || seen[w] || !pathLike(w) || w[0] == '.' && (after == ')' || after == ']') {
+			continue
+		}
+		seen[w] = true
+		if !c.step() {
+			return
+		}
+		c.addInterpreterPath(w, sc, wordVia)
+	}
+	// Names the code builds from literals, which no word above shows.
+	for _, w := range builtNames(family, text) {
+		if seen[w] || !pathLike(w) {
 			continue
 		}
 		seen[w] = true

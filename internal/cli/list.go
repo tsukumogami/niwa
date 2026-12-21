@@ -307,7 +307,7 @@ func annotateFromSessionMappings(records []workspace.InstanceRecord, workspaceRo
 			accepting[m.InstancePath] = true
 		}
 		if cmdline := sessionResumeCommand(m); cmdline != "" {
-			resume[m.InstancePath] = cmdline
+			resume[m.InstancePath] = cmdline + sessionResumeNote(m)
 		}
 		if cur, ok := newest[m.InstancePath]; !ok || m.Created.After(cur.Created) {
 			newest[m.InstancePath] = m
@@ -342,6 +342,25 @@ func annotateFromSessionMappings(records []workspace.InstanceRecord, workspaceRo
 		}
 	}
 	return resume
+}
+
+// listPersonNote follows the resume command in niwa list for an agent whose
+// workers niwa reaches with its own commands, as reentryPersonNote does in
+// dispatch's hints: attaching is for a person at a terminal. The list prints
+// no niwa lines after it, so the note names the commands.
+const listPersonNote = "  # for a person at a terminal; a session uses niwa sessions and niwa stop"
+
+// sessionResumeNote is listPersonNote when the agent m records declares that
+// niwa reaches its workers, and "" otherwise.
+func sessionResumeNote(m workspace.SessionMapping) string {
+	ag, err := agent.ParseAgent(m.Agent)
+	if err != nil {
+		return ""
+	}
+	if spec, ok := dispatchLaunchSpec(ag); ok && spec.NiwaReaches {
+		return listPersonNote
+	}
+	return ""
 }
 
 // sessionResumeCommand returns the command that steps back into the session m
