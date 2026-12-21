@@ -176,6 +176,14 @@ func (c *classifier) homeWrites(call *syntax.CallExpr, sc *scope, depth int, via
 		}
 	}
 	c.removing = prev
+	// The globs it writes through (an rsync destination, an in-place edit's
+	// operand) are expanded by the gate under the $HOME rules.
+	for _, w := range sub.redirectGlobs {
+		if path.IsAbs(w.Path) {
+			w.Dir, w.Via, w.HomeVar = sc.dirOrEmpty(), via, true
+			c.redirectGlobs = append(c.redirectGlobs, w)
+		}
+	}
 	c.homeGlobs(argv, sc, via)
 }
 

@@ -4618,6 +4618,9 @@ const rsyncShortValue = "eTfBM@"
 func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 	var operands, files, dirs []arg
 	removeSources, readBatch, options, loose := false, false, true, false
+	// moved is loose set by an option or a run-time word, which may take the
+	// word after it, rather than by a glob, which can't.
+	moved := false
 	value := func(name string, v arg) {
 		switch name {
 		case "-e", "--rsh", "--rsync-path":
@@ -4641,6 +4644,7 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 		if !a.literal {
 			if len(operands) > 0 {
 				loose = true
+				moved = moved || !a.glob
 			}
 			operands = append(operands, a)
 			continue
@@ -4654,7 +4658,7 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 			continue
 		}
 		if len(operands) > 0 {
-			loose = true
+			loose, moved = true, true
 		}
 		next := func() arg {
 			if i+1 < len(rest) {
@@ -4694,7 +4698,9 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 		}
 	}
 	dest := ""
-	if len(operands) >= 2 || readBatch && len(operands) == 1 {
+	// A lone glob may expand to several words, the last of them written.
+	lone := len(operands) == 1 && !operands[0].literal && operands[0].glob
+	if len(operands) >= 2 || readBatch && len(operands) == 1 || lone {
 		last := -1
 		for k := len(operands) - 1; k >= 0; k-- {
 			if operands[k].literal {
@@ -4703,6 +4709,18 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 			}
 		}
 		for k, o := range operands {
+			if !o.literal && o.glob && !rsyncRemote(o.val) &&
+				(k == len(operands)-1 || removeSources || moved && k >= 1 || readBatch) {
+				// A glob rsync may write through: the destination, a
+				// source it deletes, or one an option may make the
+				// destination. The gate expands it, as it does tee's.
+				switch {
+				case o.tilde:
+					c.tildeUnresolved(sc, pickVia(via, o.via))
+				case o.val != "" && !strings.Contains(o.val, NonLiteral):
+					c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: o.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, o.via)})
+				}
+			}
 			if !o.literal || rsyncRemote(o.val) {
 				continue
 			}
