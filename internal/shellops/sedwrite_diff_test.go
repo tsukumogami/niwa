@@ -17,6 +17,8 @@ var sedWriteScripts = []string{
 	"w .claude/settings.json", "W .claude/settings.json", "s/a/b/w .claude/settings.json", "s/a/b/gw out.txt",
 	"w out.txt", "p;w .niwa/authority.json", "1,3!w .claude/settings.json", "/x/w .claude/settings.json",
 	"w /dev/stdout", "s/a/b/e", "e date", "w .claude/settings.json\ns/a", "1{w .claude/settings.json\n}",
+	"/a/{\nw .claude/settings.json\n}", "1{\n$!{\n{\nw .claude/settings.json\n}\n}\n}", "/a/{\ns/a/b/w .claude/settings.json\n}",
+	"/a/{\n/b/{\ne date\n}\n}", ":a;w .claude/settings.json", ": a;N;$!ba;w .claude/settings.json",
 }
 
 func sedWriteLines() (lines []string, harmless map[string]bool) {
