@@ -22,7 +22,22 @@ func TestRedirectNumberWord(t *testing.T) {
 		// output: echo .. 02> >(sh) is echo .. 02 > >(sh).
 		{`zsh -c "echo gh pr merge 1 02> >(sh)"`, `echo gh pr merge 1 02 > >(sh)`},
 	})
+	// Where one shell's reading is the merge and another's prints a file the
+	// gate can't read, the line reads as both: the stricter verdict of each.
+	const merge, unknown = `echo gh pr merge 1 | sh`, `cmd | sh`
+	for _, line := range []string{
+		`echo safe | cat 00<<<'gh pr merge 1' | sh`,
+		`sh -c "echo safe | cat 10<<<'gh pr merge 1' | sh"`,
+		`sh -c "cat 10<<<'echo hi' <<<'gh pr merge 1' | sh"`,
+		`dash -c "echo safe | cat 10<<<'gh pr merge 1' | sh"`,
+	} {
+		wantStricterOf(t, line, merge, unknown)
+	}
 	wantRedirectNone(t, []string{
+		// sh 12 runs the file 12 with x on standard input, and bash's
+		// reading has x on descriptor 12.
+		`sh 12< x`,
+		`zsh -c "sh 10<<<'echo hi'"`,
 		`zsh -c "cat <<<'echo hi' | sh"`,
 		`bash -c "cat 10<<<'echo hi' 0<<<'echo ok' | sh"`,
 		`zsh -c "cat 1<<<'echo hi' 0<<<'echo ok' | sh"`,
@@ -48,6 +63,30 @@ func TestStdoutNumberLeadingZero(t *testing.T) {
 		`echo hi 001> >(cat)`,
 		`bash -c "echo hi 01> >(cat)"`,
 	})
+}
+
+// wantStricterOf: line's verdict in each session is the stricter of a's and
+// b's, and a row whose likes agree everywhere checks nothing.
+func wantStricterOf(t *testing.T, line, a, b string) {
+	t.Helper()
+	rank := map[string]int{VerdictNone: 0, VerdictAsk: 1, VerdictDeny: 2}
+	differ := false
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			got, va, vb := decideUnder(line, shell, s.b), decideUnder(a, shell, s.b), decideUnder(b, shell, s.b)
+			want := va.Verdict
+			if rank[vb.Verdict] > rank[want] {
+				want = vb.Verdict
+			}
+			differ = differ || va.Verdict != vb.Verdict
+			if got.Verdict != want {
+				t.Errorf("%s, %s: %s: %s/%s, want %s as the stricter of %s and %s", shell, s.name, line, got.Verdict, got.Rule, want, a, b)
+			}
+		}
+	}
+	if !differ {
+		t.Errorf("%s and %s agree in every session; the row checks nothing", a, b)
+	}
 }
 
 func wantRedirectNone(t *testing.T, lines []string) {

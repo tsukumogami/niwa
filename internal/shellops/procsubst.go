@@ -36,7 +36,7 @@ func (c *classifier) procSubstInput(s *syntax.Stmt, p *syntax.ProcSubst, sc *sco
 		if r.Word == nil || !holdsNode(r.Word, p) {
 			continue
 		}
-		if (r.N == nil || r.N.Value == "1") && writesStdout(r.Op) {
+		if fdIs(r.N, "1", "1") && writesStdout(r.Op) {
 			return c.pipeOutput(s, sc, in)
 		}
 		return &stdin{literal: false}
