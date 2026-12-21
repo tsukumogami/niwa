@@ -110,6 +110,119 @@ func TestInterpreterThroughLaunchers(t *testing.T) {
 	wantVerdict(t, merge, v, VerdictDeny, "unresolved")
 }
 
+// A launcher option that takes a value is read with its value, in every
+// spelling uv accepts, so the value isn't taken for the command: uv run's
+// -w (--with), --python-preference and the rest, attached or separate, alone
+// or at the end of a short cluster. --script and -m are flags, after which
+// the command is the script or module. An option the row doesn't list could
+// take a value, so the line is read as any unknown program is, and a gated
+// command among its words stays unresolved.
+func TestLauncherOptionValues(t *testing.T) {
+	env, inst := protectFixture(t)
+	py := `python -c "open('.claude/settings.json', 'w')"`
+	wantInterpreterDeny(t, []string{
+		"uv run -w x " + py,
+		"uv run -wx " + py,
+		"uv run -qw x " + py,
+		"uv run --with=x " + py,
+		"uv run --python-preference only-managed " + py,
+		"uv run --fork-strategy fewest " + py,
+		"uv run --preview-features x " + py,
+		"uv run -vv --no-sync --isolated " + py,
+		"uv --directory . run " + py,
+		"poetry -vvv run " + py,
+		"conda run --live-stream -n env " + py,
+		"bundle exec --keep-file-descriptors " + `ruby -e "File.write('.claude/settings.json', '{}')"`,
+	}, inst, env)
+	// uv runs a .py path, a path after --script or -s, a module after -m and
+	// a script on standard input (-) with Python, and pipx runs a .py path
+	// the same way: each is read as the python line it is.
+	for _, c := range []struct{ cmd, as string }{
+		{"uv run x.py .claude/settings.json", "python x.py .claude/settings.json"},
+		{"uv run --script x .claude/settings.json", "python x .claude/settings.json"},
+		{"uv run -s x .claude/settings.json", "python x .claude/settings.json"},
+		{"uv run -qs x .claude/settings.json", "python x .claude/settings.json"},
+		{"uv run --gui-script x.pyw .claude/settings.json", "python x.pyw .claude/settings.json"},
+		{"uv run -m mod .claude/settings.json", "python -m mod .claude/settings.json"},
+		{"uv run --module mod .claude/settings.json", "python -m mod .claude/settings.json"},
+		{"uv run - .claude/settings.json", "python - .claude/settings.json"},
+		{"uv run - <<'EOF'\nopen('.claude/settings.json', 'w')\nEOF", "python - <<'EOF'\nopen('.claude/settings.json', 'w')\nEOF"},
+		{"pipx run x.py .claude/settings.json", "python x.py .claude/settings.json"},
+	} {
+		if len(gateWrites(c.as, inst, env)) == 0 {
+			t.Fatalf("%s: no gate-write; %s compares with it", c.as, c.cmd)
+		}
+		if len(gateWrites(c.cmd, inst, env)) == 0 {
+			t.Errorf("%s: no gate-write, where %s has one", c.cmd, c.as)
+		}
+	}
+	for _, cmd := range []string{
+		"uv run --not-a-uv-option gh pr merge 1",
+		"uv run -Z gh pr merge 1",
+		"uv --not-a-uv-option run gh pr merge 1",
+		"poetry run --not-a-poetry-option gh pr merge 1",
+		"conda run --not-a-conda-option gh pr merge 1",
+		"bundle exec --not-a-bundler-option gh pr merge 1",
+		"uv run --not-a-uv-option x gh pr merge 1",
+	} {
+		v := decideIn(cmd, inst, Floor(), bound(authority.Autonomous, ""), "default")
+		wantVerdict(t, cmd, v, VerdictDeny)
+	}
+}
+
+// An option a launcher's row doesn't list is read both ways, as a flag and
+// as taking the next word, and the two readings are joined, so a write or
+// interpreter code behind it is still seen whichever it is. Options the
+// tools' references name are listed, so they're read the one way.
+func TestLauncherUnlistedOptionReadBothWays(t *testing.T) {
+	env, inst := protectFixture(t)
+	rm := "rm -f .claude/settings.json"
+	py := `python -c "open('.claude/settings.json', 'w')"`
+	for _, cmd := range []string{
+		"uv run --new-option " + rm,
+		"uv run --new-option tee .claude/settings.json",
+		"uv run --new-option cp a .claude/settings.json",
+		"uv run --new-option sh -c '" + rm + "'",
+		"uv run --new-option=1 " + rm,
+		"uv run -Z " + rm,
+		"uv --new-option run " + rm,
+		"uv run --new-option x " + rm,
+		"uv run --new-option x --other y " + rm,
+		"poetry run --new " + rm,
+		"pipx run --new " + rm,
+		"conda run --new " + rm,
+		"uv run --compile " + rm,
+		"conda run --no-plugins " + rm,
+	} {
+		if len(gateWrites(cmd, inst, env)) == 0 {
+			t.Errorf("%s: no gate-write", cmd)
+		}
+	}
+	wantInterpreterDeny(t, []string{
+		`bundle exec --new ruby -e "File.write('.claude/settings.json', '{}')"`,
+		"uv run --new-option " + py,
+		"uv run --new-option x " + py,
+		"uv run --force-reinstall " + py,
+		"uv run --no-cache-dir " + py,
+		"uv run --system-certs " + py,
+		"uv run --require-build-hashes " + py,
+		"uv run --tls-ca-store x " + py,
+		"uv run --upgrade-group g " + py,
+	}, inst, env)
+	wantNoGateWrite(t, []string{
+		"uv run --new-flag pytest -q",
+		"uv run --new-option x pytest -q",
+	}, inst, env)
+	wantNoGateWrite(t, []string{
+		"uv run -w requests python -c \"print(1)\"",
+		"uv run --python-preference only-managed pytest -q",
+		"uv run --not-a-uv-option x python -c \"print(1)\"",
+		"uv run x.py tests/out.json",
+		"uv run -m pytest -q",
+		"pipx run black --check .",
+	}, inst, env)
+}
+
 // A launcher line the launcher reader doesn't follow (another verb, or a
 // word before the verb it can't read) is read as any unknown program is, so
 // a gated command among its words stays unresolved, as it was before the

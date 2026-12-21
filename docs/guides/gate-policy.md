@@ -1603,9 +1603,26 @@ its operands are checked as a script's arguments are: `awk -f prog.awk
 starts an interpreter is read the same way: `uv run`, `poetry run`,
 `pipx run`, `conda run`, `mamba run`, `micromamba run` and `bundle exec`,
 after their own options, as well as the package runners (`npx`, `npm exec`
-and the others). A line with another verb (`uv pip install`, `uv tool run`)
-is read as any unknown program is, so `uv tool run gh pr merge 1` is
-unresolved. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+and the others). Each launcher's options are read from its reference, with
+their values in every spelling (`uv run -w x`, `-wx`, `--with=x`, `-qw x`),
+so a value isn't taken for the command. A command uv hands to Python is read
+as that python line: a `.py` or `.pyw` path, the word after `--script`, `-s`
+or `--gui-script`, a module after `-m` or `--module`, and `-` for a script on
+standard input, so `uv run x.py .claude/settings.json` is decided as `python
+x.py .claude/settings.json` is. `pipx run` reads a `.py` path the same way.
+An option the launcher's list doesn't hold might take a value or not, so
+the line is read both ways, with the option as a flag and with it taking the
+next word, and the command each reading finds is decided: `uv run --new-option
+rm -f .claude/settings.json` and `uv run --new-option x rm -f
+.claude/settings.json` are both a `gate-write`, while `uv run --new-flag pytest
+-q` is decided as `pytest` is. The second reading can take the program for
+the option's value and decide a word after it as the command, so `uv run
+--new-flag pytest -k curl` is decided as `curl` would be; a `--` before the
+command (`uv run --new-flag -- pytest -k curl`) ends the options and leaves
+one reading. Such a line, and a line with another verb (`uv
+pip install`, `uv tool run`), is also read as any unknown program is, so `uv
+tool run gh pr merge 1` and `uv run --new-option gh pr merge 1` are unresolved.
+A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
 protected file, or a path inside a protected directory, matched and resolved
 as any other write target is, makes the call a `gate-write`:
@@ -1692,8 +1709,10 @@ perl -e 'open(my $f, ">", join("/", ".claude", "settings.json"))'
 That covers literals joined by the language's concatenation (`+`, Perl's
 and PHP's `.`, Lua's `..`, and literals side by side in Python and awk); a
 path-join call whose arguments are all literals (`os.path.join`,
-`joinpath`, `Path(...)` with several arguments, Node's `path.join` and
-`path.resolve`, Ruby's `File.join`); a separator join of a literal list
+`Path(...)` with several arguments, Node's `path.join` and
+`path.resolve`, Ruby's `File.join`, and `joinpath` when its own arguments
+spell the name, as in `Path('.').joinpath('.claude', 'settings.json')`,
+since the path it's called on isn't read); a separator join of a literal list
 (Python's `'/'.join([...])`, `[...].join('/')` in JavaScript and Ruby,
 Perl's `join`, PHP's `join` and `implode`); and a literal whose escapes
 spell the name (`\x2e`, `\x{2e}`, `\u002e`, octal `\056`, Lua's decimal
@@ -1705,7 +1724,10 @@ Some things stay out of reach. The body of a script run by its path
 of which is built at run time isn't seen: a variable or a call in the chain
 (`os.path.join(home, '.claude', 'settings.json')`), a formatted string, a
 value read from a file or the environment, or one decoded at run time
-(`bytes.fromhex`, `base64`). Neither is Python's `/` operator on a `Path`.
+(`bytes.fromhex`, `base64`). Neither is Python's `/` operator on a `Path`,
+a `joinpath` that adds to the path it's called on
+(`Path('.claude').joinpath('settings.json')`), or a join whose separator is
+a name rather than a literal (`os.sep.join(['.claude', 'settings.json'])`).
 
 ## `niwa gate hook`
 
