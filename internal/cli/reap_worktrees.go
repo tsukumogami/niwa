@@ -83,6 +83,7 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 	// The removal environment every git call of the sweep runs in, made
 	// once, for the first worktree whose session has ended.
 	var env *removal.Env
+	var live liveReads
 	removed := 0
 	for _, instance := range instances {
 		// An opted-out instance's worktrees aren't niwa's to tear down, as
@@ -157,18 +158,64 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			if !gate.ask(st.WorktreePath, ids) {
 				continue
 			}
-			// git's error text can quote the worktree too.
-			if _, err := worktree.DestroySession(ctx, instance, st.SessionID, false /* force */, swept, swept); err != nil {
+			// The branch goes only on worktreeBranchProver's proof, as in
+			// `niwa worktree destroy`. git's error text can quote the
+			// worktree too.
+			prover, closeProver := newWorktreeBranchProver(ctx, instance, st.Repo)
+			ended, err := worktree.DestroySessionProving(ctx, instance, st.SessionID, swept, swept, prover)
+			if err != nil || ended.BranchWarning != "" {
+				prover.takeBack(stderr)
+			}
+			live.add(prover.liveRead())
+			closeProver()
+			if err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: removing unchanged worktree %s: %s\n",
 					removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(err.Error(), 400))
 				continue
 			}
 			fmt.Fprintf(stderr, "niwa: removed unchanged worktree %s: the Claude Code session that asked for it has ended\n",
 				removal.ScrubEvidence(st.WorktreePath, 400))
+			printKeptBranch(stderr, st, ended.BranchWarning)
 			removed++
 		}
 	}
+	live.report(stderr)
 	return removed
+}
+
+// liveReads counts a sweep's reads of the default branch from the
+// repositories' URLs, so a sweep whose every read failed the same way (the
+// network down, a login gone) says so once, after the per-branch lines.
+type liveReads struct {
+	asked, failed int
+	failures      map[string]bool
+	failure       string
+}
+
+func (l *liveReads) add(asked bool, failure string) {
+	if !asked {
+		return
+	}
+	l.asked++
+	if failure == "" {
+		return
+	}
+	l.failed++
+	if l.failures == nil {
+		l.failures = map[string]bool{}
+	}
+	l.failures[failure] = true
+	l.failure = failure
+}
+
+// report prints the summary when more than one read was made and all failed
+// with the same reason, the URL taken out of it.
+func (l *liveReads) report(w io.Writer) {
+	if l.asked < 2 || l.failed != l.asked || len(l.failures) != 1 {
+		return
+	}
+	fmt.Fprintf(w, "niwa: the default branch couldn't be read for any of the %d branches this sweep checked, each failing the same way: %s. Every one of them that nothing else proved merged was kept; check the network and the git login for those URLs\n",
+		l.asked, removal.ScrubEvidence(l.failure, 400))
 }
 
 // hookSessionEnded reports whether the Claude Code session that asked for the

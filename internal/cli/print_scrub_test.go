@@ -76,6 +76,11 @@ var printScrubAllow = []printAllow{
 		why:  "one of two fixed words niwa chose",
 	},
 	{
+		file: "reap_worktrees.go", fn: "liveReads.report", what: "the count of live reads",
+		args: []string{"l.asked"},
+		why:  "a count niwa computed",
+	},
+	{
 		file: "reap.go", fn: "runReap", what: "the reaped and removed counts",
 		args: []string{"n", "m"},
 		why:  "counts niwa computed",

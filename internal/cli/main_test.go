@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -264,6 +266,18 @@ func runWithAgentStubs(m *testing.M) int {
 	// for it: dispatch would check its version and a session start would
 	// write to its store. A test that wants koto stubs lookKoto and runKoto.
 	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
+
+	// The branch proof reads the default branch from the repository's URL,
+	// and no test reaches a real remote: a URL that isn't a local file URL
+	// fails the read, as a remote that can't be reached would, before git
+	// runs. The live tests' bare repositories are file URLs.
+	liveDefault := branchLiveDefault
+	branchLiveDefault = func(ctx context.Context, env *removal.Env, url, recorded string) (string, string, error) {
+		if !strings.HasPrefix(url, "file://") {
+			return "", "", errors.New("fatal: internal/cli TestMain reads no remote but a local file URL")
+		}
+		return liveDefault(ctx, env, url, recorded)
+	}
 
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its

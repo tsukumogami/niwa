@@ -793,10 +793,10 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		if swept == nil {
 			return &sessionattach.ExitCodeError{Code: 1}
 		}
-		// The branch goes only on a proof that loses nothing: origin's
-		// default branch holds its tip, or a release or a merged pull
-		// request does (worktreeBranchProver). The hook's rollback and the
-		// reap sweep keep `git branch -d`.
+		// The branch goes only on a proof that loses nothing: the default
+		// branch's live tip on the repository's URL holds its tip, or a
+		// release or a merged pull request does (worktreeBranchProver), as
+		// in the hook's teardown and rollback and the reap sweep.
 		prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, active.Repo)
 		state, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
 		if err != nil || state.BranchWarning != "" {
@@ -804,7 +804,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 			// record naming it goes too.
 			prover.takeBack(cmd.ErrOrStderr())
 		}
-		judged.released = append(judged.released, prover.released...)
+		judged.released = append(judged.released, prover.releasedNow()...)
 		closeProver()
 		done()
 	} else {
