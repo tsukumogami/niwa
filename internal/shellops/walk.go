@@ -223,9 +223,6 @@ type classifier struct {
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
-	// textIn is the standard input of the text eval runs: walkText hands
-	// it to the text's first command and clears it.
-	textIn *stdin
 	// pipeOut is what the pipeline pipeOutOf writes, handed up by
 	// walkBinary to the | whose left side it is, so that | doesn't work it
 	// out again from the first stage on.
@@ -1013,7 +1010,7 @@ func (s *scope) lookup(name string) (string, bool) {
 func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, via string) {
 	outer := c.noHelp
 	c.noHelp = true
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 	c.noHelp = outer
 }
 
@@ -1021,15 +1018,22 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 // the line itself, eval, sh -c and the like. The help shortcuts stay as
 // the caller has them (off still, when an outer route turned them off).
 func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int, via string) {
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 }
 
-// walkText parses text in the given dialect and walks every reading. It
-// leaves noHelp as it finds it: callers use classifyText or
-// classifyExact, never walkText.
-func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
-	in := c.textIn
-	c.textIn = nil
+// classifyExactIn is classifyExact for text whose standard input is in: a
+// shell's -c text or eval's text, whose commands inherit the input of the
+// command that runs them. The first reads it and each later one what may
+// be left (walkStmtsIn).
+func (c *classifier) classifyExactIn(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
+	c.walkText(text, d, sc, depth, via, in)
+}
+
+// walkText parses text in the given dialect and walks every reading, with
+// standard input in (nil for none known). It leaves noHelp as it finds
+// it: callers use classifyText, classifyExact or classifyExactIn, never
+// walkText.
+func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() {
 		return
 	}
@@ -1077,12 +1081,44 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
+	// both walks two readings of the text, first and then f, the one what
+	// follows the text sees.
+	both := func(first *syntax.File, firstZsh bool, f *syntax.File) {
+		// A write the first reading marks up the chain (HOME, PWD,
+		// OLDPWD, see noteWrite) reaches what follows the text, not the
+		// second reading's start, where a ~ or cd - before the write still
+		// reads as it would.
+		hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		// Each reading starts from the functions defined before the text:
+		// the first reading's definitions are bodies of its own parse,
+		// which the second must not call before it defines its own. What
+		// follows the text sees the second reading's.
+		bodies := maps.Clone(c.funcBodies)
+		walk(first, firstZsh, c.copy(sc))
+		c.funcBodies = bodies
+		zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
+		walk(f, false, sc)
+		sc.homeWritten = sc.homeWritten || zh
+		sc.pwdWritten = sc.pwdWritten || zp
+		sc.oldWritten = sc.oldWritten || zo
+		sc.stackWritten = sc.stackWritten || zs
+	}
 	switch d {
 	case dialectBash, dialectBashOnly:
 		f, err := parse(text, syntax.LangBash)
 		if err != nil {
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
+		}
+		if d == dialectBash && hasNumberWord(f) {
+			// sh is dash on some hosts, and dash, ash, posh and mksh take
+			// one digit before a redirect (splitNumberWords): read the
+			// text as they do too.
+			if df, err := parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
+				both(df, false, f)
+				return
+			}
 		}
 		walk(f, false, sc)
 	case dialectZsh:
@@ -1091,31 +1127,17 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
 		}
+		splitNumberWords(f)
 		walk(f, true, sc)
 	default:
 		zf, zerr := parse(text, syntax.LangZsh)
 		bf, berr := parse(text, syntax.LangBash)
+		if zerr == nil {
+			splitNumberWords(zf)
+		}
 		switch {
 		case zerr == nil && berr == nil:
-			// A write the zsh reading marks up the chain (HOME, PWD,
-			// OLDPWD, see noteWrite) reaches what follows the text, not
-			// the bash reading's start, where a ~ or cd - before the write
-			// still reads as it would.
-			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			// Each reading starts from the functions defined before the
-			// text: the zsh reading's definitions are bodies of the zsh
-			// parse, which the bash reading must not call before it defines
-			// its own. What follows the text sees the bash reading's.
-			bodies := maps.Clone(c.funcBodies)
-			walk(zf, true, c.copy(sc))
-			c.funcBodies = bodies
-			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
-			walk(bf, false, sc)
-			sc.homeWritten = sc.homeWritten || zh
-			sc.pwdWritten = sc.pwdWritten || zp
-			sc.oldWritten = sc.oldWritten || zo
-			sc.stackWritten = sc.stackWritten || zs
+			both(zf, true, bf)
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -2004,7 +2026,7 @@ var prefixWords = map[string]bool{"command": true, "builtin": true, "exec": true
 // (>&3).
 func stdoutRedirected(rs []*syntax.Redirect) bool {
 	for _, r := range rs {
-		if r.N != nil && r.N.Value != "1" {
+		if !fdIs(r.N, "1", "1") {
 			continue
 		}
 		switch r.Op {

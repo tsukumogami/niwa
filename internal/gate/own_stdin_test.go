@@ -87,7 +87,8 @@ func TestZeroFdNumberIsStdin(t *testing.T) {
 		{`sh 00< x`, `cmd | sh`},
 		{`sh 00<> x`, `cmd | sh`},
 		{`sh 00<&3`, `cmd | sh`},
-		{`echo safe | cat 00<<<'gh pr merge 1' | sh`, merge},
+		// Text bash runs: zsh reads cat 00<<<x as cat 00 (TestRedirectNumberWord).
+		{`bash -c "echo safe | cat 00<<<'gh pr merge 1' | sh"`, merge},
 		{`bash -c "cat <<<'echo hi' 00<<<'gh pr merge 1' | sh"`, merge},
 	})
 }
@@ -103,7 +104,8 @@ func TestZshTwoDigitFdIsStdin(t *testing.T) {
 		{`source /dev/stdin 10<<<'gh pr merge 1'`, `echo gh pr merge 1 | source /dev/stdin`},
 		{"bash -s 10<<EOF\ngh pr merge 1\nEOF", `echo gh pr merge 1 | bash -s`},
 		{`zsh -c "bash -s 10<<<'gh pr merge 1'"`, `echo gh pr merge 1 | bash -s`},
-		{`sh 12< x`, `cmd | sh`},
+		// sh -s reads its input with 12 as $1; sh 12< x runs the file 12.
+		{`sh -s 12< x`, `cmd | sh`},
 	})
 	// Under bash's grammar, bash -c's text included, it is descriptor 10.
 	for _, shell := range sinkShells {
@@ -139,14 +141,15 @@ func TestTwoDigitFdIsStdinOutsideBash(t *testing.T) {
 		// text it is all the command reads.
 		{`sh -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`, `echo gh pr merge 1 | sh -s`},
 		{`bash -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`, `echo gh pr merge 1 | sh -s`},
-		{`sh -c "echo safe | cat 10<<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
+		{`bash -c "echo safe | cat 10<<<'gh pr merge 1' | sh"`, `cmd | sh`},
 		// With nothing piped in, in bash's reading cat prints the input it
 		// inherited, which the gate can't know.
 		{`sh -c "cat 10<<<'echo hi' | sh"`, `cat | sh`},
 		{"dash -c \"cat 10<<EOF | sh\necho hi\nEOF\"", `cat | sh`},
 		{`mksh -c "cat 10<<<'echo hi' 10<<<'echo ok' | sh"`, `cat | sh`},
-		// A later redirect on standard input is what cat prints in both.
-		{`sh -c "cat 10<<<'echo hi' <<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
+		// A later redirect on standard input is what cat prints in bash's
+		// text; sh's text reads it as dash's cat 10 too (TestRedirectNumberWord).
+		{`bash -c "cat 10<<<'echo hi' <<<'gh pr merge 1' | sh"`, `echo gh pr merge 1 | sh`},
 		// eval runs in the shell around it.
 		{`sh -c "eval \"sh -s 10<<<'gh pr merge 1'\""`, `echo gh pr merge 1 | sh -s`},
 	})

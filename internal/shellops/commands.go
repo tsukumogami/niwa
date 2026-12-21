@@ -1806,6 +1806,56 @@ var shells = map[string]dialect{
 	"zsh": dialectZsh,
 }
 
+// shellAliases are other names of the shells above: the restricted rbash,
+// rksh and rzsh, which run the same commands bar a few builtins, and the
+// pdksh family, read in bash's grammar as ksh is, and the static builds and
+// mksh's release names (mksh-R59 once its version is cut off).
+var shellAliases = map[string]string{
+	"rbash": "bash", "rksh": "ksh", "rzsh": "zsh",
+	"oksh": "ksh", "loksh": "ksh", "pdksh": "ksh", "lksh": "ksh",
+	"bash-static": "bash", "zsh-static": "zsh", "mksh-static": "mksh", "mksh-r": "mksh",
+}
+
+// shellDialect returns the grammar a shell's text is read in, when base
+// names one: a name in shells, an alias of one, or either with a version
+// after it (ksh93, bash5.2, zsh-5.9), which runs as the shell it names.
+func shellDialect(base string) (dialect, bool) {
+	if d, ok := shells[base]; ok {
+		return d, true
+	}
+	name := strings.TrimRight(base, "0123456789.")
+	if name != base {
+		if strings.HasSuffix(name, "-") {
+			name = name[:len(name)-1]
+		}
+		if name == "" || !isDigit(base[len(name)]) && base[len(name)] != '-' {
+			return 0, false
+		}
+	}
+	if a, ok := shellAliases[name]; ok {
+		name = a
+	}
+	d, ok := shells[name]
+	return d, ok
+}
+
+func isDigit(b byte) bool { return '0' <= b && b <= '9' }
+
+// isShell reports a name shellDialect reads.
+func isShell(base string) bool {
+	_, ok := shellDialect(base)
+	return ok
+}
+
+// IsShell reports whether a command's file name (the last part of its
+// path) names a POSIX shell the classifier reads text for: sh, bash, zsh,
+// the ksh family and the others in shells, their restricted and static
+// names, and any of them with a version after it. The gate fails such a
+// command safe when its policy can't load, since it can run a script.
+func IsShell(name string) bool {
+	return isShell(foldName(name))
+}
+
 // foreignShells take -c text, a script or stdin that mvdan/sh can't parse.
 var foreignShells = map[string]bool{
 	"fish": true, "csh": true, "tcsh": true, "nu": true, "elvish": true, "xonsh": true, "pwsh": true,
@@ -1890,6 +1940,7 @@ var wrappers = map[string]wrapperRow{
 	"chronic":     {boolOpts: opts("-e", "-v")},
 	"unbuffer":    {boolOpts: opts("-p")},
 	"busybox":     {}, // runs its first word as an applet: busybox sh -c ...
+	"toybox":      {}, // the same for toybox: toybox sh -c ...
 }
 
 // movingWrappers are the wrappers with an option that runs the command in
@@ -1907,7 +1958,7 @@ func staysPut(base string) bool {
 	case "parallel", "xargs", "gofmt", "sed", "gsed", "rsync", "eval", "source", ".", "trap", "jobs":
 		return true
 	}
-	return writers[base] || shells[base] != 0 || isPlainWrapper(base) && !movingWrappers[base]
+	return writers[base] || isShell(base) || isPlainWrapper(base) && !movingWrappers[base]
 }
 
 // remotes run their command on another machine or container.
@@ -2143,7 +2194,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		if execute && i < len(rest) && c.handOn(rest[i:]) {
 			c.dispatch(rest[i:], nil, sc, depth, nameVia, in)
 		}
-	case shells[base] != 0:
+	case isShell(base):
 		c.shell(base, rest, argvW, sc, depth, nameVia, in)
 	case foreignShells[base]:
 		if len(rest) > 0 || in != nil {
@@ -2523,7 +2574,7 @@ func (c *classifier) known(base string) bool {
 		return true
 	}
 	_, w := wrappers[base]
-	_, s := shells[base]
+	_, s := shellDialect(base)
 	return w || s || producers[base] || remotes[base] || shellTextWrappers[base] || writers[base] || packageRunners[base] ||
 		foreignShells[base] || interpreterFamily(base) != "" || base == "eval" || base == "source" ||
 		base == "." || base == "niwa"
@@ -2571,7 +2622,8 @@ func (c *classifier) globCouldBe(pattern string) []Kind {
 	return sortedKinds(set)
 }
 
-// eval re-parses its words as shell text when they're all literal.
+// eval re-parses its words as shell text when they're all literal. The
+// text runs in this shell, so its commands read eval's standard input, in.
 func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdin) {
 	if len(rest) == 0 {
 		return
@@ -2589,8 +2641,7 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdi
 	// change isn't followed here. Its first command reads eval's standard
 	// input.
 	walked := c.copy(sc)
-	c.textIn = in
-	c.classifyExact(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText)
+	c.classifyExactIn(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText, in)
 	c.ranText(sc, walked)
 }
 
@@ -2728,7 +2779,7 @@ var shellOptsWithValue = map[string]bool{"-o": true, "+o": true, "-O": true, "+O
 // shell handles bash, sh, zsh and friends: -c text, a script operand, or
 // commands read from standard input.
 func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
-	d := shells[base]
+	d, _ := shellDialect(base)
 	cflag := false
 	stdinFlag := false
 	i := 0
@@ -2782,7 +2833,9 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		// its assignments (probeHold).
 		hold, outerRead := c.probeHold, c.lostRead
 		c.probeHold, c.lostRead = 0, false
-		c.classifyExact(text.val, d, cs, depth+1, ViaShellText) // -c text runs as written
+		// -c text runs as written, and its commands inherit the shell's
+		// standard input: sh -c sh reads what is piped into sh -c.
+		c.classifyExactIn(text.val, d, cs, depth+1, ViaShellText, in)
 		read := c.lostRead
 		c.probeHold, c.lostRead = hold, outerRead
 		// In a probe a parameter nothing binds stands for the match
@@ -3691,7 +3744,11 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					}
 				}
 				if len(cmd) > 0 && c.handOn(cmd) {
-					c.dispatch(cmd, nil, sc, depth, via, nil)
+					// The command inherits find's standard input, run once
+					// for each match: the first may read all of it, a later
+					// one what is left, and -ok reads its answer from it
+					// first. So it reads any part of it (restOf).
+					c.dispatch(cmd, nil, sc, depth, via, restOf(in))
 					if c.matchWritten(probe, sc, depth, via) {
 						writes = true
 					}

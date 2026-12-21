@@ -18,8 +18,9 @@ var readOwnStdin = true
 // for none).
 //
 // In bash the last input redirect is what the command reads: a
-// here-document or here-string gives its text, a file (< or <>) or another
-// descriptor (<&N) text the walker can't know, <&- nothing, and <&0 leaves
+// here-document or here-string gives its text, /dev/null empty text
+// (fileInput), any other file (< or <>) or another descriptor (<&N) text
+// the walker can't know, <&- nothing, and <&0 leaves
 // the input as it is. Only a redirect on standard input counts (onStdin: no
 // number, a number whose value is 0, or outside bash's own text two or more
 // digits): a here-document, here-string or file on another descriptor
@@ -55,9 +56,9 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		stdinFd = stdinFd || maybe
 		var next *stdin
 		switch r.Op {
-		case syntax.RdrInOut:
+		case syntax.RdrInOut, syntax.RdrIn:
 			if stdinFd {
-				next = &stdin{literal: false}
+				next = c.fileInput(r.Word, sc)
 			}
 		case syntax.DplIn:
 			if stdinFd && r.Word != nil {
@@ -83,10 +84,6 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 				v, info := c.wordValue(r.Word, sc)
 				next = &stdin{text: v + "\n", literal: info.literal}
 			}
-		case syntax.RdrIn:
-			if stdinFd {
-				next = &stdin{literal: false}
-			}
 		}
 		if next == nil {
 			continue
@@ -111,6 +108,18 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		return last
 	}
 	return c.joinInputs(inputs)
+}
+
+// fileInput is what a command reads from the file w names on standard
+// input (< or <>): /dev/null, named literally, is empty text, which holds
+// no command; any other file is text the walker can't know.
+func (c *classifier) fileInput(w *syntax.Word, sc *scope) *stdin {
+	if w != nil {
+		if v, info := c.wordValue(w, sc); info.literal && v == "/dev/null" {
+			return &stdin{literal: true}
+		}
+	}
+	return &stdin{literal: false}
 }
 
 // joinInputs is the text of inputs read in turn: joined when each is
@@ -186,6 +195,94 @@ func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 		return true, false
 	}
 	return false, true
+}
+
+// splitNumberWords rewrites f as zsh, dash, ash, posh and mksh read it.
+// They take one digit before a redirect, so a number of two or more digits
+// there is a word of the command, in its place among the words, and the
+// redirect is on its operator's own descriptor: cat 10<<<x is cat 10 <<<x,
+// and echo hi 01> f is echo hi 01 > f. Only a simple command's redirects
+// are rewritten; f is changed in place, and splitNumberWords reports
+// whether anything was.
+func splitNumberWords(f *syntax.File) bool {
+	changed := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		s, ok := n.(*syntax.Stmt)
+		if !ok {
+			return true
+		}
+		call, ok := s.Cmd.(*syntax.CallExpr)
+		if !ok {
+			return true
+		}
+		var words []*syntax.Word
+		for i, r := range s.Redirs {
+			if r.N == nil || len(r.N.Value) < 2 || strings.Trim(r.N.Value, "0123456789") != "" {
+				continue
+			}
+			lit := *r.N
+			words = append(words, &syntax.Word{Parts: []syntax.WordPart{&lit}})
+			bare := *r
+			bare.N = nil
+			s.Redirs[i] = &bare
+		}
+		if len(words) == 0 {
+			return true
+		}
+		changed = true
+		args := make([]*syntax.Word, 0, len(call.Args)+len(words))
+		i := 0
+		for _, a := range call.Args {
+			for i < len(words) && words[i].Pos().Offset() < a.Pos().Offset() {
+				args = append(args, words[i])
+				i++
+			}
+			args = append(args, a)
+		}
+		call.Args = append(args, words[i:]...)
+		return true
+	})
+	return changed
+}
+
+// hasNumberWord reports whether splitNumberWords would change f.
+func hasNumberWord(f *syntax.File) bool {
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		if s, ok := n.(*syntax.Stmt); ok {
+			if _, call := s.Cmd.(*syntax.CallExpr); call {
+				for _, r := range s.Redirs {
+					if r.N != nil && len(r.N.Value) >= 2 && strings.Trim(r.N.Value, "0123456789") == "" {
+						found = true
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// fdIs reports whether a redirect's number n names descriptor fd: n's value
+// with any leading zeros dropped (01 and 001 are 1, as bash and POSIX read
+// them), or def when there is no number.
+func fdIs(n *syntax.Lit, def, fd string) bool {
+	if n == nil {
+		return def == fd
+	}
+	v := n.Value
+	if v == "" || strings.Trim(v, "0123456789") != "" {
+		return v == fd
+	}
+	v = strings.TrimLeft(v, "0")
+	if v == "" {
+		v = "0"
+	}
+	return v == fd
 }
 
 // readsHeredoc reports whether s has a here-document or here-string that
