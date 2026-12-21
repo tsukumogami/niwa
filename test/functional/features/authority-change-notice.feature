@@ -1,8 +1,9 @@
 Feature: a change niwa can't tell a session now waits for its next wake
   A change to a session that can't be told now (busy mid-turn, held for a
   person, or any other retask refusal) still stands: niwa authority change
-  exits 0 with "notice pending: <word>", and niwa authority check answers from
-  the new authority at once. The next niwa wake of that session (a retask, a
+  prints "notice pending: <word>" and exits 9, apart from a told change's 0
+  and a refusal's 1, and niwa authority check answers from the new authority
+  at once. The next niwa wake of that session (a retask, a
   watch or observer wake, or a resume) delivers one notice of every pending
   change, in order, exactly once. A worker whose model was switched after
   launch is told like any other.
@@ -20,15 +21,18 @@ Feature: a change niwa can't tell a session now waits for its next wake
   Scenario: two changes to a busy worker are told once, in order, when it is resumed
     Given the retask worker is busy mid-turn
     When I run the change "niwa authority change --session {session} --add close-issue" at a terminal
-    Then the exit code is 0
+    Then the exit code is 9
     And the output contains "added close-issue"
     And the output contains "notice pending: busy"
+    And the error output contains "the change stands"
+    And the error output contains "niwa retask --interrupt"
+    And the error output contains "doesn't queue" 0 times
     And the last command woke nothing
     And the worker's authority record owes 1 notice
     When I run the check "niwa authority check --session {session} -C {instance} --point close-issue"
     Then the output contains "point close-issue: decider session"
     When I run the change "niwa authority change --session {session} --remove merge-pr --json" at a terminal
-    Then the exit code is 0
+    Then the exit code is 9
     And the output contains '"notice":{"state":"pending","reason":"busy"}'
     And the last command woke nothing
     And the worker's authority record owes 2 notices
@@ -56,7 +60,7 @@ Feature: a change niwa can't tell a session now waits for its next wake
   Scenario: a change to a session held for a person waits for the retask after the hold
     Given the retask worker sets a hold with reason "need the API key"
     When I run the change "niwa authority change --session {session} --add close-issue" at a terminal
-    Then the exit code is 0
+    Then the exit code is 9
     And the output contains "notice pending: held-for-person"
     And the last command woke nothing
     And the worker's authority record owes 1 notice
