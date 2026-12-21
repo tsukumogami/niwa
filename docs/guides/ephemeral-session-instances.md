@@ -561,7 +561,9 @@ keeps the unit for any of these:
   activity it can't read keeps nothing.
 - **A record niwa can't read.** A mode record or wait record that's there
   but can't be read keeps the unit. That keep has no date and is due at
-  once.
+  once. When niwa won't read the directory a wait record would be in, as
+  when the launch store's `held` directory is a symbolic link, the line
+  names the directory and how to clear it.
 
 Each keep prints as its own line, after whatever check kept the unit first,
 one per session in session-id order:
@@ -572,6 +574,7 @@ niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waits on koto (w-0123456789ab); look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read: /home/a/ws/.niwa-launch/held is a symbolic link, and niwa won't read or write through it; remove the link, and niwa makes a private directory there on its next write; no date to look again, due
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its koto wait can't be read (the waits command timed out after 5s); look again 2026-12-18T13:00:00Z
 ```
 
