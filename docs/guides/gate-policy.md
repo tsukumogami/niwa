@@ -693,7 +693,10 @@ Each entry must name a `.niwa` component with a path under it, and every
 component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
 an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
 wildcard there would reach a `.niwa` in any repository the instance clones
-later. An entry that's empty, absolute, starts with `~`, names `.` or `..`,
+later. An entry starting with `~/` names a tool's configuration under the
+home directory instead (see
+[Letting a role write a tool's configuration under home](#letting-a-role-write-a-tools-configuration-under-home)).
+An entry that's empty, absolute, starts with `~` otherwise, names `.` or `..`,
 an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
 any name on the list below is refused at load with a warning naming the
 entry and why, and the rest of the role is kept. Only the base
@@ -877,6 +880,55 @@ point a workspace's config source at a checkout a role can write. The role's ent
 current config on every call, as its commands are, and a session judged
 record-unusable gets no lift. A session `niwa authority change` has withheld
 an authority from keeps no writes, as it keeps no role commands.
+
+### Letting a role write a tool's configuration under home
+
+Of the home directory's protected paths, only GNU parallel's configuration
+can be lifted, and only under the hook's `HOME`. The gate keeps a short,
+fixed list of these paths, and today it has one row:
+
+| Tool | Paths an entry may name |
+|------|-------------------------|
+| GNU parallel | `~/.parallel/`, `~/.config/parallel/`, `~/.parallelrc` |
+
+An entry for one of them goes in the same `writes` list and starts with `~/`:
+
+```toml
+[authority.roles.parallel-setup]
+authorities = []
+writes      = ["~/.parallel/**", "~/.parallelrc"]
+```
+
+The entry is literal up to the tool's directory or file; `*` and `**` stand
+only below a directory, as in `~/.config/parallel/**`. Any other entry
+starting with `~` is refused at load with a warning naming it, and the role's
+other entries stay: `~/.claude/settings.json`, `~/.gitconfig`,
+`~/.config/niwa/**` and every other home path are never lifted, nor is any
+entry naming `.niwa` or a name on the never-lifted list above. As for
+repository entries, only the base `workspace.toml` gives them; an overlay
+role's list is dropped with a warning.
+
+`~` means the hook's `HOME`. Parallel's configuration under the account's
+home from the user database, when that differs, stays refused, and so do
+`/etc/parallel/`, `/parallel/`, `$PARALLEL_HOME/`, each `$XDG_CONFIG_DIRS`
+entry's `parallel/` and an `$XDG_CONFIG_HOME/parallel/` outside home. No part
+of the path below the home directory may be a symbolic link, so a link that
+leads out of the entry is refused, as is everything under `~/.parallel` when
+`~/.parallel` itself is a link (as a dotfiles manager makes it). A directory
+holding a protected name, a link or a hard link to another protected file,
+a hard link to one, a glob and a path with a `..` are refused as for
+repository entries. The forms that lift are the same: the edit tools given the
+full path (a path starting with `~` isn't lifted), or one Bash write from the
+table above as its own call, where `~/.parallelrc` and a `cd` into the home
+directory are read as the shell reads them. `niwa gate explain` reports a
+lifted write as `none` with rule `role:<name>` and a reason naming the entry,
+and the verdict log records it.
+
+**A lifted write changes every later parallel run for that user, with no
+review.** parallel reads these files on each run, whoever starts it, so a
+profile a session writes there shapes the commands of later sessions and of
+the person at their terminal. Give the role only to sessions whose job is
+setting parallel up, and read what they wrote.
 
 ### Help forms
 
@@ -1113,12 +1165,15 @@ matched by pattern, so no repo, worktree or instance is missed:
   the gate can't tell, which could be the home directory.
 
 GNU parallel's configuration is a person's to change, from a terminal outside
-any agent session; no workspace setting or role lifts it today. The refusal
-says so instead of naming the gate's own files, and says to write the full
-path of a target that isn't parallel's configuration, since a relative path
-the gate can't place is matched by name. `niwa gate explain` shows the
-operation's reason as `parallel-config`. A way for a role to lift these
-writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+any agent session. The one exception is its configuration under the hook's
+home (`~/.parallel/`, `~/.config/parallel/` and `~/.parallelrc`), which a
+base role's `~/` writes entry lifts (see
+[Letting a role write a tool's configuration under home](#letting-a-role-write-a-tools-configuration-under-home));
+the refusal there names that entry or the key. Anywhere else the refusal says
+nothing lifts it, instead of naming the gate's own files, and says to write
+the full path of a target that isn't parallel's configuration, since a
+relative path the gate can't place is matched by name. `niwa gate explain`
+shows the operation's reason as `parallel-config`. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
 `XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
 with, which is the session's. A value that a later command sets for itself and the hook
 never sees names a directory this list doesn't hold.

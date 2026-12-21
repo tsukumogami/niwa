@@ -976,9 +976,13 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			switch {
 			case known && gate.WakeWrite(expanded, env):
 				op.Reason = gate.ReasonWakeFiles
-			case known && gate.ParallelConfigWrite(expanded, env):
-				op.Reason = gate.ReasonParallelConfig
 			default:
+				// GNU parallel's configuration under the hook's home is
+				// lifted like a repository's .niwa, by a ~/ entry, when
+				// the path is given in full (gate.LiftPath).
+				if known && gate.ParallelConfigWrite(expanded, env) {
+					op.Reason = gate.ReasonParallelConfig
+				}
 				// No role lifts a path starting with ~: the tool writes
 				// under a home directory, and the lift is judged on the path
 				// as given. A path with space around it may be trimmed first.

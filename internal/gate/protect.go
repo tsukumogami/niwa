@@ -207,6 +207,10 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 	var out []shellops.Operation
 	ws, named := countedNames(ws, &env)
 	all := sync.OnceValue(func() lineLift {
+		if line == nil {
+			// No line to read: nothing is lifted.
+			return lineLift{stop: stopOutside}
+		}
 		ts, stop := line()
 		if stop != "" {
 			return lineLift{stop: stop}
@@ -250,7 +254,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				hit = ProtectedWrite(m, e)
 				wakeHit = hit && WakeWrite(m, e)
 				parallelHit = hit && ParallelConfigWrite(m, e)
-				if hit && !wakeHit && !parallelHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
+				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
 			}
@@ -259,7 +263,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			wakeHit = hit && WakeWrite(w.Path, e)
 			parallelHit = hit && ParallelConfigWrite(w.Path, e)
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
-			if hit && !wakeHit && !parallelHit && !encloses {
+			// A parallel hit lifts only under the hook's home (homeLiftPath).
+			if hit && !wakeHit && !encloses {
 				own := LiftPath(w.Path, e)
 				asGiven := own != ""
 				if !asGiven && isDir(w.Path, e) {

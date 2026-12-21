@@ -97,8 +97,18 @@ const (
 	// reasonGateWriteLiftable is that reason when no declared entry names
 	// the target: it names the key that would.
 	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
-	reasonDispatchHarness   = "niwa dispatch with a harness other than claude, which runs no gate"
-	reasonUnlistedScript    = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
+	// reasonParallelHome starts the reason of a write to GNU parallel's
+	// configuration under the hook's home that a role's ~/ entry could lift.
+	// reasonParallelConfig is the reason where nothing could.
+	reasonParallelHome = "gate-write: a write to GNU parallel's configuration under the home directory, which shapes every later parallel run for this user"
+	// reasonParallelLiftable is that reason when no declared entry names the
+	// target: it names the key that would.
+	reasonParallelLiftable = reasonParallelHome + "; a ~/ entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
+	// reasonParallelStopped follows reasonParallelHome and what stopped a
+	// role's lift of it. With the longest stop it must fit MaxReason.
+	reasonParallelStopped = " stops a role's lift; use the Write or Edit tool with the full path, or one Bash write as its own call"
+	reasonDispatchHarness = "niwa dispatch with a harness other than claude, which runs no gate"
+	reasonUnlistedScript  = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )
 
 // rewriteHints says what to write instead of an unresolved operation, by its
