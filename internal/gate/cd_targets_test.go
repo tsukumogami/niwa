@@ -5,17 +5,18 @@ import (
 	"testing"
 )
 
-// twinVerdicts checks that each line gets its twin's verdict and rule in
-// bash and zsh and in every session, and that each twin is refused
-// somewhere, so the pair checks something.
+// twinVerdicts checks that each line, read as the hook reads it from the
+// instance (decideHookLine), gets its twin's verdict and rule in bash and
+// zsh and in every session, and that each twin is refused somewhere, so the
+// pair checks something.
 func twinVerdicts(t *testing.T, env PathEnv, pairs []struct{ line, like string }) {
 	t.Helper()
 	refused := map[string]bool{}
 	for _, shell := range sedWriteShells {
 		for _, s := range sedWriteSessions() {
 			for _, p := range pairs {
-				got := decideSedWrite(p.line, shell, s.b, env)
-				want := decideSedWrite(p.like, shell, s.b, env)
+				got := decideHookLine(p.line, shell, env.Instance, env, s.b)
+				want := decideHookLine(p.like, shell, env.Instance, env, s.b)
 				if want.Verdict != VerdictNone {
 					refused[p.like] = true
 				}
