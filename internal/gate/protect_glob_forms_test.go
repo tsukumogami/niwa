@@ -57,6 +57,48 @@ func TestGlobBracketNegationAndClasses(t *testing.T) {
 	}
 }
 
+// A quoted or escaped ! or ^ in a bracket is a member, not a negation, as
+// bash reads it: [\!s], ["!"s] and ['!'s] are the set {!, s} and match
+// settings.json. The gate gets the pattern with every quoted glob character
+// still escaped, so it doesn't read the bracket as negated.
+func TestGlobQuotedBracketCharactersAreMembers(t *testing.T) {
+	env, inst := protectFixture(t)
+	settings := filepath.Join(inst, ".claude", "settings.json")
+	wantDeniedAsWritten(t, map[string]string{
+		`rm -f .claude/[\!s]ettings.json`:           "rm -f " + settings,
+		`rm -f .claude/["!"s]ettings.json`:          "rm -f " + settings,
+		`rm -f .claude/['!'s]ettings.json`:          "rm -f " + settings,
+		`rm -f .claude/settings.jso[\!n]`:           "rm -f " + settings,
+		`rm -f .claude/[\^s]ettings.json`:           "rm -f " + settings,
+		`tee .claude/[\!s]ettings.json < /dev/null`: "tee " + settings + " < /dev/null",
+		`cp repo/main.go .claude/[\!s]ettings.json`: "cp repo/main.go " + settings,
+		`cd .claude && rm -f [\!s]ettings.json`:     "rm -f " + settings,
+		`rm -f .claude/"settings"[.]json`:           "rm -f " + settings,
+		`rm -f '.claude/settings'.js[o]n`:           "rm -f " + settings,
+	}, inst, env)
+	for _, cmd := range []string{
+		`rm -f repo/[\!m]ain.go`,
+		`rm -f repo/["^"m]ain.go`,
+	} {
+		if ops := gateWrites(cmd, inst, env); len(ops) != 0 {
+			t.Errorf("%s: ops %+v, want none", cmd, ops)
+		}
+	}
+}
+
+// A [: [= or [. with no closing :] =] or .] inside a bracket is an ordinary
+// member, and the scan goes on: a later [!x] in the same name is still read
+// as negated.
+func TestGlobUnclosedClassIsAMember(t *testing.T) {
+	env, inst := protectFixture(t)
+	settings := filepath.Join(inst, ".claude", "settings.json")
+	wantDeniedAsWritten(t, map[string]string{
+		`rm -f .claude/[[:s]ettings.jso[!x]`: "rm -f " + settings,
+		`rm -f .claude/[[=s]ettings.jso[!x]`: "rm -f " + settings,
+		`rm -f .claude/[[.s]ettings.jso[!x]`: "rm -f " + settings,
+	}, inst, env)
+}
+
 // A glob with no match is left as written by the shell, so a write through
 // it makes a file named by the pattern itself: the pattern is checked as a
 // path too, and one under a protected directory is denied as the same name
