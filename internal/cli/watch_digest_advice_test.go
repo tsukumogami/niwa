@@ -123,3 +123,21 @@ func TestDigestRefusalAdviceLetsDiscardThrough(t *testing.T) {
 		})
 	}
 }
+
+// The refusal for a change made while a wake was prepared gives the same
+// advice, judged against the digest taken at staging, which is what discard
+// compares with.
+func TestDigestWindowRefusalNamesWhatKeepsTheReview(t *testing.T) {
+	_, rec, _ := settingsReview(t)
+	writeReviewSettings(t, rec, ".claude/notes.md", "mine")
+	cur := snapshotReviewSettings(rec.InstancePath)
+	text := digestWindowRefusalText([]string{".claude/notes.md"}, rec, cur.digest)
+	for _, want := range []string{
+		"discard keeps the review while " + digestPathList([]string{".claude/notes.md"}),
+		"delete it, then " + dismissReviewHint(rec),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the window refusal lacks %q: %s", want, text)
+		}
+	}
+}

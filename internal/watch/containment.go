@@ -1413,6 +1413,39 @@ func ReviewSettingsDigestEditedFiles(recorded, current string) ([]string, error)
 	return edited, nil
 }
 
+// ReviewSettingsDigestNewPaths returns the instance-relative paths (forward
+// slashes) the current digest holds that aren't an edit to a regular file the
+// recorded one held: a path added since, or one turned into or from a link or
+// a directory, sorted. These are what niwa watch discard keeps a review for;
+// an edited file and a removed path aren't. An empty or unreadable digest is
+// an error, as in ReviewSettingsDigestChanges.
+func ReviewSettingsDigestNewPaths(recorded, current string) ([]string, error) {
+	changed, err := ReviewSettingsDigestChanges(recorded, current)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := parseSettingsManifest(recorded)
+	if err != nil {
+		return nil, fmt.Errorf("the recorded settings digest %w", err)
+	}
+	cur, err := parseSettingsManifest(current)
+	if err != nil {
+		return nil, fmt.Errorf("the current settings digest %w", err)
+	}
+	var out []string
+	for _, p := range changed {
+		ce, ok := cur.F[p]
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(rec.F[p], "f:") && strings.HasPrefix(ce, "f:") {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
 func parseSettingsManifest(s string) (settingsManifest, error) {
 	var m settingsManifest
 	if err := json.Unmarshal([]byte(s), &m); err != nil {

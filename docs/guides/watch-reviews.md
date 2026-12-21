@@ -321,6 +321,16 @@ saying why and tries again later:
 niwa watch: deferring continuation of acme/widgets#42: <state>: <reason>
 ```
 
+A `settings-digest` or `missing-digest` line names the way out, which is
+discarding the review. Discard deletes an edit to a file that was there at
+staging with the instance, but a path added since, or one turned into a link
+or a directory, keeps the review (see
+[Edited settings files](#edited-settings-files)). So when the changed paths
+include one of those, the line names them and says to delete them before you
+discard. A review whose record holds no digest, or one that can't be read,
+can't be compared, so the line says to delete whatever files discard names
+and run it again.
+
 Only a head that moved forward from the one the review started from is
 continued. If the PR was force-pushed or rebased, or its head was rewound
 to an earlier commit, the review was drafted against history that no

@@ -541,7 +541,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 			return false, "", watchDefer(watchDeferSettingsDigest, "the review instance's settings digests can't be compared")
 		}
 		if len(window) > 0 {
-			return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec))
+			return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, before))
 		}
 	}
 
@@ -589,7 +589,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 	}
 	window = slices.DeleteFunc(window, func(p string) bool { return p == ".claude/settings.json" })
 	if len(window) > 0 {
-		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec))
+		return false, "", watchDefer(watchDeferSettingsDigest, "%s", digestWindowRefusalText(window, rec, post))
 	}
 	return ask, post, nil
 }
@@ -652,7 +652,7 @@ func checkReviewSettingsFiles(inst, recorded string, cur reviewSettingsSnapshot)
 func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
 	if rec.SettingsDigest == "" {
 		return watchDefer(watchDeferMissingDigest,
-			"the staged record holds no settings digest, so the review instance can't be checked; %s, and %s", dismissReviewHint(rec), freshReviewAfterDiscard)
+			"the staged record holds no settings digest, so the review instance can't be checked; %s", digestDiscardAdvice(rec, cur.digest))
 	}
 	if cur.err != nil {
 		return watchDefer(watchDeferSettingsDigest, "the review instance's settings digest can't be taken")
@@ -660,10 +660,10 @@ func checkStagedDigest(rec watch.StagedRecord, cur reviewSettingsSnapshot) error
 	changed, err := watch.ReviewSettingsDigestChanges(rec.SettingsDigest, cur.digest)
 	if err != nil {
 		return watchDefer(watchDeferSettingsDigest,
-			"the staged record's settings digest can't be read; %s, and %s", dismissReviewHint(rec), freshReviewAfterDiscard)
+			"the staged record's settings digest can't be read; %s", digestDiscardAdvice(rec, cur.digest))
 	}
 	if len(changed) > 0 {
-		return watchDefer(watchDeferSettingsDigest, "%s", digestRefusalText(changed, rec))
+		return watchDefer(watchDeferSettingsDigest, "%s", digestRefusalText(changed, rec, cur.digest))
 	}
 	return nil
 }
@@ -707,17 +707,41 @@ const digestMaxNamed = 10
 // digestRefusalText is the settings-digest refusal: the changed paths,
 // relative to the instance and quoted, what that means and what to do. It
 // names no content and no value.
-func digestRefusalText(changed []string, rec watch.StagedRecord) string {
-	return fmt.Sprintf("the review instance changed since the review was staged (%s); a niwa apply in the instance since then also causes this, not only an edit by the review agent; %s, and %s",
-		digestPathList(changed), dismissReviewHint(rec), freshReviewAfterDiscard)
+func digestRefusalText(changed []string, rec watch.StagedRecord, current string) string {
+	return fmt.Sprintf("the review instance changed since the review was staged (%s); a niwa apply in the instance since then also causes this, not only an edit by the review agent; %s",
+		digestPathList(changed), digestDiscardAdvice(rec, current))
 }
 
 // digestWindowRefusalText is the settings-digest refusal for a change made
 // while the continuation fetched the head and ran the gate. Like
 // digestRefusalText it names paths only.
-func digestWindowRefusalText(changed []string, rec watch.StagedRecord) string {
-	return fmt.Sprintf("the review instance changed while the wake was being prepared (%s); something is still writing into the instance; %s, and %s",
-		digestPathList(changed), dismissReviewHint(rec), freshReviewAfterDiscard)
+func digestWindowRefusalText(changed []string, rec watch.StagedRecord, current string) string {
+	return fmt.Sprintf("the review instance changed while the wake was being prepared (%s); something is still writing into the instance; %s",
+		digestPathList(changed), digestDiscardAdvice(rec, current))
+}
+
+// digestDiscardAdvice is the way out a settings-digest refusal names, given
+// the instance's current digest. Discard deletes an edit to a file that was
+// there at staging with the instance, but keeps the review for a path added
+// since or turned into a link or a directory, so those paths are named and
+// deleted first. Without a staged digest to compare with, discard keeps the
+// review for any changed file and names it, so the advice is to delete what
+// discard names and run it again.
+func digestDiscardAdvice(rec watch.StagedRecord, current string) string {
+	paths, err := watch.ReviewSettingsDigestNewPaths(rec.SettingsDigest, current)
+	if err != nil {
+		return fmt.Sprintf("%s; if discard holds on files in the instance, delete the files it names and run it again, and %s",
+			dismissReviewHint(rec), freshReviewAfterDiscard)
+	}
+	if len(paths) == 0 {
+		return dismissReviewHint(rec) + ", and " + freshReviewAfterDiscard
+	}
+	verb, them := "is", "it"
+	if len(paths) > 1 {
+		verb, them = "are", "them"
+	}
+	return fmt.Sprintf("discard keeps the review while %s %s there: delete %s, then %s, and %s",
+		digestPathList(paths), verb, them, dismissReviewHint(rec), freshReviewAfterDiscard)
 }
 
 // digestPathList quotes up to digestMaxNamed changed paths and counts the

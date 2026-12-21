@@ -82,8 +82,8 @@ review stays staged and discard exits 1.
 A review staged without its session id is discarded once Claude Code lists no
 session in its instance. Until then discard keeps it, since niwa can't prove
 which session is the review's, and names each session with its job directory
-and whether unpushed work was found there. Removing a session in claude agents
-deletes its job directory, so save any work first, then remove the session and
+and whether unpushed work was found there. Removing a session in Claude Code's
+agent view deletes its job directory, so save any work first, then remove the session and
 run discard again. A listing that can't be read in full keeps the review too.
 A job directory left by a session that ran there and is no longer listed stays
 where it is, and discard names it.
