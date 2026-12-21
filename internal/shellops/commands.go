@@ -127,8 +127,12 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				sc.dirKnown = false
 				sc.forgetMoves()
 			}
+			// The alias text was walked on env, so what it assigns, and
+			// whether it ran a command that seals the variables, doesn't
+			// reach sc.
 			if !c.allowlistedArgv(argv, sc) {
 				sc.breakVars()
+				sc.seal()
 			}
 			return
 		}
@@ -312,10 +316,16 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		allowed = c.allowlistedArgv(own, sc)
 	}
 	if !allowed {
+		sc.broken = true
+	}
+	if !allowed && !c.keepsVars(argv, sc) {
 		if mayChangePositionalArgv(argv, sc) {
 			sc.breakVars()
 		} else {
 			sc.breakOthers()
+		}
+		if c.sealsVars(argv, sc) {
+			sc.seal()
 		}
 	}
 }
@@ -492,7 +502,7 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 		}
 		args = nil
 	}
-	key := fedMemo{body: body, key: fedKey(sc, in) + argsKey(args)}
+	key := fedMemo{body: body, key: c.fedKey(sc, in, body, args) + argsKey(args)}
 	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
 		c.reuseWalk(w)
 		return
@@ -551,7 +561,7 @@ func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, v
 	if !c.mentionsPositional(body) {
 		return false
 	}
-	k := fedMemo{body: body, key: varsKey(sc, true)}
+	k := fedMemo{body: body, key: c.varsKey(sc, body, true, nil)}
 	if v, ok := c.posWrites[k]; ok {
 		return v
 	}
@@ -804,32 +814,41 @@ func (c *classifier) reuseWalk(w *fedWalk) {
 // doesn't, zsh's joined input reads its known text too, and a body-marked
 // input isn't joined with the definition's own redirects. A walk reused
 // across any of them would read the second call as the first.
-func fedKey(sc *scope, in *stdin) string {
+func (c *classifier) fedKey(sc *scope, in *stdin, body *syntax.Stmt, args []arg) string {
 	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in != nil)}
+	texts := words(args)
 	if in != nil {
 		parts = append(parts, strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text,
 			in.known, strconv.FormatBool(in.inherited), strconv.FormatBool(in.body))
 		for _, p := range in.findPaths {
 			parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
 		}
+		texts = append(texts, in.text, in.known)
 	}
 	for i, p := range parts {
 		parts[i] = strconv.Quote(p)
 	}
-	return strings.Join(parts, " ") + varsKey(sc, false)
+	return strings.Join(parts, " ") + c.varsKey(sc, body, false, texts)
 }
 
-// varsKey is the variables a walk in sc reads, for feedFunc's and
+// varsKey is the variables a walk of body in sc reads, for feedFunc's and
 // positionalWrites' memos: a body, or a function it calls, reading $D
-// writes elsewhere when D holds something else. A broken scope reads none
-// but its positional parameters (scope.lookup), and after the first call to
-// a function the line defines every scope is broken, so a script's later
-// calls share one key. noPositional leaves the positional parameters out,
-// for a probe that forgets them.
-func varsKey(sc *scope, noPositional bool) string {
+// writes elsewhere when D holds something else. A sealed scope reads only
+// the positional parameters (scope.lookup). Of the names that resolve, only
+// the ones the walk can read are part of the key (readNames), so calls
+// between which the line assigns other names share one, and whether a
+// command off the allowlist ran (broken) is part of it only when the walk
+// can run gh, the one reader of it. noPositional leaves the positional
+// parameters out, for a probe that forgets them.
+func (c *classifier) varsKey(sc *scope, body *syntax.Stmt, noPositional bool, texts []string) string {
+	reads, all := c.readNames(sc, body, texts)
+	broken := sc.broken && (all || reads["gh"])
 	names := make([]string, 0, len(sc.vars))
 	for name := range sc.vars {
 		if noPositional && isPositionalVar(name) {
+			continue
+		}
+		if !all && !reads[name] && !isPositionalVar(name) && !sc.exported[name] && !implicitReads[name] {
 			continue
 		}
 		if _, ok := sc.lookup(name); ok {
@@ -838,7 +857,7 @@ func varsKey(sc *scope, noPositional bool) string {
 	}
 	slices.Sort(names)
 	var b strings.Builder
-	b.WriteString(" " + strconv.FormatBool(sc.broken) + " " + strconv.Itoa(sc.posFrom))
+	b.WriteString(" " + strconv.FormatBool(broken) + " " + strconv.FormatBool(sc.sealed) + " " + strconv.Itoa(sc.posFrom))
 	for _, name := range names {
 		b.WriteString(" ")
 		b.WriteString(strconv.Quote(name))
@@ -846,6 +865,118 @@ func varsKey(sc *scope, noPositional bool) string {
 		b.WriteString(strconv.Quote(sc.vars[name]))
 	}
 	return b.String()
+}
+
+// implicitReads are the variables the shell or the walker reads with no
+// $NAME in the text: ~ and cd read HOME, cd - OLDPWD, cd CDPATH, a command
+// name PATH, splitting IFS, xtrace PS4, a new shell ENV, BASH_ENV and
+// ZDOTDIR.
+var implicitReads = opts("HOME", "PWD", "OLDPWD", "CDPATH", "cdpath", "PATH", "path", "IFS", "PS4", "ENV", "BASH_ENV", "ZDOTDIR")
+
+// readNames is every name a walk of body in sc can read a variable by: the
+// names in its text, in the text of the functions the line defines that it
+// names, in the values of the variables named (eval, sh -c and ${!x} run or
+// read them), in the text of the aliases named and in texts (the call's
+// words and input). A variable outside it is never looked up in the walk.
+// all reports a scope in which every assignment is exported, where it
+// can't be cut down.
+func (c *classifier) readNames(sc *scope, body *syntax.Stmt, texts []string) (names map[string]bool, all bool) {
+	if sc.allexport {
+		return nil, true
+	}
+	names = map[string]bool{}
+	var pending []string
+	add := func(toks []string) {
+		for _, t := range toks {
+			if !names[t] {
+				names[t] = true
+				pending = append(pending, t)
+			}
+		}
+	}
+	seen := map[*syntax.Stmt]bool{}
+	if body != nil {
+		seen[body] = true
+		add(c.bodyNames(body))
+	}
+	for _, t := range texts {
+		add(nameTokens(t))
+	}
+	for len(pending) > 0 {
+		t := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if v, ok := sc.vars[t]; ok {
+			add(nameTokens(v))
+		}
+		if g := c.funcBodies[t]; g != nil && !seen[g] {
+			seen[g] = true
+			add(c.bodyNames(g))
+		}
+		if al, ok := sc.aliases[t]; ok {
+			add(nameTokens(al.value))
+		}
+	}
+	return names, false
+}
+
+// bodyNames is the names in body's text, kept for each body: every word
+// of every literal and quoted part, so a name inside sh -c or eval text, an
+// arithmetic expression or a test -v counts, and every name a parameter
+// expansion or an assignment names.
+func (c *classifier) bodyNames(body *syntax.Stmt) []string {
+	if toks, ok := c.bodyToks[body]; ok {
+		return toks
+	}
+	set := map[string]bool{}
+	note := func(s string) {
+		for _, t := range nameTokens(s) {
+			set[t] = true
+		}
+	}
+	syntax.Walk(body, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.Lit:
+			note(x.Value)
+		case *syntax.SglQuoted:
+			note(x.Value)
+		case *syntax.ParamExp:
+			if x.Param != nil {
+				note(x.Param.Value)
+			}
+		case *syntax.Assign:
+			if x.Name != nil {
+				note(x.Name.Value)
+			}
+		}
+		return true
+	})
+	toks := make([]string, 0, len(set))
+	for t := range set {
+		toks = append(toks, t)
+	}
+	if c.bodyToks == nil {
+		c.bodyToks = map[*syntax.Stmt][]string{}
+	}
+	c.bodyToks[body] = toks
+	return toks
+}
+
+// nameTokens splits s into the runs of letters, digits and underscores
+// that could name a variable.
+func nameTokens(s string) []string {
+	var out []string
+	start := -1
+	for i := 0; i <= len(s); i++ {
+		name := i < len(s) && (s[i] == '_' || s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' || s[i] >= '0' && s[i] <= '9')
+		switch {
+		case name && start < 0:
+			start = i
+		case !name && start >= 0:
+			out = append(out, s[start:i])
+			start = -1
+		}
+	}
+	return out
 }
 
 // defineFunc records that the line defines the function f: from here on a
@@ -1325,6 +1456,306 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 		// setPositional binds or forgets; a function named set may do
 		// anything, and an option may change more.
 		return len(argv) >= 2 && argv[1].literal && argv[1].val == "--" && !c.lineDefinesSet()
+	}
+	return false
+}
+
+// keepsVars reports a command that can't change the shell's variables: one
+// allowlistedArgv follows, a program (runsProgram), a function the line
+// defines whose body can't (bodyKeeps), the same behind builtin, command or
+// a zsh precommand modifier, which only choose what runs, or command -v,
+// which only looks a name up. Any other command drops them (breakVars).
+func (c *classifier) keepsVars(argv []arg, sc *scope) bool {
+	if c.allowlistedArgv(argv, sc) {
+		return true
+	}
+	own := builtinTarget(argv)
+	if own == nil {
+		return len(argv) > 0
+	}
+	if len(own) == 0 || !own[0].literal {
+		return false
+	}
+	if len(own) < len(argv) && c.allowlistedArgv(own, sc) {
+		return true
+	}
+	name := own[0].val
+	if _, alias := sc.aliases[name]; !alias && c.funcNames[name] {
+		return c.bodyKeeps(name, sc)
+	}
+	return c.runsProgram(name, sc)
+}
+
+// bodyKeeps reports a function the line defines whose body can't change its
+// caller's variables (textKeeps). The answer is kept for each body; a body
+// that calls itself, directly or through another, is read as changing them.
+func (c *classifier) bodyKeeps(f string, sc *scope) bool {
+	body := c.funcBodies[f]
+	if body == nil {
+		return false
+	}
+	if v, ok := c.keepBodies[body]; ok {
+		return v
+	}
+	if c.keepBodies == nil {
+		c.keepBodies = map[*syntax.Stmt]bool{}
+	}
+	c.keepBodies[body] = false
+	v := c.textKeeps(body, sc)
+	c.keepBodies[body] = v
+	return v
+}
+
+// textKeeps reports a body every command of which keeps the variables
+// (keepsVars, read from its words with any word that isn't one plain literal
+// known only at run time) and isn't export or a move (cd, pushd, ...), which
+// keepsVars allows only because the walk follows them in the caller's own
+// scope, or is return, exit, break or continue with digits for words. It
+// holds no assignment but a prefix to a program or one to a name a local,
+// declare or typeset among the body's own commands made local before it
+// (with no -g, +, -n or word known only at run time, so the declaration
+// runs and keeps the name to the call), no other declaration, no arithmetic
+// (which may assign, or evaluate a name whose value assigns), no
+// ${NAME=word}, subscript, slice or zsh flag, no [[ ]] comparing numbers
+// (arithmetic too) or matching =~ (which sets BASH_REMATCH or MATCH), no
+// printf whose first word may be an option (-v), no {var} redirect, for or
+// select loop, coprocess or function definition. A body in ( ) runs in a
+// subshell, which can't change its caller's variables whatever it runs.
+func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
+	top := map[*syntax.DeclClause]bool{}
+	switch b := body.Cmd.(type) {
+	case *syntax.Subshell:
+		return true
+	case *syntax.Block:
+		for _, s := range b.Stmts {
+			// One run in the background declares nothing here.
+			if d, ok := s.Cmd.(*syntax.DeclClause); ok && !s.Background && !s.Coprocess {
+				top[d] = true
+			}
+		}
+	}
+	keeps := true
+	prefix := map[*syntax.Assign]bool{}
+	locals := map[string]bool{}
+	syntax.Walk(body, func(n syntax.Node) bool {
+		if !keeps {
+			return false
+		}
+		switch x := n.(type) {
+		case *syntax.CallExpr:
+			if len(x.Args) == 0 {
+				break
+			}
+			argv := make([]arg, 0, len(x.Args))
+			for _, w := range x.Args {
+				v := w.Lit()
+				argv = append(argv, arg{val: v, literal: v != "" && !strings.Contains(v, `\`)})
+			}
+			at := 0
+			if own := builtinTarget(argv); len(own) > 0 {
+				at = len(argv) - len(own)
+			}
+			name := argv[at].val
+			if name == "export" || foldName(name) == "export" || isMover(name) {
+				keeps = false
+				break
+			}
+			switch name {
+			case "return", "exit", "break", "continue":
+				for _, a := range argv[at+1:] {
+					keeps = keeps && a.literal && isDigits(a.val)
+				}
+				return keeps
+			}
+			if name == "printf" || foldName(name) == "printf" {
+				if at+1 >= len(x.Args) {
+					keeps = false
+					break
+				}
+				if f, ok := formatWord(x.Args[at+1]); !ok || strings.HasPrefix(f, "-") {
+					keeps = false
+					break
+				}
+			}
+			if !c.keepsVars(argv, sc) {
+				keeps = false
+				break
+			}
+			if argv[0].literal && c.runsProgram(argv[0].val, sc) {
+				for _, a := range x.Assigns {
+					prefix[a] = true
+				}
+			}
+		case *syntax.Assign:
+			keeps = x.Index == nil && (prefix[x] && x.Array == nil && !x.Append || x.Name != nil && locals[x.Name.Value])
+		case *syntax.ArrayElem:
+			keeps = x.Index == nil
+		case *syntax.DeclClause:
+			v := ""
+			if x.Variant != nil {
+				v = x.Variant.Value
+			}
+			if !top[x] || v != "local" && v != "declare" && v != "typeset" || declSeals(x) {
+				keeps = false
+				break
+			}
+			for _, a := range x.Args {
+				if a.Name != nil {
+					locals[a.Name.Value] = true
+				} else if o := a.Value.Lit(); !strings.HasPrefix(o, "-") || strings.Contains(o, "g") {
+					keeps = false
+				}
+			}
+		case *syntax.ParamExp:
+			// ${!x} reads x's value as a name, whose subscript is arithmetic.
+			keeps = !x.Excl && x.Index == nil && x.Slice == nil && x.Flags == nil && (x.Exp == nil ||
+				x.Exp.Op != syntax.AssignUnset && x.Exp.Op != syntax.AssignUnsetOrNull && x.Exp.Op != syntax.OtherParamOps)
+		case *syntax.BinaryTest:
+			switch x.Op {
+			case syntax.TsReMatch, syntax.TsEql, syntax.TsNeq, syntax.TsLeq, syntax.TsGeq, syntax.TsLss, syntax.TsGtr:
+				keeps = false
+			}
+		case *syntax.UnaryTest:
+			keeps = x.Op != syntax.TsVarSet && x.Op != syntax.TsRefVar
+		case *syntax.Redirect:
+			keeps = x.N == nil || !strings.HasPrefix(x.N.Value, "{")
+		case *syntax.LetClause, *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.CStyleLoop,
+			*syntax.ForClause, *syntax.CoprocClause, *syntax.FuncDecl:
+			keeps = false
+		}
+		return keeps
+	})
+	return keeps
+}
+
+// runsProgram reports a command name that runs a program: a literal word
+// that isn't a bash or zsh builtin, a zsh precommand modifier, a function
+// the line defines anywhere, or an alias the walker knows. A program runs in
+// a process of its own, so it can't change the shell's variables. A name
+// that runs a function the shell inherited from its environment is read as
+// the program, as everywhere else in the walk.
+func (c *classifier) runsProgram(name string, sc *scope) bool {
+	if name == "" || name == "-" || name == "nocorrect" || knownBuiltin(name) || knownBuiltin(foldName(name)) {
+		return false
+	}
+	if c.funcNames[name] || c.lineFuncs[name] {
+		return false
+	}
+	_, alias := sc.aliases[name]
+	return !alias
+}
+
+// noteLineFuncs adds the names of the functions f defines anywhere, in any
+// body or substitution, to lineFuncs.
+func (c *classifier) noteLineFuncs(f *syntax.File) {
+	syntax.Walk(f, func(n syntax.Node) bool {
+		d, ok := n.(*syntax.FuncDecl)
+		if !ok {
+			return true
+		}
+		if c.lineFuncs == nil {
+			c.lineFuncs = map[string]bool{}
+		}
+		if d.Name != nil {
+			c.lineFuncs[d.Name.Value] = true
+		}
+		for _, name := range d.Names {
+			c.lineFuncs[name.Value] = true
+		}
+		return true
+	})
+}
+
+// sealNames are the commands that may change any variable, or how a later
+// assignment lands: eval and source run text the walker may not see, a trap
+// may run before each command (DEBUG), and a declarer reached as a call
+// (builtin declare, a quoted name) may make a nameref.
+var sealNames = opts(".", "source", "eval", "trap", "declare", "typeset", "local", "readonly", "integer", "float")
+
+// sealsVars reports a command after which no variable resolves, whatever
+// the line assigns it (scope.seal): one whose name is known only at run
+// time, one of sealNames, or a call to a function the line defines whose
+// body runs one (bodySeals).
+func (c *classifier) sealsVars(argv []arg, sc *scope) bool {
+	own := builtinTarget(argv)
+	if len(own) == 0 {
+		return false
+	}
+	if !own[0].literal || sealNames[own[0].val] || sealNames[foldName(own[0].val)] {
+		return true
+	}
+	return c.funcNames[own[0].val] && c.bodySeals(own[0].val)
+}
+
+// bodySeals reports a function the line defines whose body, or a function
+// the line defines that it calls, runs a command sealsVars names or makes a
+// nameref (declSeals). It is read from the body's text, kept for each body,
+// as a call may run it in any scope.
+func (c *classifier) bodySeals(f string) bool {
+	body := c.funcBodies[f]
+	if body == nil {
+		return true
+	}
+	if v, ok := c.sealBodies[body]; ok {
+		return v
+	}
+	v := c.textSeals(body, map[*syntax.Stmt]bool{body: true})
+	if c.sealBodies == nil {
+		c.sealBodies = map[*syntax.Stmt]bool{}
+	}
+	c.sealBodies[body] = v
+	return v
+}
+
+// textSeals is bodySeals for one body, seen holding the bodies already read.
+// A command word that isn't one plain literal (quoted, escaped, expanded)
+// may be any command, so it seals.
+func (c *classifier) textSeals(body *syntax.Stmt, seen map[*syntax.Stmt]bool) bool {
+	seals := false
+	syntax.Walk(body, func(n syntax.Node) bool {
+		if seals {
+			return false
+		}
+		switch x := n.(type) {
+		case *syntax.CallExpr:
+			var argv []arg
+			for _, w := range x.Args {
+				v := w.Lit()
+				argv = append(argv, arg{val: v, literal: v != "" && !strings.Contains(v, `\`)})
+			}
+			own := builtinTarget(argv)
+			if len(own) == 0 {
+				return true
+			}
+			if !own[0].literal || sealNames[own[0].val] || sealNames[foldName(own[0].val)] {
+				seals = true
+			} else if g := c.funcBodies[own[0].val]; g != nil && !seen[g] {
+				seen[g] = true
+				seals = c.textSeals(g, seen)
+			}
+		case *syntax.DeclClause:
+			seals = declSeals(x)
+		}
+		return !seals
+	})
+	return seals
+}
+
+// declSeals reports a declare, local, typeset or readonly that may make a
+// nameref: nameref itself, an -n option, or a word known only at run time,
+// which may be one.
+func declSeals(d *syntax.DeclClause) bool {
+	if d.Variant != nil && d.Variant.Value == "nameref" {
+		return true
+	}
+	for _, a := range d.Args {
+		if a.Name != nil || a.Value == nil {
+			continue
+		}
+		v := a.Value.Lit()
+		if v == "" || strings.Contains(v, `\`) || (v[0] == '-' && strings.Contains(v[1:], "n")) {
+			return true
+		}
 	}
 	return false
 }

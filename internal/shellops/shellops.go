@@ -691,6 +691,12 @@ func (c *classifier) inherit(from *classifier) {
 		from.posWrites = map[fedMemo]bool{}
 	}
 	c.posWrites = from.posWrites
+	// A name either walk reads as a function isn't a program in the other
+	// (runsProgram).
+	if from.lineFuncs == nil {
+		from.lineFuncs = map[string]bool{}
+	}
+	c.lineFuncs = from.lineFuncs
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.

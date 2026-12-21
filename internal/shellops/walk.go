@@ -268,7 +268,17 @@ type classifier struct {
 	// for each body and directory, whether a call's words can change what
 	// it writes (positionalWrites), shared with every probe, and
 	// posMentions whether a body's text may read them (mentionsPositional).
-	funcBodies  map[string]*syntax.Stmt
+	funcBodies map[string]*syntax.Stmt
+	// lineFuncs holds every function name the text walked so far defines,
+	// read before its walk, so a command named like one defined later on
+	// the line (in a loop, or before a body that calls it runs) isn't read
+	// as a program (runsProgram). sealBodies and keepBodies hold bodySeals'
+	// and bodyKeeps' answers for each body.
+	lineFuncs  map[string]bool
+	sealBodies map[*syntax.Stmt]bool
+	keepBodies map[*syntax.Stmt]bool
+	bodyToks   map[*syntax.Stmt][]string // bodyNames' answer for each body
+
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
@@ -282,6 +292,11 @@ type classifier struct {
 	// out again from the first stage on.
 	pipeOutOf *syntax.BinaryCmd
 	pipeOut   *stdin
+	// pipeKeeps is whether every stage of the pipeline pipeKeepsOf keeps
+	// the variables (keepsVarsStmt), handed up the same way, so a long
+	// pipeline isn't read again from its first stage at every |.
+	pipeKeepsOf *syntax.BinaryCmd
+	pipeKeeps   bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -667,8 +682,21 @@ func (c *classifier) catalog() []Kind { return catalogFor(c.opts) }
 
 // scope is the shell state the walker tracks while it reads a line.
 type scope struct {
-	vars   map[string]string // literal assignments still usable
-	broken bool              // a statement off the allowlist ran: no $NAME resolves any more
+	vars map[string]string // literal assignments still usable
+	// broken: a command off the allowlist ran. A program can't change the
+	// shell's variables but can change what it reads from elsewhere, as the
+	// repository gh finds (repoTarget). A command that may assign variables
+	// also drops them (breakVars, breakOthers, drops): one assigned after
+	// it holds what it was assigned, unless sealed.
+	broken bool
+	// sealed: a command ran that may change any variable, or how a later
+	// assignment lands (sealsVars): eval, source, a trap, a nameref. No
+	// $NAME but a positional parameter resolves any more.
+	sealed bool
+	// drops counts the times the variables were dropped (breakVars,
+	// breakOthers), so a loop knows whether its body dropped them when the
+	// scope was already broken before it (forgetChanges).
+	drops int
 	// posFrom, when not 0, is the first positional parameter the walker
 	// can't place: a word of unknown field count was bound before it
 	// (bindPositional), or a shift it didn't follow ran (losePositional,
@@ -1000,6 +1028,7 @@ func (s *scope) remoteScope() *scope {
 	n := &scope{
 		vars:          map[string]string{},
 		broken:        s.broken,
+		sealed:        s.sealed,
 		aliases:       map[string]*alias{},
 		dir:           s.dir,
 		tags:          s.tags,
@@ -1023,6 +1052,7 @@ func (s *scope) spent() *scope {
 	return &scope{
 		vars:          map[string]string{},
 		broken:        true,
+		sealed:        true,
 		aliases:       map[string]*alias{},
 		tags:          s.tags,
 		facts:         s.facts,
@@ -1046,6 +1076,8 @@ func (s *scope) clone() *scope {
 	n := &scope{
 		vars:     make(map[string]string, len(s.vars)),
 		broken:   s.broken,
+		sealed:   s.sealed,
+		drops:    s.drops,
 		aliases:  make(map[string]*alias, len(s.aliases)),
 		dir:      s.dir,
 		dirKnown: s.dirKnown,
@@ -1118,7 +1150,17 @@ func (s *scope) breakVars() {
 		}
 	}
 	s.broken = true
+	s.drops++
 	s.vars = map[string]string{}
+}
+
+// seal follows breakVars or breakOthers for a command that may change any
+// variable, or how a later assignment lands: eval or source text, a trap
+// that runs before each command, a nameref that makes one name write
+// another (sealsVars). From then on no $NAME but a positional parameter
+// resolves, whatever the line assigns it.
+func (s *scope) seal() {
+	s.broken, s.sealed = true, true
 }
 
 // readLost notes a read of a positional parameter the walker can't place in
@@ -1183,6 +1225,7 @@ func (s *scope) breakOthers() {
 	}
 	from := s.posFrom
 	s.broken = true
+	s.drops++
 	s.vars = kept
 	s.posFrom = from
 }
@@ -1194,11 +1237,13 @@ func (s *scope) lookup(name string) (string, bool) {
 	if name == runTimeVar {
 		return "", false
 	}
-	// breakVars empties vars, so a positional parameter held after it was
-	// bound since, by a function call's words (callPositional) or a set --
-	// the walker follows: those words are known whatever the command that
-	// broke the scope did.
-	if s.broken && !isPositionalVar(name) {
+	// breakVars empties vars, so a name held after it was assigned since,
+	// and holds what it was assigned. After a command that may change
+	// how an assignment lands (seal) only a positional parameter resolves:
+	// one bound since, by a function call's words (callPositional) or a
+	// set -- the walker follows, holds words known whatever that command
+	// did.
+	if s.sealed && !isPositionalVar(name) {
 		return "", false
 	}
 	v, ok := s.vars[name]
@@ -1289,6 +1334,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// Read before the walk, so a definition anywhere in the text counts,
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
+		c.noteLineFuncs(f)
 		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
@@ -2083,8 +2129,14 @@ func movedBy(walked *scope) string {
 // (losePositional), not unknown: the pass may not have run, so a later read
 // may still be any word they held.
 func forgetChanges(dst, entry, after *scope) {
-	if after.broken {
+	if after.drops != entry.drops {
 		dst.breakOthers()
+	}
+	if after.broken {
+		dst.broken = true
+	}
+	if after.sealed {
+		dst.seal()
 	}
 	lose := after.posFrom != entry.posFrom || len(after.posMay) != len(entry.posMay)
 	for name := range after.written {
@@ -2196,7 +2248,7 @@ func (c *classifier) itemsText(wi *syntax.WordIter, sc *scope) string {
 func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.vars = map[string]string{}
-	n.broken = false
+	n.broken, n.sealed = false, false
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
 	n.posMay = nil
@@ -2224,7 +2276,7 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
 		c.captured++
-		c.pipeOutOf = nil
+		c.pipeOutOf, c.pipeKeepsOf = nil, nil
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
 		c.captured--
 		// The parser nests a pipeline to the left: when the left side is a
@@ -2232,12 +2284,14 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		// scope and input, and handed it up. Otherwise (a walk cut short)
 		// it is worked out here.
 		var out *stdin
-		if xb, ok := b.X.Cmd.(*syntax.BinaryCmd); ok && xb == c.pipeOutOf && c.pipeOut != nil {
+		xb, xPipe := b.X.Cmd.(*syntax.BinaryCmd)
+		if xPipe && xb == c.pipeOutOf && c.pipeOut != nil {
 			out = c.pipeOut
 		} else {
 			out = c.pipeOutput(b.X, sc, in)
 		}
-		c.pipeOutOf, c.pipeOut = nil, nil
+		keeps, keepsKnown := c.pipeKeeps, xPipe && xb == c.pipeKeepsOf
+		c.pipeOutOf, c.pipeOut, c.pipeKeepsOf = nil, nil, nil
 		// The last stage is the command this pipe feeds, whatever body the
 		// pipeline is in (stdin.body).
 		out = fedByPipe(out)
@@ -2252,6 +2306,13 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 			sc.loseDir(why)
 		}
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
+			sc.broken = true
+		}
+		if !keepsKnown {
+			keeps = c.keepsVarsStmt(b.X, sc)
+		}
+		keeps = keeps && c.keepsVarsStmt(b.Y, sc)
+		if !keeps {
 			// zsh runs the last stage in this shell, which may set the
 			// positional parameters (cat | set -- x).
 			if sc.holdsPositional() && c.pipeChangesPositional(b, sc) {
@@ -2260,7 +2321,11 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 				sc.breakOthers()
 			}
 		}
+		if last.sealed {
+			sc.seal()
+		}
 		c.pipeOutOf, c.pipeOut = b, mine
+		c.pipeKeepsOf, c.pipeKeeps = b, keeps
 	default:
 		// The left of && and || is a condition: a list there is no chain.
 		// Inside a group reading a pipe (| (cd d && sh)), the right side
@@ -2890,6 +2955,22 @@ func isArithNumber(s string) bool {
 	return true
 }
 
+// keepsVarsStmt is keepsVars for a pipeline's stage: one allowlisted keeps,
+// a program (runsProgram), or a pipeline of them.
+func (c *classifier) keepsVarsStmt(s *syntax.Stmt, sc *scope) bool {
+	if c.allowlisted(s, sc) {
+		return true
+	}
+	switch cmd := s.Cmd.(type) {
+	case *syntax.CallExpr:
+		name := cmd.Args[0].Lit()
+		return !strings.Contains(name, `\`) && c.runsProgram(name, sc)
+	case *syntax.BinaryCmd:
+		return (cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll) && c.keepsVarsStmt(cmd.X, sc) && c.keepsVarsStmt(cmd.Y, sc)
+	}
+	return false
+}
+
 // allowlisted reports whether a statement keeps earlier literal assignments
 // usable: literal assignments, export, cd with a literal path, echo, printf
 // without -v, true, :, test.
@@ -2933,6 +3014,7 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 		// An assignment through a nameref writes another variable.
 		c.ifsSet = true
 		sc.breakVars()
+		sc.seal()
 	}
 	for _, a := range d.Assigns {
 		if a.Name != nil && a.Name.Value == "IFS" {
@@ -3075,6 +3157,7 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 		}
 		if strings.Contains(v[1:], "n") {
 			sc.breakVars()
+			sc.seal()
 		}
 		return
 	}
@@ -3086,7 +3169,11 @@ func (c *classifier) declWord(a *syntax.Assign, sc *scope, via string) {
 		name, _, _ = strings.Cut(name, "[")
 		c.noteValue(name, val)
 	}
+	// The word may be an option known only at run time, -n among them.
 	sc.breakVars()
+	if !info.literal {
+		sc.seal()
+	}
 }
 
 // paramAssign reads ${v:=word} and ${v=word}, which assign word to v when
