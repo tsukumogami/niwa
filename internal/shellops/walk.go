@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -198,6 +199,20 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// funcBodies holds the body of each function the line defines, as last
+	// defined, and funcFed the bodies being walked again for a call that
+	// reads standard input (feedFunc). funcFedWith holds each input and
+	// directory a body has been walked with already, and what that walk
+	// read and defined (fedWalk). Both go by the body, not the name, as a
+	// name defined again holds another body. fedStack holds the walks in
+	// progress, innermost last.
+	funcBodies  map[string]*syntax.Stmt
+	funcFed     map[*syntax.Stmt]bool
+	funcFedWith map[fedMemo]*fedWalk
+	fedStack    []*fedWalk
+	// textIn is the standard input of the text eval runs: walkText hands
+	// it to the text's first command and clears it.
+	textIn *stdin
 	// pipeOut is what the pipeline pipeOutOf writes, handed up by
 	// walkBinary to the | whose left side it is, so that | doesn't work it
 	// out again from the first stage on.
@@ -988,6 +1003,8 @@ func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int,
 // leaves noHelp as it finds it: callers use classifyText or
 // classifyExact, never walkText.
 func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
+	in := c.textIn
+	c.textIn = nil
 	if c.tripped || !c.step() {
 		return
 	}
@@ -1028,7 +1045,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// Read before the walk, so a definition anywhere in the text counts,
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
-		c.walkStmts(f.Stmts, sc, depth, via)
+		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
 	switch d {
@@ -1056,7 +1073,13 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// the bash reading's start, where a ~ or cd - before the write
 			// still reads as it would.
 			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+			// Each reading starts from the functions defined before the
+			// text: the zsh reading's definitions are bodies of the zsh
+			// parse, which the bash reading must not call before it defines
+			// its own. What follows the text sees the bash reading's.
+			bodies := maps.Clone(c.funcBodies)
 			walk(zf, true, c.copy(sc))
+			c.funcBodies = bodies
 			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
@@ -1121,15 +1144,20 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 }
 
 // walkStmtsIn is walkStmts for a list whose standard input is in (nil for
-// none known): a process substitution's. Every statement is given it, as
-// any of them may read it; reading the same text twice can only add
-// operations.
+// none known): that of the group, subshell, loop or branch they make up, of
+// a process substitution, or of the text eval runs. The first statement
+// reads it; each later one reads whatever the earlier ones left (restOf):
+// literal text marked partial, which a reader takes both as that text and
+// as unknown text.
 func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
-	for _, s := range stmts {
+	for i, s := range stmts {
 		if c.tripped {
 			return
+		}
+		if i == 1 {
+			in = restOf(in)
 		}
 		c.walkStmt(s, sc, depth, via, in)
 		if execRedirect(s) {
@@ -1174,6 +1202,27 @@ type stdin struct {
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
+	// partial: the command reads some part of text, all of it or none
+	// (restOf). A reader of literal text walks it and also counts the read
+	// as unresolved, so the line gets both readings.
+	partial bool
+}
+
+// restOf is what a command reads after an earlier one in the same group
+// read from in: some part of it, or nothing, which isn't known. Literal
+// text is kept, marked partial: the command may read all of it, as when
+// the earlier one reads nothing (true; sh), or only a part, which counts as
+// unknown text, so a reader gets both readings and neither can make the
+// line looser than the other. Names a find prints are still under its
+// paths, and input known to be empty stays empty.
+func restOf(in *stdin) *stdin {
+	if in == nil || (in.literal && in.text == "") {
+		return in
+	}
+	if in.literal {
+		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths}
+	}
+	return &stdin{literal: false, findPaths: in.findPaths}
 }
 
 // timeProgramStmt returns the statement after time read as the time program
@@ -1365,23 +1414,29 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
-		c.walkStmts(cmd.Stmts, sc, depth, via)
+		c.walkStmtsIn(cmd.Stmts, sc, depth, via, in)
 	case *syntax.Subshell:
-		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
+		c.walkStmtsIn(cmd.Stmts, c.copy(sc), depth, via, in)
+	// A compound command reading a pipe or a redirect passes it on: the
+	// first command it runs reads it, and any other reads what was left
+	// (restOf). A loop runs its commands again, so every one in it reads
+	// what was left.
 	case *syntax.IfClause:
+		first := in
 		for cl := cmd; cl != nil; cl = cl.Else {
 			c.cond++
-			c.walkStmts(cl.Cond, sc, depth, via)
+			c.walkStmtsIn(cl.Cond, sc, depth, via, first)
 			c.cond--
-			c.walkStmts(cl.Then, sc, depth, via)
+			first = restOf(in)
+			c.walkStmtsIn(cl.Then, sc, depth, via, first)
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
 		c.loop(sc, func(sc *scope) {
 			c.cond++
-			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.walkStmtsIn(cmd.Cond, sc, depth, via, restOf(in))
 			c.cond--
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.ForClause:
 		// The word list (in the statement's sweep) and a C-style loop's
@@ -1407,15 +1462,21 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				// walker doesn't read as it.
 				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.RepeatClause:
 		c.loop(sc, func(sc *scope) {
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.CaseClause:
-		for _, it := range cmd.Items {
-			c.walkStmts(it.Stmts, sc, depth, via)
+		// One arm runs: its first command reads the input. An arm a ;& or
+		// ;;& falls into reads what was left.
+		for i, it := range cmd.Items {
+			arm := in
+			if i > 0 && cmd.Items[i-1].Op != syntax.Break {
+				arm = restOf(in)
+			}
+			c.walkStmtsIn(it.Stmts, sc, depth, via, arm)
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
@@ -1443,6 +1504,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.defining = append(append([]string(nil), saved...), names...)
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
 			c.defining = saved
+			for _, n := range names {
+				c.bindFunc(n, cmd.Body)
+			}
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
@@ -1464,10 +1528,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
-			c.walkStmts(cmd.Try.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Try.Stmts, sc, depth, via, in)
 		}
 		if cmd.Always != nil {
-			c.walkStmts(cmd.Always.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Always.Stmts, sc, depth, via, restOf(in))
 		}
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
@@ -1813,10 +1877,12 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.pipeOutOf, c.pipeOut = b, mine
 	default:
 		// The left of && and || is a condition: a list there is no chain.
+		// Inside a group reading a pipe (| (cd d && sh)), the right side
+		// reads what the left left.
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
-		c.walkStmt(b.Y, sc, depth, via, nil)
+		c.walkStmt(b.Y, sc, depth, via, restOf(in))
 	}
 }
 
@@ -1936,6 +2002,38 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
+	}
+	// A subshell or group writes what its commands write, as far as a
+	// find's names go: find .claude | (sort; true) | xargs rm removes under
+	// .claude. The first command reads the input and a later one what was
+	// left (restOf), which still holds the find's names. Each path is kept
+	// once: two filters passing the same names on would otherwise double
+	// the list at every such stage. Its text is left unknown. Each inner
+	// call charges its own step.
+	var inner []*syntax.Stmt
+	switch g := s.Cmd.(type) {
+	case *syntax.Subshell:
+		inner = g.Stmts
+	case *syntax.Block:
+		inner = g.Stmts
+	}
+	if len(inner) > 0 && len(s.Redirs) == 0 {
+		var paths []arg
+		seen := map[arg]bool{}
+		read := in
+		for _, st := range inner {
+			if c.tripped {
+				return &stdin{literal: false}
+			}
+			for _, p := range c.pipeOutput(st, sc, read).findPaths {
+				if !seen[p] {
+					seen[p] = true
+					paths = append(paths, p)
+				}
+			}
+			read = restOf(in)
+		}
+		return &stdin{literal: false, findPaths: paths}
 	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {

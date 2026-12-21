@@ -499,7 +499,6 @@ func TestRoleWritesOffTheList(t *testing.T) {
 		"chmod -x .niwa/authority.json H/pre.sh",
 		"chmod --reference=.niwa/authority.json H/b.sh H/pre.sh",
 		"chmod --reference .niwa/authority.json H/b.sh H/pre.sh",
-		"sed -i '' 'w .niwa/x' H/pre.sh",
 		"sed 's/a/b/w .niwa/x' a > H/a.sh",
 		"openrsync -a s1/ .niwa/ > H/a.sh",
 		"rsync.samba -a s1/ .niwa/ > H/a.sh",
@@ -574,10 +573,12 @@ func TestRoleWritesOffTheList(t *testing.T) {
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "Write or Edit tool", wantOneWrite)
 	})
-	// A target directory joined to its option, the instance's own .niwa.
+	// A target directory joined to its option, and a sed script's w file,
+	// in the instance's own .niwa.
 	inHooks([]string{
 		"cp -t.niwa H/pre.sh",
 		"cp -ft .niwa authority.json H/",
+		"sed -i '' 'w .niwa/x' H/pre.sh",
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "gate-write")
 	})

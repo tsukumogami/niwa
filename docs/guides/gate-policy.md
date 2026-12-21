@@ -116,8 +116,8 @@ How the entries match:
   `git config alias.m ...`. A rule that matches only through a word the
   shell may expand to file names is treated as unresolved.
 - A `[gate.scripts]` entry matches the file name (the last path component)
-  of a command word, or of the script a shell, `source` or `.` is given,
-  with case folded.
+  of a command word, of the script a shell, `source` or `.` is given, or of
+  a script file sed reads (`-f`, `--file`), with case folded.
 - A `[gate.tools]` entry is `<tool>` or `<tool>:<field>=<value>`. The tool
   part is a glob (Go's `path.Match`) matched against the part of
   `mcp__<server>__<tool>` after the server, on every server, since server
@@ -1310,7 +1310,18 @@ combined short options such as `-al`, anywhere before a `--`, `--link` or
 an abbreviation of it, or any non-literal argument before a `--`, which may
 expand to `-l`), since its sources then share an inode with the new name.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
-`cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
+`cp` and `ln`. A sed script's own writes count too, with or without `-i`:
+the file after a `w` or `W` command or an `s` command's `w` flag, so
+`sed -n 'w .claude/settings.json' x` is refused as the in-place edit is.
+GNU sed opens those files as it reads the script, so one ahead of a syntax
+error still counts, and in an unquoted script word with a glob the name is
+read as that glob. `r` and `R` only read a file. A script read from a file
+(`-f`, `--file`) can hold any command, so the line is unresolved with reason
+`sed-script-file`, and that includes a harmless `sed -f fix.sed x`. Write the
+script on the line with `-e`, or list the file in `[gate.scripts]`: a
+`[gate.scripts]` entry lifts running the script and using it as a `sed -f`
+script, matched by the same rule, so `sed -f fix.sed x` is decided as
+`sh fix.sed` is. Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
@@ -1386,7 +1397,11 @@ The gate expands a glob a command writes through and checks each match, up to
 (`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
 a glob operand of `tee` or `rm`, since the shell writes the file the pattern
 expands to, and it gets the same verdict and reason the `tee` form of the
-same glob gets. A glob past that is refused, since
+same glob gets. So does a glob file operand of an in-place edit: `sed -i`
+(and BSD sed's `-I`), `perl -i`, `ruby -i`, `gawk -i inplace` and
+`gofmt -w`, so `sed -i s/a/b/ .claude/settings.js*` is refused. A glob in
+the edit's script or program place counts too, since its expansion may be
+the script and the files after it. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a

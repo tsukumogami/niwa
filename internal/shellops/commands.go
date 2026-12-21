@@ -271,6 +271,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.addFuncCall(f, argv[0].val)
 		}
 		if c.funcNames[argv[0].val] {
+			c.feedFunc(argv[0].val, sc, depth, via, in)
 			sc.dirKnown = false
 			sc.forgetMoves()
 			if why := c.funcReach[argv[0].val]; why != "" {
@@ -349,6 +350,158 @@ func (c *classifier) addFuncCall(f, g string) {
 	if c.funcNames[g] && c.funcReach[g] != "" {
 		c.raiseReach(f, c.funcReach[g])
 	}
+}
+
+// feedFunc walks the body of the function f again for a call reading in, a
+// pipe or a redirect: its body was walked where it is defined, with no
+// input, and a shell in it (f() { sh; }; echo ... | f) reads the call's.
+// The walk is on a copy of the scope, as the directory the body may change
+// is already left unfollowed by the call.
+//
+// The walk follows the functions as they are defined at the call: f's
+// body, and the bodies of the functions it calls, as they stand then. So a
+// function defined again, plainly, by eval or inside a body, has its new
+// body walked, whether f is that function or calls it.
+//
+// Three things bound it. A body being walked for a call already (one that
+// calls itself, directly or through another) isn't walked again inside it.
+// A body is walked once for each input and directory, whatever the call's
+// variables, as the walk at its definition is once whatever they are, for
+// as long as every function name the walk looked up still holds the body
+// it held then (fedWalk): so ten functions each calling the next four times
+// cost a few walks each, not four to the tenth, and a script that defines
+// more functions after a call doesn't walk the call's callees again. And
+// every walk charges the step budget. The depth stays the caller's: a call
+// is no new text to parse. A body eval defines is new each time its text is
+// walked, but each such text is a layer of depth, which MaxDepth bounds.
+func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *stdin) {
+	if in == nil || c.tripped {
+		return
+	}
+	body := c.funcBodies[f]
+	c.consultFunc(f, body)
+	if body == nil || c.funcFed[body] {
+		return
+	}
+	key := fedMemo{body: body, key: fedKey(sc, in)}
+	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
+		c.reuseWalk(w)
+		return
+	}
+	if c.funcFed == nil {
+		c.funcFed, c.funcFedWith = map[*syntax.Stmt]bool{}, map[fedMemo]*fedWalk{}
+	}
+	w := &fedWalk{}
+	c.fedStack = append(c.fedStack, w)
+	c.funcFed[body] = true
+	c.walkStmt(body, c.copy(sc), depth, via, in)
+	delete(c.funcFed, body)
+	c.fedStack = c.fedStack[:len(c.fedStack)-1]
+	c.funcFedWith[key] = w
+	c.reuseWalk(w)
+}
+
+// fedMemo is a body feedFunc has walked and the directory and input it
+// walked it with (fedKey).
+type fedMemo struct {
+	body *syntax.Stmt
+	key  string
+}
+
+// fedWalk is what one walk of feedFunc's depended on and left behind: read
+// holds each function name it, or a walk inside it, looked up before
+// defining it, with the body the name held then (nil for none), and
+// defined each name it defined, with the body it left the name holding.
+// The walk stands for another of the same body, directory and input while
+// every name in read holds the same body.
+type fedWalk struct {
+	read, defined map[string]*syntax.Stmt
+}
+
+// consultFunc records that the walks in progress looked up the function f
+// and found body: the innermost one depends on it, unless it defined f
+// itself before looking.
+func (c *classifier) consultFunc(f string, body *syntax.Stmt) {
+	if len(c.fedStack) == 0 {
+		return
+	}
+	w := c.fedStack[len(c.fedStack)-1]
+	if _, ok := w.defined[f]; ok {
+		return
+	}
+	if _, ok := w.read[f]; ok {
+		return
+	}
+	if w.read == nil {
+		w.read = map[string]*syntax.Stmt{}
+	}
+	w.read[f] = body
+}
+
+// bindFunc makes f's body body, for the walk in progress too.
+func (c *classifier) bindFunc(f string, body *syntax.Stmt) {
+	if c.funcBodies == nil {
+		c.funcBodies = map[string]*syntax.Stmt{}
+	}
+	c.funcBodies[f] = body
+	if len(c.fedStack) == 0 {
+		return
+	}
+	w := c.fedStack[len(c.fedStack)-1]
+	if w.defined == nil {
+		w.defined = map[string]*syntax.Stmt{}
+	}
+	w.defined[f] = body
+}
+
+// stillBound reports whether every name w read holds the body it held.
+// Each name checked is a step: a chain of n functions checks n names at
+// each of n calls.
+func (c *classifier) stillBound(w *fedWalk) bool {
+	if !c.charge(len(w.read)) {
+		return false
+	}
+	for f, b := range w.read {
+		if c.funcBodies[f] != b {
+			return false
+		}
+	}
+	return true
+}
+
+// reuseWalk passes what the walk w read and defined to the walk that
+// called it, and makes the definitions it made again, as the body runs
+// them each time it is called. Each name passed on is a step. With no
+// walk around it, only the definitions are made again.
+func (c *classifier) reuseWalk(w *fedWalk) {
+	if !c.charge(len(w.defined)) {
+		return
+	}
+	if len(c.fedStack) > 0 {
+		if !c.charge(len(w.read)) {
+			return
+		}
+		for f, b := range w.read {
+			c.consultFunc(f, b)
+		}
+	}
+	for f, b := range w.defined {
+		c.bindFunc(f, b)
+	}
+}
+
+// fedKey names the directory a call runs in and the input it reads, for
+// feedFunc. Whether the input is partial is part of it: a call on the rest
+// of the text gets the unresolved reading a call on the whole text doesn't.
+func fedKey(sc *scope, in *stdin) string {
+	parts := []string{sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
+	for _, p := range in.findPaths {
+		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
+	}
+	for i, p := range parts {
+		parts[i] = strconv.Quote(p)
+	}
+	return strings.Join(parts, " ")
 }
 
 // defineFunc records that the line defines the function f: from here on a
@@ -1900,7 +2053,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case base == "git":
 		c.git(rest, argvW, sc, depth, nameVia)
 	case base == "eval":
-		c.eval(rest, sc, depth, nameVia)
+		c.eval(rest, sc, depth, nameVia, in)
 	case base == "source" || base == ".":
 		if len(rest) > 0 && isStdinPath(rest[0]) {
 			c.stdinText(in, dialectHost, argvW, c.copy(sc), depth)
@@ -2379,7 +2532,7 @@ func (c *classifier) globCouldBe(pattern string) []Kind {
 }
 
 // eval re-parses its words as shell text when they're all literal.
-func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
+func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdin) {
 	if len(rest) == 0 {
 		return
 	}
@@ -2393,8 +2546,10 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 	}
 	// eval joins its words with spaces and runs the result as written, in
 	// this shell. The text is walked on a copy, so the directory it may
-	// change isn't followed here.
+	// change isn't followed here. Its first command reads eval's standard
+	// input.
 	walked := c.copy(sc)
+	c.textIn = in
 	c.classifyExact(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText)
 	c.ranText(sc, walked)
 }
@@ -2617,20 +2772,45 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 	if in == nil {
 		return
 	}
-	if !in.literal {
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
-		return
+	if in.literal {
+		c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 	}
-	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
+	if !in.literal || in.partial {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
+	}
+}
+
+// listedScript matches a script path against the listed script names
+// ([gate.scripts]), the one rule for a script a shell, source or . runs
+// (scriptOperand) and a script sed reads with -f: a literal path by its
+// base name, and a path whose directory is known only at run time by its
+// literal base name, with the via that says so. Process substitution, a
+// descriptor path and a glob match nothing. ok is false when nothing is
+// listed under the name.
+func (c *classifier) listedScript(op arg, via string) (name, how string, ok bool) {
+	switch {
+	case op.procSubst || op.literal && isFdPath(op.val):
+	case op.literal:
+		b := foldName(path.Base(op.val))
+		return b, via, c.scripts[b]
+	case op.glob && !strings.Contains(op.val, NonLiteral):
+	case op.baseLit:
+		b := foldName(op.base)
+		return b, pickVia(via, ViaNonLiteralDir), c.scripts[b]
+	}
+	return "", "", false
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against
-// the listed script names. Script bodies are never read.
+// the listed script names (listedScript). Script bodies are never read.
 func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via string, isShell bool) {
 	if len(rest) == 0 {
 		return
 	}
 	op := rest[0]
+	if b, how, ok := c.listedScript(op, via); ok {
+		c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: how})
+	}
 	switch {
 	case op.procSubst || op.literal && isFdPath(op.val):
 		// <(...) or a descriptor other than standard input (a here-doc
@@ -2638,9 +2818,6 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		// makes, which could run anything.
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 	case op.literal:
-		if b := foldName(path.Base(op.val)); c.scripts[b] {
-			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
-		}
 		// Under EXTENDED_GLOB the script's name is a pattern
 		// (./merge-exec.^x), which may expand to a listed script.
 		if op.xpat != "" {
@@ -2658,9 +2835,6 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
 	case op.baseLit:
-		if b := foldName(op.base); c.scripts[b] {
-			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: pickVia(via, ViaNonLiteralDir)})
-		}
 	default:
 		c.unresolved(ReasonRunTime, []Kind{Script}, argvW, sc, via)
 	}
@@ -5697,11 +5871,22 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 // (writer), and a probe counts it.
 func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 	write, maybe := false, false
+	// globs: glob words among the flags, whose files -w, or a run-time word
+	// that may be -w (maybeFlag), rewrites. A glob that could itself expand
+	// to -w (gofmt -l *) doesn't make its own files written: a file named
+	// -w is too unlikely to refuse every gofmt -l of a glob for.
+	maybeFlag := false
+	var globs []arg
 	i := 0
 	for ; i < len(rest); i++ {
 		a := rest[i]
 		if !a.literal {
 			maybe = true
+			if a.glob && !a.tilde {
+				globs = append(globs, a)
+			} else {
+				maybeFlag = true
+			}
 			continue
 		}
 		if a.val == "--" {
@@ -5734,21 +5919,40 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 		return
 	}
 	// An operand known only at run time isn't a target, as for rm "$f" (see
-	// writer).
+	// writer); a glob one is a pattern the gate expands.
 	for _, o := range rest[min(i, len(rest)):] {
 		if o.literal {
 			c.addWrite(o.val, sc, via)
+		} else {
+			c.addEditGlob(o, sc, via)
+		}
+	}
+	if write || maybeFlag {
+		for _, g := range globs {
+			c.addEditGlob(g, sc, via)
 		}
 	}
 }
 
-// sed: -i makes its file operands write targets; a script holding the e
-// command or the e flag runs shell text and is unresolved.
+// sed: -i, and BSD sed's -I, make its file operands write targets, a glob
+// among them a pattern the gate expands (addEditWrite); a glob in a
+// script's place may expand to the script and files after it. BSD sed's -i
+// and -I take the next word as the backup suffix, which only moves the
+// script and the files later, so reading the word as GNU sed does counts
+// every file BSD sed edits. A script holding the e command or the e flag
+// runs shell text and is unresolved.
 func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	inPlace := false
 	var scripts []arg
 	var files []arg
 	haveScriptOpt := false
+	var scriptFiles []arg // -f and --file operands; arg{} when missing
+	next := func(i int) arg {
+		if i < len(rest) {
+			return rest[i]
+		}
+		return arg{}
+	}
 	options := true // before a -- that ends them
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -5780,7 +5984,10 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 				haveScriptOpt = true
 			case "file":
 				haveScriptOpt = true
-				if !attached {
+				if attached {
+					scriptFiles = append(scriptFiles, arg{val: val, literal: true})
+				} else {
+					scriptFiles = append(scriptFiles, next(i+1))
 					i++
 				}
 			case "line-length":
@@ -5798,7 +6005,10 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 			for k := 1; k < len(v); k++ {
 				attached := v[k+1:]
 				switch v[k] {
-				case 'i':
+				case 'i', 'I':
+					if v[k] == 'I' && !readEditGlobs {
+						continue
+					}
 					inPlace = true
 					break letters
 				case 'e':
@@ -5813,6 +6023,11 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 				case 'f', 'l':
 					if v[k] == 'f' {
 						haveScriptOpt = true
+						if attached != "" {
+							scriptFiles = append(scriptFiles, arg{val: attached, literal: true})
+						} else {
+							scriptFiles = append(scriptFiles, next(i+1))
+						}
 					}
 					if attached == "" {
 						i++
@@ -5820,7 +6035,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 					break letters
 				}
 			}
-		case a.literal && v == "-i":
+		case a.literal && (v == "-i" || v == "-I" && readEditGlobs):
 			inPlace = true
 			if i+1 < len(rest) && rest[i+1].val == "" {
 				i++
@@ -5833,6 +6048,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 			}
 		case a.literal && v == "-f":
 			haveScriptOpt = true
+			scriptFiles = append(scriptFiles, next(i+1))
 			i++
 		case a.literal && strings.HasPrefix(v, "-") && v != "-":
 		default:
@@ -5849,11 +6065,68 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 			break
 		}
 	}
+	if readSedWrites {
+		for _, s := range scripts {
+			c.sedScriptWrites(s, sc, via)
+		}
+		// A script file listed in [gate.scripts] is read as running that
+		// script, by the rule a shell's script operand is (listedScript);
+		// any other is unresolved, as is a listed one the line wrote first.
+		// Each operation carries the whole argv, so a line of many -f words
+		// records the unresolved one once and each listed script once:
+		// recording one per word costs the line's length times its words.
+		var listed map[string]bool
+		unresolved := false
+		for _, f := range scriptFiles {
+			b, how, ok := c.listedScript(f, via)
+			if ok && !listed[b+"\x00"+how] {
+				if listed == nil {
+					listed = map[string]bool{}
+				}
+				listed[b+"\x00"+how] = true
+				c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: how})
+			}
+			if !unresolved && (!ok || f.literal && c.contentWritten(f.val, sc)) {
+				unresolved = true
+				c.unresolved(ReasonSedScriptFile, c.catalog(), argvW, sc, via)
+			}
+		}
+	}
 	if inPlace {
 		for _, f := range files {
-			if f.literal {
-				c.addContentWrite(f.val, sc, via)
-			}
+			c.addEditWrite(f, sc, via)
+		}
+		for _, s := range scripts {
+			c.addEditGlob(s, sc, via)
+		}
+	}
+}
+
+// readSedWrites turns on reading the files a sed script's w commands and w
+// flags write, with or without -i (sedScriptWrites), and a script read from
+// a file (-f, --file) as unresolved, since it can hold either kind of
+// command, unless [gate.scripts] lists it. It is a variable only so the differential test can read lines as
+// they were read before.
+var readSedWrites = true
+
+// sedScriptWrites records the files script s's w commands and w flags write.
+// In a literal script a name is the file sed writes. In an unquoted glob
+// word a name holding glob characters is a glob: the word the shell passes
+// is a file name matching it, so the name sed writes matches the pattern
+// too (or is the pattern itself, when nothing matches in bash). A name
+// holding text known only at run time is left to the unresolved script.
+func (c *classifier) sedScriptWrites(s arg, sc *scope, via string) {
+	if s.val == "" {
+		return
+	}
+	_, names := sedScript(s.val)
+	for _, name := range names {
+		switch {
+		case strings.Contains(name, NonLiteral):
+		case !s.literal && strings.ContainsAny(name, "*?["):
+			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: name, Dir: sc.dirOrEmpty(), Via: pickVia(via, s.via)})
+		default:
+			c.addContentWrite(name, sc, pickVia(via, s.via))
 		}
 	}
 }
@@ -5881,33 +6154,44 @@ func sedInnerGlob(s arg) bool {
 }
 
 // sedRunsShell reports a GNU sed script that holds the e command or a
-// substitution with the e flag. It reads the script command by command, so
-// a ; or newline inside a regex, a replacement or a y's lists doesn't end
-// the command: s/a;b/date/e is one substitution with the e flag. sed
-// refuses a script with an unterminated s or y before it runs any of it,
-// so one reads as running nothing (sed s/^/  / splits into s/^/ and /).
+// substitution with the e flag (sedScript).
 func sedRunsShell(script string) bool {
+	runs, _ := sedScript(script)
+	return runs
+}
+
+// sedScript reads a sed script command by command. runs reports the e
+// command or a substitution with the e flag; writes are the file names the
+// w and W commands and the s command's w flag write. A ; or newline inside
+// a regex, a replacement or a y's lists doesn't end the command:
+// s/a;b/date/e is one substitution with the e flag. sed refuses a script
+// with an unterminated s or y before it runs any of it, so the rest reads
+// as running nothing (sed s/^/  / splits into s/^/ and /). GNU sed opens
+// each w file as it reads the script, though, so a w ahead of the error
+// still writes, and the names read before it are kept.
+func sedScript(script string) (runs bool, writes []string) {
 	t := script
 	for {
 		t = sedSkipAddress(strings.TrimLeft(t, " \t\n;"))
 		if t == "" {
-			return false
+			return runs, writes
 		}
 		cmd := t[0]
 		t = t[1:]
 		switch cmd {
 		case 'e':
-			return true
+			runs = true
+			t = sedRestOfLine(t)
 		case 's', 'y':
 			if t == "" {
-				return false
+				return runs, writes
 			}
 			delim := t[0]
 			t = t[1:]
 			for part := 0; part < 2; part++ {
 				end := sedDelimited(t, delim)
 				if end < 0 {
-					return false
+					return runs, writes
 				}
 				t = t[end+1:]
 			}
@@ -5922,25 +6206,35 @@ func sedRunsShell(script string) bool {
 				flags = t[:k]
 			}
 			if strings.ContainsRune(flags, 'e') {
-				return true
+				runs = true
 			}
 			if k < 0 {
-				return false
+				return runs, writes
 			}
 			if t[k] == 'w' {
-				t = sedRestOfLine(t[k:])
+				var name string
+				name, t = sedFileName(t[k+1:])
+				if name != "" {
+					writes = append(writes, name)
+				}
 			} else {
 				t = t[k:]
 			}
-		case 'a', 'i', 'c', 'r', 'R', 'w', 'W', ':', 'b', 't', 'T', '#':
-			// Text, a file name or a label: the rest of the line (b, t
-			// and T also end at ;).
-			if cmd == 'b' || cmd == 't' || cmd == 'T' {
+		case 'w', 'W':
+			var name string
+			name, t = sedFileName(t)
+			if name != "" {
+				writes = append(writes, name)
+			}
+		case 'a', 'i', 'c', 'r', 'R', ':', 'b', 't', 'T', '#':
+			// Text, a file to read or a label: the rest of the line (a
+			// label, after :, b, t or T, also ends at ;).
+			if cmd == ':' || cmd == 'b' || cmd == 't' || cmd == 'T' {
 				if k := strings.IndexAny(t, ";\n"); k >= 0 {
 					t = t[k:]
 					continue
 				}
-				return false
+				return runs, writes
 			}
 			t = sedRestOfLine(t)
 		default:
@@ -5953,9 +6247,20 @@ func sedRunsShell(script string) bool {
 				}
 				continue
 			}
-			return false
+			return runs, writes
 		}
 	}
+}
+
+// sedFileName reads the file name of a w or W command or a w flag: the rest
+// of the line after leading blanks, a ; or } included. It returns the name
+// and the script from the end of its line.
+func sedFileName(t string) (name, rest string) {
+	t = strings.TrimLeft(t, " \t")
+	if k := strings.IndexByte(t, '\n'); k >= 0 {
+		return t[:k], t[k:]
+	}
+	return t, ""
 }
 
 // sedDelimited returns the index of the first unescaped delim in t, or -1.
@@ -6011,10 +6316,13 @@ func sedLongOpt(v string) string {
 
 // sedSkipAddress strips a sed command's address and the braces and ! around
 // it: line numbers, $, first~step, addr,+N, a /regex/ or \cregexc with its
-// I or M flags, and a second address after a comma.
+// I or M flags, and a second address after a comma. It also strips the
+// blanks, newlines and ;s between them, until none of these is left, so the
+// command on the line after a block's opening line is read as a command,
+// however many opening lines come first.
 func sedSkipAddress(t string) string {
 	for {
-		t = strings.TrimLeft(t, "0123456789,$!~+ \t{}")
+		t = strings.TrimLeft(t, "0123456789,$!~+ \t\n;{}")
 		var delim byte
 		switch {
 		case strings.HasPrefix(t, "/"):
