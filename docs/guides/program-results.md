@@ -287,10 +287,12 @@ settings digest give `settings-drift`. Under the instance lock it reads the
 record again, refuses a lock another command holds with `review-locked` and a
 review in the middle of a turn with `review-working` (it never interrupts one,
 and `--interrupt` gives `usage`), and re-applies the review's settings, where
-the review's gate refuses with `options-drift` or `settings-drift`. Each
-refusal before the wake says the review's draft, staged record and need are as
-they were; the review stays listed and `niwa watch discard <handle>` still
-discards it.
+the review's gate refuses with `options-drift` or `settings-drift`. Last
+before the wake it ends the review's koto wait, and a wait it can't end or
+read gives `wait-clear-failed`; need fields niwa didn't write give
+`invalid-record`. Each refusal before the wake says the review's draft,
+staged record and need are as they were, unless the wait was ended first; the
+review stays listed and `niwa watch discard <handle>` still discards it.
 A name that matches more than one review gives `ambiguous-target`, and retask
 exits 1 for every refusal.
 
@@ -921,8 +923,9 @@ The review object:
 | `head_commit` | The pull request's head as the watch pass last read it |
 | `has_draft` | Whether the draft file is a regular file over zero bytes; a link is no draft. `false` when the draft can't be read |
 | `draft_unreadable` | Only when it is `true`: the draft file is there but can't be read, so `has_draft` is `false`. `niwa watch draft` refuses such a review with `draft-unreadable` |
-| `need` | What the review needs from a person: `none` or `unavailable` |
-| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with, `unknown` when the record names a reason this niwa doesn't know |
+| `need` | What the review needs from a person: `open` when the watch pass raised a need for its finished draft and koto last listed it open, `unavailable` when niwa can't say, `none` otherwise |
+| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with, `anchor-foreign` when the review's koto anchor was opened with another observed key, `invalid-record` when the record's need fields aren't ones niwa writes, `too-many-needs` when koto holds as many open needs for the person as it allows, `raise-failed`, `withdraw-failed`, `wait-failed` or `clear-failed` when the pass's last raise, withdrawal of a replaced need, recording of the wait or clearing of the wait failed, `unknown` when the record names a reason this niwa doesn't know |
+| `note` | Only when there is one: a person answered one of the review's needs and the review hasn't been told; the note says whether a wake will still carry the answer and how to pass it on sooner with a follow-up |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and
@@ -1696,14 +1699,23 @@ it:
 1. `checks`: the pass lock, the instance's lock, the handle, the instance's
    path, the session, the pre-removal command and the removal rule. A review
    kept here is whole.
-2. `mark-handled`: the pull request is recorded as handled at the head the
+2. `needs`: every need open on the review's koto anchor is withdrawn, and
+   koto is asked to confirm none is left open. A need a person already
+   answered isn't withdrawn, and discard says so. koto that can't be run or
+   read, or need fields in the record niwa didn't write (`invalid-record` in
+   the reason), keep the review whole; a withdrawal that fails after others
+   succeeded records the review's wait again without the withdrawn needs. A
+   review that never had a need or an anchor makes no koto call here, so a
+   missing or older koto doesn't keep it.
+3. `mark-handled`: the pull request is recorded as handled at the head the
    last pass saw. Nothing has been removed yet.
-3. `session`: the Claude Code session is stopped and removed.
-4. `instance`: the removal rule is asked once more and the instance is
+4. `wait`: the review's koto wait is ended.
+5. `session`: the Claude Code session is stopped and removed.
+6. `instance`: the removal rule is asked once more and the instance is
    destroyed.
-5. `mapping`: the session mapping is deleted. A document session has none, so
+7. `mapping`: the session mapping is deleted. A document session has none, so
    its `left` never names it.
-6. `record`: the staged record is deleted, last, so the review keeps its
+8. `record`: the staged record is deleted, last, so the review keeps its
    handle until nothing else is left.
 
 Running the same command again does only the steps whose target is still
@@ -2402,6 +2414,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `review-working` | retask | A follow-up named a `niwa watch` review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn |
 | `no-session-id` | retask | A follow-up named a `niwa watch` review whose staged record holds no session id, so there is no session to resume |
 | `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
+| `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
@@ -2726,6 +2739,11 @@ guide](session-watcher.md) says more about each.
 | `attached-overdue` | The session has been held attached for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session, which would lose text typed into the terminal and not sent |
 | `attach-unknown` | The session is live and idle with nothing in flight and no claude attach process for it is found, but Claude Code's status record for its process doesn't read unwatched true: the field is absent or false, the record can't be read or names another session, the session is listed with no pid, or the process search failed; niwa can't tell whether a terminal is attached, so it doesn't stop the session, and the record's attach_read says what was read |
 | `attach-unknown-overdue` | The session has been held attach-unknown for the same wait for 6 minutes, three of the pass's intervals, with an item still met; a person is alerted over the alert route once per hold, and the alert suggests neither ending nor retasking the session |
+| `wait-cleared-unsent` | The session is a niwa watch review whose koto wait was ended for a turn that wasn't sent; the wait is spent, isn't counted towards the wake limit, and a person is alerted to send the turn by hand with niwa retask |
+| `wait-clear-unknown` | The session is a niwa watch review whose koto wait niwa tried to end for a turn that wasn't sent, and koto couldn't say whether it ended; the wait is spent, isn't counted towards the wake limit, and a person is alerted |
+| `own-words` | The session is a niwa watch review, and a person answered its need in their own words, which niwa doesn't pass on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn |
+| `answer-mismatch` | The session is a niwa watch review, and its need's question or the answer's option isn't in the form niwa raised it, so niwa doesn't pass the answer on; a person is alerted with the follow-up command, and a delivered follow-up is the review's turn |
+| `koto-unreadable` | The session is a niwa watch review, and koto's list of its needs can't be read when its wake is due; nothing is cleared or sent, the next pass tries again, and after 6 minutes a person is alerted |
 
 ## Wake alerted lines
 
@@ -2737,12 +2755,15 @@ alert's kind, spelt as the hold reason it follows: `running-overdue`,
 `turn-saved` for a session the wake stopped live whose turn Claude Code
 refused to start in an untrusted directory and saved for its next start,
 or `block-unwritten` for either of those stops when the stops block
-couldn't be written, so a later pass may stop running sessions again.
-`running-overdue`, `kept-up-overdue`, `attached-overdue`, `attach-unknown-overdue`, `wake-limit` and the three held retask
-words are sent only while the wake switch is on; `outcome-lost`,
-`turn-unconfirmed`, `turn-saved` and `block-unwritten` are sent whatever the switch says, since
-the wake was claimed, or the session stopped, while it was on. Its `wait_id` is the
-session's wait, and its
+couldn't be written, so a later pass may stop running sessions again, or
+for a niwa watch review `wait-cleared-unsent`, `wait-clear-unknown`,
+`own-words`, `answer-mismatch` or `koto-unreadable`.
+`running-overdue`, `kept-up-overdue`, `attached-overdue`, `attach-unknown-overdue`, `wake-limit`, the three held retask
+words and `koto-unreadable` are sent only while the wake switch is on; the
+others are sent whatever the switch says, since each reports something that
+already happened: a wake claimed, or a session stopped, while the switch was
+on, a review's wait ended with no turn sent, or a person's answer that
+didn't reach the review. Its `wait_id` is the session's wait, and its
 `outcome` is one of these words. A line never names the route's URL or
 token. [The session watcher guide](session-watcher.md) says when each kind
 is sent and what to do about each fault.
