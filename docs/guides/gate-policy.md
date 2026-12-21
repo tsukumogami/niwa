@@ -1298,7 +1298,17 @@ target built from a variable (`> "$D/x.sh"`) isn't seen here either, as for
 every protected path.
 
 Removing, renaming or replacing a directory that holds any of these counts as
-a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
+a write to them. Removing a name with `rm`, `rmdir` or `unlink` takes the
+name and leaves what it leads to alone, so a symbolic link or a hard link to
+a protected file, or a link to a protected directory, can be removed:
+`rm -f build/cl` where `build/cl` is a link to `.claude`, or `rm -f backup.json`
+where it is a hard link to `.niwa/authority.json`. The directories on the way
+are resolved, links included, since `rm` follows them, and the name is still
+judged as written, so a link named `.claude` stays protected. A path ending
+in `/` or `/.`, or with a glob other than a whole `**` before its last name
+(`rm -rf build/*/cl`), is read through every link as before (`rm -rf build/cl/` removes what `.claude` holds), and so is
+any other write to a link's name (`echo x > build/link.json`, `cp`, `mv`, or
+`ln -sf` over it). The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
 `dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir`,
