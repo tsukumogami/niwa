@@ -23,6 +23,7 @@ func TestGlobCommandWordReadsShellBrackets(t *testing.T) {
 		{"bash merge-exe[!x].sh", "bash merge-exe[^x].sh"},
 		{"ba[!x]h -c 'gh pr merge 1'", "ba[^x]h -c 'gh pr merge 1'"},
 		{"[[:g]i[!x] push --force origin main", "[[:g]i[^x] push --force origin main"},
+		{"gh api graph[!x]l", "gh api graph[^x]l"},
 	} {
 		for i, b := range []Binding{bound(authority.Autonomous, ""), notDispatched(false)} {
 			ref := decideCmd(tc.same, p, b, "default")
