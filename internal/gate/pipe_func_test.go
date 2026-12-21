@@ -41,6 +41,15 @@ func TestPipeIntoFuncAndEval(t *testing.T) {
 		{`echo "$Y" | eval sh`, unknown},
 		{"echo gh pr merge 1 | eval 'cat; sh'", both},
 		{"f() { eval sh; }; echo gh pr merge 1 | f", merge},
+		// A call runs the body the name holds at that point: a later
+		// definition is walked with the input an earlier body was.
+		{"f() { cat; }; echo gh pr merge 1 | f; f() { sh; }; echo gh pr merge 1 | f", merge},
+		{`cd "$D"; f() { cat; }; echo gh pr merge 1 | f; f() { sh; }; echo gh pr merge 1 | f`, `cd "$D"; echo gh pr merge 1 | sh`},
+		{"f() { cat; }; echo gh pr merge 1 | f; eval 'f() { sh; }'; echo gh pr merge 1 | f", merge},
+		{`cd "$D"; f() { cat; }; echo gh pr merge 1 | f; eval 'f() { sh; }'; echo gh pr merge 1 | f`, `cd "$D"; echo gh pr merge 1 | sh`},
+		{"eval 'f() { cat; }'; echo gh pr merge 1 | f; eval 'f() { sh; }'; echo gh pr merge 1 | f", merge},
+		{"f() { f() { sh; }; cat; }; echo gh pr merge 1 | f; echo gh pr merge 1 | f", merge},
+		{"f() { f() { sh; }; f; }; echo gh pr merge 1 | f", both},
 	}
 	harmless := []string{
 		"f() { make; }; echo x | f",
@@ -110,6 +119,7 @@ func TestFindPathsIntoFuncEvalAndGroups(t *testing.T) {
 		"find .claude -name x | (true; sort) | xargs rm",
 		"find .claude -name x | { sort; true; } | xargs rm",
 		"find .claude -name x | ( (sort; true) ) | xargs rm",
+		"f() { cat; }; find .claude | f; f() { xargs rm; }; find .claude | f",
 	} {
 		for _, cmd := range []string{line, "bash -c '" + line + "'", "zsh -c '" + line + "'"} {
 			ops := gateWrites(cmd, inst, env)
