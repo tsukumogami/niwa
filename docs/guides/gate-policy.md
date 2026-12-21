@@ -1186,10 +1186,14 @@ run through `"$HOME"` counts, as the two are the same directory.
 
 A copy, move or link into a directory known only at run time that may bring a
 listed name (`cp -r /tmp/x "$D"`, `rsync -a /tmp/x/ "$D"/`,
-`cp /tmp/x/merge-exec.sh "$D"/`) counts for a run through a directory known
-only at run time (`sh "$D"/merge-exec.sh`), and not for a run the gate can
-place: `cp merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script away and
-stays a plain run.
+`cp /tmp/x/merge-exec.sh "$D"/`) counts for any later run of that name: one
+through a directory known only at run time (`sh "$D"/merge-exec.sh`), one
+after a `cd` the gate can't follow, and one by a path the gate reads, since
+`$D` may be `.` or the listed name itself. The one exception is a copy of the
+run's own file: `cp merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script
+away and stays a plain run, except after a `cd` the gate can't follow, where it
+can't tell the two paths apart. An unquoted destination such as `$D/` may split
+into options at run time (`D='-r /tmp/e'`), so it may make the copy recursive.
 
 Some writes onto a listed name still aren't read as writes, and the run after
 them is matched as a plain run of the listed script: a branch switch (`git
