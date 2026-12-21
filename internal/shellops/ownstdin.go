@@ -217,26 +217,43 @@ func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 //
 // The result is marked as a body's input (stdin.body): it is the shell's
 // own input, which a command's input redirect replaces.
-func (c *classifier) execInput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+//
+// pre is bareExecInput's answer for s, taken before s was walked: the
+// exec's redirects expand in the scope as it stood then.
+func (c *classifier) execInput(s *syntax.Stmt, pre, in *stdin) *stdin {
+	if pre != nil {
+		return pre
+	}
 	if s == nil || s.Background || s.Coprocess {
 		return nil
-	}
-	if rs := bareExecStdin(s); len(rs) > 0 {
-		e := *s
-		e.Redirs = rs
-		next := c.stmtStdin(&e, sc, nil)
-		if next == nil {
-			return nil
-		}
-		if !next.literal || !execCantFail(s) {
-			next = c.withLeft(in, next)
-		}
-		return fromBody(next)
 	}
 	if c.execsStdin(s) {
 		return fromBody(c.withLeft(in, &stdin{literal: false}))
 	}
 	return nil
+}
+
+// bareExecInput is execInput's answer when s is a bare exec on standard
+// input, read in the scope sc as it stands before s is walked, and nil
+// otherwise.
+func (c *classifier) bareExecInput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+	if s == nil || s.Background || s.Coprocess {
+		return nil
+	}
+	rs := bareExecStdin(s)
+	if len(rs) == 0 {
+		return nil
+	}
+	e := *s
+	e.Redirs = rs
+	next := c.stmtStdin(&e, sc, nil)
+	if next == nil {
+		return nil
+	}
+	if !next.literal || !c.execCantFail(s, sc) {
+		next = c.withLeft(in, next)
+	}
+	return fromBody(next)
 }
 
 // orNone is in, or nil when in is empty text known in full (exec <&-, or a
@@ -292,14 +309,23 @@ func cmdWord(w *syntax.Word) string {
 }
 
 // execCantFail reports whether no redirect of s can fail: each is a
-// here-string, a here-document or a close (<&-, >&-), on any descriptor.
-// Opening a file and duplicating a descriptor can fail.
-func execCantFail(s *syntax.Stmt) bool {
+// here-string, a here-document, a close (<&-, >&-) or an open of /dev/null
+// (named literally, or by a word whose value the walker knows), which every
+// host has, on any descriptor. Opening another file and duplicating a
+// descriptor can fail.
+func (c *classifier) execCantFail(s *syntax.Stmt, sc *scope) bool {
 	for _, r := range s.Redirs {
 		switch r.Op {
 		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 		case syntax.DplIn, syntax.DplOut:
 			if r.Word == nil || r.Word.Lit() != "-" {
+				return false
+			}
+		case syntax.RdrIn, syntax.RdrInOut, syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll:
+			if r.Word == nil {
+				return false
+			}
+			if v, info := c.wordValue(r.Word, sc); !info.literal || v != "/dev/null" {
 				return false
 			}
 		default:

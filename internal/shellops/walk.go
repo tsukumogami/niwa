@@ -1203,13 +1203,14 @@ func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via
 		if i == whole+1 {
 			in = restOf(in)
 		}
+		pre := c.bareExecInput(s, sc, in)
 		c.walkStmt(s, sc, depth, via, fromBody(in))
 		if execRedirect(s) {
 			// exec >f sends every later command's output to f.
 			c.captured++
 			execs++
 		}
-		if next := c.execInput(s, sc, in); next != nil {
+		if next := c.execInput(s, pre, in); next != nil {
 			in, whole = next.orNone(), i+1
 		}
 	}
@@ -1962,11 +1963,12 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		// The left of && and || is a condition: a list there is no chain.
 		// Inside a group reading a pipe (| (cd d && sh)), the right side
 		// reads what the left left.
+		pre := c.bareExecInput(b.X, sc, in)
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
 		right := restOf(in)
-		if next := c.execInput(b.X, sc, in); next != nil {
+		if next := c.execInput(b.X, pre, in); next != nil {
 			// exec < f && sh: the right side reads what the left's exec set.
 			right = next.orNone()
 		}
