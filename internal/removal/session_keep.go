@@ -191,6 +191,10 @@ type SessionWait struct {
 	SetAt time.Time
 	// Unreadable is true when a wait record is there but can't be read.
 	Unreadable bool
+	// Refused, with Unreadable, is the launch store's refusal when niwa
+	// won't read the directory the record would be in: it names the
+	// directory and how to clear it.
+	Refused string
 }
 
 // SessionKeeps is the hold checks sessions' facts give at now, the same ones
