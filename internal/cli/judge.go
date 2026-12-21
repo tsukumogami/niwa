@@ -187,6 +187,14 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		run.deadline = d
 	}
 	preflight = preflightChecks(preflightKept(run))
+	// What ran out of time, when the unit's time ends before the rule's
+	// checks start: the rule would otherwise name its first check. The
+	// preflight (the session listing and the before_remove command) is
+	// named by its gate, the scan by its own name.
+	var ranOut removal.CheckName
+	if a.ctx.Err() != nil {
+		ranOut = removal.CheckGate
+	}
 
 	var scanItems []removal.Check
 	policy := a.unitPolicy(dir)
@@ -209,7 +217,13 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		}
 	}
 
+	if ranOut == "" && a.ctx.Err() != nil {
+		ranOut = removal.CheckScan
+	}
 	verdict := evaluateFunc(a.ctx, unit, policy)
+	if ranOut != "" {
+		verdict.OutOfTime = ranOut
+	}
 	extra := append(preflight, scanItems...)
 	if len(extra) == 0 {
 		return verdict

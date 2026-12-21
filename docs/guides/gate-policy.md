@@ -1158,6 +1158,32 @@ default) is asked, since a Codex worker runs no gate. And a `gh`
 extension, a `git` subcommand that may be an alias, a run-time command word
 and the like are unresolved operations, covered by the unresolved rule.
 
+A shell reading its standard input runs that text, wherever the text comes
+from. A shell inside an output process substitution reads what the command
+writes into it, so `echo "$Y" > >(sh)` and `cmd | tee >(sh)` read as
+`echo "$Y" | sh` does: unresolved. When the gate can read the text, as with
+`echo gh pr merge 1 > >(sh)`, the line counts as that operation, and a grant
+for it lifts it as it would lift the pipe form. Text sent to the
+substitution from standard error or another descriptor (`2> >(sh)`), or
+written there by a program given it as a file (`cp x >(sh)`), is text the
+gate can't read, so the line is unresolved. A shell inside an input process
+substitution reads the command's own standard input:
+`echo gh pr merge 1 | cat <(sh)` counts as the merge. A substitution that
+runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
+`diff <(ls a) <(ls b)`, gets nothing.
+
+Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
+is unresolved: the code reads the command's standard input, and it can set
+`reply` to replace the word's matches with any words. So
+`ls -d [!.]*(e:'sh':) "$X"` and `ls [!.]*(e:x:)` are refused or asked like
+any unresolved line. Code the gate can read is still read as shell text, so
+`ls *(e:'gh pr merge 1':)` counts as the merge as well; because the
+unresolved operation stays, a grant for the merge doesn't lift that line,
+and the way out is to run the command directly. Every line zsh can parse is
+read with zsh's grammar, whichever shell the hook names, so this holds under
+bash too. Qualifiers that run nothing, such as `(.)`, `(/)` or `(om[1,3])`,
+change nothing.
+
 ### Protected paths
 
 A write to the gate's own surface is `gate-write`, denied to every session,
@@ -1391,6 +1417,24 @@ makes a file of that name, so the pattern itself is checked
 as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
 `rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
 a role's `writes` entry, matched or not; name the files.
+
+A group in a glob is matched as a star: bash's extended globs (`?(x)`,
+`*(x)`, `+(x)`, `@(x)`, `!(x)`), a zsh group (`(a|b)`), and a trailing zsh
+qualifier list (`(.)`, `(N)`, `(om[1,3])`). Within one path component a star
+matches all the group could. So `gi?(.)` and `gi@(t)` could be `git`,
+`./merge-exec.s*(.)` could be the listed script, and
+`rm -f .claude/settings.jso?(N)` and `rm -f .claude/settings@(.json)` are
+refused as the write to `.claude/settings.json` is. A qualifier list is
+matched as a star rather than dropped: with zsh's default options it only
+filters what the pattern before it matches, but under `NO_BARE_GLOB_QUAL`,
+`KSH_GLOB` or sh emulation the same parentheses are a group, and
+`GH_TOK(EN)` names `GH_TOKEN`. The star is wider than either shell, so a line
+can be refused when its pattern could reach a gated name only through it:
+`./run(.)` could be `run0`, and `rm .claude/setting?(.).json` is refused,
+though neither shell would match `settings.json` with it. A glob command word
+that could be a gated program could also be an unlisted one, so its words
+are also read as an unknown command's are: `./merge-exec.s* pr merge 1` could
+be the merge.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
