@@ -1496,7 +1496,16 @@ var zshLookupArrays = map[string]bool{
 // write to one of bash's lookup arrays, or, in the zsh walk, a keyed write
 // to one of zsh's (an element, a whole array or hash, read -A, declare -A,
 // or a nameref to it).
+//
+// Every caller is a write, so a keyed write to zsh's functions, which
+// defines a function of any name it sets (functions[cd]=:, functions+=(cd
+// :)), is also noted as a function that may stand for a mover
+// (moverDefined), whatever its key: a key known only at run time could be
+// cd, and one written out costs only a second walk.
 func (c *classifier) lookupName(name string, keyed bool) bool {
+	if c.zsh && keyed && name == "functions" {
+		c.moverDefined = true
+	}
 	return bashLookupArrays[name] || c.zsh && keyed && zshLookupArrays[name]
 }
 
