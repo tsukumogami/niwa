@@ -276,8 +276,8 @@ func within(p, dir string) bool {
 // filterPATH drops every PATH entry niwa won't start a program from: an
 // empty or relative entry, which resolves against whatever directory a
 // command runs in, an entry that doesn't resolve, one whose resolved
-// directory anyone can write without the sticky bit, where any account could
-// plant a program, and one that resolves, through symlinks, inside the
+// directory anyone can write, where any account could plant a program, and
+// one that resolves, through symlinks, inside the
 // workspace root, where an agent could have planted a binary. Each entry
 // kept is its resolved form, once, in PATH's order.
 //
@@ -305,15 +305,16 @@ func filterPATH(pathEnv, root string) []string {
 	return out
 }
 
-// worldWritable reports whether anyone can write dir and it lacks the sticky
-// bit, or its mode can't be read. With the sticky bit, as on /tmp, only a
-// file's owner can replace it.
+// worldWritable reports whether anyone can write dir, or its mode can't be
+// read. The sticky bit doesn't save it: on a directory like /tmp it stops
+// others replacing a file that is there, not adding a new one, so anyone
+// could still create /tmp/git.
 func worldWritable(dir string) bool {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return true
 	}
-	return info.Mode().Perm()&0o002 != 0 && info.Mode()&os.ModeSticky == 0
+	return info.Mode().Perm()&0o002 != 0
 }
 
 // lookIn finds name in dirs as an executable regular file, refusing one that
