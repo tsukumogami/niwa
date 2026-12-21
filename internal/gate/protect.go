@@ -314,7 +314,19 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		stop, sessionReason := "", ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
-			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			// Past the bounds a glob $HOME places counts when its literal
+			// part is protected, or a name written after the glob is.
+			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e) || patternProtected(splitFold(filepath.Clean(w.Path))))
+			// Nor is it read more narrowly than with each ** as a single *,
+			// which may stay inside the bounds where the walk didn't.
+			if starred := starsOnly(w.Path); over && !hit && starred != w.Path {
+				if sm, sover := expandGlob(starred, e.Cwd); !sover {
+					matches = sm
+					if len(sm) == 0 && w.Name == "" {
+						matches = []string{unescapeGlob(starred)}
+					}
+				}
+			}
 			// With no match the shell leaves the pattern as written, its
 			// quotes removed, and a write through it makes a file of that
 			// name.
@@ -1343,6 +1355,17 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 }
 
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
+
+// starsOnly returns p with each component that is ** alone written as *.
+func starsOnly(p string) string {
+	cs := strings.Split(p, string(filepath.Separator))
+	for i, c := range cs {
+		if c == "**" {
+			cs[i] = "*"
+		}
+	}
+	return strings.Join(cs, string(filepath.Separator))
+}
 
 // globBase is the directory the pattern p's first glob character is in, not
 // cleaned and with its escapes removed: . when it is in p's first component.
