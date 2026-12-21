@@ -1858,14 +1858,14 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 
-	// A program the line wrote before running it (./s after printf ... > s,
-	// or "$D"/s after printf ... > "$D"/s): its content isn't known. A
-	// name with no directory part is looked up on PATH instead.
+	// A program the line writes (./s with printf ... > s, or "$D"/s with
+	// printf ... > "$D"/s): its content isn't known. A name with no
+	// directory part is looked up on PATH instead.
 	written := !w.glob && strings.Contains(w.val, "/") && c.scriptWritten(w, sc)
 	if c.scripts[base] {
 		c.addOp(Operation{Kind: Script, Script: base, Argv: argvW, Dir: sc.dirOrEmpty(), Via: nameVia})
 		if written {
-			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, nameVia)
+			c.unresolved(ReasonWrittenScript, c.catalog(), argvW, sc, nameVia)
 		}
 		return
 	}
@@ -1875,7 +1875,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		return
 	}
 	if written {
-		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, nameVia)
+		c.unresolved(ReasonWrittenScript, c.catalog(), argvW, sc, nameVia)
 		return
 	}
 	rest := argv[1:]
@@ -2650,9 +2650,9 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
 		}
 		if c.scriptWritten(op, sc) {
-			// The line wrote this file before running it: its text is
-			// whatever the line put there, which the walker doesn't hold.
-			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+			// The line writes this file: its text is whatever the line
+			// put there, which the walker doesn't hold.
+			c.unresolved(ReasonWrittenScript, c.catalog(), argvW, sc, via)
 		}
 	case op.glob && !strings.Contains(op.val, NonLiteral):
 		if could := c.globCouldBe(op.pattern()); len(could) > 0 {
@@ -2669,18 +2669,18 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: pickVia(via, ViaNonLiteralDir)})
 		}
 		if c.scriptWritten(op, sc) {
-			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+			c.unresolved(ReasonWrittenScript, c.catalog(), argvW, sc, via)
 		}
 	default:
 		c.unresolved(ReasonRunTime, []Kind{Script}, argvW, sc, via)
 	}
 }
 
-// scriptWritten reports a script path the line wrote before running it: a
-// literal path by contentWritten, and one whose directory is known only at
-// run time ("$D"/s.sh) by its file name, as contentWritten matches a path
-// whose directory it doesn't know. A glob, or a file name known only at run
-// time, is read by its own rule.
+// scriptWritten reports a script path the line writes, before the run or,
+// as contentWritten says, after it: a literal path by contentWritten, and
+// one whose directory is known only at run time ("$D"/s.sh) by its file
+// name, as contentWritten matches a path whose directory it doesn't know.
+// A glob, or a file name known only at run time, is read by its own rule.
 func (c *classifier) scriptWritten(op arg, sc *scope) bool {
 	switch {
 	case op.literal:
@@ -2703,10 +2703,15 @@ func (c *classifier) globCouldBeScript(pattern string) bool {
 	return false
 }
 
-// contentWritten reports a path whose content the line produced before
-// this point (contentWrites: a redirection, tee, dd of=, an in-place edit,
-// a copy of such a file, or a copy, move or link of any file onto a listed
-// script's name: ontoListed). A file the line only touched otherwise
+// contentWritten reports a path whose content the line produces
+// (contentWrites: a redirection, tee, dd of=, an in-place edit, a copy of
+// such a file, or a copy, move or link of any file onto a listed script's
+// name: ontoListed). The writes are those walked so far, and the maps are
+// never reset: a text is walked once as zsh and once as bash, and the
+// first walk's writes stay for the second, so a write after this point on
+// the line counts too (sh s.sh; echo x > s.sh). That is stricter than the
+// shell, and can only read more lines as unresolved. A file the line only
+// touched otherwise
 // (chmod, chown, rm, mv or ln of a file already there, a cp from one)
 // doesn't count: its content is what was there before the line ran. A
 // write through a directory known only at run time counts by its file
