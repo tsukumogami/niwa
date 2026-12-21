@@ -224,9 +224,6 @@ type classifier struct {
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
-	// textIn is the standard input of the text eval runs: walkText hands
-	// it to the text's first command and clears it.
-	textIn *stdin
 	// pipeOut is what the pipeline pipeOutOf writes, handed up by
 	// walkBinary to the | whose left side it is, so that | doesn't work it
 	// out again from the first stage on.
@@ -1004,7 +1001,7 @@ func (s *scope) lookup(name string) (string, bool) {
 func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, via string) {
 	outer := c.noHelp
 	c.noHelp = true
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 	c.noHelp = outer
 }
 
@@ -1012,15 +1009,22 @@ func (c *classifier) classifyText(text string, d dialect, sc *scope, depth int, 
 // the line itself, eval, sh -c and the like. The help shortcuts stay as
 // the caller has them (off still, when an outer route turned them off).
 func (c *classifier) classifyExact(text string, d dialect, sc *scope, depth int, via string) {
-	c.walkText(text, d, sc, depth, via)
+	c.walkText(text, d, sc, depth, via, nil)
 }
 
-// walkText parses text in the given dialect and walks every reading. It
-// leaves noHelp as it finds it: callers use classifyText or
-// classifyExact, never walkText.
-func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string) {
-	in := c.textIn
-	c.textIn = nil
+// classifyExactIn is classifyExact for text whose standard input is in: a
+// shell's -c text or eval's text, whose commands inherit the input of the
+// command that runs them. The first reads it and each later one what may
+// be left (walkStmtsIn).
+func (c *classifier) classifyExactIn(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
+	c.walkText(text, d, sc, depth, via, in)
+}
+
+// walkText parses text in the given dialect and walks every reading, with
+// standard input in (nil for none known). It leaves noHelp as it finds
+// it: callers use classifyText, classifyExact or classifyExactIn, never
+// walkText.
+func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() {
 		return
 	}
