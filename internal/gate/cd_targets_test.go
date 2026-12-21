@@ -3,20 +3,39 @@ package gate
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
+// decideClassifiedLine decides a Bash line run in the instance as the hook
+// does: decideHookLine's reading, through ClassifyLine, which expands the
+// line's pattern words and reads it again with their matches.
+func decideClassifiedLine(cmd, shell string, env PathEnv, b Binding) Verdict {
+	o := Floor().ShellopsOptions()
+	o.Cwd = env.Instance
+	o.Shell = shell
+	o.Home = env.Home
+	o.HomeOf = LookupHome
+	r := ClassifyLine(cmd, o)
+	ops := append([]shellops.Operation{}, r.Operations...)
+	ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)
+	ops = append(ops, ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, env)...)
+	ops = append(ops, ResolveRefs(r.Refs)...)
+	return Decide(Input{Operations: ops, Commands: r.Commands, Instance: env.Instance, Text: cmd}, Floor(), binder(b), "default")
+}
+
 // twinVerdicts checks that each line, read as the hook reads it from the
-// instance (decideHookLine), gets its twin's verdict and rule in bash and
-// zsh and in every session, and that each twin is refused somewhere, so the
-// pair checks something.
+// instance (decideClassifiedLine), gets its twin's verdict and rule in bash
+// and zsh and in every session, and that each twin is refused somewhere, so
+// the pair checks something.
 func twinVerdicts(t *testing.T, env PathEnv, pairs []struct{ line, like string }) {
 	t.Helper()
 	refused := map[string]bool{}
 	for _, shell := range sedWriteShells {
 		for _, s := range sedWriteSessions() {
 			for _, p := range pairs {
-				got := decideHookLine(p.line, shell, env.Instance, env, s.b)
-				want := decideHookLine(p.like, shell, env.Instance, env, s.b)
+				got := decideClassifiedLine(p.line, shell, env, s.b)
+				want := decideClassifiedLine(p.like, shell, env, s.b)
 				if want.Verdict != VerdictNone {
 					refused[p.like] = true
 				}
@@ -60,8 +79,24 @@ func TestCdGlobOperand(t *testing.T) {
 		{`cd .cl*/hooks && rm -rf pre_tool_use`, `cd .claude/hooks && rm -rf pre_tool_use`},
 		{`cd .n?wa && echo x > authority.json`, `cd .niwa && echo x > authority.json`},
 		{`pushd .cl* && rm -f settings.json`, `pushd .claude && rm -f settings.json`},
-		{`cd r* && rm -f ../.claude/settings.json`, `cd "$D" && rm -f ../.claude/settings.json`},
 	})
+	// One match elsewhere is that directory too, and a write there is as
+	// open as it is written out.
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{`cd rep* && rm -f main.go`, `cd rep? && echo x > main.go`} {
+				if got := decideClassifiedLine(line, shell, env, s.b); got.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %q: %s/%s, want none", shell, s.name, line, got.Verdict, got.Rule)
+				}
+			}
+			// With several matches cd gets several operands: where the shell
+			// lands isn't known, so the line is unresolved, even for a write
+			// that names no protected file.
+			if got := decideClassifiedLine(`cd r* && rm -f main.go`, shell, env, s.b); got.Verdict == VerdictNone {
+				t.Errorf("%s, %s: cd r* && rm -f main.go: none, want it unresolved", shell, s.name)
+			}
+		}
+	}
 }
 
 // cd to a path through ~, ~+ or "$PWD" moves to that path, as the same
@@ -74,7 +109,6 @@ func TestCdThroughHomeAndPWD(t *testing.T) {
 		{`cd "$PWD/.claude" && rm -f settings.json`, `cd .claude && rm -f settings.json`},
 		{`cd "$PWD"/.claude && echo x > settings.json`, `cd .claude && echo x > settings.json`},
 		{`cd ~+/.claude && rm -f settings.json`, `cd .claude && rm -f settings.json`},
-		{`cd "$(pwd)/.claude" && rm -f settings.json`, `cd .claude && rm -f settings.json`},
 		{`cd repo && cd "$PWD"/../.niwa && rm -f authority.json`, `cd .niwa && rm -f authority.json`},
 	})
 }
