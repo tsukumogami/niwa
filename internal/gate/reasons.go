@@ -58,6 +58,11 @@ const (
 	// configuration when neither the hook's home nor the account's home can
 	// be read, so the gate can't tell whether it is parallel's own.
 	ReasonHomeUnread = "home-unread"
+	// ReasonTildeUnexpanded marks an edit tool's gate-write whose path
+	// starts with a ~ prefix the gate can't expand (no readable home, an
+	// unknown user, ~+ or ~-), so its reason says the path may be
+	// protected rather than that it is.
+	ReasonTildeUnexpanded = "tilde-unexpanded"
 )
 
 // Fixed reasons.
@@ -88,6 +93,9 @@ const (
 	// removal or rename call that names a path which is or holds the gate's
 	// own files.
 	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code makes a removal or rename call and names a path that is or holds the gate's own files; nothing lifts that: run the removal as its own Bash rm or mv, or check the directory with test -d or ls"
+	// reasonGateWriteTilde is for an edit tool's path whose ~ prefix the
+	// gate can't expand.
+	reasonGateWriteTilde = "gate-write: niwa can't expand this ~ prefix, so the path may name the gate's own files, and no role lifts that; write the path out in full, or, for ~/, set HOME in the session's launch environment"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
@@ -157,7 +165,7 @@ var rewriteHints = map[string]string{
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
-	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME for the session",
+	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is

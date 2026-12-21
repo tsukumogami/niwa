@@ -982,7 +982,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			}
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
 			switch {
-			case known && gate.WakeWrite(expanded, env):
+			case !known:
+				// The path may or may not be protected: say why it is
+				// refused rather than that it names the gate's files.
+				op.Reason = gate.ReasonTildeUnexpanded
+			case gate.WakeWrite(expanded, env):
 				op.Reason = gate.ReasonWakeFiles
 			default:
 				// GNU parallel's configuration under the hook's home is

@@ -1197,7 +1197,8 @@ The paths under home come from the hook's `HOME` and the account's home in
 the user database. When neither can be read, the gate can't place them, so a
 write to any path named like them (a `.parallel` or `.config/parallel`
 directory or what's in one, or a `.parallelrc`) is unresolved, through Bash
-or an edit tool, with the reason `home-unread` and a hint to set `HOME`. As
+or an edit tool, with the reason `home-unread` and a hint to set `HOME` in
+the session's launch environment (the session can't set it for itself). As
 for any unresolved operation, a dispatched session is refused and one no
 dispatch started is asked. Parallel's `will-cite` marker and its working
 directories stay free.
@@ -1411,7 +1412,12 @@ the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
-can't be expanded is a gate write.
+can't be expanded (no readable home for `~/`, an unknown user, `~+` or
+`~-`) is a gate write, since it may name a protected file, even when it's
+an ordinary one such as `~/notes.txt`. Its reason says so rather than
+calling it a write to the gate's own files: write the path out in full, or,
+for `~/`, set `HOME` in the session's launch environment. `niwa gate
+explain` shows it as `tilde-unexpanded`.
 
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
