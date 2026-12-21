@@ -1935,7 +1935,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 				execute = true
 			}
 		}
-		if execute && i < len(rest) {
+		if execute && i < len(rest) && c.handOn(rest[i:]) {
 			c.dispatch(rest[i:], nil, sc, depth, nameVia, in)
 		}
 	case shells[base] != 0:
@@ -2049,7 +2049,7 @@ func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int
 		}
 		i++
 	}
-	if i < len(rest) {
+	if i < len(rest) && c.handOn(rest[i:]) {
 		c.dispatch(rest[i:], nil, c.child(sc), depth+1, via, nil)
 	}
 }
@@ -2757,6 +2757,9 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			if base == "sudo" && strings.HasPrefix(v, "/") {
 				// sudo may run a path holding = as the command rather
 				// than take it as a setting: read it both ways.
+				if !c.handOn(rest[i:]) {
+					return
+				}
 				c.dispatch(rest[i:], nil, c.child(sc), depth, via, in)
 			}
 			c.wrapperSetting(v, sc, depth, via)
@@ -2848,7 +2851,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		break
 	}
-	if i >= len(rest) {
+	if i >= len(rest) || !c.handOn(rest[i:]) {
 		return
 	}
 	if givesArgv0(base, rest[:i]) {
@@ -5006,7 +5009,7 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			// BSD script: script [-q] file command...
 			for i := 0; i < len(rest); i++ {
 				if !strings.HasPrefix(rest[i].val, "-") {
-					if i+1 < len(rest) {
+					if i+1 < len(rest) && c.handOn(rest[i+1:]) {
 						c.dispatch(rest[i+1:], nil, sc, depth, via, nil)
 					}
 					return
