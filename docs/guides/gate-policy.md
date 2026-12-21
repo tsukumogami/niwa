@@ -1719,7 +1719,9 @@ of the `&&` list of simple commands the move is on (`PWD=$Y; cd repo && rm -f
 list ends, or in a list holding a pipeline, the move may have failed and left
 the value as it was. So may a `cd ""`, and a move on a line that defines a
 function named `cd`, `chdir`, `pushd` or `popd`, before the move or after
-it: the function runs in place of the builtin and may not move. `builtin cd`
+it: the function runs in place of the builtin and may not move. In zsh any
+keyed write to the `functions` hash (`functions[cd]=:`, `functions+=(cd
+:)`) counts as such a definition, whatever its key. `builtin cd`
 still sets `PWD`, and so does `command cd` in bash. Once `PWD` is made
 read-only, a move doesn't change it, and `$PWD` after a move is unknown. A
 `PWD=` prefix on a call to a function the line defines counts as an
