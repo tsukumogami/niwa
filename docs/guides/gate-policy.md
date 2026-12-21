@@ -1150,14 +1150,25 @@ one, since the script's own `gh` calls meet that session's own permissions.
 A script's directory may be known only at run time: `sh "$D"/merge-exec.sh`
 is matched by its file name, and a glob there by its file-name part, so
 `sh "$D"/merge*.sh` and `"$D"/m* x` are refused as `sh merge*.sh` and
-`./m* x` are. A script the line wrote before running it holds whatever the
-line put there, so the run is unresolved, whoever holds the script's
+`./m* x` are. A script the line writes holds whatever the line put there, so
+the run is unresolved (`written-script`), whoever holds the script's
 authority: `echo ... > s.sh && sh s.sh`, and the same through a directory
-known only at run time (`> "$D"/s.sh`), matched by file name. A `cp`, `mv`,
-`ln`, `install` or `rsync` onto a listed script's name counts as such a write
-whatever its source, as `cp x merge-exec.sh && sh merge-exec.sh` leaves
-another file under the listed name. No grant lifts either. Run the write and
-the script as separate commands, or name the script without glob characters.
+known only at run time (`> "$D"/s.sh`), matched by file name. A write later
+on the line counts too, so `sh s.sh; echo ... > s.sh` is refused as well. A
+`cp`, `mv`, `ln`, `install` or `rsync` onto a listed script's name counts as
+such a write whatever its source, as `cp x merge-exec.sh && sh merge-exec.sh`
+leaves another file under the listed name. No grant lifts either. Run the
+write and the script as separate commands, or name the script without glob
+characters.
+
+Some writes onto a listed name aren't read as writes yet, and the run after
+them is matched as a plain run of the listed script: a copy or move into a
+directory or a `-t` target (`cp /tmp/x/merge-exec.sh . && sh merge-exec.sh`),
+`rsync` into a directory, `tar -x`, `unzip`, and `git checkout` or `git
+restore` of the file. The same holds for a `dd of=` or `sed -i` target in a
+directory known only at run time, a zsh redirection whose brace expansion
+names the script in such a directory (`> "$D"/merge-exec.s{h,}`), and a write
+through `~` run through `"$HOME"`.
 
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
