@@ -339,9 +339,10 @@ record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
 `HTTP_PROXY` value that carries a user, a password, a query or a fragment (a
 bare `?` or `#` included), with or without a scheme, since a token could ride
 in any of them. Every captured value and path is refused when it holds a
-control character, or a format character such as a bidi control, a
-zero-width character or a byte-order mark, which makes a value read as
-something it isn't. Each pass gets its GitHub token the way a hand-run one does, from
+control character, a format character such as a bidi control, a zero-width
+character or a byte-order mark, which makes a value read as something it
+isn't, or a line or paragraph separator (U+2028, U+2029), which breaks the
+line in a terminal. Each pass gets its GitHub token the way a hand-run one does, from
 `gh auth token`, at the time it runs.
 
 Install and the scheduled pass's preflight share one set of value checks.

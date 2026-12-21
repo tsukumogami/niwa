@@ -79,18 +79,19 @@ func (e *EnvValueError) Error() string {
 }
 
 // CheckNoControl refuses a value or path holding a newline, a NUL or any other
-// control character, or a format character (Unicode category Cf: the bidi
-// controls, zero-width characters and the byte-order mark). A control
-// character could end a line of a unit file or the crontab, or put a terminal
-// escape in front of whoever reads it; a format character makes a value read
-// as something it isn't.
+// control character, a format character (Unicode category Cf: the bidi
+// controls, zero-width characters and the byte-order mark) or a line or
+// paragraph separator (U+2028, U+2029). A control character could end a line
+// of a unit file or the crontab, or put a terminal escape in front of whoever
+// reads it; a format character makes a value read as something it isn't; a
+// separator breaks the line in a terminal.
 func CheckNoControl(name, value string) error {
 	for _, r := range value {
 		if unicode.IsControl(r) {
 			return &EnvValueError{Name: name, Reason: fmt.Sprintf("holds a control character (%U)", r)}
 		}
-		if unicode.Is(unicode.Cf, r) {
-			return &EnvValueError{Name: name, Reason: fmt.Sprintf("holds a format character (%U)", r)}
+		if unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return &EnvValueError{Name: name, Reason: fmt.Sprintf("holds a format or separator character (%U)", r)}
 		}
 	}
 	return nil
