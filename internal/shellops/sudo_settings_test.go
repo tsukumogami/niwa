@@ -39,12 +39,12 @@ func TestSudoSlashWordIsAlsoTheCommand(t *testing.T) {
 	cmd := `printf 'gh pr merge 1' > /tmp/a=b; chmod +x /tmp/a=b; sudo /tmp/a=b ls`
 	found := false
 	for _, op := range Classify(cmd, testOpts()).Operations {
-		if op.Kind == Unresolved && op.Reason == ReasonRunTime {
+		if op.Kind == Unresolved && op.Reason == ReasonWrittenScript {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("Classify(%q) has no run-time operation: the program the line wrote isn't read as sudo's command", cmd)
+		t.Errorf("Classify(%q) has no written-script operation: the program the line wrote isn't read as sudo's command", cmd)
 	}
 }
 
