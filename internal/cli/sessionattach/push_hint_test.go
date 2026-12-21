@@ -25,6 +25,12 @@ func TestPushHint_PastesTheBranchOrNoCommand(t *testing.T) {
 		{"--force", ""},
 		{"a\u200bb", ""},
 		{"a\x1b[2Kb", ""},
+		// git push reads a leading + as a force push (#1613).
+		{"+main", ""},
+		// Not branch names git would make: the record's own check refuses them.
+		{"a..b", ""},
+		{"x.lock", ""},
+		{"a~b", ""},
 	}
 	for _, c := range cases {
 		got := pushHint(c.branch)

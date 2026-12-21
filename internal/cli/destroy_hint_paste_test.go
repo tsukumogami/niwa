@@ -23,8 +23,9 @@ var destroyHintNames = []struct {
 	{"tsuku-3", "niwa destroy tsuku-3"},
 	{"inst;x", "niwa destroy 'inst;x'"},
 	{"a$(b)", "niwa destroy 'a$(b)'"},
-	// destroy would read it as its own flag.
-	{"--force", ""},
+	// destroy would read it as its own flag, so -- comes first (#1613).
+	{"--force", "niwa destroy -- --force"},
+	{"-x;y", "niwa destroy -- '-x;y'"},
 	// Scrubbing drops the zero-width space, so a command would name ab.
 	{"a\u200bb", ""},
 }
