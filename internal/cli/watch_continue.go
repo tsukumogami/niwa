@@ -633,9 +633,10 @@ const (
 // even for a workspace that declares [mcp.servers], but it copies the
 // workspace's [instance.files] verbatim, so a table entry whose destination
 // is .mcp.json puts one in every review: deleting the file lets this review
-// wake, and the next one is refused the same way until the entry goes. A
-// review Create records that copy with no source, so the refusal can't tell
-// it from a file something else wrote, and says both cases in fixed text.
+// wake, and the next one is refused the same way until the entry is taken
+// out and apply runs. A review Create records that copy with no source, so
+// the refusal can't tell it from a file something else wrote, and says both
+// cases in fixed text.
 //
 // .claude/settings.local.json is niwa's own when the instance was
 // provisioned with plugins to pre-warm: `claude plugin install --scope
@@ -655,7 +656,7 @@ const (
 func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
 	recorded := rec.SettingsDigest
 	if _, err := os.Lstat(filepath.Join(inst, reviewMCPConfigRel)); err == nil {
-		return watchDefer(watchDeferSettingsFile, "%[1]s exists in the review instance, and the session would load it; if the workspace's [instance.files] copies %[1]s, every review gets it: declare those servers under [mcp.servers] instead, which ordinary instances keep and a review doesn't, and take the entry out; otherwise delete the file, and a later pass tries the wake again, or, to drop the review, delete it first, then %[2]s",
+		return watchDefer(watchDeferSettingsFile, "%[1]s exists in the review instance, and the session would load it; if the workspace's [instance.files] copies %[1]s, every review gets it: declare those servers under [mcp.servers] instead, which ordinary instances keep and a review doesn't, and take the entry out and apply; otherwise delete the file, and a later pass tries the wake again, or, to drop the review, delete it first, then %[2]s",
 			reviewMCPConfigRel, dismissReviewHint(rec))
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return watchDefer(watchDeferSettingsFile, "%s in the review instance can't be checked", reviewMCPConfigRel)
