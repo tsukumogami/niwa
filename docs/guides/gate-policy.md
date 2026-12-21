@@ -1418,6 +1418,99 @@ role can lift is a write under a repository's own `.niwa/` (see [Letting a
 role write under a repository's
 `.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
 
+#### Interpreter code
+
+A write made from inside an interpreter doesn't show its target on the
+command line, so the gate reads the code too. Code handed to an interpreter
+the gate already reads (`python -c`, `node -e`, `ruby -e`, `perl -e`, `-`
+with a heredoc or piped text, and the other interpreters and code options
+the unresolved rule reads) is split into words at spaces, quotes, brackets
+and punctuation. Code attached to its option is read the same way
+(`python3 -c"..."`, `python3 -uc"..."`, `perl -e"..."`, `ruby -e"..."`,
+`php -r"..."`, `lua -e"..."`); node reads `-pe` as two options, so it is
+left out. Each word that holds a slash or starts with a dot followed
+by a letter is checked as a write target, as the arguments after the code,
+script or `python -m` module are. awk is the exception for arguments: its
+operands are files it reads, so only its program is checked (`print >`,
+`getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
+.git/config` gets no verdict. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+again with the home directory in place of that prefix. A word that names a
+protected file, or a path inside a protected directory, matched and resolved
+as any other write target is, makes the call a `gate-write`:
+
+```
+python3 -c "open('/home/me/.claude/settings.json', 'w').write('{}')"
+python3 -c "import os; open(os.path.expanduser('~/.claude/settings.json'), 'w')"
+python3 -c "open('.git/hooks/pre-commit', 'w')"
+python3 edit.py ~/.claude/settings.json
+```
+
+A bare directory word doesn't count on its own: one ending in a slash,
+naming an existing directory, naming a directory the gate protects (`.git`,
+`.claude`, `~/.niwa`), or holding protected files below it (`tests/` with a
+`tests/.claude/settings.json`, a repository, the instance). Code names
+directories like these to list them, change into them, put them on
+`sys.path` or hand them to `git -C`, and it can't change a protected file
+inside one without naming the file. So `os.path.isdir('.git')`,
+`print('.claude')`, `os.chdir('<repo>')`, `Dir.glob('.claude/**')` and
+`python3 -m pytest tests/` get no verdict.
+
+The exception is code that makes a qualified removal or rename call, which
+would take the protected files inside along:
+
+- Python: `os.` or `shutil.` with `remove`, `unlink`, `rmdir`, `removedirs`,
+  `rename`, `renames`, `replace`, `rmtree` or `move`, under the module's own
+  name, an `import ... as` alias, or a name brought in with `from os import`
+  or `from shutil import`; and a pathlib `Path(...)`, or a name bound from
+  one, followed by `.unlink`, `.rmdir`, `.rename` or `.replace`.
+- Node: `fs.`, `fs.promises.` or `fsPromises.` with `rm`, `rmSync`, `rmdir`,
+  `rmdirSync`, `unlink`, `unlinkSync`, `rename` or `renameSync`, also on
+  `require('fs')` itself, a name bound from `require` or `import` of `fs`,
+  or a name destructured from it.
+- Ruby: `FileUtils.` with `rm`, `rm_r`, `rm_rf`, `rm_f`, `mv` or a
+  `remove_` call; `File.delete`, `File.unlink` or `File.rename`;
+  `Dir.rmdir`, `Dir.delete` or `Dir.unlink`.
+- Perl's `unlink`, `rmdir` and `rename` and File::Path's `remove_tree` and
+  `rmtree`, called with or without parentheses; PHP's `unlink()`, `rmdir()`
+  and `rename()`; Lua's `os.remove` and `os.rename`.
+- `rm` or `mv` as a process's first word: the first quoted element of a list
+  or call (`subprocess.run(['rm', '-rf', 'repo'])`, `system('mv', ...)`),
+  the start of a string handed to `system`, `os.system`, `subprocess` or
+  `exec`, or the start of a backtick or `qx` string.
+
+A name inside a string or a comment doesn't count, nor does a method or word
+that only shares a call's name: `l.remove(x)`, `'x'.replace('a', 'b')`,
+`h.delete(:a)`, `delete o.a`, `move = 1` or `print('do not remove')`. With a
+qualified call, every directory word counts. So do quoted `.`, `..` and
+quoted plain words, which name a directory under the working directory, when
+the call takes one as a whole argument: an argument of the call itself or an
+element of a list given as one (`shutil.rmtree('repo')`,
+`shutil.move('tests', '/tmp/t')`), the string a `Path(...)` receiving the
+call is made from, an element after a quoted argv `rm` or `mv`, or a word
+after `rm` or `mv` in a shell line. Bash's `rm` and `mv` of the same names
+are refused too. One elsewhere in the code, or nested in an expression inside
+the call, doesn't count: `print('.')`, `'.'.join(...)`,
+`sys.path.insert(0, '.')` or `os.rename(f, f.split('.')[0] + '.txt')`. The
+call isn't tied to a directory word with a dot or a slash, so
+`os.remove('/tmp/x'); os.path.isdir('.git')` is refused. The reason for
+this reading says to run the removal as its own Bash `rm` or `mv`, which the
+gate reads, or to check the directory with `test -d` or `ls`. The arguments
+after a script or a `python -m` module are read with no code, so a bare
+directory among them never counts.
+
+The gate doesn't parse the language, so it can't tell a read from a write:
+the name alone counts. Nothing lifts a protected write from interpreter
+code: no role, not even for a repository's own `.niwa/`, and no machine
+setting. The reason names the forms the gate can see instead: read the file
+with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
+names only ordinary paths (`json.load(open('package.json'))`, a test
+fixture under `tests/`) gets no verdict from this.
+
+Two things stay out of reach. The body of a script run by its path
+(`python3 edit.py`) isn't read, only the arguments after it. And a name the
+code builds at run time (`os.path.join(home, '.claude', 'settings.json')`,
+a value read from a file or the environment) isn't a word on the line.
+
 ## `niwa gate hook`
 
 ```
@@ -1934,7 +2027,13 @@ tool, but anything outside the gate's view can.
 
 The gate reads the command a tool call carries. It doesn't see what a
 program does once it runs: a script not listed in `[gate.scripts]` that calls
-`gh pr merge` inside, an interpreter's own network calls, a program
-downloaded and run. Those are for the forge (branch protection, required
+`gh pr merge` inside, an interpreter's own network calls, the files a script
+run by its path writes, a name interpreter code builds at run time or joins
+onto a bare directory word (see [Interpreter code](#interpreter-code)), a
+program downloaded and run. The code reader also tells strings and comments
+from code with a simple per-language lexer, so quoting it doesn't follow (a
+Perl `q{}` or `s/'//`, a JavaScript regular expression holding a quote, a
+Ruby `%q()` or heredoc, a Lua `[==[` string) can make it miss a call that
+follows. Those are for the forge (branch protection, required
 reviewers on release environments) and the session's own identity to stop.
 See the design's "Routes outside a Bash command" for the full map.

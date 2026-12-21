@@ -80,7 +80,24 @@ const (
 	ViaExecSlot      = "exec-slot"      // a string a known command runs (git rebase -x, GIT_SSH_COMMAND, ...)
 	ViaAlias         = "alias"          // an alias defined earlier in the same input
 	ViaNonLiteralDir = "nonliteral-dir" // a file-name match whose directory part isn't literal
+	// ViaInterpreterCode marks a write target named in code handed to an
+	// interpreter, or in an argument after it: the classifier can't tell
+	// whether the code reads or writes it (#1144). The gate counts such a
+	// word only when it names a protected file or a path inside a protected
+	// directory, not a bare directory.
+	ViaInterpreterCode = "interpreter-code"
+	// ViaInterpreterRemoval is ViaInterpreterCode for code that also names a
+	// removal or rename call (rmtree, unlink, rename, FileUtils.rm_rf, ...),
+	// so a bare directory word counts too: removing or renaming the
+	// directory takes the protected files inside it along.
+	ViaInterpreterRemoval = "interpreter-code-removal"
 )
+
+// IsInterpreterVia reports a write target named in interpreter code or an
+// argument after it.
+func IsInterpreterVia(via string) bool {
+	return via == ViaInterpreterCode || via == ViaInterpreterRemoval
+}
 
 // Unresolved reasons, a closed vocabulary.
 const (

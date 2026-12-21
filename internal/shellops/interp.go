@@ -189,7 +189,12 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			continue
 		}
 		if family == "python" && v == "-m" {
-			// python -m module: a module run, not code on the line.
+			// python -m module: a module run, not code on the line. The
+			// arguments after the module name are on the line, and are
+			// read.
+			if i+2 < len(rest) {
+				c.interpreterArgs(rest[i+2:], sc, ViaInterpreterCode)
+			}
 			return
 		}
 		// Short clusters: perl -pe, -lane, -pi.bak, ruby -ne, python -uc.
@@ -198,6 +203,15 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 			cluster := v[1:]
 			if clusterInPlace(family, cluster) {
 				inPlace = true
+			}
+			if body, ok := attachedCode(family, t, cluster); ok {
+				code = append(code, arg{val: body, literal: a.literal})
+				codeGiven = true
+				i++
+				if family == "python" {
+					break
+				}
+				continue
 			}
 			last := cluster[len(cluster)-1]
 			if t.code["-"+string(last)] && !strings.Contains(cluster, ".") {
@@ -239,13 +253,23 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 		}
 	}
 	if codeGiven {
+		if family != "awk" {
+			// awk's operands are files it reads; only its program
+			// (print >, getline, system) can name a file it writes.
+			c.interpreterArgs(operands, sc, removalVia(family, literalVals(code)))
+		}
 		c.readCode(family, code, argvW, sc, via)
 		return
 	}
 	if len(operands) > 0 && !(t.stdinDash && operands[0].literal && operands[0].val == "-") {
-		// A script file: matched by name only; its body is never read.
+		// A script file: matched by name only; its body is never read. The
+		// arguments after it are on the line, and are.
+		c.interpreterArgs(operands[1:], sc, ViaInterpreterCode)
 		c.scriptOperand(operands, argvW, sc, via, true)
 		return
+	}
+	if len(operands) > 0 {
+		c.interpreterArgs(operands[1:], sc, ViaInterpreterCode)
 	}
 	// Code from standard input.
 	if in == nil {
@@ -293,6 +317,7 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 		return
 	}
 	c.step()
+	c.interpreterPaths(family, text, sc, removalVia(family, text))
 	mentions := c.mentions(text)
 	if len(mentions) == 0 {
 		return
@@ -301,6 +326,164 @@ func (c *classifier) readCode(family string, code []arg, argvW []string, sc *sco
 		return
 	}
 	c.unresolved(ReasonInterpreter, mentions, argvW, sc, via)
+}
+
+// interpreterPaths records each path-like word in code handed to an
+// interpreter as a write target the gate checks against its protected paths
+// (#1144). The classifier doesn't parse the language, so it can't tell a
+// read from a write: a protected name alone counts, and an ordinary one
+// comes to nothing. A word is path-like when it holds a slash or starts
+// with ~ or a dot (.claude.json, .gitconfig). A name built at run time
+// (os.path.join(home, ".claude", "settings.json")) isn't seen. Each word
+// charges the step budget, so long code can't buy unbounded path checks.
+// wordVia is removalVia's answer for the code: the gate counts a bare
+// directory word only when the code makes a qualified removal or rename
+// call. Then a quoted ., .. or plain word (repo, tests) that the call takes
+// as a whole argument (removalWords) is recorded too, so a directory named
+// that way under the working directory is checked; one elsewhere in the code
+// ('.'.join, print('.')) isn't.
+func (c *classifier) interpreterPaths(family, text string, sc *scope, wordVia string) {
+	seen := map[string]bool{}
+	for start := 0; start < len(text); {
+		end := start
+		for end < len(text) && !isCodeDelimiter(rune(text[end])) {
+			end++
+		}
+		w, after := text[start:end], byte(0)
+		if start > 0 {
+			after = text[start-1]
+		}
+		start = end + 1
+		// A word right after ) or ] is a method or property (.write),
+		// not a file name.
+		if w == "" || seen[w] || !pathLike(w) || w[0] == '.' && (after == ')' || after == ']') {
+			continue
+		}
+		seen[w] = true
+		if !c.step() {
+			return
+		}
+		c.addInterpreterPath(w, sc, wordVia)
+	}
+	if wordVia != ViaInterpreterRemoval {
+		return
+	}
+	for _, s := range removalWords(family, text) {
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		if !c.step() {
+			return
+		}
+		c.addWrite(s, sc, wordVia)
+	}
+}
+
+// literalVals joins the values of the literal arguments in args, the code
+// removalVia reads for the arguments after it.
+func literalVals(args []arg) string {
+	var b strings.Builder
+	for _, a := range args {
+		if a.literal {
+			b.WriteString(a.val)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+// attachedCode returns the code a short option cluster carries after its
+// code letter (python -c"...", -uc"...", perl -e"...", ruby -e"...",
+// php -r"...", lua -e"..."), as those interpreters read the rest of the
+// cluster. ok is false when the cluster has no code letter, or a value
+// letter (-W, -I, -r, perl's -i) or python's -m comes first, or the code
+// letter ends the cluster and its code is the next word. Node is left out:
+// it reads -pe as -p and -e, not -p with code "e".
+func attachedCode(family string, t interpOpts, cluster string) (string, bool) {
+	switch family {
+	case "python", "perl", "ruby", "php", "lua":
+	default:
+		return "", false
+	}
+	stops := clusterValueOpts[family]
+	for j := 0; j < len(cluster); j++ {
+		ch := cluster[j : j+1]
+		if t.code["-"+ch] {
+			if body := cluster[j+1:]; body != "" {
+				return body, true
+			}
+			return "", false
+		}
+		if t.value["-"+ch] || strings.Contains(stops, ch) ||
+			(family == "perl" || family == "ruby") && ch == "i" ||
+			family == "python" && ch == "m" {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// homePrefixes are the ways code names the home directory at the start of
+// a path: ~ (Python's expanduser, Ruby's File.expand_path) and $HOME inside
+// a Perl, Ruby or PHP string.
+var homePrefixes = []string{"~/", "$HOME/", "${HOME}/"}
+
+// addInterpreterPath records w as an interpreter-code write target with
+// via, and again with a leading home prefix read as the home directory,
+// when the line's home is known.
+func (c *classifier) addInterpreterPath(w string, sc *scope, via string) {
+	c.addWrite(w, sc, via)
+	for _, pre := range homePrefixes {
+		if rest, ok := strings.CutPrefix(w, pre); ok {
+			if home, known := c.homeDir(sc); known {
+				c.addWrite(path.Join(home, rest), sc, via)
+			}
+			return
+		}
+	}
+}
+
+// interpreterArgs records the literal arguments given after an
+// interpreter's code or script that are path-like, as interpreterPaths
+// does for the code, with via: removalVia's answer for the code, or
+// ViaInterpreterCode after a script or module, whose body isn't read. After
+// code making a removal or rename call, a plain word, . or .. counts too.
+func (c *classifier) interpreterArgs(args []arg, sc *scope, via string) {
+	for _, a := range args {
+		if a.literal && (pathLike(a.val) || via == ViaInterpreterRemoval && quotedDirWord.MatchString(a.val)) {
+			if !c.step() {
+				return
+			}
+			c.addInterpreterPath(a.val, sc, via)
+		}
+	}
+}
+
+// isCodeDelimiter reports a character that ends a path-like word in code:
+// space, quotes, brackets and the punctuation code puts around a string.
+func isCodeDelimiter(r rune) bool {
+	switch r {
+	case '\'', '"', '`', '(', ')', '[', ']', '{', '}', ',', ';', '=', '+', '<', '>', '|', '&', '*', '!', '?', ':', '\\':
+		return true
+	}
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
+}
+
+// pathLike reports a word that may name a file: it holds a slash, or starts
+// with a dot followed by a letter. A word that is only dots and slashes
+// names nothing the gate protects by itself.
+func pathLike(w string) bool {
+	if strings.Trim(w, "./") == "" {
+		return false
+	}
+	switch {
+	case strings.Contains(w, "/"):
+		return true
+	case len(w) > 1 && w[0] == '.' && (w[1] >= 'a' && w[1] <= 'z' || w[1] >= 'A' && w[1] <= 'Z'):
+		return true
+	}
+	return false
 }
 
 var (

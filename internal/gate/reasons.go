@@ -75,6 +75,15 @@ const (
 	// it could lift another way. With "gate-write: " and the longest stop it
 	// must fit MaxReason.
 	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, in the role's entries"
+	// reasonGateWriteInterpreter is for a protected path named in code
+	// handed to an interpreter or in an argument after it. The gate can't
+	// tell a read from a write there, and nothing lifts it, so it names the
+	// forms it can see.
+	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument after it names the gate's own files, and the gate can't tell a read from a write there; nothing lifts that: read the file with cat, jq or git config, or write it with the edit tools so the gate sees the path"
+	// reasonGateWriteInterpreterRemoval is for code making a qualified
+	// removal or rename call that names a path which is or holds the gate's
+	// own files.
+	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code makes a removal or rename call and names a path that is or holds the gate's own files; nothing lifts that: run the removal as its own Bash rm or mv, or check the directory with test -d or ls"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
