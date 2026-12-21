@@ -6,16 +6,17 @@ import (
 	"testing"
 )
 
-// dirLinkFixture is protectFixture with lk2, at the top, and build/a/cl,
-// below the first level of build, both symbolic links to .claude. src holds
-// names .claude has no file of: settings.local.json and hooks/x.sh.
+// dirLinkFixture is protectFixture with lk2 and -, at the top, and
+// build/a/cl, below the first level of build, all symbolic links to .claude.
+// src holds names .claude has no file of: settings.local.json and
+// hooks/x.sh.
 func dirLinkFixture(t *testing.T) PathEnv {
 	t.Helper()
 	env, inst := protectFixture(t)
 	for _, p := range []string{"build/a/b.o", ".claude/settings.json", "src/settings.local.json", "src/hooks/x.sh", "src/main.go"} {
 		writeFile(t, filepath.Join(inst, filepath.FromSlash(p)), "x\n")
 	}
-	for _, l := range []string{"lk2", "build/a/cl"} {
+	for _, l := range []string{"lk2", "-", "build/a/cl"} {
 		if err := os.Symlink(filepath.Join(inst, ".claude"), filepath.Join(inst, filepath.FromSlash(l))); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +93,12 @@ func TestCommandDirectoryOptions(t *testing.T) {
 		{`env -C .claude sh -c 'echo x > settings.json'`, `(cd .claude && sh -c 'echo x > settings.json')`},
 		{`env -C repo sed -i s/a/b/ ../.claude/settings.json`, `(cd repo && sed -i s/a/b/ ../.claude/settings.json)`},
 		{`env -C lk2 rm -f settings.json`, `(cd lk2 && rm -f settings.json)`},
+		// env and sudo chdir to the name as given: - is a directory, not
+		// OLDPWD.
+		{`env -C - rm -f settings.json`, `(cd ./- && rm -f settings.json)`},
+		{`env --chdir=- rm -f settings.json`, `(cd ./- && rm -f settings.json)`},
+		{`cd repo && cd .. && env -C - rm -f settings.json`, `(cd ./- && rm -f settings.json)`},
+		{`sudo -D - rm -f settings.json`, `(cd ./- && sudo rm -f settings.json)`},
 		{`sudo -D .claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
 		{`sudo --chdir=.claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
 		{`sudo --chdir .claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
