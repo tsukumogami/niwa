@@ -355,6 +355,12 @@ func TestConditionalAssignmentsDontOutliveTheirBranch(t *testing.T) {
 		{name: "or after and", cmd: `X=gh; ls && X=foo || "$X" y 1`, want: all},
 		{name: "default", cmd: `ls; : "${X:=foo}"; "$X" y 1`, want: all},
 		{name: "background", cmd: `ls; X=foo & "$X" y 1`, want: all},
+		// zsh runs a pipeline's last stage in this shell, bash doesn't.
+		{name: "last stage", cmd: `X=foo; true | X=gh; ls; "$X" y 1`, want: all},
+		{name: "last stage group", cmd: `X=foo; ls; true | { [ -f y ]; X=gh; }; "$X" y 1`, want: all},
+		// POSIX lets a prefix on a function call outlast the call.
+		{name: "prefix on a function call", cmd: `f() { ls; }; X=foo; X=gh f; "$X" y 1`, want: all},
+		{name: "last stage in a branch", cmd: `X=foo; if [ -f y ]; then true | X=gh; fi; ls; "$X" y 1`, want: all},
 		// Inside the branch the assignment ran, and one after the branch
 		// settles the value.
 		{name: "inside the branch", cmd: `if [ -n "$S" ]; then ls; X=gh; $X pr merge 1; fi`, want: "pr-merge"},
