@@ -1161,14 +1161,31 @@ leaves another file under the listed name. No grant lifts either. Run the
 write and the script as separate commands, or name the script without glob
 characters.
 
-Some writes onto a listed name aren't read as writes yet, and the run after
-them is matched as a plain run of the listed script: a copy or move into a
-directory or a `-t` target (`cp /tmp/x/merge-exec.sh . && sh merge-exec.sh`),
-`rsync` into a directory, `tar -x`, `unzip`, and `git checkout` or `git
-restore` of the file. The same holds for a `dd of=` or `sed -i` target in a
-directory known only at run time, a zsh redirection whose brace expansion
-names the script in such a directory (`> "$D"/merge-exec.s{h,}`), and a write
-through `~` run through `"$HOME"`.
+A copy, move or link into a directory, or into a `-t` or
+`--target-directory` one, writes a listed name there when a source has it
+(`cp /tmp/x/merge-exec.sh . && sh merge-exec.sh`), and so does `rsync` into a
+directory. A source the gate can't name, or a glob that could match a listed
+name, counts as one. A recursive copy (`-r`, `-R`, `-a`), a move or a link
+brings a whole directory, so any listed name below where it lands counts
+(`cp -r /tmp/x d && sh d/merge-exec.sh`), and `rsync -R` counts anywhere in
+the destination. `tar -x` and `unzip` write any listed name below the
+directory they extract into (`-C`, `--directory`, `-d`, or the working
+directory), whatever members they name, since the gate doesn't read the
+archive. One that may extract outside it (`tar -P`, `unzip -:`) or that the
+gate can't read counts anywhere. `git checkout` and `git restore` of a path
+write any listed name at or below it (`git checkout other -- .`); `git restore
+--staged` alone writes no file. A `dd of=` or `sed -i` target and a zsh
+redirection whose brace expansion names the script (`> "$D"/merge-exec.s{h,}`),
+in a directory known only at run time, count by file name. A write through `~`
+run through `"$HOME"` counts, as the two are the same directory.
+
+Some writes onto a listed name still aren't read as writes, and the run after
+them is matched as a plain run of the listed script: a copy into a directory
+known only at run time (`cp /tmp/x/merge-exec.sh "$D"/`), since `cp
+merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script away and must stay
+a plain run; a branch switch (`git checkout other`, `git switch`), `git reset
+--hard`, `git merge`, `git pull`, `git stash`, `git apply` and `patch`; and
+other archive programs (`7z`, `cpio`, `ditto`, `pax`).
 
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
