@@ -997,8 +997,8 @@ glob_writes = ["public/*/node_modules"]
 ```
 
 A session dispatched with `--role deps` (or bound at an instance root with it
-through `[[instance_roles]]`) then runs `rm -rf public/niwa/node_modules/**/cache`,
-and `niwa gate explain` reports it as `none` with rule `role:deps` and a
+through `[[instance_roles]]`) then runs `cd public/niwa/node_modules && rm -rf
+**/cache`, and `niwa gate explain` reports it as `none` with rule `role:deps` and a
 reason naming the entry. The verdict log records it.
 
 An entry is a directory relative to the instance root, `/`-separated. `*`
@@ -1032,33 +1032,45 @@ lifts them:
 - a glob whose expansion, in the part the gate read before it went over,
   met a `.niwa`, `.claude`, `.git`, `.mcp.json`, `.niwa-launch` or lineage
   name, or a symbolic link to a protected path. So with the entry
-  `public/niwa`, `rm -rf public/niwa/**/cache` is refused, since the
+  `public/niwa`, `cd public/niwa && rm -rf **/cache` is refused, since the
   checkout's `.git` is read first. A link elsewhere that the glob's last
   name matches, such as a `.bin` entry in `node_modules`, is fine: `rm` takes
   a link at the last name away by its name. A link anywhere else stops the
   lift, by the shape and line rules below.
 
-Only one shape of glob is lifted: the directory it starts in, then at most
-one component that is `**` alone, then the last name, glob or literal, as in
-`node_modules/**/cache`, `node_modules/**/*.x`, `node_modules/**` and
-`node_modules/*.log`. A component before the last name that is anything
-else may stand for a link to somewhere the gate never read, so these aren't
-lifted: a `*` or a literal name there (`node_modules/*/*.x`,
-`node_modules/**/sub/cache`), a second `**`, zsh's `***`, a `**` inside a
-longer word (`d**`), a trailing `/` or `/.` (which makes `rm` follow a link at
-the last name), a zsh glob qualifier (`(N)`, `(@)`) and an extended glob.
-Write `node_modules/**/*.x` where `node_modules/*/*.x` was meant. Where bash's
-`globstar` is off, which the gate can't tell, `**` is `*`, so a `**` before
-the last name is lifted only while every symbolic link directly in the
-directory the glob starts in leads to a directory below it, as pnpm's links
-do.
+Only two shapes of glob are lifted. One is the directory it starts in, then
+the last name, glob or literal: `node_modules/*.log` or `node_modules/**`.
+The other is a `**` that is the glob's first component, then the last name,
+run from the directory the entry names: `cd node_modules && rm -rf
+**/cache`, or `rm -rf **/*.x` there. A `**` before the last name anywhere
+else isn't lifted, `node_modules/**/cache` and `./**/cache` included: bash's
+`globstar` counts a symbolic link to a directory as one of the directories
+`**` matches, without going into it, and then opens it to find the last name,
+which follows the link to wherever it leads. bash leaves such links out only
+when every directory component of the glob is `**`. The line is read as
+either shell may run it, so this holds under zsh too, whose `**/` follows no
+link. So `cd` into the directory and write `**/name`. A `**` as the last
+name is lifted: it matches a link without opening it, and `rm` removes the
+link itself. A component before the last name that is anything else may
+also stand for a link to somewhere the gate never read, so these aren't
+lifted: a `*` or a literal name there (`node_modules/*/*.x`, `**/sub/cache`),
+a second `**`, zsh's `***`, a `**` inside a longer word (`d**`), a trailing
+`/` or `/.` (which makes `rm` follow a link at the last name), a zsh glob
+qualifier (`(N)`, `(@)`) and an extended glob. Write `**/*.x` from the
+directory where `node_modules/*/*.x` was meant. Where bash's `globstar` is
+off, which the gate can't tell, `**` is `*`, so a `**` before the last name
+is lifted only while every symbolic link directly in the directory the glob
+starts in leads to a directory below it, as pnpm's links do.
 
 Nor is a removal lifted on a line that may make a link or run another `rm`:
 the line rule for reading a removal by name (under protected paths) applies.
-So `ln -s ... node_modules/x/y; rm -rf node_modules/**/cache`, `git checkout x
-&& rm ...`, `tar xf a.tar; rm ...`, `cp`, `mv`, `rsync`, `unzip`, a script, a
-function or `eval` on the same line keep the removal refused. Run the
-removal on a line of its own.
+So `ln -s ... node_modules/x/y; cd node_modules && rm -rf **/cache`, `git
+checkout x && rm ...`, `tar xf a.tar; rm ...`, `cp`, `mv`, `rsync`, `unzip`, a
+script, a function, `eval`, or a `set` that writes zsh's `path` array (`set
+-A path ...`) or turns on an option the gate doesn't know to be harmless
+(`set -o globstarshort`) on the same line keep the removal refused. `set -e`,
+`set -u`, `set -x` and `set -o pipefail` don't. Run the removal on a line of
+its own.
 
 A `writes` entry never lifts a glob, and a `glob_writes` entry lifts nothing
 but these removals.
@@ -1069,8 +1081,8 @@ gate didn't read.** Past the bounds the gate stops looking, so a `.git` or
 is removed with the rest when the glob reaches it. The shape rule above keeps
 the glob from going through a link there, but not from what sits in those
 directories. The gate reads `*` and `**` as the shells do by default, not
-matching a name that starts with a dot, so `rm -rf node_modules/**/cache`
-reaches no `.git` there; with bash's `dotglob` or `GLOBIGNORE` set (setting
+matching a name that starts with a dot, so `rm -rf **/cache` from
+`node_modules` reaches no `.git` there; with bash's `dotglob` or `GLOBIGNORE` set (setting
 `GLOBIGNORE` turns on dot matching as `dotglob` does), or zsh's `GLOB_DOTS`, it
 can. List only trees whose contents a tool rebuilds, such as dependency or
 build output directories, never a tree that may hold a checkout or a
