@@ -3440,6 +3440,24 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
 		c.argv0Given = true
 	}
+	if dir != nil && slices.ContainsFunc(rest[i:], func(a arg) bool { return a.glob }) {
+		// The shell expands a glob in its own directory, before the
+		// command moves, and the command takes the names it gives in the
+		// new one. The command is read where the shell is, and the
+		// commands that reading records name the directory their glob
+		// operands' names land in (NamesIn), for the gate to join. It is
+		// read in that directory too, below, as its other words are.
+		here := c.copy(sc)
+		from := len(c.cmds)
+		c.dispatch(rest[i:], nil, here, depth, via, in)
+		if moved := c.inDir(sc, dir); moved.dirKnown && here.dirKnown {
+			for k := from; k < len(c.cmds); k++ {
+				if c.cmds[k].Via == via && c.cmds[k].Dir == here.dir {
+					c.cmds[k].NamesIn = moved.dir
+				}
+			}
+		}
+	}
 	sc = c.inDir(sc, dir)
 	if base == "sudo" && sudoRunsAShell(rest[:i]) {
 		if text, at, ok := c.sudoShellText(rest[i:]); ok && text != "" {
@@ -4786,7 +4804,7 @@ func (c *classifier) unplacedWrites(text string, d dialect, words []arg, sc *sco
 			if a.val == "" || !a.literal && !a.glob {
 				continue
 			}
-			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix}
+			t := WriteTarget{Path: fillMatch(w.Path, a.val), Dir: fillDir(w.Dir, a.val), Via: w.Via, Removes: w.Removes, NameIn: fillDir(w.NameIn, a.val), Name: w.Name, NameOwn: w.NameOwn, NameSuffix: w.NameSuffix, NameRel: w.NameRel}
 			if !c.step() || !c.grow(0, len(t.Path)+len(t.Dir)+len(t.NameIn)) {
 				return
 			}

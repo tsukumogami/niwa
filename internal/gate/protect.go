@@ -407,8 +407,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			if !over && len(matches) == 0 && w.Name == "" {
 				matches = []string{unescapeGlob(w.Path)}
 			}
-			if w.Name != "" {
-				matches, e.Cwd = namesIn(w, matches), env.Cwd
+			if w.Name != "" || w.NameRel {
+				matches, e.Cwd = namesIn(w, matches, e.Cwd), env.Cwd
 			}
 			for _, m := range matches {
 				if hit {
@@ -510,6 +510,12 @@ func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.Write
 	harmless, kept := map[string]bool{}, map[shellops.WriteTarget]bool{}
 	named = map[shellops.WriteTarget]bool{}
 	for _, w := range ws {
+		if w.NameRel {
+			// Its names may reach below NameIn (**/x), so the directory
+			// alone can't make it harmless: each name is judged.
+			out = append(out, w)
+			continue
+		}
 		if dir := w.NameIn; dir != "" {
 			dirOK, asked := harmless[dir]
 			if !asked {
@@ -539,11 +545,25 @@ func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.Write
 	return out, named
 }
 
-// namesIn returns what w, a target with a Name, writes in its NameIn for each
-// of the paths its glob gives.
-func namesIn(w shellops.WriteTarget, paths []string) []string {
+// namesIn returns what w, a target with a Name or NameRel, writes in its
+// NameIn for each of the paths its glob gives, expanded in cwd.
+func namesIn(w shellops.WriteTarget, paths []string, cwd string) []string {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
+		if w.NameRel {
+			rel := p
+			if filepath.IsAbs(p) {
+				r, err := filepath.Rel(cwd, p)
+				if err != nil {
+					// Not below cwd: the name is unknown, so the directory
+					// itself stands for it.
+					r = "."
+				}
+				rel = r
+			}
+			out = append(out, joinRaw(w.NameIn, rel))
+			continue
+		}
 		name := filepath.Base(p)
 		stem := strings.TrimSuffix(name, filepath.Ext(name))
 		out = append(out, joinRaw(w.NameIn, strings.NewReplacer("{/.}", stem, "{/}", name).Replace(w.Name)))
@@ -719,6 +739,11 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 				continue
 			}
 			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes})
+			if c.NamesIn != "" && !filepath.IsAbs(c.Patterns[i]) {
+				// The command runs elsewhere: the names the pattern gives
+				// in Dir are written there too.
+				out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Removes: removes, NameIn: c.NamesIn, NameRel: true})
+			}
 		}
 	}
 	return out
