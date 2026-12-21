@@ -89,6 +89,13 @@ func (st *store) wantConfig() []byte {
 // creation, and the unit keeps. git init isn't used, so no template is
 // copied in.
 func (e *Env) newStore() (*store, error) {
+	return e.newStoreAs("store-")
+}
+
+// newStoreAs is newStore with the store's name prefix: "store-" for a store
+// one unit uses and removes, "shared-" for one the pass keeps for later
+// units (shared.go).
+func (e *Env) newStoreAs(prefix string) (*store, error) {
 	if e.Scratch == nil {
 		if e.ScratchErr != nil {
 			return nil, fmt.Errorf("scratch directory unusable: %v", e.ScratchErr)
@@ -102,7 +109,7 @@ func (e *Env) newStore() (*store, error) {
 	e.Scratch.storeSeq++
 	n := e.Scratch.storeSeq
 	e.Scratch.mu.Unlock()
-	st := &store{dir: filepath.Join(e.Scratch.Dir, "store-"+strconv.Itoa(n)), e: e}
+	st := &store{dir: filepath.Join(e.Scratch.Dir, prefix+strconv.Itoa(n)), e: e}
 	if err := os.Mkdir(st.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating the scratch store: %w", err)
 	}

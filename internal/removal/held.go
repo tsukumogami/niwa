@@ -127,7 +127,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	}
 	var storeErrs []string
 	if len(pending) > 0 && len(answers) > 0 {
-		held, errs := e.heldInStore(ctx, st, t, o, answers, commitsOf(pending))
+		held, errs := e.heldInStore(ctx, t, o, answers, commitsOf(pending))
 		storeErrs = errs
 		var still []ref
 		for _, rf := range pending {
@@ -332,26 +332,23 @@ func (e *Env) remoteRefs(ctx context.Context, st *store, url string) (lsRemoteRe
 }
 
 // heldInStore runs the checks that read objects, all of them in scratch
-// stores: it fetches the commits of every proof remote's tips into st, holds
-// each pending commit that is an ancestor of one, then, for the rest, fetches
-// each default branch whole into a second store, brings the rest in from the
-// unit as a pack and holds each one merge-tree finds merged by content.
+// stores: it has the commits of every proof remote's tips fetched into one,
+// holds each pending commit that is an ancestor of one, then, for the rest,
+// has each default branch fetched whole into a second store, brings the rest
+// in from the unit as a pack and holds each one merge-tree finds merged by
+// content. Either store may be one an earlier unit of the pass fetched from
+// the same remotes for the same ids (shared.go).
 // It returns the commits it found held and why any step couldn't run, which
 // keeps.
-func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOpts, answers []proofAnswer, pending []string) (map[string]bool, []string) {
+func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers []proofAnswer, pending []string) (map[string]bool, []string) {
 	held := map[string]bool{}
-	var errs []string
-	for _, a := range answers {
-		err := st.fetchCommits(ctx, a.pr.url, wantsOf(a.refs))
-		switch {
-		case errors.Is(err, errStoreCap), errors.Is(err, errStoreUnusable):
-			// The fetch was killed; nothing the store holds is trusted to
-			// be complete, so nothing is held through it.
-			return map[string]bool{}, append(errs, "scratch store unusable: "+err.Error())
-		case err != nil:
-			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its history: %v", err)))
-		}
+	// The commits of every listed ref, fetched from each proof remote: the
+	// pass's kept store when an earlier unit fetched the same (shared.go).
+	st, done, errs, failed := e.ancestryStore(ctx, answers)
+	if failed {
+		return held, errs
 	}
+	defer done()
 
 	ids := append([]string(nil), pending...)
 	for _, a := range answers {
@@ -401,43 +398,35 @@ func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOp
 	// merge by content runs in a second store that holds each default
 	// branch's whole history and nothing else: the only history merge-tree
 	// reads besides the unit's own commits, which packInto brings in. It is
-	// fetched only now, when some commit is left that ancestry didn't hold.
-	cst, err := e.newStore()
-	if err != nil {
-		return held, append(errs, "scratch store unusable: "+err.Error())
-	}
-	defer cst.remove()
-	for _, a := range answers {
-		var want []string
+	// fetched only now, when some commit is left that ancestry didn't hold,
+	// or is the pass's kept one, put back after this unit's use (shared.go).
+	wants := make([][]string, len(answers))
+	for i, a := range answers {
 		for _, r := range a.refs {
 			if r.Name == "HEAD" && types[r.OID] == "commit" {
-				want = append(want, r.OID)
-			}
-		}
-		err := cst.fetch(ctx, a.pr.url, want)
-		switch {
-		case errors.Is(err, errStoreCap):
-			return held, append(errs, "scratch store unusable: "+err.Error())
-		case err != nil:
-			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
-		}
-	}
-	if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
-		return held, append(errs, "scratch store unusable: "+err.Error())
-	}
-	for _, c := range rest {
-		for _, d := range defaults {
-			merged, err := cst.mergedByContent(ctx, d, c)
-			if err != nil {
-				errs = append(errs, "scratch store unusable: "+err.Error())
-				break
-			}
-			if merged {
-				held[c] = true
-				break
+				wants[i] = append(wants[i], r.OID)
 			}
 		}
 	}
+	e.withContentStore(ctx, answers, wants, &errs, func(cst *store) {
+		if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
+			errs = append(errs, "scratch store unusable: "+err.Error())
+			return
+		}
+		for _, c := range rest {
+			for _, d := range defaults {
+				merged, err := cst.mergedByContent(ctx, d, c)
+				if err != nil {
+					errs = append(errs, "scratch store unusable: "+err.Error())
+					break
+				}
+				if merged {
+					held[c] = true
+					break
+				}
+			}
+		}
+	})
 	return held, errs
 }
 
