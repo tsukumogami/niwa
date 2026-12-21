@@ -843,7 +843,9 @@ can prove it: it runs as your user, and the `CLAUDE_CODE_SESSION_ID` in the
 environment it started with is the review's session id. niwa reads that
 environment from `/proc/<pid>/environ` on Linux and through the
 `KERN_PROCARGS2` sysctl on macOS. A process's name, working directory or
-parent never counts. Discard doesn't wait for any other process in the
+parent never counts. A process that is already exiting counts as gone:
+Linux refuses even its own user's read of an exiting process's environment,
+and niwa tells that refusal apart by the exit flag in `/proc/<pid>/stat`. Discard doesn't wait for any other process in the
 instance (another session's, one with no session id, another user's, or one
 whose environment can't be read); the rule keeps the instance for it as
 before, and discard prints a line naming the process and why it didn't
