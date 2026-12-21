@@ -1812,6 +1812,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		case w.glob && !strings.Contains(w.val, NonLiteral):
 			if could := c.globCouldBe(w.pattern()); len(could) > 0 {
 				c.unresolved(ReasonGlobWord, could, words(argv), sc, nameVia)
+				// It may expand to an unlisted program too, read as any
+				// unknown command is.
+				c.catchAll(argv, words(argv), sc, nameVia)
 				return
 			}
 			// A glob that can match no gated program, shell, wrapper,
