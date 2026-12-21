@@ -209,6 +209,10 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// readPWD and pwdUnsure are readHome and homeUnsure for $PWD (withPWD,
+	// noteHome).
+	readPWD   bool
+	pwdUnsure bool
 	// funcBodies holds the body of each function the line defines, as last
 	// defined, and funcFed the bodies being walked again for a call that
 	// reads standard input (feedFunc). funcFedWith holds each input and
@@ -1030,10 +1034,10 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	// Text a command runs (eval, alias text, a trap) isn't part of the
 	// && list that command is on: its own moves aren't the list's.
-	// Nor is it a path on the line, where $HOME is read.
-	outerChain, outerHome := c.chain, c.readHome
-	c.chain, c.readHome = nil, false
-	defer func() { c.chain, c.readHome = outerChain, outerHome }()
+	// Nor is it a path on the line, where $HOME and $PWD are read.
+	outerChain, outerHome, outerPWD := c.chain, c.readHome, c.readPWD
+	c.chain, c.readHome, c.readPWD = nil, false, false
+	defer func() { c.chain, c.readHome, c.readPWD = outerChain, outerHome, outerPWD }()
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
@@ -1364,6 +1368,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.DplIn:
 			// Standard input from another descriptor: stmtStdin.
@@ -1381,6 +1386,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.noteContentBase(info.base, pickVia(via, info.via))
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, s, sc, depth, via)
 			}
 		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrIn:
 			// Here-documents, here-strings and input files: stmtStdin.
@@ -3747,6 +3753,9 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	}
 	if c.readHome && name == "HOME" {
 		return c.homeDir(sc)
+	}
+	if c.readPWD && name == "PWD" {
+		return c.pwdDir(sc)
 	}
 	return "", false
 }

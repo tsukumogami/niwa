@@ -36,6 +36,11 @@ func plainName(p *syntax.ParamExp) (string, bool) {
 
 // isHome reports a plain $HOME or ${HOME}, or one alone in double quotes.
 func isHome(p syntax.WordPart) bool {
+	return isVar(p, "HOME")
+}
+
+// isVar reports a plain $name or ${name}, or one alone in double quotes.
+func isVar(p syntax.WordPart, name string) bool {
 	if q, ok := p.(*syntax.DblQuoted); ok && !q.Dollar && len(q.Parts) == 1 {
 		p = q.Parts[0]
 	}
@@ -43,20 +48,25 @@ func isHome(p syntax.WordPart) bool {
 	if !ok {
 		return false
 	}
-	name, plain := plainName(x)
-	return plain && name == "HOME"
+	n, plain := plainName(x)
+	return plain && n == name
 }
 
 // usesHome reports whether a word holds a plain $HOME, quoted or not.
 func usesHome(words ...*syntax.Word) bool {
+	return usesVar("HOME", words...)
+}
+
+// usesVar reports whether a word holds a plain $name, quoted or not.
+func usesVar(name string, words ...*syntax.Word) bool {
 	for _, w := range words {
 		for _, p := range w.Parts {
-			if isHome(p) {
+			if isVar(p, name) {
 				return true
 			}
 			if q, ok := p.(*syntax.DblQuoted); ok {
 				for _, in := range q.Parts {
-					if isHome(in) {
+					if isVar(in, name) {
 						return true
 					}
 				}
@@ -277,11 +287,15 @@ func homeSource(call *syntax.CallExpr) bool {
 // doesn't follow the name: a word naming a variable only once it is expanded
 // or unquoted (export "HOME=/x", declare "$n=/x"), or eval of run-time text.
 // From then on $HOME isn't read. It changes nothing else: a ~ reads as it
-// did.
+// did. The same goes for PWD and $PWD (pwdUnsure).
 func (c *classifier) noteHome(word string) {
 	name, _, _ := strings.Cut(word, "=")
-	if name == "HOME" || !isName(name) && (strings.Contains(name, "HOME") || strings.Contains(name, NonLiteral)) {
+	unnamed := !isName(name) && strings.Contains(name, NonLiteral)
+	if name == "HOME" || unnamed || !isName(name) && strings.Contains(name, "HOME") {
 		c.homeUnsure = true
+	}
+	if name == "PWD" || unnamed || !isName(name) && strings.Contains(name, "PWD") {
+		c.pwdUnsure = true
 	}
 }
 
@@ -298,7 +312,7 @@ func (c *classifier) noteHomeNames(argv []arg) {
 	if base == "eval" {
 		for _, a := range argv[1:] {
 			if !a.literal {
-				c.homeUnsure = true
+				c.homeUnsure, c.pwdUnsure = true, true
 			}
 		}
 		return
