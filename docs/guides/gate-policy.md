@@ -1225,7 +1225,12 @@ a redirect and read `10<<<x` as the word `10` and a here-string on standard
 input. The word is one of the command's, in its place among them, so
 `cat 10<<<'echo hi' | sh` is `cat 10 <<<'echo hi' | sh` there: cat prints
 the file `10`, which the gate can't read, and the line is unresolved, while
-`sh 10<<<'echo hi'` runs the file `10` and reads none, as `sh 10` does. So it
+`sh 10<<<'echo hi'` runs the file `10` and reads none, as `sh 10` does. With
+no other word the number is the command: `10<<<'gh pr merge 1'` calls `10`,
+so after `10() { sh; }` it counts as the merge there, as
+`10() { sh; }; 10 <<<'gh pr merge 1'` does, and with no such function it reads
+none. A group's or loop's redirects stay redirects: `{ ls; } 10>&1` reads
+none. So it
 counts in the zsh reading of the line and in text zsh runs. In text sh, dash,
 ash, posh, ksh, mksh or yash runs, and in text a shell the gate can't name
 runs, it counts as both: the line is read as bash reads it, with the input
@@ -1506,6 +1511,21 @@ Some examples, not a full list:
 - one whose target is a variable, after a `cd` to a `$HOME` directory;
 - one to an item of a `for` loop;
 - one in an alias.
+
+A plain `$PWD` or `${PWD}`, in double quotes or not, is read as the
+directory the line is in, where niwa follows it, in a redirect target and an
+operand a command writes, and nowhere else. So `rm -f "$PWD"/.claude/settings.json`
+and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
+written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
+written-out glob is. It's read under the rule `~+` follows, and only while
+nothing since the last `cd` niwa followed (a sourced file, `eval` text, a
+trap handler) may have moved the shell. After a `PWD=` assignment, the
+value assigned is read, as for any variable. In text a shell or another
+program runs, in a function body, under a `PWD=` prefix on the same command,
+and after a `cd` niwa can't follow, `$PWD` stays a variable niwa doesn't
+know, and so does `$OLDPWD` everywhere. A role's `writes` entry never lifts
+a write through `$PWD`, since it isn't one fixed word: write the path out,
+relative or in full, to have the entry lift it.
 
 The gate expands a glob a command writes through and checks each match, up to
 1,000 matches and 10,000 directory entries. A redirect's glob target
