@@ -47,13 +47,17 @@ func TestZshArgvAssignment(t *testing.T) {
 		{`f() { [ -t 0 ] && 1=x; rm -f "$1"; }; f .claude/settings.json`, `f() { [ -t 0 ] && set -- x; rm -f "$1"; }; f .claude/settings.json`},
 		{`f() { [ -t 0 ] && argv=(x); rm -f "$1"; }; f .claude/settings.json`, `f() { [ -t 0 ] && set -- x; rm -f "$1"; }; f .claude/settings.json`},
 	})
+	// The line is read as bash too, where argv is an ordinary array and
+	// 1=x runs a command: a parameter one of these sets was a word bash
+	// leaves in place, so only rows harmless both ways are here.
 	positionalTwins(t, env, true, []struct{ line, like string }{
 		{`argv=(build/x); rm -f "$1"`, `set -- build/x; rm -f "$1"`},
 		{`1=build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
-		{`set -- .claude/settings.json; 1=build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
-		{`set -- .claude/settings.json; argv=(build/x); rm -f "$1"`, `set -- build/x; rm -f "$1"`},
-		{`set -- .claude/settings.json build/y; argv[1]=build/x; rm -f "$1"`, `set -- build/x build/y; rm -f "$1"`},
-		{`f() { 1=build/x; rm -f "$1"; }; f .claude/settings.json`, `f() { set -- build/x; rm -f "$1"; }; f .claude/settings.json`},
+		{`argv[1]=build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
+		{`set -- build/y; 1=build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
+		{`set -- build/y build/z; argv[2]=build/x; rm -f "$2"`, `set -- build/y build/x; rm -f "$2"`},
+		{`f() { argv=(build/x); rm -f "$1"; }; f build/y`, `f() { set -- build/x; rm -f "$1"; }; f build/y`},
+		{`f() { 1=build/x; rm -f "$1"; }; f build/y`, `f() { set -- build/x; rm -f "$1"; }; f build/y`},
 	})
 }
 
