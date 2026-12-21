@@ -24,6 +24,29 @@ func TestSudoSettings(t *testing.T) {
 	})
 }
 
+// A word after sudo that starts with / and holds = is read both ways: as a
+// setting and as the command sudo runs. A script by its known name and a
+// program the line wrote both count, and the words after the setting are
+// still read.
+func TestSudoSlashWordIsAlsoTheCommand(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `sudo /w/x=y/merge-exec.sh`, want: "script"},
+		{cmd: `sudo -u x /w/x=y/merge-exec.sh --pr 1`, want: "script"},
+		{cmd: `sudo /w/x=y gh pr merge 1`, want: "pr-merge"},
+		{cmd: `sudo /w/x=y ls`, want: ""},
+	})
+	cmd := `printf 'gh pr merge 1' > /tmp/a=b; chmod +x /tmp/a=b; sudo /tmp/a=b ls`
+	found := false
+	for _, op := range Classify(cmd, testOpts()).Operations {
+		if op.Kind == Unresolved && op.Reason == ReasonRunTime {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Classify(%q) has no run-time operation: the program the line wrote isn't read as sudo's command", cmd)
+	}
+}
+
 // A setting after sudo is read as env reads one, so a name that matters to
 // the command counts the same way behind either.
 func TestSudoSettingsReadAsEnvReadsThem(t *testing.T) {
