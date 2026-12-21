@@ -284,24 +284,7 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	}
 	var root *jobstate.RootError
 	if errors.As(err, &root) {
-		// The way out comes straight after the fault, with the path; the
-		// explanation goes last, where a cut costs least. The kept line cuts
-		// a reason at 200 characters.
-		alt := destroy
-		if setVar != "" {
-			alt = setVar + ", or " + destroy
-		}
-		if root.Fix != "" {
-			// A mode fault names its fix ready to copy, path included.
-			reason := fmt.Sprintf("Claude Code's jobs directory %s; fix it with %s %s, %s; niwa can't tell whether the %s session was deleted", root.Why, root.Fix, root.Dir, alt, ag)
-			if root.Detail != "" {
-				reason += " (" + root.Detail + ")"
-			}
-			return SessionUnreadable, reason
-		}
-		// Any other fault has no one command that clears it, so the path
-		// goes first, with the fault.
-		return SessionUnreadable, fmt.Sprintf("Claude Code's jobs directory %s %s; fix it, %s; niwa can't tell whether the %s session was deleted", root.Dir, root.Why, alt, ag)
+		return SessionUnreadable, rootFaultReason(root, destroy, setVar, ag)
 	}
 	why := "it can't be read"
 	if err != nil {
@@ -313,6 +296,27 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 		}
 	}
 	return SessionUnreadable, fmt.Sprintf("the %s session's job record exists and can't be read (%s), so niwa can't tell whether the session was deleted; it is under %s", ag, why, env.JobsDir)
+}
+
+// rootFaultReason is the reason for a jobs root niwa won't trust. The way out
+// comes straight after the fault, with the path; the explanation goes last,
+// where a cut costs least. The kept line cuts a reason at 200 characters.
+func rootFaultReason(root *jobstate.RootError, destroy, setVar string, ag agent.Agent) string {
+	alt := destroy
+	if setVar != "" {
+		alt = setVar + ", or " + destroy
+	}
+	if root.Fix != "" {
+		// A mode fault names its fix ready to copy, path included.
+		reason := fmt.Sprintf("Claude Code's jobs directory %s; fix it with %s %s, %s; niwa can't tell whether the %s session was deleted", root.Why, root.Fix, root.Dir, alt, ag)
+		if root.Detail != "" {
+			reason += " (" + root.Detail + ")"
+		}
+		return reason
+	}
+	// Any other fault has no one command that clears it, so the path goes
+	// first, with the fault.
+	return fmt.Sprintf("Claude Code's jobs directory %s %s; fix it, %s; niwa can't tell whether the %s session was deleted", root.Dir, root.Why, alt, ag)
 }
 
 // SessionListed reports whether the session identified by sessionID still
