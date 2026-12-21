@@ -2049,7 +2049,7 @@ func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int
 // pythonOpts are flags after which the command is run by Python, as the
 // words they name. pyScripts is set for a launcher that runs a command word
 // ending .py or .pyw (or, for uv, -) as a Python script. An option in none
-// of the lists could take a value, so the command can't be placed.
+// of the lists may or may not take a value, so launcher reads it both ways.
 type launcherRow struct {
 	verb       string
 	valueOpts  map[string]bool
@@ -2064,7 +2064,7 @@ var condaRun = launcherRow{verb: "run",
 	valueOpts: opts("-n", "--name", "-p", "--prefix", "--cwd", "-r", "--root-prefix", "--rc-file",
 		"-a", "--attach", "--label", "-e", "--env"),
 	flagOpts: opts("-v", "--verbose", "-q", "--quiet", "--dev", "--debug-wrapper-scripts", "--no-capture-output",
-		"--live-stream", "--json", "--clean-env", "-d", "--detach", "-h", "--help")}
+		"--live-stream", "--json", "--clean-env", "-d", "--detach", "--no-plugins", "-h", "--help")}
 
 // launchers run the command after their verb in a project's or an
 // environment's interpreter: uv run, poetry run, pipx run, conda run (and
@@ -2078,17 +2078,20 @@ var launchers = map[string]launcherRow{
 			"--env-file", "--config-file", "--cache-dir", "--color", "--exclude-newer", "--exclude-newer-package",
 			"-P", "--upgrade-package", "--reinstall-package", "--refresh-package", "--prerelease", "--resolution",
 			"--link-mode", "--fork-strategy", "--index-strategy", "--keyring-provider", "-C", "--config-setting",
-			"--config-settings-package", "--no-build-isolation-package", "--allow-insecure-host",
-			"--python-platform", "--python-preference", "--preview-features", "--no-extra", "--no-binary-package",
-			"--no-build-package", "--no-sources-package"),
+			"--config-settings", "--config-settings-package", "--no-build-isolation-package",
+			"--allow-insecure-host", "--trusted-host", "--python-platform", "--python-preference",
+			"--preview-features", "--no-extra", "--no-binary-package", "--no-build-package", "--no-sources-package",
+			"--no-editable-package", "--prerelease-package", "--tls-ca-store", "--upgrade-group"),
 		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "-n", "--no-cache", "-h", "--help", "-V", "--version",
 			"--native-tls", "--no-native-tls", "--offline", "--no-offline", "--preview", "--no-preview",
 			"--isolated", "--show-settings", "--no-progress", "--no-installer-metadata", "--no-config",
 			"--managed-python", "--no-managed-python", "--no-python-downloads", "--allow-python-downloads",
 			"--all-extras", "--no-dev", "--dev", "--only-dev", "--no-default-groups", "--all-groups", "--exact",
 			"--no-editable", "--no-env-file", "--active", "--no-active", "--no-sync", "--locked", "--frozen",
-			"--no-index", "-U", "--upgrade", "--reinstall", "--pre", "--no-build-isolation", "--compile-bytecode",
-			"--no-sources", "--no-build", "--no-binary", "--refresh", "--all-packages", "--no-project"),
+			"--no-index", "-U", "--upgrade", "--reinstall", "--force-reinstall", "--pre", "--no-build-isolation",
+			"--compile-bytecode", "--compile", "--no-sources", "--no-build", "--no-binary", "--refresh",
+			"--all-packages", "--no-project", "--no-workspace", "--no-cache-dir", "--system-certs",
+			"--require-build-hashes", "--no-require-build-hashes"),
 		pythonOpts: map[string][]string{"-s": {"python"}, "--script": {"python"}, "--gui-script": {"python"},
 			"-m": {"python", "-m"}, "--module": {"python", "-m"}},
 		pyScripts: true},
@@ -2142,67 +2145,97 @@ func (row launcherRow) option(w string) (takesNext bool, python []string, ok boo
 // launcher reads a launcher's options up to its verb and after it, and
 // classifies the command it runs with the line's standard input, which the
 // command inherits. A command the launcher hands to Python (see launcherRow)
-// is read as that python line. It reports false for a line with another
-// verb (uv pip install, uv tool run), a word before the verb it can't read,
-// or an option the row doesn't list, whose value might be taken for the
-// command; the caller reads that line as any unknown program, so a gated
-// command among its words stays unresolved.
+// is read as that python line. An option the row doesn't list is read both
+// ways, as a flag and as taking the next word (an attached long value takes
+// nothing more), and the command each reading finds is classified, so what
+// either would run is seen. It reports false for such a line, and for a line
+// with another verb (uv pip install, uv tool run) or a word before the verb
+// it can't read; the caller then reads the line as any unknown program too,
+// so a gated command among its words stays unresolved.
 func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via string, in *stdin) bool {
 	row := launchers[base]
-	verbSeen := false
-	var python []string
-	i := 0
-words:
-	for ; i < len(rest); i++ {
-		a := rest[i]
-		switch {
-		case !verbSeen && !a.literal:
-			return false
-		case !verbSeen && a.val == row.verb:
-			verbSeen = true
+	type reading struct {
+		at     int
+		python []string
+	}
+	clean := true
+	var found []reading
+	tried := map[string]bool{}
+	var walk func(i int, verbSeen bool, python []string)
+	walk = func(i int, verbSeen bool, python []string) {
+		key := strconv.Itoa(i) + " " + strconv.FormatBool(verbSeen) + " " + strings.Join(python, " ")
+		if tried[key] {
+			return
+		}
+		tried[key] = true
+		for ; i < len(rest); i++ {
+			a := rest[i]
+			switch {
+			case !verbSeen && !a.literal:
+				clean = false
+				return
+			case !verbSeen && a.val == row.verb:
+				verbSeen = true
+				continue
+			case !verbSeen && !strings.HasPrefix(a.val, "-"):
+				clean = false
+				return
+			case verbSeen && a.literal && a.val == "--":
+				found = append(found, reading{i + 1, python})
+				return
+			case verbSeen && (!a.literal || !strings.HasPrefix(a.val, "-") || a.val == "-"):
+				// The command; dispatch reads a word it can't.
+				found = append(found, reading{i, python})
+				return
+			}
+			next, py, ok := row.option(a.val)
+			if !ok {
+				clean = false
+				if !strings.HasPrefix(a.val, "--") || !strings.Contains(a.val, "=") {
+					walk(i+2, verbSeen, python)
+				}
+				continue
+			}
+			if py != nil && !verbSeen {
+				clean = false
+				return
+			}
+			if py != nil {
+				python = py
+			}
+			if next {
+				i++
+			}
+		}
+		if !verbSeen {
+			clean = false
+		}
+	}
+	walk(0, false, nil)
+	done := map[string]bool{}
+	for _, r := range found {
+		key := strconv.Itoa(r.at) + " " + strings.Join(r.python, " ")
+		if r.at >= len(rest) || done[key] {
 			continue
-		case !verbSeen && !strings.HasPrefix(a.val, "-"):
-			return false
-		case verbSeen && a.literal && a.val == "--":
-			i++
-			break words
-		case verbSeen && (!a.literal || !strings.HasPrefix(a.val, "-") || a.val == "-"):
-			// The command; dispatch reads a word it can't.
-			break words
 		}
-		next, py, ok := row.option(a.val)
-		if !ok || (py != nil && !verbSeen) {
-			return false
+		done[key] = true
+		cmd, python := rest[r.at:], r.python
+		if python == nil && row.pyScripts && cmd[0].literal {
+			w := cmd[0].val
+			if strings.HasSuffix(w, ".py") || strings.HasSuffix(w, ".pyw") || (base == "uv" && w == "-") {
+				python = []string{"python"}
+			}
 		}
-		if py != nil {
-			python = py
+		if python != nil {
+			words := make([]arg, 0, len(python)+len(cmd))
+			for _, w := range python {
+				words = append(words, arg{val: w, literal: true})
+			}
+			cmd = append(words, cmd...)
 		}
-		if next {
-			i++
-		}
+		c.dispatch(cmd, nil, c.child(sc), depth+1, via, in)
 	}
-	if !verbSeen {
-		return false
-	}
-	if i >= len(rest) {
-		return true
-	}
-	cmd := rest[i:]
-	if python == nil && row.pyScripts && cmd[0].literal {
-		w := cmd[0].val
-		if strings.HasSuffix(w, ".py") || strings.HasSuffix(w, ".pyw") || (base == "uv" && w == "-") {
-			python = []string{"python"}
-		}
-	}
-	if python != nil {
-		words := make([]arg, 0, len(python)+len(cmd))
-		for _, w := range python {
-			words = append(words, arg{val: w, literal: true})
-		}
-		cmd = append(words, cmd...)
-	}
-	c.dispatch(cmd, nil, c.child(sc), depth+1, via, in)
-	return true
+	return clean
 }
 
 func isPlainWrapper(base string) bool {

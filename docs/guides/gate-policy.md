@@ -1508,10 +1508,15 @@ as that python line: a `.py` or `.pyw` path, the word after `--script`, `-s`
 or `--gui-script`, a module after `-m` or `--module`, and `-` for a script on
 standard input, so `uv run x.py .claude/settings.json` is decided as `python
 x.py .claude/settings.json` is. `pipx run` reads a `.py` path the same way.
-A line with another verb (`uv pip install`, `uv tool run`), or with an
-option the launcher's list doesn't hold, whose value could be taken for the
-command, is read as any unknown program is, so `uv tool run gh pr merge 1`
-and `uv run --new-option gh pr merge 1` are unresolved. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+An option the launcher's list doesn't hold might take a value or not, so
+the line is read both ways, with the option as a flag and with it taking the
+next word, and the command each reading finds is decided: `uv run --new-option
+rm -f .claude/settings.json` and `uv run --new-option x rm -f
+.claude/settings.json` are both a `gate-write`, while `uv run --new-flag pytest
+-q` is decided as `pytest` is. Such a line, and a line with another verb (`uv
+pip install`, `uv tool run`), is also read as any unknown program is, so `uv
+tool run gh pr merge 1` and `uv run --new-option gh pr merge 1` are unresolved.
+A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
 protected file, or a path inside a protected directory, matched and resolved
 as any other write target is, makes the call a `gate-write`:
