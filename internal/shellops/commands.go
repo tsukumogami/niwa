@@ -5673,11 +5673,21 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 // (writer), and a probe counts it.
 func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 	write, maybe := false, false
+	// maybeFlag: a run-time word that may be -w itself. globs: glob words
+	// among the flags that can't be one, as their expansion can't start
+	// with a dash; they're files, rewritten under -w.
+	maybeFlag := false
+	var globs []arg
 	i := 0
 	for ; i < len(rest); i++ {
 		a := rest[i]
 		if !a.literal {
 			maybe = true
+			if a.glob && !a.tilde && a.val != "" && !strings.ContainsRune("-*?[(^~#<{!@+", rune(a.val[0])) {
+				globs = append(globs, a)
+			} else {
+				maybeFlag = true
+			}
 			continue
 		}
 		if a.val == "--" {
@@ -5710,16 +5720,28 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 		return
 	}
 	// An operand known only at run time isn't a target, as for rm "$f" (see
-	// writer).
+	// writer); a glob one is a pattern the gate expands.
 	for _, o := range rest[min(i, len(rest)):] {
 		if o.literal {
 			c.addWrite(o.val, sc, via)
+		} else {
+			c.addEditGlob(o, sc, via)
+		}
+	}
+	if write || maybeFlag {
+		for _, g := range globs {
+			c.addEditGlob(g, sc, via)
 		}
 	}
 }
 
-// sed: -i makes its file operands write targets; a script holding the e
-// command or the e flag runs shell text and is unresolved.
+// sed: -i, and BSD sed's -I, make its file operands write targets, a glob
+// among them a pattern the gate expands (addEditWrite); a glob in a
+// script's place may expand to the script and files after it. BSD sed's -i
+// and -I take the next word as the backup suffix, which only moves the
+// script and the files later, so reading the word as GNU sed does counts
+// every file BSD sed edits. A script holding the e command or the e flag
+// runs shell text and is unresolved.
 func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	inPlace := false
 	var scripts []arg
@@ -5774,7 +5796,10 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 			for k := 1; k < len(v); k++ {
 				attached := v[k+1:]
 				switch v[k] {
-				case 'i':
+				case 'i', 'I':
+					if v[k] == 'I' && !readEditGlobs {
+						continue
+					}
 					inPlace = true
 					break letters
 				case 'e':
@@ -5796,7 +5821,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 					break letters
 				}
 			}
-		case a.literal && v == "-i":
+		case a.literal && (v == "-i" || v == "-I" && readEditGlobs):
 			inPlace = true
 			if i+1 < len(rest) && rest[i+1].val == "" {
 				i++
@@ -5827,9 +5852,10 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	}
 	if inPlace {
 		for _, f := range files {
-			if f.literal {
-				c.addContentWrite(f.val, sc, via)
-			}
+			c.addEditWrite(f, sc, via)
+		}
+		for _, s := range scripts {
+			c.addEditGlob(s, sc, via)
 		}
 	}
 }
