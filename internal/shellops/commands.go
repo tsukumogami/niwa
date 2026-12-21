@@ -1975,6 +1975,10 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// Decided by command rules on Commands.
 	case packageRunners[base]:
 		c.packageRunner(base, rest, sc, depth, nameVia)
+	case launchers[base].verb != "":
+		if !c.launcher(base, rest, sc, depth, nameVia, in) {
+			c.catchAll(argv, argvW, sc, nameVia)
+		}
 	case readOnly[base] || c.ro[base]:
 	default:
 		c.catchAll(argv, argvW, sc, nameVia)
@@ -2039,6 +2043,76 @@ func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int
 	if i < len(rest) {
 		c.dispatch(rest[i:], nil, c.child(sc), depth+1, via, nil)
 	}
+}
+
+// launcherRow is a project or environment tool whose verb runs a command
+// in its environment: the options before the verb and after it, of which
+// valueOpts take the next word, then the command and its words.
+type launcherRow struct {
+	verb      string
+	valueOpts map[string]bool
+}
+
+// condaRun is conda run's row, which mamba and micromamba share.
+var condaRun = launcherRow{verb: "run", valueOpts: opts("-n", "--name", "-p", "--prefix", "--cwd", "-r", "--root-prefix", "--rc-file")}
+
+// launchers run the command after their verb in a project's or an
+// environment's interpreter: uv run, poetry run, pipx run, conda run (and
+// mamba's and micromamba's), and bundle exec. An option a row doesn't list
+// is read as a flag, as for the package runners.
+var launchers = map[string]launcherRow{
+	"uv": {verb: "run", valueOpts: opts("--with", "--with-editable", "--with-requirements", "-p", "--python",
+		"--project", "--directory", "--package", "--extra", "--group", "--only-group", "--no-group",
+		"--index", "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links",
+		"--env-file", "--config-file", "--cache-dir", "--color", "--exclude-newer", "-P", "--upgrade-package",
+		"--reinstall-package", "--refresh-package", "--prerelease", "--resolution", "--link-mode",
+		"--index-strategy", "--keyring-provider", "-C", "--config-setting", "--allow-insecure-host",
+		"--python-platform", "--no-extra", "--no-binary-package", "--no-build-package")},
+	"poetry":     {verb: "run", valueOpts: opts("-C", "--directory", "-P", "--project")},
+	"pipx":       {verb: "run", valueOpts: opts("--spec", "--python", "--pip-args", "--index-url", "--backend")},
+	"conda":      condaRun,
+	"mamba":      condaRun,
+	"micromamba": condaRun,
+	"bundle":     {verb: "exec", valueOpts: opts("--gemfile")},
+}
+
+// launcher reads a launcher's options up to its verb and after it, and
+// classifies the command it runs with the line's standard input, which the
+// command inherits. It reports false for a line with another verb (uv pip
+// install, uv tool run) or a word before the verb it can't read; the caller
+// reads that line as any unknown program, so a gated command among its
+// words stays unresolved.
+func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via string, in *stdin) bool {
+	row := launchers[base]
+	verbSeen := false
+	i := 0
+words:
+	for ; i < len(rest); i++ {
+		a := rest[i]
+		switch {
+		case !verbSeen && !a.literal:
+			return false
+		case !verbSeen && a.val == row.verb:
+			verbSeen = true
+		case !verbSeen && !strings.HasPrefix(a.val, "-"):
+			return false
+		case verbSeen && a.literal && a.val == "--":
+			i++
+			break words
+		case verbSeen && (!a.literal || !strings.HasPrefix(a.val, "-") || a.val == "-"):
+			// The command; dispatch reads a word it can't.
+			break words
+		case row.valueOpts[a.val]:
+			i++
+		}
+	}
+	if !verbSeen {
+		return false
+	}
+	if i < len(rest) {
+		c.dispatch(rest[i:], nil, c.child(sc), depth+1, via, in)
+	}
+	return true
 }
 
 func isPlainWrapper(base string) bool {
