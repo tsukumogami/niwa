@@ -86,6 +86,33 @@ func TestScriptRunTimeOperandIsRead(t *testing.T) {
 	}
 }
 
+// TestWrittenScriptHint: a dispatched session refused a script the line
+// writes is told to run the write and the script as separate commands,
+// not to run the script by its path, which it already does.
+func TestWrittenScriptHint(t *testing.T) {
+	const hint = "run the write and the script as separate commands"
+	held := everyRole(bound(authority.Autonomous, authority.PermissionModeNone, allAuthorities...))
+	for _, shell := range inPlaceShells {
+		for _, line := range []string{
+			`echo 'gh pr merge 1' > merge-exec.sh && sh merge-exec.sh`,
+			`cp x merge-exec.sh && ./merge-exec.sh`,
+			`echo x > "$D"/run.sh && bash "$D"/run.sh`,
+			`sh run.sh; echo x > run.sh`,
+		} {
+			v := decideInPlace(line, shell, held, nil)
+			if v.Verdict != VerdictDeny || v.Rule != RuleUnresolved {
+				t.Errorf("%s: %s: %s/%s, want deny/unresolved", shell, line, v.Verdict, v.Rule)
+			}
+			if !strings.Contains(v.Reason, "unresolved (written-script)") || !strings.Contains(v.Reason, hint) {
+				t.Errorf("%s: %s: reason %q, want the written-script reason and %q", shell, line, v.Reason, hint)
+			}
+			if strings.Contains(v.Reason, "by its path") {
+				t.Errorf("%s: %s: reason %q says to run the script by its path", shell, line, v.Reason)
+			}
+		}
+	}
+}
+
 // TestScriptRunTimeHarmlessUnchanged: scripts no listed name matches, and
 // copies that leave a listed script's content where it was, keep their
 // verdicts.
