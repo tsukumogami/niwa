@@ -19,8 +19,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// passDeadline bounds one pass over every unit. A variable so a test can
-// watch a pass run out of time without waiting for it.
+// passDeadline bounds one pass over every unit, except a verdict-only pass
+// run without a pass deadline (NoPassDeadline), whose setup alone it bounds.
+// A unit's judgment gets a share of it (passUnitShareDivisor). A variable so
+// a test can watch a pass run out of time without waiting for it.
 var passDeadline = 30 * time.Second
 
 // passUnitShareDivisor bounds the judgment of one unit of a pass to the
@@ -204,7 +206,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	}
 	verdictOnly := mode == passVerdictOnly
 	unitBudget := passDeadline / passUnitShareDivisor
-	setupCtx := ctx
+	var setupCtx context.Context
 	if verdictOnly && scope.NoPassDeadline {
 		// No shared deadline: each unit gets its own budget, and the setup
 		// before the units keeps the pass's bound.
@@ -455,6 +457,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// left, so a unit whose checks are slow is cut short and kept rather
 		// than leaving every unit after it unreached.
 		unitCtx, cancelUnit := context.WithTimeout(ctx, unitBudget)
+		// A copy per unit, so the unit's contexts stay with it: what units
+		// share (the listing cache, the sessions, the policy) is behind
+		// pointers set in setup, and takeUnit changes only the copy's ctx.
 		u := *a
 		u.ctx, u.passCtx = unitCtx, ctx
 		take := u.takeUnit(t, steps)
