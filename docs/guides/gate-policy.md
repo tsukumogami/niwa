@@ -1694,8 +1694,9 @@ as their bare forms are, and `cd "$PWD"/.claude && rm -f settings.json` as
 may define a `pwd` function that prints something else, so after
 `cd "$(pwd)"/x` niwa doesn't know the directory, as after any `cd` to a value
 known only at run time. It's read under the rule `~+` follows, and only while
-nothing since the last `cd` niwa followed (a sourced file, `eval` text, a
-trap handler) may have moved the shell. A `PWD=` prefix on the same command
+nothing since the last `cd` niwa followed (a sourced file, `eval` text that
+changes directory, a trap handler) may have moved the shell. A `PWD=` prefix
+on the same command
 doesn't change it: the shell expands the command's words before the prefix
 takes effect, so `PWD=/tmp rm -f "$PWD"/.claude/settings.json` removes the
 line's own file and is denied as that path. With no command name it's the
@@ -1727,7 +1728,9 @@ of the `&&` list of simple commands the move is on (`PWD=$Y; cd repo && rm -f
 list ends, or in a list holding a pipeline, the move may have failed and left
 the value as it was. So may a `cd ""`, and a move on a line that defines a
 function named `cd`, `chdir`, `pushd` or `popd`, before the move or after
-it: the function runs in place of the builtin and may not move. `builtin cd`
+it: the function runs in place of the builtin and may not move. In zsh any
+keyed write to the `functions` hash (`functions[cd]=:`, `functions+=(cd
+:)`) counts as such a definition, whatever its key. `builtin cd`
 still sets `PWD`, and so does `command cd` in bash. Once `PWD` is made
 read-only, a move doesn't change it, and `$PWD` after a move is unknown. A
 `PWD=` prefix on a call to a function the line defines counts as an
@@ -2000,7 +2003,25 @@ relative write target is unresolved with the reason `moved-dir`, and when
 it sources a file, with `sourced`. A function counts through every
 function the line defines that its body calls, at any depth, wherever on
 the line they are defined. A `cd` to an absolute directory or a known home
-clears either state.
+clears either state. Eval text niwa reads in full that neither changes
+directory nor sources a file keeps the directory: `eval x; rm -f
+.claude/settings.json` is checked as `x; rm -f .claude/settings.json` is.
+
+A command that `env -C DIR` or `--chdir=DIR`, or `sudo -D DIR` or
+`--chdir=DIR`, runs is read in `DIR`, as after `(cd DIR && ...)`, in any
+spelling either program takes: a cluster (`env -iC DIR`, `sudo -nD DIR`),
+the value attached (`-CDIR`) or in the next word, and an unambiguous prefix
+of the long name (`--ch=DIR`). A redirect on the line is the shell's,
+opened where the shell is. The command is also read where the shell is,
+which is how a glob in its words is expanded: the shell expands it before
+the command moves, and the command takes each name it gives in `DIR`, so
+`cd src && env -C ../.claude touch *.local.json` is denied when `src` holds
+`settings.local.json`. `env` and `sudo` change to the name as given, so
+`env -C -` is a directory named `-`, not the previous one. A value known
+only at run time, in its own word or the option's (`env -C "$D"`,
+`--chdir="$D"`), leaves the directory unknown, as `cd "$D"` does; an
+unquoted one (`--chdir=$D`) may split into more words, so the command after
+it isn't read.
 
 A glob as the directory of a `cd`, `chdir` or `pushd` is expanded where the
 line is, as the shell expands it before the command runs. One match is the

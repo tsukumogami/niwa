@@ -297,6 +297,11 @@ type Command struct {
 	Assigns []string
 	Dir     string
 	Via     string
+	// NamesIn, when set, is the directory the command runs in where the
+	// shell expanded its glob operands in Dir before a wrapper moved it
+	// (env -C, sudo -D): each name a pattern gives is taken there
+	// (WriteTarget.NameRel).
+	NamesIn string
 	// First is set only on the command of the line's first simple command
 	// when nothing runs before it: the leftmost command of the line's first
 	// statement, reached through && and || and the first pipeline stage
@@ -360,6 +365,12 @@ type WriteTarget struct {
 	// name ends without a suffix gives an empty NameSuffix.
 	NameOwn    bool
 	NameSuffix string
+	// NameRel, set only with NameIn and no Name, says Path is a glob the
+	// shell expands in Dir and the command writes each path it gives, taken
+	// relative to Dir, in NameIn: env -C d rm * removes, in d, the names *
+	// matches where the shell is (Command.NamesIn). With no match the
+	// pattern itself is the name.
+	NameRel bool
 	// elsewhere, set only in a probe, says a relative Path may not be one in
 	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
 	// destination of a cp that copies the match under its own name.
