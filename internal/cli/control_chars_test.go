@@ -22,6 +22,9 @@ func TestStripControlCharsRemovesWholeSequences(t *testing.T) {
 		{"x\x1b]8;;https://example.com\x07link\x1b]8;;\x07", "xlink"},
 		{"x\x1b]0;title\x1b\\y", "xy"},
 		{"x\u009b2Jy", "xy"},
+		{"x\x1b]8;;no terminator", "x8;;no terminator"},
+		{"x\xffy", "x\ufffdy"},
+		{"x\u00ady", "xy"},
 		{"session/feature-1", "session/feature-1"},
 		{"naïve café", "naïve café"},
 	} {

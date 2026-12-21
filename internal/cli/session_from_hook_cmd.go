@@ -706,11 +706,12 @@ func purposeFromHookName(name string) string {
 }
 
 // stripControlChars cleans an untrusted value for one line of terminal
-// output, through watch.CleanLine: it removes every escape sequence whole,
-// every C0 and C1 control character (tab, newline and carriage return too: a
-// purpose is one line of metadata), the line and paragraph separators, the
-// bidi marks, the zero-width characters, and bytes that aren't UTF-8, and
-// keeps the rest, ordinary spaces included. It is the sanitizer for the
+// output, through watch.CleanLine: it removes every escape sequence whole
+// (only the introducer of one that breaks off), every C0 and C1 control
+// character (tab, newline and carriage return too: a purpose is one line of
+// metadata), the line and paragraph separators, the bidi marks and the
+// zero-width and other invisible characters, shows a byte that isn't UTF-8
+// as U+FFFD, and keeps the rest, ordinary spaces included. It is the sanitizer for the
 // hook's `name` and for values from the session mapping store and worktree
 // lifecycle records that reach a terminal, including the kept-branch
 // warning, which carries a record-supplied branch name into a copy-pasteable
