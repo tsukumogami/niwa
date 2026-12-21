@@ -1436,6 +1436,27 @@ that could be a gated program could also be an unlisted one, so its words
 are also read as an unknown command's are: `./merge-exec.s* pr merge 1` could
 be the merge.
 
+zsh's `EXTENDED_GLOB` operators, which a user's startup files may turn on,
+are read the same way in the zsh reading of a line, each as a wildcard that
+matches all it could. `^x` (anything but `x`) and the rest of its path
+component are a star, so `rm -f .claude/^x` is refused as the write to
+`.claude/settings.json` is, and `gi^x` could be `git`. `x~y` (`x` but not
+`y`) is matched as `x`, so `rm -f .claude/settings.json~x` names
+`.claude/settings.json`. `x#` and `x##` make the piece before them a star
+(`settings.jso#n`), and `(*/)#`, any run of directories, is matched as `**/`,
+as zsh's manual defines it. A globbing flag that changes what matches, such as
+`(#i)` or `(#a1)`, makes the rest of the word a star in each path component:
+`.claude/(#a1)settingz.json` is `.claude/*`. `(#cN,M)` repeats the piece
+before it, as `#` does, and the flags that only capture or anchor are
+dropped. So in that reading `^` anywhere, and a `~` or `#` after a word's first
+character, make a word a glob, as zsh with the option set does: `git show
+HEAD~2` and `git log HEAD^` have a glob argument, which reaches no gated
+name and gets nothing, while a gated line holding one, such as
+`git~x push --force origin main`, is unresolved where the `git` line is the
+force push. Quote the character (`'HEAD~2'`) to keep it literal. The gate's own
+expansion reads `**` as one directory level, so `(*/)#` reaches what `**/`
+does and no further.
+
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
