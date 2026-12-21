@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -93,8 +94,20 @@ func TestCdGlobOperand(t *testing.T) {
 			// With several matches cd gets several operands: where the shell
 			// lands isn't known, so the line is unresolved, even for a write
 			// that names no protected file.
-			if got := decideClassifiedLine(`cd r* && rm -f main.go`, shell, env, s.b); got.Verdict == VerdictNone {
+			got := decideClassifiedLine(`cd r* && rm -f main.go`, shell, env, s.b)
+			if got.Verdict == VerdictNone {
 				t.Errorf("%s, %s: cd r* && rm -f main.go: none, want it unresolved", shell, s.name)
+			}
+			// The way round is writing the directory out; the command name
+			// has no glob in it.
+			if strings.Contains(got.Reason, "command name") {
+				t.Errorf("%s, %s: cd r* && rm -f main.go: %q points at the command name", shell, s.name, got.Reason)
+			}
+			if s.name == "not dispatched" {
+				continue
+			}
+			if got.Verdict != VerdictNone && !strings.Contains(got.Reason, "write the directory out") {
+				t.Errorf("%s, %s: cd r* && rm -f main.go: %q doesn't say to write the directory out", shell, s.name, got.Reason)
 			}
 		}
 	}
