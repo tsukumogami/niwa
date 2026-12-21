@@ -1530,6 +1530,57 @@ that could be a gated program could also be an unlisted one, so its words
 are also read as an unknown command's are: `./merge-exec.s* pr merge 1` could
 be the merge.
 
+zsh's `EXTENDED_GLOB` operators, which a user's startup files may turn on,
+are read the same way in the zsh reading of a line, each as a wildcard that
+matches all it could. `^x` (anything but `x`) and the rest of its path
+component are a star, so `rm -f .claude/^x` is refused as the write to
+`.claude/settings.json` is, and `gi^x` could be `git`. `x~y` (`x` but not
+`y`) is matched as `x`, so `rm -f .claude/settings.json~x` names
+`.claude/settings.json`. `x#` and `x##` make the piece before them a star
+(`settings.jso#n`), and `(*/)#`, any run of directories, is matched as `**/`,
+as zsh's manual defines it. A globbing flag that changes what matches, such as
+`(#i)` or `(#a1)`, makes the rest of the word a star in each path component:
+`.claude/(#a1)settingz.json` is `.claude/*`. `(#cN,M)` repeats the piece
+before it, as `#` does, and the flags that only capture or anchor are
+dropped.
+
+A word that is a glob only through these operators, such as `HEAD~1`,
+`HEAD^`, `merge~x` or `out/{#}`, is read two ways. As an operand it is the
+literal word it is with the option off, so `git push origin HEAD~1:main`,
+`git rebase -i HEAD~3` and `parallel cp x out/{#} ::: a` read as the quoted
+forms do. With the option on, zsh expands such a word to the files it matches,
+and one that matches none either stops the command (`NOMATCH`, the default) or
+is left as typed (`NO_NOMATCH`), so it never becomes another word unless a
+file under that name exists. Two places also read the pattern. A program or
+script name could be any program it reaches, so `gi^x push --force origin
+main` is unresolved where the `git` line is the force push, and `git~x` is
+read as `git`. A write target is also written through the pattern, expanded
+against the session's directory the way a glob target is: `cp x
+.claude/settings.json~bak` is refused as the write to `.claude/settings.json`
+when that file exists, and `cp x repo/notes.txt~bak` names only the literal
+file when `repo/notes.txt` doesn't. An editor's backup name reads the same
+way: `rm -f .claude/settings.json~` is refused when `.claude/settings.json`
+exists, since with the option on `settings.json~` matches that file. Quoting
+the name (`rm -f '.claude/settings.json~'`) lifts it. The same goes for a
+backup-name glob in a directory that holds `.claude` or `.niwa`: with the
+option on, `*~` is `*`, so `rm -f *~`, `rm -f **/*~`, `rm -f *#`, `rm -f
+^*.go`, `cp x *~` and `echo x > *~` reach the gate's own files and are refused
+as `rm -f *` is. Escaping or quoting the operator (`rm -f *\~`, `rm -f '*~'`)
+leaves a pattern that matches backup names only, and lifts it. A `^` that starts a path component
+(`.claude/^x`), or an operator in a word that already holds `*`, `?` or `[`,
+makes the word a glob in every place, as before.
+
+What this gives up is an operand that a file planted under the exact name
+turns into another word. With `EXTENDED_GLOB` set and a file named `graphql`
+in the directory, `gh api grap^x -f query=x` runs `gh api graphql`, and
+with a file at `refs/heads/main`, `git push origin HEAD:refs/heads/mai^x`
+pushes to main. The gate reads both as their literal words and gives them
+nothing. Closing that takes an operation that holds only when the pattern
+matches a file, which the gate doesn't have yet. Quote the character
+(`'HEAD~2'`) to keep a word literal in every reading. The gate's own
+expansion reads `**` as one directory level, so `(*/)#` reaches what `**/`
+does and no further.
+
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
