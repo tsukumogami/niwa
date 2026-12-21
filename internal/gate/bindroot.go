@@ -380,7 +380,8 @@ func bindRootUnreadText(in Input) bool {
 		}
 		switch {
 		case op.Reason == shellops.ReasonNonLiteralText, op.Reason == shellops.ReasonRunTime,
-			op.Reason == shellops.ReasonEvalSink, shellops.ParallelReason(op.Reason):
+			op.Reason == shellops.ReasonWrittenScript, op.Reason == shellops.ReasonEvalSink,
+			shellops.ParallelReason(op.Reason):
 			return true
 		case op.Reason == shellops.ReasonNonLiteralWord:
 			if authorityAsWord(in.Commands, op.Argv) {
