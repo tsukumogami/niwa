@@ -3,6 +3,7 @@ package watch
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -91,10 +92,32 @@ func TestCleanTitleCutCountsCleanedBytes(t *testing.T) {
 	if got := CleanTitle(in); got != strings.Repeat("a", MaxTitleBytes) {
 		t.Errorf("cleaned title is %d bytes, want %d a's", len(got), MaxTitleBytes)
 	}
-	// A bad byte becomes U+FFFD, three bytes, which counts against the cut.
-	in = strings.Repeat("a", MaxTitleBytes-2) + "\xff"
-	if got := CleanTitle(in); got != strings.Repeat("a", MaxTitleBytes-2) {
-		t.Errorf("cleaned title is %q at its end, want the a's alone", got[max(0, len(got)-6):])
+	// A bad byte becomes U+FFFD, three bytes, which counts against the cut:
+	// the first fits, the second doesn't.
+	in = strings.Repeat("a", MaxTitleBytes-4) + "\xff\xff"
+	if got, want := CleanTitle(in), strings.Repeat("a", MaxTitleBytes-4)+"\ufffd"; got != want {
+		t.Errorf("cleaned title is %d bytes ending %q, want %d ending %q", len(got), got[max(0, len(got)-6):], len(want), want[len(want)-6:])
+	}
+}
+
+// A control string with no terminator loses only its introducer, so a run of
+// introducers mustn't make the cleaner look for a terminator once per
+// introducer. A review draft can be 1 MiB.
+func TestCleanUnterminatedStringsLinear(t *testing.T) {
+	for _, intro := range []string{"\x1b]", "\u009d", "\x1bP"} {
+		in := strings.Repeat(intro, (1<<20)/len(intro))
+		done := make(chan string, 1)
+		start := time.Now()
+		go func() { done <- CleanDraft(in) }()
+		select {
+		case got := <-done:
+			if strings.ContainsAny(got, "\x1b\u009d") {
+				t.Errorf("%q x %d: an introducer is left in the cleaned text", intro, len(in)/len(intro))
+			}
+			t.Logf("%q x %d: %v", intro, len(in)/len(intro), time.Since(start))
+		case <-time.After(time.Second):
+			t.Errorf("%q x %d: cleaning took over a second", intro, len(in)/len(intro))
+		}
 	}
 }
 
