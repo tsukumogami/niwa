@@ -93,6 +93,7 @@ func TestProcSubstAndQualifierHarmlessStayNone(t *testing.T) {
 		`echo hi > >(cat)`,
 		`ls > >(grep x)`,
 		`cmd 2> >(tee err.log >&2)`,
+		`cmd 2> >(grep x >&2)`,
 		`diff <(ls a) <(ls b)`,
 		`echo hi | cat <(ls)`,
 		`ls *(.)`,
@@ -144,6 +145,15 @@ func TestZshQualifierCodeIsUnresolved(t *testing.T) {
 		v := decideUnder(`ls *(e:'gh pr merge 1':)`, shell, notDispatched(false))
 		if v.Verdict != VerdictDeny {
 			t.Errorf("%s, not dispatched: ls *(e:'gh pr merge 1':): %s/%s, want deny", shell, v.Verdict, v.Rule)
+		}
+		// The unresolved operation stays, so a held merge grant doesn't
+		// lift it; running gh pr merge directly does.
+		every := everyRole(bound(authority.Autonomous, authority.PermissionModeNone, allAuthorities...))
+		if v := decideUnder(`ls *(e:'gh pr merge 1':)`, shell, every); v.Verdict != VerdictDeny || v.Rule != RuleUnresolved {
+			t.Errorf("%s, bound holding everything: ls *(e:'gh pr merge 1':): %s/%s, want deny/unresolved", shell, v.Verdict, v.Rule)
+		}
+		if v := decideUnder(`gh pr merge 1`, shell, every); v.Verdict == VerdictDeny {
+			t.Errorf("%s, bound holding everything: gh pr merge 1: %s/%s, want the grant to lift it", shell, v.Verdict, v.Rule)
 		}
 	}
 }
