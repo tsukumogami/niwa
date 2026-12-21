@@ -2612,13 +2612,37 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 }
 
+// listedScript matches a script path against the listed script names
+// ([gate.scripts]), the one rule for a script a shell, source or . runs
+// (scriptOperand) and a script sed reads with -f: a literal path by its
+// base name, and a path whose directory is known only at run time by its
+// literal base name, with the via that says so. Process substitution, a
+// descriptor path and a glob match nothing. ok is false when nothing is
+// listed under the name.
+func (c *classifier) listedScript(op arg, via string) (name, how string, ok bool) {
+	switch {
+	case op.procSubst || op.literal && isFdPath(op.val):
+	case op.literal:
+		b := foldName(path.Base(op.val))
+		return b, via, c.scripts[b]
+	case op.glob && !strings.Contains(op.val, NonLiteral):
+	case op.baseLit:
+		b := foldName(op.base)
+		return b, pickVia(via, ViaNonLiteralDir), c.scripts[b]
+	}
+	return "", "", false
+}
+
 // scriptOperand matches a script operand (of a shell, source or .) against
-// the listed script names. Script bodies are never read.
+// the listed script names (listedScript). Script bodies are never read.
 func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via string, isShell bool) {
 	if len(rest) == 0 {
 		return
 	}
 	op := rest[0]
+	if b, how, ok := c.listedScript(op, via); ok {
+		c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: how})
+	}
 	switch {
 	case op.procSubst || op.literal && isFdPath(op.val):
 		// <(...) or a descriptor other than standard input (a here-doc
@@ -2626,9 +2650,6 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		// makes, which could run anything.
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 	case op.literal:
-		if b := foldName(path.Base(op.val)); c.scripts[b] {
-			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
-		}
 		if c.contentWritten(op.val, sc) {
 			// The line wrote this file before running it: its text is
 			// whatever the line put there, which the walker doesn't hold.
@@ -2639,9 +2660,6 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
 	case op.baseLit:
-		if b := foldName(op.base); c.scripts[b] {
-			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: pickVia(via, ViaNonLiteralDir)})
-		}
 	default:
 		c.unresolved(ReasonRunTime, []Kind{Script}, argvW, sc, via)
 	}
@@ -5725,7 +5743,13 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	var scripts []arg
 	var files []arg
 	haveScriptOpt := false
-	scriptFile := false
+	var scriptFiles []arg // -f and --file operands; arg{} when missing
+	next := func(i int) arg {
+		if i < len(rest) {
+			return rest[i]
+		}
+		return arg{}
+	}
 	options := true // before a -- that ends them
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -5756,8 +5780,11 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 				}
 				haveScriptOpt = true
 			case "file":
-				haveScriptOpt, scriptFile = true, true
-				if !attached {
+				haveScriptOpt = true
+				if attached {
+					scriptFiles = append(scriptFiles, arg{val: val, literal: true})
+				} else {
+					scriptFiles = append(scriptFiles, next(i+1))
 					i++
 				}
 			case "line-length":
@@ -5789,7 +5816,12 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 					break letters
 				case 'f', 'l':
 					if v[k] == 'f' {
-						haveScriptOpt, scriptFile = true, true
+						haveScriptOpt = true
+						if attached != "" {
+							scriptFiles = append(scriptFiles, arg{val: attached, literal: true})
+						} else {
+							scriptFiles = append(scriptFiles, next(i+1))
+						}
 					}
 					if attached == "" {
 						i++
@@ -5809,7 +5841,8 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 				i++
 			}
 		case a.literal && v == "-f":
-			haveScriptOpt, scriptFile = true, true
+			haveScriptOpt = true
+			scriptFiles = append(scriptFiles, next(i+1))
 			i++
 		case a.literal && strings.HasPrefix(v, "-") && v != "-":
 		default:
@@ -5830,8 +5863,17 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 		for _, s := range scripts {
 			c.sedScriptWrites(s, sc, via)
 		}
-		if scriptFile {
-			c.unresolved(ReasonSedScriptFile, c.catalog(), argvW, sc, via)
+		// A script file listed in [gate.scripts] is read as running that
+		// script, by the rule a shell's script operand is (listedScript);
+		// any other is unresolved, as is a listed one the line wrote first.
+		for _, f := range scriptFiles {
+			b, how, ok := c.listedScript(f, via)
+			if ok {
+				c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: how})
+			}
+			if !ok || f.literal && c.contentWritten(f.val, sc) {
+				c.unresolved(ReasonSedScriptFile, c.catalog(), argvW, sc, via)
+			}
 		}
 	}
 	if inPlace {
@@ -5846,7 +5888,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 // readSedWrites turns on reading the files a sed script's w commands and w
 // flags write, with or without -i (sedScriptWrites), and a script read from
 // a file (-f, --file) as unresolved, since it can hold either kind of
-// command. It is a variable only so the differential test can read lines as
+// command, unless [gate.scripts] lists it. It is a variable only so the differential test can read lines as
 // they were read before.
 var readSedWrites = true
 
