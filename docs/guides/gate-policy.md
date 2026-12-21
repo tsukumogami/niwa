@@ -1501,8 +1501,9 @@ its operands are checked as a script's arguments are: `awk -f prog.awk
 starts an interpreter is read the same way: `uv run`, `poetry run`,
 `pipx run`, `conda run`, `mamba run`, `micromamba run` and `bundle exec`,
 after their own options, as well as the package runners (`npx`, `npm exec`
-and the others). Their other verbs (`uv pip install`, `poetry add`) run
-nothing the gate reads. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+and the others). A line with another verb (`uv pip install`, `uv tool run`)
+is read as any unknown program is, so `uv tool run gh pr merge 1` is
+unresolved. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
 protected file, or a path inside a protected directory, matched and resolved
 as any other write target is, makes the call a `gate-write`:

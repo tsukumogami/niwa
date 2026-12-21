@@ -1973,7 +1973,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case packageRunners[base]:
 		c.packageRunner(base, rest, sc, depth, nameVia)
 	case launchers[base].verb != "":
-		c.launcher(base, rest, sc, depth, nameVia, in)
+		if !c.launcher(base, rest, sc, depth, nameVia, in) {
+			c.catchAll(argv, argvW, sc, nameVia)
+		}
 	case readOnly[base] || c.ro[base]:
 	default:
 		c.catchAll(argv, argvW, sc, nameVia)
@@ -2073,9 +2075,11 @@ var launchers = map[string]launcherRow{
 
 // launcher reads a launcher's options up to its verb and after it, and
 // classifies the command it runs with the line's standard input, which the
-// command inherits. A line with another verb (uv pip install, poetry add)
-// runs nothing it names.
-func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via string, in *stdin) {
+// command inherits. It reports false for a line with another verb (uv pip
+// install, uv tool run) or a word before the verb it can't read; the caller
+// reads that line as any unknown program, so a gated command among its
+// words stays unresolved.
+func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via string, in *stdin) bool {
 	row := launchers[base]
 	verbSeen := false
 	i := 0
@@ -2084,11 +2088,11 @@ words:
 		a := rest[i]
 		switch {
 		case !verbSeen && !a.literal:
-			return
+			return false
 		case !verbSeen && a.val == row.verb:
 			verbSeen = true
 		case !verbSeen && !strings.HasPrefix(a.val, "-"):
-			return
+			return false
 		case verbSeen && a.literal && a.val == "--":
 			i++
 			break words
@@ -2099,9 +2103,13 @@ words:
 			i++
 		}
 	}
-	if verbSeen && i < len(rest) {
+	if !verbSeen {
+		return false
+	}
+	if i < len(rest) {
 		c.dispatch(rest[i:], nil, c.child(sc), depth+1, via, in)
 	}
+	return true
 }
 
 func isPlainWrapper(base string) bool {

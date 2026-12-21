@@ -501,7 +501,7 @@ func TestInterpreterCodeWrites(t *testing.T) {
 		{`python3 tools/gen.py ~/.claude/x`, []string{"/home/u/.claude/x"}}, // the shell's own ~
 		{`python3 -m mod /y/z`, []string{"/y/z"}},
 		{`python3 -m pytest`, nil},
-		{`awk '{print}' /y/z`, nil}, // awk's operands are files it reads
+		{`awk '{print}' /y/z`, nil},                // awk's operands are files it reads
 		{`awk -f prog.awk /y/z`, []string{"/y/z"}}, // a program file's body isn't read (#1471)
 		{`awk 'BEGIN{print "x" > "/y/z"}'`, []string{"/y/z"}},
 		{`python3 tools/gen.py`, nil},
