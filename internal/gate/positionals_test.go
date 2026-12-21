@@ -52,9 +52,11 @@ func TestFunctionPositionalIsItsArgument(t *testing.T) {
 		{`f() { rm -f "$2"; }; f "$X" .claude/settings.json`, `rm -f .claude/settings.json`},
 		{`D=.claude; f() { rm -f "$D/$1"; }; f settings.json`, `rm -f .claude/settings.json`},
 		{`f() { cd "$1" && rm -f settings.json; }; f .claude`, `cd .claude && rm -f settings.json`},
+		{`f() { eval 'echo x > "$1"'; }; f .niwa/authority.json`, `echo x > .niwa/authority.json`},
 	})
 	positionalTwins(t, env, true, []struct{ line, like string }{
 		{`f() { echo x > "$1"; }; f notes.txt`, `echo x > notes.txt`},
+		{`f() { eval 'echo x > "$1"'; }; f notes.txt`, `echo x > notes.txt`},
 		{`f() { rm -f "$1"; }; f repo/main.go`, `rm -f repo/main.go`},
 		{`f() { rm -f "$@"; }; f notes.txt repo/main.go`, `rm -f notes.txt repo/main.go`},
 		{`f() { set -- notes.txt; rm -f "$1"; }; f .claude/settings.json`, `rm -f notes.txt`},
