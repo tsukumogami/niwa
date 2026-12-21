@@ -130,6 +130,9 @@ type scanConfig struct {
 	// mergeTree is this scan's own read of whether git has merge-tree
 	// --write-tree, made once through git.
 	mergeTree *mergeTreeProbe
+	// content is this scan's answers to whether a tip landed on a default
+	// branch by content, shared by every repository the scan reads.
+	content *contentMemo
 }
 
 // RemoteFetchFunc brings the history of ids from the remote named remote of
@@ -256,7 +259,7 @@ func WithNetworkTimeout(d time.Duration) ScanOption {
 }
 
 func newScanConfig(opts []ScanOption) scanConfig {
-	c := scanConfig{networkTimeout: DefaultScanNetworkTimeout, git: refuseGitCommand, mergeTree: &mergeTreeProbe{}}
+	c := scanConfig{networkTimeout: DefaultScanNetworkTimeout, git: refuseGitCommand, mergeTree: &mergeTreeProbe{}, content: &contentMemo{}}
 	for _, o := range opts {
 		o(&c)
 	}
@@ -782,15 +785,60 @@ func pushedNotMatched(branch, upstream string) string {
 // A merge-tree the builder refuses to start, as when the configuration
 // check right before it finds a key that names a program, ends the check
 // with that refusal as the error, so the caller can name it.
+//
+// The answer depends only on the repository's objects, tip and def, so a scan
+// asks it once per working tree, tip and default commit: branches that share
+// history (a branch and its rebased or renamed copies, and countUnlanded's
+// walk down each of them) reach the same pairs again. An answer that came
+// with an error isn't remembered, so a refusal is met again by the next ask.
 func landedByContent(cfg scanConfig, dir, tip, def string) (bool, error) {
+	key := contentKey{dir: dir, tip: tip, def: def}
+	if landed, ok := cfg.content.get(key); ok {
+		return landed, nil
+	}
+	landed, err := landedByContentOnce(cfg, dir, tip, def)
+	if err == nil {
+		cfg.content.put(key, landed)
+	}
+	return landed, err
+}
+
+// landedByContentOnce is landedByContent without the memo. With a git that
+// has `merge-tree --stdin` (git 2.40 and later) it reads every candidate's
+// tree with one rev-parse and merges tip into all of them with one
+// merge-tree, rather than starting two processes per candidate; a batch that
+// can't run, or whose output doesn't parse, is answered one candidate at a
+// time, as an older git is. Either way the answer is the same: whether some
+// candidate merges cleanly to its own tree.
+func landedByContentOnce(cfg scanConfig, dir, tip, def string) (bool, error) {
+	cands, done := contentCandidates(cfg, dir, tip, def)
+	if done != nil {
+		return *done, nil
+	}
+	if cfg.mergeTreeBatchSupported(dir) {
+		landed, ok, err := landedByContentBatch(cfg, dir, tip, cands)
+		if ok {
+			return landed, err
+		}
+	}
+	return landedByContentEach(cfg, dir, tip, cands)
+}
+
+// contentCandidates is the default-branch commits landedByContent merges tip
+// into: def itself and each first-parent commit of def since the merge base
+// that touches a path the branch changed. done is set when the answer is
+// known without a merge: false when the merge base or the branch's paths
+// can't be read, true when the branch changes nothing.
+func contentCandidates(cfg scanConfig, dir, tip, def string) (cands []string, done *bool) {
+	no, yes := false, true
 	mbOut, err := gitOutput(cfg, dir, "merge-base", def, tip)
 	if err != nil {
-		return false, nil
+		return nil, &no
 	}
 	mb := strings.TrimSpace(mbOut)
 	pathsOut, err := gitOutput(cfg, dir, "diff", "--name-only", "--no-renames", "-z", mb, tip)
 	if err != nil {
-		return false, nil
+		return nil, &no
 	}
 	var paths []string
 	for _, p := range strings.Split(pathsOut, "\x00") {
@@ -800,10 +848,10 @@ func landedByContent(cfg scanConfig, dir, tip, def string) (bool, error) {
 	}
 	if len(paths) == 0 {
 		// The branch's tree equals the merge base's, which def contains.
-		return true, nil
+		return nil, &yes
 	}
 
-	cands := []string{def}
+	cands = []string{def}
 	args := []string{"rev-list", "--first-parent", "--max-count=500", mb + ".." + def}
 	if len(paths) <= 1000 {
 		args = append(args, "--")
@@ -812,6 +860,111 @@ func landedByContent(cfg scanConfig, dir, tip, def string) (bool, error) {
 	if out, err := gitOutputEnv(cfg, dir, []string{"GIT_LITERAL_PATHSPECS=1"}, args...); err == nil {
 		cands = append(cands, strings.Fields(out)...)
 	}
+	return cands, nil
+}
+
+// landedByContentBatch is the candidates' check in two git calls: one
+// rev-parse of every candidate's tree and one `merge-tree --stdin` merging tip
+// into each, in order. ok is false when the batch couldn't answer (a tree
+// that can't be read, a merge git gave up on, output that doesn't parse):
+// the caller then asks one candidate at a time, which skips such a candidate
+// and goes on. A merge-tree the builder refused to start ends the check with
+// that refusal, as it does one candidate at a time.
+func landedByContentBatch(cfg scanConfig, dir, tip string, cands []string) (landed, ok bool, err error) {
+	treeArgs := make([]string, 0, len(cands)+1)
+	treeArgs = append(treeArgs, "rev-parse")
+	for _, c := range cands {
+		treeArgs = append(treeArgs, c+"^{tree}")
+	}
+	treesOut, err := gitOutput(cfg, dir, treeArgs...)
+	if err != nil {
+		return false, false, nil
+	}
+	trees := strings.Fields(treesOut)
+	if len(trees) != len(cands) {
+		return false, false, nil
+	}
+	var in strings.Builder
+	for _, c := range cands {
+		in.WriteString(c + " " + tip + "\n")
+	}
+	out, err := gitOutputInput(cfg, dir, in.String(), "merge-tree", "--stdin", "--no-messages")
+	var refused *notStarted
+	if errors.As(err, &refused) {
+		return false, true, err
+	}
+	if err != nil {
+		return false, false, nil
+	}
+	results, parsed := parseMergeTreeStdin(out)
+	if !parsed || len(results) != len(cands) {
+		return false, false, nil
+	}
+	for i, r := range results {
+		if r.clean && r.tree == trees[i] {
+			return true, true, nil
+		}
+	}
+	return false, true, nil
+}
+
+// mergeTreeResult is one merge of a `merge-tree --stdin` run: whether it was
+// clean and the tree it wrote.
+type mergeTreeResult struct {
+	clean bool
+	tree  string
+}
+
+// parseMergeTreeStdin reads the output of `git merge-tree --stdin
+// --no-messages`: for each input line, a status field ("1" clean, "0"
+// conflicted), the written tree, a field per conflicted entry, and an empty
+// field ending the merge, every field ended by a NUL. ok is false when the
+// output doesn't have that shape.
+func parseMergeTreeStdin(out string) (results []mergeTreeResult, ok bool) {
+	fields := strings.Split(out, "\x00")
+	// The output ends with a NUL, so the last field is empty.
+	if len(fields) == 0 || fields[len(fields)-1] != "" {
+		return nil, false
+	}
+	fields = fields[:len(fields)-1]
+	for i := 0; i < len(fields); {
+		if i+1 >= len(fields) {
+			return nil, false
+		}
+		status, tree := fields[i], fields[i+1]
+		if (status != "0" && status != "1") || !isHexID(tree) {
+			return nil, false
+		}
+		i += 2
+		for i < len(fields) && fields[i] != "" {
+			i++ // a conflicted entry
+		}
+		if i >= len(fields) {
+			return nil, false
+		}
+		i++ // the empty field ending this merge
+		results = append(results, mergeTreeResult{clean: status == "1", tree: tree})
+	}
+	return results, true
+}
+
+// isHexID reports whether s looks like a full object id.
+func isHexID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// landedByContentEach is the candidates' check one candidate at a time: a
+// rev-parse of its tree and a merge-tree for each, stopping at the first that
+// merges cleanly to its own tree.
+func landedByContentEach(cfg scanConfig, dir, tip string, cands []string) (bool, error) {
 	for _, c := range cands {
 		treeOut, err := gitOutput(cfg, dir, "rev-parse", c+"^{tree}")
 		if err != nil {
@@ -975,10 +1128,23 @@ func gitNetwork(cfg scanConfig, dir string, args ...string) (string, error) {
 // scan's builder adds to the environment it gives the call, after them the
 // repository's objectEnv.
 func gitOutputEnv(cfg scanConfig, dir string, env []string, args ...string) (string, error) {
+	return gitOutputFull(cfg, dir, env, nil, args...)
+}
+
+// gitOutputInput is gitOutput with stdin as the call's standard input.
+func gitOutputInput(cfg scanConfig, dir, stdin string, args ...string) (string, error) {
+	return gitOutputFull(cfg, dir, nil, strings.NewReader(stdin), args...)
+}
+
+// gitOutputFull is gitOutputEnv with a standard input, nil for none.
+func gitOutputFull(cfg scanConfig, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
 	env = append(append([]string(nil), env...), cfg.objectEnv...)
 	cmd, err := cfg.git(context.Background(), dir, env, args...)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), &notStarted{err: err})
+	}
+	if stdin != nil {
+		cmd.Stdin = stdin
 	}
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -1000,11 +1166,59 @@ func (n *notStarted) Unwrap() error { return n.err }
 // read. Tests set it to exercise the old-git path; nothing else does.
 var supportsMergeTree func() bool
 
+// contentEachOnly, when set, makes every content check ask one candidate at
+// a time even where git has merge-tree --stdin. Tests set it to compare the
+// two ways of asking; nothing else does.
+var contentEachOnly bool
+
 // mergeTreeProbe is one scan's answer to whether its git has `git merge-tree
-// --write-tree` (git 2.38 and later), read once per scan.
+// --write-tree` (git 2.38 and later), and whether it has `--stdin` too (git
+// 2.40 and later), read once per scan.
 type mergeTreeProbe struct {
-	once sync.Once
-	ok   bool
+	once  sync.Once
+	ok    bool
+	stdin bool
+}
+
+// mergeTreeBatchSupported reports whether the scan's git has merge-tree
+// --stdin, read with mergeTreeSupported's one version read.
+func (c scanConfig) mergeTreeBatchSupported(dir string) bool {
+	if contentEachOnly || supportsMergeTree != nil || c.mergeTree == nil {
+		return false
+	}
+	return c.mergeTreeSupported(dir) && c.mergeTree.stdin
+}
+
+// contentKey is one content question of a scan: whether tip has landed on
+// def by content, in the working tree at dir.
+type contentKey struct{ dir, tip, def string }
+
+// contentMemo is one scan's answers to its content questions.
+type contentMemo struct {
+	mu      sync.Mutex
+	answers map[contentKey]bool
+}
+
+func (m *contentMemo) get(k contentKey) (landed, ok bool) {
+	if m == nil {
+		return false, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	landed, ok = m.answers[k]
+	return landed, ok
+}
+
+func (m *contentMemo) put(k contentKey, landed bool) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.answers == nil {
+		m.answers = map[contentKey]bool{}
+	}
+	m.answers[k] = landed
 }
 
 // mergeTreeSupported reports whether the scan's git has merge-tree
@@ -1025,6 +1239,7 @@ func (c scanConfig) mergeTreeSupported(dir string) bool {
 		}
 		major, minor, ok := parseGitVersion(out)
 		c.mergeTree.ok = ok && (major > 2 || (major == 2 && minor >= 38))
+		c.mergeTree.stdin = ok && (major > 2 || (major == 2 && minor >= 40))
 	})
 	return c.mergeTree.ok
 }
