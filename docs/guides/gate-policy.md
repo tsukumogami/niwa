@@ -1412,7 +1412,13 @@ same glob gets. So does a glob file operand of an in-place edit: `sed -i`
 (and BSD sed's `-I`), `perl -i`, `ruby -i`, `gawk -i inplace` and
 `gofmt -w`, so `sed -i s/a/b/ .claude/settings.js*` is refused. A glob in
 the edit's script or program place counts too, since its expansion may be
-the script and the files after it. A glob past that is refused, since
+the script and the files after it. So does an `rsync` destination that is a
+glob (`rsync x .claude/**`), a lone glob operand, whose last word is
+written, a glob source `--remove-source-files` deletes, and a glob after an
+option or run-time word that could make it the destination. A glob source
+rsync only reads (`rsync -a .claude/* /tmp/backup/`) doesn't count. With
+`$HOME`, an rsync or in-place edit glob is expanded under the `$HOME` rules
+below. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
