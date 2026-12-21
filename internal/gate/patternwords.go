@@ -38,7 +38,9 @@ const maxPatternCost = 20000
 // (shellops.Options.Matches), and the two readings are joined: with the
 // option off zsh runs the literal word, with it on the names. A file that
 // appears between this read and the shell's own expansion is out of reach,
-// as it is for a glob write.
+// as it is for a glob write. A glob as a cd, chdir or pushd operand is
+// listed too: the first reading doesn't know where cd went, and the second
+// follows it into the one directory the glob matched.
 func ClassifyLine(text string, opts shellops.Options) shellops.Result {
 	res := shellops.Classify(text, opts)
 	if len(res.PatternWords) == 0 {

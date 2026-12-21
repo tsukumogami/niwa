@@ -1681,11 +1681,19 @@ Some examples, not a full list:
 - one in an alias.
 
 A plain `$PWD` or `${PWD}`, in double quotes or not, is read as the
-directory the line is in, where niwa follows it, in a redirect target and an
-operand a command writes, and nowhere else. So `rm -f "$PWD"/.claude/settings.json`
+directory the line is in, where niwa follows it, in a redirect target, an
+operand a command writes, an operand of a command a program wrapper such as
+`env`, `sudo`, `nohup` or `nice` runs, and the directory a `cd`, `chdir` or
+`pushd` moves to, and nowhere else. So `rm -f "$PWD"/.claude/settings.json`
 and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
 written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
-written-out glob is. It's read under the rule `~+` follows, and only while
+written-out glob is. The shell fills in `$PWD` before the wrapper runs, so
+`env rm -f "$PWD/.claude/settings.json"` and `sudo rm -rf "$PWD"` are denied
+as their bare forms are, and `cd "$PWD"/.claude && rm -f settings.json` as
+`cd .claude && rm -f settings.json` is. `$(pwd)` isn't read this way: a line
+may define a `pwd` function that prints something else, so after
+`cd "$(pwd)"/x` niwa doesn't know the directory, as after any `cd` to a value
+known only at run time. It's read under the rule `~+` follows, and only while
 nothing since the last `cd` niwa followed (a sourced file, `eval` text, a
 trap handler) may have moved the shell. A `PWD=` prefix on the same command
 doesn't change it: the shell expands the command's words before the prefix
@@ -1993,6 +2001,16 @@ it sources a file, with `sourced`. A function counts through every
 function the line defines that its body calls, at any depth, wherever on
 the line they are defined. A `cd` to an absolute directory or a known home
 clears either state.
+
+A glob as the directory of a `cd`, `chdir` or `pushd` is expanded where the
+line is, as the shell expands it before the command runs. One match is the
+directory the line moves to, so `cd .cl* && rm -f settings.json` is denied as
+`cd .claude && rm -f settings.json` is, and `cd rep* && rm -f main.go` is
+checked in `repo`. Several matches give the command several operands, which
+bash refuses and zsh reads as a substitution, so the line is unresolved
+there, even for a write to an open file. One with no match leaves the
+directory unknown, as before. The glob is expanded within the same bounds as
+the line's other pattern words.
 
 The gate follows the previous directory and the directory stack the line
 itself builds, through moves known to have succeeded. A `cd` that fails
