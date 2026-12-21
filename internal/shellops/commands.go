@@ -1814,6 +1814,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		case w.glob && !strings.Contains(w.val, NonLiteral):
 			if could := c.globCouldBe(w.pattern()); len(could) > 0 {
 				c.unresolved(ReasonGlobWord, could, words(argv), sc, nameVia)
+				// It may expand to an unlisted program too, read as any
+				// unknown command is.
+				c.catchAll(argv, words(argv), sc, nameVia)
 				return
 			}
 			// A glob that can match no gated program, shell, wrapper,
@@ -2607,14 +2610,15 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 	if in == nil {
 		return
 	}
-	if !in.literal {
+	if in.literal {
+		c.classifyText(in.text, d, sc, depth+1, ViaShellText)
+	}
+	if !in.literal || in.partial {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
 		if in.known != "" {
 			c.classifyText(in.known, d, sc, depth+1, ViaShellText)
 		}
-		return
 	}
-	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against
@@ -5678,11 +5682,22 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 // (writer), and a probe counts it.
 func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 	write, maybe := false, false
+	// globs: glob words among the flags, whose files -w, or a run-time word
+	// that may be -w (maybeFlag), rewrites. A glob that could itself expand
+	// to -w (gofmt -l *) doesn't make its own files written: a file named
+	// -w is too unlikely to refuse every gofmt -l of a glob for.
+	maybeFlag := false
+	var globs []arg
 	i := 0
 	for ; i < len(rest); i++ {
 		a := rest[i]
 		if !a.literal {
 			maybe = true
+			if a.glob && !a.tilde {
+				globs = append(globs, a)
+			} else {
+				maybeFlag = true
+			}
 			continue
 		}
 		if a.val == "--" {
@@ -5715,16 +5730,28 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 		return
 	}
 	// An operand known only at run time isn't a target, as for rm "$f" (see
-	// writer).
+	// writer); a glob one is a pattern the gate expands.
 	for _, o := range rest[min(i, len(rest)):] {
 		if o.literal {
 			c.addWrite(o.val, sc, via)
+		} else {
+			c.addEditGlob(o, sc, via)
+		}
+	}
+	if write || maybeFlag {
+		for _, g := range globs {
+			c.addEditGlob(g, sc, via)
 		}
 	}
 }
 
-// sed: -i makes its file operands write targets; a script holding the e
-// command or the e flag runs shell text and is unresolved.
+// sed: -i, and BSD sed's -I, make its file operands write targets, a glob
+// among them a pattern the gate expands (addEditWrite); a glob in a
+// script's place may expand to the script and files after it. BSD sed's -i
+// and -I take the next word as the backup suffix, which only moves the
+// script and the files later, so reading the word as GNU sed does counts
+// every file BSD sed edits. A script holding the e command or the e flag
+// runs shell text and is unresolved.
 func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	inPlace := false
 	var scripts []arg
@@ -5779,7 +5806,10 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 			for k := 1; k < len(v); k++ {
 				attached := v[k+1:]
 				switch v[k] {
-				case 'i':
+				case 'i', 'I':
+					if v[k] == 'I' && !readEditGlobs {
+						continue
+					}
 					inPlace = true
 					break letters
 				case 'e':
@@ -5801,7 +5831,7 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 					break letters
 				}
 			}
-		case a.literal && v == "-i":
+		case a.literal && (v == "-i" || v == "-I" && readEditGlobs):
 			inPlace = true
 			if i+1 < len(rest) && rest[i+1].val == "" {
 				i++
@@ -5832,9 +5862,10 @@ func (c *classifier) sed(rest []arg, argvW []string, sc *scope, via string) {
 	}
 	if inPlace {
 		for _, f := range files {
-			if f.literal {
-				c.addContentWrite(f.val, sc, via)
-			}
+			c.addEditWrite(f, sc, via)
+		}
+		for _, s := range scripts {
+			c.addEditGlob(s, sc, via)
 		}
 	}
 }

@@ -204,6 +204,11 @@ type classifier struct {
 	// is read (noteHome).
 	readHome   bool
 	homeUnsure bool
+	// pipeOut is what the pipeline pipeOutOf writes, handed up by
+	// walkBinary to the | whose left side it is, so that | doesn't work it
+	// out again from the first stage on.
+	pipeOutOf *syntax.BinaryCmd
+	pipeOut   *stdin
 }
 
 func newClassifier(opts Options) *classifier {
@@ -1128,15 +1133,18 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 }
 
 // walkStmtsIn is walkStmts for a list whose standard input is in (nil for
-// none known): a process substitution's. Every statement is given it, as
-// any of them may read it; reading the same text twice can only add
-// operations.
+// none known): that of the group or subshell they make up, or of a process
+// substitution. The first statement reads it; each later one reads
+// whatever the earlier ones left, taken as unknown text (restOf).
 func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
-	for _, s := range stmts {
+	for i, s := range stmts {
 		if c.tripped {
 			return
+		}
+		if i == 1 {
+			in = restOf(in)
 		}
 		c.walkStmt(s, sc, depth, via, in)
 		if execRedirect(s) {
@@ -1191,6 +1199,27 @@ type stdin struct {
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
+	// partial: the command reads some part of text, all of it or none
+	// (restOf). A reader of literal text walks it and also counts the read
+	// as unresolved, so the line gets both readings.
+	partial bool
+}
+
+// restOf is what a command reads after an earlier one in the same group
+// read from in: some part of it, or nothing, which isn't known. Literal
+// text is kept, marked partial: the command may read all of it, as when
+// the earlier one reads nothing (true; sh), or only a part, which counts as
+// unknown text, so a reader gets both readings and neither can make the
+// line looser than the other. Names a find prints are still under its
+// paths, and input known to be empty stays empty.
+func restOf(in *stdin) *stdin {
+	if in == nil || (in.literal && in.text == "") {
+		return in
+	}
+	if in.literal {
+		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths}
+	}
+	return &stdin{literal: false, findPaths: in.findPaths}
 }
 
 // timeProgramStmt returns the statement after time read as the time program
@@ -1353,23 +1382,29 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
-		c.walkStmts(cmd.Stmts, sc, depth, via)
+		c.walkStmtsIn(cmd.Stmts, sc, depth, via, in)
 	case *syntax.Subshell:
-		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
+		c.walkStmtsIn(cmd.Stmts, c.copy(sc), depth, via, in)
+	// A compound command reading a pipe or a redirect passes it on: the
+	// first command it runs reads it, and any other reads what was left
+	// (restOf). A loop runs its commands again, so every one in it reads
+	// what was left.
 	case *syntax.IfClause:
+		first := in
 		for cl := cmd; cl != nil; cl = cl.Else {
 			c.cond++
-			c.walkStmts(cl.Cond, sc, depth, via)
+			c.walkStmtsIn(cl.Cond, sc, depth, via, first)
 			c.cond--
-			c.walkStmts(cl.Then, sc, depth, via)
+			first = restOf(in)
+			c.walkStmtsIn(cl.Then, sc, depth, via, first)
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
 		c.loop(sc, func(sc *scope) {
 			c.cond++
-			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.walkStmtsIn(cmd.Cond, sc, depth, via, restOf(in))
 			c.cond--
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.ForClause:
 		// The word list (in the statement's sweep) and a C-style loop's
@@ -1395,15 +1430,21 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				// walker doesn't read as it.
 				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.RepeatClause:
 		c.loop(sc, func(sc *scope) {
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.CaseClause:
-		for _, it := range cmd.Items {
-			c.walkStmts(it.Stmts, sc, depth, via)
+		// One arm runs: its first command reads the input. An arm a ;& or
+		// ;;& falls into reads what was left.
+		for i, it := range cmd.Items {
+			arm := in
+			if i > 0 && cmd.Items[i-1].Op != syntax.Break {
+				arm = restOf(in)
+			}
+			c.walkStmtsIn(it.Stmts, sc, depth, via, arm)
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
@@ -1452,10 +1493,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
-			c.walkStmts(cmd.Try.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Try.Stmts, sc, depth, via, in)
 		}
 		if cmd.Always != nil {
-			c.walkStmts(cmd.Always.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Always.Stmts, sc, depth, via, restOf(in))
 		}
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
@@ -1771,9 +1812,23 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
 		c.captured++
+		c.pipeOutOf = nil
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
 		c.captured--
-		out := c.pipeOutput(b.X, sc, in)
+		// The parser nests a pipeline to the left: when the left side is a
+		// pipeline its walk just worked out what it writes, from the same
+		// scope and input, and handed it up. Otherwise (a walk cut short)
+		// it is worked out here.
+		var out *stdin
+		if xb, ok := b.X.Cmd.(*syntax.BinaryCmd); ok && xb == c.pipeOutOf && c.pipeOut != nil {
+			out = c.pipeOut
+		} else {
+			out = c.pipeOutput(b.X, sc, in)
+		}
+		c.pipeOutOf, c.pipeOut = nil, nil
+		// What this pipeline writes, for a | above it, from the scope as it
+		// stands before the last stage's walk.
+		mine := c.pipeOutput(b.Y, sc, out)
 		last := c.copy(sc)
 		c.walkStmt(b.Y, last, depth, via, out)
 		// zsh runs a pipeline's last command in this shell (bash does
@@ -1784,12 +1839,15 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()
 		}
+		c.pipeOutOf, c.pipeOut = b, mine
 	default:
 		// The left of && and || is a condition: a list there is no chain.
+		// Inside a group reading a pipe (| (cd d && sh)), the right side
+		// reads what the left left.
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
-		c.walkStmt(b.Y, sc, depth, via, nil)
+		c.walkStmt(b.Y, sc, depth, via, restOf(in))
 	}
 }
 
@@ -1899,12 +1957,56 @@ func execRedirect(s *syntax.Stmt) bool {
 // the paths it searches (findPaths), and a filter stage after it (sort,
 // grep, head, tee, ...) passes them on: in is what the stage reads.
 func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
+	// walkBinary hands each pipeline's output up to the | above it, so this
+	// runs once per stage. Where a walk was cut short it goes back through
+	// the earlier stages: each stage, whatever its kind, and each stage's
+	// words are counted, and once the budget trips nothing more is worked
+	// out.
+	if c.tripped || !c.step() {
+		return &stdin{literal: false}
+	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
+	}
+	// A subshell or group of one command writes what it writes, as far as
+	// a find's names go: find .claude | (sort) | xargs rm removes under
+	// .claude. Its text is left unknown. The inner call charges its own step.
+	var inner []*syntax.Stmt
+	switch g := s.Cmd.(type) {
+	case *syntax.Subshell:
+		inner = g.Stmts
+	case *syntax.Block:
+		inner = g.Stmts
+	}
+	if len(inner) == 1 && len(s.Redirs) == 0 {
+		return &stdin{literal: false, findPaths: c.pipeOutput(inner[0], sc, in).findPaths}
 	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
 		return &stdin{literal: false}
+	}
+	if !c.charge(len(call.Args)) {
+		return &stdin{literal: false}
+	}
+	// A brace expansion can make many words of one, and the stage's walk
+	// has expanded them once already. Where the command name alone says
+	// what the stage writes (it is literal, has no brace or backslash of
+	// its own, since the raw text of \grep or fin\d names nothing here,
+	// and isn't one whose words make its output below), the words aren't
+	// expanded again: a filter fed by a find passes on the find's paths,
+	// and anything else writes unknown text, as it would after expanding.
+	if braceWords(c, call.Args, sc) {
+		name := ""
+		if lit := call.Args[0].Lit(); lit != "" && !strings.ContainsAny(lit, "{}\\") {
+			name = foldName(path.Base(lit))
+		}
+		switch {
+		case name == "" || pipeOutputWords[name]:
+		case pipeFilters[name] && in != nil && len(in.findPaths) > 0:
+			return &stdin{literal: false, findPaths: in.findPaths}
+		default:
+			return &stdin{literal: false}
+		}
 	}
 	argv := c.evalArgs(call.Args, sc)
 	if len(argv) == 0 || !argv[0].literal {
@@ -1979,6 +2081,23 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		}
 	}
 	return &stdin{literal: false}
+}
+
+// pipeOutputWords are the commands whose words pipeOutput reads to work out
+// what they write: the text echo, print and printf write, the paths a find
+// prints names under, and cat's here-document.
+var pipeOutputWords = map[string]bool{
+	"echo": true, "print": true, "printf": true, "find": true, "gfind": true, "cat": true,
+}
+
+// braceWords reports whether any of words holds an active brace expansion.
+func braceWords(c *classifier, words []*syntax.Word, sc *scope) bool {
+	for _, w := range words {
+		if v, active, _ := c.wordParts(w, sc); hasBraceExpansion(v, active) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainPrintfFormat reports whether printf prints format as it stands, apart
@@ -2952,6 +3071,12 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 		if !c.grow(0, total) {
 			alts, ok = nil, false
 		}
+		// Each word it makes is work as well: a long pipeline of stages
+		// that each fan out runs the step budget out rather than taking
+		// time it never counts.
+		if ok && !c.charge(len(alts)) {
+			alts, ok = nil, false
+		}
 	}
 	switch {
 	case ok:
@@ -2983,7 +3108,7 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
-		a.pat = escapeQuotedGlob(v, active)
+		a.pat = matchPattern(v, active)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)

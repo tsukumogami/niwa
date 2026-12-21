@@ -161,8 +161,10 @@ directory on another filesystem keeps the instance, and reap prints one
 "niwa: kept <instance>: <check> check: ..." line naming what it found.
 git runs there with a fixed environment and every repository-named program
 turned off, and the instance is left exactly as it was. One reap takes at
-most 30 seconds over these checks; an instance it doesn't reach in time is
-left for the next one.
+most 30 seconds over these checks, and judging one instance at most 15 of
+them. An instance whose judgment is cut short is kept, and the next reap
+takes it after the others; one the reap never started on is left for the
+next reap, which takes it before the instances this one reached.
 
 An instance named by more than one session mapping goes only once every one
 of those sessions is gone. A mapped Claude session that Claude Code still
@@ -244,7 +246,7 @@ the check that named it (gate, session, scan, forge, lock, or one of the
 rule's own checks), its paths and evidence, and its answer, held when it
 holds something or could-not-check when the check couldn't run. The
 instance's removal answer is the items' answer together, held beating
-could-not-check. A unit the 30-second pass didn't finish is could-not-check,
+could-not-check. A unit whose judgment didn't finish is could-not-check,
 never partly removable. The document's judgment member names the families the
 question is made of: scan, hand, gate, session, liveness. It also shows the
 build trees a trim would remove or keep and the class of every path. An
@@ -266,8 +268,10 @@ it runs no on-reap command, settles no session record and sweeps no worktree.
 Nothing inside the workspace root is written, object modification times
 included; a host mirror outside the root that a repository borrows from may
 have its object modification times refreshed by git (a mirror whose own
-chain leads back inside the root is copied instead). One it doesn't reach
-within the 30 seconds is printed as not reached. --json prints the same as a niwa.verdicts/v1
+chain leads back inside the root is copied instead). Each instance gets 30
+seconds of its own, with no limit on the whole run, and each verdict is
+printed as soon as the instance is judged; one whose time ran out is printed
+as not reached, naming the check that ran out of time. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every
 older field. When the workspace's removal settings are invalid, or the pass
 can't run, or the instances can't be listed or the working directory can't be
@@ -441,8 +445,19 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 		}
 	}
 	jobsDir, jobsErr := passJobsRoot()
-	res, err := runPassFunc(context.Background(), workspaceRoot, passVerdictOnly,
-		passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance})
+	// The pass has no shared deadline here: each instance gets a budget of
+	// its own, so every instance is judged or named as cut short however
+	// many there are. The text form prints each verdict as soon as it is
+	// judged, so a person watching sees the pass move.
+	scope := passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance, NoPassDeadline: true}
+	streamed := 0
+	if !reapJSON {
+		scope.OnVerdict = func(v unitVerdict) {
+			printVerdictsText(cmd.OutOrStdout(), []unitVerdict{v})
+			streamed++
+		}
+	}
+	res, err := runPassFunc(context.Background(), workspaceRoot, passVerdictOnly, scope)
 	if err != nil {
 		// No document could be produced: nothing went to stdout.
 		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit, Msg: err.Error()}
@@ -463,7 +478,9 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 	if reapJSON {
 		return printVerdictsJSON(cmd.OutOrStdout(), res.Verdicts)
 	}
-	printVerdictsText(cmd.OutOrStdout(), res.Verdicts)
+	if streamed < len(res.Verdicts) {
+		printVerdictsText(cmd.OutOrStdout(), res.Verdicts[streamed:])
+	}
 	return nil
 }
 
