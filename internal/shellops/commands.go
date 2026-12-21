@@ -1669,6 +1669,11 @@ type wrapperRow struct {
 	// leading positional words the wrapper itself consumes before the
 	// command (timeout's duration, nice's legacy -N is an option).
 	positional int
+	// settings: NAME=value words among its options set the command's
+	// environment (env, and sudo per sudo(8)). No other row's wrapper takes
+	// them: doas has none, and systemd-run sets one only through -E or
+	// --setenv, so after those a NAME=value word is the command's name.
+	settings bool
 }
 
 func opts(names ...string) map[string]bool {
@@ -1702,9 +1707,9 @@ var wrappers = map[string]wrapperRow{
 	"unshare":     {boolOpts: opts("-m", "-u", "-i", "-n", "-p", "-U", "-C", "-T", "-f", "-r", "--fork", "--map-root-user", "--mount", "--uts", "--ipc", "--net", "--pid", "--user", "--cgroup", "--time", "--kill-child", "--mount-proc"), valueOpts: opts("-S", "-G", "-R", "-w", "--setuid", "--setgid", "--root", "--wd", "--propagation")},
 	"systemd-run": {valueOpts: opts("-p", "-u", "-E", "--property", "--unit", "--setenv", "--description", "--slice", "--uid", "--gid", "--nice", "--working-directory", "--on-active", "--on-calendar"), boolOpts: opts("--user", "--scope", "-t", "--pty", "-P", "--pipe", "-q", "--quiet", "--wait", "-G", "--collect", "-S", "--shell", "--same-dir", "-d")},
 	"xvfb-run":    {valueOpts: opts("-n", "-s", "-f", "-e", "-p", "--server-num", "--server-args", "--auth-file", "--error-file", "--xauth-protocol", "-w", "--wait"), boolOpts: opts("-a", "--auto-servernum")},
-	"sudo":        {valueOpts: opts("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"), boolOpts: opts("-A", "-b", "-E", "-H", "-i", "-k", "-K", "-n", "-P", "-S", "-s", "-B", "--askpass", "--background", "--preserve-env", "--set-home", "--login", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--bell", "-e", "--edit")},
+	"sudo":        {valueOpts: opts("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"), boolOpts: opts("-A", "-b", "-E", "-H", "-i", "-k", "-K", "-n", "-P", "-S", "-s", "-B", "--askpass", "--background", "--preserve-env", "--set-home", "--login", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--bell", "-e", "--edit"), settings: true},
 	"doas":        {valueOpts: opts("-u", "-C"), boolOpts: opts("-n", "-s", "-L")},
-	"env":         {valueOpts: opts("-u", "-C", "--unset", "--chdir", "-P"), boolOpts: opts("-i", "-0", "-v", "--ignore-environment", "--null", "--debug", "-")},
+	"env":         {valueOpts: opts("-u", "-C", "--unset", "--chdir", "-P"), boolOpts: opts("-i", "-0", "-v", "--ignore-environment", "--null", "--debug", "-"), settings: true},
 	"flock":       {valueOpts: opts("-w", "-E", "--timeout", "--conflict-exit-code"), boolOpts: opts("-s", "-x", "-u", "-n", "-o", "-F", "--shared", "--exclusive", "--unlock", "--nonblock", "--close", "--no-fork", "--verbose"), positional: 1},
 	"repeat":      {positional: 1},
 	"chronic":     {boolOpts: opts("-e", "-v")},
@@ -2523,7 +2528,12 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			// takes any unambiguous prefix of a long one (--ch=).
 			sc.markGHMoved()
 		}
-		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
+		if row.settings && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
+			if base == "sudo" && strings.HasPrefix(v, "/") {
+				// sudo may run a path holding = as the command rather
+				// than take it as a setting: read it both ways.
+				c.dispatch(rest[i:], nil, c.child(sc), depth, via, in)
+			}
 			name, val, _ := strings.Cut(v, "=")
 			if strings.HasPrefix(name, "BASH_FUNC_") {
 				// bash imports BASH_FUNC_name%%=() { ...; } as a
