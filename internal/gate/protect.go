@@ -1177,6 +1177,8 @@ func newAnchors(env PathEnv) *anchors {
 			a.pathDirs = append(a.pathDirs, filepath.Clean(d))
 		}
 	}
+	a.addLinkTargets(env.WorkspaceRoot)
+	a.addLinkTargets(env.Instance)
 	// Each anchor is also kept with its symlinks resolved, so a home or
 	// temporary directory reached through a link still matches.
 	a.trees = withResolved(a.trees)
@@ -1188,6 +1190,66 @@ func newAnchors(env PathEnv) *anchors {
 	a.settingsDirs = withResolved(a.settingsDirs)
 	a.pathDirs = withResolved(a.pathDirs)
 	return a
+}
+
+// addLinkTargets adds, for each protected name directly in base that is a
+// symbolic link, the place it leads to, protected as the name is: writing
+// there writes the protected name, which the patterns, matching names, don't
+// see. The names read are the ones the patterns protect at base, the
+// settings documents and the directories Claude Code loads in its .claude,
+// and the authority record and workspace config in its .niwa. A link that leads
+// nowhere yet protects the path it names, which a write through it creates.
+func (a *anchors) addLinkTargets(base string) {
+	if base == "" || !filepath.IsAbs(base) {
+		return
+	}
+	target := func(p string) (string, bool) {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			return "", false
+		}
+		return resolvePath(p), true
+	}
+	claude := filepath.Join(base, ".claude")
+	if t, ok := target(claude); ok {
+		// .claude itself, its settings documents and what Claude Code loads.
+		a.files = append(a.files, t)
+		a.settingsDirs = append(a.settingsDirs, t)
+		for _, d := range claudeDirs {
+			a.trees = append(a.trees, filepath.Join(t, d))
+		}
+	}
+	settings, _ := filepath.Glob(filepath.Join(claude, "settings*.json"))
+	for _, p := range settings {
+		if t, ok := target(p); ok {
+			a.files = append(a.files, t)
+		}
+	}
+	for _, d := range claudeDirs {
+		if t, ok := target(filepath.Join(claude, d)); ok {
+			a.trees = append(a.trees, t)
+		}
+	}
+	// .niwa itself is among niwaDirs, which are kept resolved; a file in it
+	// may still be a link out of it.
+	niwa := filepath.Join(base, ".niwa")
+	for _, f := range []string{"authority.json", "workspace.toml"} {
+		if t, ok := target(filepath.Join(niwa, f)); ok {
+			a.files = append(a.files, t)
+		}
+	}
+	if t, ok := target(filepath.Join(base, ".git")); ok {
+		a.files = append(a.files, t, filepath.Join(t, "config"))
+		a.trees = append(a.trees, filepath.Join(t, "hooks"))
+	}
+	if t, ok := target(filepath.Join(base, ".mcp.json")); ok {
+		a.files = append(a.files, t)
+	}
+	for _, n := range []string{".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage"} {
+		if t, ok := target(filepath.Join(base, n)); ok {
+			a.trees = append(a.trees, t)
+		}
+	}
 }
 
 func withResolved(ps []string) []string {
