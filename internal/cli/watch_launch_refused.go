@@ -47,10 +47,19 @@ type launchSetupFailedError struct {
 func (e *launchSetupFailedError) Error() string {
 	msg := "the host can't launch Claude Code: " + e.err.Error() + "; fix the host's setup, and a later pass stages it again"
 	if e.kept != "" {
-		msg += fmt.Sprintf("; the failed launch's instance %s was kept, run `niwa destroy %s` once you no longer need it",
-			e.kept, filepath.Base(e.kept))
+		msg += fmt.Sprintf("; the failed launch's instance %s was kept, %s", e.kept, keptInstanceWay(e.kept))
 	}
 	return msg
+}
+
+// keptInstanceWay is how a line about a launch's kept instance ends: the
+// command that removes it, or, when the directory's name can't be pasted as
+// it is, a note that no command is printed.
+func keptInstanceWay(kept string) string {
+	if cmd, ok := destroyPasteCommand(filepath.Base(kept)); ok {
+		return "run `" + cmd + "` once you no longer need it"
+	}
+	return "remove it with niwa destroy once you no longer need it; " + noCommandNote
 }
 func (e *launchSetupFailedError) Unwrap() error { return e.err }
 
@@ -84,8 +93,7 @@ func recordRefusedLaunch(w io.Writer, root string, pr github.PRRef, refused *lau
 	fmt.Fprintf(w, "niwa watch: Claude Code refused the review launch for %s at head %s: %s; the head stays unrecorded and %s\n",
 		name, refused.head, reason, retry)
 	if refused.kept != "" {
-		fmt.Fprintf(w, "niwa watch: the refused launch's instance %s was kept; run `niwa destroy %s` once you no longer need it\n",
-			refused.kept, filepath.Base(refused.kept))
+		fmt.Fprintf(w, "niwa watch: the refused launch's instance %s was kept; %s\n", refused.kept, keptInstanceWay(refused.kept))
 	}
 }
 

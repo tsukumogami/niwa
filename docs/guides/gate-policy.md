@@ -2070,7 +2070,24 @@ and with names that start with a dot, so `cd doc*` matches both `docs` and
 `Dockerfile`, and `cd *eb*` both `web` and `.webpack`. That only ever finds
 more matches, so it only refuses more. Writing the directory out (`cd
 build`) is the way round. The glob is expanded within the same bounds as the
-line's other pattern words.
+line's other pattern words. A glob that climbs with `..` gives each name
+once, so `cd repo && cd ../.cl*` is one match. Through a link, `..` may
+lead to a different file of the same name than the text says (`x/../h*`
+with `x` a link elsewhere), and those are two matches.
+
+The same holds for the directory `env -C` or `sudo -D` takes in a word of its
+own (`env -C .cl* rm -f settings.json`). A glob written onto the option
+(`env -C.cl*`, `--chdir=.cl*`, `sudo -D.cl*`) is a different case: the shell
+matches the whole word, option and all, against the names where it is, so it
+only expands when a file named like an option is there (`-C.claude`), and
+the program then reads the names it matched as its options. The gate reads a
+glob starting with `-` among `env`'s or `sudo`'s options the same way. One
+match is read as written out; several, one of them naming a directory, are
+unresolved (`glob-dir`), since the last one wins in the order the shell sorts
+them. Several with no directory among them are read in byte order, which can
+differ from the order the shell's collation sorts them in. With no such
+file, bash passes the word on as written, so the program changes to a
+directory with a `*` in its name, which isn't there, and zsh runs nothing.
 
 The gate follows the previous directory and the directory stack the line
 itself builds, through moves known to have succeeded. A `cd` that fails
