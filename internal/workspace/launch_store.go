@@ -191,11 +191,8 @@ func WriteLaunchRecord(root string, rec LaunchRecord) error {
 	}
 
 	dir := LaunchDir(root)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("creating launch store: %w", err)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("securing launch store: %w", err)
+	if err := prepareLaunchStore(root); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -493,10 +490,14 @@ func listCheckedStore(root string) ([]LaunchRecordEntry, error) {
 }
 
 // RemoveLaunchRecord removes the record for dispatchID. A record that is
-// already gone is not an error.
+// already gone is not an error; a store that is a symlink, isn't a directory
+// or belongs to another user is (checkLaunchStore).
 func RemoveLaunchRecord(root, dispatchID string) error {
 	path, err := launchRecordPath(root, dispatchID)
 	if err != nil {
+		return err
+	}
+	if err := checkLaunchStore(root); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
