@@ -49,8 +49,9 @@ func TestGateExplainGlobWrites(t *testing.T) {
 	if !strings.Contains(r.stdout, `"glob_writes": [`) || !strings.Contains(r.stdout, `"public/*/node_modules"`) {
 		t.Errorf("authority check does not show deps's glob_writes:\n%s", r.stdout)
 	}
-	p := runAuthorityCmd(t, inst, "policy", "-C", inst).mustSucceed(t)
-	if !strings.Contains(p.stdout, "glob_writes: public/*/node_modules") {
-		t.Errorf("authority policy does not show deps's glob_writes:\n%s", p.stdout)
+	t.Chdir(inst)
+	out, stderr, err := runPolicy(t, false)
+	if err != nil || !strings.Contains(out, "glob_writes: public/*/node_modules") {
+		t.Errorf("authority policy (%v) does not show deps's glob_writes:\n%s%s", err, out, stderr)
 	}
 }
