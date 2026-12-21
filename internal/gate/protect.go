@@ -244,6 +244,11 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			// With no match the shell leaves the pattern as written, and
+			// a write through it makes a file of that name.
+			if !over && len(matches) == 0 && w.Name == "" {
+				matches = []string{w.Path}
+			}
 			if w.Name != "" {
 				matches, e.Cwd = namesIn(w, matches), env.Cwd
 			}
@@ -1285,7 +1290,7 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 			cur = next
 			continue
 		}
-		fc := foldKey(c)
+		fc := shellPattern(foldKey(c))
 		for _, d := range cur {
 			list, err := os.ReadDir(d)
 			if err != nil {
@@ -1308,6 +1313,82 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 		cur = next
 	}
 	return cur, false
+}
+
+// shellPattern rewrites one component of a shell glob into the syntax
+// filepath.Match reads. A bracket expression opened with ! is negated as one
+// opened with ^ is. A bracket holding a POSIX class ([:alpha:]), an
+// equivalence class ([=a=]) or a collating symbol ([.a.]) becomes ?, any one
+// character: the name is case-folded before matching, so a class can't be
+// spelled as ranges, and ? only widens the set. A [ with no closing ] is left
+// alone; filepath.Match then fails, which the caller reads as a match.
+func shellPattern(c string) string {
+	if !strings.Contains(c, "[") {
+		return c
+	}
+	var b strings.Builder
+	for i := 0; i < len(c); i++ {
+		switch c[i] {
+		case '\\':
+			b.WriteByte(c[i])
+			if i+1 < len(c) {
+				i++
+				b.WriteByte(c[i])
+			}
+			continue
+		case '[':
+		default:
+			b.WriteByte(c[i])
+			continue
+		}
+		end, class := bracketEnd(c, i)
+		switch {
+		case end < 0:
+			b.WriteString(c[i:])
+			return b.String()
+		case class:
+			b.WriteByte('?')
+		case c[i+1] == '!':
+			b.WriteString("[^")
+			b.WriteString(c[i+2 : end+1])
+		default:
+			b.WriteString(c[i : end+1])
+		}
+		i = end
+	}
+	return b.String()
+}
+
+// bracketEnd returns the index of the ] closing the bracket expression
+// opened at c[open], or -1, and whether it holds a [:x:], [=x=] or [.x.]
+// form. A ] right after the opening [, or after its ! or ^, is a member, as
+// the shell reads it.
+func bracketEnd(c string, open int) (int, bool) {
+	i := open + 1
+	if i < len(c) && (c[i] == '!' || c[i] == '^') {
+		i++
+	}
+	if i < len(c) && c[i] == ']' {
+		i++
+	}
+	class := false
+	for ; i < len(c); i++ {
+		switch {
+		case c[i] == '\\':
+			i++
+		case c[i] == '[' && i+1 < len(c) && strings.IndexByte(":=.", c[i+1]) >= 0:
+			closer := string(c[i+1]) + "]"
+			j := strings.Index(c[i+2:], closer)
+			if j < 0 {
+				return -1, false
+			}
+			class = true
+			i += 2 + j + 1
+		case c[i] == ']':
+			return i, class
+		}
+	}
+	return -1, false
 }
 
 // linkCount returns a file's hard-link count from its platform stat record
