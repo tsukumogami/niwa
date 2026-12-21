@@ -134,7 +134,8 @@ it as D1 and D2.
 
 niwa#1024, #1025, #1026, #1027 and #1028 are closed, their work merged to
 niwa's main branch. shirabe#2787, #2789 and #2790 are closed, their work
-merged to shirabe's main branch. shirabe#2788, #2791 and #2792 remain.
+merged to shirabe's main branch. shirabe#2788 and #2792 have merged
+(shirabe#2922 and #2927). shirabe#2791 remains, in shirabe#2926.
 
 ## Dependency Graph
 
@@ -169,8 +170,8 @@ graph TD
     classDef blocked fill:#fff9c4
     classDef needsDecision fill:#d1c4e9
 
-    class I1024,I1025,I1026,I1027,I1028,I2787,I2789,I2790 done
-    class I2788,I2791,I2792 ready
+    class I1024,I1025,I1026,I1027,I1028,I2787,I2788,I2789,I2790,I2792 done
+    class I2791 ready
 ```
 
 **Legend**: Green = done, Blue = ready, Yellow = blocked, Purple = needsDecision
@@ -182,9 +183,9 @@ A `needsDecision` issue waits on an owner decision.
 **Critical path:** niwa#1024, #1025, #1026, #1027 in niwa. In shirabe the
 longest chain is shirabe#2787, #2789, #2790, #2791; the session-id pull request it waited on has merged.
 
-**Done:** niwa#1024 to #1028, shirabe#2787, #2789 and #2790.
+**Done:** niwa#1024 to #1028, shirabe#2787, #2788, #2789, #2790 and #2792.
 
-**Start now, in parallel:** shirabe#2788, shirabe#2791 and shirabe#2792.
+**Left:** shirabe#2791.
 
 **After shirabe#2787 (the session-id pull request has merged):** shirabe#2789, then shirabe#2790, then shirabe#2791.
 
