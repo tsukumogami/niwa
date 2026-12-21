@@ -258,6 +258,39 @@ func TestZshExtendedGlobOperandReadWide(t *testing.T) {
 	wantGlobGroupNone(t, []string{`git push 'HEAD^'`, `git push HEAD\^`, `git push "HEAD^"`}, &env)
 }
 
+// TestZshExtendedGlobOperandRemovalByName: a removal is read by name only
+// when both readings of the line say so. With a file named PATH=1, env
+// PA^x=1 is env PATH=1, which may run another rm, so a removal through a
+// link, a glob one included, is a write as it is for env PATH=1 itself.
+// With no such file the word stays PA^x=1 and the removal is by name.
+func TestZshExtendedGlobOperandRemovalByName(t *testing.T) {
+	lines := []string{
+		`env PA^x=1 rm -f repo/*.json`,
+		`env PA^x=1 rm -rf lk2`,
+		`env PA^x=1 rm -rf lk?`,
+	}
+	env := removalLinkFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range lines {
+				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %s with nothing matched: %s/%s, want none", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+	writeFile(t, filepath.Join(env.Instance, "PATH=1"), "\n")
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range append(lines, `env PATH=1 rm -f repo/*.json`) {
+				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictDeny || v.Rule != RuleGateWrite {
+					t.Errorf("%s, %s: %s with PATH=1 there: %s/%s, want deny/gate-write", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+}
+
 // TestZshExtendedGlobOperandDirUnknown: where the directory a command runs
 // in isn't known, its pattern words can't be expanded, and they keep the
 // literal reading. A function body is walked where it is defined, with the
