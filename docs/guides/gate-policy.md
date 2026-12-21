@@ -1417,11 +1417,17 @@ a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
 protected path, is under one, directly holds one, or is above one of the
-gate's own fixed paths, or when a protected name is written after the glob
-(`rm -rf "$HOME/cache/"*/.git`, `rm -f "$HOME/src/"**/.claude/settings.json`).
-Past the limit the gate stops expanding, so a protected name only a pattern
-after the glob could match (`"$HOME/cache/"*/.g?t`) doesn't count there. A
-glob written with `~` or in full is refused past the limit wherever it is.
+gate's own fixed paths, or when a component after the glob could be a
+protected name: written out (`rm -rf "$HOME/cache/"*/.git`,
+`rm -f "$HOME/src/"**/.claude/settings.json`) or as a pattern that could
+match one (`"$HOME/src/"**/.c*/settings.json`, `**/.g?t/config`, `**/.*`),
+however deep the file sits. Past the limit it reads a pattern as the shells
+do by default, so only a component starting with a dot reaches a dot name,
+and `*` or `**` alone doesn't stand for `.git` or `.niwa`:
+`rm -rf "$HOME/src/"**/cache` reads none there. A redirect to such a glob
+(`echo x > "$HOME/src/"*/.git/hooks/pre-commit`) is expanded and checked as
+the `tee` form is. A glob written with `~` or in full is refused past the
+limit wherever it is.
 
 A `**` that is a whole component of a glob a command writes through reaches
 any run of directories below it, none included, as zsh reads it and bash
