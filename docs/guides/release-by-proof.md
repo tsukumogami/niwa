@@ -101,8 +101,9 @@ policy plugs in.
 `release add` sends your GitHub token to the server `NIWA_GITHUB_API_URL`
 names, or to GitHub's own API when it's unset. A set value has to pass the
 same check `niwa watch` makes on that variable: an https URL that names a
-host, with no user or password, no query or fragment and no control
-character. Anything else is refused with
+host, with no user or password, no query or fragment (a bare `?` or `#`
+included) and no control character, format character (a bidi control or a
+zero-width character, say) or line separator. Anything else is refused with
 `release-api-url-invalid` before the authorizer or the forge is asked, with
 `--unchecked` or without, and nothing is recorded. The refusal names the
 reason but not the value. niwa's own test build also accepts plain http on a
