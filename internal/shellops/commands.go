@@ -2529,6 +2529,11 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			sc.markGHMoved()
 		}
 		if row.settings && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
+			if base == "sudo" && strings.HasPrefix(v, "/") {
+				// sudo may run a path holding = as the command rather
+				// than take it as a setting: read it both ways.
+				c.dispatch(rest[i:], nil, c.child(sc), depth, via, in)
+			}
 			name, val, _ := strings.Cut(v, "=")
 			if strings.HasPrefix(name, "BASH_FUNC_") {
 				// bash imports BASH_FUNC_name%%=() { ...; } as a

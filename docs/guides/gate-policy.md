@@ -90,7 +90,9 @@ How the entries match:
   `env` and `sudo` take among their options are read as settings, so the
   command after them is the one matched, and a name such as `HOME`, `PATH`
   or `GH_REPO` counts the same behind either; after `sudo --` such a word is
-  the command's name, as sudo reads it. A last word ending in `.`
+  the command's name, as sudo reads it. After `sudo`, such a word that
+  starts with `/` is also read as the command, since sudo may run a path
+  holding `=` (`sudo /opt/a=b/tool`). A last word ending in `.`
   matches any word with that prefix, so `git config alias.` matches
   `git config alias.m ...`. A rule that matches only through a word the
   shell may expand to file names is treated as unresolved.
