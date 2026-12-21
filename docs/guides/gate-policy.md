@@ -1238,12 +1238,17 @@ as `sh < x` is. That holds for the rest of the list the `exec` is in, in a
 group, a function body or `-c` text as well as on the line, and after a
 group, branch, loop, `&&` or `||` list, function call or `eval` that runs
 it, since those run in the same shell: `{ exec < x; }; sh` and
-`f() { exec < x; }; f; sh` are unresolved too, and a loop whose body runs
-one reads text the gate can't know from its second round. A file or
-descriptor may fail to open, and an `exec` in a body may not run, so the
-commands then read the input they had as well:
-`echo gh pr merge 1 | { exec < x; sh; }` is refused in a session no dispatch
-started. A here-string or here-document doesn't fail, so
+`f() { exec < x; }; f; sh` are unresolved too, `\exec` and `exec --` are the
+same builtin, and a loop whose body runs one reads text the gate can't know
+from its second round. Opening a file or duplicating a descriptor may fail,
+on any descriptor, and bash outside POSIX mode then skips the whole `exec`.
+An `exec` in a body may not run at all. So the commands then read the input
+they had as well: `echo gh pr merge 1 | { exec < x; sh; }` is refused in a
+session no dispatch started, and so are
+`echo gh pr merge 1 | { exec 3< /nonexistent <<<'echo hi'; sh; }` and
+`echo gh pr merge 1 | { exec 2> err.txt <&-; sh; }`. Only when every
+redirect of the `exec`'s is a here-string, a here-document or a close
+(`<&-`, `3>&-`) can't it fail, so
 `echo gh pr merge 1 | { exec <<<'echo hi'; sh; }` reads only the
 here-string and gets nothing, and `exec <&-; sh` reads nothing. An `exec`
 in a subshell, a substitution or the background stays in its own process,
