@@ -160,9 +160,54 @@ func TestTwoDigitFdIsStdinOutsideBash(t *testing.T) {
 func TestJoinedInputKeepsPartial(t *testing.T) {
 	wantOwnStdinLike(t, []struct{ line, like string }{
 		{`sh -c "echo 'echo gh pr merge 1' | { true; sh 10<<<'echo hi'; }"`, `echo 'echo gh pr merge 1' | { true; sh; }`},
-		{`zsh -c "echo 'echo gh pr merge 1' | { true; sh <<<'echo hi'; }"`, `echo 'echo gh pr merge 1' | { true; sh; }`},
-		{`zsh -c "echo 'echo gh pr merge 1' | { true; cat <<<'echo hi' | sh; }"`, `echo 'echo gh pr merge 1' | { true; sh; }`},
 	})
+}
+
+// TestZshJoinsOnlyTheFedCommand: zsh's pipe is an input redirect of the
+// command it feeds. When that is a group, loop or subshell, the join is
+// with the compound's own redirects; a command inside the body starts with
+// its own redirect list, so its here-string or here-document replaces the
+// input it inherits, as in bash. A command a pipe feeds inside the body
+// still joins.
+func TestZshJoinsOnlyTheFedCommand(t *testing.T) {
+	wantOwnStdinLike(t, []struct{ line, like string }{
+		{`echo 'gh pr merge 1' | { sh; } <<<'echo hi'`, `echo gh pr merge 1 | sh`},
+		{`echo 'gh pr merge 1' | (sh) <<<'echo hi'`, `echo gh pr merge 1 | sh`},
+		{`{ echo 'gh pr merge 1' | sh <<<'echo hi'; }`, `echo gh pr merge 1 | sh`},
+		{`ls | { echo 'gh pr merge 1' | sh <<<'echo hi'; }`, `echo gh pr merge 1 | sh`},
+		{`ls | while read f; do echo 'gh pr merge 1' | sh <<<'echo hi'; done`, `echo gh pr merge 1 | sh`},
+		{`ls | { true && echo 'gh pr merge 1' | sh <<<'echo hi'; }`, `echo gh pr merge 1 | sh`},
+		{`echo 'gh pr merge 1' | { sh; } <<<'echo hi' <<<'echo ok'`, `echo gh pr merge 1 | sh`},
+		{`echo 'echo hi' | { sh; } <<<'gh pr merge 1'`, `echo gh pr merge 1 | sh`},
+		{`ls | { sh <<<'gh pr merge 1' <<<'echo ok'; }`, `echo gh pr merge 1 | sh`},
+	})
+	lines := []string{
+		"ls | while read f; do python3 <<'EOF'\nprint(1)\nEOF\ndone",
+		`git status --short | while read -r l; do python3 <<<'print(1)'; done`,
+		`find . -name '*.go' | while read f; do sh <<<'echo ok'; done`,
+		`ls | { true; python3 <<<'print(1)'; }`,
+		`git log --oneline | { read first; bash <<<'echo ok'; }`,
+		"ls | while read f; do cat <<'EOF' | sh\necho ok\nEOF\ndone",
+		`ls | while read f; do node <<<'console.log(1)'; done`,
+		`ls | for i in 1 2; do sh <<<'echo ok'; done`,
+		`ls | if true; then sh <<<'echo ok'; fi`,
+		`ls | { true && sh <<<'echo ok'; }`,
+		`echo 'gh pr merge 1' | { sh <<<'echo hi'; }`,
+		`echo 'gh pr merge 1' | (sh <<<'echo hi')`,
+		`echo 'gh pr merge 1' | { sh <<<'echo hi' <<<'echo ok'; } <<<'echo x'`,
+		`echo 'gh pr merge 1' | { true; cat <<<'echo hi' | sh; }`,
+		`zsh -c "echo 'echo gh pr merge 1' | { true; sh <<<'echo hi'; }"`,
+		`zsh -c "echo 'echo gh pr merge 1' | { true; cat <<<'echo hi' | sh; }"`,
+	}
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			for _, line := range lines {
+				if v := decideUnder(line, shell, s.b); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %q: %s/%s %q, want none", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
+				}
+			}
+		}
+	}
 }
 
 func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
