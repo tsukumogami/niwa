@@ -15,14 +15,18 @@ import (
 const maxPatternWords = 64
 
 // maxPatternCost bounds the work of all of one line's pattern words
-// together (globReader.cost): 20,000 names tested, such as 64 words over a
-// directory of 300 entries or two over one of 9,000, with each directory
-// opened costing globOpenCost of it, so about 200 directories at most. The
-// worst of those takes under 10 ms on a developer machine, and stays a small
-// part of the gate's 1.5 s watchdog on a runner 15 times slower. Their
-// directories are read once each, and the entries read across the line
-// count against MaxGlobEntries; each pattern's matches count against
-// MaxGlobMatches. Past any of them the line is unresolved with ReasonLimit.
+// together (globReader.cost): 20,000 names tested by short patterns, such
+// as 64 words over a directory of 300 entries or two over one of 9,000.
+// Each directory opened costs globOpenCost of it, so about 200 directories
+// at most, and a test of a long name by a long pattern costs its matching
+// work (chargeMatch), so about 70 tests of a 253-byte name by a 250-byte
+// piece after a star. Every one of those is measured in
+// patternwords_cost_test.go at under 10 ms on a developer machine, which
+// stays a small part of the gate's 1.5 s watchdog on a runner 15 times
+// slower. Their directories are read once each, and the entries read across
+// the line count against MaxGlobEntries; each pattern's matches count
+// against MaxGlobMatches. Past any of them the line is unresolved with
+// ReasonLimit.
 const maxPatternCost = 20000
 
 // ClassifyLine classifies a command line as shellops.Classify does, and

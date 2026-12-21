@@ -175,6 +175,23 @@ func TestPatternWordsLongNamesCharged(t *testing.T) {
 		}
 		t.Logf("64 words with a %d-byte piece over 300 long names: %v", piece, took)
 	}
+	// Just under the budget, with as much matching as it lets through: one
+	// word with a 250-byte piece over 70 such names.
+	few := filepath.Join(inst, "few")
+	for i := 0; i < 70; i++ {
+		writeFile(t, filepath.Join(few, strings.Repeat("b", 250)+fmt.Sprintf("%03d", i)), "")
+	}
+	pat := "*" + strings.Repeat("b", 250) + "c"
+	start := time.Now()
+	_, over, cost := resolvePatternWords([]shellops.PatternWord{{Word: "a#" + pat[1:], Pattern: pat, Dir: few}})
+	took := time.Since(start)
+	if want := globOpenCost + 1 + 70*(1+len(pat)*253/globMatchUnit); over || cost != want {
+		t.Errorf("one word with a 250-byte piece over 70 long names: over %v, cost %d, want not over, cost %d", over, cost, want)
+	}
+	if took > patternWatchdog/4 {
+		t.Errorf("one word with a 250-byte piece over 70 long names took %v", took)
+	}
+	t.Logf("one word with a 250-byte piece over 70 long names: cost %d, %v", cost, took)
 }
 
 // TestPatternWordsWorkCounted: the work of a line's pattern words is counted

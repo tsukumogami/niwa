@@ -1828,7 +1828,9 @@ through every name in the directory, and with any file there it is
 unresolved where the session holds nothing. `HEAD^` reads as `HEAD*`, so
 with files named `HEAD` and `HEAD:refs/tags/v1` it reads as
 `git push HEAD HEAD:refs/tags/v1`, a tag push, though zsh wouldn't match
-`HEAD` itself. A match may also ignore case where the file system does.
+`HEAD` itself. A match also ignores case, whatever the file system does,
+so `head^` is read through a file named `HEAD` on a file system that tells
+them apart.
 zsh's own expansions are refused too: with a file named `main`,
 `git push origin main~:refs/heads/dev` is `git push origin main`, which is
 unresolved. Quote the operator (`'x#'`, `'HEAD^'`, `'main~:refs/heads/dev'`)
@@ -1840,19 +1842,22 @@ each directory it's read in, so 33 words before a `cd` and the same 33
 after it count as 66. Each directory is read once however many words read
 it, the entries read across the line count against `MaxGlobEntries`, and
 each word's names against `MaxGlobMatches`. The work of all the words
-together has one budget: each name a word tests costs one, and opening a
-directory costs a hundred. That's 20,000 in all, such as 64 words over a
-directory of 300 names, two over one of 9,000, or about 200 directories
-opened. Past any of these the line is unresolved with the reason `limit`,
-whether or not anything matches, so `ls q1^x q2^x ...` with 65 different
-words is refused, and so is a line of 64 such words in a directory of
-9,000 files. Quote the operators or split the line to lift it. A word is read only where the directory is known, so a word in
+together has one budget: each name a word tests costs one, a long name
+tested by a long pattern costs about the two lengths multiplied and divided
+by 256, and opening a directory costs a hundred. That's 20,000 in all, such
+as 64 short words over a directory of 300 names, two over one of 9,000,
+about 200 directories opened, or about 70 names of 253 bytes tested by a
+pattern with 250 bytes after a star. Past any of these the line is
+unresolved with the reason `limit`, whether or not anything matches, so
+`ls q1^x q2^x ...` with 65 different words is refused, and so is a line of
+64 such words in a directory of 9,000 files. Quote the operators or split
+the line to lift it. A word is read only where the directory is known, so a word in
 a function body, or after a call to a function, a sourced file or a `cd` to
 a directory known only at run time, keeps its literal reading: `f() { git
 push --forc^x origin x; }; f` gets nothing even with `--force` planted. A
 file that appears between the gate's check and the shell's expansion is out
-of reach, as it is for a glob write. The gate's own expansion reads `**` as
-one directory level, so `(*/)#` reaches what `**/` does and no further.
+of reach, as it is for a glob write. The gate's own expansion reads `(*/)#`
+as `**/`, which walks every level of the tree within the bounds above.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
