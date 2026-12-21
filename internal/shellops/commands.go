@@ -5068,6 +5068,79 @@ func bsdScriptCommand(rest []arg) int {
 	return i + 1
 }
 
+// scriptValueOpts are util-linux script's options that take the next word as
+// their value, as its separator search lists them.
+var scriptValueOpts = map[string]bool{
+	"--log-io": true, "--log-in": true, "--log-out": true, "--log-timing": true,
+	"--command": true, "--echo": true, "--logging-format": true, "--output-limit": true,
+}
+
+// scriptCommandStarts returns where the command util-linux script runs may
+// start. Released util-linux (2.42) reads its options with getopt: an
+// option that takes a value (-B, -c, -E, -I, -m, -O, -o, -T, or a long
+// option in scriptValueOpts written without =) takes a following -- as that
+// value, parsing stops at the first operand, and the words left still reach
+// the shell. Its development branch instead picks the separator with
+// ul_find_argv_separator before reading options, skipping a -- that is such
+// an option's value. The two disagree, so the words after every literal --
+// are a start, which holds both readings. A word only known at run time
+// before the development branch's separator may split into a -- and a
+// command of its own, so the words from it on are a start as well.
+func scriptCommandStarts(rest []arg) []int {
+	var at []int
+	value, maybe, done := false, false, false
+	for k, a := range rest {
+		v := a.val
+		if a.literal && v == "--" {
+			at = append(at, k+1)
+		}
+		if done {
+			continue
+		}
+		switch {
+		case !a.literal:
+			if len(at) == 0 || at[len(at)-1] != k {
+				at = append(at, k)
+			}
+			if value {
+				value = false
+				continue
+			}
+			maybe = true
+			continue
+		case value:
+			value = false
+			continue
+		case v == "--":
+			done = !maybe
+		case strings.HasPrefix(v, "--"):
+			value = scriptValueOpts[v]
+		case len(v) > 1 && v[0] == '-':
+			value = scriptBundleTakesNext(v[1:])
+		}
+		maybe = false
+	}
+	return at
+}
+
+// scriptBundleTakesNext reports whether a bundle of util-linux script's
+// short options takes the next word as its value. The bundle's first option
+// that takes a value decides, as getopt and ul_is_option_with_arg read it: a
+// required one takes the next word only when nothing follows it in the
+// bundle, and -t, whose value is optional and only ever attached, never
+// does.
+func scriptBundleTakesNext(bundle string) bool {
+	for i := 0; i < len(bundle); i++ {
+		switch {
+		case bundle[i] == 't':
+			return false
+		case strings.IndexByte("BcEImOoT", bundle[i]) >= 0:
+			return i == len(bundle)-1
+		}
+	}
+	return false
+}
+
 // shellTextWrapper handles watch, script -c, su -c, tmux and at/batch.
 func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
 	switch base {
@@ -5084,16 +5157,14 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 	case "script", "su":
 		if base == "script" {
 			// util-linux script: script [options] [file] [-- command]. It
-			// finds the first -- before reading its options, and joins the
-			// words after it with spaces for sh -c.
-			for k, a := range rest {
-				if a.literal && a.val == "--" {
-					if k+1 < len(rest) && c.handOn(rest[k+1:]) {
-						if text, ok := c.literalText(rest[k+1:], " ", argvW, sc, ViaShellText); ok {
-							c.exactShellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
-						}
+			// finds the separator before reading its options
+			// (scriptCommandStarts), and joins the words after it with
+			// spaces for $SHELL -c.
+			for _, k := range scriptCommandStarts(rest) {
+				if k < len(rest) && c.handOn(rest[k:]) {
+					if text, ok := c.literalText(rest[k:], " ", argvW, sc, ViaShellText); ok {
+						c.exactShellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
 					}
-					break
 				}
 			}
 		}

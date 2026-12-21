@@ -583,7 +583,22 @@ input. So do a name after a prefix (`out/x-{/}`) and `--plus`'s strings
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
-in `x authority bind-$X` or `x authority $X`, is denied. The word check
+in `x authority bind-$X` or `x authority $X`, is denied. A glob operand that
+could match `authority` (`[!.]*`, `a*`) counts as it only where its words
+could run: not on a line whose program is one of a few that run nothing
+they're given, whatever options a glob turns out to be (`cp`, `mv`, `rm`,
+`ln`, `ls`, `cat`, `grep`, `head`, `tail`, `diff`, `echo` to the terminal
+and the like), on a line of nothing but such programs as plain commands.
+A line that sets `PATH`, zsh's `path` or any other variable (in front of
+the command or as a statement of its own, `export PATH=.` included),
+defines a function, writes to a process substitution (`> >(sh)`) or starts
+a coprocess isn't quiet, nor is one with any other command on it. So
+`cp [!.]* "$dest"` isn't denied, while `./run [!.]* "$d"`,
+`rsync -a [!.]* "$d"` (a glob can expand to a file named `-e`),
+`PATH=. cp [!.]* "$d"`, `ls -d [!.]* "$x" > >(sh)` and
+`ls -d [!.]* "$x" | sh` are, and the reason names the fix: start the glob
+with `./` (`./[!.]*`), which can be neither `authority` nor an option.
+The word check
 denies any line holding `bind-root` as a whole word in any case, which
 catches wrappers the classifier doesn't see through (`script`, `timeout`,
 `setsid`, `stdbuf`), and any line where `authority` is followed by a word

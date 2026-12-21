@@ -22,6 +22,12 @@ const reasonBindRoot = "niwa authority bind-root is run by a person at a termina
 // niwa path through parallel, so the line runs niwa itself instead.
 const reasonBindRootParallel = "; run niwa directly or through xargs, not parallel"
 
+// reasonBindRootGlob is added to the reason when the deny rests on a glob
+// operand of a command that isn't niwa, counted as authority because it
+// could match it: a glob starting ./ keeps its matches and can be neither
+// that word nor an option.
+const reasonBindRootGlob = "; a glob operand that could match authority counts as it: start the glob with ./ (./[!.]*)"
+
 // throughParallel reports whether a command of the line is one parallel
 // runs, the line names parallel as a word, or parallel's options couldn't
 // be read. The hint is advice only, so a line naming parallel elsewhere
@@ -60,12 +66,19 @@ func bindRootItem(in Input) *item {
 	if throughParallel(in) {
 		why += reasonBindRootParallel
 	}
+	text := BindRootWord(in.Text) || bindRootSpliced(in.Text) || bindRootUnreadText(in)
+	readable := lineReadable(in)
 	for i := range in.Commands {
-		if BindRootCommand(in.Commands[i]) {
+		if hit, glob := bindRootCommand(in.Commands[i], readable); hit {
+			// The rewrite lifts the deny only when nothing else on the
+			// line would deny it.
+			if glob && !text {
+				return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: why + reasonBindRootGlob}
+			}
 			return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: why}
 		}
 	}
-	if BindRootWord(in.Text) || bindRootSpliced(in.Text) || bindRootUnreadText(in) {
+	if text {
 		return &item{sev: sevDeny, rule: RuleBindRoot, why: why}
 	}
 	for i := range in.Commands {
@@ -106,10 +119,25 @@ func bindRootItem(in Input) *item {
 // word in its words, before any authority, is read as niwa's own line from
 // there, so timeout 30 niwa authority check --session "$SID" is not found
 // and timeout 30 niwa authority $Y is. A literal bind-root anywhere is the
-// word check's to find.
+// word check's to find. Read alone, as here, every glob operand that could
+// match authority counts; the gate's own check also reads the line (see
+// bindRootCommand).
 func BindRootCommand(cmd shellops.Command) bool {
+	hit, _ := bindRootCommand(cmd, false)
+	return hit
+}
+
+// bindRootCommand is BindRootCommand, and reports with a hit whether it
+// rests on a glob operand of a command that isn't niwa counted as
+// authority, with no literal authority among its words: the deny a glob
+// written with a leading ./ would not get. lineReadable says the line runs
+// nothing the classifier couldn't read (no unresolved operation): only
+// then does a glob operand of a quiet program (see quietProgram) not count,
+// so cp [!.]* "$dest" is not found, while ./run [!.]* "$dest" and
+// cat [!.]* "$x" | sh are.
+func bindRootCommand(cmd shellops.Command, lineReadable bool) (hit, globOperand bool) {
 	if len(cmd.Argv) == 0 {
-		return false
+		return false, false
 	}
 	isNiwa := cmd.Argv[0] != shellops.NonLiteral && strings.EqualFold(path.Base(cmd.Argv[0]), "niwa")
 	could := func(i int, word string) bool {
@@ -140,6 +168,10 @@ func BindRootCommand(cmd shellops.Command) bool {
 	// fixes the path at authority.
 	authorityAtPath := false
 	authority := false
+	// globAuthority is set while authority rests only on a glob operand
+	// of a command that isn't niwa.
+	globAuthority := false
+	quiet := lineReadable && !isNiwa && quietProgram(cmd)
 	for i := 1; i < len(cmd.Argv); i++ {
 		w := cmd.Argv[i]
 		// A literal niwa word behind a wrapper the classifier doesn't see
@@ -156,13 +188,14 @@ func BindRootCommand(cmd shellops.Command) bool {
 			if i < len(cmd.Patterns) {
 				sub.Patterns = cmd.Patterns[i:]
 			}
-			return BindRootCommand(sub)
+			return bindRootCommand(sub, lineReadable)
 		}
 		if isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, bindRootWord) {
-			return true
+			return true, false
 		}
 		if cmd.Rewritable && authority && could(i, bindRootWord) {
-			return true
+			// Any word could be a replace string, so no rewrite helps.
+			return true, false
 		}
 		// A literal word cobra resolves as a subcommand fixes the path when
 		// nothing before it could be a flag taking it as a value: niwa's
@@ -174,26 +207,86 @@ func BindRootCommand(cmd shellops.Command) bool {
 			lw := strings.ToLower(w)
 			switch {
 			case i == 1 && words.top[lw]:
-				return false
+				return false, false
 			case i == 1 && words.authority[lw]:
 				authorityAtPath = true
 			case i == 2 && authorityAtPath && words.authoritySubs[lw]:
-				return false
+				return false, false
 			}
 		}
 		if authority && w == shellops.NonLiteral && could(i, bindRootWord) {
-			return true
+			return true, globAuthority && !cmd.Rewritable
 		}
 		switch {
 		case isNiwa && could(i, "authority"):
 			authority = true
 		case !isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, "authority"):
-			authority = true
-		case !isNiwa && w == shellops.NonLiteral && i < len(cmd.Patterns) && cmd.Patterns[i] != "" && could(i, "authority"):
+			authority, globAuthority = true, false
+		case !isNiwa && !quiet && w == shellops.NonLiteral && i < len(cmd.Patterns) && cmd.Patterns[i] != "" && could(i, "authority"):
+			if !authority {
+				globAuthority = true
+			}
 			authority = true
 		}
 	}
-	return false
+	return false, false
+}
+
+// lineReadable reports whether nothing on the line could turn a quiet
+// program's words into a niwa line. The line must be plain commands only
+// (shellops.PlainCalls): no assignment in front of a command or as a
+// statement, which could change where a program comes from (PATH=. cp,
+// PATH=.; cp, zsh's path=(...), ${PATH:=.}) or what it loads (LD_PRELOAD,
+// DYLD_INSERT_LIBRARIES); no function that could take a quiet program's
+// name; and no process substitution, coprocess or subshell that could hand
+// a command's output to a shell (ls [!.]* "$x" > >(sh)). Every command must
+// be a quiet program itself, so no shell, wrapper, niwa or run-time program
+// word on the line (ls [!.]* "$x" | sh, | xargs niwa, ; $X) can take the
+// words as its own, and no declaration (export PATH=.) or alias, hash or
+// enable can change a later command. And no operation may be unresolved.
+func lineReadable(in Input) bool {
+	for _, op := range in.Operations {
+		if !op.Resolved() {
+			return false
+		}
+	}
+	for _, c := range in.Commands {
+		if !quietProgram(c) {
+			return false
+		}
+	}
+	return shellops.PlainCalls(in.Text)
+}
+
+// quietPrograms are programs that run nothing they're given, as a command
+// or through an option, and write none of their words where a shell could
+// read them, whatever options their words turn out to be. A glob operand
+// can expand to an option word (a file named -e), so a program with an
+// option that runs a program or stores its words isn't one: rsync (-e),
+// sort (--compress-program), install (--strip-program), rg (--pre),
+// printf (bash's -v), print (zsh's -z), find, tar and every wrapper.
+var quietPrograms = map[string]bool{
+	"cp": true, "gcp": true, "mv": true, "rm": true, "ln": true, "gln": true,
+	"chmod": true, "chown": true, "chgrp": true, "touch": true, "mkdir": true,
+	"rmdir": true, "ls": true, "cat": true, "head": true, "tail": true,
+	"wc": true, "stat": true, "du": true, "diff": true, "cmp": true,
+	"grep": true, "egrep": true, "fgrep": true, "echo": true,
+}
+
+// quietProgram reports whether cmd's words can't become a niwa line: its
+// program is a literal name looked up on PATH (no directory part, so not a
+// script the line could have written) among quietPrograms, and the
+// command's output doesn't go where a shell could read it (an echo into a
+// pipe, a file or a substitution has Emits set), and no assignment in front
+// of it could change where it comes from or what it loads (PATH=. cp,
+// LD_PRELOAD=./x.so cp). A command whose program is a run-time or glob word
+// could be niwa or any runner, so it never is.
+func quietProgram(cmd shellops.Command) bool {
+	if len(cmd.Argv) == 0 || cmd.Rewritable || cmd.Emits != "" || len(cmd.Assigns) != 0 {
+		return false
+	}
+	w := cmd.Argv[0]
+	return w != shellops.NonLiteral && !strings.Contains(w, "/") && quietPrograms[w]
 }
 
 // execWrappers are the wrappers that run their words as one program's
