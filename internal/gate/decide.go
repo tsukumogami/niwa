@@ -155,6 +155,16 @@ type Binding struct {
 	// declares, which a refused gate-write's reason names when one would
 	// lift it.
 	DeclaredWrites []authority.RoleWrite
+	// RoleGlobWrites are the glob_writes entries of the roles the session
+	// holds, resolved from the current policy. An entry lets a removal
+	// through a glob past the expansion bounds past gate-write when the
+	// directory the glob starts in is at or under it
+	// (Operation.GlobRoot); it never answers anything else.
+	RoleGlobWrites []authority.RoleWrite
+	// DeclaredGlobWrites are the glob_writes entries of every role the
+	// policy declares, which a refused removal's reason names when one
+	// would lift it.
+	DeclaredGlobWrites []authority.RoleWrite
 }
 
 // BindingFromCheck builds a Binding from a check answer, the points named

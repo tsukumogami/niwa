@@ -35,6 +35,12 @@ const (
 	// ReasonWritesInOverlay is an overlay role's writes, which are dropped:
 	// only the base config gives a role writes.
 	ReasonWritesInOverlay = "writes-in-overlay"
+	// ReasonGlobWritePattern is a glob_writes entry refused at load;
+	// Problem says why.
+	ReasonGlobWritePattern = "glob-write-pattern"
+	// ReasonGlobWritesInOverlay is an overlay role's glob_writes, which are
+	// dropped: only the base config gives a role glob_writes.
+	ReasonGlobWritesInOverlay = "glob-writes-in-overlay"
 )
 
 // RoleDiagnostic is one load-time report line about a role entry: an
