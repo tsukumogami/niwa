@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/testhook"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // configReadTimeout bounds the configuration read in one repository. An
@@ -115,6 +116,9 @@ type Env struct {
 
 	mu       sync.Mutex
 	lsRemote map[string]lsRemoteResult
+	// scanRemoteReads is the scan's cache of ls-remote answers, keyed by
+	// ScanRemoteKey, made on first use (ScanRemoteReads).
+	scanRemoteReads *workspace.RemoteReadCache
 	// shared are the scratch stores the held check keeps for the pass, by
 	// what was fetched into them (shared.go).
 	shared map[string]*sharedStore
@@ -581,6 +585,57 @@ func (e *Env) scanLsRemote(ctx context.Context, r repoDirs, env []string, args [
 	}
 	cmd.Env = append(cmd.Env, env...)
 	return cmd, nil
+}
+
+// ScanRemoteKey names the call a scan's ls-remote at dir makes, for the
+// pass's workspace.RemoteReadCache: the exact URL scanLsRemote would contact,
+// from the repository's own remote.<name>.url, and the arguments it would
+// pass. Two repositories whose remotes name the same URL get the same key;
+// insteadOf and every other rewrite never apply, as they never apply to the
+// call. ok is false whenever ScanCommand would refuse the call or the URL
+// can't be read, and the call then runs, and fails, as it did before.
+func (e *Env) ScanRemoteKey(ctx context.Context, dir string, args []string) (string, bool) {
+	if e == nil || e.credErr != nil || !filepath.IsAbs(dir) || len(args) == 0 || args[0] != "ls-remote" {
+		return "", false
+	}
+	var flags, rest []string
+	name := ""
+	for _, a := range args[1:] {
+		switch {
+		case name != "":
+			rest = append(rest, a)
+		case strings.HasPrefix(a, "-"):
+			if !scanLsRemoteFlags[a] {
+				return "", false
+			}
+			flags = append(flags, a)
+		default:
+			name = a
+		}
+	}
+	if name == "" {
+		return "", false
+	}
+	url, err := e.scanRemoteURL(ctx, scanDirs(dir), name)
+	if err != nil {
+		return "", false
+	}
+	key := append(append([]string{url}, flags...), "--")
+	return strings.Join(append(key, rest...), "\x00"), true
+}
+
+// ScanRemoteReads is the pass's cache of the scan's ls-remote answers, made
+// with the Env, so it lives exactly as long as the pass that made the Env.
+func (e *Env) ScanRemoteReads() *workspace.RemoteReadCache {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.scanRemoteReads == nil {
+		e.scanRemoteReads = workspace.NewRemoteReadCache()
+	}
+	return e.scanRemoteReads
 }
 
 // ScanFetch brings the history of ids from the remote named remote of the

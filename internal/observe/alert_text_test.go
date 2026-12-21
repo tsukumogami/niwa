@@ -66,6 +66,27 @@ func TestCleanTextRemovesEscapesAndControls(t *testing.T) {
 	}
 }
 
+// cleanText removes what shows as nothing by the table the other cleaners
+// use (scrub.Invisible), the Hangul fillers and variation selectors
+// included, and keeps at most scrub.MaxMarks combining marks after a base;
+// a removed character doesn't start a new count (#1603).
+func TestCleanTextDropsInvisibleCharactersAndCapsMarks(t *testing.T) {
+	m := func(n int) string { return strings.Repeat("\u0301", n) }
+	for _, c := range []struct{ in, want string }{
+		{"a\u3164b", "ab"},
+		{"x\u115fy\uffa0z", "xyz"},
+		{"e\ufe0f done", "e done"},
+		{"a\u034fb\u17b4c", "abc"},
+		{"caf\u00e9 \u0600", "caf\u00e9 \u0600"},
+		{"e" + m(31), "e" + m(30)},
+		{"e" + m(20) + "\u200d" + m(20), "e" + m(30)},
+	} {
+		if got := cleanText(c.in); got != c.want {
+			t.Errorf("cleanText(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestSessionTextCutsAfterRedacting(t *testing.T) {
 	long := strings.Repeat("x ", 150) // 300 characters
 	got := sessionText(long, detailMax)

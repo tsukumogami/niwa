@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // maxConfirmTips bounds how many tips the ancestry confirmation tries for one
@@ -411,6 +412,9 @@ func (e *Env) heldInStore(ctx context.Context, t repoTarget, o callOpts, answers
 	e.withContentStore(ctx, answers, wants, &errs, func(cst *store) {
 		if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
 			errs = append(errs, "scratch store unusable: "+err.Error())
+			return
+		}
+		if !contentEachOnly && cst.mergedByContentBatch(ctx, rest, defaults, held, &errs) {
 			return
 		}
 		for _, c := range rest {
@@ -995,6 +999,145 @@ func (st *store) mergedByContent(ctx context.Context, d, c string) (bool, error)
 		return false, fmt.Errorf("reading the default branch's tree: %v", err)
 	}
 	return strings.TrimSpace(string(out)) == tree, nil
+}
+
+// contentEachOnly makes the repository check ask mergedByContent one pair
+// at a time, as it did before mergedByContentBatch: a test sets it to
+// compare the two.
+var contentEachOnly bool
+
+// mergedByContentBatch is mergedByContent for every commit in rest against
+// every default branch tip in defaults, giving each commit the answer the
+// one-pair-at-a-time loop gives it, in far fewer git calls: the merge base
+// of each pair, as there; each --ancestry-path list once, however many pairs
+// share it (a default branch's list from a base most commits share); one
+// cat-file of every object all the pairs verify; one `merge-tree --stdin`
+// of every pair; and one rev-parse of each default branch's tree. A commit
+// is held when some default's pair merged it to that default's own tree.
+//
+// Each commit's defaults are taken in order, as the loop takes them: a step
+// that fails for a pair ends that commit's pairs there, and its error is
+// reported only when no earlier pair held the commit. It returns false, with
+// held and errs untouched, when a batched step (the verify, the merge or the
+// trees) fails; the caller then runs the loop, which says what failed.
+func (st *store) mergedByContentBatch(ctx context.Context, rest, defaults []string, held map[string]bool, errs *[]string) bool {
+	type pair struct{ c, d string }
+	var pairs []pair
+	failed := map[string]string{} // a commit's error, reported unless held
+	chains := map[[2]string][]string{}
+	chainOf := func(base, end string) ([]string, error) {
+		k := [2]string{base, end}
+		if ch, ok := chains[k]; ok {
+			return ch, nil
+		}
+		ch, err := st.ancestryPath(ctx, base, end)
+		if err == nil {
+			chains[k] = ch
+		}
+		return ch, err
+	}
+	var verify []string
+	seen := map[string]bool{}
+	add := func(ids ...string) {
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				verify = append(verify, id)
+			}
+		}
+	}
+prep:
+	for _, c := range rest {
+		for _, d := range defaults {
+			cmd, err := st.storeCall(ctx, false, callOpts{}, "merge-base", "--all", d, c)
+			if err != nil {
+				failed[c] = err.Error()
+				continue prep
+			}
+			out, err := run(cmd)
+			if err != nil {
+				continue // no merge base: not merged
+			}
+			ids := []string{d, c}
+			for _, base := range strings.Fields(string(out)) {
+				if !isObjectID(base) {
+					failed[c] = fmt.Sprintf("finding the merge base: a line does not parse: %q", base)
+					continue prep
+				}
+				ids = append(ids, base)
+				for _, end := range []string{d, c} {
+					chain, err := chainOf(base, end)
+					if err != nil {
+						failed[c] = err.Error()
+						continue prep
+					}
+					ids = append(ids, chain...)
+				}
+			}
+			add(ids...)
+			pairs = append(pairs, pair{c, d})
+		}
+	}
+
+	if err := st.verifyObjects(ctx, verify); err != nil {
+		return false
+	}
+	landed := map[pair]bool{}
+	if len(pairs) > 0 {
+		var in strings.Builder
+		for _, p := range pairs {
+			in.WriteString(p.d + " " + p.c + "\n")
+		}
+		cmd, err := st.storeCall(ctx, false, callOpts{}, "merge-tree", "--stdin", "--no-messages")
+		if err != nil {
+			return false
+		}
+		cmd.Stdin = strings.NewReader(in.String())
+		out, err := run(cmd)
+		if err != nil {
+			return false
+		}
+		clean, written, ok := workspace.ParseMergeTreeStdin(string(out))
+		if !ok || len(clean) != len(pairs) {
+			return false
+		}
+		var ds []string
+		for _, d := range defaults {
+			if !slices.Contains(ds, d) {
+				ds = append(ds, d)
+			}
+		}
+		trees := map[string]string{}
+		for _, d := range ds {
+			cmd, err := st.storeCall(ctx, false, callOpts{}, "rev-parse", "--verify", "--end-of-options", d+"^{tree}")
+			if err != nil {
+				return false
+			}
+			out, err := run(cmd)
+			tree := strings.TrimSpace(string(out))
+			if err != nil || !isObjectID(tree) {
+				return false
+			}
+			trees[d] = tree
+		}
+		for i, p := range pairs {
+			if clean[i] && isObjectID(written[i]) && written[i] == trees[p.d] {
+				landed[p] = true
+			}
+		}
+	}
+	for _, c := range rest {
+		for _, d := range defaults {
+			if landed[pair{c, d}] {
+				held[c] = true
+				break
+			}
+		}
+		if !held[c] && failed[c] != "" {
+			*errs = append(*errs, "scratch store unusable: "+failed[c])
+		}
+	}
+	return true
 }
 
 // reviewHeld splits refs into those a recorded pull-request head holds and

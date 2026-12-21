@@ -375,6 +375,11 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			workspace.WithGitCommand(gitCmd),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(fetch),
+			// A remote two instances share is asked once per pass: the Env
+			// is the pass's, and so is its cache.
+			workspace.WithRemoteReadCache(scanEnv.ScanRemoteReads(), func(_ context.Context, dir string, args []string) (string, bool) {
+				return scanEnv.ScanRemoteKey(ctx, dir, args)
+			}),
 			// Every git call of the scan ends with ctx, forced or not: a
 			// pass's unit whose budget ran out stops scanning there, rather
 			// than reading every repository to the end, and is kept with

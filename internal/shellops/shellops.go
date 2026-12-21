@@ -294,6 +294,12 @@ type Command struct {
 	// names (cu*l, GH_TOK?N), or "". A command rule whose word matches the
 	// pattern could match the command.
 	Patterns []string
+	// Globbed, when set, has one entry per Argv word: whether the shell may
+	// expand the word to file names, run-time part or not. Patterns has no
+	// entry for a glob behind a run-time part ("$D"/*), since no rule can be
+	// matched against it; Globbed still marks it. Nil when no word is a
+	// glob.
+	Globbed []bool
 	// Assigns holds the command's literal prefix assignments, NAME=value.
 	Assigns []string
 	Dir     string
@@ -573,6 +579,15 @@ func Classify(cmd string, opts Options) (res Result) {
 		sc := newScope(opts.Cwd)
 		sc.facts = facts
 		c.classifyExact(cmd, dialectHost, sc, 0, "") // the line as the shell runs it
+		// A read of a positional parameter after a set that may not run
+		// (true && set -- x; rm "$1") may be any word that set gave.
+		if c.lostRead && len(c.lostMay) > 0 && !c.probing {
+			c.unplacedProbe(nil, c.lostMay, func(sub *classifier) {
+				ps := newScope(opts.Cwd)
+				ps.facts = &lineFacts{}
+				sub.classifyExact(cmd, dialectHost, ps, 0, "")
+			})
+		}
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
@@ -616,10 +631,10 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	c.settleIFS()
 	// A function named shift anywhere on the line may run in place of any
 	// shift on it, before its definition included: the second walk follows
-	// no shift (shiftFunc).
+	// no shift (shiftFunc). The same holds for set (setFunc).
 	// So may a function named cd, chdir, pushd or popd in place of a move:
 	// the second walk lets no move set PWD (moverFunc).
-	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc || c.moverDefined && !c.moverFunc {
+	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc || c.setDefined && !c.setFunc || c.moverDefined && !c.moverFunc {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
@@ -640,6 +655,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
 		c.lead = lead
 		c.shiftFunc = first.shiftFunc || first.shiftDefined
+		c.setFunc = first.setFunc || first.setDefined
 		c.moverFunc = first.moverFunc || first.moverDefined
 		walk(c)
 		for _, o := range first.ops {
@@ -667,14 +683,21 @@ func (c *classifier) inherit(from *classifier) {
 	c.bash = from.bash
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
+	c.setFunc = from.setFunc || from.setDefined
 	c.moverFunc = from.moverFunc
 	c.copyRedefined = from.copyRedefined
+	// A probe asks of the same bodies as its caller (positionalWrites).
+	if from.posWrites == nil {
+		from.posWrites = map[fedMemo]bool{}
+	}
+	c.posWrites = from.posWrites
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
 	c.shiftDefined = c.shiftDefined || sub.shiftDefined
+	c.setDefined = c.setDefined || sub.setDefined
 	c.moverDefined = c.moverDefined || sub.moverDefined
 	c.copyRedefined = c.copyRedefined || sub.copyRedefined
 	if sub.tripped {

@@ -418,9 +418,10 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			for _, left := range targets[i:] {
 				name := reapTargetName(left.reapTarget)
 				if verdictOnly {
-					res.Verdicts = append(res.Verdicts, unitVerdict{Name: name})
+					v := unitVerdict{Name: name, OutOfTime: outOfTimePass}
+					res.Verdicts = append(res.Verdicts, v)
 					if scope.OnVerdict != nil {
-						scope.OnVerdict(unitVerdict{Name: name})
+						scope.OnVerdict(v)
 					}
 				}
 				res.Outcomes = append(res.Outcomes, unitOutcome{Name: name, InstancePath: left.InstancePath, Kind: outcomeUnreached,
