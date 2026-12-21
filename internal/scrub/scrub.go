@@ -15,17 +15,79 @@ import (
 const Redacted = "[redacted]"
 
 // MaxMarks is the most combining marks a cleaner keeps after one base
-// character.
+// character: the stream-safe limit of Unicode's normalization annex. No
+// text needs more. The cap bounds how tall a stack of marks can grow; it
+// doesn't stop the marks it keeps from drawing over the lines next to them,
+// which a few marks can do in some terminals.
 const MaxMarks = 30
 
-// Invisible reports whether r shows as nothing.
+// Invisible reports whether r is a control character, a line or paragraph
+// separator, or a character Unicode says shows as nothing. Every cleaner of
+// text niwa didn't write uses this one table, so a character one of them
+// drops can't pass another. The last group is taken from the standard's own
+// tables rather than listed: every format character (the bidi marks, the
+// zero-width characters, the tag characters among them) but the prepended
+// concatenation marks, every other default-ignorable code point (the Hangul
+// fillers, the Khmer inherent vowels, the combining grapheme joiner, and the
+// unassigned ones reserved to show as nothing), and the variation selectors.
 func Invisible(r rune) bool {
+	switch {
+	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+		// The C0 and C1 controls and DEL.
+		return true
+	case r == 0x2028, r == 0x2029:
+		// The line and paragraph separators.
+		return true
+	case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
+		// Format characters that show a mark spanning the digits after
+		// them: the Arabic, Syriac and Kaithi number signs and the Arabic
+		// pound and piastre marks.
+		return false
+	case unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
+		return true
+	}
 	return false
 }
 
-// CapMarks keeps at most MaxMarks combining marks after each base character.
+// CapMarks keeps at most MaxMarks combining marks after each base character
+// of s and drops the rest. Any rune that isn't a mark, a newline included,
+// starts a new count. A cleaner that drops runes calls it after dropping
+// them, so a dropped rune doesn't start a new count.
 func CapMarks(s string) string {
+	marks := 0
+	for i, r := range s {
+		if !unicode.Is(unicode.M, r) {
+			marks = 0
+			continue
+		}
+		if marks++; marks > MaxMarks {
+			return s[:i] + capMarksFrom(s[i:])
+		}
+	}
 	return s
+}
+
+// capMarksFrom finishes CapMarks from the first mark past the cap, so text
+// with nothing to drop is returned without a copy.
+func capMarksFrom(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	marks := MaxMarks
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if unicode.Is(unicode.M, r) {
+			if marks >= MaxMarks {
+				i += size
+				continue
+			}
+			marks++
+		} else {
+			marks = 0 // an invalid byte too: it shows as U+FFFD, a base
+		}
+		b.WriteString(s[i : i+size])
+		i += size
+	}
+	return b.String()
 }
 
 // StripBidi turns every Unicode bidirectional control into a space.
