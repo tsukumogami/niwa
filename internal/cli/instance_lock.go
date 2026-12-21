@@ -111,15 +111,20 @@ func busyInstanceError(instancePath string, lockErr error) error {
 // marker, under the lock, and finds it isn't ready. The way out is `niwa
 // destroy`, which judges the directory by the keep rules like any other and
 // finishes it; there is no flag to skip them.
+//
+// The command takes the directory's own name, as destroyWay writes it; the
+// name the message shows is scrubbed, and a command made from that could
+// name another instance.
 func notReadyInstanceError(instancePath string, state *workspace.InstanceState) error {
-	name := removal.ScrubEvidence(filepath.Base(instancePath), 80)
+	base := filepath.Base(instancePath)
+	name := removal.ScrubEvidence(base, 80)
 	switch state.EffectiveLifecycle() {
 	case workspace.LifecycleProvisioning:
-		return fmt.Errorf("instance %s is half-made: the create that began it stopped before it finished, so nothing is applied to it; finish it by removing it with: niwa destroy %s", name, name)
+		return fmt.Errorf("instance %s is half-made: the create that began it stopped before it finished, so nothing is applied to it; finish it by removing it with: %s", name, destroyWay(base))
 	case workspace.LifecycleRemoving:
-		return fmt.Errorf("instance %s is half-removed: a removal began and stopped, so nothing is applied to it; finish it with: niwa destroy %s", name, name)
+		return fmt.Errorf("instance %s is half-removed: a removal began and stopped, so nothing is applied to it; finish it with: %s", name, destroyWay(base))
 	}
-	return fmt.Errorf("instance %s is in a state this niwa doesn't know (%s), so nothing is applied to it; remove it with: niwa destroy %s", name, removal.ScrubEvidence(state.Lifecycle, 40), name)
+	return fmt.Errorf("instance %s is in a state this niwa doesn't know (%s), so nothing is applied to it; remove it with: %s", name, removal.ScrubEvidence(state.Lifecycle, 40), destroyWay(base))
 }
 
 // instanceLockHolder is the line a holder records in the lock file, which a

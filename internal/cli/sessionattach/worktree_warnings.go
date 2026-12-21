@@ -5,6 +5,9 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/paste"
+	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 // Warnings inspects a session worktree for uncommitted changes, untracked
@@ -52,15 +55,21 @@ func Warnings(worktreePath, branchName string, w io.Writer) {
 		fmt.Fprintf(w, "warning: could not inspect session branch state: %v\n", aheadErr)
 	}
 	if ahead > 0 {
-		fmt.Fprintf(w, "warning: worktree has unpushed commits on %s\n", branchName)
+		fmt.Fprintf(w, "warning: worktree has unpushed commits on %s\n", watch.CleanLine(branchName))
 		fmt.Fprintf(w, "  ahead by %d commit(s); %s\n", ahead, pushHint(branchName))
 	}
 }
 
 // pushHint is the end of the unpushed-commits detail: the command that
-// pushes branch.
+// pushes branch, or a note that none is printed. The branch is the session
+// record's, and git's ref rules allow ; $ | & ` and quotes in it, so it goes
+// through paste.Operand: one word, bare or single-quoted, that shows as it
+// is and doesn't start with a dash, which git push would read as an option.
 func pushHint(branch string) string {
-	return fmt.Sprintf("push with `git push -u origin %s`", branch)
+	if q, ok := paste.Operand(branch); ok {
+		return "push with `git push -u origin " + q + "`"
+	}
+	return "push it by hand; no command is printed, because the branch's name doesn't show as it is in a terminal"
 }
 
 // classifyStatus runs `git status --porcelain` in the worktree and splits the
