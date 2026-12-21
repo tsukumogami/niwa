@@ -133,6 +133,25 @@ type scanConfig struct {
 	// content is this scan's answers to whether a tip landed on a default
 	// branch by content, shared by every repository the scan reads.
 	content *contentMemo
+	// ctx, when set (WithContext), is what every git call of the scan runs
+	// under, the network calls' own timeouts inside it: when it ends, the
+	// calls in flight are killed and the ones after it fail, so the scan
+	// returns with what it couldn't read listed as unread.
+	ctx context.Context
+}
+
+// WithContext makes every git call of the scan end when ctx does. Without
+// it the calls run to completion, the network calls under their timeout.
+func WithContext(ctx context.Context) ScanOption {
+	return func(c *scanConfig) { c.ctx = ctx }
+}
+
+// baseContext is the context the scan's git calls start from.
+func (c scanConfig) baseContext() context.Context {
+	if c.ctx != nil {
+		return c.ctx
+	}
+	return context.Background()
 }
 
 // RemoteFetchFunc brings the history of ids from the remote named remote of
@@ -333,7 +352,7 @@ func liveDefault(cfg scanConfig, dir string, r *remoteInfo) {
 			r.refreshErr = errors.New("the scan has no scratch store to fetch it into")
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), cfg.networkTimeout)
+		ctx, cancel := context.WithTimeout(cfg.baseContext(), cfg.networkTimeout)
 		defer cancel()
 		objects, err := cfg.fetch(ctx, dir, r.name, []string{sha})
 		if err != nil {
@@ -1103,7 +1122,7 @@ func githubOwnerRepo(rawURL string) (owner, repo string, ok bool) {
 // stderr so a finding can say what went wrong.
 func gitNetwork(cfg scanConfig, dir string, args ...string) (string, error) {
 	timeout := cfg.networkTimeout
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(cfg.baseContext(), timeout)
 	defer cancel()
 	cmd, err := cfg.git(ctx, dir, []string{"GIT_TERMINAL_PROMPT=0"}, args...)
 	if err != nil {
@@ -1139,7 +1158,7 @@ func gitOutputInput(cfg scanConfig, dir, stdin string, args ...string) (string, 
 // gitOutputFull is gitOutputEnv with a standard input, nil for none.
 func gitOutputFull(cfg scanConfig, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
 	env = append(append([]string(nil), env...), cfg.objectEnv...)
-	cmd, err := cfg.git(context.Background(), dir, env, args...)
+	cmd, err := cfg.git(cfg.baseContext(), dir, env, args...)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), &notStarted{err: err})
 	}

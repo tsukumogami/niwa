@@ -375,6 +375,11 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			workspace.WithGitCommand(gitCmd),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(fetch),
+			// Every git call of the scan ends with ctx, forced or not: a
+			// pass's unit whose budget ran out stops scanning there, rather
+			// than reading every repository to the end, and is kept with
+			// the scan named as what ran out of time.
+			workspace.WithContext(ctx),
 		}
 		scan, err := workspace.ScanInstance(instanceDir, append(scanOpts, extraScanOptions...)...)
 		res.scan = scan
@@ -383,11 +388,17 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			return res
 		}
 		res.findings, res.err = res.judging.scan(ctx)
-		if res.err == nil && force && ctx.Err() != nil {
+		if res.err == nil && ctx.Err() != nil {
 			// A call the deadline killed reads as a repository the scan
 			// couldn't read, not as an error: the scan as a whole still
-			// didn't finish.
-			res.err = fmt.Errorf("the scan hit its deadline of %s", destroyForceScanDeadline)
+			// didn't finish, and a walk cut short may have listed fewer
+			// repositories than there are. Forced or not, that is an
+			// error, which keeps.
+			if force {
+				res.err = fmt.Errorf("the scan hit its deadline of %s", destroyForceScanDeadline)
+			} else {
+				res.err = fmt.Errorf("the scan was cut short: %w", ctx.Err())
+			}
 		}
 		return res
 	}
