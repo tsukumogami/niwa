@@ -29,7 +29,9 @@ func TestPolicyFailureReasonIsShort(t *testing.T) {
 	if len(r) > max {
 		t.Errorf("policy failure reason is %d bytes, want at most %d: %q", len(r), max, r)
 	}
-	for _, want := range []string{"niwa apply", "niwa gate explain", "cause"} {
+	// niwa apply alone doesn't fix a bad [gate] entry: the config is fixed
+	// first, so the reason says so.
+	for _, want := range []string{"fix it, then niwa apply", "niwa gate explain", "cause"} {
 		if !strings.Contains(r, want) {
 			t.Errorf("policy failure reason %q doesn't name %q", r, want)
 		}
