@@ -1392,6 +1392,24 @@ as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
 `rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
 a role's `writes` entry, matched or not; name the files.
 
+A group in a glob is matched as a star: bash's extended globs (`?(x)`,
+`*(x)`, `+(x)`, `@(x)`, `!(x)`), a zsh group (`(a|b)`), and a trailing zsh
+qualifier list (`(.)`, `(N)`, `(om[1,3])`). Within one path component a star
+matches all the group could. So `gi?(.)` and `gi@(t)` could be `git`,
+`./merge-exec.s*(.)` could be the listed script, and
+`rm -f .claude/settings.jso?(N)` and `rm -f .claude/settings@(.json)` are
+refused as the write to `.claude/settings.json` is. A qualifier list is
+matched as a star rather than dropped: with zsh's default options it only
+filters what the pattern before it matches, but under `NO_BARE_GLOB_QUAL`,
+`KSH_GLOB` or sh emulation the same parentheses are a group, and
+`GH_TOK(EN)` names `GH_TOKEN`. The star is wider than either shell, so a line
+can be refused when its pattern could reach a gated name only through it:
+`./run(.)` could be `run0`, and `rm .claude/setting?(.).json` is refused,
+though neither shell would match `settings.json` with it. A glob command word
+that could be a gated program could also be an unlisted one, so its words
+are also read as an unknown command's are: `./merge-exec.s* pr merge 1` could
+be the merge.
+
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
