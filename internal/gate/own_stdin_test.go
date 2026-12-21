@@ -65,6 +65,11 @@ func TestOtherDescriptorIsNotStdin(t *testing.T) {
 		{`bash -c "sh <<<'gh pr merge 1' 3< x"`, merge},
 		{`bash -c "sh <<<'gh pr merge 1' {fd}< x"`, merge},
 		{`bash -c "tee >(sh) <<<'gh pr merge 1' 3<<<x"`, merge},
+		// A cat whose only here-strings are on other descriptors reads as
+		// one with none: what it prints isn't known.
+		{`echo safe | cat 3<<<'gh pr merge 1' | sh`, `cmd | sh`},
+		{`bash -c "echo safe | cat 3<<<'gh pr merge 1' | sh"`, `cmd | sh`},
+		{"echo safe | cat 4<<B | sh\ngh pr merge 1\nB", `cmd | sh`},
 	}
 	wantOwnStdinLike(t, pairs)
 }
