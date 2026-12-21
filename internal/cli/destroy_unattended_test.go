@@ -52,6 +52,12 @@ const unattendedKey = "[global]\nunattended_person_commands = [\"destroy\"]\n"
 // to stderr.
 func runDestroyCaptured(t *testing.T, place attribution.Attribution, args ...string) (error, string) {
 	t.Helper()
+	prevPlace, prevForce := destroyPlace, destroyForce
+	t.Cleanup(func() {
+		destroyPlace, destroyForce = prevPlace, prevForce
+		destroyCmd.SetOut(nil)
+		destroyCmd.SetErr(nil)
+	})
 	destroyPlace = func(string) attribution.Attribution { return place }
 	destroyForce = false
 	var stderr bytes.Buffer

@@ -32,6 +32,9 @@ func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
 		{"loopback http", "http://127.0.0.1:8080", false},
 		{"control character", "https://ghe.example/\x1b[2K", false},
 		{"not a URL", "://nope", false},
+		{"query", "https://ghe.example/api/v3?x=1", false},
+		{"fragment", "https://ghe.example/api/v3#f", false},
+		{"no host", "https:///api/v3", false},
 	} {
 		for _, unchecked := range []bool{false, true} {
 			t.Run(c.name, func(t *testing.T) {
