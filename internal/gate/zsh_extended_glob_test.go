@@ -1,6 +1,9 @@
 package gate
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 // zsh's EXTENDED_GLOB, which a user's startup files may set, adds pattern
 // operators bash doesn't have: ^x (anything but x), x~y (x but not y), x#
@@ -52,8 +55,102 @@ func TestZshExtendedGlobProgramNames(t *testing.T) {
 		{`(#a1)gti push --force origin main`, `* push --force origin main`},
 		{`s^x -c "$X"`, `s* -c "$X"`},
 		{`./merge-exec.^x x`, `./merge-exec.* x`},
-		{`gh api grap^x`, `gh api grap*`},
+		{`/usr/bin/gi^x push --force origin main`, `/usr/bin/gi* push --force origin main`},
+		{`sh ./merge-exec.^x`, `sh ./merge-exec.*`},
 	}, nil)
+}
+
+// TestZshExtendedGlobOperandsReadLiteral: a word that is a glob only through
+// an EXTENDED_GLOB operator, outside a program name or a write target, reads
+// as the literal word it is with the option off, as each line's quoted
+// form does, whether or not a file named HEAD exists. With the option on,
+// zsh either expands it to a file that matches or, matching none, leaves it
+// as typed (NO_NOMATCH) or runs nothing (NOMATCH); it never becomes another
+// word unless such a file exists.
+func TestZshExtendedGlobOperandsReadLiteral(t *testing.T) {
+	env, inst := protectFixture(t)
+	pairs := []struct{ line, like string }{
+		{`git push origin HEAD~1:main`, `git push origin 'HEAD~1:main'`},
+		{`git push --force origin HEAD^:main`, `git push --force origin 'HEAD^:main'`},
+	}
+	none := []string{
+		`gh api repos/o/r/pulls/1/merge~x -X PUT`,
+		`git rebase -i HEAD~3`,
+		`git diff HEAD^ HEAD`,
+		`git checkout @~1`,
+		`parallel cp x out/{#} ::: a ::: b`,
+		`git log --oneline HEAD~5..HEAD`,
+		`git reset --soft HEAD~1`,
+	}
+	for _, planted := range []bool{false, true} {
+		if planted {
+			writeFile(t, filepath.Join(inst, "HEAD"), "\n")
+		}
+		wantGlobGroupLike(t, pairs, &env)
+		wantGlobGroupNone(t, none, &env)
+	}
+}
+
+func wantGlobGroupNone(t *testing.T, lines []string, env *PathEnv) {
+	t.Helper()
+	for _, shell := range globGroupShells {
+		for _, s := range globGroupSessions() {
+			for _, line := range lines {
+				if v := decideGlobGroup(line, shell, s.b, env); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %s: %s/%s %q, want none", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
+				}
+			}
+		}
+	}
+}
+
+// TestZshExtendedGlobWriteNeedsMatch: a write target whose only operator is
+// x~y names x only when x exists: .claude/settings.json~bak reads as the
+// settings file, which the fixture holds, and repo/notes.txt~bak, with no
+// repo/notes.txt, as the literal name.
+func TestZshExtendedGlobWriteNeedsMatch(t *testing.T) {
+	env, inst := protectFixture(t)
+	wantGlobGroupLike(t, []struct{ line, like string }{
+		{`cp x .claude/settings.json~bak`, `cp x .claude/settings.json`},
+		{`echo x > .niwa/authority.json~bak`, `echo x > .niwa/authority.json`},
+	}, &env)
+	wantGlobGroupNone(t, []string{
+		`cp x repo/notes.txt~bak`,
+		`echo x > repo/main.go~`,
+		`rm -f .claude/HEAD~1`,
+	}, &env)
+	// A file named HEAD where the target points: the pattern matches it,
+	// so the write is the write to that file.
+	writeFile(t, filepath.Join(inst, ".claude", "hooks", "HEAD"), "\n")
+	wantGlobGroupLike(t, []struct{ line, like string }{
+		{`rm -f .claude/hooks/HEAD~1`, `rm -f .claude/hooks/HEAD`},
+	}, &env)
+}
+
+// TestZshExtendedGlobKnownGap: the case the literal reading of an operand
+// gives up. With EXTENDED_GLOB set and a file planted under the exact name
+// the pattern reaches, zsh runs the planted name, which the gate doesn't
+// see: these read none though, run there, they would be gh api graphql and
+// a push to main. A conditional operation, one that holds only if the
+// pattern matches a file, would close it; until then the rows pin the gap.
+func TestZshExtendedGlobKnownGap(t *testing.T) {
+	env, inst := protectFixture(t)
+	writeFile(t, filepath.Join(inst, "graphql"), "\n")
+	writeFile(t, filepath.Join(inst, "refs", "heads", "main"), "\n")
+	lines := []string{
+		`gh api grap^x -f query=x`,
+		`git push origin HEAD:refs/heads/mai^x`,
+		`git push origin HEAD:refs/heads/mai#n`,
+	}
+	for _, shell := range globGroupShells {
+		for _, s := range globGroupSessions() {
+			for _, line := range lines {
+				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %s: %s/%s %q; the known gap changed, update this test and the guide", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
+				}
+			}
+		}
+	}
 }
 
 // TestZshExtendedGlobHarmlessStayNone: extended globs that reach no gated
