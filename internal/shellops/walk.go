@@ -1113,13 +1113,21 @@ func hasEdgeBrace(f *syntax.File) bool {
 }
 
 func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via string) {
+	c.walkStmtsIn(stmts, sc, depth, via, nil)
+}
+
+// walkStmtsIn is walkStmts for a list whose standard input is in (nil for
+// none known): a process substitution's. Every statement is given it, as
+// any of them may read it; reading the same text twice can only add
+// operations.
+func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
 	for _, s := range stmts {
 		if c.tripped {
 			return
 		}
-		c.walkStmt(s, sc, depth, via, nil)
+		c.walkStmt(s, sc, depth, via, in)
 		if execRedirect(s) {
 			// exec >f sends every later command's output to f.
 			c.captured++
@@ -1202,7 +1210,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
-	c.sweep(s, sc, depth, via)
+	c.sweep(s, sc, depth, via, in)
 
 	// Redirects: write targets and here-documents.
 	for _, r := range s.Redirs {
@@ -2041,7 +2049,9 @@ func plainPrintfFormat(format string) bool {
 // words: arguments, assignment values, redirect targets, unquoted
 // here-document bodies, case subjects and patterns, loop words, arithmetic
 // and test expressions. Nested statements are left to the structural walk.
-func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
+// in is the statement's own standard input; a process substitution's
+// commands read what procSubstInput gives them.
+func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	visit := func(n syntax.Node) bool {
 		if c.tripped || !c.step() {
 			return false
@@ -2055,8 +2065,12 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 			c.captured--
 			return false
 		case *syntax.ProcSubst:
+			var feed *stdin
+			if readProcSubstInput {
+				feed = c.procSubstInput(s, x, sc, in)
+			}
 			c.captured++
-			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.walkStmtsIn(x.Stmts, c.copy(sc), depth, via, feed)
 			c.captured--
 			return false
 		case *syntax.ParamExp:
@@ -3354,14 +3368,26 @@ func scanGlob(v string, active []bool, zsh bool) bool {
 // purpose: every e is taken as the start of an e qualifier, so text in
 // another qualifier's argument may be read as code too, which can only add
 // operations.
+//
+// Under zsh's grammar an e qualifier is also unresolved, literal code or
+// not: the code can set reply (or REPLY) to replace the word's matches with
+// any words, which the walker can't evaluate, and it reads the command's
+// standard input, a pipe's text included. Its code is still read as shell
+// text, so a resolved kind it names is kept. Bash's grammar reads the word
+// as an extended glob, which runs nothing.
 func (c *classifier) globQualifiers(a arg, sc *scope, depth int) {
 	if !a.hasQual {
 		return
 	}
 	q := a.qual
+	marked := false
 	for i := 0; i < len(q); i++ {
 		switch {
 		case q[i] == 'e' && i+1 < len(q):
+			if c.zsh && zshQualifierUnread && !marked {
+				marked = true
+				c.unresolved(ReasonNonLiteralText, c.catalog(), []string{a.val}, sc, ViaShellText)
+			}
 			d := q[i+1]
 			end := d
 			switch d {
