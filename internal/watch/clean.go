@@ -17,7 +17,7 @@ const MaxTitleBytes = 1024
 //     its final byte, OSC, DCS, SOS, PM and APC strings up to their
 //     terminator, and the two- and three-byte ESC forms;
 //   - removes every C0 and C1 control character, DEL included, so a tab or a
-//     carriage return goes too;
+//     carriage return goes too, and the line and paragraph separators;
 //   - removes the bidi marks and the zero-width characters;
 //   - drops bytes that aren't valid UTF-8;
 //   - cuts what is left to MaxTitleBytes on a UTF-8 boundary, with no marker.
@@ -25,6 +25,13 @@ const MaxTitleBytes = 1024
 // The rest of the text is kept as it was.
 func CleanTitle(s string) string {
 	return cleanText(s, MaxTitleBytes, false)
+}
+
+// CleanLine cleans text for one line of terminal output as CleanTitle does,
+// with no limit on its length. It is for other untrusted values niwa prints,
+// such as a name or path read from a record.
+func CleanLine(s string) string {
+	return cleanText(s, -1, false)
 }
 
 // CleanDraft is the cleaner a review's draft goes through before niwa prints
@@ -78,11 +85,13 @@ func cleanText(s string, limit int, keepLines bool) string {
 	return b.String()
 }
 
-// dropRune reports whether r is a control character, a bidi mark or a
-// zero-width character.
+// dropRune reports whether r is a control character, a line or paragraph
+// separator, a bidi mark or a zero-width character.
 func dropRune(r rune) bool {
 	switch {
 	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
+		return true
+	case r == 0x2028, r == 0x2029:
 		return true
 	case r == 0x061c, r == 0x200e, r == 0x200f,
 		r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
