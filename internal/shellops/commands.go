@@ -3248,12 +3248,27 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 	default:
 		return arg{}, 0, false
 	}
-	v := rest[i].val
+	a := rest[i]
+	if !a.literal && !a.oneField {
+		// An unquoted expansion may split into several words, one of
+		// them the command.
+		return arg{}, 0, false
+	}
+	v := a.val
 	next := func() (arg, int, bool) {
-		if i+1 >= len(rest) {
+		if !a.literal || i+1 >= len(rest) {
 			return arg{}, 0, false
 		}
 		return rest[i+1], 2, true
+	}
+	// value is the directory attached to the option: the rest of the
+	// word, known only at run time when the word holds an expansion
+	// (--chdir="$D"), as it is in a word of its own.
+	value := func(val string) arg {
+		if a.literal {
+			return arg{val: val, literal: true}
+		}
+		return arg{val: val, oneField: true}
 	}
 	if strings.HasPrefix(v, "--") {
 		name, val, eq := strings.Cut(v, "=")
@@ -3261,7 +3276,7 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 			return arg{}, 0, false
 		}
 		if eq {
-			return arg{val: val, literal: true}, 1, true
+			return value(val), 1, true
 		}
 		return next()
 	}
@@ -3271,10 +3286,11 @@ func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
 	for k := 1; k < len(v); k++ {
 		switch {
 		case v[k] == letter && k+1 < len(v):
-			return arg{val: v[k+1:], literal: true}, 1, true
+			return value(v[k+1:]), 1, true
 		case v[k] == letter:
 			return next()
 		case strings.IndexByte(flags, v[k]) < 0:
+			// NonLiteral among them: an option known only at run time.
 			return arg{}, 0, false
 		}
 	}
@@ -3311,7 +3327,19 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		a := rest[i]
 		if !a.literal {
-			break
+			// Only a directory option whose own part is written out
+			// (--chdir="$D") is read; any other word known only at run
+			// time ends the options.
+			d, words, ok := chdirOpt(base, rest, i)
+			if !ok {
+				break
+			}
+			if base == "env" {
+				sc.markGHMoved()
+			}
+			dir = &d
+			i += words
+			continue
 		}
 		v := a.val
 		if v == "--" {
