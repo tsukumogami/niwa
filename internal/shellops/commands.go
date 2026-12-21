@@ -1972,9 +1972,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 			c.rsyncWrites(rest, sc, depth, nameVia)
 		}
 		if base == "gdb" || base == "lldb" {
-			if prog, unknown := debugged(base, rest); len(prog) > 0 {
+			if prog, unknown := debugged(base, rest); len(prog) > 0 && c.handOn(prog) {
 				c.dispatch(prog, nil, sc, depth, nameVia, nil)
-				if unknown {
+				if unknown && c.handOn(prog[:1]) {
 					// A start-up command may give it other arguments.
 					c.dispatch([]arg{prog[0], runtimeArg}, nil, sc, depth, nameVia, nil)
 				}
@@ -3246,6 +3246,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				}
 			}
 		}
+		if !c.handOn(cmd) {
+			return
+		}
 		c.dispatch(cmd, nil, sc, depth, via, &stdin{literal: false})
 		// The names a find on the left of the pipe prints are under the
 		// paths it searches, so a command that writes the names it reads
@@ -3351,7 +3354,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						cmd[k].last = rest[j].val == "+" && k == len(cmd)-1
 					}
 				}
-				if len(cmd) > 0 {
+				if len(cmd) > 0 && c.handOn(cmd) {
 					c.dispatch(cmd, nil, sc, depth, via, nil)
 					if c.matchWritten(probe, sc, depth, via) {
 						writes = true
@@ -3389,7 +3392,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						cmd = append(cmd, a)
 					}
 				}
-				if len(cmd) > 0 {
+				if len(cmd) > 0 && c.handOn(cmd) {
 					c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
 				}
 				return
@@ -4019,7 +4022,9 @@ var matchArg = arg{val: findMatch, literal: true, base: findMatch, baseLit: true
 // shell's -c text reading its positional parameters, rsync and sed -i all
 // count the same way.
 func (c *classifier) matchWritten(cmd []arg, sc *scope, depth int, via string) bool {
-	if len(cmd) == 0 {
+	// The probe classifies the command again, so it counts as handing it
+	// on: find -exec find -exec ... reads each tail twice.
+	if len(cmd) == 0 || !c.handOn(cmd) {
 		return false
 	}
 	return c.probeWrites(func(sub *classifier) {
