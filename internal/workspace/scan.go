@@ -220,15 +220,18 @@ func scanTree(instanceDir, name string, cfg scanConfig) (InstanceScan, error) {
 
 	// Repos are scanned concurrently: each one waits on its remotes, so a
 	// serial scan of a many-repo instance would stack those round trips.
+	// The same slots bound the branch judgments a repository hands out
+	// (scanBranches), so the instance never runs more than repoScanWorkers
+	// at once in all.
 	scan.Repos = make([]RepoScan, len(primaries))
-	sem := make(chan struct{}, repoScanWorkers)
+	cfg.slots = make(chan struct{}, repoScanWorkers)
 	var wg sync.WaitGroup
 	for i, primary := range primaries {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			cfg.slots <- struct{}{}
+			defer func() { <-cfg.slots }()
 			scan.Repos[i] = scanRepo(instanceDir, primary, cfg)
 		}()
 	}
@@ -297,7 +300,9 @@ func findPrimaryRepos(instanceDir string) ([]string, error) {
 	return primaries, err
 }
 
-// repoScanWorkers bounds how many repos of one instance are scanned at once.
+// repoScanWorkers bounds how many repos of one instance are scanned at once,
+// and with them how many branch judgments run at once: a repository's
+// branches are judged on the slots other repositories aren't using.
 const repoScanWorkers = 4
 
 // worktreeEntry is one working tree from `git worktree list --porcelain`.
@@ -579,8 +584,8 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 	if err != nil {
 		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}, nil
 	}
-	var losses []Loss
-	var released []release.Release
+	type branchLine struct{ branch, tip, upstream string }
+	var lines []branchLine
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if line == "" {
 			continue
@@ -589,8 +594,18 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 		if len(parts) != 3 {
 			continue
 		}
-		branch, tip, upstream := parts[0], parts[1], parts[2]
-		v := judgeTip(cfg.baseContext(), dir, tip, branch, upstream, remotes, cfg)
+		lines = append(lines, branchLine{parts[0], parts[1], parts[2]})
+	}
+	verdicts := make([]branchVerdict, len(lines))
+	judgeEach(cfg, len(lines), func(i int) {
+		l := lines[i]
+		verdicts[i] = judgeTip(cfg.baseContext(), dir, l.tip, l.branch, l.upstream, remotes, cfg)
+	})
+
+	var losses []Loss
+	var released []release.Release
+	for i, l := range lines {
+		branch, tip, v := l.branch, l.tip, verdicts[i]
 		if v.durable {
 			continue
 		}
@@ -610,6 +625,36 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 		})
 	}
 	return losses, released
+}
+
+// judgeEach runs judge(i) for every i below n. The calling goroutine holds
+// one of the instance's slots (cfg.slots) and judges in it; each further
+// judgment runs at once in a slot no other repository is using, and when
+// none is free, in the caller's own, in order. So a repository with many
+// branches spreads them over the slots the instance's other repositories
+// leave idle, without the instance ever running more than its slots allow.
+// Every verdict is the one judge gives alone: only when each is asked
+// changes. A scan with no slots (a repository scanned on its own) judges in
+// order.
+func judgeEach(cfg scanConfig, n int, judge func(i int)) {
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		if cfg.slots != nil && i < n-1 {
+			select {
+			case cfg.slots <- struct{}{}:
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() { <-cfg.slots }()
+					judge(i)
+				}()
+				continue
+			default:
+			}
+		}
+		judge(i)
+	}
+	wg.Wait()
 }
 
 // scanStashes returns the count of `git stash list` entries. A builder from

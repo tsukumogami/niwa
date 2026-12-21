@@ -150,7 +150,7 @@ func verdictPrinterUnits() []unitVerdict {
 				},
 			},
 		},
-		{Name: "test-ws-late"},
+		{Name: "test-ws-late", OutOfTime: outOfTimePass},
 	}
 }
 
@@ -172,7 +172,7 @@ func TestPrintVerdictsText(t *testing.T) {
 		"  paths:",
 		"    job:scratch.md disposable (job scratch)",
 		"    tools/app/ tracked",
-		"test-ws-late: not reached",
+		"test-ws-late: not reached: the pass's time ran out before its turn",
 		"",
 	}, "\n")
 	if out.String() != want {
@@ -220,11 +220,13 @@ type verdictsDocMirror struct {
 	Schema   string   `json:"schema"`
 	Judgment []string `json:"judgment"`
 	Units    []struct {
-		Instance string `json:"instance"`
-		Verdict  string `json:"verdict"`
-		Reached  bool   `json:"reached"`
-		Answer   string `json:"removal_answer"`
-		Checks   []struct {
+		Instance  string `json:"instance"`
+		Verdict   string `json:"verdict"`
+		Reached   bool   `json:"reached"`
+		OutOfTime string `json:"out_of_time"`
+		Gone      bool   `json:"gone"`
+		Answer    string `json:"removal_answer"`
+		Checks    []struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`

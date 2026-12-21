@@ -1,0 +1,209 @@
+package workspace
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// landedDeep adds branch: its first commit pushed and squash-merged into
+// main, then more commits that were never pushed, so the count walk finds
+// the landed commit after walking past the newer ones.
+func (f *durableFixture) landedDeep(branch string, after int) {
+	f.t.Helper()
+	gitRun(f.t, f.repo, "checkout", "-q", "main")
+	gitRun(f.t, f.repo, "checkout", "-q", "-b", branch)
+	f.commit(f.repo, branch+"-0.txt", "landed\n", branch+" 0")
+	gitRun(f.t, f.repo, "push", "-q", "-u", "origin", branch)
+	f.squashMerge(branch)
+	f.deleteRemoteBranch(branch)
+	for i := 1; i <= after; i++ {
+		f.commit(f.repo, fmt.Sprintf("%s-%d.txt", branch, i), "later\n", fmt.Sprintf("%s %d", branch, i))
+	}
+}
+
+// neverLanded adds branch with n commits that never left the clone.
+func (f *durableFixture) neverLanded(branch string, n int) {
+	f.t.Helper()
+	gitRun(f.t, f.repo, "checkout", "-q", "main")
+	gitRun(f.t, f.repo, "checkout", "-q", "-b", branch)
+	for i := 0; i < n; i++ {
+		f.commit(f.repo, fmt.Sprintf("%s-%d.txt", branch, i), "local\n", fmt.Sprintf("%s %d", branch, i))
+	}
+}
+
+func (f *durableFixture) settle() {
+	f.t.Helper()
+	gitRun(f.t, f.repo, "checkout", "-q", "main")
+	gitRun(f.t, f.repo, "fetch", "-q", "origin")
+}
+
+// withWalkMerges sets the count walk's bound for one test.
+func withWalkMerges(t *testing.T, n int) {
+	t.Helper()
+	prev := maxWalkMerges
+	maxWalkMerges = n
+	t.Cleanup(func() { maxWalkMerges = prev })
+}
+
+// The count walk asked in batches gives every branch the count asking one
+// commit and one candidate at a time gives: the same losses, in the same
+// order, with the same details, the counts included.
+func TestDurable_CountWalkBatchAgreesWithEach(t *testing.T) {
+	f := newDurableFixture(t)
+	f.landedDeep("landed-deep", 4)
+	gitRun(t, f.repo, "branch", "landed-deep-copy")
+	f.neverLanded("never-landed", 20)
+	f.settle()
+
+	batched := f.scan()
+	withEachOnly(t)
+	each := f.scan()
+
+	if !reflect.DeepEqual(allLosses(batched), allLosses(each)) {
+		t.Fatalf("the batched walk and the one-at-a-time walk disagree:\nbatch: %+v\neach:  %+v", allLosses(batched), allLosses(each))
+	}
+	// The landed commit's content is on main, so only the four after it count.
+	requireBranchLoss(t, batched, "landed-deep", LossUnpushedCommits, "4 commits not on origin/main")
+	requireBranchLoss(t, batched, "never-landed", LossLocalOnlyBranch, "20 commits not on origin/main")
+	for _, l := range allLosses(batched) {
+		if strings.Contains(l.Detail, "at least") {
+			t.Errorf("a walk inside its bound gave a lower bound: %+v", l)
+		}
+	}
+}
+
+// The slow case: a branch of twenty commits none of which landed. One commit
+// at a time, its walk starts a merge-tree for each of the nineteen commits
+// below the tip and one for the tip; in batches, one per eight commits.
+func TestDurable_CountWalkStartsFewProcesses(t *testing.T) {
+	f := newDurableFixture(t)
+	f.neverLanded("never-landed", 20)
+	f.settle()
+
+	var batched gitCounter
+	requireBranchLoss(t, f.scan(batched.option()), "never-landed", LossLocalOnlyBranch, "20 commits")
+	if batched.mergeTree > 4 {
+		t.Fatalf("the walk started %d merge-tree calls; want at most 4 (the tip's and one per eight commits)", batched.mergeTree)
+	}
+
+	withEachOnly(t)
+	var each gitCounter
+	requireBranchLoss(t, f.scan(each.option()), "never-landed", LossLocalOnlyBranch, "20 commits")
+	if each.mergeTree < 20 {
+		t.Fatalf("one commit at a time the walk started %d merge-tree calls; the comparison expects at least 20", each.mergeTree)
+	}
+}
+
+// A clone with forty-five branches not on main, the shape that ran out of
+// time on a real host. The walk's bound cuts the counts short, and nothing
+// else: every branch is listed as before, with the same kind and path, and a
+// count the bound cut short says it is a lower bound and is never more than
+// the real one.
+func TestDurable_CountWalkBoundKeepsEveryVerdict(t *testing.T) {
+	f := newDurableFixture(t)
+	for i := 0; i < 23; i++ {
+		f.landedDeep(fmt.Sprintf("landed-%02d", i), 2)
+	}
+	for i := 0; i < 22; i++ {
+		f.neverLanded(fmt.Sprintf("local-%02d", i), 3)
+	}
+	f.settle()
+
+	withWalkMerges(t, 1<<30)
+	unbounded := allLosses(f.scan())
+	withWalkMerges(t, 1)
+	bounded := allLosses(f.scan())
+
+	if len(unbounded) != 45 || len(bounded) != len(unbounded) {
+		t.Fatalf("listed %d branches unbounded and %d bounded; want 45 both times", len(unbounded), len(bounded))
+	}
+	cut := 0
+	for i, u := range unbounded {
+		b := bounded[i]
+		if b.Branch != u.Branch || b.Kind != u.Kind || b.Path != u.Path {
+			t.Errorf("the bound changed a verdict:\nbounded:   %+v\nunbounded: %+v", b, u)
+			continue
+		}
+		if b.Detail == u.Detail {
+			continue
+		}
+		cut++
+		bn, ok := leadingCount(b.Detail, "at least ")
+		un, ok2 := leadingCount(u.Detail, "")
+		if !ok || !ok2 || bn > un {
+			t.Errorf("a count the bound cut short must say \"at least\" and not exceed the real count:\nbounded:   %q\nunbounded: %q", b.Detail, u.Detail)
+		}
+		if strings.Replace(b.Detail, fmt.Sprintf("at least %s", commits(bn)), commits(un), 1) != u.Detail {
+			t.Errorf("the bound changed more than the count:\nbounded:   %q\nunbounded: %q", b.Detail, u.Detail)
+		}
+	}
+	if cut == 0 {
+		t.Fatal("the bound cut no count short; the test doesn't exercise it")
+	}
+}
+
+// leadingCount reads the number at the start of detail after prefix.
+func leadingCount(detail, prefix string) (int, bool) {
+	rest, ok := strings.CutPrefix(detail, prefix)
+	if !ok {
+		return 0, false
+	}
+	var n int
+	if _, err := fmt.Sscanf(rest, "%d", &n); err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// judgeEach runs every judgment once, never more at a time than the
+// instance's slots allow, the caller's own slot included, and spreads them
+// over the slots no one else holds.
+func TestJudgeEachStaysWithinTheInstanceSlots(t *testing.T) {
+	for _, held := range []int{0, 2, repoScanWorkers - 1} {
+		cfg := scanConfig{slots: make(chan struct{}, repoScanWorkers)}
+		cfg.slots <- struct{}{} // the calling repository's own slot
+		for i := 0; i < held; i++ {
+			cfg.slots <- struct{}{} // slots other repositories hold
+		}
+		var running, peak atomic.Int32
+		var mu sync.Mutex
+		seen := map[int]int{}
+		judgeEach(cfg, 40, func(i int) {
+			now := running.Add(1)
+			for {
+				p := peak.Load()
+				if now <= p || peak.CompareAndSwap(p, now) {
+					break
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+			running.Add(-1)
+			mu.Lock()
+			seen[i]++
+			mu.Unlock()
+		})
+		if len(seen) != 40 {
+			t.Fatalf("held %d: judged %d of 40", held, len(seen))
+		}
+		for i, n := range seen {
+			if n != 1 {
+				t.Fatalf("held %d: judgment %d ran %d times", held, i, n)
+			}
+		}
+		free := repoScanWorkers - held // the caller's slot and the idle ones
+		if got := int(peak.Load()); got > free {
+			t.Errorf("held %d: %d judgments at once; the instance has %d slots for them", held, got, free)
+		}
+		if free > 1 && peak.Load() < 2 {
+			t.Errorf("held %d: judged one at a time with %d slots free", held, free)
+		}
+		if len(cfg.slots) != 1+held {
+			t.Errorf("held %d: %d slots taken after judging; want %d", held, len(cfg.slots), 1+held)
+		}
+	}
+}
