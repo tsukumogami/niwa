@@ -1406,10 +1406,11 @@ a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
 protected path, is under one, directly holds one, or is above one of the
-gate's own fixed paths. Past the limit the gate stops expanding, so a
-protected name after the glob (`rm -rf "$HOME/cache/"*/.git`) doesn't count
-there. A glob written with `~` or in full is refused past the limit wherever
-it is.
+gate's own fixed paths, or when a protected name is written after the glob
+(`rm -rf "$HOME/cache/"*/.git`, `rm -f "$HOME/src/"**/.claude/settings.json`).
+Past the limit the gate stops expanding, so a protected name only a pattern
+after the glob could match (`"$HOME/cache/"*/.g?t`) doesn't count there. A
+glob written with `~` or in full is refused past the limit wherever it is.
 
 A `**` that is a whole component of a glob a command writes through reaches
 any run of directories below it, none included, as zsh reads it and bash
@@ -1423,7 +1424,11 @@ follows one. The walk counts against the same 1,000 matches and 10,000
 entries, so a `**` over a large tree (`rm -rf node_modules/**/cache` in a
 big dependency tree) is refused past the limit as a wide one-level glob is.
 Write the depth out, or name the directories, to keep the expansion inside
-it. A `**` inside a component (`a**b`) is a plain `*`.
+it. A `**` past the limit is never read more narrowly than the same pattern
+with each `**` as a single `*`: where that stays inside the limit, its
+matches count, so `rm -f "$HOME/proj/"**/.c*/settings.json` over a large
+tree is refused when a `.claude/settings.json` sits one level down. A `**`
+inside a component (`a**b`) is a plain `*`.
 
 Brackets match as bash reads them: `[!z]` is negated as `[^z]` is, so
 `rm -f .niwa/[!z]uthority.json` is refused, while a quoted or escaped `!` or
