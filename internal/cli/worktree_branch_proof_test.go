@@ -151,15 +151,15 @@ func TestWorktreeBranchProver_KeepCases(t *testing.T) {
 		token    string
 		clone    string
 		want     string // in the kept text
-		pr       string // the --pr value the command names
+		pr       string // the --pr value the command names; a placeholder is a plain word, not <number>, which a shell reads as redirects
 		noLookup bool
 	}{
-		{name: "clone not on GitHub", forge: &stubProofForge{}, token: "t", clone: "https://git.example.org/acme/widget.git", want: "github.com", pr: "<number>", noLookup: true},
-		{name: "no clone URL", forge: &stubProofForge{}, token: "t", clone: "", want: "github.com", pr: "<number>", noLookup: true},
-		{name: "no GitHub login", forge: &stubProofForge{}, token: "", clone: "https://github.com/acme/widget.git", want: "GitHub login", pr: "<number>", noLookup: true},
-		{name: "lookup fails", forge: &stubProofForge{listErr: errors.New("dial tcp: no route to host")}, token: "t", clone: "https://github.com/acme/widget.git", want: "no route to host", pr: "<number>"},
-		{name: "no pull request", forge: &stubProofForge{}, token: "t", clone: "https://github.com/acme/widget.git", want: "no pull request", pr: "<number>"},
-		{name: "several pull requests", forge: &stubProofForge{pulls: []github.PullByHead{merged, {Number: 9, State: "closed", MergedAt: "2026-12-02T00:00:00Z"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "2 pull requests", pr: "<number>"},
+		{name: "clone not on GitHub", forge: &stubProofForge{}, token: "t", clone: "https://git.example.org/acme/widget.git", want: "github.com", pr: "NUMBER", noLookup: true},
+		{name: "no clone URL", forge: &stubProofForge{}, token: "t", clone: "", want: "github.com", pr: "NUMBER", noLookup: true},
+		{name: "no GitHub login", forge: &stubProofForge{}, token: "", clone: "https://github.com/acme/widget.git", want: "GitHub login", pr: "NUMBER", noLookup: true},
+		{name: "lookup fails", forge: &stubProofForge{listErr: errors.New("dial tcp: no route to host")}, token: "t", clone: "https://github.com/acme/widget.git", want: "no route to host", pr: "NUMBER"},
+		{name: "no pull request", forge: &stubProofForge{}, token: "t", clone: "https://github.com/acme/widget.git", want: "no pull request", pr: "NUMBER"},
+		{name: "several pull requests", forge: &stubProofForge{pulls: []github.PullByHead{merged, {Number: 9, State: "closed", MergedAt: "2026-12-02T00:00:00Z"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "2 pull requests", pr: "NUMBER"},
 		{name: "open", forge: &stubProofForge{pulls: []github.PullByHead{{Number: 7, State: "open"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "open", pr: "7"},
 		{name: "closed unmerged", forge: &stubProofForge{pulls: []github.PullByHead{{Number: 7, State: "closed"}}}, token: "t", clone: "https://github.com/acme/widget.git", want: "closed without merging", pr: "7"},
 		{name: "tip has commits the head doesn't", forge: &stubProofForge{pulls: []github.PullByHead{merged}, pull: mergedPull(), inHead: "diverged"}, token: "t", clone: "https://github.com/acme/widget.git", want: "isn't in the history", pr: "7"},
