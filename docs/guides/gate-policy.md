@@ -1198,7 +1198,13 @@ runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
 A command's own input redirect is what it reads, ahead of the pipe before
 it: `tee >(sh) <<<'gh pr merge 1'` counts as the merge, and
 `echo safe | tee >(sh) < x` and `tee >(sh) <&3` read a file or descriptor
-the gate can't read, so they're unresolved. Bash reads only the last input
+the gate can't read, so they're unresolved. `/dev/null` is the exception:
+it reads as empty text, which holds no command, so `sh < /dev/null`,
+`sh <> /dev/null` and `{ sh; } < /dev/null` get nothing. A word whose value
+the gate knows to be `/dev/null` counts too, as `N=/dev/null; sh < "$N"`
+does, and a word whose value it can't know doesn't: `sh < "$N"` with `N`
+unset, read or assigned from an argument is still unresolved, and so are
+`/dev/nullx`, `/dev/stdin` and `/dev/fd/0`. Bash reads only the last input
 redirect. zsh, whose `MULTIOS` option is on by default, reads every one in
 turn, and a pipe is one of them for the command the pipe feeds, so the gate
 reads them all: `sh <<<'gh pr merge 1' <<<'echo hi'` and

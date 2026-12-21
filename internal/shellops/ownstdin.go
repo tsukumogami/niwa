@@ -18,8 +18,9 @@ var readOwnStdin = true
 // for none).
 //
 // In bash the last input redirect is what the command reads: a
-// here-document or here-string gives its text, a file (< or <>) or another
-// descriptor (<&N) text the walker can't know, <&- nothing, and <&0 leaves
+// here-document or here-string gives its text, /dev/null empty text
+// (fileInput), any other file (< or <>) or another descriptor (<&N) text
+// the walker can't know, <&- nothing, and <&0 leaves
 // the input as it is. Only a redirect on standard input counts (onStdin: no
 // number, a number whose value is 0, or outside bash's own text two or more
 // digits): a here-document, here-string or file on another descriptor
@@ -55,9 +56,9 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		stdinFd = stdinFd || maybe
 		var next *stdin
 		switch r.Op {
-		case syntax.RdrInOut:
+		case syntax.RdrInOut, syntax.RdrIn:
 			if stdinFd {
-				next = &stdin{literal: false}
+				next = c.fileInput(r.Word, sc)
 			}
 		case syntax.DplIn:
 			if stdinFd && r.Word != nil {
@@ -83,10 +84,6 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 				v, info := c.wordValue(r.Word, sc)
 				next = &stdin{text: v + "\n", literal: info.literal}
 			}
-		case syntax.RdrIn:
-			if stdinFd {
-				next = &stdin{literal: false}
-			}
 		}
 		if next == nil {
 			continue
@@ -111,6 +108,18 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		return last
 	}
 	return c.joinInputs(inputs)
+}
+
+// fileInput is what a command reads from the file w names on standard
+// input (< or <>): /dev/null, named literally, is empty text, which holds
+// no command; any other file is text the walker can't know.
+func (c *classifier) fileInput(w *syntax.Word, sc *scope) *stdin {
+	if w != nil {
+		if v, info := c.wordValue(w, sc); info.literal && v == "/dev/null" {
+			return &stdin{literal: true}
+		}
+	}
+	return &stdin{literal: false}
 }
 
 // joinInputs is the text of inputs read in turn: joined when each is
