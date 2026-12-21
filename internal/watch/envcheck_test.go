@@ -26,8 +26,9 @@ func privateDir(t *testing.T) string {
 
 func TestCheckNoControl(t *testing.T) {
 	// Format characters (Cf) too: a bidi override or a zero-width character
-	// makes a value read as something it isn't (#1619).
-	for _, v := range []string{"a\nb", "a\x00b", "a\x1bb", "a\u009bb", "a\tb", "a\u202eb", "a\u200bb", "a\ufeffb"} {
+	// makes a value read as something it isn't. So do the line and paragraph
+	// separators (Zl, Zp), which break a line in a terminal (#1619).
+	for _, v := range []string{"a\nb", "a\x00b", "a\x1bb", "a\u009bb", "a\tb", "a\u202eb", "a\u200bb", "a\ufeffb", "a\u2028b", "a\u2029b"} {
 		if CheckNoControl("X", v) == nil {
 			t.Errorf("CheckNoControl(%q) passed", v)
 		}
