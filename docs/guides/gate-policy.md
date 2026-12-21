@@ -590,7 +590,10 @@ they're given, whatever options a glob turns out to be (`cp`, `mv`, `rm`,
 `ln`, `ls`, `cat`, `grep`, `head`, `tail`, `diff`, `echo` to the terminal
 and the like), on a line of nothing but such programs as plain commands.
 A plain `cd` with no glob of its own may stand on that line too, and any of
-its statements may run in the background with `&`. A line that sets `PATH`,
+its statements may run in the background with `&`. A glob behind a variable
+counts as the cd's own, so `cd "$D"/* && cp [!.]* "$dest"` is denied as
+`cd x* && cp [!.]* "$dest"` is: either moves the line into a directory the
+glob picks. A line that sets `PATH`,
 `CDPATH`, zsh's `path` or any other variable (in front of the command or as
 a statement of its own, `export PATH=.` included), defines a function,
 writes to a process substitution (`> >(sh)`), starts a coprocess or
