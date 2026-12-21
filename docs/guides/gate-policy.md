@@ -2218,7 +2218,11 @@ gate decides that from the body and the functions it passes a parameter on
 to, once for each set of variables the call sees, whatever directory it
 runs in. Every call is read with its own words: a call after another, or
 after a `cd` to a directory known only at run time, is checked as the first
-is (`f x; f .claude/settings.json`). `set --`, `set -` with words, and `set` with a
+is (`f x; f .claude/settings.json`). One limit: a body that copies a
+parameter to another variable before it writes (`local D=$1`, `D=$1`) is
+checked with the first call's words only, so `f() { local D=$1; rm -f "$D";
+}; f x; f .claude/settings.json` gets no verdict, while the same line without
+`f x` is denied. `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
 is denied, and its new words are bound as a call's are. These leave the
