@@ -30,7 +30,7 @@ func newHookVerdictFixture(t *testing.T, removalCfg string) *verdictFixture {
 	passGit(t, f.repoPath, "init", "-q", "--bare", "-b", "main", bare)
 	passGit(t, f.repoPath, "remote", "add", "origin", "file://"+bare)
 	passGit(t, f.repoPath, "push", "-q", "origin", "main")
-	cfg := "[workspace]\nname = \"testws\"\n\n[groups." + f.group + "]\n\n[repos." + f.repo +
+	cfg := "[workspace]\nname = \"testws\"\ndefault_branch = \"main\"\n\n[groups." + f.group + "]\n\n[repos." + f.repo +
 		"]\nurl = \"file://" + bare + "\"\ngroup = \"" + f.group + "\"\n\n[repos." + f.repo +
 		".claude]\nenabled = false\n\n" + removalCfg
 	putFile(t, workspaceConfigPath(f.ws), cfg)

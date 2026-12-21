@@ -955,9 +955,17 @@ such as the workspace root. A later removal of the instance then lets the
 branch go.
 
 This proof is `niwa worktree destroy`'s alone, by worktree id or by session.
-The rollback of a worktree
-whose creation failed, the hook teardown and the reap sweep still delete the
-branch with `git branch -d`.
+The rollback of a hook-made worktree whose creation failed, the hook teardown
+and the reap sweep still delete the branch with `git branch -d`. The rollback
+of a failed `niwa init --bootstrap` deletes the branch it just created with
+`git branch -D`, as `--force` does.
+
+The default branch this proof checks is the one the workspace records for the
+repository. `refs/remotes/origin/HEAD` only confirms it: when it names any
+other branch, or when the workspace records none, the local check shows
+nothing and the merged pull request or a release decides. The delete names
+the tip the proof was about, so a branch that moved after the proof is kept,
+with a warning.
 
 To remove the branch regardless of merge status, pass `--force`, which deletes
 it with `git branch -D` as before:

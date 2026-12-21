@@ -631,11 +631,11 @@ type BranchProver interface {
 // DestroySessionProving is DestroySession without force, deleting the
 // session's branch only on a proof that loses nothing, never by `git branch
 // -d`: that deletes a branch whose upstream holds its tip, which a branch
-// pushed and never merged has. The branch is deleted, with `git branch -D`,
-// when its tip is in origin's default branch as the clone's
-// refs/remotes/origin/<default> holds it (the default read from
-// refs/remotes/origin/HEAD, else prover's recorded default), or when prover
-// proves it. Otherwise it is kept and BranchWarning is prover's reason. The
+// pushed and never merged has. The branch is deleted, with `git update-ref
+// -d` naming the proven tip, when its tip is in origin's default branch as
+// the clone's refs/remotes/origin/<default> holds it (the default is
+// prover's recorded default, which refs/remotes/origin/HEAD, when present,
+// must name too), or when prover proves it. Otherwise it is kept and BranchWarning is prover's reason. The
 // worktree is removed either way, as DestroySession removes it.
 func DestroySessionProving(ctx context.Context, instanceRoot, sessionID string, gitInvoker GitInvoker, remover WorktreeRemover, prover BranchProver) (SessionLifecycleState, error) {
 	if prover == nil {
@@ -652,7 +652,7 @@ func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch 
 	if err != nil || !fullCommitID(tip) {
 		return fmt.Sprintf("branch %s was not deleted: its tip can't be read", branch)
 	}
-	if !tipInOriginDefault(ctx, git, repoPath, tip, prover.RecordedDefaultBranch()) {
+	if !tipInOriginDefault(ctx, git, repoPath, branch, tip, prover.RecordedDefaultBranch()) {
 		ok, kept := prover.ProveBranch(ctx, repoPath, branch, tip)
 		if !ok {
 			if kept == "" {
@@ -661,34 +661,34 @@ func proveAndDeleteBranch(ctx context.Context, git GitInvoker, repoPath, branch 
 			return kept
 		}
 	}
-	cmd := git.CommandContext(ctx, "-C", repoPath, "branch", "-D", "--", branch)
+	// The delete names the proven tip as the old value, so git refuses it
+	// when the branch moved after the proof, and a commit made since is kept.
+	cmd := git.CommandContext(ctx, "-C", repoPath, "update-ref", "-d", "refs/heads/"+branch, tip)
 	var stderr bytes.Buffer
 	if cmd.Stderr == nil {
 		cmd.Stderr = &stderr
 	}
 	if err := cmd.Run(); err != nil {
-		return fmt.Sprintf("branch %s holds only merged commits, but deleting it failed: %s", branch, gitFailure(err, stderr.String()))
+		return fmt.Sprintf("branch %s was not deleted: it moved after its commits were shown merged, or deleting it failed: %s", branch, gitFailure(err, stderr.String()))
 	}
 	return ""
 }
 
 // tipInOriginDefault reports whether tip is in the clone's remote-tracking
-// ref for origin's default branch. The default is the branch
-// refs/remotes/origin/HEAD names under refs/remotes/origin/, else recorded.
-// The branch's own upstream is never read, and a default ref that is itself
-// a symbolic ref shows nothing: it could name the branch being deleted.
-func tipInOriginDefault(ctx context.Context, git GitInvoker, repoPath, tip, recorded string) bool {
+// ref for origin's default branch, the branch the workspace records.
+// refs/remotes/origin/HEAD only confirms it: one that names any other branch
+// shows nothing, and with no recorded default nothing does. A session branch
+// or the branch being deleted is never the default, the branch's own
+// upstream is never read, and a default ref that is itself a symbolic ref
+// shows nothing: it could name the branch being deleted.
+func tipInOriginDefault(ctx context.Context, git GitInvoker, repoPath, branch, tip, recorded string) bool {
 	const prefix = "refs/remotes/origin/"
-	def := ""
-	if target, err := gitLine(ctx, git, repoPath, "symbolic-ref", "--quiet", prefix+"HEAD"); err == nil {
-		if name, ok := strings.CutPrefix(target, prefix); ok && name != "HEAD" {
-			def = name
-		}
+	def := recorded
+	if def == "" || def == branch || strings.HasPrefix(def, "session/") ||
+		strings.HasPrefix(def, "-") || strings.ContainsAny(def, " \t\r\n") {
+		return false
 	}
-	if def == "" {
-		def = recorded
-	}
-	if def == "" || strings.HasPrefix(def, "-") || strings.ContainsAny(def, " \t\r\n") {
+	if target, err := gitLine(ctx, git, repoPath, "symbolic-ref", "--quiet", prefix+"HEAD"); err == nil && target != prefix+def {
 		return false
 	}
 	ref := prefix + def

@@ -29,7 +29,9 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
   # Destroy by session id, merged branch: the whole worktree goes.
   #
   # The worktree's branch carries no commits of its own, so its tip is in
-  # the clone's refs/remotes/origin/<default> and destroy deletes it.
+  # the clone's refs/remotes/origin/<default> and destroy deletes it. The
+  # workspace records main as its default branch: that recorded default is
+  # the only one destroy reads origin's ref for.
   # The destroyed line is the enriched, session-resolved one -- it names the
   # worktree id, its repo and its path, because a caller who asked by session
   # needs to be told which worktrees of which instance went.
@@ -50,6 +52,7 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
       [workspace]
       name = "ws"
+      default_branch = "main"
 
       [groups.apps]
 
@@ -107,6 +110,7 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
       [workspace]
       name = "ws"
+      default_branch = "main"
 
       [groups.apps]
 
@@ -161,6 +165,7 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
       [workspace]
       name = "ws"
+      default_branch = "main"
 
       [groups.apps]
 
@@ -219,6 +224,7 @@ Feature: niwa worktree destroy resolves a session id or handle from the workspac
       """
       [workspace]
       name = "ws"
+      default_branch = "main"
 
       [groups.apps]
 
