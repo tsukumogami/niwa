@@ -626,22 +626,25 @@ nothing, so a later pass may try again.
 
 *Reviews.* A `niwa watch` review's wait is host-attested with
 `--ended-by-host niwa`, so something has to end it in koto once the review
-has its turn. That clear isn't built yet: it comes with the need path in
-`DESIGN-watch-session-roles.md`. Until then the wait stays open in koto after
-the wake, and the wake record is what keeps a second turn from going out for
-it. Once built, the clear is the last step of the wake's PreDeliver, right
-after the claim. `retaskCore` has no hook between PreDeliver and the ledger
-entry, and needs none. If the clear fails, PreDeliver releases the claim and
-refuses, and nothing is sent. An idle wake of any other session ends nothing
+has its turn. The clear came with the need path in
+`DESIGN-watch-session-roles.md`, and it is the last step of the wake's
+PreDeliver, right after the claim, through the same function a follow-up's
+and a continuation's PreDeliver run. `retaskCore` has no hook between
+PreDeliver and the ledger entry, and needs none. If the clear fails with
+the same wait still standing, PreDeliver refuses, PostCommit releases the
+claim, and nothing is sent. An idle wake of any other session ends nothing
 in koto, because the worker's own hook ends the wait when the turn runs.
 
 *A refusal after the claim.* `retaskCore` tells PostCommit about any refusal
 from PreDeliver on, the pending authority notice and the ledger append
 included. On a refused result PostCommit puts the record back to its state
 before the claim and logs `refused`, so a later pass may try again. For a
-review whose host wait that clear already ended, there's nothing left to
-try: the record becomes `refused` with the reason, and the review's next turn comes
-from `niwa watch` on its own trigger, as it does today.
+review whose host wait that clear already ended, or where niwa can't tell
+whether it ended, there's nothing left to try, since koto won't record a
+wait on a settled need again: the record becomes `spent` with reason
+`wait-cleared-unsent` or `wait-clear-unknown`, the wake limit isn't
+counted, a person is alerted (when an alert route is set) to send the turn
+by hand with `niwa retask`, and `niwa wake status` says so.
 
 *Crash between claim and delivery.* A run that holds the instance lock and
 finds `claimed` for the same wait id knows the claimer died, since a live
@@ -1027,8 +1030,8 @@ chosen for a settled need.
    conditions. Then the stop, only for a live waiting session on an armed
    host, then PreWake (a review's settings gate), then PreDeliver, which
    makes the final reads of the switch, the wait, the quiet period and the
-   wake limit, and claims. For a review it then clears the host wait, once
-   that clear is built. After that come the ledger entry `retask`, the delivery, and PostCommit writing
+   wake limit, and claims. For a review it then clears the host wait.
+   After that come the ledger entry `retask`, the delivery, and PostCommit writing
    the outcome to the record and the log.
 
 **Workspace configuration example.**

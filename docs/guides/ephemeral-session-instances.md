@@ -444,9 +444,12 @@ is wrong and the directory's path first, then the ways out: fix it, set
 `CLAUDE_CONFIG_DIR` to the directory Claude Code uses, or run
 `niwa destroy <name>` for an instance you know is finished, which doesn't wait
 on this reading. The explanation goes last. The kept line cuts the reason at
-200 characters, marking the cut with `...`, so under a jobs directory of
-ordinary length the fault, the path and the ways out all survive it, and only
-the explanation is cut. A directory that is missing, isn't a directory, is a
+200 characters, marking the cut with `...`. For every fault but a mode
+fault, a jobs directory of ordinary length keeps the fault, the path and the
+ways out whole, and only the explanation is cut. A mode fault's line is
+longer, since its fix names the `chmod` with the path: it always keeps the
+fault and the `chmod` fix, but with a path past about 30 characters the cut
+can take the end of the destroy hint. A directory that is missing, isn't a directory, is a
 symlink or isn't yours names the path with the fault. As printed:
 
 ```

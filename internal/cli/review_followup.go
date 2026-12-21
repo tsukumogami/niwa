@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,8 +24,10 @@ import (
 // continuation runs. The review guard in retaskCore checks the staged record
 // before anything is locked; the hooks here re-read it under the instance
 // lock, check the session is idle, and re-apply the review's settings the way
-// a continuation's preWake does. Nothing records the follow-up in the staged
-// record: drafted_commit, dispatched_sha and the need stay as they were.
+// a continuation's preWake does. Last before the wake it ends the review's
+// koto wait (clearReviewWaitBeforeTurn), and a delivered follow-up removes a
+// need note. Nothing else records the follow-up in the staged record:
+// drafted_commit, dispatched_sha and the need stay as they were.
 
 // reviewUnchangedNote ends every refusal of a follow-up made before its wake.
 const reviewUnchangedNote = "The review's draft, its staged record and its need are as they were."
@@ -160,26 +163,42 @@ func reviewFollowupCore(ctx context.Context, stderr io.Writer, m reviewMatch, ta
 	v := reviewFollowupView(m)
 	fu := &reviewFollowup{root: m.Root, rec: m.Record, inst: v.InstancePath, target: target, sandbox: plan.sandbox, stderr: stderr}
 	res, err := retaskCore(ctx, v, retaskCaller{
-		Kind:    retaskCallerReviewFollowup,
-		Prompt:  text,
-		Target:  target,
-		PreStop: fu.preStop,
-		PreWake: fu.preWake,
-		// No PostCommit: a follow-up records nothing in the staged record,
-		// delivered or not. drafted_commit and dispatched_sha stay, so the
-		// pass's facts read the review as they did, and a draft the turn
-		// writes is the review's draft as any other.
+		Kind:       retaskCallerReviewFollowup,
+		Prompt:     text,
+		Target:     target,
+		PreStop:    fu.preStop,
+		PreWake:    fu.preWake,
+		PreDeliver: fu.preDeliver,
+		// PostCommit only removes a need note once the turn is delivered.
+		// drafted_commit and dispatched_sha stay, so the pass's facts read
+		// the review as they did, and a draft the turn writes is the
+		// review's draft as any other.
+		PostCommit: fu.postCommit,
 	})
-	if err != nil && res.Outcome == retaskRefused && !fu.wrote {
+	if err != nil && res.Outcome == retaskRefused {
 		var wr *workerRefusal
 		if errors.As(err, &wr) {
-			wr.Detail = strings.TrimRight(wr.Detail, " ")
-			if !strings.HasSuffix(wr.Detail, ".") {
-				wr.Detail += "."
+			note := ""
+			switch {
+			case fu.cleared:
+				// The wait was ended and the turn not sent. The person sends
+				// the text again; nothing queues it.
+				note = "The review's koto wait was ended before the refusal; the follow-up wasn't sent and isn't queued."
+				if text := reviewNeedNoteText(fu.rec); text != "" {
+					note += " " + text
+				}
+			case !fu.wrote:
+				note = reviewUnchangedNote
 			}
-			wr.Detail += " " + reviewUnchangedNote
-			if wr.DocDetail != "" {
-				wr.DocDetail += " " + reviewUnchangedNote
+			if note != "" {
+				wr.Detail = strings.TrimRight(wr.Detail, " ")
+				if !strings.HasSuffix(wr.Detail, ".") {
+					wr.Detail += "."
+				}
+				wr.Detail += " " + note
+				if wr.DocDetail != "" {
+					wr.DocDetail += " " + note
+				}
 			}
 		}
 	}
@@ -196,8 +215,49 @@ type reviewFollowup struct {
 	sandbox bool
 	stderr  io.Writer
 	// wrote is set once preWake saved the record's settings digest after a
-	// re-apply that changed .claude/settings.json.
+	// re-apply that changed .claude/settings.json, or once preDeliver left
+	// a need note in the record.
 	wrote bool
+	// cleared is set once preDeliver ended the review's koto wait.
+	cleared bool
+}
+
+// preDeliver ends the review's koto wait, last before the wake and under the
+// instance lock (clearReviewWaitBeforeTurn). A wait that can't be ended
+// refuses the follow-up with wait-clear-failed and nothing is sent.
+func (fu *reviewFollowup) preDeliver(ctx context.Context, _ workerSnapshot) error {
+	before := fu.rec.NeedNote
+	rec, cleared, err := clearReviewWaitBeforeTurn(ctx, retaskCallerReviewFollowup, fu.root, fu.rec)
+	fu.rec = rec
+	fu.cleared = cleared
+	if !reflect.DeepEqual(before, rec.NeedNote) {
+		fu.wrote = true
+	}
+	var cr *reviewClearRefusal
+	if errors.As(err, &cr) {
+		return fu.refuse(cr.Word, "%s", cr.Detail)
+	}
+	return err
+}
+
+// postCommit removes the record's need note and answer note once the
+// follow-up is delivered:
+// the review has had a turn, and the person's text is what told it of the
+// answer, if it was told. A refused follow-up keeps the note, and a turn that
+// may or may not have reached the review (a copy, an unconfirmed wake) keeps
+// it too. A failed write is said on stderr; the turn went out either way.
+func (fu *reviewFollowup) postCommit(_ context.Context, _ workerSnapshot, r retaskResult) error {
+	if r.Outcome != retaskDelivered || (fu.rec.NeedNote == nil && fu.rec.AnswerNote == nil) {
+		return nil
+	}
+	nr := watch.CloneReviewNeedFields(fu.rec)
+	nr.NeedNote, nr.AnswerNote = nil, nil
+	if err := saveStagedRecordFunc(fu.root, nr); err != nil {
+		fmt.Fprintf(fu.stderr, "niwa retask: the follow-up was delivered, but the review's need note couldn't be removed from its staged record (%v)\n", err)
+		return nil
+	}
+	fu.rec = nr
+	return nil
 }
 
 func (fu *reviewFollowup) refuse(state, format string, args ...any) error {
@@ -236,6 +296,10 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 	if err := watch.CheckReviewSavedOptions(opts, fu.sandbox); err != nil {
 		return fu.refuse(retaskOptionsDrift, "%s", savedOptionsReason(err))
 	}
+	// From here the hooks work on the record as read under the lock: a
+	// watch pass may have written its need fields since the guard read it,
+	// and a later write from the guard's copy would undo them.
+	fu.rec = cur
 	return fu.gateRefusal(reviewWakePrecheck(fu.inst, cur))
 }
 

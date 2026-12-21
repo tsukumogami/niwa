@@ -302,9 +302,10 @@ withdrawn, or that another session raised. `koto wait show` marks each open
 need the session raised as `blocking` while the wait in effect names it.
 `koto wait clear` ends the wait as cleared. The review session therefore
 holds one wait, naming every open need, whenever it is idle, and niwa
-rewrites that wait whenever the set of open needs changes. A
-settled need has already rung its raiser, the review session, so leaving it
-out of the next `set` loses no wake.
+rewrites that wait whenever the set of open needs changes. A wait that
+names a need the person has settled is left as it is: its met item is what
+the wake reads to send the review its turn, so rewriting it would lose that
+wake.
 
 Key assumptions:
 
@@ -348,10 +349,13 @@ one wait lives there too. bunki's existing needs read, `koto decisions open
 - `KOTO_HOME` as the working directory;
 - never `KOTO_ANCHOR`.
 
-The review session has no koto binary or store path in its sandbox, so it
-has no write path to its own needs or wait. An acceptance test checks this
-from inside a staged review's sandbox: koto isn't on its `PATH`, and the
-person's `KOTO_HOME` can't be read there.
+The review session is meant to have no write path to its own needs or
+wait. A unit test checks the settings niwa writes for a review: the sandbox
+is on and fails closed, unsandboxed commands are off, and the write guard
+refuses a write into the koto store under a session's anchor, at the
+default and at a custom `KOTO_HOME`. Live containment of koto's store
+inside a running review isn't checked; the live cases on niwa#1333 probe
+the network and `gh` only.
 
 **The calls.**
 
@@ -363,19 +367,21 @@ person's `KOTO_HOME` can't be read there.
   `sha256:` digest. The options mean confirmed, declined and overturned.
   No title or draft text goes into the need.
 - **Rewrite the wait.** `koto wait set <anchor> --ended-by-host niwa
-  --items` with one `need` item listing every need the staged record holds
-  as open for the review,
-  of either lane (`review` and permission-prompt), plus any other item the
-  other lane's rule asks the session to wait on. When none are left, `koto
-  wait clear <anchor>` is used instead. One function, `reconcileWait`,
-  writes this wait. The permission-prompt lane raises its need on the same
+  --items` with one `need` item per need the staged record holds as open
+  for the review, of either lane (`review` and permission-prompt). During a
+  replacement, the replaced need and its replacement share one item, so the
+  withdrawal can't read as met. When none are left, `koto wait clear
+  <anchor>` is used instead. The need reconciler writes this wait, through
+  `settleWait` and, for a replacement's shared item, `replace`. The
+  permission-prompt lane raises its need on the same
   anchor through the same runner. Under the instance lock it appends `{lane:
-  prompt, identity}` to the record's `needs` and calls `reconcileWait`. It
+  prompt, identity}` to the record's `needs` and calls that writer. It
   never calls `set` itself. The review lane keeps at most two needs open:
   the newest, and during a replacement the one it replaces. A pass raises
-  at most one. If the open needs ever exceed koto's 64 identities per item,
-  `reconcileWait` writes nothing and sets `need: unavailable` with reason
-  `too-many-needs`.
+  at most one. When the person already has as many open needs as koto
+  allows (20 in koto 0.58.0, refused as `invalid_decision` on
+  `subject.recipient`), the pass raises nothing and sets `need:
+  unavailable` with reason `too-many-needs`.
 - **Withdraw.** `koto decisions answer <anchor> <id> --outcome withdrawn`
   with a fixed reason.
 - **Read**, at the start of each pass for a review. `koto decisions raised
@@ -414,38 +420,47 @@ immediately `set`s the wait with the new need and every need still open,
 the old one included. Only after that `set` succeeds does it withdraw the
 old need and `set` again without it. A matching digest does nothing.
 
-A need the person settles has already rung the review session through
-koto's answer path. The next `set` leaves it out, or the wait is cleared
-when nothing open is left. The record of the signalled wait stays in koto's
-log either way.
+A need the person settles meets its item, and the wait is signalled. An
+idle pass that finds the wait in effect naming a settled need leaves the
+wait alone and raises nothing beside it: that wait is what the wake reads
+to send the review its turn, and the turn's clear ends it. Only the next
+idle pass after that turn records a wait on the needs then open.
 
 **Clear before any turn.** Whenever niwa sends the review back to work, it
 ends the review's wait first with `koto wait clear <anchor>`. That covers a
 continuation on new commits, a follow-up through `niwa retask`, and the
-wake that resumes a review once its need is settled. The clear doesn't
-depend on which caller kind asks. `retaskCore` checks its target against the
-staged records before its stop step. When the target is a staged review, it
-runs the review guard ahead of the caller's own preWake, whatever the kind:
-clear the wait, re-apply the review's settings, and run the options and
-settings drift checks. A failure in any of them refuses the turn with
-nothing sent. A caller kind with no review handling (`cli` before
-resolution, `observe`, `authority-change`) is refused against a review with
-`not-dispatched`. The kinds allowed to deliver to a review are `watch`,
-`review-followup` and the wake's own kind. `watch` is the one kind the core
-doesn't run the guard for: a continuation makes the same checks and re-applies
-the settings in its own preWake.
+wake that resumes a review once its need is settled. `retaskCore` checks
+its target against the staged records before its stop step. When the
+target is a staged review, it runs the review guard ahead of the caller's
+own hooks: the session id, launch options and settings drift checks. A
+caller kind with no review handling (`cli` before resolution, `observe`,
+`authority-change`) is refused against a review with `not-dispatched`. The
+kinds allowed to deliver to a review are `watch`, `review-followup` and the
+wake's own kind. `watch` is the one kind the guard lets through unchecked:
+a continuation makes the same checks and re-applies the settings in its own
+preWake. The clear isn't in the guard. Each of the three kinds clears the
+wait in its PreDeliver hook, the last step before the wake under the
+instance lock, through one function, `clearReviewWaitBeforeTurn`, which
+refuses any other kind `not-dispatched` itself. Clearing last keeps the
+wait standing through every check that could still refuse the turn. A
+wait that names a need the person already answered gets a note in the
+staged record before the clear, since that answer's wake won't come once
+the wait is gone. A failed clear, or one koto doesn't finish, is followed
+by a read of the wait: a wait gone counts as ended, and anything else
+refuses the turn `wait-clear-failed` with nothing sent.
 
 The wake that resumes a review after its need is settled isn't built here.
 It's specified with the waiting-on-the-person requirements. It must deliver
 its turn through `retaskCore`, so that it meets the guard above. A wake that
 delivers a turn any other way doesn't meet this design's rule, and building
 one that way is out of bounds. The interface check is a test that runs
-`retaskCore` against a staged review with an open need once for each caller
-kind the core serves. For each kind, either the core refuses with nothing
-sent, or `koto wait show` reads cleared and the settings are re-applied
-before the turn's first transcript event. Adding a caller kind without
-adding it to that test fails the test, since the test reads the kind list
-from the core. A clear that fails refuses the turn with nothing sent, and
+`clearReviewWaitBeforeTurn` against a staged review with a wait in effect
+once for each caller kind `retask.go` defines. For each kind, either it
+refuses `not-dispatched` with no koto call and the wait standing, or
+`koto wait show` reads no wait after it. Adding a caller kind without
+adding it to that test's table fails the test, since the test reads the
+kind list from `retask.go`. Functional scenarios check, for a follow-up
+and a continuation, that the clear comes before the turn. A clear that fails refuses the turn with nothing sent, and
 the review's need and record stay as they were. Open needs stay open across
 the turn. The next pass that finds the session idle records the wait again
 (repair step 1), with the same need if the draft didn't change, or with a
@@ -464,7 +479,8 @@ no other way to send one a turn. A person can still type into a review,
 through Agent View or a resumed terminal. Every pass checks each review
 with that busy read before anything else for it. When it finds the review
 working while a wait is in effect, it clears the wait at once, before the
-repair order runs. So a person's turn reads armed for at most one pass
+repair order runs, and when that wait names a need the person answered it
+first writes the same note a turn's clear does. So a person's turn reads armed for at most one pass
 interval: 5 minutes at the default `niwa watch schedule` interval, and
 whatever `--every` sets otherwise, from 2 minutes to 24 hours. That bound
 is accepted. niwa adds no other signal for it: no hook, no transcript
@@ -599,9 +615,9 @@ Key assumptions:
 
   These are the PRD's five cases, each with its own word:
   `review-locked`, `review-working`, `no-session-id`, `options-drift` and
-  `settings-drift`. The core's review guard re-applies the settings as a
-  continuation's preWake does. Before that, it clears the review's koto wait
-  (Decision 2). A failed clear
+  `settings-drift`. The follow-up's preWake re-applies the settings as a
+  continuation's does. Its PreDeliver, last before the wake under the
+  instance lock, clears the review's koto wait (Decision 2). A failed clear
   is a sixth refusal, `wait-clear-failed`, again with nothing sent. It
   applies only once the need path is on. postCommit leaves
   `drafted_commit` and `dispatched_sha` alone. A review staged before this
@@ -698,7 +714,8 @@ Key assumptions:
   mappings of any origin. This design guarantees the mapping and its reap
   key are there. It also sets one requirement on the wake: the wake delivers
   a review's turn through `retaskCore`, so that the review guard (Decision 2)
-  clears the wait and re-applies and checks the settings first.
+  checks the settings first and its PreDeliver clears the wait last before
+  the turn.
 
 #### Chosen: a new origin word and a reap-key field, with the reap's keep moved onto the staged record
 
@@ -934,8 +951,8 @@ paths that already stop, check and resume contained sessions.
 - **Need reconciler** (`internal/cli/watch_need.go`, new). It runs once per
   review per pass, after the freshness check, through `runKotoFixed`. It
   reads koto, repairs in R37's order, raises or replaces the `review` need,
-  and calls `reconcileWait`, the one writer of the wait. The
-  permission-prompt lane hands its needs over through `reconcileWait`
+  and writes the wait through `settleWait` and `replace`, its one writer.
+  The permission-prompt lane hands its needs over through that writer
   (Decision 2).
 - **clidoc words** (`internal/clidoc`). The new words are `pr-reviewer`,
   `watch` for `mode_set_by`, `watch-mapping`, the `need_reason` words, and
@@ -956,8 +973,10 @@ paths that already stop, check and resume contained sessions.
   reason `watch-mapping`.
 - **Follow-up** (`internal/cli/retask.go`). A new caller kind,
   `review-followup`, reuses the continuation's preStop, preWake and
-  postCommit hooks. The review guard in `retaskCore`, which runs for every
-  caller kind whose target is a review, clears the koto wait first.
+  postCommit hooks, and adds a PreDeliver that clears the koto wait last
+  before the turn under the instance lock. The review guard in
+  `retaskCore`, which runs for every caller kind whose target is a review,
+  checks the session id, launch options and settings first.
 - **Draft reader** (`niwa watch draft`, new). It opens the draft beneath
   the record's instance path with no link followed at any component,
   requires a regular file on the open handle, and reads at most 1 MiB
@@ -989,15 +1008,16 @@ paths that already stop, check and resume contained sessions.
   the PRD's five refusals (`review-locked`, `review-working`,
   `no-session-id`, `options-drift`, `settings-drift`) and the design's
   sixth, `wait-clear-failed`.
-- **`reconcileWait(record)`**: the one entry point that writes a review's
-  koto wait from the record's open `needs` of both lanes. It is called under
-  the instance lock.
+- **`settleWait` and `replace`** (the need reconciler's): the one writer of
+  a review's koto wait, from the open needs of both lanes, one item per
+  need. It is called under the instance lock.
 - **Staged record `needs` entry**: `{lane, digest, drafted_commit, identity,
   state}`, with `wait_names` holding the identities of the last successful
   `set`.
-- **koto wait items**: `[{"kind": "need", "needs": [<identity>, ...]}]`,
-  plus any items the other lane's rule adds, recorded with `--ended-by-host
-  niwa`.
+- **koto wait items**: one `{"kind": "need", "needs": [<identity>]}` per
+  open need, recorded with `--ended-by-host niwa`. During a replacement the
+  replaced need and its replacement share one item, `{"kind": "need",
+  "needs": [<old>, <new>]}`.
 
 ### Data Flow
 
@@ -1109,8 +1129,8 @@ Deliverables:
 This phase is gated on a koto release that carries `koto wait` and
 koto#1028's `--ended-by-host`. It sets `KotoReviewNeedMinVersion` to that
 release. It adds the koto wrappers, the anchor open with its observed-key
-check, the reconciler with its repair order and crash adoption,
-`reconcileWait`, the wait clear in the review guard with
+check, the reconciler with its repair order and crash adoption, the wait
+writer, the wait clear in each review caller's PreDeliver with
 `wait-clear-failed`, and discard's withdraw and clear steps. Tests run
 against a real koto in a temporary `HOME`. They cover the raiser check, the
 clear-before-turn check for every caller kind the core serves, the sandbox
@@ -1174,15 +1194,18 @@ structural fields only: the handle, `owner/repo#n`, the drafted commit and
 a `sha256:` digest. No title or draft text enters koto's store.
 
 **Bounds.** The review lane keeps at most two needs open and raises at most
-one per pass. A changing draft therefore can't grow the needs list. More
-than 64 open needs stops the wait write and reads `unavailable`.
+one per pass. A changing draft therefore can't grow the needs list. When
+koto refuses one more open need for the person (20 in koto 0.58.0), the
+pass raises nothing and the row reads `unavailable` with `too-many-needs`.
 
 **The host attestation is a promise niwa keeps.** Recording the wait with
 `--ended-by-host niwa` tells every koto reader to trust it as armed. niwa
-keeps the promise two ways. Every niwa-started turn to a review passes
-`retaskCore`'s review guard, which clears the wait first whatever the
-caller kind, and a failed clear refuses the turn. The settled-need wake
-must deliver through `retaskCore` too. Every pass also clears the wait of a review it finds working, which
+keeps the promise two ways. Every niwa-started turn to a review goes
+through `retaskCore`, whose review guard refuses any caller kind but a
+follow-up, a continuation and the wake, and each of those three clears the
+wait in its PreDeliver, last before the turn under the instance lock; a
+failed clear refuses the turn. The settled-need wake delivers through
+`retaskCore` too. Every pass also clears the wait of a review it finds working, which
 covers a turn a person types into the session.
 
 **Gates and authority.** A review follow-up and a review discard go through
@@ -1254,10 +1277,11 @@ exact argv shapes in readonlycheck and nothing broader.
 
 - `KotoReviewNeedMinVersion` keeps the need path off on older koto, and the
   row says why, so Phases 1 to 4 ship without koto.
-- The clear sits in `retaskCore`'s review guard, which runs for every
-  caller kind against a review. A test drives each caller kind the core
-  serves against a review and checks the clear before the turn's first
-  event.
+- The clear sits in one function every review caller's PreDeliver runs,
+  and `retaskCore`'s review guard refuses every other caller kind against
+  a review. A test drives that function with each caller kind `retask.go`
+  defines, and functional scenarios check the clear comes before a
+  follow-up's and a continuation's turn.
 - Every pass reads koto first and reconciles the record from it, with
   `pending_raise` adopting a need raised just before a crash.
 - The bunki row field and Integrations button don't touch the window files,

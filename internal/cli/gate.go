@@ -936,7 +936,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			opts.Shell = os.Getenv("SHELL")
 		}
 		res := shellops.Classify(text, opts)
-		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
+		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.LineGlobWrites(res)...), func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(text, res) }, env)
 		in.Commands = res.Commands
 		in.Text = text
 		if g.policyErr != nil {

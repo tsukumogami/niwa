@@ -38,6 +38,10 @@ const (
 // open give for a review whose draft file is there but can't be read.
 const ReasonDraftUnreadable = "draft-unreadable"
 
+// ReasonWaitClearFailed is the reason a follow-up to a niwa watch review gives
+// when the review's koto wait couldn't be ended before its turn.
+const ReasonWaitClearFailed = "wait-clear-failed"
+
 // The reasons niwa watch review gives for a draft it won't copy out of a
 // review's instance, and for a caller that may be the review's own session.
 const (
@@ -210,6 +214,7 @@ var reasons = []Reason{
 	{"review-working", "A follow-up named a niwa watch review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn."},
 	{"no-session-id", "A follow-up named a niwa watch review whose staged record holds no session id, so there is no session to resume."},
 	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them."},
+	{ReasonWaitClearFailed, "A follow-up named a niwa watch review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},

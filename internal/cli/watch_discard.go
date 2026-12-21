@@ -59,8 +59,11 @@ name and --source together are a usage error.
 For each review, discard takes the same steps in the same order. It checks
 first: the workspace's pass lock, the instance's lock, the record's handle
 and instance path, the workspace's pre-removal check, and niwa's removal rule
-about the instance and the session's job directory. Then it records the pull
-request as handled, stops the review's Claude Code session and removes it
+about the instance and the session's job directory. Then it withdraws every
+need the review raised that is still open to a person, and confirms with
+koto that none is left open; a need a person already answered isn't
+withdrawn, and discard says so. It records the pull request as handled, ends
+the review's koto wait, stops the review's Claude Code session and removes it
 from the agent view, waits up to 10 seconds for the session's own processes
 (its hooks, proved by the session id in their environment) to leave the
 instance, destroys the instance, and deletes the session mapping and, last,
@@ -598,13 +601,17 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 //  1. checks: the instance lock, a document record's own checks, the session
 //     id, the pre-removal command and the removal rule without its liveness
 //     check. A review any of them keeps is left whole.
-//  2. mark-handled: the pull request is recorded at the head the last pass
+//  2. needs: every need open on the review's koto anchor is withdrawn and
+//     koto confirms none is left open (withdrawReviewNeeds). A review kept
+//     here is whole.
+//  3. mark-handled: the pull request is recorded at the head the last pass
 //     saw, so the next pass doesn't stage it again.
-//  3. session: claude stop and claude rm, with the rule asked in between.
-//  4. instance: for a document the decision read on the stopped session, then
+//  4. wait: the review's koto wait is ended.
+//  5. session: claude stop and claude rm, with the rule asked in between.
+//  6. instance: for a document the decision read on the stopped session, then
 //     the whole rule, then the destroy.
-//  5. mapping: the review's watch mapping.
-//  6. record: the staged record, last, so the review keeps its handle until
+//  7. mapping: the review's watch mapping.
+//  8. record: the staged record, last, so the review keeps its handle until
 //     nothing else is left.
 //
 // Then the on-reap command runs, and a document's koto store goes. A step
@@ -686,6 +693,23 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		}
 	}
 
+	d.step = clidoc.DiscardStepNeeds
+	// Every open need is withdrawn before anything is removed, so a person
+	// isn't left with a question no review will act on. A review that never
+	// had an anchor makes no koto call, so a missing or older koto doesn't
+	// keep it.
+	if rec.KotoSession != "" && !rec.IsDocument() {
+		w := withdrawReviewNeeds(d.ctx, d.root, rec)
+		if w.invalid {
+			return heldWhy(w.failure + "; nothing was removed")
+		}
+		if w.failure != "" {
+			return failedWhy("its open koto needs couldn't all be withdrawn, so nothing was removed: " + w.failure)
+		}
+		rec = w.rec
+		sayAnsweredNeeds(d.out, rec, row.handle, w.answered)
+	}
+
 	d.step = clidoc.DiscardStepMarkHandled
 	// A record that holds no head leaves the mark its stage made.
 	if head := watch.RecordHeadCommit(rec); head != "" && !rec.IsDocument() {
@@ -693,6 +717,13 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			return failedWhy("its pull request couldn't be recorded as handled, so nothing was removed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
 	}
+
+	d.step = clidoc.DiscardStepWait
+	nr, why := clearRemovedReviewWait(d.ctx, d.root, rec)
+	if why != "" {
+		return failedWhy("its needs are withdrawn, but " + why + ", so nothing else was removed; run discard again to finish")
+	}
+	rec = nr
 
 	d.step = clidoc.DiscardStepSession
 	if d.src.DiscardsSession {
