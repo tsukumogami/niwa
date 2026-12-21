@@ -550,6 +550,12 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			// parallel's configuration under home: a held role's writes
 			// entry naming it lets it through.
 			it.decide = gateWriteDecide(it, op, lift)
+		case op.Reason == ReasonSessionEnv:
+			// Last, so only the reason changes: no role lifts Claude Code's
+			// session directories, and the cases above keep their say.
+			it.why = reasonSessionEnvWrite
+		case op.Reason == ReasonSessionRecords:
+			it.why = reasonSessionRecordWrite
 		}
 	default:
 		d, ok := p.mapping(op.Kind)

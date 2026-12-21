@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -194,17 +195,21 @@ func (p *reviewFactsPass) apply(rec watch.StagedRecord, head string) watch.Stage
 		rec.DraftedCommit = rec.DispatchedSHA
 	}
 	finished := draft.Present && watch.RecordDraftedCommit(rec) == rec.DispatchedSHA && isIdle()
+	needFields := hasReviewNeedFields(rec)
 	switch {
-	case !finished:
+	case !finished && !needFields:
 		setReviewNeed(&rec, watch.NeedNone, "")
+	case needFields && watch.ValidateReviewNeedFields(rec) != nil:
+		// A record whose need fields niwa didn't write is never acted on.
+		rec = reviewNeedFailed(rec, watch.NeedOutcomeInvalidRecord)
 	case !workspace.ValidSessionID(rec.SessionID):
 		setReviewNeed(&rec, watch.NeedUnavailable, watch.NeedReasonNoSessionID)
 	case !p.kotoMeets():
 		setReviewNeed(&rec, watch.NeedUnavailable, watch.NeedReasonKotoVersion)
 	default:
-		// Raising a need is a later step's work: with a koto that could take
-		// it, the review needs nothing niwa can say yet.
-		setReviewNeed(&rec, watch.NeedNone, "")
+		// The raise hook: a finished draft's need, and the wait on the open
+		// needs (watch_need.go).
+		rec = p.reviewNeeds(rec, finished, isIdle())
 	}
 	return rec
 }
@@ -370,13 +375,22 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 		}
 	}
 	review.Need, review.NeedReason = watch.RecordNeed(rec)
+	if hasReviewNeedFields(rec) && watch.ValidateReviewNeedFields(rec) != nil {
+		// Need fields niwa didn't write say nothing about the review's needs.
+		review.Need, review.NeedReason = clidoc.ReviewNeedUnavailable, clidoc.ReviewNeedReasonInvalidRecord
+	}
 	switch {
+	case review.Need == clidoc.ReviewNeedOpen:
+		review.NeedReason = ""
 	case review.Need != clidoc.ReviewNeedUnavailable:
 		review.Need, review.NeedReason = clidoc.ReviewNeedNone, ""
-	case review.NeedReason != clidoc.ReviewNeedReasonKotoVersion && review.NeedReason != clidoc.ReviewNeedReasonNoSessionID:
+	case !slices.Contains(clidoc.ReviewNeedReasons(), review.NeedReason) || review.NeedReason == clidoc.ReviewNeedReasonUnknown:
 		// An unavailable need always names a reason; one this niwa doesn't
 		// know is printed as unknown, never as the record's own word.
 		review.NeedReason = clidoc.ReviewNeedReasonUnknown
+	}
+	if review.NeedReason != clidoc.ReviewNeedReasonInvalidRecord {
+		review.Note = joinNoteTexts(reviewNeedNoteText(rec), reviewAnswerNoteText(rec))
 	}
 	if !validCommit(review.DraftedCommit) {
 		review.DraftedCommit = ""

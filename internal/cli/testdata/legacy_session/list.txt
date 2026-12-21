@@ -1,3 +1,3 @@
 test-ws+review-4e33acfa
-  resume: claude attach 6a7b8c9d
+  resume: claude attach 6a7b8c9d  # for a person at a terminal; a session uses niwa sessions and niwa stop
 kept set: 0 entries, 0 due (niwa list --kept)

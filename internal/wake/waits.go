@@ -108,15 +108,20 @@ func ValidWaitID(id string) bool { return waitIDPattern.MatchString(id) }
 // waitsDoc is the part of koto's wait show v1 document niwa reads. Raw fields
 // tell a null from a missing key and from a value of the wrong kind.
 type waitsDoc struct {
-	V     json.RawMessage `json:"v"`
-	Error json.RawMessage `json:"error"`
-	Wait  json.RawMessage `json:"wait"`
+	V       json.RawMessage `json:"v"`
+	Error   json.RawMessage `json:"error"`
+	Session json.RawMessage `json:"session"`
+	Wait    json.RawMessage `json:"wait"`
 }
+
+// anchorPrefix starts the name of the koto anchor niwa opens for a review
+// session: anchor-<the session's id>.
+const anchorPrefix = "anchor-"
 
 type waitDoc struct {
 	ID             *string         `json:"id"`
 	RecordedAt     json.RawMessage `json:"recorded_at"`
-	HarnessSession *string         `json:"harness_session"`
+	HarnessSession json.RawMessage `json:"harness_session"`
 	ActivityHook   *string         `json:"activity_hook"`
 	EndedBy        *string         `json:"ended_by"`
 	EndedAt        json.RawMessage `json:"ended_at"`
@@ -157,7 +162,9 @@ func checksFields(it itemDoc) (string, []string) {
 //   - NoWait when the document's wait is null, or the wait has ended_at set;
 //   - InEffect when ended_at is null, harness_session is sessionID, the id
 //     is a usable wait id, and activity_hook is seen, or host with ended_by
-//     niwa;
+//     niwa; or when harness_session is null, the document's session is
+//     exactly anchor-<sessionID> (a review's own anchor), activity_hook is
+//     host and ended_by is niwa;
 //   - CantTell, with the reason, for anything else: a document over
 //     MaxWaitsDocument or not exactly one JSON object, an error object, a v
 //     other than 1, a wait naming another session, a missing id, or a hook
@@ -203,8 +210,22 @@ func ReadWaits(doc []byte, sessionID string) Answer {
 	if len(w.EndedAt) > 0 && string(w.EndedAt) != "null" {
 		return Answer{Kind: NoWait}
 	}
-	if w.HarnessSession == nil || *w.HarnessSession != sessionID {
-		return cant("the wait names another session")
+	// A wait niwa recorded on a review's own anchor names no harness session:
+	// the anchor stands for it. It is trusted only as niwa records it, with
+	// the host hook, ended by niwa, on exactly anchor-<sessionID>.
+	anchored := false
+	switch hs := bytes.TrimSpace(w.HarnessSession); {
+	case string(hs) == "null":
+		var name string
+		if sessionID == "" || json.Unmarshal(d.Session, &name) != nil || name != anchorPrefix+sessionID {
+			return cant("the wait names another session")
+		}
+		anchored = true
+	default:
+		var name string
+		if len(hs) == 0 || json.Unmarshal(hs, &name) != nil || name != sessionID {
+			return cant("the wait names another session")
+		}
 	}
 	if w.ID == nil || !ValidWaitID(*w.ID) {
 		return cant("the wait has no usable id")
@@ -214,6 +235,8 @@ func ReadWaits(doc []byte, sessionID string) Answer {
 		hook = *w.ActivityHook
 	}
 	switch {
+	case anchored && (hook != activityHost || w.EndedBy == nil || *w.EndedBy != hostEnder):
+		return cant("a wait on the session's anchor isn't one niwa recorded")
 	case hook == activitySeen:
 	case hook == activityHost && w.EndedBy != nil && *w.EndedBy == hostEnder:
 	case hook == activityHost:

@@ -403,6 +403,13 @@ func TestSessionKeepsAcrossSessionsAndKinds(t *testing.T) {
 		Activity: keepNow.Add(-time.Hour),
 	}, {ID: "t", Mode: SessionMode{Unreadable: true}, Wait: SessionWait{Unreadable: true}}}}, Policy{Now: keepNow})
 	words := []string{"session s: mode", "session s: waiting", "session s: a person was active", "session t: its mode record", "session t: its wait record"}
+	// A wait record behind a launch store directory niwa refuses keeps the
+	// unit the same way, and its keep names the directory and the way out.
+	refusal := "/w/.niwa-launch/held is a symbolic link, and niwa won't read or write through it; remove the link"
+	refused := sessionKeeps(Unit{Sessions: []SessionFacts{{ID: "u", Wait: SessionWait{Unreadable: true, Refused: refusal}}}}, Policy{Now: keepNow})
+	if len(refused) != 1 || !refused[0].Due || !strings.Contains(refused[0].Evidence, "session u: its wait record can't be read: "+refusal) {
+		t.Errorf("keeps %+v; want one due keep naming the refused directory", refused)
+	}
 	if len(all) != len(words) {
 		t.Fatalf("keeps %+v; want %d", all, len(words))
 	}
