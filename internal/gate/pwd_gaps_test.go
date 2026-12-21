@@ -120,6 +120,54 @@ func TestPWDAssignedLikeItsValue(t *testing.T) {
 	samePWDVerdict(t, pairs)
 }
 
+// A command of assignments and redirects with no command name: bash makes
+// the assignments before it opens the redirects, so a redirect target is
+// read with the value the line gives. zsh's manual doesn't give the order,
+// so the value before the assignment is read too.
+func TestBareAssignmentBeforeItsRedirects(t *testing.T) {
+	samePWDVerdict(t, []struct{ line, like string }{
+		{`PWD=.claude > "$PWD"/settings.json`, `> .claude/settings.json`},
+		{`PWD=.claude >> "$PWD"/settings.json`, `>> .claude/settings.json`},
+		{`PWD=.niwa X=1 > ${PWD}/authority.json`, `> .niwa/authority.json`},
+		{`F=.claude/settings.json > "$F"`, `> .claude/settings.json`},
+		{`F=.claude/settings.json 2> "$F"`, `2> .claude/settings.json`},
+		{`cd repo && PWD=../.claude > "$PWD"/settings.json`, `> .claude/settings.json`},
+		{`PWD=/tmp > "$PWD"/.claude/settings.json`, `> .claude/settings.json`},
+		{`PWD=repo > "$PWD"/notes.txt`, `> repo/notes.txt`},
+	})
+}
+
+// A line that leaves PWD holding the shell's directory reads $PWD as that
+// directory: export and readonly with no value don't change it, and a cd or
+// pushd the rest of an && list runs only after sets it to the directory it
+// moves to. A cd that may have failed leaves PWD as it was, and after
+// readonly PWD a cd can't set it. declare, typeset, export and readonly with
+// a literal value give PWD that value, as a plain assignment does.
+func TestPWDKeptOrResetByBuiltins(t *testing.T) {
+	samePWDVerdict(t, []struct{ line, like string }{
+		{`export PWD; rm -f "$PWD"/.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`readonly PWD; echo x > "$PWD"/.claude/settings.json`, `echo x > .claude/settings.json`},
+		{`export PWD X; rm -f "$PWD"/.niwa/authority.json`, `rm -f .niwa/authority.json`},
+		{`export -n PWD; rm -f "$PWD"/.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`readonly PWD; cd repo && rm -f "$PWD"/settings.json`, `rm -f "$Y"/settings.json`},
+		{`readonly PWD; cd repo; rm -f "$PWD"/.claude/settings.json`, `rm -f "$Y"/.claude/settings.json`},
+		{`PWD=/tmp; cd . && rm -f "$PWD"/.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=$Y; cd repo && rm -f "$PWD"/../.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=$Y; pushd repo && rm -f "$PWD"/../.claude/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=$Y; cd "$D" && rm -f "$PWD"/.claude/settings.json`, `cd "$D" && rm -f .claude/settings.json`},
+		{`PWD=$Y; cd repo && rm -f "$PWD"/main.go`, `cd repo && rm -f main.go`},
+		{`PWD=$Y; cd repo; rm -f "$PWD"/../.claude/settings.json`, `rm -f "$Y"/../.claude/settings.json`},
+		{`PWD=.claude; cd repo || rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`PWD=.claude; rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`declare PWD=.claude; rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`typeset PWD=.claude; rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`export PWD=.claude; rm -f "$PWD"/settings.json`, `rm -f .claude/settings.json`},
+		{`readonly PWD=.niwa; echo x > "$PWD"/authority.json`, `echo x > .niwa/authority.json`},
+		{`export PWD=repo; rm -f "$PWD"/main.go`, `rm -f repo/main.go`},
+		{`declare PWD=$Y; rm -f "$PWD"/.claude/settings.json`, `rm -f "$Y"/.claude/settings.json`},
+	})
+}
+
 // A glob through $PWD the gate reads is expanded as the written-out glob
 // is, in every session.
 func TestPWDGlobWritesPinned(t *testing.T) {
