@@ -1256,21 +1256,29 @@ group, branch, loop, `&&` or `||` list, function call or `eval` that runs
 it, since those run in the same shell: `{ exec < x; }; sh` and
 `f() { exec < x; }; f; sh` are unresolved too, `\exec` and `exec --` are the
 same builtin, and a loop whose body runs one reads text the gate can't know
-from its second round. Opening a file or duplicating a descriptor may fail,
-on any descriptor, and bash outside POSIX mode then skips the whole `exec`.
-An `exec` in a body may not run at all. So the commands then read the input
-they had as well: `echo gh pr merge 1 | { exec < x; sh; }` is refused in a
-session no dispatch started, and so are
-`echo gh pr merge 1 | { exec 3< /nonexistent <<<'echo hi'; sh; }` and
-`echo gh pr merge 1 | { exec 2> err.txt <&-; sh; }`. Only when every
-redirect of the `exec`'s is a here-string, a here-document, a close
-(`<&-`, `3>&-`) or an open of `/dev/null` (a word whose value the gate knows
-to be `/dev/null` counts too) can't it fail, so
-`echo gh pr merge 1 | { exec <<<'echo hi'; sh; }` reads only the
-here-string and gets nothing, and `exec <&-; sh`,
+from its second round. Almost any redirect may fail, on any descriptor, and
+bash outside POSIX mode then skips the whole `exec`. Opening a file, even
+`/dev/null`, needs a free descriptor, which `ulimit -n` can leave none of.
+A here-string or here-document is a temporary file under bash 3.2, under
+any bash for a document past the pipe buffer, and under zsh, so it fails
+when `TMPDIR` can't be written, and the line can set `TMPDIR`. Duplicating
+a descriptor fails when it isn't open. A named descriptor (`{fd}<&-`,
+`{UID}< /dev/null`) fails when the name is readonly, as `UID` and
+`BASH_VERSINFO` are, or, on a close, when its value isn't a number. A
+descriptor of two or more digits may be past the limit. An `exec` in a
+body may not run at all. So the commands then read the input they had as
+well: `echo gh pr merge 1 | { exec < x; sh; }` is refused in a session no
+dispatch started, and so are
+`echo gh pr merge 1 | { exec 3< /nonexistent <<<'echo hi'; sh; }`,
+`echo gh pr merge 1 | { exec <<<'echo hi'; sh; }`,
 `echo gh pr merge 1 | { exec < /dev/null; sh; }` and
-`N=/dev/null; exec < "$N"; sh` read nothing. `/dev/nullx` and a word whose
-value the gate can't know may fail to open. An `exec`
+`echo gh pr merge 1 | { exec {fd}<&- <<<'echo hi'; sh; }`. Only when every
+redirect of the `exec`'s is a close (`<&-`, `3>&-`) on the default
+descriptor or one of 0 to 9 can't it fail, so
+`echo gh pr merge 1 | { exec <&-; sh; }` reads nothing. With nothing fed
+in, an `exec` on `/dev/null` or a here-string is still read for its own
+text: `exec < /dev/null; sh` and `N=/dev/null; exec < "$N"; sh` read
+nothing, and `exec <<<'echo hi'; sh` reads only the here-string. An `exec`
 in a subshell, a substitution or the background stays in its own process,
 so `(exec < x); sh` and `exec < x & sh` get nothing, and so do an `exec` on
 another descriptor (`exec 3< x`, `exec {fd}< x`, and `exec 10< x`, which
