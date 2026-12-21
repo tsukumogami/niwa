@@ -87,6 +87,8 @@ func TestGlobQuotedBracketCharactersAreMembers(t *testing.T) {
 	for _, cmd := range []string{
 		`rm -f repo/[\!m]ain.go`,
 		`rm -f repo/["^"m]ain.go`,
+		// A quoted * matches only itself, so this names no settings file.
+		`rm -f .claude/'*'.json*`,
 	} {
 		if ops := gateWrites(cmd, inst, env); len(ops) != 0 {
 			t.Errorf("%s: ops %+v, want none", cmd, ops)
