@@ -123,8 +123,11 @@ func BindRootCommand(cmd shellops.Command) bool {
 			return strings.EqualFold(w, word)
 		}
 		if i < len(cmd.Patterns) && cmd.Patterns[i] != "" {
-			ok, err := path.Match(strings.ToLower(cmd.Patterns[i]), word)
-			return err == nil && ok
+			// Read as the shell reads it ([!x] is negation), case
+			// folded; a pattern Go can't read ([o-], the set {o, -} to
+			// bash) counts as a match.
+			ok, err := path.Match(shellops.GoPattern(strings.ToLower(cmd.Patterns[i])), word)
+			return err != nil || ok
 		}
 		return true
 	}
