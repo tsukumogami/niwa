@@ -2132,6 +2132,26 @@ the words the shell was given. Nor is a write of a parameter without a known
 place once a loop's body has copied it to another variable (`g=$f`) or a
 command substitution has changed it (`$(basename "$1")`).
 
+A call to a function the line defines binds the call's words to the body's
+positional parameters the same way, so `f() { rm -f "$1"; }; f
+.claude/settings.json` is denied as `rm -f .claude/settings.json` is, and
+so are `"$2"`, `"$@"`, a loop with no `in` list, a `shift` and a parameter
+passed on to another function the line defines (`f() { g "$1"; }`). A gap,
+a word without a known place and a glob work as they do for `-c` text. The
+body is read with its words only when it could write a parameter: a body
+that only reads one (`die() { echo "$2" >&2; exit "$1"; }`) is read as
+before, and so is a call with no literal or glob word after its name. The
+gate decides that once per body and directory, from the body and the
+functions it passes a parameter on to, without the variables the call
+sees. `set --`, `set -` with words, and `set` with a
+first word that isn't an option replace the parameters, on the line, in a
+function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
+is denied, and its new words are bound as a call's are. These leave the
+parameters without a known place: a `set` with an option word known only
+at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one that isn't a
+plain command (in an `&&` or `||` list, a pipeline, a condition, a loop or a
+subshell), and every `set` on a line that defines a function named `set`.
+
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
 No role lifts a write to a directory holding the gate's files, so the reason
