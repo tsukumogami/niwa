@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
 // MaxTitleBytes is the most bytes of a pull request's title a staged record
@@ -21,15 +23,16 @@ const MaxTitleBytes = 1024
 //     or the ESC goes, so the text after it is still shown;
 //   - removes every C0 and C1 control character, DEL included, so a tab or a
 //     carriage return goes too, and the line and paragraph separators;
-//   - removes every character Unicode says shows as nothing: every format
-//     character but the number signs that show (the bidi marks, the
-//     zero-width characters and the tag characters among them), every other
-//     default-ignorable code point, assigned or not (the combining grapheme
-//     joiner, the Hangul fillers and the Khmer inherent vowels among them),
-//     and the variation selectors;
-//   - keeps at most maxMarks (30) combining marks after each base character
-//     and drops the rest, so a stack of them can't paint over the lines
-//     around it. A rune the cleaner removes doesn't end the run;
+//   - removes every character Unicode says shows as nothing (scrub.Invisible):
+//     every format character but the number signs that show (the bidi marks,
+//     the zero-width characters and the tag characters among them), every
+//     other default-ignorable code point, assigned or not (the combining
+//     grapheme joiner, the Hangul fillers and the Khmer inherent vowels among
+//     them), and the variation selectors;
+//   - keeps at most scrub.MaxMarks (30) combining marks after each base
+//     character and drops the rest, which bounds how tall a stack of them can
+//     grow (the marks kept can still draw over the lines next to them). A
+//     rune the cleaner removes doesn't end the run;
 //   - shows each byte that isn't valid UTF-8 as U+FFFD;
 //   - cuts what is left to MaxTitleBytes on a UTF-8 boundary, with no marker.
 //
@@ -48,19 +51,18 @@ func CleanLine(s string) string {
 // CleanDraft is the cleaner a review's draft goes through before niwa prints
 // it. A draft is written by a session that read pull-request author content,
 // so it is as untrusted as a title. CleanDraft does what CleanTitle does with
-// three differences: it keeps newline and tab, since a draft is many lines,
-// it cuts nothing (the reader bounds how much it reads), and it keeps every
-// combining mark. A carriage return is removed like any other control
-// character.
+// two differences: it keeps newline and tab, since a draft is many lines, and
+// it cuts nothing (the reader bounds how much it reads). Its cap on combining
+// marks counts afresh on each line. A carriage return is removed like any
+// other control character.
 func CleanDraft(s string) string {
 	return cleanText(s, -1, true)
 }
 
-// cleanText is the one loop behind CleanTitle and CleanDraft. limit is the
-// most bytes kept, or negative for no limit; keepLines keeps newline and tab
-// and lifts the cap on combining marks, since only a draft keeps lines.
+// cleanText is the one loop behind CleanTitle, CleanLine and CleanDraft.
+// limit is the most bytes kept, or negative for no limit; keepLines keeps
+// newline and tab, since only a draft keeps lines.
 func cleanText(s string, limit int, keepLines bool) string {
-	capMarks := !keepLines
 	marks := 0 // combining marks kept since the last base character
 	var b strings.Builder
 	if limit >= 0 {
@@ -102,12 +104,12 @@ func cleanText(s string, limit int, keepLines bool) string {
 			}
 			continue
 		case keepLines && (r == '\n' || r == '\t'):
-		case dropRune(r):
+		case scrub.Invisible(r):
 			i += size
 			continue
 		}
 		if unicode.Is(unicode.M, r) {
-			if capMarks && marks >= maxMarks {
+			if marks >= scrub.MaxMarks {
 				i += size
 				continue
 			}
@@ -126,37 +128,6 @@ func cleanText(s string, limit int, keepLines bool) string {
 
 // replacement is what a byte that isn't UTF-8 is shown as.
 const replacement = "\ufffd"
-
-// maxMarks is the most combining marks a title or a line keeps after one base
-// character: the stream-safe limit of Unicode's normalization annex.
-const maxMarks = 30
-
-// dropRune reports whether r is a control character, a line or paragraph
-// separator, or a character Unicode says shows as nothing. The last are
-// taken from the standard's own tables rather than listed: every format
-// character (the bidi marks, the zero-width characters, the tag characters
-// among them) but the prepended concatenation marks, every other
-// default-ignorable code point (the Hangul fillers, the Khmer inherent vowels,
-// the combining grapheme joiner, and the unassigned ones reserved to show as
-// nothing), and the variation selectors.
-func dropRune(r rune) bool {
-	switch {
-	case r < 0x20, r == 0x7f, r >= 0x80 && r <= 0x9f:
-		// The C0 and C1 controls and DEL.
-		return true
-	case r == 0x2028, r == 0x2029:
-		// The line and paragraph separators.
-		return true
-	case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
-		// Format characters that show a mark spanning the digits after
-		// them: the Arabic, Syriac and Kaithi number signs and the Arabic
-		// pound and piastre marks.
-		return false
-	case unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector):
-		return true
-	}
-	return false
-}
 
 // escapeLen is the length of the escape sequence at the start of s, which
 // starts with ESC. An ESC at the end of the text is one byte. A control

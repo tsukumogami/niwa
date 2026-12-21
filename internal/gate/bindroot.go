@@ -265,15 +265,17 @@ func lineReadable(in Input) bool {
 // parallel, and no glob word of its own. cd runs nothing it is given, and
 // the only text it prints is a directory path (from CDPATH, cd - or zsh's
 // two-word form), never its words as written. It isn't a quiet program, so
-// a glob operand on the cd itself still counts (cd [!.]* "$X"). Changing
-// the directory changes which cp a PATH with a relative entry finds, which
-// is the exposure the line already has in the directory it starts in.
+// a glob operand on the cd itself still counts (cd [!.]* "$X"), and so does
+// a glob behind a run-time part (cd "$D"/*), which Globbed marks though
+// Patterns can't. Changing the directory changes which cp a PATH with a
+// relative entry finds, which is the exposure the line already has in the
+// directory it starts in.
 func plainCd(cmd shellops.Command) bool {
 	if len(cmd.Argv) == 0 || cmd.Argv[0] != "cd" || cmd.Rewritable || cmd.Emits != "" || len(cmd.Assigns) != 0 {
 		return false
 	}
-	for _, p := range cmd.Patterns {
-		if p != "" {
+	for _, g := range cmd.Globbed {
+		if g {
 			return false
 		}
 	}

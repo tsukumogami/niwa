@@ -1645,6 +1645,22 @@ func patterns(argv []arg) []string {
 	return out
 }
 
+// globbed returns, per word, whether the shell may expand it to file names,
+// whatever else in it is known only at run time (Command.Globbed). Nil when
+// no word is a glob.
+func globbed(argv []arg) []bool {
+	var out []bool
+	for i, a := range argv {
+		if a.glob {
+			if out == nil {
+				out = make([]bool, len(argv))
+			}
+			out[i] = true
+		}
+	}
+	return out
+}
+
 // pattern is a glob word as a pattern (arg.pat), or its value for a glob
 // built without one, which holds no quoted glob character.
 func (a arg) pattern() string {
@@ -2242,7 +2258,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
+	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its
