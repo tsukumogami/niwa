@@ -353,25 +353,36 @@ func theWorkersTranscriptEndsWith(ctx context.Context, last string) error {
 	return nil
 }
 
+// The line niwa retask puts ahead of a task it sends: the first for a
+// worker it stopped, the second for one already stopped.
+const (
+	resumeLineStopped = "This turn resumes your session to deliver a new message: niwa stopped the session and woke it in place with the message below. It is not a fresh start; your earlier context and work carry on.\n\n"
+	resumeLineWoken   = "This turn resumes your session to deliver a new message: niwa woke the stopped session in place with the message below. It is not a fresh start; your earlier context and work carry on.\n\n"
+)
+
 // wakeTask is a retask wake's prompt without the authority block a Claude
-// wake puts at its head: what follows the block's blank line. A prompt that
-// doesn't start with the block is returned whole. The block holds no blank
-// line of its own.
+// wake may put at its head (what follows the block's blank line) and
+// without the resume line niwa retask puts ahead of the task. A prompt with
+// neither is returned whole. The block holds no blank line of its own.
 func wakeTask(prompt string) string {
-	if !strings.HasPrefix(prompt, blockHeader+"\n") {
-		return prompt
+	if strings.HasPrefix(prompt, blockHeader+"\n") {
+		if _, task, ok := strings.Cut(prompt, "\n\n"); ok {
+			prompt = task
+		}
 	}
-	if _, task, ok := strings.Cut(prompt, "\n\n"); ok {
-		return task
+	for _, line := range []string{resumeLineStopped, resumeLineWoken} {
+		if task, ok := strings.CutPrefix(prompt, line); ok {
+			return task
+		}
 	}
 	return prompt
 }
 
-// theWorkersLastPromptCarriesTheBlockOnce wants the wake's prompt, the
-// transcript's last, to start with the authority block, hold it once, and
-// end with the task after a blank line, with the grant the worker was
-// dispatched with.
-func theWorkersLastPromptCarriesTheBlockOnce(ctx context.Context, task, authorityLine string) error {
+// theWorkersLastPromptLeavesOutTheBlock wants the wake's prompt, the
+// transcript's last, to be the resume line and then the task, with no
+// authority block: the session already holds the block it was dispatched
+// with, unchanged.
+func theWorkersLastPromptLeavesOutTheBlock(ctx context.Context, task string) error {
 	s, rs, err := retaskState(ctx)
 	if err != nil {
 		return err
@@ -384,18 +395,11 @@ func theWorkersLastPromptCarriesTheBlockOnce(ctx context.Context, task, authorit
 		return fmt.Errorf("session %s's transcript holds no prompt", rs.sessionID)
 	}
 	last := prompts[len(prompts)-1]
-	if !strings.HasPrefix(last, blockHeader+"\n") {
-		return fmt.Errorf("the wake's prompt doesn't start with the authority block:\n%s", last)
+	if strings.Contains(last, blockHeader) {
+		return fmt.Errorf("the wake's prompt carries the authority block the session already holds:\n%s", last)
 	}
-	if n := strings.Count(last, blockHeader); n != 1 {
-		return fmt.Errorf("the wake's prompt holds the block header %d times, want once:\n%s", n, last)
-	}
-	if !strings.HasSuffix(last, "\n\n"+task) || wakeTask(last) != task {
-		return fmt.Errorf("the wake's prompt doesn't end with the task %q after a blank line:\n%s", task, last)
-	}
-	block, _, _ := strings.Cut(last, "\n\n")
-	if !strings.Contains("\n"+block+"\n", "\n"+authorityLine+"\n") {
-		return fmt.Errorf("the wake's block lacks the line %q:\n%s", authorityLine, block)
+	if last != resumeLineStopped+task && last != resumeLineWoken+task {
+		return fmt.Errorf("the wake's prompt isn't the resume line and then %q:\n%s", task, last)
 	}
 	return nil
 }
@@ -579,7 +583,7 @@ func registerRetaskSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the retask worker is stopped with its job entry kept$`, theRetaskWorkerIsStoppedWithItsJobEntryKept)
 	ctx.Step(`^the worker's transcript holds "([^"]*)" then "([^"]*)"$`, theWorkersTranscriptHoldsThen)
 	ctx.Step(`^the worker's transcript ends with "([^"]*)"$`, theWorkersTranscriptEndsWith)
-	ctx.Step(`^the worker's last prompt is the authority block once, then "([^"]*)", with the line "([^"]*)"$`, theWorkersLastPromptCarriesTheBlockOnce)
+	ctx.Step(`^the worker's last prompt is the resume line and "([^"]*)", with no authority block$`, theWorkersLastPromptLeavesOutTheBlock)
 	ctx.Step(`^the worker's resume hook adds the authority block (\d+) times?$`, theWorkersResumeHookAddsBlocks)
 	ctx.Step(`^the last retask stopped nothing$`, theLastRetaskStoppedNothing)
 	ctx.Step(`^the worker is still one session under its dispatch handle$`, theWorkerIsStillOneSessionUnderItsDispatchHandle)
