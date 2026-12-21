@@ -1808,6 +1808,13 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	nameVia := pickVia(via, w.via)
 	name := w.val
 	if !w.literal {
+		// $D/merge*.sh: a glob in a directory known only at run time
+		// reads by its file-name part as the same glob in a literal
+		// directory does.
+		var runTimeGlob []Kind
+		if w.glob && w.baseLit && strings.Contains(w.val, NonLiteral) {
+			runTimeGlob = c.globCouldBe(w.pattern())
+		}
 		switch {
 		case w.glob && !strings.Contains(w.val, NonLiteral):
 			if could := c.globCouldBe(w.pattern()); len(could) > 0 {
@@ -1819,6 +1826,10 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 			}
 			// A glob that can match no gated program, shell, wrapper,
 			// interpreter or listed script reads as an unknown command.
+		case len(runTimeGlob) > 0:
+			c.unresolved(ReasonGlobWord, runTimeGlob, words(argv), sc, nameVia)
+			c.catchAll(argv, words(argv), sc, nameVia)
+			return
 		case w.baseLit:
 			// The directory part isn't literal; the file name is.
 			name = w.base
@@ -1847,8 +1858,15 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 
+	// A program the line wrote before running it (./s after printf ... > s,
+	// or "$D"/s after printf ... > "$D"/s): its content isn't known. A
+	// name with no directory part is looked up on PATH instead.
+	written := !w.glob && strings.Contains(w.val, "/") && c.scriptWritten(w, sc)
 	if c.scripts[base] {
 		c.addOp(Operation{Kind: Script, Script: base, Argv: argvW, Dir: sc.dirOrEmpty(), Via: nameVia})
+		if written {
+			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, nameVia)
+		}
 		return
 	}
 	if maybeBuiltin && unmodelledBuiltins[name] {
@@ -1856,9 +1874,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, nameVia)
 		return
 	}
-	if w.literal && strings.Contains(name, "/") && c.contentWritten(name, sc) {
-		// A program the line wrote before running it (./s after
-		// printf ... > s): its content isn't known.
+	if written {
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, nameVia)
 		return
 	}
@@ -2633,7 +2649,7 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		if b := foldName(path.Base(op.val)); c.scripts[b] {
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
 		}
-		if c.contentWritten(op.val, sc) {
+		if c.scriptWritten(op, sc) {
 			// The line wrote this file before running it: its text is
 			// whatever the line put there, which the walker doesn't hold.
 			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
@@ -2642,20 +2658,59 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 		if could := c.globCouldBe(op.pattern()); len(could) > 0 {
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
+	case op.glob && op.baseLit:
+		// A glob in a directory known only at run time ($D/merge*.sh): its
+		// file-name part is matched as the same glob in a literal one is.
+		if c.globCouldBeScript(op.pattern()) {
+			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
+		}
 	case op.baseLit:
 		if b := foldName(op.base); c.scripts[b] {
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: pickVia(via, ViaNonLiteralDir)})
+		}
+		if c.scriptWritten(op, sc) {
+			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 		}
 	default:
 		c.unresolved(ReasonRunTime, []Kind{Script}, argvW, sc, via)
 	}
 }
 
+// scriptWritten reports a script path the line wrote before running it: a
+// literal path by contentWritten, and one whose directory is known only at
+// run time ("$D"/s.sh) by its file name, as contentWritten matches a path
+// whose directory it doesn't know. A glob, or a file name known only at run
+// time, is read by its own rule.
+func (c *classifier) scriptWritten(op arg, sc *scope) bool {
+	switch {
+	case op.literal:
+		return c.contentWritten(op.val, sc)
+	case !op.glob && op.baseLit:
+		return c.contentBases[op.base]
+	}
+	return false
+}
+
+// globCouldBeScript reports whether the file-name part of a glob could
+// match a listed script name.
+func (c *classifier) globCouldBeScript(pattern string) bool {
+	pat := GoPattern(foldName(path.Base(pattern)))
+	for s := range c.scripts {
+		if ok, err := path.Match(pat, s); err != nil || ok {
+			return true
+		}
+	}
+	return false
+}
+
 // contentWritten reports a path whose content the line produced before
 // this point (contentWrites: a redirection, tee, dd of=, an in-place edit,
-// or a copy of such a file). A file the line only touched (chmod, chown,
-// rm, mv or ln of a file already there, a cp from one) doesn't count: its
-// content is what was there before the line ran. Two paths match when
+// a copy of such a file, or a copy, move or link of any file onto a listed
+// script's name: ontoListed). A file the line only touched otherwise
+// (chmod, chown, rm, mv or ln of a file already there, a cp from one)
+// doesn't count: its content is what was there before the line ran. A
+// write through a directory known only at run time counts by its file
+// name (noteContentBase). Two paths match when
 // they name the same file from directories the walker knows; when either
 // directory isn't known, a matching file name is enough, which can only
 // read more lines as unresolved.
@@ -4545,6 +4600,9 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 				dest = o.val
 			}
 		}
+		if o := operands[len(operands)-1]; !o.literal || !rsyncRemote(o.val) {
+			c.ontoListed(o, sc, via)
+		}
 	}
 	for _, d := range dirs {
 		if !d.literal || d.val == "" {
@@ -5341,12 +5399,16 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	link := base == "cp" && cpLinks(rest)
 	// write records one written operand: a literal one as a write target
 	// (and content, for tee and dd), one with a ~ prefix that can't be
-	// expanded as unresolved.
+	// expanded as unresolved. Content written through a directory known
+	// only at run time counts by its file name.
 	write := func(o arg, content bool) {
 		switch {
 		case o.tilde:
 			c.tildeUnresolved(sc, via)
 		case !o.literal:
+			if content && !o.glob && o.baseLit {
+				c.noteContentBase(o.base, via)
+			}
 		case content:
 			c.addContentWrite(o.val, sc, via)
 		default:
@@ -5579,7 +5641,8 @@ func readCopyOption(base, word string) copyOption {
 // source is content the line made (contentSource). A destination may be a
 // directory, so both the named path and the source's name inside it are
 // recorded: cp a d; bash d/a. A source the line didn't write holds content
-// that was already there, which the line didn't create.
+// that was already there, which the line didn't create, unless the
+// destination is a listed script's name (ontoListed).
 func (c *classifier) copiedContent(base string, operands []arg, target string, targetSet, targetLit bool, sc *scope, via string) {
 	sources, dest, destLit := operands, target, targetLit
 	if !targetSet {
@@ -5588,6 +5651,7 @@ func (c *classifier) copiedContent(base string, operands []arg, target string, t
 			sources = operands[:len(operands)-1]
 			last := operands[len(operands)-1]
 			dest, destLit = last.val, last.literal
+			c.ontoListed(last, sc, via)
 		case len(operands) == 1 && base == "ln":
 			// ln with one operand links it into the current directory.
 			dest, destLit = ".", true
@@ -5611,6 +5675,27 @@ func (c *classifier) copiedContent(base string, operands []arg, target string, t
 			c.noteContent(path.Join(dest, s.base), sc, via)
 		} else if s.literal {
 			c.noteContent(path.Join(dest, path.Base(s.val)), sc, via)
+		}
+	}
+}
+
+// ontoListed records a destination of a cp, install, mv, ln or rsync that
+// names a listed script as content the line made, whatever the source: a
+// session holding the script's authority runs that name with no further
+// check, and the file now holds another's content (cp x merge.sh; sh
+// merge.sh). A destination in a directory known only at run time counts
+// by its file name. An unlisted name keeps the source's content, which was
+// there before the line ran.
+func (c *classifier) ontoListed(dest arg, sc *scope, via string) {
+	switch {
+	case dest.tilde:
+	case dest.literal:
+		if dest.val != "" && c.scripts[foldName(path.Base(path.Clean(dest.val)))] {
+			c.noteContent(dest.val, sc, via)
+		}
+	case !dest.glob && dest.baseLit:
+		if c.scripts[foldName(dest.base)] {
+			c.noteContentBase(dest.base, via)
 		}
 	}
 }
@@ -5664,6 +5749,18 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 		return
 	}
 	w := WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via}
+	c.contentWrites = append(c.contentWrites, w)
+	c.indexContent(w)
+}
+
+// noteContentBase records a file named base, in a directory known only at
+// run time ("$D"/base), whose content the line produced: contentWritten
+// then matches any path of that file name.
+func (c *classifier) noteContentBase(base, via string) {
+	if base == "" || base == "." || base == ".." {
+		return
+	}
+	w := WriteTarget{Path: base, Via: via}
 	c.contentWrites = append(c.contentWrites, w)
 	c.indexContent(w)
 }
