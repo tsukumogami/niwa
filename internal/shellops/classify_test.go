@@ -653,9 +653,20 @@ func TestShellExpansions(t *testing.T) {
 		{cmd: `gh pr {x{merge,view}} 12`, want: "?pr-close,pr-merge"},
 		{cmd: `=gh pr merge 12`, want: "pr-merge"},
 		{cmd: `- gh pr merge 12`, want: "pr-merge"},
-		{cmd: `ls *(e:'gh pr merge 12':)`, want: "pr-merge"},
+		// Qualifier code is read as shell text, and is unresolved too: it
+		// can set reply to any words.
+		{cmd: `ls *(e:'gh pr merge 12':)`, want: "pr-merge " + all},
+		{cmd: `ls *(e:x:)`, want: all},
 		{cmd: `ls *(+myfunc)`, want: all},
 		{cmd: `ls *(.)`, want: ""},
+		// A shell in a process substitution reads what its pipe form would.
+		{cmd: `echo gh pr merge 12 > >(sh)`, want: "pr-merge"},
+		{cmd: `echo "$Y" > >(sh)`, want: all},
+		{cmd: `echo gh pr merge 12 2> >(sh)`, want: all},
+		{cmd: `echo gh pr merge 12 | tee >(sh)`, want: "pr-merge"},
+		{cmd: `echo gh pr merge 12 | cat <(sh)`, want: "pr-merge"},
+		{cmd: `echo gh pr merge 12 > >(cat)`, want: ""},
+		{cmd: `diff <(ls a) <(ls b)`, want: ""},
 		{cmd: `script -qc 'gh pr merge 12' /dev/null`, want: "pr-merge"},
 		{cmd: `env -iS 'gh pr merge 12'`, want: "pr-merge"},
 		{cmd: `echo 'gh pr merge 12' | bash -euo pipefail`, want: "pr-merge"},

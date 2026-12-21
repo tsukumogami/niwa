@@ -1158,6 +1158,32 @@ default) is asked, since a Codex worker runs no gate. And a `gh`
 extension, a `git` subcommand that may be an alias, a run-time command word
 and the like are unresolved operations, covered by the unresolved rule.
 
+A shell reading its standard input runs that text, wherever the text comes
+from. A shell inside an output process substitution reads what the command
+writes into it, so `echo "$Y" > >(sh)` and `cmd | tee >(sh)` read as
+`echo "$Y" | sh` does: unresolved. When the gate can read the text, as with
+`echo gh pr merge 1 > >(sh)`, the line counts as that operation, and a grant
+for it lifts it as it would lift the pipe form. Text sent to the
+substitution from standard error or another descriptor (`2> >(sh)`), or
+written there by a program given it as a file (`cp x >(sh)`), is text the
+gate can't read, so the line is unresolved. A shell inside an input process
+substitution reads the command's own standard input:
+`echo gh pr merge 1 | cat <(sh)` counts as the merge. A substitution that
+runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
+`diff <(ls a) <(ls b)`, gets nothing.
+
+Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
+is unresolved: the code reads the command's standard input, and it can set
+`reply` to replace the word's matches with any words. So
+`ls -d [!.]*(e:'sh':) "$X"` and `ls [!.]*(e:x:)` are refused or asked like
+any unresolved line. Code the gate can read is still read as shell text, so
+`ls *(e:'gh pr merge 1':)` counts as the merge as well; because the
+unresolved operation stays, a grant for the merge doesn't lift that line,
+and the way out is to run the command directly. Every line zsh can parse is
+read with zsh's grammar, whichever shell the hook names, so this holds under
+bash too. Qualifiers that run nothing, such as `(.)`, `(/)` or `(om[1,3])`,
+change nothing.
+
 ### Protected paths
 
 A write to the gate's own surface is `gate-write`, denied to every session,
