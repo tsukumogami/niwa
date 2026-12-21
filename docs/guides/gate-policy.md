@@ -1222,13 +1222,23 @@ counts: one with no number, or with a number whose value is 0 (`0`, `00`,
 `000`). A number of two or more digits is standard input too everywhere but
 text bash itself parses: zsh, dash, ash, posh and mksh take one digit before
 a redirect and read `10<<<x` as the word `10` and a here-string on standard
-input. So it counts in the zsh reading of the line and in text zsh runs. In
-text sh, dash, ash, posh, ksh, mksh or yash runs, and in text a shell the
-gate can't name runs, it counts as both: what the command reads is the input
-it had and that redirect's text, joined, since sh is bash on some hosts and
-dash on others. `sh -c "sh -s 10<<EOF ..."` and `echo .. | dash` holding
-`sh -s 10<<EOF` read the here-document, and `sh -c "echo gh pr merge 1 | sh
--s 10<<<'echo hi'"` still counts as the merge. A here-string, here-document
+input. The word is one of the command's, in its place among them, so
+`cat 10<<<'echo hi' | sh` is `cat 10 <<<'echo hi' | sh` there: cat prints
+the file `10`, which the gate can't read, and the line is unresolved, while
+`sh 10<<<'echo hi'` runs the file `10` and reads none, as `sh 10` does. So it
+counts in the zsh reading of the line and in text zsh runs. In text sh, dash,
+ash, posh, ksh, mksh or yash runs, and in text a shell the gate can't name
+runs, it counts as both: the line is read as bash reads it, with the input
+the command had and that redirect's text joined, and as dash reads it, with
+the word, since sh is bash on some hosts and dash on others.
+`sh -c "sh -s 10<<EOF ..."` and `echo .. | dash` holding `sh -s 10<<EOF`
+read the here-document, `sh -c "echo gh pr merge 1 | sh -s 10<<<'echo hi'"`
+still counts as the merge, and `sh -c "echo safe | cat 10<<<'gh pr merge 1'
+| sh"` counts as the merge and as unresolved. The same holds for output: in
+those readings `echo hi 02> f` is `echo hi 02 > f`, on standard output. A
+number counts by its value on standard output as it does on input, so
+`01>`, `001>`, `01>>` and `01>|` are `1>`, and `echo gh pr merge 1 01> >(sh)`
+counts as the merge. A here-string, here-document
 or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`, and `10<<<x` in
 the bash reading of the line and in `bash -c`'s text) isn't what the command
 reads, so `cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
