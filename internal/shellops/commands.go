@@ -2642,7 +2642,49 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			return
 		}
 	}
+	if base == "run0" && run0RunsAShell(rest[:i]) {
+		// run0 -i joins the words with plain spaces, escaping nothing, as
+		// ssh does: the shell reads ; && | and quotes in them.
+		text, at, ok := c.remoteText(rest[i:])
+		if !ok {
+			return
+		}
+		c.classifyRejoined(text, at, false, dialectBash, c.child(sc), depth+1, ViaShellText)
+	}
 	c.dispatch(rest[i:], nil, sc, depth, via, in)
+}
+
+// run0RunsAShell reports whether run0's options may hold -i (alone or in a
+// cluster) or --via-shell (or a prefix getopt_long takes for it), with which
+// run0 joins the command's words with spaces and hands the string to the
+// user's shell's -c (systemd's EXEC_COMMAND_VIA_SHELL). A word read as
+// holding one when it doesn't only adds a reading.
+func run0RunsAShell(words []arg) bool {
+	for _, a := range words {
+		v := a.val
+		if !a.literal || v == "--" {
+			continue
+		}
+		if strings.HasPrefix(v, "--") {
+			long, _, _ := strings.Cut(v, "=")
+			if len(long) > len("--v") && strings.HasPrefix("--via-shell", long) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(v, "-") {
+			continue // an option's value
+		}
+		for _, r := range v[1:] {
+			if r == 'i' {
+				return true
+			}
+			if strings.ContainsRune("ugD", r) {
+				break // the rest of the word is the option's value
+			}
+		}
+	}
+	return false
 }
 
 // wrapperSetting reads a wrapper's NAME=value setting as env's: the name goes
@@ -2664,6 +2706,10 @@ func (c *classifier) wrapperSetting(v string, sc *scope, depth int, via string) 
 // value is attached (-ENAME=v, --setenv=NAME=v) or the next word, and
 // getopt_long takes a long option's unambiguous prefix (--set). A value
 // with no = passes the caller's own variable through and sets nothing new.
+// systemdRunValueLetters are systemd-run's short options other than -E that
+// take a value (--unit, --property, --machine, --host, --capsule).
+const systemdRunValueLetters = "upMHC"
+
 func setenvValue(base string, rest []arg, i int) (arg, int, bool) {
 	if base != "systemd-run" && base != "run0" {
 		return arg{}, 0, false
@@ -2675,9 +2721,25 @@ func setenvValue(base string, rest []arg, i int) (arg, int, bool) {
 		if hasEq {
 			return arg{val: attached, literal: true}, 1, true
 		}
-	case base == "systemd-run" && v == "-E":
-	case base == "systemd-run" && strings.HasPrefix(v, "-E"):
-		return arg{val: v[2:], literal: true}, 1, true
+	case base == "systemd-run" && len(v) > 1 && v[0] == '-' && v[1] != '-':
+		// -E alone, attached (-ENAME=v) or after flags in a cluster
+		// (-qE), up to a letter that takes the rest as its own value.
+		e := -1
+		for k := 1; k < len(v); k++ {
+			if v[k] == 'E' {
+				e = k
+				break
+			}
+			if strings.IndexByte(systemdRunValueLetters, v[k]) >= 0 {
+				return arg{}, 0, false
+			}
+		}
+		if e < 0 {
+			return arg{}, 0, false
+		}
+		if e+1 < len(v) {
+			return arg{val: v[e+1:], literal: true}, 1, true
+		}
 	default:
 		return arg{}, 0, false
 	}
@@ -2721,15 +2783,18 @@ func sudoRunsAShell(words []arg) bool {
 
 // sudoShellText is the string sudo -s or -i gives the shell's -c, when the
 // words hold something the shell reads apart from the words themselves: a $,
-// which sudo leaves for the shell to expand, or a newline, which its
-// backslash turns into a line continuation. Every other byte that isn't a
+// which sudo leaves for the shell to expand, a newline, which its backslash
+// turns into a line continuation, or an empty word, which leaves only its
+// space. Every other byte that isn't a
 // letter, a digit, _ or - gets a backslash, so with neither the shell reads
 // back the same words and the text is empty. A run-time part goes out as an
 // unquoted expansion of runTimeVar, as in remoteText.
 func (c *classifier) sudoShellText(cmd []arg) (out string, at []int, ok bool) {
 	special := false
 	for _, a := range cmd {
-		if strings.ContainsAny(strings.ReplaceAll(a.val, NonLiteral, ""), "$\n") {
+		// An empty word adds nothing to the string but its space, so the
+		// shell's first word can be a later one.
+		if a.literal && a.val == "" || strings.ContainsAny(strings.ReplaceAll(a.val, NonLiteral, ""), "$\n") {
 			special = true
 			break
 		}

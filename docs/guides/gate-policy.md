@@ -93,12 +93,23 @@ How the entries match:
   the command's name, as sudo reads it. After `sudo`, such a word that
   starts with `/` is also read as the command, since sudo may run a path
   holding `=` (`sudo /opt/a=b/tool`). A setting given through `systemd-run
-  -E` or `--setenv`, or `run0 --setenv`, counts as one after `env` does, and
-  a setting whose name isn't literal could be any name, as after `env`. With
+  -E` (alone, attached, or at the end of a cluster such as `-qE`) or
+  `--setenv`, or `run0 --setenv`, counts as one after `env` does, and a
+  setting whose name isn't literal could be any name, as after `env`. With
   `sudo -s` or `-i`, sudo joins the command's words for the shell's `-c`,
   escaping everything but letters, digits, `_`, `-` and `$`; when the words
-  hold a `$` or a newline, the joined text is also read as that shell reads
-  it, so `sudo -s '$SHELL' -c 'gh pr merge 1'` counts as the merge it runs.
+  hold a `$`, a newline or an empty word, the joined text is also read as
+  that shell reads it. So `sudo -s '' gh pr merge 1` counts as the merge,
+  and `sudo -s '$SHELL' -c 'gh pr merge 1'` counts as a line that could run
+  anything, since `$SHELL` is known only at run time. A `$` in a plain
+  argument still gets nothing (`sudo -s echo '$HOME'`), but one that lands
+  in the command's name or in code another program runs is refused even
+  when the line is harmless: `sudo -s 'ls $HOME'`, `sudo -i 'echo $HOME'`,
+  `sudo -s bash -c 'echo $HOME'`, `sudo -s awk '{print $1}' f`. Dropping
+  `-s` or `-i` reads the words as words again.
+  With `run0 -i` or `--via-shell`, run0 joins the words with plain spaces
+  and escapes nothing, so the joined text is always read as the shell reads
+  it too: `run0 -i echo x ';' gh pr merge 1` counts as the merge.
   sudo's `-h` takes a host only attached (`-h<host>`); alone it never takes
   the next word. A last word ending in `.`
   matches any word with that prefix, so `git config alias.` matches
