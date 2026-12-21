@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -11,7 +12,10 @@ import (
 // the host shell hint set to shell, its writes resolved against that tree,
 // glob targets included.
 func decideSedWrite(cmd, shell string, b Binding, env PathEnv) Verdict {
-	p := Floor()
+	return decideSedWriteIn(Floor(), cmd, shell, b, env)
+}
+
+func decideSedWriteIn(p Policy, cmd, shell string, b Binding, env PathEnv) Verdict {
 	o := p.ShellopsOptions()
 	o.Cwd = env.Instance
 	o.Shell = shell
@@ -41,13 +45,18 @@ func sedWriteSessions() []struct {
 
 func wantSedWriteLike(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
+	wantSedWriteLikeIn(t, Floor(), pairs)
+}
+
+func wantSedWriteLikeIn(t *testing.T, pol Policy, pairs []struct{ line, like string }) {
+	t.Helper()
 	env, _ := protectFixture(t)
 	checks := map[string]bool{}
 	for _, shell := range sedWriteShells {
 		for _, s := range sedWriteSessions() {
 			for _, p := range pairs {
-				got := decideSedWrite(p.line, shell, s.b, env)
-				want := decideSedWrite(p.like, shell, s.b, env)
+				got := decideSedWriteIn(pol, p.line, shell, s.b, env)
+				want := decideSedWriteIn(pol, p.like, shell, s.b, env)
 				if want.Verdict != VerdictNone {
 					checks[p.like] = true
 				}
@@ -93,6 +102,73 @@ func TestSedScriptWriteIsAWrite(t *testing.T) {
 		{`gsed -n 'w .claude/settings.json' x`, settings},
 	}
 	wantSedWriteLike(t, pairs)
+}
+
+// TestSedBlockLineScriptWriteIsAWrite: a block's opening line ends at its
+// {, so the command on the next line is read as a command, however many
+// opening lines come first. A w or an s///w there writes its file, and an e
+// there runs a command, as on a line of its own.
+func TestSedBlockLineScriptWriteIsAWrite(t *testing.T) {
+	const settings = `sed -i s/a/b/ .claude/settings.json`
+	const exec = `sed 'e gh pr merge 1' x`
+	var pairs []struct{ line, like string }
+	for _, open := range []string{"/start/{", "1{", "$!{", "{", "/a/,/b/ {", "1~2{ "} {
+		for n := 1; n <= 3; n++ {
+			head := strings.Repeat(open+"\n", n)
+			tail := strings.Repeat("\n}", n)
+			for _, body := range []struct{ cmd, like string }{
+				{"w .claude/settings.json", settings},
+				{"s/a/b/w .claude/settings.json", settings},
+				{"e gh pr merge 1", exec},
+			} {
+				pairs = append(pairs, struct{ line, like string }{"sed -n '" + head + body.cmd + tail + "' x", body.like})
+			}
+		}
+	}
+	pairs = append(pairs,
+		struct{ line, like string }{"sed -n '/a/{\n\n;\n/b/{\nw .claude/settings.json\n}\n}' x", settings},
+		struct{ line, like string }{"sed -n -e '/a/{' -e 'w .claude/settings.json' -e '}' x", settings},
+	)
+	wantSedWriteLike(t, pairs)
+}
+
+// TestSedLabelEndsAtSemicolon: GNU sed ends a : label at a ;, as it ends a
+// b, t or T label, so the command after it is read.
+func TestSedLabelEndsAtSemicolon(t *testing.T) {
+	const settings = `sed -i s/a/b/ .claude/settings.json`
+	wantSedWriteLike(t, []struct{ line, like string }{
+		{`sed -n ':a;w .claude/settings.json' x`, settings},
+		{`sed -n ': a;w .claude/settings.json' x`, settings},
+		{`sed -n ':a;N;$!ba;w .claude/settings.json' x`, settings},
+		{`sed ':a;e gh pr merge 1' x`, `sed 'e gh pr merge 1' x`},
+	})
+}
+
+// TestSedScriptFileListedInScripts: a script file whose name [gate.scripts]
+// lists is decided by its entry, as a run of that script is, so sed -f of it
+// gets the verdict of running it. A file the list doesn't name, one of two
+// files that isn't listed, standard input and a file the line wrote first
+// are still unresolved.
+func TestSedScriptFileListedInScripts(t *testing.T) {
+	pol := Floor()
+	pol.Scripts[authority.MergePR] = append(pol.Scripts[authority.MergePR], "fix.sed")
+	const run = `./fix.sed`
+	const runTime = `sed "$S" x`
+	wantSedWriteLikeIn(t, pol, []struct{ line, like string }{
+		{`sed -f fix.sed x`, run},
+		{`sed -n -f fix.sed x`, run},
+		{`sed -nf fix.sed x`, run},
+		{`sed -ffix.sed x`, run},
+		{`sed --file=fix.sed x`, run},
+		{`sed --file scripts/fix.sed x`, run},
+		{`sed -e p -f /abs/dir/FIX.SED x`, run},
+		{`sed -i -f fix.sed x`, run},
+		{`sed -f other.sed x`, runTime},
+		{`sed -f fix.sed -f other.sed x`, runTime},
+		{`sed -f "$D/fix.sed" x`, runTime},
+		{`echo p | sed -f - x`, runTime},
+		{`echo p > fix.sed && sed -f fix.sed x`, `echo p > fix.sed && sed "$S" x`},
+	})
 }
 
 // TestSedGlobScriptWriteIsAWrite: in an unquoted glob script word, the name
