@@ -1807,6 +1807,15 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	}
 	nameVia := pickVia(via, w.via)
 	name := w.val
+	if w.literal && w.xpat != "" {
+		// Under EXTENDED_GLOB the name is a pattern (gi^x, git~x), which
+		// may expand to a gated program, as a glob name does.
+		if could := c.globCouldBe(w.xpat); len(could) > 0 {
+			c.unresolved(ReasonGlobWord, could, words(argv), sc, nameVia)
+			c.catchAll(argv, words(argv), sc, nameVia)
+			return
+		}
+	}
 	if !w.literal {
 		switch {
 		case w.glob && !strings.Contains(w.val, NonLiteral):
@@ -2631,6 +2640,13 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 	case op.literal:
 		if b := foldName(path.Base(op.val)); c.scripts[b] {
 			c.addOp(Operation{Kind: Script, Script: b, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
+		}
+		// Under EXTENDED_GLOB the script's name is a pattern
+		// (./merge-exec.^x), which may expand to a listed script.
+		if op.xpat != "" {
+			if could := c.globCouldBe(op.xpat); len(could) > 0 {
+				c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
+			}
 		}
 		if c.contentWritten(op.val, sc) {
 			// The line wrote this file before running it: its text is
@@ -5642,6 +5658,11 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 	}
 	dir := sc.dirOrEmpty()
 	own := c.probing && c.ownName
+	if xp, ok := c.xpats[p]; ok && !c.probing {
+		// Under EXTENDED_GLOB the word is a pattern (.claude/settings.json~x
+		// is .claude/settings.json): the shell writes what it matches.
+		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via})
+	}
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
 		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, ownName: own})
