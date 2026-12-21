@@ -116,6 +116,12 @@ func (c *classifier) pwdWrites(call *syntax.CallExpr, sc *scope, depth int, via 
 			c.addPWDWrite(w.Path, sc.dirOrEmpty(), via)
 		}
 	}
+	// An in-place editor's glob operands are glob targets (addEditWrite).
+	for _, w := range sub.redirectGlobs {
+		if path.IsAbs(w.Path) {
+			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: w.Path, Dir: sc.dirOrEmpty(), Via: via})
+		}
+	}
 	base := foldName(path.Base(argv[0].val))
 	if !writers[base] || base == "dd" {
 		return
