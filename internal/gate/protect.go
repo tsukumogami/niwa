@@ -583,6 +583,12 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 	return out
 }
 
+// LineGlobWrites returns every glob write target of a classified line: the
+// glob operands GlobWrites reads, then its redirect glob targets.
+func LineGlobWrites(r shellops.Result) []shellops.WriteTarget {
+	return append(GlobWrites(r.Commands), r.RedirectGlobs...)
+}
+
 // foldKey maps every rune to the smallest rune of its case-folding orbit, so
 // two strings get the same key exactly when strings.EqualFold holds for each
 // rune pair; the Kelvin sign and k share a key.
