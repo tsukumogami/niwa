@@ -63,9 +63,30 @@ func (c *classifier) listedTreeWritten(p string, sc *scope) bool {
 
 // listedTreeByName reports a listed file name run from a directory known
 // only at run time ("$D"/merge-exec.sh) when the line recorded any such
-// directory.
+// directory, or put one in a directory known only at run time
+// (intoRunTime).
 func (c *classifier) listedTreeByName(base string) bool {
-	return (c.listedAny || len(c.listedTrees) > 0) && c.scripts[foldName(base)]
+	return (c.listedAny || c.listedByName || len(c.listedTrees) > 0) && c.scripts[foldName(base)]
+}
+
+// intoRunTime records a cp, install, mv, ln or rsync into a destination
+// known only at run time ("$D", "$D"/) that may put a listed name there: a
+// source that may be a directory (trees), or one of a listed file name, one
+// whose name isn't known or a glob that may name one. Only a run through a
+// directory known only at run time reads it: cp merge-exec.sh "$D"/ copies
+// the script away, and a run of merge-exec.sh after it is a plain run.
+func (c *classifier) intoRunTime(sources []arg, trees bool) {
+	for _, s := range sources {
+		switch {
+		case s.procSubst || s.literal && (s.val == "/dev/stdin" || isFdPath(s.val)):
+		case trees,
+			s.literal && c.scripts[foldName(path.Base(path.Clean(s.val)))],
+			!s.literal && !s.glob && (!s.baseLit || s.base == "" || c.scripts[foldName(s.base)]),
+			s.glob && c.globCouldBeScript(s.pattern()):
+			c.listedByName = true
+			return
+		}
+	}
 }
 
 // intoListed records what a cp, install, mv, ln or rsync of sources into
@@ -170,10 +191,15 @@ func rsyncRelative(rest []arg) bool {
 	return false
 }
 
-// mayBeOption reports a word the walker can't read that may expand to an
-// option: anything but a glob of literal text that doesn't start with -,
-// which expands to names it matches or to itself.
+// mayBeOption reports a word the walker can't read that may expand to one
+// of the options copiesTrees and rsyncRelative look for: anything but a
+// glob of literal text that doesn't start with -, which expands to names
+// it matches or to itself, or a word ending in / ("$D"/), since / is no
+// option letter and none of those options takes a value.
 func mayBeOption(a arg) bool {
+	if strings.HasSuffix(a.val, "/") {
+		return false
+	}
 	return !a.glob || strings.Contains(a.val, NonLiteral) || strings.HasPrefix(a.val, "-")
 }
 
@@ -360,11 +386,18 @@ func unzipExtract(rest []arg) (extract, unsure bool, dirs []arg) {
 // (--pathspec-from-file) makes a listed name anywhere count. restore with
 // --staged and no --worktree writes the index only. A checkout's words
 // before -- name the branch or commit, as does its first word with no --
-// when more follow, or a lone word that isn't a listed name; a word the
-// walker can't read there isn't a path either. A restore's words are all
-// paths. Switching branches, which rewrites every file the branches differ
+// when more follow (a word the walker can't read among them), or a lone
+// word that is neither a listed name nor a word no ref can be (., d/, ./d).
+// A restore's words are all paths. Switching branches, which rewrites every file the branches differ
 // in, isn't read here.
 func (c *classifier) gitPathWrites(name string, args []arg, sc *scope) {
+	// notRef reports a word git's ref-name rules forbid and no revision
+	// syntax takes: ., .., one ending in /, or one starting with ./, ../
+	// or /. git checkout reads such a word alone as a path.
+	notRef := func(v string) bool {
+		return v == "." || v == ".." || strings.HasSuffix(v, "/") ||
+			strings.HasPrefix(v, "./") || strings.HasPrefix(v, "../") || strings.HasPrefix(v, "/")
+	}
 	valued := map[string]bool{"-b": true, "-B": true, "--orphan": true, "--conflict": true}
 	if name == "restore" {
 		valued = map[string]bool{"-s": true, "--source": true, "--conflict": true}
@@ -379,6 +412,8 @@ func (c *classifier) gitPathWrites(name string, args []arg, sc *scope) {
 		case !a.literal:
 			if ended || name == "restore" {
 				paths = append(paths, a)
+			} else if name == "checkout" {
+				before = append(before, a)
 			}
 		case ended:
 			paths = append(paths, a)
@@ -419,12 +454,13 @@ func (c *classifier) gitPathWrites(name string, args []arg, sc *scope) {
 	// git checkout's words before -- name a branch or commit, then paths.
 	// With a --, every one before it is the branch or commit. Without, the
 	// first is when more follow, and a lone word is a branch unless it is
-	// a listed name: a branch switch isn't read as a write here.
+	// a listed name or a word no ref can be (notRef): a branch switch
+	// isn't read as a write here.
 	switch {
 	case ended:
 	case len(before) > 1:
 		paths = append(before[1:], paths...)
-	case len(before) == 1 && c.scripts[foldName(path.Base(before[0].val))]:
+	case len(before) == 1 && before[0].literal && (notRef(before[0].val) || c.scripts[foldName(path.Base(before[0].val))]):
 		paths = append(before, paths...)
 	}
 	for _, p := range paths {
