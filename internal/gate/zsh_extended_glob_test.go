@@ -231,9 +231,10 @@ func TestZshExtendedGlobOperandNeedsMatch(t *testing.T) {
 // TestZshExtendedGlobOperandDirUnknown: where the directory a command runs
 // in isn't known, its pattern words can't be expanded, and they keep the
 // literal reading. A function body is walked where it is defined, with the
-// directory of every later call unknown, and a cd to a run-time directory
-// leaves it unknown too. These read none with the file planted, and the
-// rows pin it: zsh, with the option set, runs the planted name.
+// directory of every later call unknown; a call to a function, a sourced
+// file and a cd to a run-time directory leave it unknown for what follows.
+// These read none with the file planted, and the rows pin it: zsh, with the
+// option set, runs the planted name.
 func TestZshExtendedGlobOperandDirUnknown(t *testing.T) {
 	env, inst := protectFixture(t)
 	writeFile(t, filepath.Join(inst, "--force"), "\n")
@@ -241,6 +242,8 @@ func TestZshExtendedGlobOperandDirUnknown(t *testing.T) {
 	lines := []string{
 		`f() { git push --forc^x origin HEAD:refs/heads/dev; }; f`,
 		`cd "$D" && git push --forc^x origin HEAD:refs/heads/dev`,
+		`f() { true; }; f; git push --forc^x origin HEAD:refs/heads/dev`,
+		`source ./env.sh; git push --forc^x origin HEAD:refs/heads/dev`,
 	}
 	for _, shell := range globGroupShells {
 		for _, s := range globGroupSessions() {
