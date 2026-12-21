@@ -1393,7 +1393,18 @@ Some examples, not a full list:
 - one in an alias.
 
 The gate expands a glob a command writes through and checks each match, up to
-1,000 matches and 10,000 directory entries. A redirect's glob target
+1,000 matches and 10,000 directory entries. Only what the whole pattern
+matches counts toward the 1,000, not the directories a `*` or `**` passes on
+to the next component, and a directory the pattern reads twice counts its
+entries once. A name with no glob in it, after a component that has one,
+matches only where it exists, as both shells read it, so
+`rm -rf **/node_modules` in a checkout doesn't count a
+`.git/hooks/node_modules` that isn't there. When nothing matches, the
+pattern as written is checked, as the shell passes it on: `touch
+*/.git/hooks/post-merge` is still refused. The expansion reads the tree as it
+is when the gate judges the line, so it doesn't see a file an earlier command
+on the same line would make. Making a protected path takes a write the gate
+checks on its own. A redirect's glob target
 (`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
 a glob operand of `tee` or `rm`, since the shell writes the file the pattern
 expands to, and it gets the same verdict and reason the `tee` form of the
