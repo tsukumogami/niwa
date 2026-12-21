@@ -9,9 +9,9 @@ import (
 
 // TestBindRootGlobWordsReadShellBrackets: a glob word on a niwa authority
 // bind-root line is matched as the shell reads it. [!x] is negation, as
-// [^x] is, so auth[!x]rity could be authority; case is folded; and a
-// pattern Go can't read, such as [o-] (the set {o, -} to bash), counts as
-// a match. Each line is denied by the bind-root rule in every session, as
+// [^x] is, so auth[!x]rity could be authority; case is folded, and a range
+// spanning the cases ([Z-a]) is also read as written; and a pattern Go
+// can't read, such as [o-] (the set {o, -} to bash), counts as a match. Each line is denied by the bind-root rule in every session, as
 // the literal spelling is.
 func TestBindRootGlobWordsReadShellBrackets(t *testing.T) {
 	denied := []string{
@@ -24,6 +24,12 @@ func TestBindRootGlobWordsReadShellBrackets(t *testing.T) {
 		"niwa authority bind-r[o-]ot",
 		"timeout 30 niwa auth[!x]rity bind-r[!x]ot",
 		"echo auth[!x]rity bind-$X | sh",
+		// A range spanning the cases: [Z-a] holds a in ASCII, but folded
+		// to [z-a] it is reversed and matches nothing.
+		"niwa [Z-a]uthority bind-[Z-r]oot",
+		"niwa authority bind-[Z-r]oot",
+		"timeout 30 niwa [Z-a]uthority bind-[Z-r]oot",
+		"env niwa [Z-a]uthority bind-[Z-r]oot",
 	}
 	allowed := []string{
 		"niwa auth[!x]rity bind-r[.]ot",
