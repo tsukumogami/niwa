@@ -192,8 +192,10 @@ func isGateCall(fun ast.Expr) bool {
 
 // isRemovalCall reports whether fun is destroyInstanceFunc,
 // removeInstanceFunc (the reap's in-place removal of a unit),
-// worktree.DestroySession, or one of the workspace removals they and niwa
-// destroy reach: workspace.DestroyInstance and workspace.DestroyWorkspace.
+// worktree.DestroySession or worktree.DestroySessionProving (the same removal,
+// proving the session branch before it deletes it), or one of the workspace
+// removals they and niwa destroy reach: workspace.DestroyInstance and
+// workspace.DestroyWorkspace.
 func isRemovalCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -205,7 +207,7 @@ func isRemovalCall(fun ast.Expr) bool {
 		}
 		switch pkg.Name {
 		case "worktree":
-			return f.Sel.Name == "DestroySession"
+			return f.Sel.Name == "DestroySession" || f.Sel.Name == "DestroySessionProving"
 		case "workspace":
 			return f.Sel.Name == "DestroyInstance" || f.Sel.Name == "DestroyWorkspace"
 		}
