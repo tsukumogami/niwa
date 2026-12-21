@@ -2031,8 +2031,8 @@ this one included.
 
 A policy failure's reason names the fix and stays under 120 bytes, so a hook
 that shows a person only the start of the reason still shows it: `the gate
-failed (policy); config didn't load (see cause): niwa apply fixes it; niwa
-gate explain '<cmd>' checks one`. The key that failed is in `cause`.
+failed (policy); config didn't load (see cause): fix it, then niwa apply;
+niwa gate explain '<cmd>' checks one`. The key that failed is in `cause`.
 
 To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
 policy line carries it), fix the config it names, and run `niwa apply` from
