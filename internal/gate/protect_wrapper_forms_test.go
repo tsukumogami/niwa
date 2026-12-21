@@ -79,6 +79,14 @@ func TestWrapperFormsHandOnTheirCommand(t *testing.T) {
 		"script -I -- f -- rm -f .claude/settings.json":       rmf,
 		"script -T -- -- rm -f .claude/settings.json":         rmf,
 		"script --log-io -- f -- rm -f .claude/settings.json": rmf,
+		// util-linux 2.42 runs getopt, which takes the -- as the value and
+		// stops at the first operand: the words from there run.
+		"script -I -- rm -f .claude/settings.json":           rmf,
+		"script -T -- rm -f .claude/settings.json":           rmf,
+		"script --log-timing -- rm -f .claude/settings.json": rmf,
+		"script -I -- rm -f .claude/settings.json -- x":      rmf,
+		"script -tI -- rm -f .claude/settings.json":          rmf,
+		"script -tI -- rm -f .claude/settings.json -- x":     rmf,
 	}, inst, env)
 	wantNoGateWrite(t, []string{
 		"script -q f ls -la",

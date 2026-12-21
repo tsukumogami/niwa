@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,11 +33,23 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 		// util-linux's own separator search reads it: the next -- is the
 		// separator.
 		{"script -I -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
-		{"script -T -- -- gh pr merge 1", "pr-merge"},
+		{"script -T -- -- gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script --log-io -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -qI -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
-		{"script -c -- f -- gh pr merge 1", "pr-merge"},
+		{"script -c -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -I -- f -- make", ""},
+		// Released util-linux (2.42) runs getopt instead: the option takes
+		// the -- and the words after it still reach the shell.
+		{"script -I -- gh pr merge 1", "pr-merge"},
+		{"script -O -- gh pr merge 1", "pr-merge"},
+		{"script -B -- gh pr merge 1", "pr-merge"},
+		{"script -T -- gh pr merge 1", "pr-merge"},
+		{"script -qT -- gh pr merge 1", "pr-merge"},
+		{"script --log-in -- gh pr merge 1", "pr-merge"},
+		// -t's value is optional and only ever attached: -tI is -t with
+		// the value I, so the -- after it is the separator.
+		{"script -tI -- gh pr merge 1", "pr-merge"},
+		{"script -qtT -- gh pr merge 1", "pr-merge"},
 		// Bash's keyword runs a program named -v: that reading stays
 		// unresolved alongside the time program's.
 		{"time -v gh pr merge 1", "pr-merge ?pr-merge"},
@@ -64,6 +77,34 @@ func TestScriptSeparatorFromRunTimeWord(t *testing.T) {
 		got := summary(Classify(cmd, testOpts()))
 		if !strings.Contains(got, "gate-write") || !strings.Contains(got, "pr-merge") {
 			t.Errorf("Classify(%q) = %q, want the whole catalog", cmd, got)
+		}
+	}
+}
+
+// TestScriptCommandStarts covers where util-linux script's command may
+// start. A bundle's first option that takes a value decides whether it takes
+// the next word: -t's value is optional and attached, so -tI is -t with the
+// value I and the -- after it is the separator, past which a run-time word
+// is the command's own.
+func TestScriptCommandStarts(t *testing.T) {
+	for _, tc := range []struct {
+		words string
+		want  []int
+	}{
+		{"-tI -- f $X", []int{2}},
+		{"-qtT -- f $X", []int{2}},
+		{"-Ic -- f $X", []int{2}},
+		{"-qI -- f $X", []int{2, 3}},
+		{"-I -- f -- g", []int{2, 4}},
+		{"-q -- $X -- g", []int{2, 4}},
+		{"$X -- g", []int{0, 2}},
+	} {
+		var rest []arg
+		for _, w := range strings.Fields(tc.words) {
+			rest = append(rest, arg{val: w, literal: !strings.HasPrefix(w, "$")})
+		}
+		if got := scriptCommandStarts(rest); !slices.Equal(got, tc.want) {
+			t.Errorf("scriptCommandStarts(%q) = %v, want %v", tc.words, got, tc.want)
 		}
 	}
 }
