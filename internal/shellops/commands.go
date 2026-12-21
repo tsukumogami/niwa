@@ -5063,6 +5063,53 @@ func bsdScriptCommand(rest []arg) int {
 	return i + 1
 }
 
+// scriptValueOpts are util-linux script's options that take the next word as
+// their value, as its separator search lists them.
+var scriptValueOpts = map[string]bool{
+	"--log-io": true, "--log-in": true, "--log-out": true, "--log-timing": true,
+	"--command": true, "--echo": true, "--logging-format": true, "--output-limit": true,
+}
+
+// scriptCommandStarts returns where the command util-linux script runs may
+// start: after its -- separator, the first -- that isn't the value of an
+// option before it (-B, -c, -E, -I, -m, -O, -o or -T alone or ending a
+// bundle, or a long option in scriptValueOpts written without =), as its
+// ul_find_argv_separator picks it. A word only known at run time may be
+// such an option, so a -- right after one is a separator on one reading and
+// a value on the other, and it may hold a -- of its own: the words from it
+// on are a start as well.
+func scriptCommandStarts(rest []arg) []int {
+	var at []int
+	value, maybe := false, false
+	for k, a := range rest {
+		v := a.val
+		switch {
+		case !a.literal:
+			at = append(at, k)
+			if value {
+				value = false
+				continue
+			}
+			maybe = true
+			continue
+		case value:
+			value = false
+			continue
+		case v == "--":
+			at = append(at, k+1)
+			if !maybe {
+				return at
+			}
+		case strings.HasPrefix(v, "--"):
+			value = scriptValueOpts[v]
+		case len(v) > 1 && v[0] == '-':
+			value = strings.IndexByte("BcEImOoT", v[len(v)-1]) >= 0
+		}
+		maybe = false
+	}
+	return at
+}
+
 // shellTextWrapper handles watch, script -c, su -c, tmux and at/batch.
 func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
 	switch base {
@@ -5079,16 +5126,14 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 	case "script", "su":
 		if base == "script" {
 			// util-linux script: script [options] [file] [-- command]. It
-			// finds the first -- before reading its options, and joins the
-			// words after it with spaces for sh -c.
-			for k, a := range rest {
-				if a.literal && a.val == "--" {
-					if k+1 < len(rest) && c.handOn(rest[k+1:]) {
-						if text, ok := c.literalText(rest[k+1:], " ", argvW, sc, ViaShellText); ok {
-							c.exactShellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
-						}
+			// finds the separator before reading its options
+			// (scriptCommandStarts), and joins the words after it with
+			// spaces for $SHELL -c.
+			for _, k := range scriptCommandStarts(rest) {
+				if k < len(rest) && c.handOn(rest[k:]) {
+					if text, ok := c.literalText(rest[k:], " ", argvW, sc, ViaShellText); ok {
+						c.exactShellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
 					}
-					break
 				}
 			}
 		}

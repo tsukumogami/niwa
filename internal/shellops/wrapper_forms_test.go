@@ -36,7 +36,6 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 		{"script --log-io -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -qI -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -c -- f -- gh pr merge 1", "pr-merge"},
-		{"script $X -- f -- gh pr merge 1", "pr-merge ?pr-merge"},
 		{"script -I -- f -- make", ""},
 		// Bash's keyword runs a program named -v: that reading stays
 		// unresolved alongside the time program's.
@@ -51,6 +50,24 @@ func TestWrapperFormsRunTheirCommand(t *testing.T) {
 	}
 }
 
+// TestScriptSeparatorFromRunTimeWord covers a word only known at run time
+// before util-linux script's separator: it may split into a -- and a command
+// of its own, so the line could run anything.
+func TestScriptSeparatorFromRunTimeWord(t *testing.T) {
+	for _, cmd := range []string{
+		"script -I -- $X -- ls -la",
+		"script -q $X -- ls -la",
+		"script -I $X -- ls -la",
+		"script $X f -- ls -la",
+		"script $X -- f -- gh pr merge 1",
+	} {
+		got := summary(Classify(cmd, testOpts()))
+		if !strings.Contains(got, "gate-write") || !strings.Contains(got, "pr-merge") {
+			t.Errorf("Classify(%q) = %q, want the whole catalog", cmd, got)
+		}
+	}
+}
+
 // TestWrapperFormsBounded covers long chains of the forms above, each level
 // handing the rest of the line on, and a runner line with a verb at many of
 // the places its options allow. Each runs the step budget out quickly.
@@ -61,6 +78,8 @@ func TestWrapperFormsBounded(t *testing.T) {
 		strings.Repeat("script f cp -c x ", 5000) + tail,
 		strings.Repeat("script -- ", 10000) + tail,
 		strings.Repeat("script -q f -- ", 6500) + tail,
+		"script " + strings.Repeat("$X -- ", 16000) + tail,
+		strings.Repeat("script -I -- f -- ", 5000) + tail,
 		strings.Repeat("timeout -- 1 ", 7500) + tail,
 		strings.Repeat("pnpm -C x exec ", 6000) + tail,
 		"pnpm " + strings.Repeat("-z exec ", 12000) + tail,
