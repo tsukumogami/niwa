@@ -1,0 +1,66 @@
+package gate
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// A call after another binds its words as the first did: the walker
+// leaving the directory unfollowed after a call, or after a cd to a place
+// it can't read, doesn't stop a later call's words reaching the body.
+func TestFunctionPositionalLaterCall(t *testing.T) {
+	env, _ := protectFixture(t)
+	var many strings.Builder
+	many.WriteString(`f() { rm -f "$1"; }; `)
+	for k := 0; k < 300; k++ {
+		fmt.Fprintf(&many, "f n%d; ", k)
+	}
+	var logs strings.Builder
+	logs.WriteString(`log() { echo "$1" >&2; }; f() { rm -f "$1"; }; `)
+	for k := 0; k < 300; k++ {
+		fmt.Fprintf(&logs, "log n%d; ", k)
+	}
+	positionalTwins(t, env, false, []struct{ line, like string }{
+		{`g() { :; }; f() { rm -f "$1"; }; g; f ~/.config/niwa/config.toml`, `g() { :; }; f() { rm -f "$1"; }; g; rm -f ~/.config/niwa/config.toml`},
+		{`f() { rm -f "$1"; }; f x; f ~/.config/niwa/config.toml`, `f() { rm -f "$1"; }; f x; rm -f ~/.config/niwa/config.toml`},
+		{`f() { rm -f "$1"; }; f x; f .claude/settings.json`, `f() { rm -f "$1"; }; f x; rm -f .claude/settings.json`},
+		{`cd "$X"; f() { rm -f "$1"; }; f ~/.config/niwa/config.toml`, `cd "$X"; f() { rm -f "$1"; }; rm -f ~/.config/niwa/config.toml`},
+		{`f() { echo x > "$1"; }; f a; f b; f .niwa/authority.json`, `f() { echo x > "$1"; }; f a; f b; echo x > .niwa/authority.json`},
+		{many.String() + `f ~/.config/niwa/config.toml`, many.String() + `rm -f ~/.config/niwa/config.toml`},
+		{logs.String() + `f ~/.config/niwa/config.toml`, logs.String() + `rm -f ~/.config/niwa/config.toml`},
+		// Two words alike in everything but which characters are quoted:
+		// the first is no glob of a name there, the second matches .claude.
+		{`f() { rm -f $1; }; f '.c*'*/settings.json; f .c**/settings.json`, `f() { rm -f $1; }; f '.c*'*/settings.json; rm -f .c**/settings.json`},
+	})
+}
+
+// A set that may not run, or may run a function of the line's named set,
+// leaves the call's words where they were, or not: either way a later read
+// of a positional parameter may be the call's word.
+func TestFunctionPositionalSetMayNotRun(t *testing.T) {
+	env, _ := protectFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{
+				`f() { false && set -- x; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { set -- x | cat; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { if false; then set -- x; fi; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { while false; do set -- x; done; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { for i in; do set -- x; done; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { until true; do set -- x; done; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { case $X in a) set -- x;; esac; rm -f "$1"; }; f .claude/settings.json`,
+				`set() { :; }; f() { set -- x; rm -f "$1"; }; f .claude/settings.json`,
+				`f() { set -- x; rm -f "$1"; }; set() { :; }; f .claude/settings.json`,
+				`f() { false && set -- x; rm -f "$1"; }; f ~/.config/niwa/config.toml`,
+				`sh -c 'false && set -- x; rm -f "$1"' sh .claude/settings.json`,
+				`sh -c 'set -- x | cat; rm -f "$1"' sh .claude/settings.json`,
+				`sh -c 'if false; then set -- x; fi; rm -f "$1"' sh .claude/settings.json`,
+			} {
+				if got := decideHookLine(line, shell, env.Instance, env, s.b); got.Verdict != VerdictDeny {
+					t.Errorf("%s, %s: %q: %s/%s, want deny", shell, s.name, line, got.Verdict, got.Rule)
+				}
+			}
+		}
+	}
+}
