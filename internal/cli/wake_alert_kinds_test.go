@@ -26,7 +26,7 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 	kinds := map[string]bool{}
 	for _, state := range states {
 		for _, reason := range reasons {
-			rec := wake.Record{SessionID: "s", WaitID: "w-3f9a1c2b7d4e", State: state, Reason: reason, WakesSince: &since}
+			rec := wake.Record{SessionID: "s", WaitID: "w-3f9a1c2b7d4e", State: state, Reason: reason, WakesSince: &since, HeldSince: &since}
 			kind, _, ok := wakeAlertFor(rec)
 			if !ok {
 				continue
@@ -47,7 +47,7 @@ func TestWakeAlertEveryDueKindHasText(t *testing.T) {
 		got = append(got, k)
 	}
 	sort.Strings(got)
-	want := []string{observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue, observe.WakeAlertWakeLimit}
+	want := []string{observe.WakeAlertOutcomeLost, observe.WakeAlertRunningOverdue, observe.WakeAlertKeptUpOverdue, observe.WakeAlertAttachedOverdue, observe.WakeAlertAttachUnknownOverdue, observe.WakeAlertWakeLimit}
 	sort.Strings(want)
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("the kinds made due are %v, want %v", got, want)

@@ -109,7 +109,8 @@ stops a session or ends a process itself. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
 read, an instance another session uses or might, an instance a live process
 is using (each is named by its pid, program and first argument, with nothing
-shown after the argument's first space, colon or =), and an
+shown after the argument's first space, colon, =, comma or semicolon, or a
+full-width or small form of one), and an
 instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it, and only when nothing
 about the instance's sessions blocks the cleanup; otherwise a gate the
@@ -402,6 +403,10 @@ type cleanupPlan struct {
 	removeEntry  bool
 	entryOutcome string
 	sessionIDs   []string
+	// unplaced is empty, or says why a running session Claude Code lists
+	// might be in the instance: its working directory can't be resolved, so
+	// niwa can't place it inside or outside.
+	unplaced string
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
@@ -540,8 +545,8 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 
 	plan := cleanupPlan{onDisk: onDisk, discard: discard}
 	others := readCleanupSharing(c)
-	cleanupReadEntry(ctx, c, spec, others, &plan, b)
-	plan.sessionIDs = cleanupSharedCheck(c, others, b)
+	listing := cleanupReadEntry(ctx, c, spec, others, &plan, b)
+	plan.sessionIDs = cleanupSharedCheck(ctx, c, others, listing, b)
 	return cleanupInstance(ctx, cc, c, target, plan, b, errOut)
 }
 
@@ -595,8 +600,10 @@ func (s cleanupSharing) names(session string) bool {
 // state that can't be read is state-unknown, and a short id Claude Code lists
 // for another session too is short-id-shared, as for stop. The job directory
 // is checked only for an entry claude rm could be given, running or not, and
-// named as not checked otherwise.
-func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) {
+// named as not checked otherwise. It returns the session listing it read, so
+// the check of the other sessions recorded for the instance looks them up in
+// the same one; nil when it read none.
+func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
 	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	running := func(row claudeSessionRow) {
 		b.running = true
@@ -607,11 +614,13 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 	switch spec.Records.Liveness {
 	case agentplan.LivenessRecordPresence:
 		rows, err := listClaudeSessionsFunc(ctx)
+		listing = &cleanupListing{rows: rows, err: err}
 		if err != nil {
 			b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running; %s", c.SessionID, cleanupRunAgain)
 			b.skip("Claude Code's session listing couldn't be read", cleanupCheckListed, cleanupCheckJobDir)
-			return
+			return listing
 		}
+		plan.unplaced = unplacedRunningSession(rows, c.InstancePath)
 		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
 		if jobsDir != "" {
 			js.State, js.Err = readJobStateChecked(jobsDir, c.SessionID)
@@ -680,6 +689,25 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 	default:
 		b.refuse(retaskStateUnknown, "the session's agent declares no way to tell whether a session is still running; once nobody needs the session, a person runs niwa destroy %s", shellToken(c.InstanceName))
 	}
+	return listing
+}
+
+// cleanupListing is one read of Claude Code's session listing: its rows, or
+// the error that kept it from being read.
+type cleanupListing struct {
+	rows []claudeSessionRow
+	err  error
+}
+
+// lists reports whether the listing holds a row for the session with the
+// full id sessionID.
+func (l *cleanupListing) lists(sessionID string) bool {
+	for _, r := range l.rows {
+		if r.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
 }
 
 // cleanupSharedCheck adds to b each other session whose record names the
@@ -689,7 +717,13 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, spec agentplan.La
 // returns the session ids the gate is told map to the instance, the session's
 // own and every other one that is gone. With one that isn't, the gate isn't
 // asked.
-func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlockers) []string {
+//
+// A session of an agent whose records go with the session is looked up by
+// its full id in Claude Code's session listing first, as reap looks each
+// recorded session up: listed, it exists, so it is instance-shared whatever
+// directory the listing shows for it. The listing is the one cleanupReadEntry
+// read, or is read here once when it read none.
+func cleanupSharedCheck(ctx context.Context, c sessionCandidate, others cleanupSharing, listing *cleanupListing, b *cleanupBlockers) []string {
 	if others.err != nil {
 		b.refuse(retaskStateUnknown, "%s; %s", others.err, cleanupRunAgain)
 		return nil
@@ -703,6 +737,24 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 		jobsDir := ""
 		if ag, err := agent.ParseAgent(m.Agent); err == nil {
 			if spec, ok := dispatchLaunchSpec(ag); ok {
+				if spec.Records.Liveness == agentplan.LivenessRecordPresence {
+					if listing == nil {
+						rows, err := listClaudeSessionsFunc(ctx)
+						listing = &cleanupListing{rows: rows, err: err}
+						if err != nil {
+							b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether another session uses instance %s; %s", c.InstanceName, cleanupRunAgain)
+						}
+					}
+					if listing.err != nil {
+						// Refused already, for this session or the first other
+						// one the listing was read for.
+						continue
+					}
+					if listing.lists(m.SessionID) {
+						b.refuse(cleanupInstanceShared, "Claude Code lists %s, which is recorded as using instance %s; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
+						continue
+					}
+				}
 				jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 				if jobsDir == "" {
 					// An empty root is a store niwa can't find, not an empty
@@ -717,12 +769,18 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 				}
 			}
 		}
-		switch verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
+		switch verdict, reason := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict {
 		case sessionIsGone:
 			ids = append(ids, m.SessionID)
 		case sessionIsUnreadable:
 			// Nothing was found: the other session's state couldn't be read.
-			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, cleanupRunAgainPerson)
+			// The reading's reason says why, a bad jobs root included, and
+			// goes last: it ends with the directory it names.
+			why := cleanupRunAgainPerson
+			if reason != "" {
+				why = cleanupRunAgainPerson + "; " + reason
+			}
+			b.refuse(retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s; %s", otherSession(m.SessionID), c.InstanceName, why)
 		default:
 			b.refuse(cleanupInstanceShared, "%s also uses instance %s, and niwa can't say it is gone; %s", otherSession(m.SessionID), c.InstanceName, b.strayWayOut(m.SessionID, "", true))
 		}
@@ -730,12 +788,32 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 	return ids
 }
 
+// cleanupEnded is whether the gate hears that the sessions mapped to the
+// instance at dir have ended: readSessionsEnded over the session store as it
+// is now and listing, the process listing just taken. A running session whose
+// directory can't be told from the instance's withholds it.
+func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) endedReading {
+	if p.unplaced != "" {
+		return endedReading{Why: p.unplaced}
+	}
+	mappings, unread, err := workspace.ReadSessionStore(root)
+	if err != nil {
+		return endedReading{Why: "the session store can't be read again: " + err.Error()}
+	}
+	var processes func() *removal.Listing
+	if p.onDisk {
+		processes = func() *removal.Listing { return listing }
+	}
+	return readSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now())
+}
+
 // cleanupInstance runs the last checks and then removes. The checks, in
-// order: the before-removal gate, a process listing, the unpushed-work scan,
-// the linked worktrees' recheck (each one's configuration read again and a
-// fresh status taken), a second process listing and, when claude rm is to
-// remove the agent's entry, the job-directory vet on the row it will act on,
-// through cc. A check that refuses removes nothing, and the checks after it
+// order: a process listing, the before-removal gate (told the sessions have
+// ended only once the listing and readSessionsEnded say so), the
+// unpushed-work scan, the linked worktrees' recheck (each one's configuration
+// read again and a fresh status taken), a second process listing and, when
+// claude rm is to remove the agent's entry, the job-directory vet on the row
+// it will act on, through cc. A check that refuses removes nothing, and the checks after it
 // still run: b takes what each one finds and names the ones that couldn't be
 // made. The recheck and the second listing guard a removal that is about to
 // start, so they are made only when nothing blocks it. Only once every check
@@ -749,16 +827,20 @@ func cleanupSharedCheck(c sessionCandidate, others cleanupSharing, b *cleanupBlo
 func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
 	root, dir := c.WorkspaceRoot, c.InstancePath
 
-	// checkProcesses is what a process listing gives: state-unknown when it
+	// reportProcesses reports a listing already taken: state-unknown when it
 	// can't be read, instance-in-use when a live process is in the instance.
-	// The first and the second listing word it the same way.
-	checkProcesses := func(env *removal.Env) {
-		listing := listProcessesFunc(ctx, env)
+	// checkProcesses takes a listing and reports it at once. The first
+	// listing is taken before the gate and reported after its answer; the
+	// second goes through checkProcesses. Both are worded the same way.
+	reportProcesses := func(listing *removal.Listing) {
 		if listing == nil || listing.Err != nil {
 			b.refuse(retaskStateUnknown, "the process listing couldn't be read, so niwa can't tell whether anything still uses instance %s; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
 			return
 		}
 		b.processes(listing.Within(dir))
+	}
+	checkProcesses := func(env *removal.Env) {
+		reportProcesses(listProcessesFunc(ctx, env))
 	}
 
 	// cleanupRecheck reads again what the scan read of the instance's
@@ -777,21 +859,6 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		checkProcesses(env)
 	}
 
-	// The gate is asked with destroy's step: to the workspace's command a
-	// cleanup is a destroy of one instance. Nothing says the command only
-	// answers, so it isn't run when the checks of the instance's sessions,
-	// the only ones made before it, found anything; a process or unpushed work
-	// in the instance doesn't keep it from being asked. A workspace that
-	// declares no command has no check to name.
-	gate := newRemovalGate(root, removeStepDestroy, errOut)
-	if b.blocked() {
-		if gate.active() {
-			b.skip("it is asked only once nothing about the instance's sessions blocks the cleanup", cleanupCheckGate)
-		}
-	} else if allowed, reason := gate.check(dir, p.sessionIDs); !allowed {
-		b.refuseAnswered(gateAnswerOf(gate), cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s; once that is settled, %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes), cleanupRunAgain)
-	}
-
 	var (
 		env          *removal.Env
 		worktrees    *destroyWorktrees
@@ -807,6 +874,41 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.onDisk || p.removeEntry {
 		env = newRemovalEnv(root, home, os.Getenv("PATH"))
 		defer env.Close()
+	}
+
+	// No process may be left in the instance. The first listing is taken
+	// before the gate, which hears whether the sessions ended, and what it
+	// finds is reported after the gate's answer.
+	var listing *removal.Listing
+	if p.onDisk {
+		listing = listProcessesFunc(ctx, env)
+	}
+
+	// The gate is asked with destroy's step: to the workspace's command a
+	// cleanup is a destroy of one instance. Nothing says the command only
+	// answers, so it isn't run when the checks of the instance's sessions
+	// found anything; a process or unpushed work in the instance doesn't keep
+	// it from being asked. A workspace that declares no command has no check
+	// to name. The session was read stopped or gone before this, and every
+	// other one mapped here gone; the gate hears the sessions ended only when
+	// the reading retire decides by agrees.
+	gate := newRemovalGate(root, removeStepDestroy, errOut)
+	if gate.active() {
+		if b.blocked() {
+			b.skip("it is asked only once nothing about the instance's sessions blocks the cleanup", cleanupCheckGate)
+		} else {
+			ended := cleanupEnded(root, dir, p, listing)
+			if allowed, reason := gate.checkEnded(dir, p.sessionIDs, ended.Ended); !allowed {
+				detail := scrubGateText(reason, maxCleanupGateReasonBytes)
+				if ended.Why != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
+					detail += "; " + withheldReason(ended.Why)
+				}
+				b.refuseAnswered(gateAnswerOf(gate), cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s; once that is settled, %s", c.InstanceName, detail, cleanupRunAgain)
+			}
+		}
+	}
+	if p.onDisk {
+		reportProcesses(listing)
 	}
 
 	// The job-directory vet claude rm makes, run here as destroy and the pass
@@ -880,7 +982,6 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	}
 
 	if p.onDisk {
-		checkProcesses(env)
 		worktrees = newDestroyWorktrees(ctx, root, dir, false)
 		defer worktrees.close()
 		judge()

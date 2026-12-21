@@ -404,20 +404,159 @@ words a replace string, so every word could be anything, and
 `authority` whose options can't be read is denied too, and the reason for
 either says to run niwa directly or through `xargs`, not `parallel`.
 parallel's options can't be read when the line sets a variable parallel
-reads its options, config or shell from (`PARALLEL`, `PARALLEL_HOME`,
-`PARALLEL_CSH`, `PARALLEL_SHELL`, `SHELL`, `XDG_CONFIG_HOME`,
-`XDG_CONFIG_DIRS`, `HOME`), names a `-J` profile, gives an option parallel
+reads its options, config or shell from (`PARALLEL` or any `PARALLEL_`
+name, exported or not, and `SHELL`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`
+and `HOME` for parallel), names a `-J` profile, gives an option parallel
 doesn't have or a word starting with `+`, attaches anything but a number to
-`-l` or `-H` (`-l1I`), or gives an option that runs code or re-runs
-parallel: a `{= =}` string, `--rpl`, `--parens`, `--filter`, `--limit`,
-`--ssh`, an `-S` or `--sshlogin` value holding a space, `--sshloginfile`,
-the compress and decompress programs, and `--shebang`. Without `-q`
-parallel joins its command's words with spaces and runs the result in a
-shell, so the gate reads them the same way, as shell text with each replace
-string standing for one input: `parallel echo 'x;gh pr merge 1' ::: a` is
-read as running `gh pr merge`, and a word it can't read there makes the
-line unresolved. Any other command whose
-words could become a niwa line at run
+`-l` or `-H` (`-l1I`), or changes the words that start its inputs
+(`--arg-sep`, `--arg-file-sep`). An option that runs code or re-runs
+parallel makes the line unresolved with a hint saying so: a `{= =}`
+string, `--filter`, `--limit`, `--ssh`, an `-S` or `--sshlogin` value
+holding a space, `--sshloginfile`, the compress and decompress programs,
+and `--shebang`. A word of the command the gate can't read (`parallel echo
+$X ::: a`) may hold a `{= =}` string, so it's unresolved too, with a hint to
+write it out. `--rpl` and `--parens`, which define replace strings, are
+unresolved with a hint to use the built-in ones or `--plus`. The file a
+`--joblog` names (with or without its leading `+`), the `--results` path
+and the `--tmpdir` directory are files parallel writes, so a protected one
+is `gate-write`; one the gate can't read is unresolved, and so is one
+holding a replace string (`--results out/{}`), with a hint to name a plain
+path. An unresolved `parallel` line still has its command read wherever the
+command can be found, so a gated operation in it gets its own verdict too.
+
+Without `-q` parallel joins its command's words with spaces and runs the
+result in a shell, quoting each input itself, so the gate reads them the
+same way, as shell text with each unquoted replace string standing for one
+quoted input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running
+`gh pr merge`, and a word it can't read there makes the line unresolved. The
+replace strings are parallel's own (`{}`, `{.}`, `{/}`, `{//}`, `{/.}`, the
+same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
+replace-string options name, the ones `--plus` adds, and, with `--header`,
+the columns' names. With `--header :` and only literal `:::` inputs those
+are the names the line gives; otherwise any name in braces may be one. That
+includes a line with `-a`, with `-C`, `--colsep` or `--csv`, which split a
+header into several names, and with `-d`, `--delimiter` or a `--trim` other
+than `n`, which may change them in a way parallel's manual doesn't settle.
+Without `--header` the options that split inputs into columns add numbers,
+not names. Any of these strings can carry a printf format, and one
+an option sets can have an input's number too when it starts with `{`
+(`-I '{x}'` gives `{1x}` and `{x:%s}`). A format that is one directive is
+read as the string it formats, cut where a precision cuts it (`{:%.5s}`),
+and a job's number is worked out (`{#:%04d}` is 0001). Two kinds make the
+line unresolved: a format holding any other text (`{:x%s}`), and a `--plus`
+string with an input's number when `--plus` isn't given (`{2..}`), which
+parallel's manual doesn't settle. Braces that are none of these are the
+command's own: `awk '{print}'`, the shell's ranges and lists (`{1..10}`,
+`{2,3}`), and, after a `$`, a name the line doesn't give a column
+(`"${OUT}/"`, `${1:-x}`). Under `-q`, where an input isn't quoted, a name
+after a `$` may be a column too when the gate can't read the names, so the
+command is read both ways: as a column, and as written. Where
+braces are unresolved only because of those unread names
+(`parallel --header : "awk '{print}' {a}" :::: list`), the hint also says
+to leave `--header` out or give the names on the line. The gate parses
+the text to see where each replace string stands. One anywhere but in an
+unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
+`parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a
+here-document, a comment, or a `${...}` or arithmetic expansion. There the
+input's own quoting meets the command's and the input can end it, so drop
+the quotes around `{}`. `{#}` and `{%}` are numbers and can stand anywhere.
+Text the shell can't parse is unresolved.
+
+With or without `-q`, the command is also read with the literal `:::` inputs
+in the replace strings' places (or at the end), so `parallel -q cp x {1} :::
+<path>` writes `<path>` as `cp x <path>` does, and `cp x <dir>/{}` writes the
+file the input names there. A replace string whose value the gate doesn't
+work out (a column's name, most of `--plus`'s, a numbered or formatted one
+an option set) is read with each input as given; a `{%jq:...%}` string, or,
+where the gate can't read the names, one that isn't a plain word (`{a b}`),
+makes the line unresolved. A brace list with a replace string in it still
+has its other words read (`rm <dir>/{a,{}}` removes `<dir>/a`). `{#}` and `{%}` are read as the first job's
+number and slot, 1. A number past the last source is filled with nothing. With `-n2`, `-N2` and the other options that give a job several
+inputs, each input is also read alone, so `parallel -n2 cp ::: <protected>
+out`, a copy from a protected file, is refused as a write to it: write the
+copies out, or name the target directory with `cp -t`. The gate reads up to
+512 literal inputs, and up to 512 combinations when a line has several
+sources; a line with more is unresolved, with a hint to split it.
+
+An option that splits an input (`-C`, `--colsep`, `--csv`, `-d`,
+`--delimiter`) or trims it (`--trim`, and the first three unless `--trim n`
+is given) has each piece, and the trimmed input, read as an input of its
+own, so `parallel -C , rm {2} ::: 'a,<path>'` writes `<path>`. Pieces count
+towards the 512. A path put together from two pieces isn't read.
+
+A glob after `:::` is written when the command writes its input, so
+`parallel rm ::: <dir>/*` is read as `rm <dir>/*` is. So are the paths a
+`find` on the left of the pipe searches, and there the command is read as the
+shell text it is: `find <dir> | parallel 'test -f {} && { rm {}; }'` writes
+`<dir>`, as `find <dir> | xargs rm` does. In both, a target counts as the
+input when it's the input's path or keeps its directory (`{}`, `{}.bak`,
+`{.}`, `{//}/x`).
+
+`{/}` or `{/.}` after a directory, with or without more path after it, is a
+name in that directory, and what it may touch depends on the directory and on
+the name. For the paths a `find` gives, whose names the gate doesn't know, it
+counts as the input unless the directory is harmless: spelled out (no glob and
+no variable the gate can't read), in a place the gate knows, and not a
+protected path or a directory that holds one, with links followed. So `./{/}`
+and `../{/}` count as the input at an instance root, and so does a directory
+that is a link to a protected one.
+
+In a harmless directory the name has to be harmless too, since a `.git`, a
+`.claude` or a `.mcp.json` is protected in any directory. `find`'s filters
+aren't read, so `find . -name '*.md' | parallel cp x out/{/}` counts as the
+input, as `find . | parallel touch out/{/}` does. The name is harmless in two
+cases. One is a suffix: the plain text right after `{/}` or `{/.}` in its
+part of the path, when it is printable ASCII and none of those names ends in
+it, case ignored. So `out/{/}.bak`, `> out/{/}.txt`, `{/.}.html` and
+`logs/{/}.log` get no verdict, while `out/{/}.json` and `out/{/.}.json` count
+as the input, since a name can end up as `.mcp.json`. The other is a copy of
+the input itself under its own name, which writes what `cp <file> out/`
+writes and gets no verdict, as that does. It counts only in this form, as
+written: `cp` or `gcp` by any path or after `command`, with only
+recursion, preserving, dereferencing, overwrite and verbosity options (`-r`,
+`-a`, `-p`, `-L`, `-f`, `-n`, `-v` and their long forms), `{}` as its one
+source, and a destination of plain text ending in `/{/}`, with no other
+replace string in it. One quoted word in that form counts too. The line's
+options must leave each input whole: no `-d`, `-C`, `--colsep`, `--csv`,
+`--trim`, `-N`, `-X`, `-s` or other spread of inputs (`-s` and `--max-chars`
+imply `-X`), no option that sets its own replace string, no `--header`, no
+option that moves the jobs, no `PARALLEL` variable, and one input source.
+Nothing on the line may define or export a function named `cp` or `gcp`
+(`cp() { ...; }`, `export -f cp`, `declare -fx cp`), since `cp` then may be
+the function. So `cp {} out/{/}`, `cp -a {} out/{/}` and
+`'cp -r {} out/{/}'` get no verdict, while `cp {.} out/{/}`, `cp --parents
+{} out/{/}`, `cp -S .x {} out/{/}`, `nice cp {} out/{/}`, `mkdir -p out && cp
+{} out/{/}` and `cp {} out/{/}/copy` count as the input. The refusal says to
+add a suffix or to make `cp {} <dir>/{/}` the whole command.
+
+The gate knows the place of an absolute directory, and of a relative one only
+while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
+`popd` or `cd -`, with an option of parallel's that may move the jobs (`--wd`
+and its other names, `-S`, `--profile`), or behind a program that may run its
+command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
+and any program the gate doesn't know), the name counts as the input. Write the
+directory as an absolute path there, with a suffix after the name, since a
+copy under the input's own name counts only where parallel runs `cp` itself.
+It counts as the input too when the path after the name goes back up
+(`out/{/}/../x`).
+
+The names a glob gives are known, so each is read in the directory as it is,
+a relative one from where the line's `cd`s lead, a harmless directory
+included: `parallel touch out/{/} ::: .*` writes each name `.*` matches in
+`out/`. The gate matches a leading dot there, so `*` may give `.claude`. A
+copy under the input's own name, in the form above, is read as for a `find`,
+so `parallel cp {} out/{/} ::: *` gets no verdict, while `parallel 'mkdir -p
+out && cp {} out/{/}' ::: *` is refused: run `mkdir -p out &&` before
+`parallel` instead.
+
+After a `cd` into the input (`cd {} && make > ../logs/{/}.log`, or `cd {//}`),
+the directory is worked out from the one that holds the input and judged the
+same way. Where it can't be worked out, the name isn't refused on that
+account. For a `find`, a `{/}` with no directory before it counts as the
+input. So do a name after a prefix (`out/x-{/}`) and `--plus`'s strings
+(`out/{/..}`), for a glob too: write `cp {} out/` or `> logs/{#}.log` there.
+
+Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
 denies any line holding `bind-root` as a whole word in any case, which
@@ -539,6 +678,14 @@ with it through `[[instance_roles]]`) then writes
 and a reason naming the entry. The hook logs it too, though it logs no other
 allowed call (see [The verdict log](#the-verdict-log)).
 
+The workspace's own configuration repository, cloned in the instance, is the
+usual case: with `writes = ["public/dot-niwa/.niwa/**"]` a session edits that
+clone's `.niwa/workspace.toml` and adds files beside it, while the instance's
+and the workspace root's own `workspace.toml` stay gate-write. That changes
+nothing niwa reads until the change is merged into the workspace's config
+source; after that the next apply, create, dispatch or session start picks it
+up (but see the local-path source below).
+
 An entry is a path relative to the instance root, `/`-separated. `*` stands
 for one whole component and `**`, as the last component only, for any
 number of them. Components compare without case, as the protected paths do.
@@ -546,7 +693,10 @@ Each entry must name a `.niwa` component with a path under it, and every
 component before that `.niwa` must be literal: `public/dot-niwa/.niwa/**` is
 an entry, `*/*/.niwa/**` and `public/*/.niwa/**` are refused, since a
 wildcard there would reach a `.niwa` in any repository the instance clones
-later. An entry that's empty, absolute, starts with `~`, names `.` or `..`,
+later. An entry starting with `~/` names a tool's configuration under the
+home directory instead (see
+[Letting a role write a tool's configuration under home](#letting-a-role-write-a-tools-configuration-under-home)).
+An entry that's empty, absolute, starts with `~` otherwise, names `.` or `..`,
 an empty component, a partial wildcard such as `h*`, the instance's own `.niwa/`, or
 any name on the list below is refused at load with a warning naming the
 entry and why, and the rest of the role is kept. Only the base
@@ -720,15 +870,65 @@ decides, which is why each write is a call of its own: the gate then decides
 each one against what the earlier one left.
 
 A lifted write is a change to a working tree, not to a live config: since
-`niwa apply` binds the workspace root's config from its source, a hook a
-session edits in a checkout or worktree isn't installed until the change is
-merged and applied from the source. The exception is a config source that
-is a local path or a `file://` URL: `niwa apply` binds that checkout's
+each refresh (an apply, create, reset, dispatch or session start) binds the
+workspace root's config from its source, a hook a session edits in a
+checkout or worktree isn't installed until the change is merged into the
+source and the next refresh picks it up. The exception is a config source
+that is a local path or a `file://` URL: each refresh binds that checkout's
 `HEAD`, so a commit there reaches the live config with no review. Don't
 point a workspace's config source at a checkout a role can write. The role's entries are read from the
 current config on every call, as its commands are, and a session judged
 record-unusable gets no lift. A session `niwa authority change` has withheld
 an authority from keeps no writes, as it keeps no role commands.
+
+### Letting a role write a tool's configuration under home
+
+Of the home directory's protected paths, only GNU parallel's configuration
+can be lifted, and only under the hook's `HOME`. The gate keeps a short,
+fixed list of these paths, and today it has one row:
+
+| Tool | Paths an entry may name |
+|------|-------------------------|
+| GNU parallel | `~/.parallel/`, `~/.config/parallel/`, `~/.parallelrc` |
+
+An entry for one of them goes in the same `writes` list and starts with `~/`:
+
+```toml
+[authority.roles.parallel-setup]
+authorities = []
+writes      = ["~/.parallel/**", "~/.parallelrc"]
+```
+
+The entry is literal up to the tool's directory or file; `*` and `**` stand
+only below a directory, as in `~/.config/parallel/**`. Any other entry
+starting with `~` is refused at load with a warning naming it, and the role's
+other entries stay: `~/.claude/settings.json`, `~/.gitconfig`,
+`~/.config/niwa/**` and every other home path are never lifted, nor is any
+entry naming `.niwa` or a name on the never-lifted list above. As for
+repository entries, only the base `workspace.toml` gives them; an overlay
+role's list is dropped with a warning.
+
+`~` means the hook's `HOME`. Parallel's configuration under the account's
+home from the user database, when that differs, stays refused, and so do
+`/etc/parallel/`, `/parallel/`, `$PARALLEL_HOME/`, each `$XDG_CONFIG_DIRS`
+entry's `parallel/` and an `$XDG_CONFIG_HOME/parallel/` outside home. No part
+of the path below the home directory may be a symbolic link, so a link that
+leads out of the entry is refused, as is everything under `~/.parallel` when
+`~/.parallel` itself is a link (as a dotfiles manager makes it). A directory
+holding a protected name, a link or a hard link to another protected file,
+a hard link to one, a glob and a path with a `..` are refused as for
+repository entries. The forms that lift are the same: the edit tools given the
+full path (a path starting with `~` isn't lifted), or one Bash write from the
+table above as its own call, where `~/.parallelrc` and a `cd` into the home
+directory are read as the shell reads them. `niwa gate explain` reports a
+lifted write as `none` with rule `role:<name>` and a reason naming the entry,
+and the verdict log records it.
+
+**A lifted write changes every later parallel run for that user, with no
+review.** parallel reads these files on each run, whoever starts it, so a
+profile a session writes there shapes the commands of later sessions and of
+the person at their terminal. Give the role only to sessions whose job is
+setting parallel up, and read what they wrote.
 
 ### Help forms
 
@@ -942,9 +1142,12 @@ matched by pattern, so no repo, worktree or instance is missed:
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots, Claude Code's per-process session records
-  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
-  `.claude/`, which niwa places a caller by) and the shell startup files;
+  shell snapshots, its `session-env/` directory (the `*.sh` files it sources
+  before each Bash command, so a write there would change how a later
+  command runs after the gate decided it), Claude Code's per-process session
+  records (`sessions/`, which niwa places a caller by; this and
+  `session-env/` are guarded under `~/.claude/`, `CLAUDE_CONFIG_DIR` and the
+  account home's `.claude/`) and the shell startup files;
 - GNU parallel's configuration, since parallel puts the words there that
   aren't options before the command it runs, and an `-I` or `--rpl` there
   rewrites the command's words: `/etc/parallel/`, `~/.parallel/` (its `config` and the
@@ -962,12 +1165,15 @@ matched by pattern, so no repo, worktree or instance is missed:
   the gate can't tell, which could be the home directory.
 
 GNU parallel's configuration is a person's to change, from a terminal outside
-any agent session; no workspace setting or role lifts it today. The refusal
-says so instead of naming the gate's own files, and says to write the full
-path of a target that isn't parallel's configuration, since a relative path
-the gate can't place is matched by name. `niwa gate explain` shows the
-operation's reason as `parallel-config`. A way for a role to lift these
-writes is tracked in #1349. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
+any agent session. The one exception is its configuration under the hook's
+home (`~/.parallel/`, `~/.config/parallel/` and `~/.parallelrc`), which a
+base role's `~/` writes entry lifts (see
+[Letting a role write a tool's configuration under home](#letting-a-role-write-a-tools-configuration-under-home));
+the refusal there names that entry or the key. Anywhere else the refusal says
+nothing lifts it, instead of naming the gate's own files, and says to write
+the full path of a target that isn't parallel's configuration, since a
+relative path the gate can't place is matched by name. `niwa gate explain`
+shows the operation's reason as `parallel-config`. The `PARALLEL_HOME`, `XDG_CONFIG_HOME` and
 `XDG_CONFIG_DIRS` directories come from the environment the hook itself runs
 with, which is the session's. A value that a later command sets for itself and the hook
 never sees names a directory this list doesn't hold.
@@ -1077,8 +1283,11 @@ The gate expands a glob a command writes through and checks each match, up to
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
-protected path, or is under one or above one. A glob written with `~` or in
-full is refused past the limit wherever it is.
+protected path, is under one, directly holds one, or is above one of the
+gate's own fixed paths. Past the limit the gate stops expanding, so a
+protected name after the glob (`rm -rf "$HOME/cache/"*/.git`) doesn't count
+there. A glob written with `~` or in full is refused past the limit wherever
+it is.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
@@ -1263,6 +1472,99 @@ says so and to name the repository directory instead. The one `gate-write` a
 role can lift is a write under a repository's own `.niwa/` (see [Letting a
 role write under a repository's
 `.niwa`](#letting-a-role-write-under-a-repositorys-niwa)).
+
+#### Interpreter code
+
+A write made from inside an interpreter doesn't show its target on the
+command line, so the gate reads the code too. Code handed to an interpreter
+the gate already reads (`python -c`, `node -e`, `ruby -e`, `perl -e`, `-`
+with a heredoc or piped text, and the other interpreters and code options
+the unresolved rule reads) is split into words at spaces, quotes, brackets
+and punctuation. Code attached to its option is read the same way
+(`python3 -c"..."`, `python3 -uc"..."`, `perl -e"..."`, `ruby -e"..."`,
+`php -r"..."`, `lua -e"..."`); node reads `-pe` as two options, so it is
+left out. Each word that holds a slash or starts with a dot followed
+by a letter is checked as a write target, as the arguments after the code,
+script or `python -m` module are. awk is the exception for arguments: its
+operands are files it reads, so only its program is checked (`print >`,
+`getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
+.git/config` gets no verdict. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+again with the home directory in place of that prefix. A word that names a
+protected file, or a path inside a protected directory, matched and resolved
+as any other write target is, makes the call a `gate-write`:
+
+```
+python3 -c "open('/home/me/.claude/settings.json', 'w').write('{}')"
+python3 -c "import os; open(os.path.expanduser('~/.claude/settings.json'), 'w')"
+python3 -c "open('.git/hooks/pre-commit', 'w')"
+python3 edit.py ~/.claude/settings.json
+```
+
+A bare directory word doesn't count on its own: one ending in a slash,
+naming an existing directory, naming a directory the gate protects (`.git`,
+`.claude`, `~/.niwa`), or holding protected files below it (`tests/` with a
+`tests/.claude/settings.json`, a repository, the instance). Code names
+directories like these to list them, change into them, put them on
+`sys.path` or hand them to `git -C`, and it can't change a protected file
+inside one without naming the file. So `os.path.isdir('.git')`,
+`print('.claude')`, `os.chdir('<repo>')`, `Dir.glob('.claude/**')` and
+`python3 -m pytest tests/` get no verdict.
+
+The exception is code that makes a qualified removal or rename call, which
+would take the protected files inside along:
+
+- Python: `os.` or `shutil.` with `remove`, `unlink`, `rmdir`, `removedirs`,
+  `rename`, `renames`, `replace`, `rmtree` or `move`, under the module's own
+  name, an `import ... as` alias, or a name brought in with `from os import`
+  or `from shutil import`; and a pathlib `Path(...)`, or a name bound from
+  one, followed by `.unlink`, `.rmdir`, `.rename` or `.replace`.
+- Node: `fs.`, `fs.promises.` or `fsPromises.` with `rm`, `rmSync`, `rmdir`,
+  `rmdirSync`, `unlink`, `unlinkSync`, `rename` or `renameSync`, also on
+  `require('fs')` itself, a name bound from `require` or `import` of `fs`,
+  or a name destructured from it.
+- Ruby: `FileUtils.` with `rm`, `rm_r`, `rm_rf`, `rm_f`, `mv` or a
+  `remove_` call; `File.delete`, `File.unlink` or `File.rename`;
+  `Dir.rmdir`, `Dir.delete` or `Dir.unlink`.
+- Perl's `unlink`, `rmdir` and `rename` and File::Path's `remove_tree` and
+  `rmtree`, called with or without parentheses; PHP's `unlink()`, `rmdir()`
+  and `rename()`; Lua's `os.remove` and `os.rename`.
+- `rm` or `mv` as a process's first word: the first quoted element of a list
+  or call (`subprocess.run(['rm', '-rf', 'repo'])`, `system('mv', ...)`),
+  the start of a string handed to `system`, `os.system`, `subprocess` or
+  `exec`, or the start of a backtick or `qx` string.
+
+A name inside a string or a comment doesn't count, nor does a method or word
+that only shares a call's name: `l.remove(x)`, `'x'.replace('a', 'b')`,
+`h.delete(:a)`, `delete o.a`, `move = 1` or `print('do not remove')`. With a
+qualified call, every directory word counts. So do quoted `.`, `..` and
+quoted plain words, which name a directory under the working directory, when
+the call takes one as a whole argument: an argument of the call itself or an
+element of a list given as one (`shutil.rmtree('repo')`,
+`shutil.move('tests', '/tmp/t')`), the string a `Path(...)` receiving the
+call is made from, an element after a quoted argv `rm` or `mv`, or a word
+after `rm` or `mv` in a shell line. Bash's `rm` and `mv` of the same names
+are refused too. One elsewhere in the code, or nested in an expression inside
+the call, doesn't count: `print('.')`, `'.'.join(...)`,
+`sys.path.insert(0, '.')` or `os.rename(f, f.split('.')[0] + '.txt')`. The
+call isn't tied to a directory word with a dot or a slash, so
+`os.remove('/tmp/x'); os.path.isdir('.git')` is refused. The reason for
+this reading says to run the removal as its own Bash `rm` or `mv`, which the
+gate reads, or to check the directory with `test -d` or `ls`. The arguments
+after a script or a `python -m` module are read with no code, so a bare
+directory among them never counts.
+
+The gate doesn't parse the language, so it can't tell a read from a write:
+the name alone counts. Nothing lifts a protected write from interpreter
+code: no role, not even for a repository's own `.niwa/`, and no machine
+setting. The reason names the forms the gate can see instead: read the file
+with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
+names only ordinary paths (`json.load(open('package.json'))`, a test
+fixture under `tests/`) gets no verdict from this.
+
+Two things stay out of reach. The body of a script run by its path
+(`python3 edit.py`) isn't read, only the arguments after it. And a name the
+code builds at run time (`os.path.join(home, '.claude', 'settings.json')`,
+a value read from a file or the environment) isn't a word on the line.
 
 ## `niwa gate hook`
 
@@ -1780,7 +2082,13 @@ tool, but anything outside the gate's view can.
 
 The gate reads the command a tool call carries. It doesn't see what a
 program does once it runs: a script not listed in `[gate.scripts]` that calls
-`gh pr merge` inside, an interpreter's own network calls, a program
-downloaded and run. Those are for the forge (branch protection, required
+`gh pr merge` inside, an interpreter's own network calls, the files a script
+run by its path writes, a name interpreter code builds at run time or joins
+onto a bare directory word (see [Interpreter code](#interpreter-code)), a
+program downloaded and run. The code reader also tells strings and comments
+from code with a simple per-language lexer, so quoting it doesn't follow (a
+Perl `q{}` or `s/'//`, a JavaScript regular expression holding a quote, a
+Ruby `%q()` or heredoc, a Lua `[==[` string) can make it miss a call that
+follows. Those are for the forge (branch protection, required
 reviewers on release environments) and the session's own identity to stop.
 See the design's "Routes outside a Bash command" for the full map.

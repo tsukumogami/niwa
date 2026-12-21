@@ -48,7 +48,7 @@ func TestReap_AFailedMappingWriteStillReachesTheLimit(t *testing.T) {
 	appendOnReapConfig(t, root, `command = "echo run >> '`+logPath+`'; exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 2})
 	dir := readOnlySessionsDir(t, root)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestReap_AHeldCountReturnsToTheMapping(t *testing.T) {
 	appendOnReapConfig(t, root, `command = "exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
 	dir := readOnlySessionsDir(t, root)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestReap_AFreshMappingIgnoresAnOldHeldCount(t *testing.T) {
 	appendOnReapConfig(t, root, `command = "echo run >> '`+logPath+`'; exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 1})
 	dir := readOnlySessionsDir(t, root)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	// The tenth failed run gives up, can't drop the mapping, and holds the
 	// limit for it.
@@ -178,7 +178,7 @@ func TestReap_ASucceededRunRemovesTheHeldCount(t *testing.T) {
 	appendOnReapConfig(t, root, `command = "[ -e '`+flag+`' ]"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
 	dir := readOnlySessionsDir(t, root)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
 		t.Fatal(err)

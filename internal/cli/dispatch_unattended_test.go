@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -114,6 +115,9 @@ func TestDispatchUnattended_RefusesWhatItCantHold(t *testing.T) {
 	for name, ask := range map[string]func(){
 		"--role":  func() { dispatchRoles = []string{"coordinator"} },
 		"--grant": func() { dispatchGrants = []string{"merge-pr"} },
+		// supervised is r8aExample's level ceiling, so only the missing
+		// terminal refuses it.
+		"--level supervised": func() { dispatchLevel, dispatchLevelSet = "supervised", true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, f, _ := unattendedDispatch(t, "")
@@ -127,6 +131,61 @@ func TestDispatchUnattended_RefusesWhatItCantHold(t *testing.T) {
 				t.Errorf("the refused dispatch provisioned an instance")
 			}
 		})
+	}
+}
+
+// TestDispatchUnattended_StrictLevelRuns: asking for the level such a
+// dispatch holds anyway is no refusal.
+func TestDispatchUnattended_StrictLevelRuns(t *testing.T) {
+	_, f, _ := unattendedDispatch(t, "")
+	dispatchLevel, dispatchLevelSet = "strict", true
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("--level strict was refused: %v\n%s", err, stderr)
+	}
+	if rec := readRecord(t, f); rec.Level != authority.Strict {
+		t.Errorf("level = %s, want strict", rec.Level)
+	}
+}
+
+// TestDispatchUnattended_RefusesAToolServer: a tool server the workspace
+// declares and the developer approved is still refused by name, before
+// anything exists, and the refusal names the setting.
+func TestDispatchUnattended_RefusesAToolServer(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, twoServerWorkspace, "")
+	approveBoth(t)
+	plainTerminalEnv(t)
+	t.Setenv(config.CallerKeyEnv, "")
+	noTerminal(t)
+	unattendedMachine(t, "")
+	chdir(t, root)
+	dispatchMCPServers = []string{"s1"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil {
+		t.Fatalf("the dispatch launched with --mcp-server s1\n%s", stderr)
+	}
+	wantNamesTheSetting(t, err.Error(), `"dispatch"`)
+	if f.provisionCalled != 0 || f.launchCalled != 0 {
+		t.Errorf("the refused dispatch provisioned %d and launched %d times", f.provisionCalled, f.launchCalled)
+	}
+}
+
+// TestDispatchUnattended_PassOnStaysThePersons: the setting makes such a
+// dispatch hold what a person's does, but giving the pass-on right still
+// takes a person at a terminal, so --pass-on is refused as from any caller
+// niwa can't place.
+func TestDispatchUnattended_PassOnStaysThePersons(t *testing.T) {
+	_, f, _ := unattendedDispatch(t, dispatchListed)
+	dispatchPassOn = []string{"merge-pr"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil {
+		t.Fatalf("the dispatch gave the pass-on right\n%s", stderr)
+	}
+	if !strings.Contains(err.Error(), clidoc.ReasonCallerUnplaced) {
+		t.Errorf("refusal %q, want caller-unplaced", err)
+	}
+	if f.provisionCalled != 0 || f.launchCalled != 0 {
+		t.Errorf("the refused dispatch provisioned %d and launched %d times", f.provisionCalled, f.launchCalled)
 	}
 }
 

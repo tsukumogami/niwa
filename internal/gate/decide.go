@@ -517,23 +517,39 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		}
 	case op.Kind == shellops.GateWrite:
 		it.sev, it.rule, it.why = sevDeny, RuleGateWrite, reasonGateWrite
+		lift := niwaLift
+		if op.Reason == ReasonParallelConfig {
+			// GNU parallel's configuration under the hook's home, which a
+			// held role's ~/ entry may lift (homeLiftPath).
+			lift = parallelLift
+		}
 		switch {
 		case op.Reason == ReasonWakeFiles:
 			it.why = reasonWakeWrite
-		case op.Reason == ReasonParallelConfig:
+		case op.Reason == ReasonParallelConfig && op.LiftStop == "" && len(op.LiftFull) == 0 && len(op.LiftPaths) == 0:
 			it.why = reasonParallelConfig
 		case op.Reason == ReasonPathSpace:
 			it.why = reasonGateWriteSpace
+		case op.Reason == ReasonParallelName:
+			it.why = reasonParallelName
+		case shellops.IsInterpreterVia(op.Via):
+			// Before any role lift: the code may read the file as well
+			// as write it, and no role's entry names interpreter code.
+			it.why = reasonGateWriteInterpreter
+			if op.Via == shellops.ViaInterpreterRemoval {
+				it.why = reasonGateWriteInterpreterRemoval
+			}
 		case op.Encloses:
 			it.why = reasonGateWriteEncloses
 		case op.LiftStop != "":
-			it.why = "gate-write: " + op.LiftStop + reasonGateWriteStopped
+			it.why = lift.stopped(op.LiftStop)
 		case len(op.LiftFull) > 0:
-			it.decide = fullPathDecide(op)
+			it.decide = fullPathDecide(op, lift)
 		case len(op.LiftPaths) > 0:
-			// Protected only by a repository's .niwa directory: a held
-			// role's writes entry naming it lets it through.
-			it.decide = gateWriteDecide(it, op)
+			// Protected only by a repository's .niwa directory, or as
+			// parallel's configuration under home: a held role's writes
+			// entry naming it lets it through.
+			it.decide = gateWriteDecide(it, op, lift)
 		}
 	default:
 		d, ok := p.mapping(op.Kind)

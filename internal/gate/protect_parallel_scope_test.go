@@ -92,22 +92,28 @@ func TestParallelNamesInARepoAreNotProtected(t *testing.T) {
 }
 
 // A write protected only because it reaches parallel's configuration has its
-// own operation reason and text, not the gate's-own-files one.
+// own operation reason and text, not the gate's-own-files one. Under the
+// hook's home, where a role's ~/ entry may lift it, the text names the key
+// that would, and a glob there says to name the files; elsewhere it says
+// nothing lifts it.
 func TestParallelConfigReason(t *testing.T) {
 	env, inst := protectFixture(t)
 	repo := filepath.Join(inst, "repo")
 	writeFile(t, filepath.Join(env.Home, ".parallel", "config"), "\n")
+	nothing := []string{"GNU parallel's configuration", "later parallel runs", "a person changes it from a terminal", "nothing lifts it for a session"}
+	liftable := []string{"GNU parallel's configuration", "later parallel run", "[authority.roles.<name>] writes"}
 	for _, c := range []struct {
 		cmd      string
 		parallel bool
+		want     []string
 	}{
-		{"echo x > " + filepath.Join(env.Home, ".parallel", "config"), true},
-		{"rm -rf " + filepath.Join(env.Home, ".parallel"), true},
-		{"rm " + filepath.Join(env.Home, ".parallel") + "/*", true},
-		{`cd "$D" && echo x > .parallel/config`, true},
-		{"cp x /etc", true},
-		{"echo x > " + filepath.Join(env.Home, ".gitconfig"), false},
-		{"rm -rf " + env.Home, false},
+		{"echo x > " + filepath.Join(env.Home, ".parallel", "config"), true, liftable},
+		{"rm -rf " + filepath.Join(env.Home, ".parallel"), true, liftable},
+		{"rm " + filepath.Join(env.Home, ".parallel") + "/*", true, []string{"a glob (name the files)"}},
+		{`cd "$D" && echo x > .parallel/config`, true, nothing},
+		{"cp x /etc", true, nothing},
+		{"echo x > " + filepath.Join(env.Home, ".gitconfig"), false, nil},
+		{"rm -rf " + env.Home, false, nil},
 	} {
 		ops := gateWrites(c.cmd, repo, env)
 		if len(ops) == 0 {
@@ -119,18 +125,16 @@ func TestParallelConfigReason(t *testing.T) {
 		if got := ops[0].Reason == "parallel-config"; got != c.parallel {
 			t.Errorf("%s: operation reason %q, want parallel-config %v", c.cmd, ops[0].Reason, c.parallel)
 		}
-		if got := strings.Contains(v.Reason, "GNU parallel's configuration"); got != c.parallel {
-			t.Errorf("%s: reason %q, want it to name GNU parallel's configuration: %v", c.cmd, v.Reason, c.parallel)
+		if !c.parallel && strings.Contains(v.Reason, "GNU parallel's configuration") {
+			t.Errorf("%s: reason %q names GNU parallel's configuration", c.cmd, v.Reason)
 		}
-		if c.parallel {
-			for _, want := range []string{"later parallel runs", "a person changes it from a terminal", "nothing lifts it for a session"} {
-				if !strings.Contains(v.Reason, want) {
-					t.Errorf("%s: reason %q doesn't say %q", c.cmd, v.Reason, want)
-				}
+		for _, want := range c.want {
+			if !strings.Contains(v.Reason, want) {
+				t.Errorf("%s: reason %q doesn't say %q", c.cmd, v.Reason, want)
 			}
-			if strings.Contains(v.Reason, "the gate's own files") {
-				t.Errorf("%s: reason %q names the gate's own files", c.cmd, v.Reason)
-			}
+		}
+		if c.parallel && strings.Contains(v.Reason, "the gate's own files") {
+			t.Errorf("%s: reason %q names the gate's own files", c.cmd, v.Reason)
 		}
 	}
 }

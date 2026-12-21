@@ -149,6 +149,53 @@ var alertCases = []struct {
 		f.refusalState = retaskBusy
 		f.keptUp = true
 	}},
+	{observe.WakeAlertAttachedOverdue, attachHoldSince.Format(time.RFC3339), func(t *testing.T, f *wakePassFixture) {
+		writeAttachOverdue(t, f, wakeReasonAttachedOverdue, attachHoldSince)
+	}},
+	{observe.WakeAlertAttachUnknownOverdue, attachHoldSince.Format(time.RFC3339), func(t *testing.T, f *wakePassFixture) {
+		writeAttachOverdue(t, f, wakeReasonAttachUnknownOverdue, attachHoldSince)
+	}},
+}
+
+var attachHoldSince = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+
+// writeAttachOverdue leaves an attach overdue hold that began at since, and
+// has the pass refuse the session as busy so the record stands as written.
+func writeAttachOverdue(t *testing.T, f *wakePassFixture, reason string, since time.Time) {
+	t.Helper()
+	writePassRecord(t, f, answerTestSession, wake.Record{WaitID: passWait, State: wake.StateHeld, Reason: reason, Met: []string{"time"}, HeldSince: &since})
+	f.refusal = errors.New("the session is busy")
+	f.refusalState = retaskBusy
+}
+
+// An attach overdue alert goes out once per hold: passes over the same hold
+// send nothing more, and a later hold for the same wait, with a new
+// held_since, sends one more.
+func TestWakeAlertAttachOverdueOncePerHold(t *testing.T) {
+	for _, reason := range []string{wakeReasonAttachedOverdue, wakeReasonAttachUnknownOverdue} {
+		t.Run(reason, func(t *testing.T) {
+			f := newAlertPassFixture(t)
+			rec := &alertRecorder{}
+			rec.install(t)
+			setWakeAlertRoute(t, f.home)
+			writeAttachOverdue(t, f, reason, attachHoldSince)
+			f.run(t)
+			f.run(t)
+			if n := len(rec.sent()); n != 1 {
+				t.Fatalf("%d alerts over one hold, want 1", n)
+			}
+			writeAttachOverdue(t, f, reason, attachHoldSince.Add(time.Hour))
+			f.run(t)
+			f.run(t)
+			sent := rec.sent()
+			if len(sent) != 2 {
+				t.Fatalf("%d alerts after a later hold, want 2", len(sent))
+			}
+			if sent[1].Title != sent[0].Title {
+				t.Errorf("the later hold's alert = %q, want the same kind as %q", sent[1].Title, sent[0].Title)
+			}
+		})
+	}
 }
 
 // Each kind is sent once, after the pass's deliveries, withheld and naming
@@ -208,9 +255,11 @@ func TestWakeAlertEachKindOnce(t *testing.T) {
 func TestWakeAlertSwitchOffSendsOnlyALostWake(t *testing.T) {
 	since := time.Now().Add(-7 * time.Minute).UTC()
 	off := map[string]wake.Record{
-		observe.WakeAlertRunningOverdue: {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonRunningOverdue, Met: []string{"time"}, HeldSince: &since},
-		observe.WakeAlertKeptUpOverdue:  {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonKeptUpOverdue, Met: []string{"time"}, HeldSince: &since},
-		observe.WakeAlertWakeLimit:      {WaitID: "w-0", State: wake.StateHeld, Reason: wakeReasonWakeLimit, Wakes: wakeLimit, WakesSince: &wakeLimitSince, HeldSince: &since},
+		observe.WakeAlertRunningOverdue:       {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonRunningOverdue, Met: []string{"time"}, HeldSince: &since},
+		observe.WakeAlertKeptUpOverdue:        {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonKeptUpOverdue, Met: []string{"time"}, HeldSince: &since},
+		observe.WakeAlertAttachedOverdue:      {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonAttachedOverdue, Met: []string{"time"}, HeldSince: &since},
+		observe.WakeAlertAttachUnknownOverdue: {WaitID: passWait, State: wake.StateHeld, Reason: wakeReasonAttachUnknownOverdue, Met: []string{"time"}, HeldSince: &since},
+		observe.WakeAlertWakeLimit:            {WaitID: "w-0", State: wake.StateHeld, Reason: wakeReasonWakeLimit, Wakes: wakeLimit, WakesSince: &wakeLimitSince, HeldSince: &since},
 	}
 	for kind, r := range off {
 		t.Run(kind, func(t *testing.T) {

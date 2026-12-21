@@ -1125,9 +1125,10 @@ reads niwa's stores, never the instance.
 
 **Refusal words**, added to `niwa.refusal/v1` and `internal/clidoc`:
 `caller-in-staged-instance`, `caller-niwa-run`, `caller-not-person`,
-`confirmation-declined`, `draft-invalid`, `draft-unsafe-path`,
-`draft-not-current`, `digest-mismatch`, `pr-moved`, `comment-off-diff`,
-`already-posted`, `send-in-progress`, `post-record-unwritten`,
+`confirmation-declined`, `draft-missing`, `draft-invalid`,
+`draft-unsafe-path`, `draft-not-current`, `digest-mismatch`, `pr-moved`,
+`comment-off-diff`, `already-posted`, `send-in-progress`,
+`post-record-unwritten`,
 `text-holds-secret`, `account-changed`, `fence-unavailable`,
 `posting-off`.
 

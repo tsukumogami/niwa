@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -14,9 +15,18 @@ import (
 // while the sessions it dispatched still name the old one as their parent
 // session. Each lineage entry names the dispatch that started its session's
 // dispatcher as parent_dispatch, and that link is followed only when niwa
-// verified it: source keyed or observed. A link the dispatcher only claimed
-// (handed, mapped, unverified), and a lineage entry that is missing,
-// unreadable or of a later version, is never followed.
+// verified it: source keyed or observed, or handed in the one case below. Any
+// other link the dispatcher only claimed (handed, mapped, unverified), and a
+// lineage entry that is missing, unreadable or of a later version, is never
+// followed.
+//
+// A handed parent dispatch is followed when niwa verified the dispatching
+// session by its caller key and that session's own mapping names the same
+// dispatch (handedByKeyedSession): the anchor then only repeats what the key
+// verified. Dispatch applies the same rule when it writes an entry and marks
+// the link keyed (lineage.resolveParentDispatch), so only an entry from an
+// older dispatch needs it here. Change the two together. No entry is
+// rewritten.
 //
 // The links are read from every lineage entry in the store, not only from
 // the entries of mapped sessions. A reap removes a session's mapping when it
@@ -60,9 +70,41 @@ type Links struct {
 	linkedDispatch map[string]bool
 }
 
-// followedSource reports whether a parent link with this source is followed.
+// followedSource reports whether a parent link is followed on its source
+// alone. A handed link isn't, and handedByKeyedSession covers the one that is
+// followed anyway.
 func followedSource(source string) bool {
 	return source == linksource.Keyed || source == linksource.Observed
+}
+
+// handedByKeyedSession reports whether e's handed parent dispatch is the
+// dispatch of the session whose caller key niwa matched when e was written:
+// e's parent session is keyed, and the mapping filed under that session is
+// its own, was written by dispatch with a caller key hash, and names the
+// parent dispatch. The entry alone is never enough, and a mapping that is
+// missing, can't be read or names another session is no match. A resumed
+// session's mapping is filed under its new id, so its older workers don't
+// match either.
+//
+// The mapping is read as it is now, not as it was when e was written. The
+// rule relies on a session's mapping keeping the dispatch id dispatch gave
+// it, and no known path changes one: resume writes the same id again. But
+// two writes file a mapping under the session id the capture returned
+// without checking for another dispatch's mapping there: dispatch's own in
+// internal/cli/dispatch.go, and resume's after its capture
+// (writeResumedMappingFunc in internal/cli/resume.go). See issue #1420. A
+// change that lets a mapping's dispatch id change has to change this rule
+// too.
+func handedByKeyedSession(root string, e lineage.Entry) bool {
+	if e.ParentDispatch.Source != linksource.Handed || e.ParentSession.Source != linksource.Keyed ||
+		!authority.ValidDispatchID(e.ParentDispatch.ID) {
+		return false
+	}
+	m, err := workspace.ReadSessionMapping(root, e.ParentSession.ID)
+	return err == nil && m.SessionID == e.ParentSession.ID &&
+		m.Origin == workspace.MappingOriginDispatch &&
+		keyPattern.MatchString(m.CallerKeySHA256) &&
+		m.DispatchID == e.ParentDispatch.ID
 }
 
 // ReadLinks reads root's session mappings and every lineage entry. An error
@@ -99,7 +141,7 @@ func ReadLinks(root string) (Links, error) {
 		if parent.ID != "" && !authority.ValidDispatchID(parent.ID) {
 			continue
 		}
-		if parent.ID == "" || !followedSource(parent.Source) {
+		if parent.ID == "" || (!followedSource(parent.Source) && !handedByKeyedSession(root, r.Entry.Parsed.Entry)) {
 			unlinked = append(unlinked, candidate{r.DispatchID, parent.ID})
 			continue
 		}

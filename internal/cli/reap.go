@@ -173,7 +173,9 @@ fails keeps the instance too. Every claude call runs from an empty directory
 under ~/.niwa.
 
 An instance that passes is checked again right before it goes: reap reads
-its session, its processes and every repository again, marks the instance
+its session, its processes and every repository again, compares its records
+under .niwa with what was there before it was judged (so a keep record
+before_remove wrote keeps it), marks the instance
 as being removed in its own .niwa/instance.json, and repeats the process,
 repository, ref and record checks. Anything that changed in between puts the
 marker back and keeps the instance with "changed during the pass" and what

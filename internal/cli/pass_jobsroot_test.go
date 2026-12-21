@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,11 +14,16 @@ import (
 
 // configDirHome sets HOME to one scratch directory and CLAUDE_CONFIG_DIR to
 // another, and returns both, so a test can tell which jobs root a pass read.
+// The jobs root under the config directory exists, as it does once Claude
+// Code has run there: a missing one keeps every unit (#1409).
 func configDirHome(t *testing.T) (home, cfg string) {
 	t.Helper()
 	home, cfg = canonicalTempDir(t), canonicalTempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv(removal.ConfigDirVar, cfg)
+	if err := os.Mkdir(filepath.Join(cfg, "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	return home, cfg
 }
 

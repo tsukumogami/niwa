@@ -31,6 +31,15 @@ type classifier struct {
 	// positional parameter nothing binds, or a variable read fills, stands
 	// for the matched file.
 	probing bool
+	// ownCopy, in a probe, says parallel's command as written is a copy of
+	// each input under its own name (parallelLine.ownCopy). ownName, while
+	// a probe's cp records its destination, says this cp is that copy.
+	ownCopy bool
+	ownName bool
+	// copyRedefined: text on the line defines or exports a function named
+	// cp or gcp (redefinesCopy), so no command parallel runs is taken for
+	// that copy.
+	copyRedefined bool
 	// probeRead are the names read filled in a probe, or that copy the
 	// match, each with the scope it was filled in. probeHold counts the
 	// statements being walked that may not run, or not in that scope
@@ -93,6 +102,9 @@ type classifier struct {
 	// for text a shell runs as written, leaves it as it was. Every help
 	// shortcut must check it, a new one included.
 	noHelp bool
+	// argv0Given: the command being dispatched is run by exec or env with
+	// an option that may give it another name (exec -a).
+	argv0Given bool
 	// expanded counts the bytes the walk has built so far; the
 	// MaxExpansion comment lists what is charged.
 	expanded int
@@ -225,10 +237,10 @@ func (c *classifier) result() Result {
 		Operations: c.ops,
 		Commands:   dedupe(c.cmds, commandKey),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
-			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar)
+			return x.Path + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.HomeVar) + "|" + x.NameIn + "|" + x.Name + "|" + strconv.FormatBool(x.NameOwn) + "|" + x.NameSuffix
 		}),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
-			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete)
+			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
 		}),
 	}
 }
@@ -602,6 +614,20 @@ type scope struct {
 	// HOME. walkCall clears it once they are applied, so a write by what the
 	// command then runs (eval text) reaches the line.
 	prefixEnv bool
+	// parallelSet: the line wrote a PARALLEL or PARALLEL_ variable, which
+	// GNU parallel may read whether the write exported it or not (an
+	// inherited exported name stays exported). Set up the chain like
+	// ghMoved.
+	parallelSet bool
+	// elsewhere: something other than a plain cd may have moved what runs
+	// here: a cd -P, pushd or popd, parallel's --wd, or a program that can
+	// run its command in another directory (staysPut). dir is then only
+	// where the line's plain cds lead, which addWrite notes for namedWrites.
+	// A plain cd to an absolute directory clears it.
+	elsewhere bool
+	// physical: the line set the shell's physical option, so a cd goes up
+	// from where a link leads without -P too.
+	physical bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -677,6 +703,17 @@ func (s *scope) noteWrite(name string) {
 			}
 		}
 	}
+	if s != nil && (name == "" || parallelVar(name)) {
+		for p := s; p != nil; p = p.up {
+			p.parallelSet = true
+		}
+	}
+}
+
+// parallelVar reports whether name is one GNU parallel reads from its
+// environment by its prefix: PARALLEL itself and every PARALLEL_ name.
+func parallelVar(name string) bool {
+	return name == "PARALLEL" || strings.HasPrefix(name, "PARALLEL_")
 }
 
 // noteEnvSource records a sourced file that only sets the environment
@@ -715,6 +752,7 @@ func (s *scope) here() dirState {
 
 func (s *scope) goTo(d dirState) {
 	s.dir, s.dirKnown, s.sourced = d.dir, d.known, d.sourced
+	s.elsewhere = true
 }
 
 // goBack is a cd -, cd ~- or popd to d, a directory the line was in. One
@@ -854,6 +892,9 @@ func (s *scope) clone() *scope {
 		stackBroken:  s.stackBroken,
 		stackWritten: s.stackWritten,
 		posFrom:      s.posFrom,
+		parallelSet:  s.parallelSet,
+		elsewhere:    s.elsewhere,
+		physical:     s.physical,
 		up:           s,
 	}
 	for k := range s.exported {
@@ -960,6 +1001,9 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 				c.firstCalls[call] = true
 			}
 		}
+		// Read before the walk, so a definition anywhere in the text counts,
+		// before or after the parallel line, as it may in a loop.
+		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
 		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
@@ -1141,6 +1185,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.tildeUnresolved(sc, pickVia(via, info.via))
 				} else if info.literal && v != "" {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
+				} else if info.glob {
+					c.braceRedirect(r.Word, sc, via)
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
@@ -1463,18 +1509,17 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 		}
 		c.fillGlobs(sub.cmds, held)
 	}
-	writes := sub.writesMatch()
-	if lost && (writes || slices.ContainsFunc(sub.cmds, globsMatch)) {
+	writes := sub.matchInputs()
+	if lost && (writes.any() || slices.ContainsFunc(sub.cmds, globsMatch)) {
 		c.lostRead = true
 	}
-	if !writes {
-		return
-	}
-	for _, it := range items {
-		if it.literal || it.glob {
-			c.addWrite(it.val, sc, via)
+	c.addInputs(writes, func() {
+		for _, it := range items {
+			if it.literal || it.glob {
+				c.addWrite(it.val, sc, via)
+			}
 		}
-	}
+	})
 }
 
 // unmodelled marks a syntax node or word part the walker has no case for:
@@ -2771,6 +2816,21 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	return out
 }
 
+// braceRedirect records the words a brace expansion makes of a redirect's
+// target: zsh writes to each of them (> {a,b}), where bash refuses the line.
+func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
+	if v, active, _ := c.wordParts(w, sc); !hasBraceExpansion(v, active) {
+		return
+	}
+	for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
+		if a.tilde {
+			c.tildeUnresolved(sc, pickVia(via, a.via))
+		} else if a.literal && a.val != "" {
+			c.addContentWrite(a.val, sc, pickVia(via, a.via))
+		}
+	}
+}
+
 // splitFields splits v at active blanks, as bash's word splitting does with
 // the default IFS, dropping empty fields.
 func splitFields(v string, active []bool) []braceAlt {
@@ -2820,7 +2880,13 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 			if a.s == "" && !c.zsh {
 				continue // bash drops an empty word; zsh keeps it
 			}
-			out = append(out, finishArg(a.s, a.active, info, c.zsh))
+			own := info
+			if !c.tripped && !strings.Contains(a.s, NonLiteral) {
+				// What isn't known is in another alternative: in
+				// {a,"$x"} the shell still makes the word a.
+				own.literal = true
+			}
+			out = append(out, finishArg(a.s, a.active, own, c.zsh))
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false

@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -188,7 +189,10 @@ func inWakeTree(cs []string) bool {
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. One only $HOME gave (WriteTarget.HomeVar)
 // counts past the bounds only where the directory it is in is a protected
-// path, under one or above one. A target's relative path resolves against
+// path, is under one, directly holds one, or is above one of the gate's own
+// fixed paths (ProtectedWrite on globBase). A protected name after the glob
+// doesn't count there, since expandGlobPath returns no matches once it is
+// over. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
 // Dir is unknown is matched by pattern only. line reads the line ws came from
 // for a role's lift (shellops.LiftLine); it is asked at most once, and only
@@ -196,10 +200,17 @@ func inWakeTree(cs []string) bool {
 // existing directory, whose refusal may say to name the file instead. An
 // operation a role can lift then carries the lift paths of every path the
 // line's command writes, not only its own, and one only a .. or a link on the
-// way keeps from a lift carries them as LiftFull. No role lifts a glob.
+// way keeps from a lift carries them as LiftFull. No role lifts a glob. A
+// target with a NameIn counts only where a write to that directory would touch
+// a protected path, or the directory's place isn't known.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
+	ws, named := countedNames(ws, &env)
 	all := sync.OnceValue(func() lineLift {
+		if line == nil {
+			// No line to read: nothing is lifted.
+			return lineLift{stop: stopOutside}
+		}
 		ts, stop := line()
 		if stop != "" {
 			return lineLift{stop: stop}
@@ -224,12 +235,18 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		default:
 			e.Cwd = ""
 		}
+		if w.Via == shellops.ViaInterpreterCode && !interpreterWordCounts(w.Path, e) {
+			continue
+		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts, full []string
 		stop := ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			if w.Name != "" {
+				matches, e.Cwd = namesIn(w, matches), env.Cwd
+			}
 			for _, m := range matches {
 				if hit {
 					break
@@ -237,7 +254,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				hit = ProtectedWrite(m, e)
 				wakeHit = hit && WakeWrite(m, e)
 				parallelHit = hit && ParallelConfigWrite(m, e)
-				if hit && !wakeHit && !parallelHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
+				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
 			}
@@ -246,7 +263,8 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			wakeHit = hit && WakeWrite(w.Path, e)
 			parallelHit = hit && ParallelConfigWrite(w.Path, e)
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
-			if hit && !wakeHit && !parallelHit && !encloses {
+			// A parallel hit lifts only under the hook's home (homeLiftPath).
+			if hit && !wakeHit && !encloses {
 				own := LiftPath(w.Path, e)
 				asGiven := own != ""
 				if !asGiven && isDir(w.Path, e) {
@@ -285,9 +303,75 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				op.Reason = ReasonWakeFiles
 			case parallelHit:
 				op.Reason = ReasonParallelConfig
+			case named[w] && lifts == nil && full == nil:
+				op.Reason = ReasonParallelName
 			}
 			out = append(out, op)
 		}
+	}
+	return out
+}
+
+// countedNames returns ws without the targets whose name in NameIn is
+// harmless. The directory has to be: its place is known and a write to it
+// touches nothing protected. So does the name, which is where the command
+// copies the input itself there under its own name (NameOwn), as cp <file>
+// out/ does. Otherwise a glob's target is kept, and ResolveWrites judges
+// each name it gives, which are known. A name a find prints is also harmless
+// where it ends in a suffix (NameSuffix) no name protected at any depth ends
+// in; otherwise it may make a .git or a .claude there, and the target is
+// kept as the input. find's filters aren't read. Each directory is asked
+// about once, and a target without a Name, which is the same input whatever
+// the directory, is kept once. named holds the targets kept for their name
+// alone, in a harmless directory, so a refusal can say how to write the name
+// instead.
+func countedNames(ws []shellops.WriteTarget, env *PathEnv) (out []shellops.WriteTarget, named map[shellops.WriteTarget]bool) {
+	if !slices.ContainsFunc(ws, func(w shellops.WriteTarget) bool { return w.NameIn != "" }) {
+		return ws, nil
+	}
+	if env.built == nil {
+		env.built = newAnchors(*env)
+	}
+	harmless, kept := map[string]bool{}, map[shellops.WriteTarget]bool{}
+	named = map[shellops.WriteTarget]bool{}
+	for _, w := range ws {
+		if dir := w.NameIn; dir != "" {
+			dirOK, asked := harmless[dir]
+			if !asked {
+				dirOK = (filepath.IsAbs(dir) || filepath.IsAbs(env.Cwd)) && !ProtectedWrite(dir, *env)
+				harmless[dir] = dirOK
+			}
+			ok := dirOK
+			if w.Name != "" {
+				ok = ok && w.NameOwn
+			} else {
+				ok = ok && (w.NameOwn || safeSuffix(w.NameSuffix))
+				w.NameIn, w.NameOwn, w.NameSuffix = "", false, ""
+			}
+			if ok {
+				continue
+			}
+			if dirOK {
+				named[w] = true
+			}
+			if kept[w] {
+				continue
+			}
+			kept[w] = true
+		}
+		out = append(out, w)
+	}
+	return out, named
+}
+
+// namesIn returns what w, a target with a Name, writes in its NameIn for each
+// of the paths its glob gives.
+func namesIn(w shellops.WriteTarget, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		name := filepath.Base(p)
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		out = append(out, joinRaw(w.NameIn, strings.NewReplacer("{/.}", stem, "{/}", name).Replace(w.Name)))
 	}
 	return out
 }
@@ -318,6 +402,85 @@ func enclosesProtected(p string, env PathEnv) bool {
 		}
 	}
 	return false
+}
+
+// childMark is a path component no protected name matches, put after a
+// directory to ask whether what it holds is protected.
+const childMark = "\x00"
+
+// protectedDirNames are the directories the patterns protect as themselves,
+// whatever they hold.
+var protectedDirNames = []string{fClaude, fGit, fNiwa, fNiwaLaunch, fRecordCopies, fLineage}
+
+// interpreterWordCounts reports whether p, a path word from interpreter code
+// that names no removal or rename call, counts as a write the gate checks:
+// one that names a protected file or a path inside a protected directory
+// (.claude/settings.json, .git/hooks/x, ~/.claude/...). A bare directory
+// word doesn't: one ending in a slash, naming an existing directory, naming
+// a directory the gate protects (.git, .claude, ~/.niwa) or holding
+// protected paths (tests/, a repository, the instance). Code passes such
+// words to listings, chdir, sys.path and git -C far more often than it
+// writes them, and it can't change a protected file inside one without
+// naming the file, or removing or renaming the directory, which
+// ViaInterpreterRemoval covers. A word ProtectedWrite doesn't protect is
+// left to the usual reading.
+func interpreterWordCounts(p string, env PathEnv) bool {
+	if !ProtectedWrite(p, env) {
+		return true
+	}
+	slash := strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.")
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		cs := splitFold(filepath.Clean(p))
+		if holdsProtectedChild(cs) {
+			return true
+		}
+		return !slash && !namesProtectedDir(cs)
+	}
+	a := newAnchors(env)
+	readings := append([]string{written}, resolved...)
+	for _, q := range readings {
+		cs := splitFold(q)
+		if holdsProtectedChild(cs) || a.covers(filepath.Join(filepath.Dir(q), childMark)) {
+			return true
+		}
+	}
+	if slash {
+		return false
+	}
+	for _, q := range readings {
+		if namesProtectedDir(splitFold(q)) || a.covers(filepath.Join(q, childMark)) || a.holdsBelow(q) {
+			return false
+		}
+		if info, err := os.Stat(q); err == nil && info.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsProtectedChild reports whether the folded path cs lies inside a
+// directory whose contents the patterns protect (.claude/hooks, .niwa,
+// .git/hooks, .niwa-launch, ...), read from its parent.
+func holdsProtectedChild(cs []string) bool {
+	if len(cs) == 0 {
+		return false
+	}
+	parent := append(append([]string{}, cs[:len(cs)-1]...), childMark)
+	return patternProtected(parent)
+}
+
+// namesProtectedDir reports whether the folded path cs names a directory
+// the patterns protect: one protected as itself (.claude, .git, .niwa) or
+// one whose contents are (.claude/hooks, .git/hooks).
+func namesProtectedDir(cs []string) bool {
+	if len(cs) == 0 {
+		return false
+	}
+	if slices.Contains(protectedDirNames, cs[len(cs)-1]) {
+		return true
+	}
+	return patternProtected(append(append([]string{}, cs...), childMark))
 }
 
 // inside reports whether q lies in a protected tree or is a protected file
@@ -621,6 +784,10 @@ func newAnchors(env PathEnv) *anchors {
 	// places rather than only the one claudeconfig.Dir would pick.
 	addTree(h, ".claude", "plugins")
 	addTree(h, ".claude", "shell-snapshots")
+	// Claude Code sources the *.sh files under session-env/<session>/ before
+	// each Bash command, so a write there would change how a later command
+	// runs after the gate has decided it.
+	addTree(h, ".claude", "session-env")
 	// Claude Code's per-process session records, which niwa places a
 	// caller by: a planted record would name another session.
 	addTree(h, ".claude", "sessions")
@@ -629,6 +796,7 @@ func newAnchors(env PathEnv) *anchors {
 	// says: both are guarded there too.
 	addTree(env.AccountHome, ".config", "niwa")
 	addTree(env.AccountHome, ".claude", "sessions")
+	addTree(env.AccountHome, ".claude", "session-env")
 	// GNU parallel prepends the options in /etc/parallel/config, in config
 	// in each of its config directories and in ~/.parallelrc to every run,
 	// and -J reads a profile from those directories: words there that
@@ -676,7 +844,7 @@ func newAnchors(env PathEnv) *anchors {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots", "sessions"}, claudeDirs...) {
+		for _, d := range append([]string{"plugins", "shell-snapshots", "session-env", "sessions"}, claudeDirs...) {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")
@@ -809,6 +977,32 @@ func exists(p string) bool {
 	return err == nil
 }
 
+// anyDepthNames are the names patternProtected protects in any directory,
+// alone or with what it protects below them.
+var anyDepthNames = []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"}
+
+// safeSuffix reports whether a name that ends in suffix
+// (WriteTarget.NameSuffix) can't be one of anyDepthNames: the suffix is
+// printable ASCII, so no case folding a file system does can change it, and
+// none of those names ends in it, case ignored as patternProtected ignores
+// it. An empty suffix is never safe.
+func safeSuffix(suffix string) bool {
+	if suffix == "" {
+		return false
+	}
+	for _, r := range suffix {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	for _, n := range anyDepthNames {
+		if len(n) >= len(suffix) && strings.EqualFold(n[len(n)-len(suffix):], suffix) {
+			return false
+		}
+	}
+	return true
+}
+
 // holdsProtected reports whether the existing directory dir directly holds a
 // directory or file the patterns protect, so removing, renaming or
 // replacing dir would take it along.
@@ -817,7 +1011,7 @@ func holdsProtected(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"} {
+	for _, n := range anyDepthNames {
 		if exists(filepath.Join(dir, n)) {
 			return true
 		}

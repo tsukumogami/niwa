@@ -1111,8 +1111,17 @@ What each placement may do:
 - An identified agent acts on its own session and on its dispatch subtree:
   the sessions it dispatched through a link niwa verified (a lineage entry
   whose parent source is `keyed` or `observed`), the ones they dispatched,
-  and so on. A `handed`, `mapped` or `unverified` link isn't followed. The
-  walk is over dispatch ids read from every lineage entry, so it goes
+  and so on. A `handed`, `mapped` or `unverified` link isn't followed, with
+  one exception for a worker an older niwa dispatched with `--parent-from`:
+  a `handed` parent dispatch is followed when the entry's parent session is
+  `keyed`, that session has a mapping `niwa dispatch` wrote that holds a
+  caller key hash, and the mapping's dispatch is the one the link names.
+  That is what dispatch checks before it writes such a link as `keyed`
+  today; the entry itself isn't rewritten. If any of it is missing or can't
+  be read, the link isn't followed. The exception doesn't reach the older
+  workers of a manager that has been resumed under a new session id, since
+  the mapping is then filed under that id, or of one whose mapping is gone.
+  The walk is over dispatch ids read from every lineage entry, so it goes
   through a dispatcher that has ended: a reap removes that session's
   mapping but not its lineage entry, and the sessions it dispatched stay in
   the subtree of whoever dispatched it. A dispatch id survives the
@@ -1282,7 +1291,9 @@ stays one. The refusal says niwa holds no verified record of
 which session dispatched it and never matches a dispatcher by process id,
 and sends the command to a person, since the session refused may be the one
 that dispatched it. It says the same for a worker whose only
-link is one its dispatcher claimed (`handed`, `mapped` or `unverified`). A
+link is one its dispatcher claimed (`handed`, `mapped` or `unverified`),
+apart from the `handed` link niwa follows because its session link is
+`keyed` (see [Placing the caller](#placing-the-caller)). A
 worker that does have a verified dispatcher, outside the caller's subtree,
 is refused with "a session above it in its dispatch lineage, or a person
 from a terminal outside any agent session" as who runs the command, since
@@ -1315,11 +1326,14 @@ list of them, and the other guides point here.
   above it for the walk to find. That process can be placed as a person, and
   can then do whatever a person can: switch a mode a person asked for, lift
   a person's hold, retire outside the agent's subtree, override an over
-  command's answer and arm the watcher. A process that only detaches has no
-  controlling terminal, so it's placed unknown, and its dispatch holds no
-  authority unless `[global] unattended_person_commands` lists `dispatch`.
-  One that also opens a terminal of its own reads as a person at a plain
-  terminal, for dispatch as for the rest.
+  command's answer and arm the watcher. A detached process has no
+  controlling terminal only when it runs in a session of its own: one started
+  with `setsid`, or by a harness that runs each command in its own session.
+  Such a process is placed unknown, and its dispatch holds no authority
+  unless `[global] unattended_person_commands` lists `dispatch`. A process
+  that only backgrounds itself keeps whatever controlling terminal its
+  session has, and one that makes a terminal its controlling one gets one; either
+  reads as a person at a plain terminal, for dispatch as for the rest.
 - **Any process can make itself non-dumpable without privilege, so a walk
   reads past it.** Both walks skip a process the kernel withholds from every
   process of the user, because sshd's session process and `systemd --user`
@@ -1347,6 +1361,13 @@ The rest are open by the same user too:
   to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to) is
   the defence, and it sits outside niwa. Running a modified niwa is the same
   class.
+- **Editing the account's machine config from outside the gate**: the gate
+  refuses a session's write to the account home's `.config/niwa`, but a
+  process outside the gate's reach (one the agent started outside its tree,
+  or any other process of the user) can add `dispatch` to `[global]
+  unattended_person_commands` there, and every dispatch with no controlling
+  terminal then holds what a person's does. The write-deny list above is the
+  defence here too.
 - **Commands that check no caller**: `niwa retask` and `niwa resume` don't
   place their caller, so any session can wake or resume any other it can
   name.

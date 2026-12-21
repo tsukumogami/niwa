@@ -149,9 +149,9 @@ func (g *removalGate) check(path string, sessionIDs []string) (allowed bool, rea
 }
 
 // checkEnded is check with the sessions-ended bit the command is told as
-// NIWA_REMOVE_SESSIONS_ENDED. Only reap and retire pass true, and only from
-// their own liveness read (sessionsEnded); every other step goes through
-// check, which passes false.
+// NIWA_REMOVE_SESSIONS_ENDED. Reap, retire, cleanup and destroy pass it, each
+// from its own reading for this removal (sessionsEnded, readSessionsEnded);
+// every other step goes through check, which passes false.
 func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (allowed bool, reason string) {
 	g.lastCouldNotCheck = false
 	if !g.active() {

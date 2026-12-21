@@ -24,7 +24,13 @@ const trimTestSignature = "Signature: 8a477f597d28d172789f06886806bc55"
 // days ago. It returns the fixture and target/'s path.
 func newTrimFixture(t *testing.T) (passFixture, string) {
 	t.Helper()
-	lockTestHome(t)
+	home := lockTestHome(t)
+	// A reap that reads the jobs root under this home finds it empty, so the
+	// unit's session reads as deleted; a missing root would keep the unit
+	// untrimmed (#1409).
+	if err := os.MkdirAll(filepath.Join(home, ".claude", "jobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	f := newPassFixture(t)
 	target := addIdleTarget(t, f.clone, "unpushed-work")
 	return f, target

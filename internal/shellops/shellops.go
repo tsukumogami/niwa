@@ -80,7 +80,24 @@ const (
 	ViaExecSlot      = "exec-slot"      // a string a known command runs (git rebase -x, GIT_SSH_COMMAND, ...)
 	ViaAlias         = "alias"          // an alias defined earlier in the same input
 	ViaNonLiteralDir = "nonliteral-dir" // a file-name match whose directory part isn't literal
+	// ViaInterpreterCode marks a write target named in code handed to an
+	// interpreter, or in an argument after it: the classifier can't tell
+	// whether the code reads or writes it (#1144). The gate counts such a
+	// word only when it names a protected file or a path inside a protected
+	// directory, not a bare directory.
+	ViaInterpreterCode = "interpreter-code"
+	// ViaInterpreterRemoval is ViaInterpreterCode for code that also names a
+	// removal or rename call (rmtree, unlink, rename, FileUtils.rm_rf, ...),
+	// so a bare directory word counts too: removing or renaming the
+	// directory takes the protected files inside it along.
+	ViaInterpreterRemoval = "interpreter-code-removal"
 )
+
+// IsInterpreterVia reports a write target named in interpreter code or an
+// argument after it.
+func IsInterpreterVia(via string) bool {
+	return via == ViaInterpreterCode || via == ViaInterpreterRemoval
+}
 
 // Unresolved reasons, a closed vocabulary.
 const (
@@ -133,11 +150,51 @@ const (
 	// to its list by &&: a file sourced since the pushd may have changed
 	// the stack, say. Joining it, ReasonMovedDir's way out, wouldn't help.
 	ReasonMovedJoined = "moved-joined"
+	// ReasonParallelCode marks a GNU parallel option whose value parallel
+	// runs as code (--filter, --ssh, the compress programs and the rest),
+	// --shebang, which re-runs parallel on a script, and a {= =} string,
+	// which parallel runs as perl.
+	ReasonParallelCode = "parallel-code"
+	// ReasonParallelReplace marks --rpl and --parens, which define replace
+	// strings the walker doesn't read.
+	ReasonParallelReplace = "parallel-replace"
+	// ReasonParallelArgSep marks --arg-sep and --arg-file-sep, which
+	// change the words that start parallel's inputs.
+	ReasonParallelArgSep = "parallel-separator"
+	// ReasonParallelQuoted marks a replace string inside quotes, or after
+	// a backslash, in the shell text parallel runs without -q: the input's
+	// own quoting then meets the template's.
+	ReasonParallelQuoted = "parallel-quoted-replace"
+	// ReasonParallelNames is ReasonParallelQuoted for braces that are only a
+	// replace string if a --header column has their text as its name, on a
+	// line whose names the walker can't read.
+	ReasonParallelNames = "parallel-header-names"
+	// ReasonParallelPath marks a replace string in a path parallel writes
+	// (--results, --joblog, --tmpdir), which each job fills differently.
+	ReasonParallelPath = "parallel-output-path"
+	// ReasonParallelInputs marks a line with more literal ::: inputs, or
+	// more combinations of them, than the walker reads the command with.
+	ReasonParallelInputs = "parallel-inputs"
+	// ReasonParallelWord marks a word of the command the walker can't
+	// read, which may expand to a {= =} string that parallel runs as perl.
+	ReasonParallelWord = "parallel-word"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
 	ReasonUnmodelled = "unmodelled"
 )
+
+// ParallelReason reports whether reason is one a GNU parallel line is
+// unresolved for.
+func ParallelReason(reason string) bool {
+	switch reason {
+	case ReasonParallelOption, ReasonParallelCode, ReasonParallelReplace,
+		ReasonParallelArgSep, ReasonParallelQuoted, ReasonParallelPath,
+		ReasonParallelInputs, ReasonParallelWord, ReasonParallelNames:
+		return true
+	}
+	return false
+}
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
 // time. A literal value never contains this byte: the parser drops NUL from
@@ -258,6 +315,33 @@ type WriteTarget struct {
 	// as the home directory (homevar.go). One the line also names without
 	// $HOME is recorded a second time, without it.
 	HomeVar bool
+	// NameIn, when set, is a directory the command gives an input's name in
+	// (parallel cp {} out/{/}), relative to the line's own directory unless
+	// absolute, and the target counts only where writing in NameIn could
+	// touch a protected path. Only the gate, which reads the filesystem, can
+	// tell. Path is then the input: one a find prints names under, or, with
+	// Name, a glob, where what is written is Name in NameIn for each path the
+	// glob gives, its name in {/}'s place and, without its extension, in
+	// {/.}'s.
+	NameIn string
+	Name   string
+	// NameOwn, set only with NameIn, says the command copies the input
+	// itself into NameIn under its own name: parallel runs cp or gcp with
+	// {} alone as its source and a literal destination ending in /{/}, with
+	// no option that changes the name or the source, and no parallel option
+	// that splits or spreads the input. NameSuffix, set only with NameIn and
+	// no Name, is for a name a find prints, which nobody knows before it
+	// runs: it is the literal text the command writes right after the name
+	// ({/} or {/.}) in its path component, so the name written ends in it.
+	// A path that holds the name twice gives a target for each, and one the
+	// name ends without a suffix gives an empty NameSuffix.
+	NameOwn    bool
+	NameSuffix string
+	// elsewhere, set only in a probe, says a relative Path may not be one in
+	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
+	// destination of a cp that copies the match under its own name.
+	elsewhere bool
+	ownName   bool
 }
 
 // RefTarget is a bare-name git push refspec (git push origin vnext) that may
@@ -269,6 +353,11 @@ type RefTarget struct {
 	Dir    string
 	Delete bool
 	Via    string
+	// ResolvedOnly: the push is one only if the program, another tool that
+	// shares git's file, was renamed out of sight (Options.Identify's stub),
+	// so it counts when the repository says it names a tag and not when the
+	// name can't be looked up.
+	ResolvedOnly bool
 }
 
 // Result is what Classify found.
@@ -318,9 +407,18 @@ type Options struct {
 	// Posting turns on the posting recogniser (comments and reviews).
 	Posting bool
 	// Identify names an unknown command word "gh" or "git" when it resolves
-	// to the same file as the gh or git on PATH, or "" otherwise. Nil
+	// to the same file as the gh or git on PATH, or "" otherwise. stub says
+	// that file is also other tools, which one depending on the name it is
+	// started under, and that the word isn't gh's or git's: its arguments
+	// are then read as that tool's for resolved operations only, unless the
+	// line plainly renames the program (exec -a, env -a, ARGV0). Nil
 	// disables the check. FileIdentify is the standard implementation.
-	Identify func(word string) string
+	Identify func(word string) (tool string, stub bool)
+	// setsArgv0: the line's text names ARGV0, the zsh variable that gives
+	// the next program its name. Classify sets it, so it holds for the
+	// whole line, sub-calls and commands before the assignment in a loop
+	// included.
+	setsArgv0 bool
 	// Cwd is the working directory relative write targets and refs resolve
 	// against.
 	Cwd string
@@ -393,6 +491,7 @@ func Classify(cmd string, opts Options) (res Result) {
 	if len(cmd) > MaxInput {
 		return wholeCatalog(ReasonLimit, opts)
 	}
+	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
 	c := run(opts, nil, func(c *classifier) {
 		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
 	})
@@ -476,13 +575,16 @@ func (c *classifier) inherit(from *classifier) {
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
+	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
+	c.copyRedefined = from.copyRedefined
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
 	c.shiftDefined = c.shiftDefined || sub.shiftDefined
+	c.copyRedefined = c.copyRedefined || sub.copyRedefined
 	if sub.tripped {
 		c.tripped = true
 	}

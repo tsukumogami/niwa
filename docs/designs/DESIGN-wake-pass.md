@@ -123,9 +123,11 @@ These are fixed by the requirements and by rulings already made:
   reason, and owner-facing reads show the session as held, never as armed.
 - **Any wake that stops a session first stays behind the arm.** This is the
   rule agreed with the session watcher. A wake that would have to stop a
-  live session runs only on a host whose acting side is armed. The only such
-  wake this design sends is dialog clearing. A live idle session is never
-  stopped by the wake pass: it waits until its process ends.
+  live session runs only on a host whose acting side is armed. Dialog
+  clearing is such a wake. The one exception is a live idle session with
+  nothing in flight: the owner accepts that stop separately, in the terms
+  `niwa wake on` shows, and it runs only under those terms (see "A live idle
+  session" below). Any other live idle session waits until its process ends.
 - **Limits that stand.** Never wake a session stopped on purpose, one of a
   unit marked over, one whose harness job is gone, or one a person typed in
   within the last 15 minutes. A session is stopped on purpose when its
@@ -231,13 +233,55 @@ oldest-met first, logs the rest `deferred`, and puts them first in the next
 pass, so the bound stretches by one interval for each further eight, and
 the log shows it.
 
-A live idle session is never stopped by the wake pass, on any host. A
-session whose process stays up after its turn may have something running: a
-background shell, a `Monitor`, or a listener such as `koto request watch`.
-`claude stop` kills all of them. A session that declared a wait on
-`{task, time}` would have the very task it waits on killed. So a live idle
-session with a met wait is recorded `held` with reason `running`, by the
-wake's PreStop under the instance lock (Decision 3), and nothing is stopped.
+A session whose process stays up after its turn may have something running:
+a background shell, a `Monitor`, or a listener such as `koto request watch`.
+Claude Code's documentation says background shells and subagents carry over
+a `claude stop` into the resumed session, while a `Monitor` and a subagent's
+own shells stop; niwa hasn't shown that live, so it doesn't count on any of
+it. A session that declared a wait on `{task, time}` could have the very
+task it waits on stopped. A session whose shell keeps it up can be listed
+`shell` rather than `idle`.
+
+**A live idle session.** The wake pass stops a live idle session and resumes
+it with its turn, the way `niwa retask` does, only when all of these hold:
+
+- the switch was turned on under the current terms, which say so (a switch
+  file with older terms keeps the behaviour below, and `niwa wake status`
+  says to run `niwa wake on` again);
+- no unconfirmed stop blocks stops on the host (below);
+- the listing reads idle, and the job state states both in-flight counts,
+  tasks and queued, and each is 0. A missing count, a self-wake (which
+  counts as a task) or a done session with no counts doesn't qualify;
+- every limit passes, the 15-minute quiet period included;
+- the session isn't a niwa watch review;
+- retask's own checks of the transcript, the hooks and the trust pass before
+  the stop;
+- the same facts read the same again under the instance lock right before
+  the stop, both in retaskCore's own guard and in the wake's last read.
+
+Once stopped, the session is always resumed: the limits and the switch
+aren't read again, since a message that reached it after the last read is a
+turn the stop cut short, still in the transcript. The transcript's last turn
+is read before and after the stop; when it changed, the record and log line
+say the stop cut a turn short. A stop whose turn can't be confirmed writes
+`~/.niwa/wake/stops-blocked`, alerts a person whatever the switch says, and
+blocks further stops of live sessions on the host until a person runs `niwa
+wake on` again; ended sessions are still woken. The turn may have arrived,
+so no pass sends that session the same wait again on its own: the hold
+stands until a person runs `niwa wake on`. If Claude Code refuses to start
+the session again because it doesn't trust the directory, the turn isn't
+sent again: it's saved and arrives when the session next starts, and the
+status and alert say so. A block written when the switch couldn't be read
+carries no on_at and stands until `niwa wake on`. A block that can't be
+written halts stops for the rest of the pass only, and the alert says so;
+nothing holds a later pass then, so a host whose wake directory can't be
+written isn't safe for the switch. A refusal retask makes before any stop that no
+later pass can clear (`transcript-dir-gone`, `hooks-missing`,
+`dir-not-trusted`) is held with that word and alerted.
+
+Any other live idle session with a met wait is recorded `held` with reason
+`running`, by the wake's PreStop under the instance lock (Decision 3), and
+nothing is stopped.
 `niwa sessions --json` shows `wake: {state: "held", reason: "running"}`, and
 `niwa wake status` prints "held: still running; woken once its process
 ends". When the process ends, the session reads stopped with its job entry,
@@ -275,6 +319,13 @@ would say so. Two things cover that:
   wait id. The pass never stops it, since the stop would kill the task. A
   niwa watch review isn't held this way; its idle case is covered by the
   `running-overdue` alert for now.
+- *Two limits of the six-minute clock.* A session that switches between
+  `kept-up` and `running`, as when its `Monitor` ends while the process stays
+  up, starts the clock again, so its alert can come up to about six minutes
+  later. A pass that reads the session busy mid-turn leaves the `kept-up`
+  record and its clock as they are, so a session that did a turn between two
+  `kept-up` passes can be alerted overdue sooner than six minutes after that
+  turn. That's harmless while the wait is met.
 - *The overdue and wake-limit alerts follow the switch.* They tell a person
   a wake is waiting, which means nothing on a host where nobody turned the
   wake pass on, so with the switch off they're neither sent nor marked. The
@@ -1214,9 +1265,18 @@ restraint.
 - A crash between the claim and delivery loses that wake rather than risk
   sending two.
 - A session woken ten times with nobody typing is held until a person does.
-- A live idle session with a met wait waits until its process ends. If
-  something keeps it running indefinitely, it isn't woken by the pass; after
-  three intervals a person is alerted instead.
+- A live idle session with a met wait is stopped and resumed only under the
+  current terms, with nothing in flight, no `claude attach` process for it
+  and its status record reading `unwatched` true. A session with an attach
+  process is held `attached`; one whose record reads anything else is held
+  `attach-unknown`, since niwa can't tell a terminal from another viewer, an
+  older Claude Code or a failed read. Either alerts a person once per hold
+  after three intervals, without suggesting a stop. A viewer that leaves
+  `unwatched` true sees the session stop and start again; only `claude
+  attach` was checked. Any
+  other live idle session waits until its process ends. If something keeps
+  it running indefinitely, it isn't woken by the pass; after three intervals
+  a person is alerted instead.
 - That a review is still contained after a turn the wake sent it rests on a
   live check with a scripted model (niwa#1333). Nothing shows what a real
   model would do with the turn.

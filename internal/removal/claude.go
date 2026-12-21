@@ -387,17 +387,15 @@ var systemBinaryDirs = []string{"/bin", "/sbin", "/usr/bin", "/usr/sbin"}
 
 func defaultJobDirVet() jobDirVet {
 	return jobDirVet{
-		lstat:     os.Lstat,
-		ids:       statIDs,
-		uid:       uint32(os.Getuid()),
-		readNames: vetDirNames,
-		openRoot:  os.OpenRoot,
-		binDirs:   systemBinaryDirs,
-		binOwner:  0,
-		gid:       statGID,
-		groupIsPrivate: func(gid uint32) (bool, error) {
-			return systemAccountFiles.groupIsPrivate(uint32(os.Getuid()), gid)
-		},
+		lstat:          os.Lstat,
+		ids:            statIDs,
+		uid:            uint32(os.Getuid()),
+		readNames:      vetDirNames,
+		openRoot:       os.OpenRoot,
+		binDirs:        systemBinaryDirs,
+		binOwner:       0,
+		gid:            statGID,
+		groupIsPrivate: GroupIsPrivate,
 	}
 }
 
@@ -703,6 +701,52 @@ type guard struct {
 	path   string
 	vetted os.FileInfo
 	closed bool
+}
+
+// ClosedOnTheWay is the vet's closed-directory rule for the presence read
+// (jobstate.CheckPresence): whether a directory on the way from home to the
+// jobs root, the root included, is closed to other accounts as closed reads
+// it, so no other account can reach the root and its write bits are moot.
+// The way is vetChain's, the one the vet walks. A symbolic link or a file on
+// the way counts nothing as closed, since the root then lies wherever the
+// link leads; the presence read judges the root's own write bits as before.
+// An error is a directory on the way that couldn't be read, as the vet
+// refuses one, or one whose group couldn't be read with no closed directory
+// above it. groupPrivate decides
+// whether a directory its group can search is closed, as in the vet; nil
+// reads this host's account files.
+func ClosedOnTheWay(home string, groupPrivate func(gid uint32) (bool, error)) func(jobsDir string) (bool, error) {
+	v := defaultJobDirVet()
+	if groupPrivate != nil {
+		v.groupIsPrivate = groupPrivate
+	}
+	return func(jobsDir string) (bool, error) { return v.closedOnTheWay(jobsDir, home) }
+}
+
+func (v jobDirVet) closedOnTheWay(jobsRoot, home string) (bool, error) {
+	closed := false
+	var unknown error
+	for _, p := range vetChain(jobsRoot, home) {
+		info, err := v.lstat(p)
+		if err != nil {
+			return false, fmt.Errorf("%s can't be read: %s", p, errText(err))
+		}
+		if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
+			return false, nil
+		}
+		if closed {
+			continue
+		}
+		c, cerr := v.closed(info)
+		if cerr != nil && unknown == nil {
+			unknown = fmt.Errorf("whether %s is closed to other accounts can't be read: %s", p, errText(cerr))
+		}
+		closed = c
+	}
+	if closed {
+		return true, nil
+	}
+	return false, unknown
 }
 
 // closed reports whether no account but the person's own can reach anything

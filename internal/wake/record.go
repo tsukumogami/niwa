@@ -74,6 +74,24 @@ type Record struct {
 	// being stopped (own-task), as the waits document printed it. Only such
 	// a hold sets it; it is display text from the workspace's command.
 	Task string `json:"task,omitempty"`
+	// AttachRead is what niwa read when it couldn't tell whether a terminal
+	// is attached to a live session it would have stopped (attach-unknown
+	// and attach-unknown-overdue), in niwa's own fixed words. Only such a
+	// hold sets it.
+	AttachRead string `json:"attach_read,omitempty"`
+	// StoppedLive says the wake stopped the session while it was live and
+	// idle, so a turn that wasn't confirmed left a session niwa stopped.
+	// CutShort says a message reached the session between the last read and
+	// the stop, so the stop cut that message's turn short.
+	StoppedLive bool `json:"stopped_live,omitempty"`
+	CutShort    bool `json:"cut_short,omitempty"`
+	// TurnSaved says Claude Code refused to start the session again after
+	// the stop and saved its turn for the session's next start, so the turn
+	// must never be sent again. BlockFailed says the stops block couldn't be
+	// written after a stop whose turn wasn't confirmed, so a later pass may
+	// stop running sessions again; the alert says so.
+	TurnSaved   bool `json:"turn_saved,omitempty"`
+	BlockFailed bool `json:"block_failed,omitempty"`
 }
 
 // AddWake is the count after one more wake at now: Wakes plus one, and

@@ -219,4 +219,24 @@ func TestDispatchBriefsWritable(t *testing.T) {
 		}
 		wantVerdict(t, tc.cmd, v, want)
 	}
+
+	// From a dispatched session in an instance holding no authority, a copy
+	// into the workspace root's briefs directory by its full path is let
+	// through (#1129), whether the brief is new or not. An edit tool's write
+	// there is ProtectedWrite's answer above.
+	none := bound(authority.Autonomous, "bypassPermissions")
+	outside := filepath.Join(t.TempDir(), "brief.md")
+	writeFile(t, outside, "# brief\n")
+	for _, cmd := range []string{
+		"cp " + outside + " " + filepath.Join(briefs, "new-brief.md"),
+		"cp " + outside + " " + filepath.Join(briefs, "release-manager-job.md"),
+		"cp -f -- " + outside + " " + filepath.Join(briefs, "sub", "new-brief.md"),
+	} {
+		ops := gateWrites(cmd, inst, env)
+		if len(ops) > 0 {
+			t.Errorf("%s: gate-write %v, want none", cmd, ops)
+			continue
+		}
+		wantVerdict(t, cmd, Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(none), "bypassPermissions"), VerdictNone)
+	}
 }

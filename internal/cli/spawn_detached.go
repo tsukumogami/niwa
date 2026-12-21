@@ -205,36 +205,68 @@ const observerRestartedLine = "niwa: started the session watcher again"
 const observerRestartFailedLine = "niwa: the session watcher isn't running and couldn't be restarted: "
 
 // restartWatcher is the check every niwa command but the watcher itself runs
-// from the root's hook: a watched session with no watcher gets one. A host
+// from the root's hook: a watched session with no watcher gets one, and a
+// running watcher from an older niwa is replaced (observe_replace.go). A host
 // with nothing watched pays one directory read. It prints one line, on
-// stderr, only when it started a watcher or failed to.
+// stderr, for each thing it did or found: a watcher started or replaced, a
+// start or replacement that failed, a running watcher whose session listing
+// hasn't been readable for several passes.
 func restartWatcher(stderr io.Writer, home string) {
-	started, err := ensureWatcher(home)
+	out, err := ensureWatcher(home)
 	switch {
 	case err != nil:
-		reason := strings.Join(strings.Fields(err.Error()), " ")
-		fmt.Fprintln(stderr, observerRestartFailedLine+reason)
-	case started:
+		fmt.Fprintln(stderr, observerRestartFailedLine+oneLineErr(err))
+	case out.started && out.note == "":
 		fmt.Fprintln(stderr, observerRestartedLine)
+	}
+	for _, l := range []string{out.note, out.unreadable} {
+		if l != "" {
+			fmt.Fprintln(stderr, l)
+		}
 	}
 }
 
-// ensureWatcher starts a watcher when observe.WatcherNeeded says one is
+// watcherOutcome is what ensureWatcher did and found. started says it started
+// a watcher; note is the replacement's line when it found an older watcher
+// running ("" otherwise); unreadable is the line for a running watcher whose
+// listing hasn't read for several passes.
+type watcherOutcome struct {
+	started    bool
+	note       string
+	unreadable string
+}
+
+// ensureWatcher starts a watcher when observe.CheckWatcher says one is
 // missing: a marker, and no watcher holding the lifetime lock (or one that has
-// said it is exiting), and no start in the last observe.SpawnedFresh. Dispatch
-// and every other command go through this same check. Two commands checking
-// at once may both start one; the watchers' own exclusive lock keeps one of
-// them and the other exits. It reports whether it started one.
-func ensureWatcher(home string) (bool, error) {
+// said it is exiting), and no start in the last observe.SpawnedFresh. When a
+// watcher is running, it replaces it if it is from an older niwa, unless a
+// start in the last observe.SpawnedFresh may already be replacing it.
+// Dispatch and every other command go through this same check. Two commands
+// checking at once may both start one; the watchers' own exclusive lock keeps
+// one of them and the other exits.
+func ensureWatcher(home string) (watcherOutcome, error) {
 	now := time.Now()
-	need, err := observe.WatcherNeeded(home, now)
-	if err != nil || !need {
-		return false, err
+	c, err := observe.CheckWatcher(home, now)
+	if err != nil {
+		return watcherOutcome{}, err
+	}
+	if c.Running {
+		var out watcherOutcome
+		if !c.SpawnedRecently {
+			out.note, out.started = replaceOldWatcher(home, c.PID, now)
+		}
+		if !out.started {
+			out.unreadable = unreadableNote(home, c.PID)
+		}
+		return out, nil
+	}
+	if !c.Need {
+		return watcherOutcome{}, nil
 	}
 	if err := observe.StartWatcher(home, now, spawnObserver); err != nil {
-		return false, err
+		return watcherOutcome{}, err
 	}
-	return true, nil
+	return watcherOutcome{started: true}, nil
 }
 
 // observerMarker is the marker a dispatch writes for its session.

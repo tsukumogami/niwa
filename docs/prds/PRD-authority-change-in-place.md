@@ -49,8 +49,8 @@ reviewer tracing how a session came to hold what it holds; and someone
 refused a change that isn't theirs to make, leaving the session untouched.
 The boundary holds out passing on an authority the changer doesn't hold,
 keying a running session, a coordinator re-reading its authority mid-step,
-a peer's launcher, stronger enforcement, and the permission mode, which
-already has its own after-launch change.
+a parentless session's launcher, stronger enforcement, and the permission
+mode, which already has its own after-launch change.
 
 ## Problem Statement
 
@@ -193,13 +193,15 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   and narrowing alike. A caller placed as an unidentified agent or undecided
   is refused with reason `caller-unplaced`, since it can't show it is a person
   or the target's dispatcher.
-- **R8a. A peer's launcher has no say.** When the target was dispatched as a
-  peer (the relation the peer dispatch design records), the session that
-  launched it is not its dispatcher for R7 and is refused with reason
-  `not-dispatcher`. A person may still change a peer. No session is
-  dispatched as a peer until the peer dispatch build lands, so this rule
-  lands with that build, on top of this feature's rewrite helper; this
-  build adds no peer check.
+- **R8a. A parentless session's launcher has no say.** When a session started
+  the target without a parent (`relation: "parentless"`, which the parentless
+  dispatch design records), the session that launched it is not its
+  dispatcher for R7 or R11. The launcher is refused with reason
+  `not-dispatcher`. A person may still change the target, and may add an
+  authority its launcher doesn't hold, inside R9 and, where one applies, the
+  root share. No session can start another this way until the parentless
+  dispatch build lands, so this rule lands with that build, on top of this
+  feature's rewrite helper; this build adds no check for it.
 
 **Bounds every change stays inside**
 
@@ -221,7 +223,7 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   no wider than that dispatcher's level. Otherwise niwa would write a grant it
   then doesn't honour. A request past that is refused with reason
   `past-dispatcher`. A target with no dispatcher is bounded only by R9 and,
-  where one applies, the root share, as a parentless dispatch is.
+  where one applies, the root share, as a dispatch run from no session is.
 - **R12. Refusals leave nothing.** A refusal under R3, R7, R8, R8a, R9, R10,
   R11, R16 or R17a, and a usage error under R4 or R19, exits non-zero, writes
   nothing to either copy of the record, adds no history entry and doesn't
@@ -255,10 +257,6 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   the config doesn't bring it back to this session. Other authorities a role
   granted stay held, and the resume message (R20) still names the roles the
   session holds.
-- **R15. An older niwa reads less, never more.** The niwa release before this
-  feature, reading a changed record, reads it as valid (never malformed) and
-  as holding no authority the new niwa doesn't, at the same level. It may
-  hold less: an authority added by a change may read as not held there.
 - **R16. Every write keeps what it doesn't own.** Every rewrite of the record
   goes through the authority-record rewrite helper the peer dispatch design
   specifies, built in this feature, which holds a lock across both copies, refuses a record in a
@@ -526,10 +524,6 @@ The record:
   reflects both. With the record's lock held by the test for longer than 5
   seconds, a change is refused with `concurrency` and the session is
   unchanged.
-- [ ] **An older niwa reads less (R15).** A record changed by this niwa (an
-  authority added, one removed from a role, the level moved, history present)
-  is read by the niwa release before this feature: `show --json` exits 0, its
-  grant holds no authority the new niwa's doesn't, and its level is the same.
 - [ ] **Other members survive (R16).** A record carrying a member this build
   doesn't own (an unknown top-level member written by hand, and a nested
   unknown member) keeps that member byte for byte after a change.
@@ -634,12 +628,6 @@ Documentation:
   can wake it. That's unchanged here; only the authority change is guarded.
 - A removal takes effect at the next guarded action. An action the session
   started before the change runs to completion (R25).
-- An authority added by a change may read as not held on a niwa that predates
-  this feature, so a mixed-version host can give a changed session less than
-  the change granted until every niwa on it is updated (R15). After any
-  removal, such a niwa may also read the session as holding none of its
-  roles' authorities, keeping only those named at dispatch or added by a
-  change.
 - A coordinator whose seat passed to a successor can't change its
   predecessor's children, since the successor isn't the session the
   children's records name.

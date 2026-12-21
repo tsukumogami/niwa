@@ -142,7 +142,7 @@ func TestBeforeRemove_PlantedProgramDoesNotRun(t *testing.T) {
 			destroyed := stubDestroyAll(t)
 			out := captureReapStderr(t)
 
-			n, err := reapWorkspace(root, t.TempDir(), time.Now())
+			n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +176,7 @@ func TestOnReap_PlantedProgramDoesNotRun(t *testing.T) {
 			inst := makeReapInstance(t, root, "test-ws-dead")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 
-			n, err := reapWorkspace(root, t.TempDir(), time.Now())
+			n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 			if err != nil || n != 1 {
 				t.Fatalf("reap = %d, %v; want 1, nil", n, err)
 			}

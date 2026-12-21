@@ -222,6 +222,50 @@ func TestCleanupNeverSuggestsEndingItsOwnCaller(t *testing.T) {
 	}
 }
 
+// When the walk up from niwa stops at a process whose parent can't be read,
+// a process further up can't be told from any other, so the kill command
+// comes with a warning that it may name one this cleanup runs under. A walk
+// that reaches the top gives no such warning.
+func TestCleanupWarnsWhenItsOwnCallersArentAllKnown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		read    func(pid int) (int, error)
+		warning bool
+	}{
+		{"the walk stops at an unreadable parent", func(pid int) (int, error) {
+			if pid == 4343 {
+				return 0, errors.New("no such process")
+			}
+			return 1, nil
+		}, true},
+		{"the walk reaches the top", func(pid int) (int, error) { return map[int]int{4343: 1}[pid], nil }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			saved := helperReadParent
+			t.Cleanup(func() { helperReadParent = saved })
+			helperParentPID = func() int { return 4343 }
+			helperReadParent = tc.read
+			f.procs = procsIn(f.inst, 4242, 4040)
+			stubProcessCommands(t, map[int]string{4242: "node server.js", 4040: "sh run.sh"})
+
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupInstanceInUse)
+			for _, text := range []string{wr.Detail, doc.Detail} {
+				if !strings.Contains(text, "kill 4242 4040") {
+					t.Errorf("text %q doesn't hold the kill command", text)
+				}
+				warned := strings.Contains(text, "process 4343's parent can't be read") && strings.Contains(text, "may include a process this cleanup runs under")
+				if warned != tc.warning {
+					t.Errorf("text %q: warning %v, want %v", text, warned, tc.warning)
+				}
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
+}
+
 // A refusal for a check niwa couldn't make, or one that failed, names what
 // clears it like any other.
 func TestCleanupNamesAWayOutOfEveryFailedCheck(t *testing.T) {

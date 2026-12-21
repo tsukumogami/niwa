@@ -46,6 +46,10 @@ const (
 	// ReasonParallelConfig marks a gate-write whose target is protected
 	// only as GNU parallel's configuration, so its reason says that.
 	ReasonParallelConfig = "parallel-config"
+	// ReasonParallelName marks a gate-write that is a name of its input a
+	// parallel command writes in a directory, counted as the input, so its
+	// reason says how to write the name instead.
+	ReasonParallelName = "parallel-name"
 	// ReasonPathSpace marks an edit tool's gate-write whose path has space
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
@@ -60,6 +64,9 @@ const (
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
 	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
+	// reasonParallelName is for a name parallel writes in a directory that
+	// counts as its input, since it may be one of the gate's own names.
+	reasonParallelName = "gate-write: parallel writes a name its input gives, which may be one of the gate's own (.git, .claude, .mcp.json), so it counts as the input, and no role lifts that; end the name in a suffix such as {/}.bak, or make cp {} <dir>/{/} the whole command, with nothing else in the path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.
@@ -68,6 +75,15 @@ const (
 	// it could lift another way. With "gate-write: " and the longest stop it
 	// must fit MaxReason.
 	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, in the role's entries"
+	// reasonGateWriteInterpreter is for a protected path named in code
+	// handed to an interpreter or in an argument after it. The gate can't
+	// tell a read from a write there, and nothing lifts it, so it names the
+	// forms it can see.
+	reasonGateWriteInterpreter = "gate-write: interpreter code or an argument after it names the gate's own files, and the gate can't tell a read from a write there; nothing lifts that: read the file with cat, jq or git config, or write it with the edit tools so the gate sees the path"
+	// reasonGateWriteInterpreterRemoval is for code making a qualified
+	// removal or rename call that names a path which is or holds the gate's
+	// own files.
+	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code makes a removal or rename call and names a path that is or holds the gate's own files; nothing lifts that: run the removal as its own Bash rm or mv, or check the directory with test -d or ls"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
@@ -81,8 +97,18 @@ const (
 	// reasonGateWriteLiftable is that reason when no declared entry names
 	// the target: it names the key that would.
 	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
-	reasonDispatchHarness   = "niwa dispatch with a harness other than claude, which runs no gate"
-	reasonUnlistedScript    = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
+	// reasonParallelHome starts the reason of a write to GNU parallel's
+	// configuration under the hook's home that a role's ~/ entry could lift.
+	// reasonParallelConfig is the reason where nothing could.
+	reasonParallelHome = "gate-write: a write to GNU parallel's configuration under the home directory, which shapes every later parallel run for this user"
+	// reasonParallelLiftable is that reason when no declared entry names the
+	// target: it names the key that would.
+	reasonParallelLiftable = reasonParallelHome + "; a ~/ entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
+	// reasonParallelStopped follows reasonParallelHome and what stopped a
+	// role's lift of it. With the longest stop it must fit MaxReason.
+	reasonParallelStopped = " stops a role's lift; use the Write or Edit tool with the full path, or one Bash write as its own call"
+	reasonDispatchHarness = "niwa dispatch with a harness other than claude, which runs no gate"
+	reasonUnlistedScript  = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )
 
 // rewriteHints says what to write instead of an unresolved operation, by its
@@ -116,6 +142,14 @@ var rewriteHints = map[string]string{
 	shellops.ReasonSourced:           "a sourced file may change directory; use an absolute path, or list it in [gate] sourced_keeps_dir (a repo path such as .env) and source it first, running what precedes it as a separate Bash call; a separate command starts in the same directory",
 	shellops.ReasonMovedDir:          "eval, a trap, a function, an alias, a pipeline's last command, cd +N, or cd - or popd not &&-joined to its moves may change directory; write the target as an absolute path or join them with &&; a separate command starts in the same directory",
 	shellops.ReasonMovedJoined:       "a cd -, cd +N, popd or pushd +N niwa can't follow may change directory; write the target as an absolute path, or write it in a separate Bash call; a separate command starts in the same directory",
+	shellops.ReasonParallelCode:      "this option runs code; run the command without parallel",
+	shellops.ReasonParallelReplace:   "use parallel's built-in replace strings or --plus, not --rpl or --parens",
+	shellops.ReasonParallelArgSep:    "start the inputs with ::: or ::::, not a separator set by --arg-sep or --arg-file-sep",
+	shellops.ReasonParallelQuoted:    "drop the quotes around {}, and keep it out of backquotes, here-documents and comments: parallel quotes each input itself",
+	shellops.ReasonParallelNames:     "drop the quotes around {} or a column's {name}; if the braces are the command's own, as in awk '{print}', leave --header out and write {1}, or name the columns in ::: inputs with no -a, -C, --csv, -d or --trim",
+	shellops.ReasonParallelPath:      "name a plain file or directory, such as --results out, with no replace string in it",
+	shellops.ReasonParallelInputs:    "split the ::: inputs over several lines, each with 512 or fewer inputs and combinations of them",
+	shellops.ReasonParallelWord:      "write out the words of parallel's command: one the gate can't read may hold a {= =} string, which parallel runs as code",
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",

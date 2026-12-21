@@ -316,6 +316,8 @@ func TestPushes(t *testing.T) {
 		{cmd: `git push origin '+*:*'`, want: "force-push protected-push tag-push"},
 		{cmd: `git push origin 'refs/notes/*:refs/notes/*'`, want: ""},
 		{cmd: `git tag x && git push origin x`, want: "tag-push"},
+		// A tag with a protected branch's name: the push may be either.
+		{cmd: `git tag main && git push origin main`, want: "protected-push tag-push"},
 		{cmd: `git push origin :refs/tags/v1.2.3`, want: "tag-push"},
 		{cmd: `git push origin "$TAG"`, want: gitAll},
 		{cmd: `git -c push.followTags=true push origin feat`, want: "tag-push"},
@@ -464,10 +466,61 @@ func TestWrites(t *testing.T) {
 		r := Classify(tc.cmd, testOpts())
 		var got []string
 		for _, w := range r.Writes {
+			if IsInterpreterVia(w.Via) {
+				continue // TestInterpreterCodeWrites
+			}
 			got = append(got, w.Path+"@"+w.Dir)
 		}
 		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("Classify(%q).Writes = %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// TestInterpreterCodeWrites checks the path-like words read from code handed
+// to an interpreter, and from the literal arguments after its code or
+// script, each recorded once as an interpreter-code write target (#1144). A
+// leading ~ or $HOME is also recorded with the line's home read. A script's
+// body is never read.
+func TestInterpreterCodeWrites(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		want []string
+	}{
+		{`python3 -c "open('/x/.claude/settings.json', 'w')"`, []string{"/x/.claude/settings.json"}},
+		{`python3 -c "open('a/b'); open('a/b')"`, []string{"a/b"}},
+		{`python3 -c "open('.claude.json')"`, []string{".claude.json"}},
+		{`python3 -c "open(os.path.expanduser('~/.claude/x'))"`, []string{"~/.claude/x", "/home/u/.claude/x"}},
+		{`perl -e 'open(F, ">", "$HOME/.gitconfig")'`, []string{"$HOME/.gitconfig", "/home/u/.gitconfig"}},
+		{`node -e "require('fs').writeFileSync('/y/z', 1)"`, []string{"/y/z"}},
+		{`ruby -e "File.write('/y/z', 1)"`, []string{"/y/z"}},
+		{"python3 - <<'EOF'\nopen('/y/z', 'w')\nEOF", []string{"/y/z"}},
+		{`echo "open('/y/z')" | python3 -`, []string{"/y/z"}},
+		{`python3 -c 'import sys' /y/z`, []string{"/y/z"}},
+		{`python3 tools/gen.py /y/z`, []string{"/y/z"}},
+		{`python3 tools/gen.py ~/.claude/x`, []string{"/home/u/.claude/x"}}, // the shell's own ~
+		{`python3 -m mod /y/z`, []string{"/y/z"}},
+		{`python3 -m pytest`, nil},
+		{`awk '{print}' /y/z`, nil}, // awk's operands are files it reads
+		{`awk -f prog.awk /y/z`, nil},
+		{`awk 'BEGIN{print "x" > "/y/z"}'`, []string{"/y/z"}},
+		{`python3 tools/gen.py`, nil},
+		{`python3 -c "print(1 / 2)"`, nil},
+		{`python3 -c "print('..', './')"`, nil},
+		{`python3 -c "x = 1"`, nil},
+	} {
+		opts := testOpts()
+		opts.Home = "/home/u"
+		opts.HomeOf = func(string) (string, bool) { return "", false }
+		r := Classify(tc.cmd, opts)
+		var got []string
+		for _, w := range r.Writes {
+			if IsInterpreterVia(w.Via) {
+				got = append(got, w.Path)
+			}
+		}
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("Classify(%q) interpreter-code writes = %v, want %v", tc.cmd, got, tc.want)
 		}
 	}
 }

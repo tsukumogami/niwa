@@ -46,6 +46,44 @@ func TestCommandLabelShowsTheProgramAndItsFirstArgumentOnly(t *testing.T) {
 		{"a long program name", "/usr/bin/" + long, []string{"x"}, strings.Repeat("a", maxCommandWord-3) + "..."},
 		{"control characters", "/usr/bin/tool", []string{"tool", "a\x1b[31mb\nc"}, "tool ab ..."},
 		{"an empty first argument", "/usr/bin/tool", []string{"tool", ""}, "tool"},
+		{"a short flag with a non-breaking hyphen", "/usr/bin/tool", []string{"tool", "\u2011phunter2"}, "tool \u2011p..."},
+		{"a short flag with an en dash", "/usr/bin/tool", []string{"tool", "\u2013phunter2"}, "tool \u2013p..."},
+		{"a short flag with a minus sign", "/usr/bin/tool", []string{"tool", "\u2212phunter2"}, "tool \u2212p..."},
+		{"a short flag with a full-width hyphen", "/usr/bin/tool", []string{"tool", "\uff0dphunter2"}, "tool \uff0dp..."},
+		{"a long flag with Unicode dashes", "/usr/bin/tool", []string{"tool", "\u2011\u2011password=hunter2"}, "tool \u2011\u2011password=..."},
+		{"a value after a comma", "/usr/bin/tool", []string{"tool", "--password,hunter2"}, "tool --password,..."},
+		{"a short flag behind a braille blank", "/usr/bin/tool", []string{"tool", "\u2800-phunter2"}, "tool -p..."},
+		{"a first word with a space when the program file can't be read", "", []string{"/usr/bin/tool --token /x/hunter2", "x"}, "tool ... x"},
+		{"a process title when the program file can't be read", "", []string{"postgres: me secret [local] idle", "x"}, "postgres:... x"},
+		{"a first word with a value after = when the program file can't be read", "", []string{"tool=hunter2"}, "tool=..."},
+		{"a first word with a comma when the program file can't be read", "", []string{"tool,hunter2"}, "tool,..."},
+		{"a first word behind a braille blank when the program file can't be read", "", []string{"\u2800-zsh"}, "zsh"},
+		{"a short flag behind a combining acute accent", "/usr/bin/tool", []string{"tool", "\u0301-phunter2"}, "tool -p..."},
+		{"a short flag behind a combining keycap", "/usr/bin/tool", []string{"tool", "\u20e3-phunter2"}, "tool -p..."},
+		{"a short flag behind two combining marks", "/usr/bin/tool", []string{"tool", "\u0301\u20e3-phunter2"}, "tool -p..."},
+		{"a combining mark inside an argument stays", "/usr/bin/tool", []string{"tool", "cafe\u0301.txt"}, "tool cafe\u0301.txt"},
+		{"a value after a full-width colon", "/usr/bin/tool", []string{"tool", "--password\uff1ahunter2"}, "tool --password\uff1a..."},
+		{"a value after a full-width equals sign", "/usr/bin/tool", []string{"tool", "--password\uff1dhunter2"}, "tool --password\uff1d..."},
+		{"a value after a full-width comma", "/usr/bin/tool", []string{"tool", "--password\uff0chunter2"}, "tool --password\uff0c..."},
+		{"a value after a semicolon", "/usr/bin/tool", []string{"tool", "--password;hunter2"}, "tool --password;..."},
+		{"a first word with a full-width colon when the program file can't be read", "", []string{"tool\uff1ahunter2"}, "tool\uff1a..."},
+		{"a first word with a semicolon when the program file can't be read", "", []string{"tool;hunter2"}, "tool;..."},
+		// The scrub trims a leading space, control character or escape, which
+		// can leave a combining mark at the start again.
+		{"a short flag behind a space and a combining mark", "/usr/bin/tool", []string{"tool", " \u0301-phunter2"}, "tool -p..."},
+		{"a short flag behind a control character and a combining mark", "/usr/bin/tool", []string{"tool", "\x01\u0301-phunter2"}, "tool -p..."},
+		{"a short flag behind an escape sequence and a combining mark", "/usr/bin/tool", []string{"tool", "\x1b[0m\u0301-phunter2"}, "tool -p..."},
+		{"a short flag behind a tab and a combining keycap", "/usr/bin/tool", []string{"tool", "\t\u20e3-phunter2"}, "tool -p..."},
+		{"a short flag behind an ideographic space and a combining mark", "/usr/bin/tool", []string{"tool", "\u3000\u0301-phunter2"}, "tool -p..."},
+		{"a short flag behind marks and spaces in turn", "/usr/bin/tool", []string{"tool", "\u0301 \u0301\t\u20e3-phunter2"}, "tool -p..."},
+		{"a first word behind a control character and a combining mark when the program file can't be read", "", []string{"\x01\u0301-zsh"}, "zsh"},
+		{"a short flag behind an unassigned code point", "/usr/bin/tool", []string{"tool", "\u0378-phunter2"}, "tool -p..."},
+		{"a value after a full-width semicolon", "/usr/bin/tool", []string{"tool", "--password\uff1bhunter2"}, "tool --password\uff1b..."},
+		{"a value after a small colon", "/usr/bin/tool", []string{"tool", "--password\ufe55hunter2"}, "tool --password\ufe55..."},
+		{"a value after a small equals sign", "/usr/bin/tool", []string{"tool", "--password\ufe66hunter2"}, "tool --password\ufe66..."},
+		{"a value after a small comma", "/usr/bin/tool", []string{"tool", "--password\ufe50hunter2"}, "tool --password\ufe50..."},
+		{"a value after a small semicolon", "/usr/bin/tool", []string{"tool", "--password\ufe54hunter2"}, "tool --password\ufe54..."},
+		{"a program file whose name holds a space", "/opt/My App/bin/My Helper", []string{"x"}, "My Helper"},
 		{"nothing read", "", nil, ""},
 	}
 	for _, tc := range cases {
@@ -137,9 +175,7 @@ func TestProcessCommandReadsARealProcess(t *testing.T) {
 			{[]string{"", "shown"}, false},
 		} {
 			cmd := &exec.Cmd{Path: path, Args: tc.args, Env: []string{sleeperVar + "=1"}}
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
+			startSleeper(t, cmd)
 			got := ProcessCommand(cmd.Process.Pid)
 			cmd.Process.Kill()
 			cmd.Wait()

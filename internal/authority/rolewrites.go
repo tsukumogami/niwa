@@ -18,8 +18,9 @@ var neverWriteNames = []string{".claude", ".mcp.json", ".git", ".niwa-launch", "
 var neverUnderNiwa = []string{"wake", "sessions", "attach.state", "attach.lock"}
 
 // CheckWritePattern returns why a writes entry is refused, or "" when it may
-// be used. An entry is a path relative to the instance root, not starting
-// with ~, its components split on /. A component is a literal name, * (any one component) or, as
+// be used. An entry starting with ~ names a tool's own configuration under
+// the home directory (checkHomeWritePattern). Any other is a path relative to
+// the instance root, its components split on /. A component is a literal name, * (any one component) or, as
 // the last component only, ** (one or more components). The entry must name
 // a .niwa directory below the instance root with at least one component
 // after it, and every component before the first .niwa must be literal, so
@@ -35,7 +36,7 @@ func CheckWritePattern(pattern string) string {
 		return "an entry is relative to the instance root, not absolute"
 	}
 	if strings.HasPrefix(pattern, "~") {
-		return "an entry is relative to the instance root, and can't start with ~, which names a home directory"
+		return checkHomeWritePattern(pattern)
 	}
 	cs := strings.Split(pattern, "/")
 	niwa := -1
@@ -149,7 +150,7 @@ func (v *validator) roleWrites(raw any, roleKey string) []string {
 		return nil
 	}
 	key := roleKey + " writes"
-	const accepted = "a list of paths relative to the instance root"
+	const accepted = "a list of paths relative to the instance root, or ~/ paths naming a tool's own configuration"
 	items, ok := asList(raw)
 	if !ok {
 		v.invalid(key, render(raw), accepted)

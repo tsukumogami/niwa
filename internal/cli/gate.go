@@ -256,7 +256,9 @@ func gateAnchor(cmd *cobra.Command, dir string) error {
 // is printed, and logged when gate.ShouldLog says so. A stall past
 // gateWatchdog or a panic prints the failure document instead and still
 // exits 0: the hook's caller reads a document, never a missing answer. A
-// panic's value is never printed; stderr gets a fixed line.
+// panic's value is never printed; stderr gets a fixed line. Work the
+// watchdog gave up on keeps running; a test waits for it through
+// watchdogWorkStarted.
 func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, error)) error {
 	type result struct {
 		out      []byte
@@ -265,9 +267,14 @@ func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, 
 		panicked bool
 	}
 	done := make(chan result, 1)
+	finished := make(chan struct{})
+	if watchdogWorkStarted != nil {
+		watchdogWorkStarted(finished)
+	}
 	timer := time.NewTimer(gateWatchdog)
 	defer timer.Stop()
 	go func() {
+		defer close(finished)
 		defer func() {
 			if recover() != nil {
 				done <- result{panicked: true}
@@ -969,9 +976,13 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			switch {
 			case known && gate.WakeWrite(expanded, env):
 				op.Reason = gate.ReasonWakeFiles
-			case known && gate.ParallelConfigWrite(expanded, env):
-				op.Reason = gate.ReasonParallelConfig
 			default:
+				// GNU parallel's configuration under the hook's home is
+				// lifted like a repository's .niwa, by a ~/ entry, when
+				// the path is given in full (gate.LiftPath).
+				if known && gate.ParallelConfigWrite(expanded, env) {
+					op.Reason = gate.ReasonParallelConfig
+				}
 				// No role lifts a path starting with ~: the tool writes
 				// under a home directory, and the lift is judged on the path
 				// as given. A path with space around it may be trimmed first.

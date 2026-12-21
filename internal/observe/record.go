@@ -25,9 +25,10 @@ import (
 // short ids on the pass line, and every pass can still be rebuilt.
 
 const (
-	kindPass     = "pass"
-	kindSession  = "session"
-	kindDecision = "decision"
+	kindPass       = "pass"
+	kindSession    = "session"
+	kindDecision   = "decision"
+	kindUnfinished = "unfinished-act"
 
 	// shortIDLen is how much of a session id the pass line keeps for a
 	// session whose reading didn't change.
@@ -56,6 +57,19 @@ type PassLine struct {
 	Unchanged  []string       `json:"unchanged"`
 	Unreadable bool           `json:"unreadable,omitempty"`
 	Final      bool           `json:"final,omitempty"`
+}
+
+// UnfinishedActLine is written by a watcher told to stop (SIGTERM, a replacement)
+// that waited Waited for an act it was in the middle of and stopped it
+// unfinished once ActDrain ran out. Session names the act's session. A
+// reader that doesn't know the kind skips it.
+type UnfinishedActLine struct {
+	T       time.Time `json:"t"`
+	Kind    string    `json:"kind"`
+	PID     int       `json:"pid"`
+	Session string    `json:"session"`
+	Class   Class     `json:"class,omitempty"`
+	Waited  string    `json:"waited"`
 }
 
 // SessionLine is one session's reading, written when its class, reason or

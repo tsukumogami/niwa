@@ -60,14 +60,14 @@ func TestSessionDeletedNeedsAPlainlyAbsentEntry(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			jobs := tc.setup(t, t.TempDir())
+			jobs := tc.setup(t, emptyJobsRoot(t))
 			if got := sessionDeleted(jobs, claude); got != tc.want {
 				t.Errorf("deleted %v; want %v", got, tc.want)
 			}
 		})
 	}
 	// An empty agent field is Claude Code, the default.
-	if !sessionDeleted(t.TempDir(), sessionCandidate{SessionID: factsSession}) {
+	if !sessionDeleted(emptyJobsRoot(t), sessionCandidate{SessionID: factsSession}) {
 		t.Error("a session with no agent recorded: not deleted; want deleted, as Claude")
 	}
 }
@@ -75,7 +75,7 @@ func TestSessionDeletedNeedsAPlainlyAbsentEntry(t *testing.T) {
 // A Codex session, or one whose agent niwa doesn't know, is never deleted:
 // its absence from Claude Code's jobs root says nothing.
 func TestSessionDeletedNeverForCodex(t *testing.T) {
-	jobs := t.TempDir()
+	jobs := emptyJobsRoot(t)
 	for _, a := range []string{"codex", "something-else"} {
 		if sessionDeleted(jobs, sessionCandidate{SessionID: factsSession, Agent: a}) {
 			t.Errorf("agent %q: deleted; want never", a)

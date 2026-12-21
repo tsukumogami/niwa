@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/importer"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/config"
@@ -58,8 +60,7 @@ func newPipelineGraph(t *testing.T, fset *token.FileSet, files []*ast.File, pkgP
 		Defs: map[*ast.Ident]types.Object{},
 		Uses: map[*ast.Ident]types.Object{},
 	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check(pkgPath, fset, files, info)
+	pkg, err := checkPipelinePackage(fset, pkgPath, files, info)
 	if err != nil {
 		t.Fatalf("type-checking %s: %v", pkgPath, err)
 	}
@@ -328,9 +329,8 @@ func commandUse(cl *ast.CompositeLit) string {
 // by name, so a new command that reaches the pipeline without the
 // annotation fails here, naming the path.
 func TestApplyPipelineReachersAreAnnotated(t *testing.T) {
-	fset := token.NewFileSet()
-	wsFset := token.NewFileSet()
-	reachers := workspaceReachers(t, wsFset, parseGoFiles(t, wsFset, filepath.Join("..", "workspace")))
+	fset := pipelineFileSet()
+	reachers := workspaceReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "workspace")))
 	files := parseGoFiles(t, fset, ".")
 	g := newPipelineGraph(t, fset, files, cliPkgPath, reachers)
 
@@ -520,7 +520,7 @@ func workspaceReachers(t *testing.T, fset *token.FileSet, files []*ast.File) map
 // starts to. Each package is type-checked, so an aliased or dot import is
 // seen as the workspace package it is.
 func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
-	fset := token.NewFileSet()
+	fset := pipelineFileSet()
 	reachers := workspaceReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "workspace")))
 	moduleRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -571,22 +571,49 @@ func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
 	}
 }
 
-// sourceImporters keeps one source importer per file set, so the packages
-// the companion check type-checks share their dependencies' checks.
-var sourceImporters = map[*token.FileSet]types.Importer{}
+// pipelineTypes is the file set and source importer every apply-pipeline
+// test type-checks with, so the packages they import, the standard library
+// and cobra among them, are type-checked from source once per test binary
+// rather than once per test. A test's own package is checked by Check from
+// its own parsed files, never taken from the importer, so no test sees
+// another's package. go/types importers aren't safe for concurrent use, so
+// every check holds mu.
+var pipelineTypes struct {
+	once sync.Once
+	mu   sync.Mutex
+	fset *token.FileSet
+	imp  types.Importer
+}
+
+// pipelineFileSet is the file set the apply-pipeline tests parse into. A
+// test that type-checks parses into it, not a token.NewFileSet of its own,
+// and checks through checkPipelinePackage.
+func pipelineFileSet() *token.FileSet {
+	pipelineTypes.once.Do(func() {
+		pipelineTypes.fset = token.NewFileSet()
+		pipelineTypes.imp = importer.ForCompiler(pipelineTypes.fset, "source", nil)
+	})
+	return pipelineTypes.fset
+}
+
+// checkPipelinePackage type-checks files, parsed into pipelineFileSet, as
+// the package at pkgPath.
+func checkPipelinePackage(fset *token.FileSet, pkgPath string, files []*ast.File, info *types.Info) (*types.Package, error) {
+	if fset != pipelineFileSet() {
+		return nil, fmt.Errorf("type-checking %s: its files weren't parsed into pipelineFileSet", pkgPath)
+	}
+	pipelineTypes.mu.Lock()
+	defer pipelineTypes.mu.Unlock()
+	conf := types.Config{Importer: pipelineTypes.imp}
+	return conf.Check(pkgPath, fset, files, info)
+}
 
 // sinkUses type-checks files as the package at pkgPath and returns every
 // use of a pipeline sink or of a workspace reacher in them, by name, sorted.
 func sinkUses(t *testing.T, fset *token.FileSet, pkgPath string, files []*ast.File, reachers map[string]bool) []string {
 	t.Helper()
-	imp := sourceImporters[fset]
-	if imp == nil {
-		imp = importer.ForCompiler(fset, "source", nil)
-		sourceImporters[fset] = imp
-	}
 	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
-	conf := types.Config{Importer: imp}
-	if _, err := conf.Check(pkgPath, fset, files, info); err != nil {
+	if _, err := checkPipelinePackage(fset, pkgPath, files, info); err != nil {
 		t.Fatalf("type-checking %s: %v", pkgPath, err)
 	}
 	g := &pipelineGraph{reachers: reachers}
