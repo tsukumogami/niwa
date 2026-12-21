@@ -1497,54 +1497,94 @@ func HasDotDot(p string) bool {
 }
 
 // expandGlobPath expands one absolute pattern, its .. components kept in the
-// matches. A component that is ** alone is expanded by globstar.
+// matches. A component that is ** alone is expanded by globstar. A component
+// with no glob in it, after one that has, keeps only the paths that exist,
+// as the shells match it. Only the whole pattern's matches count against
+// MaxGlobMatches; the paths a component passes on are bounded by the entries
+// read.
 func expandGlobPath(pattern string) (matches []string, over bool) {
 	vol := filepath.VolumeName(pattern)
 	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := []string{vol + string(filepath.Separator)}
-	entries := 0
+	g := &globReader{read: map[string]dirRead{}}
+	globbed := false
 	for i, c := range parts {
 		if c == "" || c == "." {
 			continue
 		}
 		var next []string
 		if c == "**" {
-			if cur, over = globstar(cur, &entries, i == len(parts)-1); over {
+			if cur, over = globstar(cur, g, i == len(parts)-1); over {
 				return nil, true
 			}
+			globbed = true
 			continue
 		}
 		if !hasGlob(c) {
 			c = unescapeGlob(c)
 			for _, d := range cur {
-				next = append(next, joinRaw(d, c))
+				p := joinRaw(d, c)
+				if globbed {
+					if _, err := os.Lstat(p); err != nil {
+						continue
+					}
+				}
+				next = append(next, p)
 			}
 			cur = next
 			continue
 		}
 		fc := shellops.GoPattern(foldKey(c))
 		for _, d := range cur {
-			list, err := os.ReadDir(d)
-			if err != nil {
-				continue
-			}
-			entries += len(list)
-			if entries > MaxGlobEntries {
+			list, ok, over := g.readDir(d)
+			if over {
 				return nil, true
+			}
+			if !ok {
+				continue
 			}
 			for _, e := range list {
 				ok, err := filepath.Match(fc, foldKey(e.Name()))
 				if err != nil || ok {
 					next = append(next, joinRaw(d, e.Name()))
-					if len(next) > MaxGlobMatches {
-						return nil, true
-					}
 				}
 			}
 		}
 		cur = next
+		globbed = true
+	}
+	if len(cur) > MaxGlobMatches {
+		return nil, true
 	}
 	return cur, false
+}
+
+// globReader reads the directories one pattern's expansion reaches, each
+// once, so a directory two components read counts its entries against
+// MaxGlobEntries once.
+type globReader struct {
+	entries int
+	read    map[string]dirRead
+}
+
+type dirRead struct {
+	list []os.DirEntry
+	ok   bool
+}
+
+// readDir returns d's entries, ok false when d can't be read, and over once
+// the expansion has read more than MaxGlobEntries entries.
+func (g *globReader) readDir(d string) (list []os.DirEntry, ok, over bool) {
+	if r, seen := g.read[d]; seen {
+		return r.list, r.ok, false
+	}
+	list, err := os.ReadDir(d)
+	g.read[d] = dirRead{list, err == nil}
+	if err != nil {
+		return nil, false, false
+	}
+	g.entries += len(list)
+	return list, true, g.entries > MaxGlobEntries
 }
 
 // globstar expands a component that is ** alone, for each directory in cur,
@@ -1555,43 +1595,42 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 // there is read as * reads it; below that only real directories count and
 // a link is never walked, as neither shell follows one. A trailing ** also
 // reaches every file below, as bash's globstar does (zsh reads it as *).
-// The walk shares the pattern's entry count, and is over past
-// MaxGlobEntries entries or MaxGlobMatches results.
-func globstar(cur []string, entries *int, last bool) (next []string, over bool) {
-	seen := map[string]bool{}
-	add := func(p string) bool {
+// A directory below is gone down once, however many in cur it is under,
+// and the walk shares the pattern's entry count, over past MaxGlobEntries.
+func globstar(cur []string, g *globReader, last bool) (next []string, over bool) {
+	seen, walked := map[string]bool{}, map[string]bool{}
+	add := func(p string) {
 		if !seen[p] {
 			seen[p] = true
 			next = append(next, p)
 		}
-		return len(next) <= MaxGlobMatches
 	}
 	for _, d := range cur {
-		if !last && !add(d) {
-			return nil, true
+		if !last {
+			add(d)
 		}
 		level := []string{d}
 		for depth := 0; len(level) > 0; depth++ {
 			var below []string
 			for _, q := range level {
-				list, err := os.ReadDir(q)
-				if err != nil {
+				list, ok, over := g.readDir(q)
+				if over {
+					return nil, true
+				}
+				if !ok {
 					continue
 				}
 				// A trailing ** matches its directory only when it is one.
-				if depth == 0 && last && !add(q) {
-					return nil, true
-				}
-				*entries += len(list)
-				if *entries > MaxGlobEntries {
-					return nil, true
+				if depth == 0 && last {
+					add(q)
 				}
 				for _, e := range list {
 					p := joinRaw(q, e.Name())
-					if (depth == 0 || last || e.IsDir()) && !add(p) {
-						return nil, true
+					if depth == 0 || last || e.IsDir() {
+						add(p)
 					}
-					if e.IsDir() {
+					if e.IsDir() && !walked[p] {
+						walked[p] = true
 						below = append(below, p)
 					}
 				}
