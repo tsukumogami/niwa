@@ -168,7 +168,7 @@ func TestSedScriptFileListedInScripts(t *testing.T) {
 		{`sed -f "$D"/fix.sed x`, `sh "$D"/fix.sed`},
 		{`echo p > fix.sed && sed -f fix.sed x`, `echo p > fix.sed && sh fix.sed`},
 		{`sed -f other.sed x`, runTime},
-		{`sed -f fix.sed -f other.sed x`, runTime},
+		{`sed -f fix.sed -f other.sed x`, `sh fix.sed && sed "$S" x`},
 		{`sed -f "$D" x`, runTime},
 		{`sed -f fix.s* x`, runTime},
 		{`sed -f <(echo p) x`, runTime},

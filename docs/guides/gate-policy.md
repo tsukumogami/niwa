@@ -116,8 +116,8 @@ How the entries match:
   `git config alias.m ...`. A rule that matches only through a word the
   shell may expand to file names is treated as unresolved.
 - A `[gate.scripts]` entry matches the file name (the last path component)
-  of a command word, or of the script a shell, `source` or `.` is given,
-  with case folded.
+  of a command word, of the script a shell, `source` or `.` is given, or of
+  a script file sed reads (`-f`, `--file`), with case folded.
 - A `[gate.tools]` entry is `<tool>` or `<tool>:<field>=<value>`. The tool
   part is a glob (Go's `path.Match`) matched against the part of
   `mcp__<server>__<tool>` after the server, on every server, since server
@@ -1317,7 +1317,11 @@ GNU sed opens those files as it reads the script, so one ahead of a syntax
 error still counts, and in an unquoted script word with a glob the name is
 read as that glob. `r` and `R` only read a file. A script read from a file
 (`-f`, `--file`) can hold any command, so the line is unresolved with reason
-`sed-script-file`; write the script on the line with `-e`. Paths are compared after resolving `..` and every symlink. A
+`sed-script-file`, and that includes a harmless `sed -f fix.sed x`. Write the
+script on the line with `-e`, or list the file in `[gate.scripts]`: a
+`[gate.scripts]` entry lifts running the script and using it as a `sed -f`
+script, matched by the same rule, so `sed -f fix.sed x` is decided as
+`sh fix.sed` is. Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
