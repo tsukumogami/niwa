@@ -309,7 +309,7 @@ func newClassifier(opts Options) *classifier {
 func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
-		Commands:   dedupe(c.cmds, commandKey),
+		Commands:   dedupeCommands(c.cmds),
 		Writes: dedupe(c.writes, func(x WriteTarget) string {
 			// Removes is in the key: the same path removed by name and
 			// written through stays two targets.
