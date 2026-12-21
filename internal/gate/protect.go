@@ -1406,17 +1406,23 @@ func HasDotDot(p string) bool {
 }
 
 // expandGlobPath expands one absolute pattern, its .. components kept in the
-// matches.
+// matches. A component that is ** alone is expanded by globstar.
 func expandGlobPath(pattern string) (matches []string, over bool) {
 	vol := filepath.VolumeName(pattern)
 	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := []string{vol + string(filepath.Separator)}
 	entries := 0
-	for _, c := range parts {
+	for i, c := range parts {
 		if c == "" || c == "." {
 			continue
 		}
 		var next []string
+		if c == "**" {
+			if cur, over = globstar(cur, &entries, i == len(parts)-1); over {
+				return nil, true
+			}
+			continue
+		}
 		if !hasGlob(c) {
 			c = unescapeGlob(c)
 			for _, d := range cur {
@@ -1448,6 +1454,61 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 		cur = next
 	}
 	return cur, false
+}
+
+// globstar expands a component that is ** alone, for each directory in cur,
+// to that directory and the run of directories below it, none included:
+// what zsh's **/ reaches, and bash's with globstar set. The gate can't tell
+// whether globstar is set, and this reading is never narrower than * is.
+// Every entry directly in the directory counts, as * matches it, so a link
+// there is read as * reads it; below that only real directories count and
+// a link is never walked, as neither shell follows one. A trailing ** also
+// reaches every file below, as bash's globstar does (zsh reads it as *).
+// The walk shares the pattern's entry count, and is over past
+// MaxGlobEntries entries or MaxGlobMatches results.
+func globstar(cur []string, entries *int, last bool) (next []string, over bool) {
+	seen := map[string]bool{}
+	add := func(p string) bool {
+		if !seen[p] {
+			seen[p] = true
+			next = append(next, p)
+		}
+		return len(next) <= MaxGlobMatches
+	}
+	for _, d := range cur {
+		if !last && !add(d) {
+			return nil, true
+		}
+		level := []string{d}
+		for depth := 0; len(level) > 0; depth++ {
+			var below []string
+			for _, q := range level {
+				list, err := os.ReadDir(q)
+				if err != nil {
+					continue
+				}
+				// A trailing ** matches its directory only when it is one.
+				if depth == 0 && last && !add(q) {
+					return nil, true
+				}
+				*entries += len(list)
+				if *entries > MaxGlobEntries {
+					return nil, true
+				}
+				for _, e := range list {
+					p := joinRaw(q, e.Name())
+					if (depth == 0 || last || e.IsDir()) && !add(p) {
+						return nil, true
+					}
+					if e.IsDir() {
+						below = append(below, p)
+					}
+				}
+			}
+			level = below
+		}
+	}
+	return next, false
 }
 
 // linkCount returns a file's hard-link count from its platform stat record
