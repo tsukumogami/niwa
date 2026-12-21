@@ -1301,7 +1301,12 @@ after a `cd` the gate can't follow, and one by a path the gate reads, since
 `$D` may be `.` or the listed name itself. The one exception is a copy of the
 run's own file: `cp merge-exec.sh "$D"/ && sh merge-exec.sh` copies the script
 away and stays a plain run, except after a `cd` the gate can't follow, where it
-can't tell the two paths apart. An unquoted destination such as `$D/` may split
+can't tell the two paths apart. The source may name the run's file through
+`$PWD` too (`cp "$PWD"/merge-exec.sh "$D"/`). A directory copied before a run
+of a listed name counts even when it can't overwrite the file that runs:
+`cp -r scripts "$D" && sh scripts/merge-exec.sh` is refused like any other
+copy into `"$D"`. To run such a script, make the copy and the run separate
+commands. An unquoted destination such as `$D/` may split
 into options at run time (`D='-r /tmp/e'`), so it may make the copy recursive.
 
 Some writes onto a listed name still aren't read as writes, and the run after
