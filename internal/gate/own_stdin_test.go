@@ -210,6 +210,36 @@ func TestZshJoinsOnlyTheFedCommand(t *testing.T) {
 	}
 }
 
+// TestZshFuncAndEvalBodiesJoinOnlyTheFedCommand: a function's body and eval
+// text read the input piped to the call, and under zsh a command inside
+// them starts with its own redirect list, as one inside a group does: its
+// here-string replaces the inherited input. A pipe inside the body still
+// joins the command it feeds.
+func TestZshFuncAndEvalBodiesJoinOnlyTheFedCommand(t *testing.T) {
+	wantOwnStdinLike(t, []struct{ line, like string }{
+		{`f() { sh; }; echo 'gh pr merge 1' | f`, `echo gh pr merge 1 | sh`},
+		{`echo 'gh pr merge 1' | eval "sh"`, `echo gh pr merge 1 | sh`},
+		{`f() { echo 'gh pr merge 1' | sh <<<'echo hi'; }; ls | f`, `echo gh pr merge 1 | sh`},
+		{`ls | eval "echo 'gh pr merge 1' | sh <<<'echo hi'"`, `echo gh pr merge 1 | sh`},
+	})
+	lines := []string{
+		`f() { sh <<<'echo hi'; }; ls | f`,
+		`ls | eval "sh <<<'echo hi'"`,
+		`f() { true; python3 <<<'print(1)'; }; git status --short | f`,
+		`git log --oneline | eval "read first; bash <<<'echo ok'"`,
+		`f() { while read l; do sh <<<'echo ok'; done; }; ls | f`,
+	}
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			for _, line := range lines {
+				if v := decideUnder(line, shell, s.b); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %q: %s/%s %q, want none", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
+				}
+			}
+		}
+	}
+}
+
 func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
 	wantOwnStdinLikeUnder(t, sinkShells, pairs)
