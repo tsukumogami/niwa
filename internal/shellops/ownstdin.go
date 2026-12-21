@@ -1,6 +1,10 @@
 package shellops
 
-import "mvdan.cc/sh/v3/syntax"
+import (
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
 
 // readOwnStdin turns on reading a statement's standard input with
 // stmtStdin where it was read before as the last input redirect alone
@@ -81,23 +85,40 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	if !redirected || !readOwnStdin || !c.zsh || len(inputs) < 2 {
 		return last
 	}
+	// The joined text is built again for every stage that reads this one's
+	// output, and a pipe of such stages makes each longer than the last, so
+	// it is charged to the expansion budget (see grow): past it the walk
+	// stops and the line is unresolved for the limit.
+	n := 0
+	for _, x := range inputs {
+		n += len(x.text) + len(x.known)
+	}
+	if c.tripped || !c.grow(0, n) {
+		return &stdin{literal: false}
+	}
 	joined := &stdin{literal: true}
 	for _, x := range inputs {
 		joined.literal = joined.literal && x.literal
-		joined.text += x.text
-		if x.literal {
-			joined.known += x.text
-		} else {
-			joined.known += x.known
-		}
 		joined.findPaths = append(joined.findPaths, x.findPaths...)
 	}
+	// Built once, in one buffer: a command with thousands of here-strings
+	// would otherwise copy the text so far for each one.
+	var b strings.Builder
+	b.Grow(n)
+	for _, x := range inputs {
+		switch {
+		case x.literal:
+			b.WriteString(x.text)
+		case !joined.literal:
+			b.WriteString(x.known)
+		}
+	}
 	if joined.literal {
-		joined.known = ""
+		joined.text = b.String()
 	} else {
 		// Text the walker can't know stands with the known inputs: the
 		// reader flags it and reads the known text as well.
-		joined.text = ""
+		joined.known = b.String()
 	}
 	return joined
 }
