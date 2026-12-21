@@ -64,6 +64,7 @@ func TestWrapperKeepsThePWDReading(t *testing.T) {
 		{`env -i rm -f "$PWD"/.niwa/authority.json`, `rm -f "$PWD"/.niwa/authority.json`},
 		{`env sed -i s/a/b/ "$PWD"/.claude/settings.json`, `sed -i s/a/b/ "$PWD"/.claude/settings.json`},
 		{`env rm -rf "$PWD"`, `rm -rf "$PWD"`},
+		{`env -C repo rm -f "$PWD/.claude/settings.json"`, `rm -f "$PWD/.claude/settings.json"`},
 		{`cd repo && env rm -f "$PWD"/../.claude/settings.json`, `cd repo && rm -f "$PWD"/../.claude/settings.json`},
 	})
 }
