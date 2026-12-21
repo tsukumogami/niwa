@@ -125,6 +125,10 @@ func (c *classifier) joinInputs(inputs []*stdin) *stdin {
 	for _, x := range inputs {
 		joined.literal = joined.literal && x.literal
 		joined.inherited = joined.inherited || x.inherited
+		// Input an earlier command may have read part of (restOf) is
+		// still only partly known once joined: the reader counts it
+		// unresolved as well.
+		joined.partial = joined.partial || x.partial
 		joined.findPaths = append(joined.findPaths, x.findPaths...)
 	}
 	// Built once, in one buffer: a command with thousands of here-strings
