@@ -1263,10 +1263,14 @@ they had as well: `echo gh pr merge 1 | { exec < x; sh; }` is refused in a
 session no dispatch started, and so are
 `echo gh pr merge 1 | { exec 3< /nonexistent <<<'echo hi'; sh; }` and
 `echo gh pr merge 1 | { exec 2> err.txt <&-; sh; }`. Only when every
-redirect of the `exec`'s is a here-string, a here-document or a close
-(`<&-`, `3>&-`) can't it fail, so
+redirect of the `exec`'s is a here-string, a here-document, a close
+(`<&-`, `3>&-`) or an open of `/dev/null` (a word whose value the gate knows
+to be `/dev/null` counts too) can't it fail, so
 `echo gh pr merge 1 | { exec <<<'echo hi'; sh; }` reads only the
-here-string and gets nothing, and `exec <&-; sh` reads nothing. An `exec`
+here-string and gets nothing, and `exec <&-; sh`,
+`echo gh pr merge 1 | { exec < /dev/null; sh; }` and
+`N=/dev/null; exec < "$N"; sh` read nothing. `/dev/nullx` and a word whose
+value the gate can't know may fail to open. An `exec`
 in a subshell, a substitution or the background stays in its own process,
 so `(exec < x); sh` and `exec < x & sh` get nothing, and so do an `exec` on
 another descriptor (`exec 3< x`, `exec {fd}< x`, and `exec 10< x`, which
