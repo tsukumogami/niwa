@@ -109,13 +109,22 @@ func TestPositionalSetMayBindItsWords(t *testing.T) {
 				`true && set -- a .niwa/authority.json; echo x > "$2"`,
 				`f() { set -- x; }; true && set -- .claude/settings.json; rm -f "$1"`,
 				`true && set -- .claude/settings.json; f() { rm -f "$1"; }; f "$1"`,
-				`true && set -- .claude/settings.json; f() { rm -f "$1"; }; command f "$1"`,
 				`true && set -- .claude/settings.json; sh -c 'rm -f "$1"' sh "$1"`,
 				`f() { true && set -- .claude/settings.json; rm -f "$1"; }; f x`,
 				`f() { if true; then set -- .claude/settings.json; fi; rm -f "$1"; }; f x`,
 				`f() { for i in 1; do set -- .claude/settings.json; done; rm -f "$1"; }; f x`,
-				`g() { true && set -- .claude/settings.json; f() { rm -f "$1"; }; command f "$1"; }; g x`,
+				`g() { true && set -- .claude/settings.json; f() { rm -f "$1"; }; f "$1"; }; g x`,
 				`sh -c 'true && set -- .claude/settings.json; rm -f "$1"' sh x`,
+				// The words the parameters held before a set that may not
+				// run, or a shift the walker doesn't follow, may still be
+				// there.
+				`set -- .claude/settings.json; true && set -- x; rm -f "$1"`,
+				`sh -c 'set -- .claude/settings.json; shift $N; rm -f "$1"' sh a`,
+				`set -- $X .claude/settings.json; rm -f "$2"`,
+				// set -- "$@" x keeps the parameters it starts with.
+				`set -- a; true && set -- "$@" .claude/settings.json; rm -f "$2"`,
+				`set -- a "$W"; true && set -- "$@" .claude/settings.json; rm -f "$3"`,
+				`f() { true && set -- "$@" .claude/settings.json; rm -f "$2"; }; f a`,
 			} {
 				if got := decideHookLine(line, shell, env.Instance, env, s.b); got.Verdict != VerdictDeny {
 					t.Errorf("%s, %s: %q: %s/%s, want deny", shell, s.name, line, got.Verdict, got.Rule)
@@ -134,5 +143,12 @@ func TestPositionalSetMayBindItsWords(t *testing.T) {
 		{`true && set -- .claude/settings.json; sh -c 'rm -f "$1"' sh notes.txt`, `rm -f notes.txt`},
 		{`true && set -- .claude/settings.json; f() { rm -f "$1"; }; f notes.txt`, `rm -f notes.txt`},
 		{`f() { rm -f "$1"; }; true && set -- .claude/settings.json; f notes.txt`, `rm -f notes.txt`},
+		{`set -- notes.txt; true && set -- x; rm -f "$1"`, `rm -f notes.txt`},
+		// command skips a function of the name.
+		{`true && set -- .claude/settings.json; f() { rm -f "$1"; }; command f "$1"`, `command f .claude/settings.json`},
+		// A set that adds to the parameters, as scripts build a command's
+		// words, keeps every one of them in its place.
+		{`set -- a "$W"; true && set -- "$@" --worker "$O"; bash m.sh "$@" > out.json`, `bash m.sh a "$W" --worker "$O" > out.json`},
+		{`set -- check "$W"; [ "$O" = none ] || set -- "$@" --worker "$O"; cat "$5" > out.json`, `cat --worker > out.json`},
 	})
 }
