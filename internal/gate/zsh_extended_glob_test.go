@@ -3,6 +3,8 @@ package gate
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
 )
 
 // zsh's EXTENDED_GLOB, which a user's startup files may set, adds pattern
@@ -226,6 +228,23 @@ func TestZshExtendedGlobOperandNeedsMatch(t *testing.T) {
 		`sh -c "gh api grap^x -f query=` + merge + `"`,
 		`bash -c "gh api grap^x -f query=` + merge + `"`,
 	}, &env)
+}
+
+// TestZshExtendedGlobOperandReadWide: an operator is read as wide as for a
+// write, so x# (any run of x) is *, and with a file in the directory the
+// word reads through it: git push x# pushes to the names there, which no
+// remote's refspec settles, and is unresolved where the session holds
+// nothing. Quoting the operator lifts it.
+func TestZshExtendedGlobOperandReadWide(t *testing.T) {
+	env, inst := protectFixture(t)
+	writeFile(t, filepath.Join(inst, "notes.txt"), "\n")
+	nothing := bound(authority.Autonomous, authority.PermissionModeNone)
+	for _, shell := range globGroupShells {
+		if v := decideGlobGroup(`git push x#`, shell, nothing, &env); v.Verdict != VerdictDeny || v.Rule != "unresolved" {
+			t.Errorf("%s: git push x#: %s/%s, want deny/unresolved", shell, v.Verdict, v.Rule)
+		}
+	}
+	wantGlobGroupNone(t, []string{`git push 'x#'`, `git push x\#`}, &env)
 }
 
 // TestZshExtendedGlobOperandDirUnknown: where the directory a command runs
