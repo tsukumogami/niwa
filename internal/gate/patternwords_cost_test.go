@@ -111,16 +111,25 @@ func TestPatternWordsCountBounded(t *testing.T) {
 		}
 		return "cd wide && ls " + strings.Join(ws, " ")
 	}
-	start := time.Now()
-	r := patternLine(inst, words(maxPatternWords))
-	took := time.Since(start)
-	if patternHasReason(r, shellops.ReasonLimit) {
-		t.Errorf("%d pattern words: unresolved limit, want them expanded", maxPatternWords)
+	// The work is bounded for the whole line, not for each word: a few
+	// words over a large directory are read, and 64 over it, each testing
+	// every name there, are past the line's budget and get the limit.
+	for _, c := range []struct {
+		n     int
+		limit bool
+	}{{5, false}, {maxPatternWords, true}} {
+		start := time.Now()
+		r := patternLine(inst, words(c.n))
+		took := time.Since(start)
+		if got := patternHasReason(r, shellops.ReasonLimit); got != c.limit {
+			t.Errorf("%d pattern words over %d entries: limit %v, want %v", c.n, entries, got, c.limit)
+		}
+		// A loose sanity bound only; the budget is what bounds the work.
+		if took > patternWatchdog {
+			t.Errorf("%d pattern words over %d entries took %v, past the watchdog", c.n, entries, took)
+		}
+		t.Logf("%d pattern words over %d entries: %v", c.n, entries, took)
 	}
-	if took > patternWatchdog {
-		t.Errorf("%d pattern words over %d entries each took %v, past the watchdog", maxPatternWords, entries, took)
-	}
-	t.Logf("%d pattern words over %d entries: %v", maxPatternWords, entries, took)
 	if r := patternLine(inst, words(maxPatternWords+1)); !patternHasReason(r, shellops.ReasonLimit) {
 		t.Errorf("%d pattern words: not unresolved limit", maxPatternWords+1)
 	}
