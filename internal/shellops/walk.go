@@ -284,6 +284,15 @@ func (c *classifier) charge(n int) bool {
 	return !c.tripped
 }
 
+// handOn counts the words a wrapper or runner hands on to be classified as a
+// command of their own, and reports whether the budget still holds. Each
+// level of a chain (nice nice ..., npx npx ...) classifies the rest of the
+// line again, so a long chain runs the budget out rather than taking time
+// it never counts.
+func (c *classifier) handOn(words []arg) bool {
+	return c.charge(len(words))
+}
+
 // copy, child and remoteCopy build a new scope from sc and charge the step
 // budget for every name the copy holds, so a line can't buy a large copy
 // with every pipeline stage, subshell or substitution it opens. Once the
