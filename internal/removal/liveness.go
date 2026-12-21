@@ -275,7 +275,7 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	if groupPrivate == nil {
 		groupPrivate = GroupIsPrivate
 	}
-	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, os.Getuid(), groupPrivate, ClosedOnTheWay(env.Home, groupPrivate))
+	p, err := jobstate.CheckPresence(env.JobsDir, sessionID, currentUID(), groupPrivate, ClosedOnTheWay(env.Home, groupPrivate))
 	switch p {
 	case jobstate.PresencePresent:
 		return SessionLive, ""
@@ -284,21 +284,24 @@ func presenceVerdict(env LivenessEnv, records agentplan.SessionRecords, ag agent
 	}
 	var root *jobstate.RootError
 	if errors.As(err, &root) {
+		// The way out comes straight after the fault, with the path; the
+		// explanation goes last, where a cut costs least. The kept line cuts
+		// a reason at 200 characters.
+		alt := destroy
+		if setVar != "" {
+			alt = setVar + ", or " + destroy
+		}
 		if root.Fix != "" {
-			// The fix comes straight after the fault, with the path, ready
-			// to copy; the explanation goes last, where a cut costs least.
-			alt := destroy
-			if setVar != "" {
-				alt = setVar + ", or " + destroy
-			}
+			// A mode fault names its fix ready to copy, path included.
 			reason := fmt.Sprintf("Claude Code's jobs directory %s; fix it with %s %s, %s; niwa can't tell whether the %s session was deleted", root.Why, root.Fix, root.Dir, alt, ag)
 			if root.Detail != "" {
 				reason += " (" + root.Detail + ")"
 			}
 			return SessionUnreadable, reason
 		}
-		lead := fmt.Sprintf("Claude Code's jobs directory %s, so niwa can't tell whether the %s session was deleted; ", root.Why, ag)
-		return SessionUnreadable, lead + wayOut + ": " + root.Dir
+		// Any other fault has no one command that clears it, so the path
+		// goes first, with the fault.
+		return SessionUnreadable, fmt.Sprintf("Claude Code's jobs directory %s %s; fix it, %s; niwa can't tell whether the %s session was deleted", root.Dir, root.Why, alt, ag)
 	}
 	why := "it can't be read"
 	if err != nil {

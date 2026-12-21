@@ -63,9 +63,11 @@ Feature: niwa vets a session's job directory before every claude rm
     Then the exit code is 0
     And the dispatch instance still exists
     And the error output contains "niwa: kept"
-    And the error output contains "Claude Code's jobs directory is a symlink"
-    And the error output contains "set CLAUDE_CONFIG_DIR to the directory Claude Code uses"
-    And the error output contains "niwa destroy <name>"
+    # The kept line is cut at 200 characters. The fault and the path come
+    # first, so they survive the cut; under a long temporary home the way
+    # out after them doesn't, so the scenario checks only the lead.
+    And the error output contains "Claude Code's jobs directory "
+    And the error output contains "/.claude/jobs is a symlink; fix it"
     And the fake claude removed no session
     And the outside directory is unchanged
 

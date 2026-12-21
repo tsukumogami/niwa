@@ -439,14 +439,21 @@ instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
 group that isn't your private one (or whose members can't be read), including one
-someone deleted by hand. The kept line names the directory and what is wrong
-with it, with the ways out: fix it or set `CLAUDE_CONFIG_DIR` to the
-directory Claude Code uses, or run `niwa destroy <name>` for an instance you
-know is finished, which doesn't wait on this reading. For a mode fault the
-`chmod go-w` or `chmod g-w` that clears it, with the directory's path, comes
-right after the fault, and the explanation (which group, or what couldn't be
-read) goes last, so the line keeps the command when it's cut at 200
-characters:
+someone deleted by hand. For a jobs directory fault, the kept line gives what
+is wrong and the directory's path first, then the ways out: fix it, set
+`CLAUDE_CONFIG_DIR` to the directory Claude Code uses, or run
+`niwa destroy <name>` for an instance you know is finished, which doesn't wait
+on this reading. The explanation goes last, so the line keeps the fault and the
+path when it's cut at 200 characters. A directory that is missing, isn't a
+directory, is a symlink or isn't yours names the path with the fault:
+
+```
+Claude Code's jobs directory /home/a/.claude/jobs isn't owned by the current user; fix it, set CLAUDE_CONFIG_DIR to the directory Claude Code uses, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was deleted
+```
+
+A mode fault names the `chmod go-w` or `chmod g-w` that clears it, with the
+path, right after the fault, and the explanation (which group, or what
+couldn't be read) goes last:
 
 ```
 Claude Code's jobs directory is writable by its group 1000; fix it with chmod g-w /home/a/.claude/jobs, set CLAUDE_CONFIG_DIR to the directory Claude Code uses, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was deleted (group 1000 isn't the user's private group)

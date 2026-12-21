@@ -161,7 +161,9 @@ func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
 				t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
 			}
 			shown := ScrubEvidence(reason, 200)
-			if !strings.HasPrefix(shown, lead) {
+			// The scrub can redact a long temporary directory's name, so the
+			// lead is compared as the kept line would show it.
+			if lead = ScrubEvidence(lead, 400); !strings.HasPrefix(shown, lead) {
 				t.Errorf("the reason as the kept line shows it, %q, doesn't start with %q", shown, lead)
 			}
 			if strings.Contains(shown, "niwa destroy") && !strings.Contains(shown, destroy) {
@@ -316,13 +318,18 @@ func TestSessionStatePresence(t *testing.T) {
 				}
 			}
 			// A mode fault gives the path in its chmod, straight after the
-			// fault; any other reason ends with it, so a reason cut short
+			// fault; any other jobs root fault gives it first, with the
+			// fault; an entry's reason ends with it, so a reason cut short
 			// keeps what is wrong.
 			switch {
 			case tc.want != SessionUnreadable || jobs == "":
 			case strings.Contains(reason, "chmod go-w "):
 				if !strings.Contains(reason, "chmod go-w "+jobs+",") {
 					t.Errorf("reason %q doesn't give chmod go-w with the jobs directory %s", reason, jobs)
+				}
+			case strings.HasPrefix(reason, "Claude Code's jobs directory "):
+				if !strings.HasPrefix(reason, "Claude Code's jobs directory "+jobs+" ") {
+					t.Errorf("reason %q doesn't give the jobs directory %s straight after naming it", reason, jobs)
 				}
 			case !strings.HasSuffix(reason, jobs):
 				t.Errorf("reason %q doesn't end with the jobs directory %s", reason, jobs)
