@@ -39,6 +39,12 @@ func TestPlainCalls(t *testing.T) {
 		`[[ -n $x ]]`,
 		`cp a* "$X" {fd}>f`,
 		`cp 'unclosed`,
+		// zsh glob qualifiers: bash's grammar reads *(...) as an extended
+		// glob, which isn't plain, so the line isn't either.
+		`ls -d [!.]*(e:'sh':) "$X"`,
+		`ls [!.]*(e:x:)`,
+		`ls *(+x)`,
+		`cp [!.]*(.) "$X"`,
 		``,
 	}
 	for _, line := range plain {

@@ -1026,7 +1026,7 @@ With `[session.over]` configured, `niwa reap --verdict-only` asks the over
 command what a reap would ask it, and shows the answer without acting on
 it. It asks once for each stopped unit with no valid mark that a reap would
 ask, under the unit's instance lock, with the same environment and timeout,
-and within the preview's 30 seconds. An `<instance>` argument limits the
+and within the unit's own 30 seconds. An `<instance>` argument limits the
 asks to that unit.
 
 Nothing is written. The preview writes no mark and no ledger entry, and when
