@@ -621,6 +621,15 @@ func canonicalizeWorktreePath(path string) string {
 	return filepath.Clean(abs)
 }
 
+// printBranchWarning writes a destroy's branch warning, when there is one,
+// as a "warning:" line on w. The warning names the repository's path, so
+// control characters are stripped from it.
+func printBranchWarning(w io.Writer, warning string) {
+	if warning != "" {
+		fmt.Fprintln(w, "warning:", stripControlChars(warning))
+	}
+}
+
 func runSessionDestroy(cmd *cobra.Command, args []string) error {
 	request := map[string]string{}
 	if len(args) > 0 {
@@ -784,7 +793,19 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		if swept == nil {
 			return &sessionattach.ExitCodeError{Code: 1}
 		}
-		state, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false, swept, swept)
+		// The branch goes only on a proof that loses nothing: origin's
+		// default branch holds its tip, or a release or a merged pull
+		// request does (worktreeBranchProver). The hook's rollback and the
+		// reap sweep keep `git branch -d`.
+		prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, active.Repo)
+		state, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+		if err != nil || state.BranchWarning != "" {
+			// The branch a release proved wasn't deleted, so the removal
+			// record naming it goes too.
+			prover.takeBack(cmd.ErrOrStderr())
+		}
+		judged.released = append(judged.released, prover.released...)
+		closeProver()
 		done()
 	} else {
 		var remover worktree.WorktreeRemover = worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}}
@@ -814,9 +835,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		}
 		return fmt.Errorf("niwa: error: destroying session %s: %w", sessionID, err)
 	}
-	if state.BranchWarning != "" {
-		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", state.BranchWarning)
-	}
+	printBranchWarning(cmd.ErrOrStderr(), state.BranchWarning)
 	if gone && state.BranchDeleteError != "" {
 		// The gone-worktree path keeps git's exit codes: the record is ended,
 		// but the branch delete failed, and that is the command's result.

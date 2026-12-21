@@ -30,6 +30,11 @@ var processSandboxRoot string
 // tears it down afterwards. A fresh MkdirTemp per process is what makes two
 // concurrent runs safe: neither can see, let alone delete, the other's files.
 func TestMain(m *testing.M) {
+	// A run as the koto stand-in is one koto call, not a test run; see
+	// koto_need_standin_test.go.
+	if os.Getenv(kotoStandInEnv) == "1" {
+		os.Exit(runKotoStandIn(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	// Every scenario runs under umask 022, whatever the shell's is. The
 	// fake agents and fixtures take their modes from it, and niwa's check
 	// before claude rm refuses a group-writable job directory, so under

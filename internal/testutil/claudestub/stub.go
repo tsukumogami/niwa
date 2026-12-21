@@ -81,6 +81,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 //go:embed claude.sh
@@ -102,6 +103,11 @@ type Stub struct {
 	Log string
 	// Home is the HOME the stub's job entries and transcripts are under.
 	Home string
+
+	mu sync.Mutex
+	// exited holds, by short id, a channel closed once the worker process
+	// AddSession started for that session has exited.
+	exited map[string]chan struct{}
 }
 
 // New writes the stub under dir for a home directory.
@@ -235,9 +241,16 @@ func (s *Stub) AddSession(sess Session) error {
 		}
 	}
 	if sess.Process {
-		if err := startProcess(d); err != nil {
+		done, err := startProcess(d)
+		if err != nil {
 			return err
 		}
+		s.mu.Lock()
+		if s.exited == nil {
+			s.exited = map[string]chan struct{}{}
+		}
+		s.exited[sess.Short] = done
+		s.mu.Unlock()
 	}
 	jobSID := sess.SessionID
 	if sess.StartedAs != "" {
@@ -336,27 +349,45 @@ func (s *Stub) SetWaitingOn(short, waitingFor string) error {
 const holdLoop = `i=0; while [ -e "$1" ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i + 1)); done`
 
 // startProcess gives the session in d a real worker process and records its
-// pid, as claude.sh's start_proc does.
-func startProcess(d string) error {
+// pid, as claude.sh's start_proc does. The channel it returns is closed once
+// the process has exited and been reaped.
+func startProcess(d string) (chan struct{}, error) {
 	hold := filepath.Join(d, "hold")
 	for _, name := range []string{hold, filepath.Join(d, "real")} {
 		if err := os.WriteFile(name, nil, 0o644); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	cmd := exec.Command("sh", "-c", holdLoop, "sh", hold)
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
 	// Wait reaps it once it exits, so it doesn't linger as a zombie that a
 	// liveness check would still find.
-	go func() { _ = cmd.Wait() }()
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
 	pid := []byte(strconv.Itoa(cmd.Process.Pid))
 	// The hold file names its process, as start_proc's does.
 	if err := os.WriteFile(hold, pid, 0o644); err != nil {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(filepath.Join(d, "pid"), pid, 0o644)
+	return done, os.WriteFile(filepath.Join(d, "pid"), pid, 0o644)
+}
+
+// WaitProcessExit blocks until the worker process AddSession started for the
+// session short has exited and been reaped, which holdLoop bounds at a
+// minute. It is the stub's own signal that a stopped worker is gone: a stop
+// only asks the process to end, and it may still be running when the stop
+// returns (LINGER). A process a wake started from claude.sh isn't tracked.
+func (s *Stub) WaitProcessExit(short string) error {
+	s.mu.Lock()
+	done := s.exited[short]
+	s.mu.Unlock()
+	if done == nil {
+		return fmt.Errorf("stub claude: session %s has no worker process AddSession started", short)
+	}
+	<-done
+	return nil
 }
 
 // Calls returns every logged invocation's argv, in order.

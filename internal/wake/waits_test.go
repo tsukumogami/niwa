@@ -174,6 +174,49 @@ func TestReadWaitsCantTell(t *testing.T) {
 	}
 }
 
+// anchorDoc is a wait show v1 document for the koto session session whose
+// wait is wait, verbatim; a session of "" leaves the key out.
+func anchorDoc(session, wait string) []byte {
+	s := ``
+	if session != "" {
+		s = `"session":"` + session + `",`
+	}
+	return []byte(`{"v":1,` + s + `"wait":` + wait + `,"needs":[]}`)
+}
+
+// A wait niwa recorded on a review's own anchor names no harness session. It
+// is trusted only with the host hook, ended by niwa, on exactly
+// anchor-<the id asked about>.
+func TestReadWaitsOnTheReviewAnchor(t *testing.T) {
+	anchor := "anchor-" + waitsSession
+	hostNiwa := `{"id":"w-1","harness_session":null,"activity_hook":"host","ended_by":"niwa","items":[{"kind":"need","needs":["u/1"],"met":false}],"ended_at":null}`
+	if a := ReadWaits(anchorDoc(anchor, hostNiwa), waitsSession); a.Kind != InEffect || a.WaitID != "w-1" || len(a.Items) != 1 {
+		t.Fatalf("answer = %+v, want the anchor's wait in effect", a)
+	}
+	for name, doc := range map[string][]byte{
+		"no session key":       anchorDoc("", hostNiwa),
+		"session null":         []byte(`{"v":1,"session":null,"wait":` + hostNiwa + `}`),
+		"another anchor":       anchorDoc("anchor-sess-2", hostNiwa),
+		"the bare session id":  anchorDoc(waitsSession, hostNiwa),
+		"anchor with a suffix": anchorDoc(anchor+"x", hostNiwa),
+		"seen hook":            anchorDoc(anchor, `{"id":"w-1","harness_session":null,"activity_hook":"seen","items":[],"ended_at":null}`),
+		"host, another ender":  anchorDoc(anchor, `{"id":"w-1","harness_session":null,"activity_hook":"host","ended_by":"other","items":[],"ended_at":null}`),
+		"host, no ender":       anchorDoc(anchor, `{"id":"w-1","harness_session":null,"activity_hook":"host","items":[],"ended_at":null}`),
+		"no hook":              anchorDoc(anchor, `{"id":"w-1","harness_session":null,"ended_by":"niwa","items":[],"ended_at":null}`),
+		"harness of a number":  anchorDoc(anchor, `{"id":"w-1","harness_session":7,"activity_hook":"host","ended_by":"niwa","items":[],"ended_at":null}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if a := ReadWaits(doc, waitsSession); a.Kind != CantTell || a.Reason == "" {
+				t.Fatalf("answer = %+v, want can't tell with a reason", a)
+			}
+		})
+	}
+	// Asked about no session, nothing is the anchor.
+	if a := ReadWaits(anchorDoc("anchor-", hostNiwa), ""); a.Kind != CantTell {
+		t.Errorf("asked about no session: %+v", a)
+	}
+}
+
 func TestReadWaitsHostEndedByNiwa(t *testing.T) {
 	doc := waitsDocWith(`{"id":"w-1","harness_session":"sess-1","activity_hook":"host","ended_by":"niwa","items":[{"kind":"time","at":"2026-12-18T10:05:00Z","met":true}],"ended_at":null}`)
 	if a := ReadWaits(doc, waitsSession); a.Kind != InEffect || len(a.MetItems()) != 1 {

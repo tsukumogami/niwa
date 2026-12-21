@@ -1671,8 +1671,9 @@ type wrapperRow struct {
 	positional int
 	// settings: NAME=value words among its options set the command's
 	// environment (env, and sudo per sudo(8)). No other row's wrapper takes
-	// them: doas has none, and systemd-run sets one only through -E or
-	// --setenv, so after those a NAME=value word is the command's name.
+	// them: doas has none, and systemd-run and run0 set one only through -E
+	// or --setenv (read by setenvValue), so a bare NAME=value word is the
+	// command's name.
 	settings bool
 }
 
@@ -1707,7 +1708,8 @@ var wrappers = map[string]wrapperRow{
 	"unshare":     {boolOpts: opts("-m", "-u", "-i", "-n", "-p", "-U", "-C", "-T", "-f", "-r", "--fork", "--map-root-user", "--mount", "--uts", "--ipc", "--net", "--pid", "--user", "--cgroup", "--time", "--kill-child", "--mount-proc"), valueOpts: opts("-S", "-G", "-R", "-w", "--setuid", "--setgid", "--root", "--wd", "--propagation")},
 	"systemd-run": {valueOpts: opts("-p", "-u", "-E", "--property", "--unit", "--setenv", "--description", "--slice", "--uid", "--gid", "--nice", "--working-directory", "--on-active", "--on-calendar"), boolOpts: opts("--user", "--scope", "-t", "--pty", "-P", "--pipe", "-q", "--quiet", "--wait", "-G", "--collect", "-S", "--shell", "--same-dir", "-d")},
 	"xvfb-run":    {valueOpts: opts("-n", "-s", "-f", "-e", "-p", "--server-num", "--server-args", "--auth-file", "--error-file", "--xauth-protocol", "-w", "--wait"), boolOpts: opts("-a", "--auto-servernum")},
-	"sudo":        {valueOpts: opts("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"), boolOpts: opts("-A", "-b", "-E", "-H", "-i", "-k", "-K", "-n", "-P", "-S", "-s", "-B", "--askpass", "--background", "--preserve-env", "--set-home", "--login", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--bell", "-e", "--edit"), settings: true},
+	"sudo":        {valueOpts: opts("-u", "-g", "-C", "-D", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"), boolOpts: opts("-A", "-b", "-E", "-h", "-H", "-i", "-k", "-K", "-n", "-P", "-S", "-s", "-B", "--askpass", "--background", "--preserve-env", "--set-home", "--login", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--bell", "-e", "--edit", "--help"), settings: true}, // -h is help alone and names a host only attached (-h<host>)
+	"run0":        {valueOpts: opts("-u", "-g", "-D", "--user", "--group", "--chdir", "--unit", "--property", "--description", "--slice", "--nice", "--setenv", "--background", "--machine", "--shell-prompt-prefix", "--lightweight", "--area"), boolOpts: opts("--no-ask-password", "--slice-inherit", "--pty", "--pipe", "-i", "--via-shell", "--empower", "-h", "--help", "--version")},
 	"doas":        {valueOpts: opts("-u", "-C"), boolOpts: opts("-n", "-s", "-L")},
 	"env":         {valueOpts: opts("-u", "-C", "--unset", "--chdir", "-P"), boolOpts: opts("-i", "-0", "-v", "--ignore-environment", "--null", "--debug", "-"), settings: true},
 	"flock":       {valueOpts: opts("-w", "-E", "--timeout", "--conflict-exit-code"), boolOpts: opts("-s", "-x", "-u", "-n", "-o", "-F", "--shared", "--exclusive", "--unlock", "--nonblock", "--close", "--no-fork", "--verbose"), positional: 1},
@@ -1718,8 +1720,9 @@ var wrappers = map[string]wrapperRow{
 }
 
 // movingWrappers are the wrappers with an option that runs the command in
-// another directory (env -C, sudo -D), and doas, which switches user.
-var movingWrappers = opts("env", "sudo", "doas", "unshare", "systemd-run")
+// another directory (env -C, sudo -D, run0 -D), and doas, which switches
+// user.
+var movingWrappers = opts("env", "sudo", "doas", "unshare", "systemd-run", "run0")
 
 // staysPut reports whether the program or builtin base writes, and runs any
 // command it is given, in the directory it was started in. One not named here
@@ -2742,16 +2745,19 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 				// than take it as a setting: read it both ways.
 				c.dispatch(rest[i:], nil, c.child(sc), depth, via, in)
 			}
-			name, val, _ := strings.Cut(v, "=")
-			if strings.HasPrefix(name, "BASH_FUNC_") {
-				// bash imports BASH_FUNC_name%%=() { ...; } as a
-				// function that shadows the command name.
+			c.wrapperSetting(v, sc, depth, via)
+			i++
+			continue
+		}
+		if set, words, ok := setenvValue(base, rest, i); ok {
+			if set.literal && strings.Contains(set.val, "=") {
+				c.wrapperSetting(set.val, sc, depth, via)
+			} else if !set.literal {
+				// A setting whose name can't be read could be any name,
+				// BASH_FUNC_ among them.
 				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
 			}
-			c.execVar(name, val, wordInfo{literal: a.literal}, sc, depth, via)
-			// env puts the name in the command's environment.
-			sc.exported[name] = true
-			i++
+			i += words
 			continue
 		}
 		envS := base == "env" && len(v) > 1 && v[0] == '-' && v[1] != '-' && strings.IndexByte(v, 'S') > 0 &&
@@ -2835,7 +2841,205 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
 		c.argv0Given = true
 	}
+	if base == "sudo" && sudoRunsAShell(rest[:i]) {
+		if text, at, ok := c.sudoShellText(rest[i:]); ok && text != "" {
+			// The shell reads the joined words: read them as it does,
+			// besides as the words they were.
+			c.classifyRejoined(text, at, false, dialectBash, c.child(sc), depth+1, ViaShellText)
+		} else if c.tripped {
+			return
+		}
+	}
+	if base == "run0" && run0RunsAShell(rest[:i]) {
+		// run0 -i joins the words with plain spaces, escaping nothing, as
+		// ssh does: the shell reads ; && | and quotes in them.
+		text, at, ok := c.remoteText(rest[i:])
+		if !ok {
+			return
+		}
+		c.classifyRejoined(text, at, false, dialectBash, c.child(sc), depth+1, ViaShellText)
+	}
 	c.dispatch(rest[i:], nil, sc, depth, via, in)
+}
+
+// run0RunsAShell reports whether run0's options may hold -i (alone or in a
+// cluster) or --via-shell (or a prefix getopt_long takes for it), with which
+// run0 joins the command's words with spaces and hands the string to the
+// user's shell's -c (systemd's EXEC_COMMAND_VIA_SHELL). A word read as
+// holding one when it doesn't only adds a reading.
+func run0RunsAShell(words []arg) bool {
+	for _, a := range words {
+		v := a.val
+		if !a.literal || v == "--" {
+			continue
+		}
+		if strings.HasPrefix(v, "--") {
+			long, _, _ := strings.Cut(v, "=")
+			if len(long) > len("--v") && strings.HasPrefix("--via-shell", long) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(v, "-") {
+			continue // an option's value
+		}
+		for _, r := range v[1:] {
+			if r == 'i' {
+				return true
+			}
+			if strings.ContainsRune("ugD", r) {
+				break // the rest of the word is the option's value
+			}
+		}
+	}
+	return false
+}
+
+// wrapperSetting reads a wrapper's NAME=value setting as env's: the name goes
+// in the command's environment, and a BASH_FUNC_ name defines a function
+// that can shadow the command, so it is unresolved.
+func (c *classifier) wrapperSetting(v string, sc *scope, depth int, via string) {
+	name, val, _ := strings.Cut(v, "=")
+	if strings.HasPrefix(name, "BASH_FUNC_") {
+		// bash imports BASH_FUNC_name%%=() { ...; } as a function that
+		// shadows the command name.
+		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+	}
+	c.execVar(name, val, wordInfo{literal: true}, sc, depth, via)
+	sc.exported[name] = true
+}
+
+// setenvValue reads systemd-run's -E and --setenv, and run0's --setenv, at
+// rest[i]: the setting they give and how many words the option takes. The
+// value is attached (-ENAME=v, --setenv=NAME=v) or the next word, and
+// getopt_long takes a long option's unambiguous prefix (--set). A value
+// with no = passes the caller's own variable through and sets nothing new.
+// systemdRunValueLetters are systemd-run's short options other than -E that
+// take a value (--unit, --property, --machine, --host, --capsule).
+const systemdRunValueLetters = "upMHC"
+
+func setenvValue(base string, rest []arg, i int) (arg, int, bool) {
+	if base != "systemd-run" && base != "run0" {
+		return arg{}, 0, false
+	}
+	v := rest[i].val
+	long, attached, hasEq := strings.Cut(v, "=")
+	switch {
+	case strings.HasPrefix(v, "--") && len(long) >= len("--set") && strings.HasPrefix("--setenv", long):
+		if hasEq {
+			return arg{val: attached, literal: true}, 1, true
+		}
+	case base == "systemd-run" && len(v) > 1 && v[0] == '-' && v[1] != '-':
+		// -E alone, attached (-ENAME=v) or after flags in a cluster
+		// (-qE), up to a letter that takes the rest as its own value.
+		e := -1
+		for k := 1; k < len(v); k++ {
+			if v[k] == 'E' {
+				e = k
+				break
+			}
+			if strings.IndexByte(systemdRunValueLetters, v[k]) >= 0 {
+				return arg{}, 0, false
+			}
+		}
+		if e < 0 {
+			return arg{}, 0, false
+		}
+		if e+1 < len(v) {
+			return arg{val: v[e+1:], literal: true}, 1, true
+		}
+	default:
+		return arg{}, 0, false
+	}
+	if i+1 >= len(rest) {
+		return arg{val: "", literal: true}, 1, true
+	}
+	return rest[i+1], 2, true
+}
+
+// sudoRunsAShell reports whether sudo's options may hold -s or -i (alone, in
+// a cluster such as -Es, or as --shell, --login or a prefix of either), with
+// which sudo hands the command to a shell's -c as one string. A word read as
+// holding one when it doesn't only adds a reading.
+func sudoRunsAShell(words []arg) bool {
+	for _, a := range words {
+		v := a.val
+		if !a.literal || v == "--" {
+			continue
+		}
+		if strings.HasPrefix(v, "--") {
+			long, _, _ := strings.Cut(v, "=")
+			if len(long) > 2 && (strings.HasPrefix("--shell", long) || strings.HasPrefix("--login", long)) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(v, "-") {
+			continue // a setting, or an option's value
+		}
+		for _, r := range v[1:] {
+			if r == 's' || r == 'i' {
+				return true
+			}
+			if strings.ContainsRune("ugCDhprtUT", r) {
+				break // the rest of the word is the option's value
+			}
+		}
+	}
+	return false
+}
+
+// sudoShellText is the string sudo -s or -i gives the shell's -c, when the
+// words hold something the shell reads apart from the words themselves: a $,
+// which sudo leaves for the shell to expand, a newline, which its backslash
+// turns into a line continuation, or an empty word, which leaves only its
+// space. Every other byte that isn't a
+// letter, a digit, _ or - gets a backslash, so with neither the shell reads
+// back the same words and the text is empty. A run-time part goes out as an
+// unquoted expansion of runTimeVar, as in remoteText.
+func (c *classifier) sudoShellText(cmd []arg) (out string, at []int, ok bool) {
+	special := false
+	for _, a := range cmd {
+		// An empty word adds nothing to the string but its space, so the
+		// shell's first word can be a later one.
+		if a.literal && a.val == "" || strings.ContainsAny(strings.ReplaceAll(a.val, NonLiteral, ""), "$\n") {
+			special = true
+			break
+		}
+	}
+	if !special {
+		return "", nil, true
+	}
+	expansion := "${" + runTimeVar + "}"
+	dollar := strings.IndexByte(expansion, '$')
+	n := 0
+	for _, a := range cmd {
+		n += 1 + 2*len(a.val) + strings.Count(a.val, NonLiteral)*len(expansion)
+	}
+	if !c.grow(0, n) {
+		return "", nil, false
+	}
+	var b strings.Builder
+	b.Grow(n)
+	for i, a := range cmd {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		for k, piece := range strings.Split(a.val, NonLiteral) {
+			if k > 0 {
+				at = append(at, b.Len()+dollar)
+				b.WriteString(expansion)
+			}
+			for j := 0; j < len(piece); j++ {
+				ch := piece[j]
+				if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '$') {
+					b.WriteByte('\\')
+				}
+				b.WriteByte(ch)
+			}
+		}
+	}
+	return b.String(), at, true
 }
 
 // givesArgv0 reports whether exec's or env's words before the command may

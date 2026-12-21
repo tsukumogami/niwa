@@ -431,7 +431,7 @@ func TestGateWithoutKoto(t *testing.T) {
 // watchdog, and a panic, each print the failure document and exit 0, and
 // that a panic's value never reaches the output.
 func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
-	gateTestEnv(t)
+	home := gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	payload := gatePayloadJSON(t, showSessionA, "Bash", map[string]any{"command": "gh pr merge 12"}, "default", inst)
 
@@ -460,6 +460,18 @@ func TestGateHookWatchdogPrintsFailureVerdict(t *testing.T) {
 		doc := hookDoc(t, inst, payload)
 		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailureTimeout {
 			t.Errorf("doc = %+v, want deny with failure timeout", doc)
+		}
+		// The cause says how long the gate waited and what it allows, so a
+		// timeout on a loaded machine reads apart from a broken policy.
+		if !strings.Contains(doc.Cause, "no verdict after ") || !strings.Contains(doc.Cause, "the watchdog allows 100 ms") {
+			t.Errorf("cause %q doesn't name the wait and the watchdog's limit", doc.Cause)
+		}
+		log, err := os.ReadFile(filepath.Join(home, ".niwa", gateLogFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(log), `"failure":"timeout"`) || !strings.Contains(string(log), "the watchdog allows 100 ms") {
+			t.Errorf("gate.log lacks the timeout's cause:\n%s", log)
 		}
 	})
 	t.Run("panic", func(t *testing.T) {

@@ -1628,7 +1628,11 @@ command prints koto's `wait show` v1 document, at most 64 KiB:
 
 A `null` `wait`, or one with `ended_at` set, is no wait. A wait in effect
 must name the session asked in `harness_session`, carry a usable `id`, and
-have an `activity_hook` of `seen` (or `host` with `ended_by` `niwa`). A
+have an `activity_hook` of `seen` (or `host` with `ended_by` `niwa`). The
+wait niwa records on a `niwa watch` review's own anchor names no harness
+session: it's read when `harness_session` is `null`, the document's
+`session` is exactly `anchor-<session_id>`, `activity_hook` is `host` and
+`ended_by` is `niwa`, and any other wait on that anchor can't be told. A
 `time`, `need` or `session` item counts as met when koto's `met` is `true`;
 niwa takes koto's word for those. koto can't see CI, so it reads every
 `checks` item as `unknown`, and the pass decides those itself from GitHub
@@ -1638,9 +1642,28 @@ met yet. A `task` item never makes a wait met, but its label and koto's
 a settled need's dialog from being stopped, as `own-task` below. A
 failed run, a run past its time, an error object, a `v` other than 1, or a
 document that breaks any rule above can't be told, and is never read as no
-wait: the session is left alone and the wake log gets a `cant-tell` line. The
-`needs.sh` wrapper above works here unchanged, since koto prints the same
-document for both reads.
+wait: the session is left alone and the wake log gets a `cant-tell` line.
+
+**An example waits command.** koto's `koto wait show --harness-session`
+reads the wait a session declared for itself, and doesn't show the one niwa
+records on a review's anchor, so this wrapper asks by harness session first
+and reads `anchor-<session_id>` only when that read succeeds and shows no
+wait. A failed first read stays a failure: the script exits with koto's
+status and prints nothing, which niwa reads as can't tell, never as no
+wait. It needs `jq`:
+
+<!-- example: waits-command -->
+```sh
+#!/bin/sh
+# .niwa/answers/waits.sh: answer niwa's waits read from koto.
+set -eu
+session=$(jq -r .session_id)
+doc=$(koto wait show --harness-session "$session" --format v1)
+if printf '%s\n' "$doc" | jq -e '.wait == null and .error == null' >/dev/null; then
+  exec koto wait show "anchor-$session" --format v1
+fi
+printf '%s\n' "$doc"
+```
 
 **What a pass does.** For every dispatched session and `niwa watch` review
 of every registered workspace, the pass reads its wait. A wait in effect with a met item, whose
@@ -2022,6 +2045,43 @@ status` says what each hold waits for:
 4b1c0000-2222-4222-8222-222222222222: held (head-moved) for wait w-1 since 2026-12-19T09:50:00Z; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake
 ```
 
+**A review's need and its wait.** A `niwa watch` review carries a wait the
+host attests, not one its agent declared. When a pass finds the review idle
+with a finished draft, it raises a need to the person on the review's own
+koto anchor, `anchor-<session id>`, and records one wait there, ended by
+niwa, with one item per open need; a newer draft replaces the open need,
+and the old and new share one item until the old one is withdrawn. The wait
+stands only while the review is idle. Every turn niwa sends the review (a
+follow-up sent with `niwa retask`, a continuation on new commits, or a wake)
+ends the wait first, as the last step before the turn under the instance's
+lock, and if koto refuses to end the wait, the turn is stopped with nothing
+sent (`wait-clear-failed`). Any other turn, the watcher's act or an
+authority change's notice, is refused `not-dispatched` with nothing sent. A
+wait that names a need the person already answered gets a note before it's
+ended, since that answer's wake won't come. A pass that finds the review working on
+a turn niwa didn't send ends the wait too, and the first pass that finds it
+idle again records it. The person sees the need in `niwa sessions`: the
+row's `review.need` reads `open`, `none`, or `unavailable` with the reason
+in `need_reason`, and `review.note` says when an answer was given and the
+review wasn't told of it. The review's alerts, under alerting a person
+below, cover a turn whose
+wait ended and that wasn't sent (`wait-cleared-unsent`,
+`wait-clear-unknown`), an answer niwa doesn't pass on (`own-words`,
+`answer-mismatch`) and needs koto can't list for 6 minutes
+(`koto-unreadable`). `niwa retask` stops the review's session before it
+sends the turn, so close any terminal attached to it with `claude attach`
+first: text typed there and not sent is lost. Once the
+person settles the need in koto, the wait's item is met; passes leave that
+wait alone, and `niwa wake run` sends the next turn, which names the
+question and the option chosen. An answer in the person's own words, or one
+not in the form niwa raised it, is never passed on: the wake is held, a
+person is alerted when an alert route is set, and a follow-up carries the
+answer. A sandboxed review's
+agent is meant to have no write path to koto's store, so that it can't
+change or end the need or the wait. That rests on the settings niwa writes,
+which a unit test checks; the live cases below try the network and `gh`,
+not koto's store.
+
 A review reads a pull request nobody vouches for, so two live cases in
 `internal/cli/wake_review_live_test.go` check that one is still contained
 after a turn niwa sent it. Each runs a real Claude Code review session for
@@ -2112,7 +2172,11 @@ goes out: that wake was claimed while the switch was on, and its turn is
 lost either way. The others say a wake is waiting, which means nothing
 on a host where nobody turned the wake pass on, so they're neither sent nor
 marked until `niwa wake on` runs; the first pass after that sends any whose
-hold still stands. Each alert goes out once per session, kind and key, and
+hold still stands. A niwa watch review's own alerts follow the same rule:
+`koto-unreadable` says a wake is waiting and waits for the switch, while
+`wait-cleared-unsent`, `wait-clear-unknown`, `own-words` and
+`answer-mismatch` report a turn or an answer that already went missing, and
+go out whatever the switch says. Each alert goes out once per session, kind and key, and
 is never repeated or cleared. The key is the wait id for `running-overdue`,
 `kept-up-overdue` and `outcome-lost`. For `attached-overdue` and
 `attach-unknown-overdue` it's the record's `held_since`, so each hold

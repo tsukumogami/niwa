@@ -432,16 +432,19 @@ func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace
 			refused++
 			continue
 		}
-		state, destroyErr := worktree.DestroySession(cmd.Context(), instanceDir, st.SessionID, false, swept, swept)
+		prover, closeProver := newWorktreeBranchProver(cmd.Context(), instanceDir, st.Repo)
+		state, destroyErr := worktree.DestroySessionProving(cmd.Context(), instanceDir, st.SessionID, swept, swept, prover)
+		if destroyErr != nil || state.BranchWarning != "" {
+			prover.takeBack(cmd.ErrOrStderr())
+		}
+		closeProver()
 		done()
 		if destroyErr != nil {
 			refused++
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: error: %s\n", stripControlChars(destroyErr.Error()))
 			continue
 		}
-		if state.BranchWarning != "" {
-			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", stripControlChars(state.BranchWarning))
-		}
+		printBranchWarning(cmd.ErrOrStderr(), state.BranchWarning)
 		fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s (%s) at %s\n",
 			st.SessionID, stripControlChars(st.Repo), stripControlChars(st.WorktreePath))
 	}

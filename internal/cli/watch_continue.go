@@ -231,6 +231,7 @@ func continueReview(cmd *cobra.Command, root, _, token string, client *github.AP
 		Target:     wc.prName(),
 		PreStop:    wc.preStop,
 		PreWake:    wc.preWake,
+		PreDeliver: wc.preDeliver,
 		PostCommit: wc.postCommit,
 	})
 	return wc.report(cmd.OutOrStdout(), res, err)
@@ -364,9 +365,28 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 	if err := watch.CheckReviewSavedOptions(opts, wc.sandbox); err != nil {
 		return watchDefer(watchDeferSavedOptions, "%s", savedOptionsReason(err))
 	}
+	// From here the hooks work on the record as read under the lock: the
+	// pass's need fields may have changed since the sweep read it, and the
+	// marker and outcome writes from the sweep's copy would undo them.
+	wc.rec = cur
 	// The gate's read-only checks, before the stop: a wake the instance
 	// already refuses costs the session nothing and leaves the clone alone.
 	return reviewWakePrecheck(wc.inst, wc.rec)
+}
+
+// preDeliver ends the review's koto wait, last before the wake and under the
+// instance lock (clearReviewWaitBeforeTurn), and keeps the record it leaves
+// for postCommit. A wait that can't be ended defers the continuation with
+// wait-clear-failed, and one whose need fields niwa didn't write with
+// invalid-record; nothing is sent, and postCommit clears the marker.
+func (wc *watchContinuation) preDeliver(ctx context.Context, _ workerSnapshot) error {
+	rec, _, err := clearReviewWaitBeforeTurn(ctx, retaskCallerWatch, wc.root, wc.rec)
+	wc.rec = rec
+	var cr *reviewClearRefusal
+	if errors.As(err, &cr) {
+		return watchDefer(cr.Word, "%s", cr.Detail)
+	}
+	return err
 }
 
 // savedOptionsReason is a saved-options refusal as a defer line prints it.
@@ -462,6 +482,8 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		nr := wc.rec
 		nr.ContinuationHalted = ""
+		// The review has had its turn: a need note's work is done.
+		nr.NeedNote = nil
 		stampDelivery(&nr, wc.head.SHA, wc.prContext.Title, wc.draftBeforeAt, wc.draftBeforeDigest)
 		if err := saveStagedRecordFunc(wc.root, nr); err != nil {
 			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but its staged record couldn't be written (%w); the staged review stays halted, so %s",
@@ -470,9 +492,10 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		wc.rec = nr
 	case retaskRefused:
-		// Reached only when the final re-read, or the ledger entry after it,
-		// refused after preWake wrote the marker: nothing was sent, so the
-		// marker alone is cleared. The
+		// Reached only when the final re-read, preDeliver's clear or the
+		// ledger entry after it refused after preWake wrote the marker:
+		// nothing was sent, so the marker alone is cleared, and a need note
+		// the clear wrote stays. The
 		// post-apply digest stays, since it matches the instance on disk.
 		if !wc.marked {
 			return nil
