@@ -563,7 +563,7 @@ func runReviewWakeGate(stderr io.Writer, inst string, rec watch.StagedRecord, sa
 		return false, "", watchDefer(watchDeferReviewSettings, "%s", err.Error())
 	}
 
-	if err := checkReviewSettingsFiles(inst, rec.SettingsDigest, pre); err != nil {
+	if err := checkReviewSettingsFiles(inst, rec, pre); err != nil {
 		return false, "", err
 	}
 	if err := checkStagedDigest(rec, pre); err != nil {
@@ -603,7 +603,7 @@ const (
 
 // checkReviewSettingsFiles refuses the wake over .claude/settings.local.json
 // or .mcp.json in the review instance. cur is the instance's digest as the
-// caller took it; recorded is the staged record's.
+// caller took it; rec is the staged record, whose digest is the recorded one.
 //
 // .mcp.json is never part of a review, so it refuses on existence: niwa
 // writes none into a review instance, even for a workspace that declares
@@ -622,7 +622,8 @@ const (
 //
 // Every refusal is a *watchDeferError that names the file and never its
 // content.
-func checkReviewSettingsFiles(inst, recorded string, cur reviewSettingsSnapshot) error {
+func checkReviewSettingsFiles(inst string, rec watch.StagedRecord, cur reviewSettingsSnapshot) error {
+	recorded := rec.SettingsDigest
 	if _, err := os.Lstat(filepath.Join(inst, reviewMCPConfigRel)); err == nil {
 		return watchDefer(watchDeferSettingsFile, "%s exists in the review instance, and the session would load it", reviewMCPConfigRel)
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -689,7 +690,7 @@ func reviewWakePrecheck(inst string, rec watch.StagedRecord) error {
 			"the review settings in .claude/settings.json couldn't be re-applied; a settings file that doesn't parse, or one that sets disableAllHooks, refuses the wake")
 	}
 	cur := snapshotReviewSettings(inst)
-	if err := checkReviewSettingsFiles(inst, rec.SettingsDigest, cur); err != nil {
+	if err := checkReviewSettingsFiles(inst, rec, cur); err != nil {
 		return err
 	}
 	if err := checkStagedDigest(rec, cur); err != nil {
