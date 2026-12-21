@@ -2165,6 +2165,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		sc.elsewhere = true
 		defer func() { sc.elsewhere = false }()
 	}
+	if kind := extractors[base]; kind != "" {
+		c.extractWrites(kind, rest, sc)
+	}
 	switch {
 	case base == "gh":
 		c.gh(rest, argvW, sc, depth, nameVia)
@@ -2985,9 +2988,9 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 func (c *classifier) scriptWritten(op arg, sc *scope) bool {
 	switch {
 	case op.literal:
-		return c.contentWritten(op.val, sc)
+		return c.contentWritten(op.val, sc) || c.listedTreeWritten(op.val, sc)
 	case !op.glob && op.baseLit:
-		return c.contentBases[op.base]
+		return c.contentBases[op.base] || c.listedTreeByName(op.base)
 	}
 	return false
 }
@@ -4931,6 +4934,22 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 		if o := operands[len(operands)-1]; !o.literal || !rsyncRemote(o.val) {
 			c.ontoListed(o, sc, via)
 		}
+		if last == len(operands)-1 && !rsyncRemote(dest) {
+			var sources []arg
+			for k, o := range operands {
+				if k != last && !(o.literal && rsyncRemote(o.val)) {
+					sources = append(sources, o)
+				}
+			}
+			if rsyncRelative(rest) {
+				// -R keeps each source's path below dest.
+				sources = []arg{runtimeArg}
+			}
+			c.intoListed(sources, dest, copiesTrees("rsync", rest), true, sc, via)
+		} else if last != len(operands)-1 {
+			// The destination is known only at run time.
+			c.intoRunTime(operands[:len(operands)-1], copiesTrees("rsync", rest) || rsyncRelative(rest), sc)
+		}
 	}
 	for _, d := range dirs {
 		if !d.literal || d.val == "" {
@@ -5841,17 +5860,20 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	case "dd":
 		for _, o := range operands {
 			if v, ok := strings.CutPrefix(o.val, "of="); ok {
-				write(arg{val: v, literal: o.literal, tilde: o.tilde}, true)
+				// The file name of of="$D"/s.sh is known, its directory
+				// isn't: base and baseLit are the word's own.
+				write(arg{val: v, literal: o.literal, tilde: o.tilde, glob: o.glob, base: o.base, baseLit: o.baseLit && strings.Contains(v, "/")}, true)
 			}
 		}
 	}
 	if copies {
-		c.copiedContent(base, operands, target, targetSet, targetLit, sc, via)
+		trees := copiesTrees(base, rest)
+		c.copiedContent(base, operands, target, targetSet, targetLit, trees, sc, via)
 		for _, dir := range late {
-			c.copiedContent(base, operands, dir.val, true, dir.literal, sc, via)
+			c.copiedContent(base, operands, dir.val, true, dir.literal, trees, sc, via)
 		}
 		if last != nil {
-			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, sc, via)
+			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, trees, sc, via)
 		}
 	}
 }
@@ -5973,8 +5995,9 @@ func readCopyOption(base, word string) copyOption {
 // directory, so both the named path and the source's name inside it are
 // recorded: cp a d; bash d/a. A source the line didn't write holds content
 // that was already there, which the line didn't create, unless the
-// destination is a listed script's name (ontoListed).
-func (c *classifier) copiedContent(base string, operands []arg, target string, targetSet, targetLit bool, sc *scope, via string) {
+// destination is a listed script's name (ontoListed) or the copy may put
+// one under it (intoListed; trees is copiesTrees).
+func (c *classifier) copiedContent(base string, operands []arg, target string, targetSet, targetLit, trees bool, sc *scope, via string) {
 	sources, dest, destLit := operands, target, targetLit
 	if !targetSet {
 		switch {
@@ -5990,9 +6013,14 @@ func (c *classifier) copiedContent(base string, operands []arg, target string, t
 			return
 		}
 	}
-	if !destLit || dest == "" {
+	if !destLit {
+		c.intoRunTime(sources, trees, sc)
 		return
 	}
+	if dest == "" {
+		return
+	}
+	c.intoListed(sources, dest, trees, false, sc, via)
 	for _, s := range sources {
 		if !c.contentSource(s, sc) {
 			continue
