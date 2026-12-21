@@ -54,10 +54,53 @@ func TestGateEditToolHomeUnreadParallelIsUnresolved(t *testing.T) {
 			if got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleUnresolved || !strings.Contains(got.Reason, "unresolved (home-unread)") {
 				t.Errorf("%s %s = %+v, want an unresolved home-unread deny", tool, p, got)
 			}
+			// The session can't set HOME for itself: its launch can.
+			if !strings.Contains(got.Reason, "set HOME in the session's launch environment") {
+				t.Errorf("%s %s: reason %q doesn't name the launch environment", tool, p, got.Reason)
+			}
 		}
 	}
 	got := explainTool(t, inst, showSessionA, "Write", map[string]any{"file_path": filepath.Join(other, "notes")})
 	if got.Verdict != gate.VerdictNone {
 		t.Errorf("Write to an unrelated file = %+v, want none", got)
+	}
+}
+
+// An edit tool's path whose ~ prefix can't be expanded (no absolute HOME, an
+// unknown user, ~+ or ~-) is still refused, since it may name the gate's own
+// files, but the reason says why and what to do instead of calling it a
+// write to the gate's files: it may be an ordinary one (#1512).
+func TestGateEditToolUnexpandedTildeSaysWhy(t *testing.T) {
+	_, inst := homeWritesEnv(t)
+	check := func(tool, p string) {
+		t.Helper()
+		got := explainTool(t, inst, showSessionA, tool, map[string]any{"file_path": p})
+		if got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite {
+			t.Errorf("%s %s = %+v, want a gate-write deny", tool, p, got)
+			return
+		}
+		if strings.Contains(got.Reason, "a write to the gate's own files") {
+			t.Errorf("%s %s: reason %q calls it a write to the gate's files", tool, p, got.Reason)
+		}
+		for _, want := range []string{"can't expand this ~ prefix", "write the path out in full"} {
+			if !strings.Contains(got.Reason, want) {
+				t.Errorf("%s %s: reason %q lacks %q", tool, p, got.Reason, want)
+			}
+		}
+	}
+	for _, p := range []string{"~nosuchuser1512/notes.txt", "~+/notes.txt", "~-/notes.txt"} {
+		check("Write", p)
+	}
+	prev := gatePathHomes
+	gatePathHomes = func() (string, string) { return "", "" }
+	t.Cleanup(func() { gatePathHomes = prev })
+	for _, p := range []string{"~/notes.txt", "~/.claude/settings.json"} {
+		for _, tool := range []string{"Write", "Edit"} {
+			check(tool, p)
+		}
+	}
+	got := explainTool(t, inst, showSessionA, "Write", map[string]any{"file_path": "~/notes.txt"})
+	if !strings.Contains(got.Reason, "set HOME in the session's launch environment") {
+		t.Errorf("Write ~/notes.txt with no home: reason %q doesn't name the launch environment", got.Reason)
 	}
 }
