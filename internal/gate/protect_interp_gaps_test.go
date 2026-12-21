@@ -163,10 +163,56 @@ func TestLauncherOptionValues(t *testing.T) {
 		"poetry run --not-a-poetry-option gh pr merge 1",
 		"conda run --not-a-conda-option gh pr merge 1",
 		"bundle exec --not-a-bundler-option gh pr merge 1",
+		"uv run --not-a-uv-option x gh pr merge 1",
 	} {
 		v := decideIn(cmd, inst, Floor(), bound(authority.Autonomous, ""), "default")
-		wantVerdict(t, cmd, v, VerdictDeny, "unresolved")
+		wantVerdict(t, cmd, v, VerdictDeny)
 	}
+}
+
+// An option a launcher's row doesn't list is read both ways, as a flag and
+// as taking the next word, and the two readings are joined, so a write or
+// interpreter code behind it is still seen whichever it is. Options the
+// tools' references name are listed, so they're read the one way.
+func TestLauncherUnlistedOptionReadBothWays(t *testing.T) {
+	env, inst := protectFixture(t)
+	rm := "rm -f .claude/settings.json"
+	py := `python -c "open('.claude/settings.json', 'w')"`
+	for _, cmd := range []string{
+		"uv run --new-option " + rm,
+		"uv run --new-option tee .claude/settings.json",
+		"uv run --new-option cp a .claude/settings.json",
+		"uv run --new-option sh -c '" + rm + "'",
+		"uv run --new-option=1 " + rm,
+		"uv run -Z " + rm,
+		"uv --new-option run " + rm,
+		"uv run --new-option x " + rm,
+		"uv run --new-option x --other y " + rm,
+		"poetry run --new " + rm,
+		"pipx run --new " + rm,
+		"conda run --new " + rm,
+		"uv run --compile " + rm,
+		"conda run --no-plugins " + rm,
+	} {
+		if len(gateWrites(cmd, inst, env)) == 0 {
+			t.Errorf("%s: no gate-write", cmd)
+		}
+	}
+	wantInterpreterDeny(t, []string{
+		`bundle exec --new ruby -e "File.write('.claude/settings.json', '{}')"`,
+		"uv run --new-option " + py,
+		"uv run --new-option x " + py,
+		"uv run --force-reinstall " + py,
+		"uv run --no-cache-dir " + py,
+		"uv run --system-certs " + py,
+		"uv run --require-build-hashes " + py,
+		"uv run --tls-ca-store x " + py,
+		"uv run --upgrade-group g " + py,
+	}, inst, env)
+	wantNoGateWrite(t, []string{
+		"uv run --new-flag pytest -q",
+		"uv run --new-option x pytest -q",
+	}, inst, env)
 	wantNoGateWrite(t, []string{
 		"uv run -w requests python -c \"print(1)\"",
 		"uv run --python-preference only-managed pytest -q",
