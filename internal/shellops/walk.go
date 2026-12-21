@@ -1680,8 +1680,10 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 	}
 
 	// Anything but a plain command or a { } group, run in the foreground,
-	// may not run, or runs elsewhere (see probeRead).
-	plain := !s.Negated && !s.Background && !s.Coprocess
+	// may not run, or runs elsewhere (see probeRead). So may one with a
+	// redirect that fails to open: the shell skips the command, a set or
+	// shift included.
+	plain := !s.Negated && !s.Background && !s.Coprocess && !redirectsMayFail(s.Redirs)
 	switch s.Cmd.(type) {
 	case nil, *syntax.CallExpr, *syntax.Block:
 	default:
@@ -2355,6 +2357,30 @@ func stdoutRedirected(rs []*syntax.Redirect) bool {
 		switch r.Op {
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob, syntax.DplOut:
+			return true
+		}
+	}
+	return false
+}
+
+// redirectsMayFail reports a redirect among rs that may fail to open (2>&3
+// with 3 closed, < a missing file, > a file that can't be written), which
+// skips the command it is on. A here-document or here-string, the file
+// /dev/null, and a copy or close of standard input, output or error (2>&1,
+// >&2, >&-) are taken to open.
+func redirectsMayFail(rs []*syntax.Redirect) bool {
+	for _, r := range rs {
+		switch r.Op {
+		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+			continue
+		case syntax.DplIn, syntax.DplOut:
+			switch r.Word.Lit() {
+			case "0", "1", "2", "-":
+				continue
+			}
+			return true
+		}
+		if r.Word == nil || r.Word.Lit() != "/dev/null" {
 			return true
 		}
 	}

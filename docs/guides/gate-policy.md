@@ -2216,7 +2216,10 @@ after it. Under `find -exec sh -c '...' {} +`, where the match is `$0` and
 nothing binds `$@`, a loop with no `in` list writes the match.
 
 A `shift` or `set` in a loop or a pipeline leaves the parameters without a
-known place after it, as the loop may not run: `sh -c 'for x in a b; do
+known place after it, as the loop may not run, and so does one with a
+redirect that may fail to open (`shift 2>&3`): a here-document, `/dev/null`
+and a copy of standard input, output or error (`2>&1`) are taken to open,
+and anything else may not. `sh -c 'for x in a b; do
 shift; done; rm -f "$1"' sh a .niwa/x` checks both words. So does any
 command that may change them that the gate doesn't follow: `source` and
 `.`, `eval`, `trap`, an alias, a precommand word such as `builtin` or
@@ -2231,7 +2234,10 @@ A call to a function the line defines binds the call's words to the body's
 positional parameters the same way, so `f() { rm -f "$1"; }; f
 .claude/settings.json` is denied as `rm -f .claude/settings.json` is, and
 so are `"$2"`, `"$@"`, a loop with no `in` list, a `shift` and a parameter
-passed on to another function the line defines (`f() { g "$1"; }`). A gap,
+passed on to another function the line defines (`f() { g "$1"; }`). zsh's
+`noglob`, `nocorrect` and `-` in front of such a call run the function
+(`noglob f .claude/settings.json` is denied as `f .claude/settings.json`
+is), and under `noglob` a `*` in its words stays literal. A gap,
 a word without a known place and a glob work as they do for `-c` text. The
 body is read with its words only when it could write a parameter: a body
 that only reads one (`die() { echo "$2" >&2; exit "$1"; }`) is read as
@@ -2251,11 +2257,19 @@ line without `f x` are denied. `echo`, `true` and `cd` don't end it.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
-is denied, and its new words are bound as a call's are. These leave the
-parameters without a known place: a `set` with an option word known only
-at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one that isn't a
-plain command (in an `&&` or `||` list, a pipeline, a condition, a loop or a
-subshell), and every `set` on a line that defines a function named `set`
+is denied, and its new words are bound as a call's are. zsh also sets them
+by assignment: `argv=(.claude/settings.json)` and
+`argv=.claude/settings.json` are read as `set -- .claude/settings.json`,
+`argv+=(x)` puts `x` after them, and `argv[2]=x` and `2=x` set the second.
+The line is read as bash too, where `argv` is an ordinary array and `2=x`
+runs a command, so a word one of these replaces is still checked. These
+leave the parameters without a known place: a `set` with an option word
+known only at run time (`set $X`, `set -o "$O"`), with `-A` or `-s`, one
+that isn't a plain command (in an `&&` or `||` list, a pipeline, a
+condition, a loop or a subshell), one with a redirect that may fail to open
+(`set -- x 2>&3`, `{ set -- x; } 2>&3`, `set -- x < f`), since the shell
+then skips it, and
+every `set` on a line that defines a function named `set`
 anywhere, before or after it, in a function body or another shell's text
 included. Two of the ones that may not run still bind their words: one
 where nothing has bound the parameters yet, since they're empty there and
