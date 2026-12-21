@@ -385,9 +385,11 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 }
 
 // fedKey names a function, the directory a call to it runs in and the
-// input it reads, for feedFunc.
+// input it reads, for feedFunc. Whether the input is partial is part of
+// it: a call on the rest of the text gets the unresolved reading a call on
+// the whole text doesn't.
 func fedKey(f string, sc *scope, in *stdin) string {
-	parts := []string{f, sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), in.text}
+	parts := []string{f, sc.dir, strconv.FormatBool(sc.dirKnown), strconv.FormatBool(in.literal), strconv.FormatBool(in.partial), in.text}
 	for _, p := range in.findPaths {
 		parts = append(parts, p.val, p.pat, strconv.FormatBool(p.literal), strconv.FormatBool(p.glob))
 	}
