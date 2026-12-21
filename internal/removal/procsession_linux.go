@@ -54,8 +54,10 @@ func processStart(pid int) (time.Time, error) {
 // (niwa#1500). One live process reads the same for a moment: when a thread
 // other than the leader of a multithreaded process calls exec, the old
 // leader exits under the process's pid before the new program takes it
-// over. A gone answer only sends discard's hook wait to look again, and the
-// next look lists the process anew, so that moment costs one more look.
+// over. SessionOwnsProcess's one caller, discard's hook wait
+// (waitSessionProcesses in internal/cli), takes a gone answer as a reason to
+// list the processes again on its next poll, and that poll lists the process
+// anew, so the moment costs one more poll there.
 func readProcessIdentity(pid int) (processIdentity, error) {
 	if pid <= 0 {
 		return processIdentity{}, ErrNoProcess
