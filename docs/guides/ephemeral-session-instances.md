@@ -2918,7 +2918,29 @@ The task follows.
 ````
 
 A heading with no calls under it is left out. With nothing declined, the task
-is your prompt byte for byte, as it always was.
+is your prompt byte for byte behind the resume line below.
+
+Every task `niwa retask` sends opens with one line saying the turn is a
+resume carrying a new message, then a blank line, so the worker doesn't take
+the turn for a fresh start or a new assignment:
+
+```text
+This turn resumes your session to deliver a new message: niwa stopped the session and woke it in place with the message below. It is not a fresh start; your earlier context and work carry on.
+```
+
+A worker that was already stopped reads "niwa woke the stopped session in
+place" in place of "niwa stopped the session and woke it in place". The line
+comes ahead of the worktree note and the declined calls' block, and your
+prompt is still the exact end of the task, which the session receives as an
+ordinary user message. When the line and the task together wouldn't fit in
+the one argument the wake travels in, the task goes without it. Only a
+message sent with `niwa retask` gets the line: a review follow-up is the
+person's text exactly, and the wakes niwa sends on its own (a `niwa watch`
+continue, the observer's and the wake pass's wakes, an authority-change
+notice) keep the text they always had. A Claude worker's authority block,
+when the wake carries one, comes ahead of all of it; the wake leaves the
+block out when the session's context already holds it unchanged
+([Who gets it and when](authority-grants.md#who-gets-it-and-when)).
 
 The two labels say what retask can tell about each call:
 
