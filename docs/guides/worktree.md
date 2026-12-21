@@ -956,11 +956,21 @@ one that's open or was closed without merging, a tip with commits the pull
 request doesn't hold, a repository that isn't on github.com, no GitHub login,
 or no answer from GitHub. With no GitHub login, a branch the live default
 doesn't hold is always kept. The worktree is removed either way. A kept
-branch's reason names the command that releases it:
+branch's warning ends with the command that releases it:
 
 ```bash
 niwa release add <instance> --repo <repo> --branch session/<id> --pr <number>
 ```
+
+The instance, repo and branch names in a printed command come from the
+instance's records, so each is printed bare when it holds only letters,
+digits and `._/+@,:-` (and `=` after its first character), and in single
+quotes otherwise, which sh, bash and zsh read literally. When a name wouldn't
+show in a terminal as it is (an invisible character, a run of combining marks
+past the cap, a run of spaces, or something shaped like a token that would be
+redacted), no command is printed: the warning says so and gives the branch's
+name with Go escapes, so the command can't name another branch than the one
+kept. The same goes for the `git branch -D` command below.
 
 `niwa worktree destroy` prints it as a warning before the `session:
 destroyed` line. The hook teardown and the reap sweep print a `niwa: kept
