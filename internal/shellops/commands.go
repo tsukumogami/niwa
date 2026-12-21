@@ -2090,7 +2090,7 @@ var launchers = map[string]launcherRow{
 			"--no-editable", "--no-env-file", "--active", "--no-active", "--no-sync", "--locked", "--frozen",
 			"--no-index", "-U", "--upgrade", "--reinstall", "--force-reinstall", "--pre", "--no-build-isolation",
 			"--compile-bytecode", "--compile", "--no-sources", "--no-build", "--no-binary", "--refresh",
-			"--all-packages", "--no-project", "--no-workspace", "--no-cache-dir", "--system-certs",
+			"--all-packages", "--no-project", "--no-cache-dir", "--system-certs",
 			"--require-build-hashes", "--no-require-build-hashes"),
 		pythonOpts: map[string][]string{"-s": {"python"}, "--script": {"python"}, "--gui-script": {"python"},
 			"-m": {"python", "-m"}, "--module": {"python", "-m"}},
@@ -2158,17 +2158,25 @@ func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via
 		at     int
 		python []string
 	}
+	type state struct {
+		at       int
+		verbSeen bool
+		python   string
+	}
 	clean := true
 	var found []reading
-	tried := map[string]bool{}
+	// Every state a reading passes is recorded, and a reading that comes to
+	// one already passed stops there, since the rest of it was read then.
+	// So the walk is linear, and each pass counts against the step budget.
+	passed := map[state]bool{}
 	var walk func(i int, verbSeen bool, python []string)
 	walk = func(i int, verbSeen bool, python []string) {
-		key := strconv.Itoa(i) + " " + strconv.FormatBool(verbSeen) + " " + strings.Join(python, " ")
-		if tried[key] {
-			return
-		}
-		tried[key] = true
 		for ; i < len(rest); i++ {
+			s := state{i, verbSeen, strings.Join(python, " ")}
+			if passed[s] || !c.step() {
+				return
+			}
+			passed[s] = true
 			a := rest[i]
 			switch {
 			case !verbSeen && !a.literal:

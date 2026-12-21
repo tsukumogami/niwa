@@ -1513,7 +1513,11 @@ the line is read both ways, with the option as a flag and with it taking the
 next word, and the command each reading finds is decided: `uv run --new-option
 rm -f .claude/settings.json` and `uv run --new-option x rm -f
 .claude/settings.json` are both a `gate-write`, while `uv run --new-flag pytest
--q` is decided as `pytest` is. Such a line, and a line with another verb (`uv
+-q` is decided as `pytest` is. The second reading can take the program for
+the option's value and decide a word after it as the command, so `uv run
+--new-flag pytest -k curl` is decided as `curl` would be; a `--` before the
+command (`uv run --new-flag -- pytest -k curl`) ends the options and leaves
+one reading. Such a line, and a line with another verb (`uv
 pip install`, `uv tool run`), is also read as any unknown program is, so `uv
 tool run gh pr merge 1` and `uv run --new-option gh pr merge 1` are unresolved.
 A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked

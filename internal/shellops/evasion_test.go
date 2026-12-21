@@ -640,6 +640,8 @@ func TestLauncherUnlistedOptionsBounded(t *testing.T) {
 	for _, cmd := range []string{
 		"uv run " + strings.Repeat("-Z ", 8000) + "rm -f .claude/settings.json",
 		"uv run " + strings.Repeat("-a uv ", 4000) + "run rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-Z ", (MaxInput-40)/3) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a uv ", (MaxInput-40)/6) + "run rm -f .claude/settings.json",
 	} {
 		r, cpu, _ := classifyCost(t, cmd, testOpts())
 		if cpu > classifyCPUBound/10 {
