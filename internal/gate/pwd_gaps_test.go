@@ -211,7 +211,8 @@ func TestPWDKeptOrResetByBuiltins(t *testing.T) {
 // named cd runs in its place as cd() { :; } does, and the line gets the
 // verdict of the write to the assigned PWD in every session. The write to
 // the hash also makes command names unknown, so a bound session may report
-// that rule instead; the verdict is what's checked.
+// that rule instead; the verdict is what's checked. A line is read in both
+// grammars whatever the shell, so bash's verdict is the same.
 func TestPWDZshFunctionsHashDefinesAMover(t *testing.T) {
 	env, inst := protectFixture(t)
 	for _, c := range []struct{ line, like string }{
@@ -221,11 +222,13 @@ func TestPWDZshFunctionsHashDefinesAMover(t *testing.T) {
 		{`functions=(cd :); PWD=.claude; cd repo && echo x > "$PWD"/settings.json`, `echo x > .claude/settings.json`},
 		{`PWD=.claude; cd repo && rm -f "$PWD"/settings.json; functions[cd]=:`, `rm -f .claude/settings.json`},
 	} {
-		for _, s := range inPlaceSessions() {
-			want := decideHookLine(c.like, "/bin/zsh", inst, env, s.b)
-			got := decideHookLine(c.line, "/bin/zsh", inst, env, s.b)
-			if got.Verdict != want.Verdict {
-				t.Errorf("%s: %s: %s/%s %q, want %s as %s", s.name, c.line, got.Verdict, got.Rule, got.Reason, want.Verdict, c.like)
+		for _, shell := range sedWriteShells {
+			for _, s := range inPlaceSessions() {
+				want := decideHookLine(c.like, shell, inst, env, s.b)
+				got := decideHookLine(c.line, shell, inst, env, s.b)
+				if got.Verdict != want.Verdict {
+					t.Errorf("%s, %s: %s: %s/%s %q, want %s as %s", shell, s.name, c.line, got.Verdict, got.Rule, got.Reason, want.Verdict, c.like)
+				}
 			}
 		}
 	}
