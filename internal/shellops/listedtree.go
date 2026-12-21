@@ -35,20 +35,26 @@ func (c *classifier) noteListedTree(p string, sc *scope) {
 }
 
 // listedTreeWritten reports a script path of a listed name at or below a
-// directory noteListedTree recorded. When the run's directory isn't known,
-// any such directory is enough, as contentWritten matches by file name.
+// directory noteListedTree recorded, or one a copy into a directory known
+// only at run time may have put there (runTimeCopied). When the run's
+// directory isn't known, any such directory is enough, as contentWritten
+// matches by file name.
 func (c *classifier) listedTreeWritten(p string, sc *scope) bool {
-	if !c.listedAny && len(c.listedTrees) == 0 || !c.scripts[foldName(path.Base(path.Clean(p)))] {
+	base := path.Base(path.Clean(p))
+	if !c.scripts[foldName(base)] {
 		return false
 	}
 	if c.listedAny {
 		return true
 	}
 	target := contentAbs(p, sc.dirOrEmpty())
-	if target == "" {
+	if c.runTimeCopied(base, target) {
 		return true
 	}
-	if !c.grow(0, len(target)) {
+	if len(c.listedTrees) == 0 {
+		return false
+	}
+	if target == "" || !c.grow(0, len(target)) {
 		return true
 	}
 	for d := target; ; d = path.Dir(d) {
@@ -66,27 +72,65 @@ func (c *classifier) listedTreeWritten(p string, sc *scope) bool {
 // directory, or put one in a directory known only at run time
 // (intoRunTime).
 func (c *classifier) listedTreeByName(base string) bool {
-	return (c.listedAny || c.listedByName || len(c.listedTrees) > 0) && c.scripts[foldName(base)]
+	return (c.listedAny || len(c.listedTrees) > 0) && c.scripts[foldName(base)] || c.runTimeCopied(base, "")
+}
+
+// runTimeCopy is a source intoRunTime recorded. any says it may bring a
+// file of any listed name (a directory, or a word whose name the walker
+// can't read); otherwise it lands as name, its folded file name. own is
+// its path from the scope's directory, "" when that isn't known.
+type runTimeCopy struct {
+	any  bool
+	name string
+	own  string
 }
 
 // intoRunTime records a cp, install, mv, ln or rsync into a destination
 // known only at run time ("$D", "$D"/) that may put a listed name there: a
 // source that may be a directory (trees), or one of a listed file name, one
-// whose name isn't known or a glob that may name one. Only a run through a
-// directory known only at run time reads it: cp merge-exec.sh "$D"/ copies
-// the script away, and a run of merge-exec.sh after it is a plain run.
-func (c *classifier) intoRunTime(sources []arg, trees bool) {
+// whose name isn't known or a glob that may name one (runTimeCopied).
+func (c *classifier) intoRunTime(sources []arg, trees bool, sc *scope) {
 	for _, s := range sources {
+		var r runTimeCopy
 		switch {
 		case s.procSubst || s.literal && (s.val == "/dev/stdin" || isFdPath(s.val)):
-		case trees,
-			s.literal && c.scripts[foldName(path.Base(path.Clean(s.val)))],
-			!s.literal && !s.glob && (!s.baseLit || s.base == "" || c.scripts[foldName(s.base)]),
-			s.glob && c.globCouldBeScript(s.pattern()):
-			c.listedByName = true
-			return
+			continue
+		case s.literal:
+			r.name = foldName(path.Base(path.Clean(s.val)))
+			r.own = contentAbs(s.val, sc.dirOrEmpty())
+		case !s.glob && s.baseLit && s.base != "":
+			r.name = foldName(s.base)
+		case s.glob && !trees && !c.globCouldBeScript(s.pattern()):
+			continue
+		default:
+			r.any = true
+		}
+		r.any = r.any || trees
+		if !r.any && !c.scripts[r.name] || !c.grow(0, len(r.own)) {
+			continue
+		}
+		c.runTimeCopies = append(c.runTimeCopies, r)
+	}
+}
+
+// runTimeCopied reports a copy into a directory known only at run time that
+// may have put a listed file named base at target, the run's path from the
+// scope's directory: that directory may be target's own ("." or the listed
+// name itself). A copy of target itself doesn't count (cp merge-exec.sh
+// "$D"/ copies the script away, and a run of merge-exec.sh after it is a
+// plain run), unless target isn't known, as for a run through a directory
+// known only at run time or after a cd the walker can't follow.
+func (c *classifier) runTimeCopied(base, target string) bool {
+	name := foldName(base)
+	if !c.scripts[name] {
+		return false
+	}
+	for _, r := range c.runTimeCopies {
+		if (r.any || r.name == name) && (target == "" || r.own != target) {
+			return true
 		}
 	}
+	return false
 }
 
 // intoListed records what a cp, install, mv, ln or rsync of sources into
@@ -194,10 +238,11 @@ func rsyncRelative(rest []arg) bool {
 // mayBeOption reports a word the walker can't read that may expand to one
 // of the options copiesTrees and rsyncRelative look for: anything but a
 // glob of literal text that doesn't start with -, which expands to names
-// it matches or to itself, or a word ending in / ("$D"/), since / is no
-// option letter and none of those options takes a value.
+// it matches or to itself, or a word ending in / that stays one word
+// ("$D"/), since / is no option letter and none of those options takes a
+// value. An unquoted $D/ may split: D='-r /tmp/e' makes it two words.
 func mayBeOption(a arg) bool {
-	if strings.HasSuffix(a.val, "/") {
+	if a.oneField && strings.HasSuffix(a.val, "/") {
 		return false
 	}
 	return !a.glob || strings.Contains(a.val, NonLiteral) || strings.HasPrefix(a.val, "-")

@@ -98,12 +98,12 @@ type classifier struct {
 	// checkout of another commit's files, a recursive copy, move or link):
 	// listedTreeWritten reads them. listedAny says such a place is in a
 	// directory the walker doesn't know, so a listed name anywhere counts.
-	// listedByName says a copy, move or link put one in a directory known
-	// only at run time: a listed name run through such a directory counts
-	// (listedTreeByName), and one run by a path the walker reads doesn't.
-	listedTrees  map[string]bool
-	listedAny    bool
-	listedByName bool
+	// runTimeCopies are the sources a copy, move or link may have put in a
+	// directory known only at run time (intoRunTime): a listed name run
+	// after one counts unless it is the copied file itself (runTimeCopied).
+	listedTrees   map[string]bool
+	listedAny     bool
+	runTimeCopies []runTimeCopy
 	// physDirs gives, for a directory a cd -P reached through a .., the
 	// path as written, for the gate to resolve: addWrite records a relative
 	// target in both.

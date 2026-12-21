@@ -4900,7 +4900,7 @@ func (c *classifier) rsyncWrites(rest []arg, sc *scope, depth int, via string) {
 			c.intoListed(sources, dest, copiesTrees("rsync", rest), true, sc, via)
 		} else if last != len(operands)-1 {
 			// The destination is known only at run time.
-			c.intoRunTime(operands[:len(operands)-1], copiesTrees("rsync", rest) || rsyncRelative(rest))
+			c.intoRunTime(operands[:len(operands)-1], copiesTrees("rsync", rest) || rsyncRelative(rest), sc)
 		}
 	}
 	for _, d := range dirs {
@@ -5963,7 +5963,7 @@ func (c *classifier) copiedContent(base string, operands []arg, target string, t
 		}
 	}
 	if !destLit {
-		c.intoRunTime(sources, trees)
+		c.intoRunTime(sources, trees, sc)
 		return
 	}
 	if dest == "" {
