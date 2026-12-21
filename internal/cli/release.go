@@ -339,15 +339,23 @@ var releaseForge = func(token func() string) release.Forge {
 	return &githubReleaseForge{token: token}
 }
 
-// githubReleaseForge answers the proof check from the GitHub API.
+// githubReleaseForge answers the proof check from the GitHub API. removal
+// is set for the worktree branch proof a destroy makes, which asks
+// GitHub's own API (removalGitHubClient); release add, run by a person,
+// keeps NIWA_GITHUB_API_URL and records it on the release.
 type githubReleaseForge struct {
-	token  func() string
-	client *github.APIClient
+	token   func() string
+	removal bool
+	client  *github.APIClient
 }
 
 func (f *githubReleaseForge) api() *github.APIClient {
 	if f.client == nil {
-		f.client = github.NewAPIClient(f.token())
+		if f.removal {
+			f.client = removalGitHubClient(f.token())
+		} else {
+			f.client = github.NewAPIClient(f.token())
+		}
 	}
 	return f.client
 }

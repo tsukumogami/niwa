@@ -14,7 +14,9 @@ func wayOutUnits() []unitVerdict {
 			Kind:   removal.Keep,
 			Checks: []removal.Check{{Name: removal.CheckLiveness, Evidence: "session is live"}},
 		}},
-		{Name: "ws-3"},
+		// Every unreached unit a pass returns carries its reason: here, the
+		// pass's deadline ended before its turn.
+		{Name: "ws-3", OutOfTime: outOfTimePass},
 	}
 }
 
@@ -25,7 +27,7 @@ func TestFormatWayOutListsVerdicts(t *testing.T) {
 		"  reap would remove:\n    ws-1\n",
 		"  reap keeps 2 instances:\n",
 		"    ws-2: liveness check: session is live\n",
-		"    ws-3: not reached\n",
+		"    ws-3: not reached: the pass's time ran out before its turn\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("block missing %q:\n%s", want, got)

@@ -416,7 +416,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// there is nothing left to judge or act on, and nothing to report.
 		out.outcome.Reason, out.outcome.NoRecord = "the instance is gone", true
 		if a.verdictOnly {
-			out.judged = &unitVerdict{Name: name}
+			out.judged = &unitVerdict{Name: name, Gone: true}
 		}
 		return out
 	}

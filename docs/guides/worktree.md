@@ -332,7 +332,10 @@ worktree is. So `niwa apply` also writes a `SubagentStop` hook running the same
 there when the subagent finishes. It only ever touches the worktree its own
 `WorktreeCreate` hook made for that subagent: Claude Code names an Agent-tool
 worktree `agent-<agent id>`, and `SubagentStop` carries the same id. A subagent
-without isolation, whose directory is its parent's, matches nothing.
+without isolation, whose directory is its parent's, matches nothing. The hook
+has 90 seconds, enough for the worktree's verdict and the branch proof (30
+seconds each at most) and the git calls around them. Settings written by an
+older niwa give it 60 until the next `niwa apply` rewrites them.
 
 That teardown is stricter than the clean check above. The worktree is removed
 only when it holds nothing beyond what it was created with:
@@ -943,12 +946,18 @@ branch is deleted, locally only, when one of these holds:
   branch unless a release or a merged pull request proves it. The branch's
   own upstream is never read;
 - a release recorded for that branch at that commit lets it go
-  ([release-by-proof.md](release-by-proof.md));
+  ([release-by-proof.md](release-by-proof.md)). `niwa worktree destroy` by
+  session says so on stderr, `released branch <name> in <repo> at <commit> on
+  <proof>`, and by worktree id it lists the release in its `--json` document;
 - GitHub shows exactly one pull request in the repository the workspace
   configuration names, whose head is that repository owner's branch of this
   name (a fork's branch of the same name doesn't count), merged into the
   default branch, with the tip in its last head. This is the same check
-  `niwa release add` makes. It only reads from GitHub and records nothing.
+  `niwa release add` makes. It only reads from GitHub and records nothing,
+  and it always asks GitHub's own API: `NIWA_GITHUB_API_URL`, which points
+  other niwa commands at another server, isn't read here, nor by the pull
+  request lookups `niwa destroy` and the reap make, outside niwa's test
+  build. A removal can't be pointed at a server that answers "merged".
 
 Anything else keeps the branch: a default that can't be read (no network, a
 URL that's gone or needs a login git can't supply), no pull request, several,
