@@ -5,29 +5,52 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// fakeProver answers DestroySessionProving's proof question from fixed
-// values and records what it was asked.
+// fakeProver answers DestroySessionProving's two questions from fixed
+// values and records what it was asked. live, liveTip and liveWhy are
+// LiveDefault's answer: the default branch's name and live tip, or why they
+// couldn't be read.
 type fakeProver struct {
-	recorded string
-	ok       bool
-	kept     string
-	asked    []string // "<branch>@<tip>"
+	live, liveTip, liveWhy string
+	ok                     bool
+	kept                   string
+
+	mu        sync.Mutex
+	liveAsked int
+	asked     []string // "<branch>@<tip>"
 }
 
-func (p *fakeProver) RecordedDefaultBranch() string { return p.recorded }
+// RecordedDefaultBranch answers the question an older interface asked; the
+// live read carries the recorded default now.
+func (p *fakeProver) RecordedDefaultBranch() string { return "" }
+
+func (p *fakeProver) LiveDefault(ctx context.Context, repoPath string) (string, string, string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.liveAsked++
+	return p.live, p.liveTip, p.liveWhy
+}
 
 func (p *fakeProver) ProveBranch(ctx context.Context, repoPath, branch, tip string) (bool, string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.asked = append(p.asked, branch+"@"+tip)
 	return p.ok, p.kept
 }
 
-// proofFixture is a repository with a remote-tracking default branch and an
-// active session whose worktree is on a fresh branch.
+func (p *fakeProver) provedAsked() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.asked...)
+}
+
+// proofFixture is a repository with no remote-tracking refs and an active
+// session whose worktree is on a fresh branch at main's commit, base.
 type proofFixture struct {
-	root, repoPath, sid, worktreePath, branch string
+	root, repoPath, sid, worktreePath, branch, base string
 }
 
 func mustGit(t *testing.T, args ...string) string {
@@ -39,10 +62,9 @@ func mustGit(t *testing.T, args ...string) string {
 	return strings.TrimSpace(out)
 }
 
-// newProofFixture makes the repository with refs/remotes/origin/main at
-// main's commit and, when originHead is set, refs/remotes/origin/HEAD
-// pointing at it, as a clone has them.
-func newProofFixture(t *testing.T, originHead bool) proofFixture {
+// newProofFixture makes the repository and the session. The repository has
+// no refs/remotes at all: a test that wants the refs a clone has sets them.
+func newProofFixture(t *testing.T) proofFixture {
 	t.Helper()
 	if _, err := runCmd("git", "--version"); err != nil {
 		t.Skip("git not available")
@@ -54,10 +76,6 @@ func newProofFixture(t *testing.T, originHead bool) proofFixture {
 	}
 	mustGit(t, "-C", repoPath, "init", "-b", "main")
 	mustGit(t, "-C", repoPath, "-c", "user.email=test@test.com", "-c", "user.name=Test", "commit", "--allow-empty", "-m", "init")
-	mustGit(t, "-C", repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/main")
-	if originHead {
-		mustGit(t, "-C", repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	}
 	if err := os.MkdirAll(filepath.Join(root, ".niwa", "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +88,16 @@ func newProofFixture(t *testing.T, originHead bool) proofFixture {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	return proofFixture{root: root, repoPath: repoPath, sid: sid, worktreePath: worktreePath, branch: branch}
+	base := mustGit(t, "-C", repoPath, "rev-parse", "refs/heads/main")
+	return proofFixture{root: root, repoPath: repoPath, sid: sid, worktreePath: worktreePath, branch: branch, base: base}
+}
+
+// localOrigin sets refs/remotes/origin/main at target and
+// refs/remotes/origin/HEAD naming it, as a clone that fetched has them.
+func (f proofFixture) localOrigin(t *testing.T, target string) {
+	t.Helper()
+	mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/main", target)
+	mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 }
 
 // commit puts one commit on the session branch, so its tip is in no other
@@ -87,7 +114,7 @@ func (f proofFixture) branchExists(t *testing.T) bool {
 	return err == nil
 }
 
-func (f proofFixture) destroy(t *testing.T, p *fakeProver) SessionLifecycleState {
+func (f proofFixture) destroy(t *testing.T, p BranchProver) SessionLifecycleState {
 	t.Helper()
 	state, err := DestroySessionProving(context.Background(), f.root, f.sid, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}}, p)
 	if err != nil {
@@ -102,48 +129,75 @@ func (f proofFixture) destroy(t *testing.T, p *fakeProver) SessionLifecycleState
 	return state
 }
 
-// A branch with no commits of its own, whose tip is in origin's default
-// branch, is deleted without asking the prover: deleting it loses nothing.
-func TestDestroySessionProving_TipInOriginDefaultIsDeleted(t *testing.T) {
-	f := newProofFixture(t, true)
-	p := &fakeProver{recorded: "main", kept: "should not be asked"}
+// A branch whose tip is in the default branch's live tip is deleted without
+// asking the prover: deleting it loses nothing. The clone has no
+// remote-tracking ref at all, so only the live read can show it.
+func TestDestroySessionProving_LiveDefaultHoldingTheTipIsDeleted(t *testing.T) {
+	f := newProofFixture(t)
+	p := &fakeProver{live: "main", liveTip: f.base, kept: "should not be asked"}
 	state := f.destroy(t, p)
 	if f.branchExists(t) {
-		t.Errorf("branch %s was kept; its tip is in refs/remotes/origin/main", f.branch)
+		t.Errorf("branch %s was kept; the default branch's live tip holds its tip", f.branch)
 	}
-	if len(p.asked) != 0 {
-		t.Errorf("prover asked %v; the local ref shows the tip is merged", p.asked)
+	if got := p.provedAsked(); len(got) != 0 {
+		t.Errorf("prover asked %v; the live default shows the tip is merged", got)
+	}
+	if p.liveAsked != 1 {
+		t.Errorf("live default read %d times, want once", p.liveAsked)
 	}
 	if state.BranchWarning != "" {
 		t.Errorf("BranchWarning = %q, want none", state.BranchWarning)
 	}
 }
 
-// With no refs/remotes/origin/HEAD, the recorded default branch names the
-// ref the tip is checked against.
-func TestDestroySessionProving_RecordedDefaultNamesTheRef(t *testing.T) {
-	f := newProofFixture(t, false)
-	p := &fakeProver{recorded: "main", kept: "should not be asked"}
-	f.destroy(t, p)
-	if f.branchExists(t) {
-		t.Errorf("branch %s was kept; the recorded default main's remote-tracking ref holds its tip", f.branch)
+// The clone's own remote-tracking refs are no proof: an agent in the
+// instance can set refs/remotes/origin/main and origin/HEAD to anything, and
+// a fetch that ran before a force-push leaves them stale. With both at the
+// branch's tip and the live default not holding it, the branch is kept and
+// the prover decides.
+func TestDestroySessionProving_AStaleLocalDefaultIsNoProof(t *testing.T) {
+	f := newProofFixture(t)
+	tip := f.commit(t)
+	f.localOrigin(t, tip)
+	p := &fakeProver{live: "main", liveTip: f.base, kept: "branch kept: no proof"}
+	state := f.destroy(t, p)
+	if !f.branchExists(t) {
+		t.Fatalf("branch %s was deleted on the clone's own origin/main", f.branch)
 	}
-	if len(p.asked) != 0 {
-		t.Errorf("prover asked %v", p.asked)
+	if want := f.branch + "@" + tip; len(p.provedAsked()) != 1 || p.provedAsked()[0] != want {
+		t.Errorf("prover asked %v, want [%s]", p.provedAsked(), want)
+	}
+	if state.BranchWarning != "branch kept: no proof" {
+		t.Errorf("BranchWarning = %q, want the prover's text", state.BranchWarning)
 	}
 }
 
-// With neither origin/HEAD nor a recorded default, the local check shows
-// nothing, so the prover decides; a no keeps the branch.
-func TestDestroySessionProving_NoDefaultAsksTheProver(t *testing.T) {
-	f := newProofFixture(t, false)
-	p := &fakeProver{kept: "branch kept: no proof"}
+// A live tip this clone doesn't have shows nothing: no fetch runs, and the
+// prover decides.
+func TestDestroySessionProving_ALiveTipTheCloneLacksIsNoProof(t *testing.T) {
+	f := newProofFixture(t)
+	f.commit(t)
+	p := &fakeProver{live: "main", liveTip: strings.Repeat("0123456789", 4), kept: "branch kept"}
+	f.destroy(t, p)
+	if !f.branchExists(t) {
+		t.Errorf("branch %s was deleted on a live tip the clone doesn't hold", f.branch)
+	}
+	if len(p.provedAsked()) != 1 {
+		t.Errorf("prover asked %v, want once", p.provedAsked())
+	}
+}
+
+// With no live default (the read failed), the prover decides; a no keeps the
+// branch with its text.
+func TestDestroySessionProving_NoLiveDefaultAsksTheProver(t *testing.T) {
+	f := newProofFixture(t)
+	p := &fakeProver{liveWhy: "the remote couldn't be read", kept: "branch kept: no proof"}
 	state := f.destroy(t, p)
 	if !f.branchExists(t) {
 		t.Errorf("branch %s was deleted with no default branch and no proof", f.branch)
 	}
-	if len(p.asked) != 1 {
-		t.Errorf("prover asked %v, want once", p.asked)
+	if len(p.provedAsked()) != 1 {
+		t.Errorf("prover asked %v, want once", p.provedAsked())
 	}
 	if state.BranchWarning != "branch kept: no proof" {
 		t.Errorf("BranchWarning = %q, want the prover's text", state.BranchWarning)
@@ -153,15 +207,15 @@ func TestDestroySessionProving_NoDefaultAsksTheProver(t *testing.T) {
 // A branch with its own commits is deleted only on the prover's yes, and the
 // prover is asked about the branch's tip.
 func TestDestroySessionProving_ProvenBranchIsDeleted(t *testing.T) {
-	f := newProofFixture(t, true)
+	f := newProofFixture(t)
 	tip := f.commit(t)
-	p := &fakeProver{ok: true}
+	p := &fakeProver{live: "main", liveTip: f.base, ok: true}
 	state := f.destroy(t, p)
 	if f.branchExists(t) {
 		t.Errorf("branch %s was kept after the prover's yes", f.branch)
 	}
-	if want := f.branch + "@" + tip; len(p.asked) != 1 || p.asked[0] != want {
-		t.Errorf("prover asked %v, want [%s]", p.asked, want)
+	if want := f.branch + "@" + tip; len(p.provedAsked()) != 1 || p.provedAsked()[0] != want {
+		t.Errorf("prover asked %v, want [%s]", p.provedAsked(), want)
 	}
 	if state.BranchWarning != "" {
 		t.Errorf("BranchWarning = %q, want none", state.BranchWarning)
@@ -169,9 +223,9 @@ func TestDestroySessionProving_ProvenBranchIsDeleted(t *testing.T) {
 }
 
 func TestDestroySessionProving_UnprovenBranchIsKept(t *testing.T) {
-	f := newProofFixture(t, true)
+	f := newProofFixture(t)
 	f.commit(t)
-	p := &fakeProver{kept: "branch kept: pull request #7 is open"}
+	p := &fakeProver{live: "main", liveTip: f.base, kept: "branch kept: pull request #7 is open"}
 	state := f.destroy(t, p)
 	if !f.branchExists(t) {
 		t.Errorf("branch %s was deleted on the prover's no", f.branch)
@@ -181,123 +235,68 @@ func TestDestroySessionProving_UnprovenBranchIsKept(t *testing.T) {
 	}
 }
 
-// A branch pushed but not merged, whose upstream holds its tip, is the case
-// `git branch -d` deletes; without a proof it is kept.
-func TestDestroySessionProving_PushedUnmergedBranchIsKept(t *testing.T) {
-	f := newProofFixture(t, true)
-	f.commit(t)
-	// No fetch or push runs: the remote only maps the upstream to its
-	// remote-tracking ref.
+// pushedUnmerged gives the session branch an upstream that holds its tip, as
+// a push leaves it, with no fetch or push run: the remote only maps the
+// upstream to its remote-tracking ref.
+func (f proofFixture) pushedUnmerged(t *testing.T) {
+	t.Helper()
 	mustGit(t, "-C", f.repoPath, "remote", "add", "origin", "https://example.invalid/acme/myrepo.git")
 	mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/"+f.branch, "refs/heads/"+f.branch)
 	mustGit(t, "-C", f.repoPath, "config", "branch."+f.branch+".remote", "origin")
 	mustGit(t, "-C", f.repoPath, "config", "branch."+f.branch+".merge", "refs/heads/"+f.branch)
-	p := &fakeProver{kept: "branch kept: no pull request"}
+}
+
+// A branch pushed but not merged, whose upstream holds its tip, is the case
+// `git branch -d` deletes; without a proof it is kept.
+func TestDestroySessionProving_PushedUnmergedBranchIsKept(t *testing.T) {
+	f := newProofFixture(t)
+	f.commit(t)
+	f.pushedUnmerged(t)
+	p := &fakeProver{live: "main", liveTip: f.base, kept: "branch kept: no pull request"}
 	f.destroy(t, p)
 	if !f.branchExists(t) {
 		t.Errorf("branch %s was deleted: its upstream holding its tip isn't a merge", f.branch)
 	}
 }
 
-// refs/remotes/origin/HEAD or the default branch's ref pointing back at the
-// branch itself shows nothing: deleting the branch would leave its commits
-// reachable from no ref.
-func TestDestroySessionProving_SymbolicRefToTheBranchIsNoProof(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		set  func(f proofFixture)
-	}{
-		{"origin HEAD names the branch", func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/heads/"+f.branch)
-		}},
-		{"origin main is a symbolic ref to the branch", func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "-d", "refs/remotes/origin/main")
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/main", "refs/heads/"+f.branch)
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newProofFixture(t, true)
-			f.commit(t)
-			tc.set(f)
-			p := &fakeProver{kept: "branch kept"}
-			f.destroy(t, p)
-			if !f.branchExists(t) {
-				t.Errorf("branch %s was deleted on a symbolic ref back to itself", f.branch)
-			}
-			if len(p.asked) != 1 {
-				t.Errorf("prover asked %v, want once", p.asked)
-			}
-		})
-	}
-}
-
-// A session branch, or the branch being deleted, is never the default, and
-// a recorded default is the default: refs/remotes/origin/HEAD naming another
-// branch shows nothing. With no recorded default, origin/HEAD names it, but
-// never as the branch's own remote-tracking ref, a session branch or a ref
-// that isn't there.
+// A default the live read names is no default when it is a session branch,
+// the branch being deleted, a name git would read as an option or one with
+// white space; a tip that isn't a full commit id is no tip. Each holds the
+// branch's tip, so only the refusal keeps it.
 func TestDestroySessionProving_NoSessionOrSelfDefaultIsProof(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		recorded string // "" for none; self records the branch itself
-		self     bool
-		set      func(f proofFixture)
+		name string
+		live string // "self" is the branch itself
+		tip  string // "" is the branch's tip
 	}{
-		{"origin HEAD names the branch's own tracking ref", "", false, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/"+f.branch, "refs/heads/"+f.branch)
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+f.branch)
-		}},
-		{"origin HEAD names a session branch", "", false, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/session/x", "refs/heads/"+f.branch)
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/session/x")
-		}},
-		{"origin HEAD names a missing ref", "", false, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+f.branch)
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone")
-		}},
-		{"origin HEAD names another branch than the recorded default", "main", false, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+f.branch)
-			mustGit(t, "-C", f.repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature")
-		}},
-		{"the recorded default is a session branch", "session/other", false, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/session/other", "refs/heads/"+f.branch)
-		}},
-		{"the recorded default is the branch itself", "", true, func(f proofFixture) {
-			mustGit(t, "-C", f.repoPath, "update-ref", "refs/remotes/origin/"+f.branch, "refs/heads/"+f.branch)
-		}},
+		{"a session branch", "session/x", ""},
+		{"the branch itself", "self", ""},
+		{"a leading dash", "-main", ""},
+		{"white space", "ma in", ""},
+		{"no name", "", ""},
+		{"a tip that is a ref name", "main", "refs/heads/main"},
+		{"a short tip", "main", "abc123"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newProofFixture(t, false)
-			f.commit(t)
-			tc.set(f)
-			recorded := tc.recorded
-			if tc.self {
-				recorded = f.branch
+			f := newProofFixture(t)
+			tip := f.commit(t)
+			live := tc.live
+			if live == "self" {
+				live = f.branch
 			}
-			p := &fakeProver{recorded: recorded, kept: "branch kept"}
+			liveTip := tc.tip
+			if liveTip == "" {
+				liveTip = tip
+			}
+			p := &fakeProver{live: live, liveTip: liveTip, kept: "branch kept"}
 			f.destroy(t, p)
 			if !f.branchExists(t) {
 				t.Errorf("branch %s was deleted with no proof", f.branch)
 			}
-			if len(p.asked) != 1 {
-				t.Errorf("prover asked %v, want once", p.asked)
+			if len(p.provedAsked()) != 1 {
+				t.Errorf("prover asked %v, want once", p.provedAsked())
 			}
 		})
-	}
-}
-
-// With no recorded default, origin/HEAD naming origin's main names the
-// default: a branch whose tip refs/remotes/origin/main holds is deleted
-// without asking the prover, since that ref still holds its commits.
-func TestDestroySessionProving_OriginHeadNamesTheDefaultWhenNoneIsRecorded(t *testing.T) {
-	f := newProofFixture(t, true)
-	p := &fakeProver{kept: "should not be asked"}
-	f.destroy(t, p)
-	if f.branchExists(t) {
-		t.Errorf("branch %s was kept; origin/HEAD names origin/main, which holds its tip", f.branch)
-	}
-	if len(p.asked) != 0 {
-		t.Errorf("prover asked %v", p.asked)
 	}
 }
 
@@ -320,7 +319,7 @@ func (p *movingProver) ProveBranch(ctx context.Context, repoPath, branch, tip st
 // The delete names the tip the proof was about, so a branch that moved after
 // the proof is kept, with a warning, and its new commit isn't lost.
 func TestDestroySessionProving_ABranchThatMovedAfterTheProofIsKept(t *testing.T) {
-	f := newProofFixture(t, false)
+	f := newProofFixture(t)
 	f.commit(t)
 	p := &movingProver{t: t}
 	state, err := DestroySessionProving(context.Background(), f.root, f.sid, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}}, p)
@@ -339,10 +338,10 @@ func TestDestroySessionProving_ABranchThatMovedAfterTheProofIsKept(t *testing.T)
 // clone) is kept, with a warning naming where: deleting it would leave that
 // checkout on a branch that no longer exists. git branch -d refuses the same.
 func TestDestroySessionProving_ABranchCheckedOutElsewhereIsKept(t *testing.T) {
-	f := newProofFixture(t, true)
+	f := newProofFixture(t)
 	mustGit(t, "-C", f.worktreePath, "checkout", "--quiet", "--detach")
 	mustGit(t, "-C", f.repoPath, "checkout", "--quiet", f.branch)
-	p := &fakeProver{recorded: "main", ok: true}
+	p := &fakeProver{live: "main", liveTip: f.base, ok: true}
 	state := f.destroy(t, p)
 	if !f.branchExists(t) {
 		t.Fatalf("branch %s was deleted while the main clone has it checked out", f.branch)
@@ -352,5 +351,38 @@ func TestDestroySessionProving_ABranchCheckedOutElsewhereIsKept(t *testing.T) {
 	}
 	if got := mustGit(t, "-C", f.repoPath, "symbolic-ref", "HEAD"); got != "refs/heads/"+f.branch {
 		t.Errorf("main clone HEAD = %q, want it still on refs/heads/%s", got, f.branch)
+	}
+}
+
+// DestroySession without force and with no prover never runs `git branch
+// -d`, which deletes a branch whose upstream holds its tip and one merged
+// into the clone's HEAD, neither of which shows the work reached the default
+// branch. It keeps the branch, with a warning that names the forced delete a
+// person can run.
+func TestDestroySession_UnforcedWithNoProverKeepsTheBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(t *testing.T, f proofFixture)
+	}{
+		{"pushed, not merged", func(t *testing.T, f proofFixture) {
+			f.commit(t)
+			f.pushedUnmerged(t)
+		}},
+		{"fresh, at the clone's HEAD", func(t *testing.T, f proofFixture) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProofFixture(t)
+			tc.set(t, f)
+			state, err := DestroySession(context.Background(), f.root, f.sid, false, StdGitInvoker{}, DiscardingGitWorktreeRemover{Git: StdGitInvoker{}})
+			if err != nil {
+				t.Fatalf("DestroySession: %v", err)
+			}
+			if !f.branchExists(t) {
+				t.Fatalf("branch %s was deleted with no proof", f.branch)
+			}
+			if want := "git -C " + f.repoPath + " branch -D -- " + f.branch; !strings.Contains(state.BranchWarning, want) {
+				t.Errorf("BranchWarning = %q, want it to name %q", state.BranchWarning, want)
+			}
+		})
 	}
 }
