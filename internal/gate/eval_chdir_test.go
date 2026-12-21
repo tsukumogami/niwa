@@ -7,11 +7,14 @@ import (
 )
 
 // dirLinkFixture is protectFixture with lk2, at the top, and build/a/cl,
-// below the first level of build, both symbolic links to .claude.
+// below the first level of build, both symbolic links to .claude. src holds
+// names .claude has no file of: settings.local.json and hooks/x.sh.
 func dirLinkFixture(t *testing.T) PathEnv {
 	t.Helper()
 	env, inst := protectFixture(t)
-	writeFile(t, filepath.Join(inst, "build", "a", "b.o"), "x\n")
+	for _, p := range []string{"build/a/b.o", ".claude/settings.json", "src/settings.local.json", "src/hooks/x.sh", "src/main.go"} {
+		writeFile(t, filepath.Join(inst, filepath.FromSlash(p)), "x\n")
+	}
 	for _, l := range []string{"lk2", "build/a/cl"} {
 		if err := os.Symlink(filepath.Join(inst, ".claude"), filepath.Join(inst, filepath.FromSlash(l))); err != nil {
 			t.Fatal(err)
@@ -104,6 +107,19 @@ func TestCommandDirectoryOptions(t *testing.T) {
 		{`sudo -D.claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
 		{`sudo --chd=.claude rm -f settings.json`, `(cd .claude && sudo rm -f settings.json)`},
 		{`sudo -D .claude -s rm -f settings.json`, `(cd .claude && sudo -s rm -f settings.json)`},
+		// The shell expands a glob where it is; the command takes the
+		// names it gives in the directory named.
+		{`cd src && env -C ../.claude touch *.local.json`, `cd src && (cd ../.claude && touch settings.local.json)`},
+		{`cd src && env -C ../.claude cp x *.local.json`, `cd src && (cd ../.claude && cp x settings.local.json)`},
+		{`cd src && env -C ../.claude touch */x.sh`, `cd src && (cd ../.claude && touch hooks/x.sh)`},
+		{`cd src && sudo -D ../.claude tee *.local.json`, `cd src && (cd ../.claude && sudo tee settings.local.json)`},
+		{`cd src && env -C ../lk2 touch *.local.json`, `cd src && (cd ../lk2 && touch settings.local.json)`},
+		{`cd src && env -C ../.claude rm -f *.local.json`, `cd src && (cd ../.claude && rm -f settings.local.json)`},
+		// A glob in shell text the command runs is the inner shell's,
+		// expanded in the directory named.
+		{`env -C .claude sh -c 'rm -f *.json'`, `(cd .claude && sh -c 'rm -f *.json')`},
+		{`env -C .claude bash -c 'echo x | tee *.json'`, `(cd .claude && bash -c 'echo x | tee *.json')`},
+		{`sudo -D .claude sh -c 'rm -f *.json'`, `(cd .claude && sudo sh -c 'rm -f *.json')`},
 		{`env -C repo true > .claude/settings.json`, `true > .claude/settings.json`},
 		{`env -C repo true; rm -f .claude/settings.json`, `rm -f .claude/settings.json`},
 	})
@@ -114,5 +130,7 @@ func TestCommandDirectoryOptions(t *testing.T) {
 		{`env -C "$D" rm -f settings.json`, `(cd "$D" && rm -f settings.json)`},
 		{`env -C .claude -u X ls`, `(cd .claude && env -u X ls)`},
 		{`env -i ls .claude`, `ls .claude`},
+		{`cd src && env -C ../repo touch *.local.json`, `cd src && (cd ../repo && touch settings.local.json)`},
+		{`cd src && env -C ../repo sh -c 'rm -f *'`, `cd src && (cd ../repo && sh -c 'rm -f *')`},
 	})
 }
