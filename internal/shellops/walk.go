@@ -3043,7 +3043,7 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
-		a.pat = matchPattern(v, active)
+		a.pat = matchPattern(v, active, zsh)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)
@@ -3336,9 +3336,10 @@ func escapeQuotedGlob(v string, active []bool) string {
 
 // scanGlob reports an active glob character: * ? [, ( for zsh's glob
 // grouping and qualifiers (bash refuses an unquoted ( inside a word, so only
-// a zsh reading gets here with one), and in the zsh walk a leading ^,
-// zsh's negation under EXTENDED_GLOB, which a user's startup files may set.
-// bash never reads ^ as a glob.
+// a zsh reading gets here with one), and in the zsh walk the operators of
+// EXTENDED_GLOB, which a user's startup files may set: ^ anywhere, and a ~
+// or # after the word's first character (widenZshExtended reads them). bash
+// never reads ^, ~ or # as a glob.
 func scanGlob(v string, active []bool, zsh bool) bool {
 	for i := 0; i < len(v) && i < len(active); i++ {
 		if !active[i] {
@@ -3354,7 +3355,11 @@ func scanGlob(v string, active []bool, zsh bool) bool {
 				return true
 			}
 		case '^':
-			if zsh && (i == 0 || v[i-1] == '/') {
+			if zsh && (readZshExtendedGlob || i == 0 || v[i-1] == '/') {
+				return true
+			}
+		case '~', '#':
+			if zsh && readZshExtendedGlob && i > 0 {
 				return true
 			}
 		}
