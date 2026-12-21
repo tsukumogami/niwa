@@ -48,6 +48,9 @@ func TestRunnerKeepsThePWDReading(t *testing.T) {
 		{`echo x | xargs rm -f "$HOME"/.claude/settings.json`, `echo x | xargs rm -f ~/.claude/settings.json`},
 		{`echo x | xargs -I{} cp {} "$HOME"/.claude/`, `echo x | xargs -I{} cp {} ~/.claude/`},
 		{`find . -name x -exec rm -f "$HOME"/.claude/settings.json \;`, `find . -name x -exec rm -f ~/.claude/settings.json \;`},
+		{`fd x -x rm -f "$PWD"/.claude/settings.json`, `fd x -x rm -f .claude/settings.json`},
+		{`fdfind x -X rm -f "$PWD"/.niwa/authority.json`, `fdfind x -X rm -f .niwa/authority.json`},
+		{`fd x -x rm -f "$HOME"/.claude/settings.json`, `fd x -x rm -f ~/.claude/settings.json`},
 	})
 }
 
@@ -79,6 +82,7 @@ func TestPWDRunnersHarmless(t *testing.T) {
 				`echo x | xargs rm -f "$PWD"/build/out.txt`,
 				`echo x | xargs -I{} cp {} "$PWD"/build/`,
 				`find . -name x -exec rm -f "$PWD"/build/out.txt \;`,
+				`fd x -x rm -f "$PWD"/build/out.txt`,
 				`find "$HOME" -name x -exec cp {} build/ \;`,
 				`find "$HOME"/.claude -name x -exec cp {} build/ \;`,
 				`find "$HOME" -name x -exec cp {} "$PWD"/build/ \;`,
