@@ -104,6 +104,17 @@ type classifier struct {
 	contentPaths      map[string]bool
 	contentBases      map[string]bool
 	contentBasesNoDir map[string]bool
+	// listedTrees are directories, as absolute paths, below which the line
+	// may have put a file of any listed script's name (an extraction, a
+	// checkout of another commit's files, a recursive copy, move or link):
+	// listedTreeWritten reads them. listedAny says such a place is in a
+	// directory the walker doesn't know, so a listed name anywhere counts.
+	// runTimeCopies are the sources a copy, move or link may have put in a
+	// directory known only at run time (intoRunTime): a listed name run
+	// after one counts unless it is the copied file itself (runTimeCopied).
+	listedTrees   map[string]bool
+	listedAny     bool
+	runTimeCopies []runTimeCopy
 	// physDirs gives, for a directory a cd -P reached through a .., the
 	// path as written, for the gate to resolve: addWrite records a relative
 	// target in both.
@@ -3264,6 +3275,10 @@ func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
 			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
 		case brace && a.literal && a.val != "":
 			c.addContentWrite(a.val, sc, pickVia(via, a.via))
+		case brace && !a.glob && a.baseLit:
+			// "$D"/s.s{h,}: each word's file name is known, its
+			// directory isn't.
+			c.noteContentBase(a.base, pickVia(via, a.via))
 		}
 	}
 }

@@ -28,6 +28,9 @@ func (c *classifier) addEditWrite(a arg, sc *scope, via string) {
 		c.addContentWrite(a.val, sc, via)
 	case a.glob && a.val != "" && !strings.Contains(a.val, NonLiteral):
 		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
+	case !a.glob && a.baseLit && strings.Contains(a.val, "/"):
+		// "$D"/s.sh: the file name is known, its directory isn't.
+		c.noteContentBase(a.base, pickVia(via, a.via))
 	}
 }
 
