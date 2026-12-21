@@ -381,8 +381,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			// Past the bounds a glob $HOME places counts when its literal
-			// part is protected, or a name written after the glob is.
-			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e) || patternProtected(splitFold(filepath.Clean(w.Path))))
+			// part is protected, or a component after the glob could be a
+			// protected name.
+			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e) || globMayProtect(splitFold(filepath.Clean(w.Path))))
 			// Nor is it read more narrowly than with each ** as a single *,
 			// which may stay inside the bounds where the walk didn't.
 			if starred := starsOnly(w.Path); over && !hit && starred != w.Path {
@@ -882,6 +883,106 @@ func patternProtected(cs []string) bool {
 		}
 	}
 	return false
+}
+
+// globMayProtect reports whether some reading of cs, folded components that
+// may hold glob patterns, is a path patternProtected holds: each glob
+// component read as a name it could match, and a ** as one name or none (a
+// longer run adds nothing, since patternProtected looks at a component and
+// the one after it, and only a dot name starts a protected pair). As the
+// shells read a pattern by default, only a component that starts with a dot
+// matches a name that does, so * and ** never stand for .niwa or .git.
+func globMayProtect(cs []string) bool {
+	var squeezed []string
+	stars := 0
+	for _, c := range cs {
+		if c == "**" {
+			if len(squeezed) > 0 && squeezed[len(squeezed)-1] == "**" {
+				continue
+			}
+			stars++
+		}
+		squeezed = append(squeezed, c)
+	}
+	if stars > 8 {
+		return true
+	}
+	return mayProtect(squeezed, 0)
+}
+
+// mayProtect tries each ** in cs from i on as none and as one name.
+func mayProtect(cs []string, i int) bool {
+	for ; i < len(cs); i++ {
+		if cs[i] == "**" {
+			none := append(append([]string{}, cs[:i]...), cs[i+1:]...)
+			return mayProtect(none, i) || mayProtect(cs, i+1)
+		}
+	}
+	return patternMayBeProtected(cs)
+}
+
+// patternMayBeProtected is patternProtected with each component one that
+// could be the name each rule asks for.
+func patternMayBeProtected(cs []string) bool {
+	last := len(cs) - 1
+	for i, c := range cs {
+		if couldBe(c, fClaude) && (i == last || couldBeClaudeDir(cs[i+1]) || i+1 == last && couldBeSettings(cs[i+1])) {
+			return true
+		}
+		if couldBe(c, fNiwa) && (i == last || hasGlob(cs[i+1]) || !openNiwaDir(cs[i+1]) || i+1 == last) {
+			return true
+		}
+		if couldBe(c, fNiwaLaunch) || couldBe(c, fRecordCopies) || couldBe(c, fLineage) {
+			return true
+		}
+		if couldBe(c, fMCP) && i == last {
+			return true
+		}
+		if couldBe(c, fGit) && (i == last || couldBe(cs[i+1], fHooks) || i+1 == last && couldBe(cs[i+1], fConfig)) {
+			return true
+		}
+	}
+	return false
+}
+
+// couldBe reports whether the folded component c, a name or a glob
+// pattern, could be the folded name. A name starting with a dot is matched
+// only by a component that starts with one.
+func couldBe(c, name string) bool {
+	if c == name {
+		return true
+	}
+	if !hasGlob(c) || strings.HasPrefix(name, ".") && !strings.HasPrefix(c, ".") {
+		return false
+	}
+	if c == "**" {
+		return true
+	}
+	ok, err := filepath.Match(shellops.GoPattern(c), name)
+	return ok || err != nil
+}
+
+func couldBeClaudeDir(c string) bool {
+	for _, d := range claudeDirs {
+		if couldBe(c, foldKey(d)) {
+			return true
+		}
+	}
+	return false
+}
+
+// couldBeSettings reports whether c could be a settings*.json name: it is
+// one, or it is a pattern whose part before its first glob character and
+// "settings" could start the same name.
+func couldBeSettings(c string) bool {
+	if isSettings(c) {
+		return true
+	}
+	if !hasGlob(c) {
+		return false
+	}
+	lit := c[:strings.IndexAny(c, "*?[")]
+	return strings.HasPrefix(fSettings, lit) || strings.HasPrefix(lit, fSettings)
 }
 
 // openNiwaDir reports whether c, a folded component directly under a .niwa
