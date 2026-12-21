@@ -1494,7 +1494,15 @@ by a letter is checked as a write target, as the arguments after the code,
 script or `python -m` module are. awk is the exception for arguments: its
 operands are files it reads, so only its program is checked (`print >`,
 `getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
-.git/config` gets no verdict. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+.git/config` gets no verdict. When awk reads its program from a file (`-f`,
+`--file`, `-fprog.awk`, `--file=prog.awk`), the file's body isn't read, so
+its operands are checked as a script's arguments are: `awk -f prog.awk
+.claude/settings.json` is a `gate-write`. Code run through a launcher that
+starts an interpreter is read the same way: `uv run`, `poetry run`,
+`pipx run`, `conda run`, `mamba run`, `micromamba run` and `bundle exec`,
+after their own options, as well as the package runners (`npx`, `npm exec`
+and the others). Their other verbs (`uv pip install`, `poetry add`) run
+nothing the gate reads. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
 protected file, or a path inside a protected directory, matched and resolved
 as any other write target is, makes the call a `gate-write`:
@@ -1567,10 +1575,34 @@ with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
 names only ordinary paths (`json.load(open('package.json'))`, a test
 fixture under `tests/`) gets no verdict from this.
 
-Two things stay out of reach. The body of a script run by its path
-(`python3 edit.py`) isn't read, only the arguments after it. And a name the
-code builds at run time (`os.path.join(home, '.claude', 'settings.json')`,
-a value read from a file or the environment) isn't a word on the line.
+A name the code builds from string literals is read as the name it builds,
+so these are `gate-write` too:
+
+```
+python3 -c "open('.cla' + 'ude/settings.json', 'w')"
+python3 -c "import os; open(os.path.join('.claude', 'settings.json'), 'w')"
+python3 -c 'open("\x2eclaude/settings.json", "w")'
+node -e "require('fs').writeFileSync(['.claude', 'settings.json'].join('/'), '{}')"
+perl -e 'open(my $f, ">", join("/", ".claude", "settings.json"))'
+```
+
+That covers literals joined by the language's concatenation (`+`, Perl's
+and PHP's `.`, Lua's `..`, and literals side by side in Python and awk); a
+path-join call whose arguments are all literals (`os.path.join`,
+`joinpath`, `Path(...)` with several arguments, Node's `path.join` and
+`path.resolve`, Ruby's `File.join`); a separator join of a literal list
+(Python's `'/'.join([...])`, `[...].join('/')` in JavaScript and Ruby,
+Perl's `join`, PHP's `join` and `implode`); and a literal whose escapes
+spell the name (`\x2e`, `\x{2e}`, `\u002e`, octal `\056`, Lua's decimal
+`\046`). A raw string (`r"..."`) and a single-quoted Perl, Ruby or PHP
+string aren't decoded, as those languages don't decode them.
+
+Some things stay out of reach. The body of a script run by its path
+(`python3 edit.py`) isn't read, only the arguments after it. A name any piece
+of which is built at run time isn't seen: a variable or a call in the chain
+(`os.path.join(home, '.claude', 'settings.json')`), a formatted string, a
+value read from a file or the environment, or one decoded at run time
+(`bytes.fromhex`, `base64`). Neither is Python's `/` operator on a `Path`.
 
 ## `niwa gate hook`
 

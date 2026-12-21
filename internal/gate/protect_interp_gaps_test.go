@@ -72,7 +72,7 @@ func TestInterpreterCodeBuiltNames(t *testing.T) {
 		`python3 -c "print(', '.join(['a', 'b']))"`,
 		`node -e "console.log(['x', 'y'].join('/'))"`,
 		`perl -e 'print join(", ", "a", "b")'`,
-		`perl -e 'print "\x2eclaude" . "/notes"'`,
+		`perl -e "print '\x2eclaude/settings.json'"`,
 	}, inst, env)
 }
 
