@@ -41,9 +41,17 @@ func (f *githubForge) api() *github.APIClient {
 var removalAPIURL = testhook.RemovalGitHubAPIURL
 
 // removalGitHubClient is the GitHub client a removal's pull-request check
-// asks.
+// asks: GitHub's own API, never the host NIWA_GITHUB_API_URL names, outside
+// niwa's test build (testhook.RemovalGitHubAPIURL). A merged pull request
+// lets a branch be deleted, so the answer can't come from a server the
+// process running the destroy was pointed at.
 func removalGitHubClient(token string) *github.APIClient {
-	return github.NewAPIClient(token)
+	c := github.NewAPIClient(token)
+	c.BaseURL = github.DefaultAPIURL
+	if u := removalAPIURL(); u != "" {
+		c.BaseURL = u
+	}
+	return c
 }
 
 func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {

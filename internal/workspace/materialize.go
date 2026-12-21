@@ -404,11 +404,13 @@ const (
 	worktreeRemoveEvent = "WorktreeRemove"
 
 	// subagentStopEvent runs the same from-hook command when a subagent
-	// finishes. SubagentStopTimeoutSeconds bounds its teardown (a few git
-	// commands and a `git worktree remove`) well under Claude Code's
-	// 600-second default; a timed-out hook is a non-blocking error.
+	// finishes. SubagentStopTimeoutSeconds bounds its teardown (the
+	// worktree's verdict and the branch proof, 30 seconds each at most, then
+	// a few git commands and a `git worktree remove`) well under Claude
+	// Code's 600-second default; a timed-out hook is a non-blocking error,
+	// but one cut off part way leaves the worktree half removed.
 	subagentStopEvent          = "SubagentStop"
-	SubagentStopTimeoutSeconds = 60
+	SubagentStopTimeoutSeconds = 90
 
 	// worktreeFromHookCommandSuffix is the niwa subcommand the hook invokes.
 	// guardedNiwaHookCommand composes the full command from it; see that
