@@ -125,6 +125,12 @@ func resolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.Patter
 				}
 				m = rel
 			}
+			// A pattern that climbs with .. is expanded both through
+			// the directory and from where it leads, so one name can
+			// come back twice; the shell gives it once.
+			if slices.Contains(names, m) {
+				continue
+			}
 			names = append(names, m)
 		}
 		if len(names) == 0 {
