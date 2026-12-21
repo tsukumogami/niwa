@@ -46,6 +46,8 @@ func TestPWDWriteTargetsChecked(t *testing.T) {
 			`cp x "$PWD"/.claude/settings.json`,
 			`echo x | tee "$PWD"/.claude/settings.json`,
 			`sed -i s/a/b/ "$PWD"/.claude/settings.json`,
+			`sed -i s/a/b/ "$PWD"/.claude/*.json`,
+			`sed -i s/a/b/ ${PWD}/.niwa/**`,
 			`cd repo && rm -f "$PWD"/../.claude/settings.json`,
 			`rm -f ~+/.claude/*/*/*.sh`,
 			`rm -f ~+/.claude/**/*.sh`,
