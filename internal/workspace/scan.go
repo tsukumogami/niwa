@@ -13,7 +13,6 @@
 package workspace
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -211,7 +210,7 @@ func scanTree(instanceDir, name string, cfg scanConfig) (InstanceScan, error) {
 	var primaries []string
 	var walked []RepoScan
 	if cfg.walk != nil {
-		primaries, walked = fromWalk(cfg.walk(context.Background(), instanceDir))
+		primaries, walked = fromWalk(cfg.walk(cfg.baseContext(), instanceDir))
 	} else {
 		primaries, err = findPrimaryRepos(instanceDir)
 		if err != nil {
@@ -591,7 +590,7 @@ func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string
 			continue
 		}
 		branch, tip, upstream := parts[0], parts[1], parts[2]
-		v := judgeTip(context.Background(), dir, tip, branch, upstream, remotes, cfg)
+		v := judgeTip(cfg.baseContext(), dir, tip, branch, upstream, remotes, cfg)
 		if v.durable {
 			continue
 		}
@@ -650,7 +649,7 @@ func scanDetachedOrphan(treeDir, repo, name string, remotes []*remoteInfo, cfg s
 	if strings.TrimSpace(out) == "0" {
 		return nil, nil, nil
 	}
-	v := judgeTip(context.Background(), treeDir, head, "", "", remotes, cfg)
+	v := judgeTip(cfg.baseContext(), treeDir, head, "", "", remotes, cfg)
 	if v.durable {
 		return nil, nil, nil
 	}

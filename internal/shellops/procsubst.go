@@ -22,7 +22,7 @@ var zshQualifierUnread = true
 // target of a standard output redirect (>, >>, >|, &>, >&) that is what s
 // writes, read as pipeOutput reads a pipeline's left side, so
 // echo "$Y" > >(sh) reads as echo "$Y" | sh does. As tee's operand it is
-// what tee reads, in. Anywhere else (standard error, another descriptor, a
+// what tee reads: in, or its own input redirect (stmtStdin). Anywhere else (standard error, another descriptor, a
 // file operand such as cp x >(sh)) it is text the walker can't know.
 //
 // An input substitution, <(...) or zsh's =(...), runs with the shell's
@@ -47,7 +47,11 @@ func (c *classifier) procSubstInput(s *syntax.Stmt, p *syntax.ProcSubst, sc *sco
 			args = args[1:]
 		}
 		if len(args) > 0 && foldName(path.Base(args[0].Lit())) == "tee" {
-			return in
+			if !readOwnStdin {
+				return in
+			}
+			// tee reads its own input redirect, if it has one.
+			return c.stmtStdin(s, sc, in)
 		}
 	}
 	return &stdin{literal: false}

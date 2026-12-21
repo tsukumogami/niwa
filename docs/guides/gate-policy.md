@@ -1147,6 +1147,29 @@ A script listed in `[gate.scripts]` is a `script` operation, decided by the
 authority it's listed under. A session niwa didn't dispatch is allowed to run
 one, since the script's own `gh` calls meet that session's own permissions.
 
+A script's directory may be known only at run time: `sh "$D"/merge-exec.sh`
+is matched by its file name, and a glob there by its file-name part, so
+`sh "$D"/merge*.sh` and `"$D"/m* x` are refused as `sh merge*.sh` and
+`./m* x` are. A script the line writes holds whatever the line put there, so
+the run is unresolved (`written-script`), whoever holds the script's
+authority: `echo ... > s.sh && sh s.sh`, and the same through a directory
+known only at run time (`> "$D"/s.sh`), matched by file name. A write later
+on the line counts too, so `sh s.sh; echo ... > s.sh` is refused as well. A
+`cp`, `mv`, `ln`, `install` or `rsync` onto a listed script's name counts as
+such a write whatever its source, as `cp x merge-exec.sh && sh merge-exec.sh`
+leaves another file under the listed name. No grant lifts either. Run the
+write and the script as separate commands, or name the script without glob
+characters.
+
+Some writes onto a listed name aren't read as writes yet, and the run after
+them is matched as a plain run of the listed script: a copy or move into a
+directory or a `-t` target (`cp /tmp/x/merge-exec.sh . && sh merge-exec.sh`),
+`rsync` into a directory, `tar -x`, `unzip`, and `git checkout` or `git
+restore` of the file. The same holds for a `dd of=` or `sed -i` target in a
+directory known only at run time, a zsh redirection whose brace expansion
+names the script in such a directory (`> "$D"/merge-exec.s{h,}`), and a write
+through `~` run through `"$HOME"`.
+
 The undispatched default is what a session niwa didn't dispatch gets for an
 operation mapped to an authority, as no grant decides for it. An operation
 mapped to a fixed `deny`, `ask` or `allow` gets that verdict for every
@@ -1171,6 +1194,41 @@ substitution reads the command's own standard input:
 `echo gh pr merge 1 | cat <(sh)` counts as the merge. A substitution that
 runs no shell on the text, such as `> >(tee log)`, `2> >(grep x >&2)` or
 `diff <(ls a) <(ls b)`, gets nothing.
+
+A command's own input redirect is what it reads, ahead of the pipe before
+it: `tee >(sh) <<<'gh pr merge 1'` counts as the merge, and
+`echo safe | tee >(sh) < x` and `tee >(sh) <&3` read a file or descriptor
+the gate can't read, so they're unresolved. Bash reads only the last input
+redirect. zsh, whose `MULTIOS` option is on by default, reads every one in
+turn, and a pipe is one of them for the command the pipe feeds, so the gate
+reads them all: `sh <<<'gh pr merge 1' <<<'echo hi'` and
+`echo gh pr merge 1 | sh <<<'echo hi'` count as the merge. When the pipe
+feeds a group, loop or subshell, it joins that compound's own redirects
+(`echo gh pr merge 1 | { sh; } <<<'echo hi'` counts as the merge), and a
+command inside the body starts with its own redirect list, so its
+here-string or here-document replaces what the body inherits, as in bash:
+`ls | while read f; do sh <<<'echo ok'; done` reads only the here-string and
+gets nothing. When one of the inputs is text the gate can't read, the
+line is unresolved and counts as what the other inputs hold as well:
+`echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
+started, as the merge's pipe form is. Only a redirect on standard input
+counts: one with no number, or with a number whose value is 0 (`0`, `00`,
+`000`). A number of two or more digits is standard input too everywhere but
+text bash itself parses: zsh, dash, ash, posh and mksh take one digit before
+a redirect and read `10<<<x` as the word `10` and a here-string on standard
+input. So it counts in the zsh reading of the line and in text zsh runs. In
+text sh, dash, ash, posh, ksh, mksh or yash runs, and in text a shell the
+gate can't name runs, it counts as both: what the command reads is the input
+it had and that redirect's text, joined, since sh is bash on some hosts and
+dash on others. `sh -c "sh -s 10<<EOF ..."` and `echo .. | dash` holding
+`sh -s 10<<EOF` read the here-document, and `sh -c "echo gh pr merge 1 | sh
+-s 10<<<'echo hi'"` still counts as the merge. A here-string, here-document
+or file on another descriptor (`3<<<x`, `4<<EOF`, `{fd}< x`, and `10<<<x` in
+the bash reading of the line and in `bash -c`'s text) isn't what the command
+reads, so `cat <<<'gh pr merge 1' 3<<<x | sh` still counts as the merge, and
+`tee >(sh) 3< x` reads nothing. A shell or interpreter that reads that
+descriptor through `<&3` or `/dev/fd/3` is unresolved; xargs doesn't check
+the paths in text it reads that way.
 
 Under zsh, a glob word whose qualifier runs code, `e:code:` or `+function`,
 is unresolved: the code reads the command's standard input, and it can set
@@ -1331,7 +1389,9 @@ read as that glob. `r` and `R` only read a file. A script read from a file
 script on the line with `-e`, or list the file in `[gate.scripts]`: a
 `[gate.scripts]` entry lifts running the script and using it as a `sed -f`
 script, matched by the same rule, so `sed -f fix.sed x` is decided as
-`sh fix.sed` is. Paths are compared after resolving `..` and every symlink. A
+`sh fix.sed` is. A listed script file the line writes is unresolved as the
+shell's run of it is, through a directory known only at run time too
+(`echo p > "$D"/fix.sed && sed -f "$D"/fix.sed x`). Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
 where the link leads, and either one reaching a protected path is enough.
 After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name

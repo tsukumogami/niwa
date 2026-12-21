@@ -178,6 +178,28 @@ func TestSedScriptFileListedInScripts(t *testing.T) {
 	})
 }
 
+// TestSedScriptFileWrittenIsRead: a listed script file the line writes is
+// read as a shell's script operand the line writes is (scriptWritten),
+// through a directory known only at run time too, so sed -f of it is
+// unresolved where the shell's run is. A run-time glob and an unlisted file
+// are unresolved as any unlisted script file is, and a write to another
+// file leaves the listed one decided by its entry.
+func TestSedScriptFileWrittenIsRead(t *testing.T) {
+	pol := Floor()
+	pol.Scripts[authority.MergePR] = append(pol.Scripts[authority.MergePR], "fix.sed")
+	const runTime = `sed "$S" x`
+	wantSedWriteLikeIn(t, pol, []struct{ line, like string }{
+		{`echo p > "$D"/fix.sed && sed -f "$D"/fix.sed x`, `echo p > "$D"/fix.sed && sh "$D"/fix.sed`},
+		{`echo p | tee "$D"/fix.sed && sed -f "$D"/fix.sed x`, `echo p | tee "$D"/fix.sed && sh "$D"/fix.sed`},
+		{`cp y "$D"/fix.sed && sed -f "$D"/fix.sed x`, `cp y "$D"/fix.sed && sh "$D"/fix.sed`},
+		{`sed -f "$D"/fix.sed x; echo p > "$D"/fix.sed`, `sh "$D"/fix.sed; echo p > "$D"/fix.sed`},
+		{`cp y fix.sed && sed -f fix.sed x`, `cp y fix.sed && sh fix.sed`},
+		{`sed -f "$D"/m*.sh x`, runTime},
+		{`echo p > "$D"/x.sed && sed -f "$D"/x.sed y`, runTime},
+		{`echo p > "$D"/other.sed && sed -f "$D"/fix.sed x`, `echo p > "$D"/other.sed && sh "$D"/fix.sed`},
+	})
+}
+
 // TestSedGlobScriptWriteIsAWrite: in an unquoted glob script word, the name
 // a w writes is a glob that can be the protected name. The word is already
 // unresolved, so the line is denied in every session; its write is resolved

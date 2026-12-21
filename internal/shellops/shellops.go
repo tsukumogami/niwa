@@ -124,6 +124,10 @@ const (
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
 	ReasonGitConfig        = "git-config"
+	// ReasonWrittenScript marks a run of a script or program the line
+	// wrote first, or copied, moved or linked onto a listed script's name:
+	// its text is whatever the line put there.
+	ReasonWrittenScript = "written-script"
 	// ReasonParallelOption marks a GNU parallel line whose options can't
 	// be read: an option or alias parallel's specification doesn't have,
 	// a value that isn't literal, or options read from elsewhere (a
@@ -590,6 +594,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
+	c.bash = from.bash
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
 	c.copyRedefined = from.copyRedefined
