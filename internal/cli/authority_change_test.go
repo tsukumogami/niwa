@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,8 @@ func TestAuthorityChange_APendingNoticeStillChanges(t *testing.T) {
 }
 
 // Under --json a pending notice still prints the document, and still exits 9.
+// The change document is the only thing on standard output: no refusal
+// follows it, since nothing was refused.
 func TestAuthorityChange_APendingNoticeInTheDocument(t *testing.T) {
 	f := newChangeFixture(t)
 	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskBusy, "mid-turn"))
@@ -197,8 +200,32 @@ func TestAuthorityChange_APendingNoticeInTheDocument(t *testing.T) {
 	if code := exitCode(t, err); code != 9 {
 		t.Fatalf("exit %d (%v), want 9", code, err)
 	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	var doc struct {
+		Schema string `json:"schema"`
+	}
+	if err := dec.Decode(&doc); err != nil || doc.Schema != clidoc.KindAuthorityChange {
+		t.Fatalf("first document = %+v (%v), want %s:\n%s", doc, err, clidoc.KindAuthorityChange, out)
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		t.Errorf("standard output holds more than the change document (%v):\n%s", err, out)
+	}
 	if !strings.Contains(out, `"notice":{"state":"pending","reason":"busy"}`) {
 		t.Errorf("document = %s", out)
+	}
+}
+
+// A retask detail that ends in a period doesn't put two periods in the line.
+func TestAuthorityChange_APendingNoticeLineReadsOnce(t *testing.T) {
+	f := newChangeFixture(t)
+	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskTranscriptGone, "the transcript is gone, so there is nothing to retask."))
+	_, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+	if code := exitCode(t, err); code != 9 {
+		t.Fatalf("exit %d (%v), want 9", code, err)
+	}
+	if msg := err.Error(); strings.Contains(msg, "..") || !strings.Contains(msg, "nothing to retask. Its next wake") {
+		t.Errorf("message = %q", msg)
 	}
 }
 

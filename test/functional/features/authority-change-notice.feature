@@ -33,6 +33,7 @@ Feature: a change niwa can't tell a session now waits for its next wake
     Then the output contains "point close-issue: decider session"
     When I run the change "niwa authority change --session {session} --remove merge-pr --json" at a terminal
     Then the exit code is 9
+    And the output is one JSON document of kind "niwa.authority.change/v1"
     And the output contains '"notice":{"state":"pending","reason":"busy"}'
     And the last command woke nothing
     And the worker's authority record owes 2 notices
