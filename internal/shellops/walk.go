@@ -1146,7 +1146,7 @@ func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via
 		if i == 1 {
 			in = restOf(in)
 		}
-		c.walkStmt(s, sc, depth, via, in)
+		c.walkStmt(s, sc, depth, via, fromBody(in))
 		if execRedirect(s) {
 			// exec >f sends every later command's output to f.
 			c.captured++
@@ -1203,6 +1203,34 @@ type stdin struct {
 	// (restOf). A reader of literal text walks it and also counts the read
 	// as unresolved, so the line gets both readings.
 	partial bool
+	// body: the input reached this command from the group, loop or other
+	// body around it (walkStmtsIn), not from a pipe into it or a
+	// compound's own redirects. zsh's pipe is an input redirect of the
+	// command it feeds, so a command in a body starts with its own
+	// redirect list, and an input redirect there replaces this input
+	// rather than joining it (stmtStdin).
+	body bool
+}
+
+// fedByPipe is in as the command a pipe feeds reads it: not from a body,
+// whatever stage before it passed it on.
+func fedByPipe(in *stdin) *stdin {
+	if in == nil || !in.body {
+		return in
+	}
+	fed := *in
+	fed.body = false
+	return &fed
+}
+
+// fromBody is in as the commands of a body read it (stdin.body).
+func fromBody(in *stdin) *stdin {
+	if in == nil || in.body {
+		return in
+	}
+	marked := *in
+	marked.body = true
+	return &marked
 }
 
 // restOf is what a command reads after an earlier one in the same group
@@ -1217,9 +1245,9 @@ func restOf(in *stdin) *stdin {
 		return in
 	}
 	if in.literal {
-		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths}
+		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths, body: in.body}
 	}
-	return &stdin{literal: false, findPaths: in.findPaths}
+	return &stdin{literal: false, findPaths: in.findPaths, body: in.body}
 }
 
 // timeProgramStmt returns the statement after time read as the time program
@@ -1826,6 +1854,9 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 			out = c.pipeOutput(b.X, sc, in)
 		}
 		c.pipeOutOf, c.pipeOut = nil, nil
+		// The last stage is the command this pipe feeds, whatever body the
+		// pipeline is in (stdin.body).
+		out = fedByPipe(out)
 		// What this pipeline writes, for a | above it, from the scope as it
 		// stands before the last stage's walk.
 		mine := c.pipeOutput(b.Y, sc, out)

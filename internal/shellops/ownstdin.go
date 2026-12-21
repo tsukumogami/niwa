@@ -37,9 +37,16 @@ var readOwnStdin = true
 // known for the reader to read too. The joined text holds every command
 // each input does, so it is never narrower than the last input alone either,
 // which is what zsh reads with MULTIOS off.
+//
+// The pipe is a redirect of the command it feeds alone. When that is a
+// group, loop or subshell, the pipe joins the compound's own input
+// redirects (echo a | { cat; } <<<b), and a command inside the body starts
+// with its own redirect list: an input redirect there replaces the input
+// it inherits, as in bash (stdin.body), so ls | while read f; do sh
+// <<<'echo ok'; done reads only the here-string.
 func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	var inputs []*stdin
-	if in != nil {
+	if in != nil && !in.body {
 		inputs = append(inputs, in)
 	}
 	last, redirected := in, false

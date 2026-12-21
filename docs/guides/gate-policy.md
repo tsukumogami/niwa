@@ -1177,9 +1177,15 @@ it: `tee >(sh) <<<'gh pr merge 1'` counts as the merge, and
 `echo safe | tee >(sh) < x` and `tee >(sh) <&3` read a file or descriptor
 the gate can't read, so they're unresolved. Bash reads only the last input
 redirect. zsh, whose `MULTIOS` option is on by default, reads every one in
-turn, and a pipe into the command is one of them, so the gate reads them all:
-`sh <<<'gh pr merge 1' <<<'echo hi'` and `echo gh pr merge 1 | sh <<<'echo hi'`
-count as the merge. When one of the inputs is text the gate can't read, the
+turn, and a pipe is one of them for the command the pipe feeds, so the gate
+reads them all: `sh <<<'gh pr merge 1' <<<'echo hi'` and
+`echo gh pr merge 1 | sh <<<'echo hi'` count as the merge. When the pipe
+feeds a group, loop or subshell, it joins that compound's own redirects
+(`echo gh pr merge 1 | { sh; } <<<'echo hi'` counts as the merge), and a
+command inside the body starts with its own redirect list, so its
+here-string or here-document replaces what the body inherits, as in bash:
+`ls | while read f; do sh <<<'echo ok'; done` reads only the here-string and
+gets nothing. When one of the inputs is text the gate can't read, the
 line is unresolved and counts as what the other inputs hold as well:
 `echo gh pr merge 1 | tee >(sh) < x` is refused in a session no dispatch
 started, as the merge's pipe form is. Only a redirect on standard input
