@@ -101,6 +101,20 @@ func TestWrittenScriptGaps(t *testing.T) {
 		{`mv /tmp/x "$D" && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
 		{`rsync -a /tmp/x/ "$D"/ && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
 		{`cp /tmp/x/merge-exec.sh "$D"/ && sh "$D"/merge-exec.sh`, `echo 'gh pr merge 1' > "$D"/merge-exec.sh && sh "$D"/merge-exec.sh`, false},
+		// ... for a run from a directory the walker doesn't know.
+		{`cp /tmp/x/merge-exec.sh "$D"/ && cd "$D" && sh merge-exec.sh`, wrote, false},
+		{`cp -r /tmp/x "$D"; cd "$D"; ./merge-exec.sh`, wrote, false},
+		// ... and for a run by a path the walker reads, since the run-time
+		// directory may be that path's (".", or the listed name itself),
+		// unless what was copied is the run's own file.
+		{`cp /tmp/x/merge-exec.sh "$D"/ && sh merge-exec.sh`, wrote, false},
+		{`rsync -a /tmp/x/ "$D"/ && sh merge-exec.sh`, wrote, false},
+		{`cp -r /tmp/x "$D" && sh merge-exec.sh`, wrote, false},
+		{`mv /tmp/x "$D" && sh merge-exec.sh`, wrote, false},
+		{`cp "$F" "$D"/ && sh d/merge-exec.sh`, wroteD, false},
+		// An unquoted word ending in / may split into options: D='-r /tmp/e'
+		// makes this a recursive copy into /tmp/e.
+		{`cp src $D/ && sh /tmp/e/src/merge-exec.sh`, `echo 'gh pr merge 1' > /tmp/e/src/merge-exec.sh && sh /tmp/e/src/merge-exec.sh`, false},
 		{`git restore -SW merge-exec.sh && sh merge-exec.sh`, wrote, false},
 		{`git checkout other -- '*.sh' && sh merge-exec.sh`, wrote, false},
 		{`git -C d checkout other -- merge-exec.sh && sh d/merge-exec.sh`, wroteD, false},
@@ -190,6 +204,8 @@ func TestWrittenScriptGapsHarmless(t *testing.T) {
 				`echo x | dd of="$D"/out.bin && sh "$D"/build.sh`,
 				`sed -i s/a/b/ "$D"/notes.txt && sh "$D"/build.sh`,
 				`cp merge-exec.sh /tmp/bak/ && sh build.sh`,
+				`cp -r /tmp/x "$D" && cd "$D" && sh build.sh`,
+				`cp /tmp/x/merge-exec.sh "$D"/ && sh build.sh`,
 			} {
 				for _, form := range scriptRuntimeForms(line) {
 					if v := decideInPlace(form, shell, s.b, nil); v.Verdict != VerdictNone {
@@ -223,8 +239,10 @@ func TestWrittenScriptGapsHarmless(t *testing.T) {
 				`git checkout - && sh merge-exec.sh`,
 				`git checkout "$B" && sh merge-exec.sh`,
 				`cp merge-exec.sh "$D"/ && sh merge-exec.sh`,
-				`cp -r /tmp/x "$D" && sh merge-exec.sh`,
-				`rsync -a /tmp/x/ "$D"/ && sh merge-exec.sh`,
+				`cp ./merge-exec.sh "$D" && sh ./merge-exec.sh`,
+				`mv merge-exec.sh "$D"/ && sh merge-exec.sh`,
+				`cp a.txt "$D"/ && sh merge-exec.sh`,
+				`cp src "$D"/ && sh merge-exec.sh`,
 			} {
 				for _, form := range scriptRuntimeForms(line) {
 					if v := decideInPlace(form, shell, s.b, nil); v.Verdict != plain.Verdict || v.Rule != plain.Rule {
