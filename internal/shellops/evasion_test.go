@@ -334,6 +334,55 @@ func TestLaterAssignmentsInLoopsAndFunctions(t *testing.T) {
 	})
 }
 
+// A branch that may not run may leave a variable with either value: once a
+// command off the allowlist has run, one assigned there doesn't resolve
+// past the branch, so the last branch's harmless value never stands for
+// both.
+func TestConditionalAssignmentsDontOutliveTheirBranch(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "if then a program", cmd: `if [ -n "$S" ]; then X="$S"; else X=foo; fi; ls; "$X" y 1`, want: all},
+		{name: "a program then if", cmd: `ls; if [ -n "$S" ]; then X="$S"; else X=foo; fi; "$X" y 1`, want: all},
+		{name: "elif", cmd: `f() { exit 1; }; if [ -n "$S" ]; then X=gh; elif [ -x y ]; then X=foo; else f; fi; "$X" y 1`, want: all},
+		{name: "and", cmd: `X=gh; [ -n "$S" ] && X=foo; ls; "$X" y 1`, want: all},
+		{name: "or", cmd: `X=gh; ls; [ -n "$S" ] || X=foo; "$X" y 1`, want: all},
+		{name: "case", cmd: `case $S in a) X=gh;; *) X=foo;; esac; ls; "$X" y 1`, want: all},
+		{name: "other branch", cmd: `X=gh; if [ -n "$S" ]; then X=foo; else ls; "$X" y 1; fi`, want: all},
+		{name: "block in a branch", cmd: `X=gh; ls; [ -n "$S" ] && { [ -f y ]; X=foo; }; "$X" y 1`, want: all},
+		{name: "in a function", cmd: `f() { X=gh; [ -n "$1" ] && X=foo; ls; "$X" y 1; }; f`, want: all},
+		{name: "rest of the list", cmd: `X=foo; ls && X=gh && $X pr merge 1`, want: "pr-merge"},
+		{name: "after the list", cmd: `X=gh; ls && X=foo && true; "$X" y 1`, want: all},
+		{name: "after a longer list", cmd: `X=gh; ls && X=foo && true && true; "$X" y 1`, want: all},
+		{name: "or after and", cmd: `X=gh; ls && X=foo || "$X" y 1`, want: all},
+		{name: "default", cmd: `ls; : "${X:=foo}"; "$X" y 1`, want: all},
+		{name: "background", cmd: `ls; X=foo & "$X" y 1`, want: all},
+		// Inside the branch the assignment ran, and one after the branch
+		// settles the value.
+		{name: "inside the branch", cmd: `if [ -n "$S" ]; then ls; X=gh; $X pr merge 1; fi`, want: "pr-merge"},
+		{name: "assigned again after", cmd: `if [ -n "$S" ]; then X=foo; fi; X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+		{name: "condition of if", cmd: `if X=gh; then ls; fi; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// An attribute may change what a later assignment stores.
+func TestAttributedAssignmentsAfterAProgram(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "lower case", cmd: `declare -l X; ls; X=GH; "$X" y 1`, want: all},
+		{name: "upper case", cmd: `declare -u X; ls; X=foo; "$X" y 1`, want: all},
+		{name: "integer", cmd: `declare -i X; ls; X=foo; "$X" y 1`, want: all},
+		{name: "zsh lower case", cmd: `typeset -l X; ls; X=GH; "$X" y 1`, want: all},
+		{name: "quoted name", cmd: `declare -l "X"; ls; X=GH; "$X" y 1`, want: all},
+		{name: "in a function", cmd: `f() { declare -gl X; }; f; X=GH; "$X" y 1`, want: all},
+		{name: "declared after the function", cmd: `f() { ls; X=GH; "$X" y 1; }; declare -l X; f`, want: all},
+		{name: "readonly", cmd: `readonly X=gh; ls; X=foo; "$X" y 1`, want: all},
+		{name: "readonly in a function", cmd: `f() { readonly X=gh; }; f; X=foo; "$X" y 1`, want: all},
+		{name: "tied", cmd: `X=foo; typeset -T X x; ls; x=gh; "$X" y 1`, want: all},
+		// A readonly name assigned once holds that value, and -x changes
+		// nothing about it.
+		{name: "readonly once", cmd: `readonly X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+		{name: "exported", cmd: `declare -x X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
 // TestUnknownValueInArithmeticOrNameSlot covers a value the walker doesn't
 // know reaching a slot bash evaluates as arithmetic or as a variable name
 // with a subscript. The value can carry a($(cmd)) whatever the line looks
