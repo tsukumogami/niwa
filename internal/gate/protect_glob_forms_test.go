@@ -84,3 +84,22 @@ func TestGlobWithNoMatchIsCheckedAsWritten(t *testing.T) {
 		}
 	}
 }
+
+// A glob with no match in a directory a role's writes entry lifts is a glob
+// target like any other, which no role lifts: the refusal names the fix, and
+// the same name written out is lifted.
+func TestGlobWithNoMatchUnderALiftedDirectory(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	for _, cmd := range []string{
+		"rm -f public/dot-niwa/.niwa/hooks/zz*",
+		"tee public/dot-niwa/.niwa/hooks/zz?.sh < /dev/null",
+	} {
+		v := decideWrite(t, cmd, inst, env, b)
+		wantVerdict(t, cmd, v, VerdictDeny, "a glob (name the files)", "the role's entries")
+	}
+	cmd := "rm -f public/dot-niwa/.niwa/hooks/zz"
+	if v := decideWrite(t, cmd, inst, env, b); v.Rule != "role:upkeep" {
+		t.Errorf("%s: %s %s %q, want the role's lift", cmd, v.Verdict, v.Rule, v.Reason)
+	}
+}
