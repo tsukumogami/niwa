@@ -54,6 +54,10 @@ const (
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
 	ReasonPathSpace = "path-space"
+	// ReasonHomeUnread: a write to a path named like GNU parallel's
+	// configuration when neither the hook's home nor the account's home can
+	// be read, so the gate can't tell whether it is parallel's own.
+	ReasonHomeUnread = "home-unread"
 	// ReasonSessionEnv marks a gate-write whose target is in Claude Code's
 	// session-env directory, so its reason names those scripts.
 	ReasonSessionEnv = "session-env"
@@ -165,6 +169,7 @@ var rewriteHints = map[string]string{
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
+	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME for the session",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is
