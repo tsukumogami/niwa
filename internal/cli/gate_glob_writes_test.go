@@ -30,7 +30,7 @@ func TestGateExplainGlobWrites(t *testing.T) {
 		}
 	}
 
-	rm := "rm -rf public/niwa/node_modules/**/cache"
+	rm := "cd public/niwa/node_modules && rm -rf **/cache"
 	if got := explainResults(t, inst, showSessionA, rm)[0]; got.Verdict != gate.VerdictNone || got.Rule != "role:deps" || !strings.Contains(got.Reason, "public/*/node_modules") {
 		t.Errorf("%s = %+v, want none by role:deps naming the entry", rm, got)
 	}

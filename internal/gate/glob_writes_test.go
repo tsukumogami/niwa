@@ -67,16 +67,20 @@ func holdingGlob(role string, patterns []string, declared ...authority.RoleWrite
 func TestGlobWritesLift(t *testing.T) {
 	env, inst := globWritesFixture(t)
 	b := holdingGlob("deps", []string{"public/*/node_modules"})
+	nm := filepath.Join(inst, "public", "niwa", "node_modules")
+	wt := filepath.Join(inst, ".niwa", "worktrees", "niwa-bbbb2222")
 	for _, tc := range []struct{ cmd, dir string }{
-		{"rm -rf public/niwa/node_modules/**/cache", inst},
-		{"rm -f public/niwa/node_modules/**/*.x", inst},
+		{"cd public/niwa/node_modules && rm -rf **/cache", inst},
+		{"cd public/niwa/node_modules && rm -f **/*.x", inst},
 		{"rm -rf public/niwa/node_modules/**", inst},
-		{"rmdir public/niwa/node_modules/**/cache", inst},
-		{"rm -rf node_modules/**/cache", filepath.Join(inst, "public", "niwa")},
-		{"cd public/niwa && rm -rf node_modules/**/cache", inst},
-		{"rm -rf .niwa/worktrees/niwa-bbbb2222/node_modules/**/cache", inst},
-		{"rm -rf node_modules/**/cache", filepath.Join(inst, ".niwa", "worktrees", "niwa-bbbb2222")},
-		{"rm -rf " + filepath.Join(inst, "public", "niwa", "node_modules") + "/**/cache", inst},
+		{"cd public/niwa/node_modules && rmdir **/cache", inst},
+		{"rm -rf **/cache", nm},
+		{"rm -rf node_modules/**", filepath.Join(inst, "public", "niwa")},
+		{"cd public/niwa && rm -rf node_modules/**", inst},
+		{"cd .niwa/worktrees/niwa-bbbb2222/node_modules && rm -rf **/cache", inst},
+		{"rm -rf **/cache", filepath.Join(wt, "node_modules")},
+		{"cd " + nm + " && rm -rf **/cache", inst},
+		{"rm -rf " + nm + "/**", inst},
 	} {
 		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) == 0 {
 			t.Fatalf("%s: no gate-write, want the glob over its bounds", tc.cmd)
@@ -122,6 +126,13 @@ func TestGlobWritesNotLifted(t *testing.T) {
 		"rm -rf public/niwa/**/cache",
 		// The instance root, above the gate's own files.
 		"rm -rf **/cache",
+		// A ** that isn't the pattern's first component, which bash's
+		// globstar reads through a linked directory.
+		"rm -rf " + nm + "/**/cache",
+		"rm -f " + nm + "/**/*.x",
+		"rmdir " + nm + "/**/cache",
+		"cd public/niwa && rm -rf node_modules/**/cache",
+		"cd public/niwa/node_modules && rm -rf ./**/cache",
 	} {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictDeny, "no role lifts")
@@ -132,7 +143,7 @@ func TestGlobWritesNotLifted(t *testing.T) {
 
 	// A removal a glob_writes entry could lift, refused with the entry that
 	// would, or the key that could.
-	rm := "rm -rf " + nm + "/**/cache"
+	rm := "cd " + nm + " && rm -rf **/cache"
 	other := authority.RoleWrite{Role: "deps", Pattern: "public/*/node_modules", Source: authority.SourceDeclared}
 	writesOnly := holding("upkeep", []string{"public/niwa/.niwa/**"})
 	u := unusable("bad record")
@@ -200,7 +211,7 @@ func TestGlobWritesReadPartStops(t *testing.T) {
 			overTree(t, nm)
 			tc.plant(t, nm, inst)
 			b := holdingGlob("deps", []string{"public/*/node_modules"})
-			cmd := "rm -rf public/niwa/node_modules/**/cache"
+			cmd := "cd public/niwa/node_modules && rm -rf **/cache"
 			wantVerdict(t, tc.label, decideWrite(t, cmd, inst, env, b), VerdictDeny, "no role lifts")
 		})
 	}

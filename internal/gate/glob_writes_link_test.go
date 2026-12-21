@@ -3,6 +3,7 @@ package gate
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -81,8 +82,13 @@ func TestGlobWritesFollowNoLink(t *testing.T) {
 	wantNoGlobLift(t, "bash "+cmd, decideSedWrite(cmd, "/bin/bash", b, env))
 }
 
-// The forms the entry still lifts with that link in place: whole **
-// components and one last name, run by the system's rm.
+// The forms the entry still lifts with that link in place, run by the
+// system's rm: a ** that is the pattern's first component, from the
+// directory the entry names, then one last name; and a ** that is the last
+// name. bash skips a linked directory only where every directory component
+// is ** (its glob.c all-** case), and rm takes a link a trailing ** matches
+// off by its name (POSIX rm: the links themselves are removed, not
+// followed).
 func TestGlobWritesLiftWithUnreadLink(t *testing.T) {
 	env, inst, nm := globLinkFixture(t)
 	if err := os.Symlink(filepath.Join(inst, ".claude"), filepath.Join(nm, "d109", "sub")); err != nil {
@@ -92,19 +98,96 @@ func TestGlobWritesLiftWithUnreadLink(t *testing.T) {
 	n := "public/niwa/node_modules"
 	for _, shell := range sedWriteShells {
 		for _, cmd := range []string{
-			"rm -rf " + n + "/**/cache",
-			"rm -f " + n + "/**/*.x",
+			"cd " + n + " && rm -rf **/cache",
+			"cd " + n + " && rm -f **/*.x",
+			"cd " + n + " && rmdir **/cache",
+			"cd " + n + " && command rm -rf **/cache",
+			"cd " + n + " && env rm -rf **/cache",
+			"cd " + n + " && sudo rm -rf **/cache",
+			"cd " + n + " && /bin/rm -rf **/cache",
+			"cd " + n + " && echo start && rm -rf **/cache",
 			"rm -rf " + n + "/**",
-			"rmdir " + n + "/**/cache",
-			"command rm -rf " + n + "/**/cache",
-			"env rm -rf " + n + "/**/cache",
-			"sudo rm -rf " + n + "/**/cache",
-			"/bin/rm -rf " + n + "/**/cache",
-			"echo start && rm -rf " + n + "/**/cache",
-			"cd public/niwa && rm -rf node_modules/**/cache",
+			"cd public/niwa && rm -rf node_modules/**",
 		} {
 			wantGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
 		}
+	}
+}
+
+// bash's globstar adds a linked directory to what a ** before the last name
+// matches, without going into it, and then opens every match to find the
+// last name, which follows the link. Only a ** that is the pattern's first
+// component, which bash expands without linked directories, is lifted: the
+// line itself is read as either shell may run it, and text a shell -c runs
+// is never lifted, zsh's included.
+func TestGlobWritesStarStarFollowsLinkInBash(t *testing.T) {
+	n := "public/niwa/node_modules"
+	b := holdingGlob("deps", []string{"public/*/node_modules"})
+	for _, tc := range []struct {
+		label string
+		plant func(t *testing.T, nm, inst string)
+		rms   []string
+	}{
+		// A directory below the root that is a link to the gate's files.
+		{"va", func(t *testing.T, nm, inst string) {
+			if err := os.Symlink(filepath.Join(inst, ".claude"), filepath.Join(nm, "d109", "sub")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{n + "/**/hooks", n + "/**/cache", n + "/**/sub"}},
+		// A root entry linked to a directory below the root, which holds
+		// the link.
+		{"vc", func(t *testing.T, nm, inst string) {
+			if err := os.Symlink(filepath.Join(nm, "d109"), filepath.Join(nm, "lodash")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(inst, ".claude"), filepath.Join(nm, "d109", "sub")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{n + "/**/hooks"}},
+		// The last name's directory is itself the link.
+		{"vg", func(t *testing.T, nm, inst string) {
+			if err := os.Symlink(filepath.Join(inst, ".claude"), filepath.Join(nm, "d109", "hooks")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{n + "/**/hooks"}},
+	} {
+		env, inst, nm := globLinkFixture(t)
+		tc.plant(t, nm, inst)
+		for _, rm := range tc.rms {
+			for _, shell := range sedWriteShells {
+				for _, cmd := range []string{
+					"rm -rf " + rm,
+					"cd public/niwa && rm -rf " + strings.TrimPrefix(rm, "public/niwa/"),
+					"rm -rf " + filepath.Join(inst, rm),
+					"bash -c 'rm -rf " + rm + "'",
+					"sh -c 'rm -rf " + rm + "'",
+				} {
+					wantNoGlobLift(t, tc.label+" "+shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
+				}
+				// From the root, with ** first, bash leaves linked
+				// directories out of what ** matches.
+				cmd := "cd " + n + " && rm -rf " + strings.TrimPrefix(rm, n+"/")
+				wantGlobLift(t, tc.label+" "+shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
+			}
+		}
+		// Text only zsh runs, whose **/ follows no link, isn't lifted
+		// either: no shell's -c text is.
+		if tc.label == "va" {
+			for _, shell := range sedWriteShells {
+				for _, cmd := range []string{
+					"zsh -c 'rm -rf " + n + "/**/cache'",
+					"zsh -c 'cd " + n + " && rm -rf **/cache'",
+				} {
+					wantNoGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
+				}
+			}
+		}
+	}
+	// No link at all: the shape alone stops it where bash may run the line.
+	env, _, _ := globLinkFixture(t)
+	for _, shell := range sedWriteShells {
+		cmd := "rm -rf " + n + "/**/cache"
+		wantNoGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
 	}
 }
 
@@ -118,7 +201,7 @@ func TestGlobWritesRootLinkStops(t *testing.T) {
 	}
 	b := holdingGlob("deps", []string{"public/*/node_modules"})
 	for _, shell := range sedWriteShells {
-		cmd := "rm -rf public/niwa/node_modules/**/cache"
+		cmd := "cd public/niwa/node_modules && rm -rf **/cache"
 		wantNoGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
 		// One last name follows no link: the removal takes the name, and
 		// inside the bounds needs no lift.
@@ -137,8 +220,20 @@ func TestGlobWritesRootLinkBelowLifts(t *testing.T) {
 	}
 	b := holdingGlob("deps", []string{"public/*/node_modules"})
 	for _, shell := range sedWriteShells {
-		cmd := "rm -rf public/niwa/node_modules/**/cache"
+		cmd := "cd public/niwa/node_modules && rm -rf **/cache"
 		wantGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
+	}
+}
+
+// A set that only turns on errexit, xtrace or nounset leaves the lift.
+func TestGlobWritesPlainSetLifts(t *testing.T) {
+	env, _, _ := globLinkFixture(t)
+	b := holdingGlob("deps", []string{"public/*/node_modules"})
+	for _, shell := range sedWriteShells {
+		for _, pre := range []string{"set -e; ", "set -eux && ", "set +x; ", "set -- a b; ", "set -eo pipefail; "} {
+			cmd := pre + "cd public/niwa/node_modules && rm -rf **/cache"
+			wantGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
+		}
 	}
 }
 
@@ -167,8 +262,31 @@ func TestGlobWritesLinkMakingLine(t *testing.T) {
 			"f() { ln -s a b; }; ",
 			`eval "$x"; `,
 			"x=$(ln -s a b); ",
+			// set writes zsh's path array, or an option that changes
+			// what a name or a glob means, as PATH= does.
+			"set -A path /tmp/x; ",
+			"set -A path /tmp/x && ",
+			"set +A path /tmp/x; ",
+			"set -eA path /tmp/x; ",
+			"set -o globstarshort; ",
+			"set +o nullglob; ",
+			`set "$x"; `,
+			"command set -A path /tmp/x; ",
+			"builtin set -A path /tmp/x; ",
+			`\set -A path /tmp/x; `,
+			"'set' -A path /tmp/x; ",
+			"command set -o globstarshort; ",
+			"builtin set -o chaselinks; ",
+			"x=1 set -A path /tmp/x; ",
+			"{ set -A path /tmp/x; }; ",
+			"(set -A path /tmp/x); ",
+			"set -A path /tmp/x | cat; ",
+			"command -p set -A path /tmp/x; ",
+			"setopt globstarshort; ",
+			"unsetopt bareglobqual; ",
+			"builtin setopt chaselinks; ",
 		} {
-			for _, rm := range []string{"rm -rf " + n + "/**/cache", "rm -rf " + n + "/*/*/hooks"} {
+			for _, rm := range []string{"cd " + n + " && rm -rf **/cache", "rm -rf " + n + "/*/*/hooks"} {
 				cmd := pre + rm
 				wantNoGlobLift(t, shell+" "+cmd, decideSedWrite(cmd, shell, b, env))
 			}
