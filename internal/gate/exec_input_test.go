@@ -78,9 +78,69 @@ func TestExecInputStaysInItsShell(t *testing.T) {
 		`eval 'exec 3< x'; sh`,
 		`eval 'exec > out.txt'; sh`,
 		`eval "exec {fd}< x"; sh`,
-		// The exec's own text replaces what the group read.
+		// The exec's own text replaces what the group read, when none of
+		// its redirects can fail.
 		`echo 'gh pr merge 1' | { exec <<<'echo hi'; sh; }`,
+		`echo 'gh pr merge 1' | { exec <<<'echo hi' 3<<<'x' 4>&-; sh; }`,
+		`echo 'gh pr merge 1' | { exec 3<&- <&-; sh; }`,
 	})
+}
+
+// TestExecInputThatMayFailKeepsTheInput: when any redirect of an exec's,
+// on any descriptor, opens a file or duplicates a descriptor, it may fail,
+// and bash outside POSIX mode then skips the whole exec: the commands after
+// it may still read the input they had. Each line is at least as strict as
+// that input read alone.
+func TestExecInputThatMayFailKeepsTheInput(t *testing.T) {
+	wantAtLeastAs(t, []struct{ line, like string }{
+		{`echo 'gh pr merge 1' | { exec 3< /nonexistent <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec > /nonexistent/out <<<'echo hi'; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec 2> /nonexistent/err <&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec 3<&9 <&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`bash -c "echo 'gh pr merge 1' | { exec < x <<<'echo hi'; sh; }"`, `bash -c "echo 'gh pr merge 1' | { true; sh; }"`},
+		{`bash -c "exec < /nonexistent <<<'echo hi'; sh" <<<'gh pr merge 1'`, `bash -c "true; sh" <<<'gh pr merge 1'`},
+	})
+}
+
+// TestExecSpelledOtherwise: \exec, a quoted exec and exec -- are the same
+// builtin.
+func TestExecSpelledOtherwise(t *testing.T) {
+	wantOwnStdinLike(t, []struct{ line, like string }{
+		{`\exec < x; sh`, `sh < x`},
+		{`'exec' < x; sh`, `sh < x`},
+		{`"exec" < x; sh`, `sh < x`},
+		{`exec -- < x; sh`, `sh < x`},
+		{`command \exec < x; sh`, `sh < x`},
+		{`\exec <<<'gh pr merge 1'; sh`, `sh <<<'gh pr merge 1'`},
+		{`f() { \exec < x; }; f; sh`, `sh < x`},
+	})
+}
+
+// wantAtLeastAs checks that each line's verdict is at least as strict as
+// its like's in every reading, and that the like checks something.
+func wantAtLeastAs(t *testing.T, pairs []struct{ line, like string }) {
+	t.Helper()
+	rank := map[string]int{VerdictNone: 0, VerdictAsk: 1, VerdictDeny: 2}
+	checks := map[string]bool{}
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			for _, p := range pairs {
+				got := decideUnder(p.line, shell, s.b)
+				want := decideUnder(p.like, shell, s.b)
+				if want.Verdict != VerdictNone {
+					checks[p.like] = true
+				}
+				if rank[got.Verdict] < rank[want.Verdict] {
+					t.Errorf("%s, %s: %q: %s/%s, want at least %s/%s as %s", shell, s.name, p.line, got.Verdict, got.Rule, want.Verdict, want.Rule, p.like)
+				}
+			}
+		}
+	}
+	for _, p := range pairs {
+		if !checks[p.like] {
+			t.Errorf("%s gets none in every session; the pair checks nothing", p.like)
+		}
+	}
 }
 
 func wantRedirectNoneMain(t *testing.T, lines []string) {
