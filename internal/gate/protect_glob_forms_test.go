@@ -1,0 +1,86 @@
+package gate
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+)
+
+// wantDeniedAsWritten checks that each glob line is denied with the rule and
+// reason the line with the protected path written out gets, for a session
+// holding every authority and for one no dispatch started.
+func wantDeniedAsWritten(t *testing.T, rows map[string]string, inst string, env PathEnv) {
+	t.Helper()
+	for _, b := range []Binding{bound(authority.Autonomous, "", allAuthorities...), notDispatched(false)} {
+		for cmd, literal := range rows {
+			lv := Decide(Input{Operations: gateWrites(literal, inst, env), Instance: inst}, Floor(), binder(b), "default")
+			if lv.Verdict != VerdictDeny {
+				t.Fatalf("%s: the written form isn't denied: %+v", literal, lv)
+			}
+			ops := gateWrites(cmd, inst, env)
+			if len(ops) == 0 {
+				t.Errorf("%s: no gate-write", cmd)
+				continue
+			}
+			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
+			if v.Verdict != lv.Verdict || v.Rule != lv.Rule || v.Reason != lv.Reason {
+				t.Errorf("%s: %s %s %q, want %s %s %q as for %s", cmd, v.Verdict, v.Rule, v.Reason, lv.Verdict, lv.Rule, lv.Reason, literal)
+			}
+		}
+	}
+}
+
+// A bracket expression is read as the shell reads it: [!x] negates, as [^x]
+// does, and a POSIX class ([:alpha:] and the rest) inside one matches. The
+// matcher reads a bracket holding a class as any one character, which only
+// widens what it matches. An ordinary match is still nothing.
+func TestGlobBracketNegationAndClasses(t *testing.T) {
+	env, inst := protectFixture(t)
+	auth := filepath.Join(inst, ".niwa", "authority.json")
+	settings := filepath.Join(inst, ".claude", "settings.json")
+	wantDeniedAsWritten(t, map[string]string{
+		"tee .niwa/[!z]uthority.json < /dev/null":        "tee " + auth + " < /dev/null",
+		"rm -f .niwa/[!z]uthority.json":                  "rm -f " + auth,
+		"rm -f .niwa/authorit[!a-x].json":                "rm -f " + auth,
+		"tee .niwa/[[:alpha:]]uthority.json < /dev/null": "tee " + auth + " < /dev/null",
+		"rm -f .niwa/[![:digit:]]uthority.json":          "rm -f " + auth,
+		"rm -f .claude/settings.jso[[:lower:]]":          "rm -f " + settings,
+	}, inst, env)
+	for _, cmd := range []string{
+		"tee repo/[!z]ain.go < /dev/null",
+		"rm -f repo/[[:alpha:]]ain.go",
+	} {
+		if ops := gateWrites(cmd, inst, env); len(ops) != 0 {
+			t.Errorf("%s: ops %+v, want none", cmd, ops)
+		}
+	}
+}
+
+// A glob with no match is left as written by the shell, so a write through
+// it makes a file named by the pattern itself: the pattern is checked as a
+// path too, and one under a protected directory is denied as the same name
+// written out is. A glob with no match under an ordinary directory is
+// nothing.
+func TestGlobWithNoMatchIsCheckedAsWritten(t *testing.T) {
+	env, inst := protectFixture(t)
+	niwaDir := filepath.Join(inst, ".niwa")
+	homeNiwa := filepath.Join(env.Home, ".config", "niwa")
+	wantDeniedAsWritten(t, map[string]string{
+		"tee .niwa/zz* < /dev/null":                 "tee " + filepath.Join(niwaDir, "zz") + " < /dev/null",
+		"rm -f .niwa/zz*":                           "rm -f " + filepath.Join(niwaDir, "zz"),
+		"tee .claude/settings.zz?.json < /dev/null": "tee " + filepath.Join(inst, ".claude", "settings.zz.json") + " < /dev/null",
+		"tee " + homeNiwa + "/zz* < /dev/null":      "tee " + filepath.Join(homeNiwa, "zz") + " < /dev/null",
+		"tee .niwa/[[:digit:]]zz.json < /dev/null":  "tee " + filepath.Join(niwaDir, "zz.json") + " < /dev/null",
+		"tee .niwa/no-dir*/x.json < /dev/null":      "tee " + filepath.Join(niwaDir, "x.json") + " < /dev/null",
+	}, inst, env)
+	for _, cmd := range []string{
+		"tee repo/zz* < /dev/null",
+		"rm -f repo/*.tmp",
+		"rm -f nowhere/*.log",
+	} {
+		if ops := gateWrites(cmd, inst, env); len(ops) != 0 {
+			t.Errorf("%s: ops %+v, want none", cmd, ops)
+		}
+	}
+}
