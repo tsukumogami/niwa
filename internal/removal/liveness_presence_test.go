@@ -110,6 +110,70 @@ func TestSessionStateModeFaultFixSurvivesTheCut(t *testing.T) {
 	}
 }
 
+// The jobs root's other faults take the same shape: the directory and what is
+// wrong with it come first, so the kept line's 200-character cut keeps both,
+// and the way out follows, whole or cut away entirely, never cut inside the
+// destroy hint.
+func TestSessionStateRootFaultDirectorySurvivesTheCut(t *testing.T) {
+	const destroy = "run niwa destroy <name> if the instance is finished"
+	for _, tc := range []struct {
+		name    string
+		arrange func(t *testing.T, jobs string)
+		why     string
+	}{
+		{"missing", func(*testing.T, string) {}, "doesn't exist"},
+		{"a symbolic link", func(t *testing.T, jobs string) {
+			target := filepath.Join(filepath.Dir(jobs), "elsewhere")
+			dirWithMode(t, target, 0o755)
+			if err := os.Symlink(target, jobs); err != nil {
+				t.Fatal(err)
+			}
+		}, "is a symlink"},
+		{"not a directory", func(t *testing.T, jobs string) {
+			if err := os.WriteFile(jobs, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "isn't a directory"},
+		// Not parallel: currentUID is package state.
+		{"not owned", func(t *testing.T, jobs string) {
+			dirWithMode(t, jobs, 0o755)
+			other := os.Getuid() + 1
+			currentUID = func() int { return other }
+			t.Cleanup(func() { currentUID = os.Getuid })
+		}, "isn't owned by the current user"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			if err := os.Chmod(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			claude := filepath.Join(base, ".claude")
+			dirWithMode(t, claude, 0o755)
+			jobs := filepath.Join(claude, "jobs")
+			tc.arrange(t, jobs)
+			lead := "Claude Code's jobs directory " + jobs + " " + tc.why
+			if len(lead) > 197 {
+				t.Fatalf("the test's jobs directory is too long for the cut to keep it: %d characters", len(lead))
+			}
+
+			got, reason := SessionState(LivenessEnv{JobsDir: jobs, Home: base}, string(agent.AgentClaude), presenceSessionID, "/nowhere/inst")
+			if got != SessionUnreadable {
+				t.Fatalf("verdict = %v (%q), want unreadable", got, reason)
+			}
+			shown := ScrubEvidence(reason, 200)
+			if !strings.HasPrefix(shown, lead) {
+				t.Errorf("the reason as the kept line shows it, %q, doesn't start with %q", shown, lead)
+			}
+			if strings.Contains(shown, "niwa destroy") && !strings.Contains(shown, destroy) {
+				t.Errorf("the cut lands inside the destroy hint: %q", shown)
+			}
+			if !strings.Contains(reason, destroy) {
+				t.Errorf("reason %q lacks the way out %q", reason, destroy)
+			}
+		})
+	}
+}
+
 // The check before claude rm accepts a jobs root's write bits when a
 // directory on the way from the home directory to it is closed to other
 // accounts, as Claude Code makes ~/.claude (0700). The presence read takes
