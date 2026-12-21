@@ -622,10 +622,11 @@ func canonicalizeWorktreePath(path string) string {
 }
 
 // printBranchWarning writes a destroy's branch warning, when there is one,
-// as a "warning:" line on w.
+// as a "warning:" line on w. The warning names the repository's path, so
+// control characters are stripped from it.
 func printBranchWarning(w io.Writer, warning string) {
 	if warning != "" {
-		fmt.Fprintln(w, "warning:", warning)
+		fmt.Fprintln(w, "warning:", stripControlChars(warning))
 	}
 }
 
