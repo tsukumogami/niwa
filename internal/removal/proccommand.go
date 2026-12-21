@@ -132,7 +132,8 @@ func commandLabel(exe string, argv []string) string {
 // cut comes before the base name, so a path inside a title can't choose it.
 func programWord(word string) string {
 	word = trimLeadingMarks(ScrubEvidence(dropInvisible(word), math.MaxInt))
-	word = strings.TrimPrefix(word, "-")
+	// A mark after the login shell's dash has no letter to sit on either.
+	word = trimLeadingMarks(strings.TrimPrefix(word, "-"))
 	cut := ""
 	if i, n := valueMarkAt(word); i >= 0 {
 		word, cut = word[:i], word[i:i+n]+"..."
@@ -185,14 +186,16 @@ func isDash(r rune) bool {
 // dropInvisible removes from s what a terminal shows nothing for, or nothing
 // known: bytes that aren't UTF-8, code points no Unicode category holds
 // (unassigned ones), format characters (zero-width and bidirectional ones
-// among them), variation selectors, the blank fillers Unicode marks as
-// ignorable, and the braille blank (U+2800), which Unicode doesn't mark but
-// which shows as nothing. It also drops the combining marks at the start of s
+// among them), private-use characters (which have a form only in a font that
+// gives them one), variation selectors, the blank fillers Unicode marks as
+// ignorable, and two characters Unicode doesn't mark but which most fonts
+// draw as nothing: the braille blank (U+2800) and the musical null notehead
+// (U+1D159). It also drops the combining marks at the start of s
 // (trimLeadingMarks). Control characters and white space are ScrubEvidence's
 // to turn into spaces.
 func dropInvisible(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if r == '\u2800' || !assigned(r) || unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
+		if r == '\u2800' || r == '\U0001d159' || !assigned(r) || unicode.In(r, unicode.Cf, unicode.Co, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 			return -1
 		}
 		return r
@@ -201,8 +204,8 @@ func dropInvisible(s string) string {
 }
 
 // assigned reports whether some Unicode category other than Cn (unassigned)
-// holds r. The Other categories are named one by one, since a newer Go's
-// unicode.C includes Cn.
+// holds r. The Other categories are named one by one, since unicode.C
+// includes Cn.
 func assigned(r rune) bool {
 	return unicode.In(r, unicode.L, unicode.M, unicode.N, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs)
 }
