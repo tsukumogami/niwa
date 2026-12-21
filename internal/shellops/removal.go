@@ -48,8 +48,10 @@ var systemDirs = map[string]bool{"/bin": true, "/usr/bin": true, "/sbin": true, 
 // no function, writes no variable that changes which program a name runs and
 // gives no word a glob qualifier, whose pattern reaches the gate without it
 // (lineFacts), and every command on it is one noLinkCommands names, given by
-// its bare name or from a system directory, with no PATH= word. Anything
-// else may be another rm, or may make the link a removal goes through.
+// its bare name or from a system directory, with no PATH= word and no set
+// that may write the path array or a lookup option (setChangesLookup).
+// Anything else may be another rm, or may make the link a removal goes
+// through.
 func removalByName(cmds []Command, facts *lineFacts, funcs int) bool {
 	if facts == nil || facts.lookupWritten || facts.qualified || funcs > 0 {
 		return false
@@ -77,6 +79,55 @@ func removalByName(cmds []Command, facts *lineFacts, funcs int) bool {
 				return false
 			}
 		}
+		if setChangesLookup(c.Argv) {
+			return false
+		}
 	}
 	return true
+}
+
+// setChangesLookup reports whether argv is a set (by itself or after
+// command or builtin) that may write zsh's path array or turn on an option
+// that changes what a name or a glob means: an -A or +A (set -A path ...),
+// an -o or +o whose name setSafeName doesn't know to be harmless, or a word
+// the walker can't read where an option may be. Like a PATH= word, either
+// may make a removal's rm another program, or its glob reach through a link.
+func setChangesLookup(argv []string) bool {
+	i := 0
+	for i < len(argv) && (argv[i] == "command" || argv[i] == "builtin") {
+		i++
+	}
+	if i >= len(argv) || argv[i] != "set" {
+		return false
+	}
+	words := argv[i+1:]
+	for j := 0; j < len(words); j++ {
+		v := words[j]
+		if strings.Contains(v, NonLiteral) {
+			return true
+		}
+		if v == "--" || v == "-" || len(v) < 2 || v[0] != '-' && v[0] != '+' {
+			return false
+		}
+		for k := 1; k < len(v); k++ {
+			switch v[k] {
+			case 'A':
+				return true
+			case 'o':
+				name := v[k+1:]
+				if name == "" {
+					if j+1 >= len(words) {
+						return false
+					}
+					j++
+					name = words[j]
+				}
+				if strings.Contains(name, NonLiteral) || !setSafeName(name) {
+					return true
+				}
+				k = len(v)
+			}
+		}
+	}
+	return false
 }

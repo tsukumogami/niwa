@@ -1714,7 +1714,12 @@ func (g *globReader) readDir(d string) (list []os.DirEntry, ok, over bool) {
 // whether globstar is set, and this reading is never narrower than * is.
 // Every entry directly in the directory counts, as * matches it, so a link
 // there is read as * reads it; below that only real directories count and
-// a link is never walked, as neither shell follows one. A trailing ** also
+// a link is never walked. That is zsh's **/, which follows no link, but not
+// all of bash's: bash's globstar also counts a linked directory as a match
+// and then opens it for the next component, except where every directory
+// component is **. The gate reads none of what such a link leads to, so a
+// glob_writes lift takes a ** before the last name only as the pattern's
+// first component (liftShape). A trailing ** also
 // reaches every file below, as bash's globstar does (zsh reads it as *).
 // A directory below is gone down once, however many in cur it is under,
 // and the walk shares the pattern's entry count, over past MaxGlobEntries.

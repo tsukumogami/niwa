@@ -411,15 +411,23 @@ func globLiftRoot(w shellops.WriteTarget, env PathEnv) string {
 }
 
 // liftShape reports whether the glob pattern p, as written, has a shape a
-// glob_writes entry may lift: the literal directory it starts in, at most
-// one component that is ** alone, then one last name, glob or literal, with
-// no trailing / or /. (which make rm follow a link at the last name). Only
-// an exact ** counts: zsh's *** follows links, and a ** inside a longer word
-// is a * (or, under zsh's GLOB_STAR_SHORT, a ** that may be a ***). A * or a
-// literal name before the last name may stand for a link, and so may a
-// second **, which is a * where bash's globstar is off. No glob qualifier
-// or extended glob, whose ( ) may choose by what a link leads to, is lifted.
-// before reports a ** before the last name.
+// glob_writes entry may lift: the literal directory it starts in and one
+// last name, glob or literal, or a ** that is the pattern's first component
+// and then one last name (**/cache from the directory the entry names),
+// with no trailing / or /. (which make rm follow a link at the last name).
+// A ** before the last name anywhere else isn't lifted: bash's globstar
+// adds a linked directory to what it matches, without going into it, and
+// then opens every match to find the last name, which follows the link.
+// bash leaves linked directories out only where every directory component
+// is **, and the line is read as either shell may run it. Only an exact **
+// counts: zsh's *** follows links, and a ** inside a longer word is a * (or,
+// under zsh's GLOB_STAR_SHORT, a ** that may be a ***). A * or a literal
+// name before the last name may stand for a link, and so may a second **,
+// which is a * where bash's globstar is off. A ** as the last name matches
+// a link without opening it, and rm removes the link by its name (POSIX rm
+// removes a link, never what it leads to). No glob qualifier or extended
+// glob, whose ( ) may choose by what a link leads to, is lifted. before
+// reports a ** before the last name.
 func liftShape(p string) (ok, before bool) {
 	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, "/.") || strings.ContainsAny(p, "()") {
 		return false, false
@@ -437,7 +445,7 @@ func liftShape(p string) (ok, before bool) {
 		return false, false
 	}
 	for _, c := range cs[first:last] {
-		if c != "**" || before {
+		if c != "**" || before || first != 0 {
 			return false, false
 		}
 		before = true
