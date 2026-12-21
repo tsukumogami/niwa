@@ -2360,9 +2360,10 @@ The `[session.on_reap]` and `[session.before_remove]` commands search for
 programs on the same filtered `PATH` the removal pass starts git, ssh,
 `claude`, `gh` and `lsof` from, computed for the same workspace root. niwa takes
 its own `PATH` and drops every empty or relative entry, every entry that
-doesn't resolve, every entry whose directory anyone can write and that lacks
-the sticky bit, and every entry that resolves, through symbolic links, inside
-the workspace root. The commands run from the workspace root, so a relative
+doesn't resolve, every entry whose directory anyone can write (the sticky
+bit, as on `/tmp`, doesn't keep one, since anyone can still add a new
+program there), and every entry that resolves, through symbolic links,
+inside the workspace root. The commands run from the workspace root, so a relative
 entry would resolve there, and an agent could plant a program in any of
 those places named like one a command calls. What's left keeps `PATH`'s
 order. A group-writable directory is kept: Ubuntu's umask 002 and Homebrew

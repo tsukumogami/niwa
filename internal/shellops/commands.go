@@ -25,8 +25,14 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		for _, a := range call.Assigns {
 			if a.Name != nil {
 				c.assign(a, sc, depth, via)
+				if c.zsh && a.Name.Value == "argv" {
+					c.assignArgv(a, sc)
+				}
 			}
 		}
+		return
+	}
+	if c.zsh && c.assignNumbered(call, sc, depth, via) {
 		return
 	}
 	// Prefix assignments apply to the command's environment only, but a
@@ -291,13 +297,17 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// A call to a function the line defines runs its body in this shell,
 	// in a directory the body (walked where it is defined) may change.
 	if len(argv) > 0 && argv[0].literal {
+		fn := argv
+		if c.zsh {
+			fn = zshPrecommandCall(argv) // noglob f x calls f
+		}
 		// A call in a body being walked is one that body makes, read at
 		// its own calls once the line has defined what it reaches.
 		for _, f := range c.defining {
-			c.addFuncCall(f, argv[0].val)
+			c.addFuncCall(f, fn[0].val)
 		}
-		if c.funcNames[argv[0].val] {
-			c.feedFunc(argv[0].val, sc, depth, via, in, argv[1:])
+		if c.funcNames[fn[0].val] {
+			c.feedFunc(fn[0].val, sc, depth, via, in, fn[1:])
 			sc.dirKnown = false
 			sc.forgetMoves()
 			// A PWD= prefix on a function call may outlast it (POSIX leaves
@@ -305,7 +315,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.funcPWD || assignsName(call.Assigns, "PWD") {
 				sc.noteWrite("PWD")
 			}
-			if why := c.funcReach[argv[0].val]; why != "" {
+			if why := c.funcReach[fn[0].val]; why != "" {
 				sc.loseDir(why)
 			}
 		}
@@ -353,8 +363,12 @@ func mayChangePositionalArgv(argv []arg, sc *scope) bool {
 	}
 	name := foldName(argv[0].val)
 	switch name {
-	case "builtin", "command", "noglob", "nocorrect", "-", "exec":
+	case "builtin", "command", "exec":
 		return true
+	case "noglob", "nocorrect", "-":
+		// zsh's precommand modifiers take no options: the command after
+		// them is what may change the parameters (noglob set -- x).
+		return mayChangePositionalArgv(argv[1:], sc)
 	case "read":
 		return slices.ContainsFunc(argv[1:], func(a arg) bool { return !a.literal || a.val == "argv" })
 	}
@@ -608,12 +622,20 @@ func (c *classifier) passesPositional(body *syntax.Stmt) []string {
 	var out []string
 	syntax.Walk(body, func(n syntax.Node) bool {
 		x, ok := n.(*syntax.CallExpr)
-		if !ok || len(x.Args) < 2 || !c.funcNames[x.Args[0].Lit()] {
+		if !ok {
 			return true
 		}
-		for _, w := range x.Args[1:] {
+		// zsh's noglob f "$1" calls f (zshPrecommandCall).
+		args := x.Args
+		for len(args) > 1 && (args[0].Lit() == "noglob" || args[0].Lit() == "nocorrect" || args[0].Lit() == "-") {
+			args = args[1:]
+		}
+		if len(args) < 2 || !c.funcNames[args[0].Lit()] {
+			return true
+		}
+		for _, w := range args[1:] {
 			if wordMentionsPositional(w) {
-				out = append(out, x.Args[0].Lit())
+				out = append(out, args[0].Lit())
 				break
 			}
 		}
@@ -4033,19 +4055,46 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 		return
 	}
 	if base == "noglob" {
-		// zsh's noglob turns off filename generation for the command's
-		// words: a * or ? stays literal. Brace and tilde expansion still
-		// happen, so a word starting with ~ keeps its mark.
-		lit := make([]arg, len(rest))
-		for k, a := range rest {
-			if a.glob && !strings.Contains(a.val, NonLiteral) && !strings.HasPrefix(a.val, "~") {
-				a.glob, a.literal, a.qual, a.hasQual = false, true, "", false
-			}
-			lit[k] = a
-		}
-		rest = lit
+		rest = noglobWords(rest)
 	}
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0, nil)
+}
+
+// noglobWords are words under zsh's noglob, which turns off filename
+// generation for the command's words: a * or ? stays literal. Brace and
+// tilde expansion still happen, so a word starting with ~ keeps its mark.
+func noglobWords(words []arg) []arg {
+	lit := make([]arg, len(words))
+	for k, a := range words {
+		if a.glob && !strings.Contains(a.val, NonLiteral) && !strings.HasPrefix(a.val, "~") {
+			a.glob, a.literal, a.qual, a.hasQual = false, true, "", false
+		}
+		lit[k] = a
+	}
+	return lit
+}
+
+// zshPrecommandCall is argv with zsh's precommand modifiers noglob,
+// nocorrect and - taken off the front, its words as noglob leaves them:
+// the command they run, a function as much as anything else. Under bash
+// they are programs, and this reading runs no function. A command word
+// known only at run time leaves argv as it is.
+func zshPrecommandCall(argv []arg) []arg {
+	i, noglob := 0, false
+	for ; i < len(argv)-1 && argv[i].literal; i++ {
+		if argv[i].val == "noglob" {
+			noglob = true
+		} else if argv[i].val != "nocorrect" && argv[i].val != "-" {
+			break
+		}
+	}
+	if !argv[i].literal {
+		return argv
+	}
+	if noglob {
+		return noglobWords(argv[i:])
+	}
+	return argv[i:]
 }
 
 // withFilled is a as the shell hands it on when a $PWD or $HOME in it was
@@ -5581,6 +5630,9 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 // found.
 func (c *classifier) probeMatch(walk func(sub *classifier)) *classifier {
 	sub := run(c.opts, c, func(sub *classifier) {
+		// The probe walks text parsed in the walk's grammar, so it reads
+		// it in that grammar: zsh's argv=(...) sets the parameters there.
+		sub.zsh = c.zsh
 		sub.probing, sub.probeRead = true, map[string]*scope{}
 		walk(sub)
 	})
@@ -5874,16 +5926,24 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 	if !replace {
 		return
 	}
-	// A set that may not run binds its words all the same where the
-	// parameters it may leave are no others the walker reads: none bound or
-	// lost outside a probe (where an unbound one stands for the match), or
-	// the same ones its words start with (set -- "$@" x). Its words are then
-	// the only ones a later read may be that the walker wouldn't read anyway.
-	held := c.lineDefinesSet() ||
-		c.probeHold > 0 && (c.probing || sc.holdsPositional()) && !extendsPositional(sc, argv[i:])
-	if held {
+	if c.lineDefinesSet() {
 		losePositional(sc)
 		mayBindPositional(sc, argv[i:])
+		return
+	}
+	c.replacePositional(argv[i:], sc)
+}
+
+// replacePositional makes words the positional parameters, as set -- does.
+// One that may not run binds its words all the same where the parameters
+// it may leave are no others the walker reads: none bound or lost outside a
+// probe (where an unbound one stands for the match), or the same ones its
+// words start with (set -- "$@" x). Its words are then the only ones a
+// later read may be that the walker wouldn't read anyway.
+func (c *classifier) replacePositional(words []arg, sc *scope) {
+	if c.probeHold > 0 && (c.probing || sc.holdsPositional()) && !extendsPositional(sc, words) {
+		losePositional(sc)
+		mayBindPositional(sc, words)
 		return
 	}
 	zero := arg{oneField: true}
@@ -5897,13 +5957,166 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 		}
 	}
 	forgetPositional(sc, count)
-	bindPositional(sc, append([]arg{zero}, argv[i:]...))
+	bindPositional(sc, append([]arg{zero}, words...))
 	if sc.posFrom > 0 {
 		// A word of unknown field count leaves the words after it without
 		// a known place: a read may be any of them.
-		mayBindPositional(sc, argv[i+sc.posFrom-1:])
+		mayBindPositional(sc, words[sc.posFrom-1:])
 	}
 	c.setWords = true
+}
+
+// heldPositional are the positional parameters as the walker holds them,
+// when it knows how many there are and where each is: the literal word of
+// each bound one, and a word known only at run time for each other.
+func heldPositional(sc *scope) ([]arg, bool) {
+	v, ok := sc.lookup("#")
+	n, err := strconv.Atoi(v)
+	if !ok || err != nil || sc.posFrom > 0 {
+		return nil, false
+	}
+	words := make([]arg, 0, n)
+	for k := 1; k <= n; k++ {
+		v, bound := sc.lookup(strconv.Itoa(k))
+		words = append(words, arg{val: v, literal: bound, oneField: true})
+	}
+	return words, true
+}
+
+// assignArgv follows zsh's assignment to argv, the positional parameters
+// as an array: argv=(a b) and argv=a are set -- a b and set -- a, argv+=(c)
+// puts c after them, and argv[n]=v sets the nth (setNumbered). One the
+// walker can't follow loses them, the words it gives among those a later
+// read may be.
+func (c *classifier) assignArgv(a *syntax.Assign, sc *scope) {
+	var words []arg
+	keyed := false
+	switch {
+	case a.Array != nil:
+		var ws []*syntax.Word
+		for _, e := range a.Array.Elems {
+			keyed = keyed || e.Index != nil
+			if e.Value != nil {
+				ws = append(ws, e.Value)
+			}
+		}
+		words = c.evalArgs(ws, sc)
+	case a.Value != nil:
+		words = []arg{c.assignedWord(a.Value, sc)}
+	}
+	switch {
+	case a.Index != nil:
+		n := 0
+		if w, ok := a.Index.(*syntax.Word); ok {
+			n = positionalNumber(w.Lit())
+		}
+		if n > 0 && len(words) == 1 && a.Array == nil && !a.Append {
+			c.setNumbered(n, words[0], sc)
+			return
+		}
+	case keyed || a.Array == nil && a.Value == nil:
+	case a.Append:
+		if held, ok := heldPositional(sc); ok {
+			c.replacePositional(append(held, words...), sc)
+			return
+		}
+	default:
+		c.replacePositional(words, sc)
+		return
+	}
+	losePositional(sc)
+	mayBindPositional(sc, words)
+}
+
+// assignNumbered follows zsh's n=value, which sets the nth positional
+// parameter, when every word of call is one: zsh reads them as
+// assignments, where bash runs the first as a command. The prefix
+// assignments before them are made too.
+func (c *classifier) assignNumbered(call *syntax.CallExpr, sc *scope, depth int, via string) bool {
+	type numbered struct {
+		n int
+		v *syntax.Word
+	}
+	var sets []numbered
+	for _, w := range call.Args {
+		n, v := numberedAssign(w)
+		if n == 0 {
+			return false
+		}
+		sets = append(sets, numbered{n, v})
+	}
+	for _, a := range call.Assigns {
+		if a.Name != nil {
+			c.assign(a, sc, depth, via)
+		}
+	}
+	for _, s := range sets {
+		c.setNumbered(s.n, c.assignedWord(s.v, sc), sc)
+	}
+	return true
+}
+
+// numberedAssign reads w as n=value: n, 1 or more, and the value as a
+// word of its own. n is 0 for any other word.
+func numberedAssign(w *syntax.Word) (int, *syntax.Word) {
+	if len(w.Parts) == 0 {
+		return 0, nil
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	if !ok {
+		return 0, nil
+	}
+	eq := strings.IndexByte(lit.Value, '=')
+	if eq < 0 {
+		return 0, nil
+	}
+	n := positionalNumber(lit.Value[:eq])
+	if n == 0 {
+		return 0, nil
+	}
+	v := &syntax.Word{Parts: w.Parts[1:]}
+	if rest := lit.Value[eq+1:]; rest != "" {
+		v.Parts = append([]syntax.WordPart{&syntax.Lit{ValuePos: lit.ValuePos, ValueEnd: lit.ValueEnd, Value: rest}}, v.Parts...)
+	}
+	return n, v
+}
+
+// positionalNumber is s as a positional parameter's number, 1 or more,
+// written in digits with no leading zero, or 0.
+func positionalNumber(s string) int {
+	if s == "" || s[0] == '0' || strings.Trim(s, "0123456789") != "" {
+		return 0
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// assignedWord is an assignment's value as one word, which zsh doesn't
+// split or match against names: a * in it stays literal.
+func (c *classifier) assignedWord(w *syntax.Word, sc *scope) arg {
+	v, info := c.wordValue(w, sc)
+	return noglobWords([]arg{{val: v, literal: info.literal, glob: info.glob, tilde: info.tilde, oneField: true}})[0]
+}
+
+// setNumbered sets the nth positional parameter to w, the ones between
+// the last and it to the empty string. Where the walker doesn't hold them
+// all, or the assignment may not run, it loses them, w among the words a
+// later read may be.
+func (c *classifier) setNumbered(n int, w arg, sc *scope) {
+	held, ok := heldPositional(sc)
+	if !ok || c.probeHold > 0 && (c.probing || sc.holdsPositional()) {
+		losePositional(sc)
+		mayBindPositional(sc, []arg{w})
+		return
+	}
+	for len(held) < n {
+		held = append(held, arg{literal: true, oneField: true})
+	}
+	held[n-1] = w
+	c.replacePositional(held, sc)
 }
 
 // argsKey is a function call's words as feedFunc's memo tells them apart:
