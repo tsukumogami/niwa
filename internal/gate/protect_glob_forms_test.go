@@ -76,6 +76,14 @@ func TestGlobQuotedBracketCharactersAreMembers(t *testing.T) {
 		`rm -f .claude/"settings"[.]json`:           "rm -f " + settings,
 		`rm -f '.claude/settings'.js[o]n`:           "rm -f " + settings,
 	}, inst, env)
+	// A quoted glob character in a part with no glob of its own names that
+	// directory as written, without the escape.
+	odd := filepath.Join(inst, "a!b", ".claude", "settings.json")
+	writeFile(t, odd, "{}\n")
+	wantDeniedAsWritten(t, map[string]string{
+		`rm -f 'a!b'/.claude/settings.js[o]n`: "rm -f '" + odd + "'",
+		`rm -f a\!b/.claude/settings.js[o]n`:  "rm -f '" + odd + "'",
+	}, inst, env)
 	for _, cmd := range []string{
 		`rm -f repo/[\!m]ain.go`,
 		`rm -f repo/["^"m]ain.go`,
