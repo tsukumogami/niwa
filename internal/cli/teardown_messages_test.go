@@ -19,6 +19,7 @@ import (
 var teardownMessageSources = []string{
 	"cleanup.go",
 	"cleanup_aside.go",
+	"cleanup_blockers.go",
 	"destroy.go",
 	"destroy_preflight.go",
 	"destroy_refusal.go",
@@ -120,6 +121,11 @@ func TestDispatchHintsNameNiwaCommands(t *testing.T) {
 
 // checkNoClaudeCommand fails for every string literal in sources that names
 // a claude command, apart from cobra long help and the allowed words.
+// helpAdviceWords is what long help may not hold: a place the reader is sent
+// to act in Claude Code's agent listing, which niwa names as Claude Code's
+// agent view instead.
+var helpAdviceWords = regexp.MustCompile(`\bin claude agents\b`)
+
 func checkNoClaudeCommand(t *testing.T, sources []string, allowed map[string]bool) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -146,12 +152,20 @@ func checkNoClaudeCommand(t *testing.T, sources []string, allowed map[string]boo
 		})
 		ast.Inspect(f, func(n ast.Node) bool {
 			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING || help[lit] {
+			if !ok || lit.Kind != token.STRING {
 				return true
 			}
 			s, err := strconv.Unquote(lit.Value)
 			if err != nil {
 				s = lit.Value
+			}
+			if help[lit] {
+				// Long help may describe the claude calls niwa makes, but
+				// sending the reader to act in the agent listing is advice.
+				if m := helpAdviceWords.FindString(s); m != "" {
+					t.Errorf("%s: long help sends the reader to %q: %s", fset.Position(lit.Pos()), m, strings.TrimSpace(s))
+				}
+				return true
 			}
 			if allowed[s] {
 				return true
