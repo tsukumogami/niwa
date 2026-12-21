@@ -46,6 +46,29 @@ func TestZshReadsEveryInput(t *testing.T) {
 	wantOwnStdinLike(t, pairs)
 }
 
+// TestOtherDescriptorIsNotStdin: a here-document, here-string or < on
+// another descriptor (3<<<x, 4<<EOF, {fd}<x) isn't standard input, so it
+// doesn't replace the here-string before it, under bash's reading (bash -c,
+// sh -c) or either host shell's.
+func TestOtherDescriptorIsNotStdin(t *testing.T) {
+	const merge = `echo gh pr merge 1 | sh`
+	pairs := []struct{ line, like string }{
+		{`bash -c "cat <<<'gh pr merge 1' 3<<<x | sh"`, merge},
+		{`sh -c "cat <<<'gh pr merge 1' 3<<<x | sh"`, merge},
+		{"bash -c \"cat <<EOF 3<<<x | sh\ngh pr merge 1\nEOF\"", merge},
+		{"cat <<EOF 4<<EOF2 | sh\ngh pr merge 1\nEOF\necho hi\nEOF2", merge},
+		{`cat <<<'gh pr merge 1' 3<<<x | sh`, merge},
+		{`cat <<<'gh pr merge 1' 3<<<x > >(sh)`, merge},
+		{`bash -c "cat <<<'gh pr merge 1' 3<<<x > >(sh)"`, merge},
+		{`bash -c "sh <<<'gh pr merge 1' 3<<<'echo hi'"`, merge},
+		{`bash -c "sh <<<'gh pr merge 1' {fd}<<<'echo hi'"`, merge},
+		{`bash -c "sh <<<'gh pr merge 1' 3< x"`, merge},
+		{`bash -c "sh <<<'gh pr merge 1' {fd}< x"`, merge},
+		{`bash -c "tee >(sh) <<<'gh pr merge 1' 3<<<x"`, merge},
+	}
+	wantOwnStdinLike(t, pairs)
+}
+
 func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
 	checks := map[string]bool{}
@@ -122,6 +145,8 @@ func TestOwnStdinHarmlessStayNone(t *testing.T) {
 		`echo 'gh pr merge 1' | cat <<<b`,
 		`echo hi | grep x < x`,
 		"sh <<A <<B\necho hi\nA\necho ok\nB",
+		`tee >(sh) 3< x`,
+		`tee >(sh) {fd}< x`,
 	}
 	for _, shell := range sinkShells {
 		for _, s := range sinkSessions() {
