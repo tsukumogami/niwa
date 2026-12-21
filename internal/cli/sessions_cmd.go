@@ -580,6 +580,10 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 			switch h := r.Session.HeldForPerson; {
 			case h == nil:
 				line += "\t-"
+			case h.Unreadable && h.Refused != "":
+				// Nothing is known of a hold, only that niwa won't read
+				// the directory it would be in.
+				line += "\thold unknown (launch store refused)"
 			case h.Unreadable:
 				line += "\theld (hold record unreadable)"
 			default:
