@@ -1244,13 +1244,17 @@ A write under Claude Code's `session-env/` or `sessions/` directory (under
 what the file is: the scripts Claude Code sources before each Bash command,
 or the per-process session records niwa reads to place a caller. `niwa gate
 explain` shows the operation's reason as `session-env` or `session-records`.
-Only Claude Code writes them, and no role lifts a write there. A glob
-target, and interpreter code naming one of these paths, keep their own
-reasons. Making a directory there (`mkdir`, `mkdir -p`) is allowed, as
-`mkdir` is everywhere: an empty directory holds no script to source and no
-record to read, a write into it is refused on its own, and refusing the
-`mkdir` would need a lift that nothing else here has. A target built from a variable
-(`> "$D/x.sh"`) isn't seen here either, as for every protected path.
+Only Claude Code writes them, and no role lifts a write there. A glob target
+gets the same reason when every match lies in one of the two directories
+(`rm -f ~/.claude/sessions/*.json`). If any match lies outside that one
+directory, whether in the other one or anywhere else, or the glob reaches past
+the glob limit, it keeps the gate's own reason. Interpreter code naming one of
+these paths keeps its own reason. Making a directory there (`mkdir`,
+`mkdir -p`) is allowed, as `mkdir` is everywhere: an empty directory holds no
+script to source and no record to read, a write into it is refused on its own,
+and refusing the `mkdir` would need a lift that nothing else here has. A
+target built from a variable (`> "$D/x.sh"`) isn't seen here either, as for
+every protected path.
 
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
