@@ -621,6 +621,14 @@ func canonicalizeWorktreePath(path string) string {
 	return filepath.Clean(abs)
 }
 
+// printBranchWarning writes a destroy's branch warning, when there is one,
+// as a "warning:" line on w.
+func printBranchWarning(w io.Writer, warning string) {
+	if warning != "" {
+		fmt.Fprintln(w, "warning:", warning)
+	}
+}
+
 func runSessionDestroy(cmd *cobra.Command, args []string) error {
 	request := map[string]string{}
 	if len(args) > 0 {
@@ -814,9 +822,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		}
 		return fmt.Errorf("niwa: error: destroying session %s: %w", sessionID, err)
 	}
-	if state.BranchWarning != "" {
-		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", state.BranchWarning)
-	}
+	printBranchWarning(cmd.ErrOrStderr(), state.BranchWarning)
 	if gone && state.BranchDeleteError != "" {
 		// The gone-worktree path keeps git's exit codes: the record is ended,
 		// but the branch delete failed, and that is the command's result.
