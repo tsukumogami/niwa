@@ -12,6 +12,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
+// refusedHeld is the launch store's refusal for a held directory that is a
+// symbolic link, as the guide's example shows it.
+const refusedHeld = "/home/a/ws/.niwa-launch/held is a symbolic link, and niwa won't read or write through it; remove the link, and niwa makes a private directory there on its next write"
+
 // The kept lines the ephemeral-session-instances guide shows for a session's
 // keeps are the lines a pass prints for the facts they describe, so the
 // guide can't drift from the keep wording.
@@ -29,6 +33,7 @@ func TestGuideKeptLinesMatchThePass(t *testing.T) {
 		{"wait", set, removal.SessionFacts{ID: id, Wait: removal.SessionWait{Present: true, Reason: "needs the release token", SetAt: set}}},
 		{"activity", set, removal.SessionFacts{ID: id, Activity: set.Add(-time.Hour)}},
 		{"unreadable wait", set, removal.SessionFacts{ID: id, Wait: removal.SessionWait{Unreadable: true}}},
+		{"refused store", set, removal.SessionFacts{ID: id, Wait: removal.SessionWait{Unreadable: true, Refused: refusedHeld}}},
 		{"due wait", set.Add(15 * 24 * time.Hour), removal.SessionFacts{ID: id, Wait: removal.SessionWait{Present: true, Reason: "needs the release token", SetAt: set}}},
 		{"koto wait", set, removal.SessionFacts{ID: id, KotoWait: removal.KotoWait{
 			State: removal.KotoWaitInEffect, WaitID: "w-0123456789ab", HasTime: true, TimeAt: set.Add(14 * 24 * time.Hour), RecordedAt: set,

@@ -229,6 +229,22 @@ func ClaudeSessionWrite(p string, env PathEnv) string {
 	return ""
 }
 
+// sameSessionReason returns ClaudeSessionWrite's reason when every one of a
+// glob's matches gets that same reason, and "" when there are none or they
+// differ.
+func sameSessionReason(matches []string, env PathEnv) string {
+	if len(matches) == 0 {
+		return ""
+	}
+	r := ClaudeSessionWrite(matches[0], env)
+	for _, m := range matches[1:] {
+		if r == "" || ClaudeSessionWrite(m, env) != r {
+			return ""
+		}
+	}
+	return r
+}
+
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
 // under it.
 func inWakeTree(cs []string) bool {
@@ -295,10 +311,16 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts, full []string
-		stop := ""
+		stop, sessionReason := "", ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			// With no match the shell leaves the pattern as written, its
+			// quotes removed, and a write through it makes a file of that
+			// name.
+			if !over && len(matches) == 0 && w.Name == "" {
+				matches = []string{unescapeGlob(w.Path)}
+			}
 			if w.Name != "" {
 				matches, e.Cwd = namesIn(w, matches), env.Cwd
 			}
@@ -312,6 +334,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
+			}
+			if hit && !over {
+				sessionReason = sameSessionReason(matches, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
@@ -361,9 +386,12 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			case named[w] && lifts == nil && full == nil:
 				op.Reason = ReasonParallelName
 			case !hasGlob(w.Path):
-				// A glob's matches may lie in several places, so it keeps
-				// the general reason.
 				op.Reason = ClaudeSessionWrite(w.Path, e)
+			default:
+				// A glob's matches may lie in several places: it gets a
+				// session directory's reason only when all of them lie in
+				// that one, and keeps the general reason otherwise.
+				op.Reason = sessionReason
 			}
 			out = append(out, op)
 		} else if HomeUnreadParallel(w.Path, e) {
@@ -1317,7 +1345,9 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 
 // globBase is the directory the pattern p's first glob character is in, not
-// cleaned: . when it is in p's first component.
+// cleaned and with its escapes removed: . when it is in p's first component.
+// An escaped glob character counts as one, which can only give a directory
+// higher up.
 func globBase(p string) string {
 	i := strings.LastIndexByte(p[:strings.IndexAny(p, "*?[")], filepath.Separator)
 	switch {
@@ -1326,7 +1356,24 @@ func globBase(p string) string {
 	case i == 0:
 		return p[:1]
 	}
-	return p[:i]
+	return unescapeGlob(p[:i])
+}
+
+// unescapeGlob removes the backslash before each character a pattern
+// escapes, giving the name the shell reads for a part with no glob in it.
+// shellops escapes a glob word's quoted glob characters this way.
+func unescapeGlob(p string) string {
+	if !strings.Contains(p, `\`) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' && i+1 < len(p) {
+			i++
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
 }
 
 // expandGlob expands a glob path against the filesystem the way a shell
@@ -1371,13 +1418,14 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 		}
 		var next []string
 		if !hasGlob(c) {
+			c = unescapeGlob(c)
 			for _, d := range cur {
 				next = append(next, joinRaw(d, c))
 			}
 			cur = next
 			continue
 		}
-		fc := foldKey(c)
+		fc := shellops.GoPattern(foldKey(c))
 		for _, d := range cur {
 			list, err := os.ReadDir(d)
 			if err != nil {

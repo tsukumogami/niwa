@@ -2739,7 +2739,14 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 
 // arg is one evaluated word.
 type arg struct {
-	val     string
+	val string
+	// pat, for a glob, is val as a pattern: every glob character the shell
+	// doesn't read as one (quoted or escaped on the line) is backslashed,
+	// so a matcher reads [\!s] as the set {!, s} and \* as a star. Only
+	// what expands the glob or matches it against a name reads it
+	// (patterns, a redirect target, globCouldBe, globCouldBeGraphQL);
+	// every other reader gets val, the text the shell hands on.
+	pat     string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
 	tilde   bool // see wordInfo.tilde
@@ -2859,7 +2866,7 @@ func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
 				c.tildeUnresolved(sc, pickVia(via, a.via))
 			}
 		case a.glob && a.val != "" && !strings.Contains(a.val, NonLiteral):
-			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.val, Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
+			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
 		case brace && a.literal && a.val != "":
 			c.addContentWrite(a.val, sc, pickVia(via, a.via))
 		}
@@ -2939,6 +2946,7 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
+		a.pat = escapeQuotedGlob(v, active)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)
@@ -3198,6 +3206,35 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		}
 	}
 	return b.String(), active, info
+}
+
+// escapeQuotedGlob returns a glob word's value as a pattern: every glob
+// character the shell doesn't read as one (quoted or escaped on the line,
+// which active says) gets a backslash, so a matcher reads [\!s] as the set
+// {!, s} and '*'.c as a literal star, as the shell does.
+func escapeQuotedGlob(v string, active []bool) string {
+	quoted := func(i int) bool {
+		return i < len(active) && !active[i] && strings.IndexByte(`*?[]\!^`, v[i]) >= 0
+	}
+	first := -1
+	for i := 0; i < len(v); i++ {
+		if quoted(i) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return v
+	}
+	var b strings.Builder
+	b.WriteString(v[:first])
+	for i := first; i < len(v); i++ {
+		if quoted(i) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
 }
 
 // scanGlob reports an active glob character: * ? [, ( for zsh's glob
