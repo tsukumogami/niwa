@@ -2761,13 +2761,19 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdi
 	c.ranText(sc, walked)
 }
 
-// ranText applies to sc what running text walked on the scope walked (eval
-// text, a trap handler, a function body) does to the caller's directory:
-// the directory isn't followed, and when the text changes directory or
-// sources a file a later relative write target is unresolved.
+// ranText applies to sc what running eval text walked on the scope walked
+// does to the caller's directory. Text that leaves the directory known and
+// where it was (no cd, no sourced file, no call to a function the walker
+// can't follow) keeps it. Otherwise the directory isn't followed, and when
+// the text changes directory or sources a file a later relative write
+// target is unresolved.
 func (c *classifier) ranText(sc, walked *scope) {
+	why := movedBy(walked)
+	if why == "" && sc.dirKnown && walked.dirKnown && walked.dir == sc.dir && walked.sourced == sc.sourced {
+		return
+	}
 	sc.dirKnown = false
-	if why := movedBy(walked); why != "" {
+	if why != "" {
 		sc.loseDir(why)
 	}
 }
@@ -3222,7 +3228,70 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 		}
 		rest = lit
 	}
-	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0)
+	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0, nil)
+}
+
+// chdirOpt reads env's -C and --chdir and sudo's -D and --chdir at rest[i]:
+// the directory the command runs in and how many words the option takes.
+// The value is attached (-Cdir, --chdir=dir), the next word, or the rest of
+// a cluster of options that take none (env -iC dir). getopt_long takes an
+// unambiguous prefix of a long option (env --ch, sudo --chd); a prefix sudo
+// can't tell from --chroot is an error, and the command doesn't run.
+func chdirOpt(base string, rest []arg, i int) (arg, int, bool) {
+	var letter byte
+	var flags, long string
+	switch base {
+	case "env":
+		letter, flags, long = 'C', "i0v", "--c"
+	case "sudo":
+		letter, flags, long = 'D', "AbEHiKknPSsB", "--ch"
+	default:
+		return arg{}, 0, false
+	}
+	v := rest[i].val
+	next := func() (arg, int, bool) {
+		if i+1 >= len(rest) {
+			return arg{}, 0, false
+		}
+		return rest[i+1], 2, true
+	}
+	if strings.HasPrefix(v, "--") {
+		name, val, eq := strings.Cut(v, "=")
+		if len(name) < len(long) || !strings.HasPrefix("--chdir", name) {
+			return arg{}, 0, false
+		}
+		if eq {
+			return arg{val: val, literal: true}, 1, true
+		}
+		return next()
+	}
+	if len(v) < 2 || v[0] != '-' {
+		return arg{}, 0, false
+	}
+	for k := 1; k < len(v); k++ {
+		switch {
+		case v[k] == letter && k+1 < len(v):
+			return arg{val: v[k+1:], literal: true}, 1, true
+		case v[k] == letter:
+			return next()
+		case strings.IndexByte(flags, v[k]) < 0:
+			return arg{}, 0, false
+		}
+	}
+	return arg{}, 0, false
+}
+
+// inDir is the scope a wrapper's command runs in: sc, or a copy of it moved
+// into the directory a chdirOpt named, as cd would move it. A directory
+// named - is the directory of that name, not OLDPWD (prefixOld), and one
+// that can't be read leaves the directory unknown.
+func (c *classifier) inDir(sc *scope, dir *arg) *scope {
+	if dir == nil {
+		return sc
+	}
+	moved := c.copy(sc)
+	c.cd([]arg{{val: "cd", literal: true}, *dir}, moved, false, true)
+	return moved
 }
 
 // switchesUser names the programs that run their command as another user,
@@ -3230,7 +3299,7 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 var switchesUser = opts("sudo", "su", "doas", "runuser", "pkexec", "sg", "newgrp", "setpriv", "chroot",
 	"machinectl", "systemd-run", "run0", "ksu", "calife", "super", "dzdo", "pfexec")
 
-func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, positional int, sc *scope, depth int, via string, in *stdin, forks int) {
+func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, positional int, sc *scope, depth int, via string, in *stdin, forks int, dir *arg) {
 	for i < len(rest) {
 		if !c.step() {
 			return
@@ -3257,6 +3326,14 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			// (-i, -u), or split more of them in (-S), and GNU env
 			// takes any unambiguous prefix of a long one (--ch=).
 			sc.markGHMoved()
+		}
+		if d, words, ok := chdirOpt(base, rest, i); ok {
+			// The command runs in that directory; a redirect on the line
+			// is the shell's, opened where the shell is. The last one
+			// given wins.
+			dir = &d
+			i += words
+			continue
 		}
 		if row.settings && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
 			if base == "sudo" && strings.HasPrefix(v, "/") {
@@ -3315,7 +3392,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			// from being read by the shell as a reserved word, an
 			// assignment or !, which env would take as a program name,
 			// a setting or an argument.
-			c.classifyJoined("command env "+text, rest[i+1:], false, dialectBash, c.child(sc), depth+1, ViaShellText)
+			c.classifyJoined("command env "+text, rest[i+1:], false, dialectBash, c.child(c.inDir(sc, dir)), depth+1, ViaShellText)
 			return
 		}
 		if base == "flock" && (v == "-c" || v == "--command") {
@@ -3344,7 +3421,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			}
 			// Combined short flags (-iu) or an unknown option: fork.
 			if forks < 3 {
-				c.wrapperFrom(base, row, rest, i+2, positional, sc, depth, via, in, forks+1)
+				c.wrapperFrom(base, row, rest, i+2, positional, sc, depth, via, in, forks+1, dir)
 			}
 			i++
 			continue
@@ -3363,6 +3440,7 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
 		c.argv0Given = true
 	}
+	sc = c.inDir(sc, dir)
 	if base == "sudo" && sudoRunsAShell(rest[:i]) {
 		if text, at, ok := c.sudoShellText(rest[i:]); ok && text != "" {
 			// The shell reads the joined words: read them as it does,
