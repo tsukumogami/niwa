@@ -656,6 +656,12 @@ func TestShellExpansions(t *testing.T) {
 		{cmd: `ls *(e:'gh pr merge 12':)`, want: "pr-merge"},
 		{cmd: `ls *(+myfunc)`, want: all},
 		{cmd: `ls *(.)`, want: ""},
+		// A qualifier filters what the pattern before it matches, and a
+		// group is read as a star: neither hides the program a word names.
+		{cmd: `gi?(.) push --force origin main`, want: "?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `gi@(t) push --force origin main`, want: "?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `s?(N) -c "$X"`, want: all},
+		{cmd: `./merge-exec.s*(.) x`, want: "?script"},
 		{cmd: `script -qc 'gh pr merge 12' /dev/null`, want: "pr-merge"},
 		{cmd: `env -iS 'gh pr merge 12'`, want: "pr-merge"},
 		{cmd: `echo 'gh pr merge 12' | bash -euo pipefail`, want: "pr-merge"},
