@@ -233,6 +233,9 @@ type classifier struct {
 	readPWD   bool
 	pwdUnsure bool
 	pwdAs     string
+	// pwdFixed: the line made PWD read-only (readonly PWD), so a cd no
+	// longer sets it and a move leaves it naming the directory before.
+	pwdFixed bool
 	// funcPWD: a function body the line defines may write PWD, so a call
 	// to any function the line defines may have (walkCall).
 	funcPWD bool
@@ -658,6 +661,11 @@ type scope struct {
 	// and after a sourced file (walkCall), unless the text itself wrote PWD
 	// (noteWrite clears it). pwdvar.go then reads $PWD as the relative path.
 	pwdLater bool
+	// pwdReset: a move in the && list being walked set PWD to the shell's
+	// directory after the line assigned it (movedPWD), so $PWD doesn't read
+	// the value assigned. A later write of PWD clears it, and so does the
+	// end of the list, after which the move may have failed.
+	pwdReset bool
 	// sourced: the reason a relative write target is unresolved, not
 	// matched by pattern only as one after cd "$X" is: the line sourced a
 	// file (ReasonSourced), or ran eval text, a trap handler or a function
@@ -778,7 +786,7 @@ func (s *scope) noteWrite(name string) {
 	}
 	if s != nil && (name == "" || name == "PWD") {
 		for p := s; p != nil; p = p.up {
-			p.pwdWritten, p.pwdLater = true, false
+			p.pwdWritten, p.pwdLater, p.pwdReset = true, false, false
 			if p.prefixEnv {
 				break
 			}
@@ -985,6 +993,7 @@ func (s *scope) clone() *scope {
 		homeWritten:   s.homeWritten,
 		pwdWritten:    s.pwdWritten,
 		pwdLater:      s.pwdLater,
+		pwdReset:      s.pwdReset,
 		sourced:       s.sourced,
 		sourcedEver:   s.sourcedEver,
 		old:           s.old,
@@ -1415,7 +1424,21 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	// statements, which are walked structurally) runs first.
 	c.sweep(s, sc, depth, via, in)
 
-	// Redirects: write targets and here-documents.
+	c.walkRedirects(s, sc, depth, via)
+	// What the command reads, after its own input redirects.
+	in = c.stmtStdin(s, sc, in)
+
+	// A compound command whose output is redirected sends everything its
+	// body writes there.
+	if _, simple := s.Cmd.(*syntax.CallExpr); !simple && stdoutRedirected(s.Redirs) {
+		c.captured++
+		defer func() { c.captured-- }()
+	}
+	c.walkStmtBody(s, sc, depth, via, in)
+}
+
+// walkRedirects reads the write targets of a statement's redirects.
+func (c *classifier) walkRedirects(s *syntax.Stmt, sc *scope, depth int, via string) {
 	for _, r := range s.Redirs {
 		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
 			// {NAME}>f sets NAME to the descriptor bash opens.
@@ -1470,15 +1493,11 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.unmodelled(sc, via)
 		}
 	}
-	// What the command reads, after its own input redirects.
-	in = c.stmtStdin(s, sc, in)
+}
 
-	// A compound command whose output is redirected sends everything its
-	// body writes there.
-	if _, simple := s.Cmd.(*syntax.CallExpr); !simple && stdoutRedirected(s.Redirs) {
-		c.captured++
-		defer func() { c.captured-- }()
-	}
+// walkStmtBody walks a statement's command, after walkStmt has read its
+// redirects and its standard input.
+func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	// A negated statement is a condition.
 	if s.Negated {
 		c.cond++
@@ -1520,6 +1539,13 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 		n := len(c.cmds)
 		c.walkCall(cmd, sc, depth, via, in)
+		if len(cmd.Args) == 0 && len(cmd.Assigns) > 0 && len(s.Redirs) > 0 {
+			// With no command name, bash makes the assignments before it
+			// opens the redirects (PWD=.claude > "$PWD"/settings.json writes
+			// .claude/settings.json). zsh's manual doesn't give the order,
+			// so the targets read before the assignments are kept too.
+			c.walkRedirects(s, sc, depth, via)
+		}
 		if len(c.cmds) > n && len(cmd.Args) > 0 {
 			cm := &c.cmds[n]
 			cm.Emits = emitted(s, cmd, c.captured > 0)
@@ -1548,6 +1574,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			sc.startChain()
 			c.walkBinary(cmd, sc, depth, via, in)
 			c.chain = nil
+			// A move in the list sets PWD for the rest of it (movedPWD).
+			// After the list, the last move may have failed and left PWD
+			// as it was before.
+			sc.pwdReset = false
 			break
 		}
 		c.walkBinary(cmd, sc, depth, via, in)
@@ -2716,12 +2746,19 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 	// nameref: declare -n (or ksh's nameref) makes each name refer to the
 	// variable its value names.
 	nameref := d.Variant != nil && d.Variant.Value == "nameref"
+	// fixed: the names are made read-only (readonly, or -r).
+	fixed := d.Variant != nil && d.Variant.Value == "readonly"
 	for _, a := range d.Args {
 		if a.Name == nil && a.Value != nil {
 			v, info := c.wordValue(a.Value, sc)
+			if !info.literal {
+				// An option known only at run time may be -r.
+				fixed = true
+			}
 			if !info.literal || len(v) < 2 || (v[0] != '-' && v[0] != '+') {
 				continue
 			}
+			fixed = fixed || v[0] == '-' && strings.Contains(v[1:], "r")
 			if strings.ContainsAny(v[1:], "iaA") {
 				evals = true
 				integer = integer || strings.Contains(v[1:], "i")
@@ -2754,6 +2791,14 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			c.declWord(a, sc, via)
 			continue
 		}
+		if a.Name.Value == "PWD" {
+			// After PWD is made read-only, a cd no longer sets it
+			// (movedPWD).
+			c.pwdFixed = c.pwdFixed || fixed
+			if keepsDeclPWD(d, a, evals || nameref) {
+				continue
+			}
+		}
 		if evals && a.Value != nil {
 			v, _ := c.wordValue(a.Value, sc)
 			if hasSubstText(v) {
@@ -2784,6 +2829,16 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			c.intNames[a.Name.Value] = true
 		}
 	}
+}
+
+// keepsDeclPWD reports export PWD or readonly PWD with no value and no
+// option that changes how the value reads (odd: -i, -a, -A, -n): it sets an
+// attribute and leaves PWD holding the shell's directory.
+func keepsDeclPWD(d *syntax.DeclClause, a *syntax.Assign, odd bool) bool {
+	if d.Variant == nil || d.Variant.Value != "export" && d.Variant.Value != "readonly" {
+		return false
+	}
+	return a.Naked && a.Value == nil && a.Index == nil && a.Array == nil && !a.Append && !odd
 }
 
 // hasSubstText reports text holding a command substitution, which bash runs
@@ -3856,7 +3911,7 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if v, ok := sc.lookup(name); ok {
+	if v, ok := sc.lookup(name); ok && !(name == "PWD" && sc.pwdReset) {
 		return v, true
 	}
 	if c.readHome && name == "HOME" {

@@ -194,6 +194,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.chain == nil {
 				sc.forgetMoves()
 			}
+			defer c.movedPWD(own, call, sc)
 		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
@@ -1035,6 +1036,29 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 // anywhere: this walk has read one, or an earlier walk of the line did.
 func (c *classifier) lineDefinesShift() bool {
 	return c.shiftFunc || c.shiftDefined
+}
+
+// movedPWD notes what a cd, chdir, pushd or popd leaves in PWD. The shell
+// sets PWD to the directory a move reaches, so after one the rest of an &&
+// list runs only after (classifier.chain), $PWD is the shell's directory
+// again. A move elsewhere may have failed and left PWD as it was, and
+// after readonly PWD (pwdFixed) a move leaves PWD naming the directory
+// before it. pushd -n and popd -n change the stack only.
+func (c *classifier) movedPWD(own []arg, call *syntax.CallExpr, sc *scope) {
+	mayStay := false
+	if name := foldName(own[0].val); name == "pushd" || name == "popd" {
+		for _, a := range own[1:] {
+			if !a.literal || strings.HasPrefix(a.val, "-") && strings.Contains(a.val, "n") {
+				mayStay = true
+			}
+		}
+	}
+	switch {
+	case c.pwdFixed:
+		sc.noteWrite("PWD")
+	case !mayStay && c.chain != nil && !assignsName(call.Assigns, "PWD"):
+		sc.pwdReset = true
+	}
 }
 
 // cd follows a cd, chdir or pushd into sc's directory. prefixHome says the

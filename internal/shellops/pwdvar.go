@@ -44,7 +44,7 @@ const pwdMark = "/\x01pwd"
 
 // pwdDir is the directory $PWD names in sc, when it can be read.
 func (c *classifier) pwdDir(sc *scope) (string, bool) {
-	if sc == nil || !sc.dirKnown || sc.pwdWritten || sc.sourced != "" || c.pwdUnsure || !path.IsAbs(sc.dir) {
+	if sc == nil || !sc.dirKnown || sc.pwdWritten && !sc.pwdReset || sc.sourced != "" || c.pwdUnsure || !path.IsAbs(sc.dir) {
 		return "", false
 	}
 	return path.Clean(sc.dir), true
@@ -74,7 +74,7 @@ func (c *classifier) pwdStandIn(x *syntax.ParamExp) bool {
 // function body's caller, pwdLater), and nothing wrote a name the walker
 // can't see.
 func (c *classifier) pwdSame(sc *scope) bool {
-	return sc != nil && (!sc.pwdWritten || sc.pwdLater) && !c.pwdUnsure
+	return sc != nil && (!sc.pwdWritten || sc.pwdLater || sc.pwdReset) && !c.pwdUnsure
 }
 
 // pwdReadable reports whether $PWD in a path of the statement being walked
