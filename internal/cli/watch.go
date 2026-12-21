@@ -1388,8 +1388,8 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	}
 
 	if rec.ContinuationHalted != "" {
-		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s and a later pass stages a fresh review\n",
-			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec))
+		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s, and %s\n",
+			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec), freshReviewAfterDiscard)
 		recordPruneState(out, root, h, rec, watch.StateHalted, polled, facts, "")
 		return
 	}
@@ -1645,14 +1645,23 @@ func stagedLabel(rec watch.StagedRecord) string {
 	return fmt.Sprintf("staged review for %s/%s#%d", rec.Owner, rec.Repo, rec.Number)
 }
 
-// dismissReviewHint is how a kept-record line tells the user to dismiss the
-// review session: by its short id when the record holds a safe one.
+// dismissReviewHint is how a line tells the reader to dismiss a review
+// session: niwa watch discard with the record's handle, or its short id when
+// the handle can't be printed. Discard records the pull request as handled
+// at its head, so a caller that promises a fresh review says it comes once
+// the head moves (freshReviewAfterDiscard).
 func dismissReviewHint(rec watch.StagedRecord) string {
-	if watch.IsSafeHandle(rec.ShortID) {
-		return "dismiss the review session with claude rm " + rec.ShortID
+	for _, name := range []string{rec.Handle, rec.ShortID} {
+		if safeShortID(name) {
+			return "discard it with niwa watch discard " + name
+		}
 	}
-	return "dismiss the review session in claude agents"
+	return "discard it with niwa watch discard and the handle niwa watch staged lists"
 }
+
+// freshReviewAfterDiscard is what follows dismissReviewHint where a line
+// promises the next review.
+const freshReviewAfterDiscard = "a later pass stages a fresh review once the pull request's head moves"
 
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
 // whose session is gone, once its record has been discarded. A pass's discard

@@ -250,7 +250,7 @@ func (b *cleanupBlockers) strayWayOut(id, shortID string, mapped bool) string {
 	case mapped && workspace.ValidSessionID(id):
 		return fmt.Sprintf("stop it with %s %s if it is running, and once neither session is needed a person runs niwa destroy %s", b.stopPrefix, id, shellToken(b.instance))
 	case shortID != "" && safeRetaskHandle(shortID):
-		return fmt.Sprintf("once nobody needs it, a person ends it with claude stop %s and removes it with claude rm %s, then %s", shortID, shortID, cleanupRunAgain)
+		return fmt.Sprintf("once nobody needs it, a person stops session %s and removes it in Claude Code's agent view, then %s", shortID, cleanupRunAgain)
 	}
 	return "once nobody needs it, a person ends and removes it in Claude Code, then " + cleanupRunAgain
 }

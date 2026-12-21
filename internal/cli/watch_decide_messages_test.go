@@ -82,7 +82,7 @@ func TestDecideStopUnconfirmedSaysWhatTheStopDid(t *testing.T) {
 			t.Fatalf("claude stop calls = %d, kills = %v; want one claude stop and no kill", probe.stops, f.kills)
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "claude stop ran") || !strings.Contains(msg, "killed none of the session's processes") {
+		if !strings.Contains(msg, "Claude Code's stop ran") || !strings.Contains(msg, "killed none of the session's processes") {
 			t.Errorf("the refusal doesn't say claude stop ran and nothing was killed: %v", err)
 		}
 		if strings.Contains(msg, "can already be gone") || strings.Contains(msg, "left as it is") {
@@ -103,7 +103,7 @@ func TestDecideStopUnconfirmedSaysWhatTheStopDid(t *testing.T) {
 			t.Fatalf("err = %v, want stop-unconfirmed", err)
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "claude stop failed") || !strings.Contains(msg, "killed none of the session's processes") {
+		if !strings.Contains(msg, "Claude Code's stop failed") || !strings.Contains(msg, "killed none of the session's processes") {
 			t.Errorf("the refusal doesn't say claude stop failed and nothing was killed: %v", err)
 		}
 		if strings.Contains(msg, "left as it is") {

@@ -129,8 +129,8 @@ func TestPruneStagedRecords(t *testing.T) {
 	}
 
 	for _, line := range []string{
-		"niwa watch: kept staged review for acme/api#3 (handle notreq003): PR no longer open or no longer requesting review, but its review session is still live; the record is discarded only once that session's job entry is gone, so dismiss the review session in claude agents",
-		"niwa watch: kept staged review for acme/api#4 (handle diverg004): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so dismiss the review session in claude agents",
+		"niwa watch: kept staged review for acme/api#3 (handle notreq003): PR no longer open or no longer requesting review, but its review session is still live; the record is discarded only once that session's job entry is gone, so discard it with niwa watch discard notreq003",
+		"niwa watch: kept staged review for acme/api#4 (handle diverg004): PR was force-pushed/rebased off the dispatched head, but its review session is still live; the record is discarded only once that session's job entry is gone, so discard it with niwa watch discard diverg004",
 	} {
 		assertStdoutLine(t, out.String(), line)
 	}
@@ -257,8 +257,8 @@ func TestPruneStagedRecords_KeepsHaltedRecord(t *testing.T) {
 		t.Errorf("destroyed = %v, want %v", *destroyed, want)
 	}
 	for _, line := range []string{
-		"niwa watch: kept staged review for acme/api#1 (handle notreq001): its continuation is halted; dismiss the review session with claude rm 5f0c2d1e and a later pass stages a fresh review",
-		"niwa watch: kept staged review for acme/api#2 (handle diverg002): its continuation is halted; dismiss the review session with claude rm 5f0c2d1f and a later pass stages a fresh review",
+		"niwa watch: kept staged review for acme/api#1 (handle notreq001): its continuation is halted; discard it with niwa watch discard notreq001, and a later pass stages a fresh review once the pull request's head moves",
+		"niwa watch: kept staged review for acme/api#2 (handle diverg002): its continuation is halted; discard it with niwa watch discard diverg002, and a later pass stages a fresh review once the pull request's head moves",
 	} {
 		assertStdoutLine(t, out.String(), line)
 	}

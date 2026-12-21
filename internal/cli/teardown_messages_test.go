@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 var teardownMessageSources = []string{
 	"cleanup.go",
 	"cleanup_aside.go",
+	"cleanup_blockers.go",
 	"destroy.go",
 	"destroy_preflight.go",
 	"destroy_refusal.go",
@@ -61,8 +63,73 @@ var teardownWordsAllowed = map[string]bool{
 // words. A message that has to talk about one of those calls names it as
 // Claude Code's stop, removal or listing instead.
 func TestTeardownMessagesNameNoClaudeCommand(t *testing.T) {
+	checkNoClaudeCommand(t, teardownMessageSources, teardownWordsAllowed)
+}
+
+// watchDispatchMessageSources is every source file whose messages a caller
+// of niwa watch, or of niwa dispatch, reads.
+var watchDispatchMessageSources = []string{
+	"dispatch.go",
+	"dispatch_reentry.go",
+	"watch.go",
+	"watch_authority.go",
+	"watch_continue.go",
+	"watch_decide.go",
+	"watch_discard.go",
+	"watch_discard_edited.go",
+	"watch_discard_hooks.go",
+	"watch_discard_one.go",
+	"watch_discard_sessions.go",
+	"watch_discard_unrecorded.go",
+	"watch_document_plugin.go",
+	"watch_documents.go",
+	"watch_draft.go",
+	"watch_guard.go",
+	"watch_launch_refused.go",
+	"watch_notice.go",
+	"watch_open.go",
+	"watch_pause.go",
+	"watch_review_source.go",
+	"watch_schedule.go",
+	"watch_scheduled.go",
+	"watch_staged.go",
+}
+
+// No refusal, warning or hint niwa watch or niwa dispatch prints names a
+// claude command either, by the same check.
+func TestWatchAndDispatchMessagesNameNoClaudeCommand(t *testing.T) {
+	checkNoClaudeCommand(t, watchDispatchMessageSources, nil)
+}
+
+// The hints a Claude dispatch prints point at niwa for what niwa can do: the
+// last message and a stop. Attaching, which niwa has no command for, is the
+// one Claude Code line left.
+func TestDispatchHintsNameNiwaCommands(t *testing.T) {
+	lines := reentryHints(claudeLaunchSpec(), "a1b2c3d4", t.TempDir())
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{"niwa sessions a1b2c3d4 --last-message", "niwa stop a1b2c3d4"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("reentryHints = %q, want the line %q", lines, want)
+		}
+	}
+	for _, m := range claudeCommandWords.FindAllString(text, -1) {
+		if m != "claude attach" {
+			t.Errorf("reentryHints = %q, names %q", lines, m)
+		}
+	}
+}
+
+// checkNoClaudeCommand fails for every string literal in sources that names
+// a claude command, apart from cobra long help and the allowed words.
+// helpAdviceWords is what long help may not hold: a place the reader is sent
+// to act in Claude Code's agent listing, which niwa names as Claude Code's
+// agent view instead.
+var helpAdviceWords = regexp.MustCompile(`\bin claude agents\b`)
+
+func checkNoClaudeCommand(t *testing.T, sources []string, allowed map[string]bool) {
+	t.Helper()
 	fset := token.NewFileSet()
-	for _, name := range teardownMessageSources {
+	for _, name := range sources {
 		f, err := parser.ParseFile(fset, filepath.FromSlash(name), nil, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
@@ -85,14 +152,22 @@ func TestTeardownMessagesNameNoClaudeCommand(t *testing.T) {
 		})
 		ast.Inspect(f, func(n ast.Node) bool {
 			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING || help[lit] {
+			if !ok || lit.Kind != token.STRING {
 				return true
 			}
 			s, err := strconv.Unquote(lit.Value)
 			if err != nil {
 				s = lit.Value
 			}
-			if teardownWordsAllowed[s] {
+			if help[lit] {
+				// Long help may describe the claude calls niwa makes, but
+				// sending the reader to act in the agent listing is advice.
+				if m := helpAdviceWords.FindString(s); m != "" {
+					t.Errorf("%s: long help sends the reader to %q: %s", fset.Position(lit.Pos()), m, strings.TrimSpace(s))
+				}
+				return true
+			}
+			if allowed[s] {
 				return true
 			}
 			if m := claudeCommandWords.FindString(s); m != "" {
