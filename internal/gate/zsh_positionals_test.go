@@ -46,6 +46,11 @@ func TestZshArgvAssignment(t *testing.T) {
 		{`f() { argv[1]=.claude/settings.json; rm -f "$1"; }; f x`, `f() { set -- .claude/settings.json; rm -f "$1"; }; f x`},
 		{`f() { [ -t 0 ] && 1=x; rm -f "$1"; }; f .claude/settings.json`, `f() { [ -t 0 ] && set -- x; rm -f "$1"; }; f .claude/settings.json`},
 		{`f() { [ -t 0 ] && argv=(x); rm -f "$1"; }; f .claude/settings.json`, `f() { [ -t 0 ] && set -- x; rm -f "$1"; }; f .claude/settings.json`},
+		// A glob in the array matches files as set's words do, and a read
+		// it leaves without a known place is probed under zsh's reading.
+		{`f() { argv=(.cl*/settings.json); rm -f "$1"; }; f x`, `f() { set -- .cl*/settings.json; rm -f "$1"; }; f x`},
+		{`f() { argv=(.cl*/settings.json x); rm -f "$1"; }; f x`, `f() { set -- .cl*/settings.json x; rm -f "$1"; }; f x`},
+		{`f() { argv=(.cl*/settings.json); rm -f "$@"; }; f x`, `f() { set -- .cl*/settings.json; rm -f "$@"; }; f x`},
 	})
 	// The line is read as bash too, where argv is an ordinary array and
 	// 1=x runs a command: a parameter one of these sets was a word bash
