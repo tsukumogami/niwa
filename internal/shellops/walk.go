@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"maps"
 	"path"
 	"slices"
 	"strconv"
@@ -197,15 +198,14 @@ type classifier struct {
 	// funcBodies holds the body of each function the line defines, as last
 	// defined, and funcFed the bodies being walked again for a call that
 	// reads standard input (feedFunc). funcFedWith holds each input and
-	// directory a body has been walked with already. Both go by the body,
-	// not the name, as a name defined again holds another body. funcDefs
-	// counts the definitions walked so far: a walk at one count stands for
-	// another only when no function, the body's callees included, has been
-	// defined between them.
+	// directory a body has been walked with already, and what that walk
+	// read and defined (fedWalk). Both go by the body, not the name, as a
+	// name defined again holds another body. fedStack holds the walks in
+	// progress, innermost last.
 	funcBodies  map[string]*syntax.Stmt
 	funcFed     map[*syntax.Stmt]bool
-	funcFedWith map[fedMemo]bool
-	funcDefs    int
+	funcFedWith map[fedMemo]*fedWalk
+	fedStack    []*fedWalk
 	// textIn is the standard input of the text eval runs: walkText hands
 	// it to the text's first command and clears it.
 	textIn *stdin
@@ -1069,7 +1069,13 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// the bash reading's start, where a ~ or cd - before the write
 			// still reads as it would.
 			hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+			// Each reading starts from the functions defined before the
+			// text: the zsh reading's definitions are bodies of the zsh
+			// parse, which the bash reading must not call before it defines
+			// its own. What follows the text sees the bash reading's.
+			bodies := maps.Clone(c.funcBodies)
 			walk(zf, true, c.copy(sc))
+			c.funcBodies = bodies
 			zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
 			sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
 			walk(bf, false, sc)
@@ -1494,13 +1500,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.defining = append(append([]string(nil), saved...), names...)
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
 			c.defining = saved
-			if c.funcBodies == nil {
-				c.funcBodies = map[string]*syntax.Stmt{}
-			}
 			for _, n := range names {
-				c.funcBodies[n] = cmd.Body
+				c.bindFunc(n, cmd.Body)
 			}
-			c.funcDefs++
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
