@@ -83,6 +83,17 @@ func TestExecInputStaysInItsShell(t *testing.T) {
 		`echo 'gh pr merge 1' | { exec <<<'echo hi'; sh; }`,
 		`echo 'gh pr merge 1' | { exec <<<'echo hi' 3<<<'x' 4>&-; sh; }`,
 		`echo 'gh pr merge 1' | { exec 3<&- <&-; sh; }`,
+		// /dev/null is empty text, and opening it doesn't fail.
+		`exec < /dev/null; sh`,
+		`exec 0< /dev/null; sh`,
+		`exec <> /dev/null; sh`,
+		`N=/dev/null; exec < "$N"; sh`,
+		`echo 'gh pr merge 1' | { exec < /dev/null; sh; }`,
+		`echo 'gh pr merge 1' | { exec < /dev/null; true; sh; }`,
+		`echo 'gh pr merge 1' | { exec < /dev/null 2> /dev/null; sh; }`,
+		`echo 'gh pr merge 1' | { exec 2> /dev/null <<<'echo hi'; sh; }`,
+		`bash -c "exec < /dev/null; sh" <<<'gh pr merge 1'`,
+		`zsh -c "exec < /dev/null; sh" <<<'gh pr merge 1'`,
 	})
 }
 
@@ -99,6 +110,10 @@ func TestExecInputThatMayFailKeepsTheInput(t *testing.T) {
 		{`echo 'gh pr merge 1' | { exec 3<&9 <&-; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
 		{`bash -c "echo 'gh pr merge 1' | { exec < x <<<'echo hi'; sh; }"`, `bash -c "echo 'gh pr merge 1' | { true; sh; }"`},
 		{`bash -c "exec < /nonexistent <<<'echo hi'; sh" <<<'gh pr merge 1'`, `bash -c "true; sh" <<<'gh pr merge 1'`},
+		// Only /dev/null itself can't fail to open.
+		{`echo 'gh pr merge 1' | { exec < /dev/nullx; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec < /dev/null 2> err.txt; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
+		{`echo 'gh pr merge 1' | { exec < "$N"; sh; }`, `echo 'gh pr merge 1' | { true; sh; }`},
 	})
 }
 
