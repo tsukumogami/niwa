@@ -5968,9 +5968,9 @@ func sedScript(script string) (runs bool, writes []string) {
 				writes = append(writes, name)
 			}
 		case 'a', 'i', 'c', 'r', 'R', ':', 'b', 't', 'T', '#':
-			// Text, a file to read or a label: the rest of the line (b, t
-			// and T also end at ;).
-			if cmd == 'b' || cmd == 't' || cmd == 'T' {
+			// Text, a file to read or a label: the rest of the line (a
+			// label, after :, b, t or T, also ends at ;).
+			if cmd == ':' || cmd == 'b' || cmd == 't' || cmd == 'T' {
 				if k := strings.IndexAny(t, ";\n"); k >= 0 {
 					t = t[k:]
 					continue
@@ -6057,10 +6057,13 @@ func sedLongOpt(v string) string {
 
 // sedSkipAddress strips a sed command's address and the braces and ! around
 // it: line numbers, $, first~step, addr,+N, a /regex/ or \cregexc with its
-// I or M flags, and a second address after a comma.
+// I or M flags, and a second address after a comma. It also strips the
+// blanks, newlines and ;s between them, until none of these is left, so the
+// command on the line after a block's opening line is read as a command,
+// however many opening lines come first.
 func sedSkipAddress(t string) string {
 	for {
-		t = strings.TrimLeft(t, "0123456789,$!~+ \t{}")
+		t = strings.TrimLeft(t, "0123456789,$!~+ \t\n;{}")
 		var delim byte
 		switch {
 		case strings.HasPrefix(t, "/"):
