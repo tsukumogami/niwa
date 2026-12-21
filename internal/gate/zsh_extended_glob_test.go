@@ -1,8 +1,12 @@
 package gate
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
 )
 
 // zsh's EXTENDED_GLOB, which a user's startup files may set, adds pattern
@@ -167,26 +171,170 @@ func TestZshExtendedGlobWriteNeedsMatch(t *testing.T) {
 	}, &env)
 }
 
-// TestZshExtendedGlobKnownGap: the case the literal reading of an operand
-// gives up. With EXTENDED_GLOB set and a file planted under the exact name
-// the pattern reaches, zsh runs the planted name, which the gate doesn't
-// see: these read none though, run there, they would be gh api graphql and
-// a push to main. A conditional operation, one that holds only if the
-// pattern matches a file, would close it; until then the rows pin the gap.
-func TestZshExtendedGlobKnownGap(t *testing.T) {
+// TestZshExtendedGlobOperandNeedsMatch: an operand that is a glob only
+// through an EXTENDED_GLOB operator holds the operation the word it expands
+// to makes, but only when the pattern matches a file in the directory the
+// command runs in. With no such file it reads as its literal word, which
+// gets nothing; with the file planted under the name the pattern reaches,
+// zsh runs that name, and the line reads as the line naming it does.
+func TestZshExtendedGlobOperandNeedsMatch(t *testing.T) {
 	env, inst := protectFixture(t)
-	writeFile(t, filepath.Join(inst, "graphql"), "\n")
-	writeFile(t, filepath.Join(inst, "refs", "heads", "main"), "\n")
+	const merge = `'mutation { mergePullRequest(input: {}) { clientMutationId } }'`
+	pairs := []struct{ line, like string }{
+		{`gh api grap^x -f query=` + merge, `gh api graphql -f query=` + merge},
+		{`gh api grap#hql -f query=` + merge, `gh api graphql -f query=` + merge},
+		{`gh api graphql~x -f query=` + merge, `gh api graphql -f query=` + merge},
+		{`git push origin HEAD:refs/ta^x/v1`, `git push origin HEAD:refs/tags/v1`},
+		{`git push origin HEAD:refs/ta#gs/v1`, `git push origin HEAD:refs/tags/v1`},
+		{`git push --forc^x origin HEAD:refs/heads/dev`, `git push --force origin HEAD:refs/heads/dev`},
+		{`git push --force~x origin HEAD:refs/heads/dev`, `git push --force origin HEAD:refs/heads/dev`},
+		{`gh api -X PUT repos/o/r/pulls/1/merg^x`, `gh api -X PUT repos/o/r/pulls/1/merge`},
+		{`gh api -X PUT repos/o/r/pulls/1/merge~x`, `gh api -X PUT repos/o/r/pulls/1/merge`},
+		{`cd sub && gh api grap^x -f query=` + merge, `cd sub && gh api graphql -f query=` + merge},
+		{`zsh -c "gh api grap^x -f query=` + merge + `"`, `zsh -c "gh api graphql -f query=` + merge + `"`},
+		{`{ git push --forc^x origin HEAD:refs/heads/dev; }`, `git push --force origin HEAD:refs/heads/dev`},
+		{`true && git push --forc^x origin HEAD:refs/heads/dev`, `git push --force origin HEAD:refs/heads/dev`},
+		{`git push --forc^x origin HEAD:refs/heads/dev 2>&1 | cat`, `git push --force origin HEAD:refs/heads/dev`},
+		{`cd /tmp && cd - && gh api grap^x -f query=` + merge, `gh api graphql -f query=` + merge},
+	}
+	planted := []string{
+		"graphql",
+		"HEAD:refs/tags/v1",
+		"--force",
+		"repos/o/r/pulls/1/merge",
+		"sub/graphql",
+	}
+	unplanted := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		unplanted = append(unplanted, p.line)
+	}
+	// Nothing planted: the literal word, which runs nothing gated.
+	wantGlobGroupNone(t, unplanted, &env)
+	for _, p := range planted {
+		writeFile(t, filepath.Join(inst, p), "\n")
+	}
+	wantGlobGroupLike(t, pairs, &env)
+	// A quoted or escaped operator is literal in every reading, a file
+	// planted or not, and a pattern that reaches no planted name stays the
+	// word it is.
+	wantGlobGroupNone(t, []string{
+		`gh api 'grap^x' -f query=` + merge,
+		`gh api grap\^x -f query=` + merge,
+		`git push "--forc^x" origin HEAD:refs/heads/dev`,
+		`git push origin 'HEAD:refs/ta^x/v1'`,
+		`gh api -X PUT 'repos/o/r/pulls/1/merg^x'`,
+		`gh api zzz^x -f query=` + merge,
+		`git push origin HEAD:refs/heads/dev^x`,
+		`cd elsewhere && gh api grap^x -f query=` + merge,
+		// sh has no EXTENDED_GLOB, and bash's extglob has no ^.
+		`sh -c "gh api grap^x -f query=` + merge + `"`,
+		`bash -c "gh api grap^x -f query=` + merge + `"`,
+	}, &env)
+}
+
+// TestZshExtendedGlobOperandReadWide: an operator is read as wide as for a
+// write, so x# (any run of x) is *, and with a file in the directory the
+// word reads through it: git push x# pushes to the names there, which no
+// remote's refspec settles, and is unresolved where the session holds
+// nothing. Quoting the operator lifts it.
+func TestZshExtendedGlobOperandReadWide(t *testing.T) {
+	env, inst := protectFixture(t)
+	writeFile(t, filepath.Join(inst, "notes.txt"), "\n")
+	nothing := bound(authority.Autonomous, authority.PermissionModeNone)
+	for _, shell := range globGroupShells {
+		if v := decideGlobGroup(`git push x#`, shell, nothing, &env); v.Verdict != VerdictDeny || v.Rule != "unresolved" {
+			t.Errorf("%s: git push x#: %s/%s, want deny/unresolved", shell, v.Verdict, v.Rule)
+		}
+	}
+	wantGlobGroupNone(t, []string{`git push 'x#'`, `git push x\#`}, &env)
+
+	// HEAD^ reads as HEAD*, which takes HEAD too, so the line reads as
+	// git push HEAD HEAD:refs/tags/v1, a tag push.
+	writeFile(t, filepath.Join(inst, "HEAD"), "\n")
+	writeFile(t, filepath.Join(inst, "HEAD:refs/tags/v1"), "\n")
+	for _, shell := range globGroupShells {
+		if v := decideGlobGroup(`git push HEAD^`, shell, nothing, &env); v.Verdict != VerdictDeny {
+			t.Errorf("%s: git push HEAD^: %s/%s, want deny", shell, v.Verdict, v.Rule)
+		}
+	}
+	wantGlobGroupNone(t, []string{`git push 'HEAD^'`, `git push HEAD\^`, `git push "HEAD^"`}, &env)
+}
+
+// TestZshExtendedGlobOperandRemovalByName: a removal is read by name only
+// when both readings of the line say so. With a file named PATH=1, env
+// PA^x=1 is env PATH=1, which may run another rm, so a removal through a
+// link, a glob one included, is a write as it is for env PATH=1 itself.
+// With no such file the word stays PA^x=1 and the removal is by name.
+func TestZshExtendedGlobOperandRemovalByName(t *testing.T) {
 	lines := []string{
-		`gh api grap^x -f query=x`,
-		`git push origin HEAD:refs/heads/mai^x`,
-		`git push origin HEAD:refs/heads/mai#n`,
+		`env PA^x=1 rm -f repo/*.json`,
+		`env PA^x=1 rm -rf lk2`,
+		`env PA^x=1 rm -rf lk?`,
+	}
+	env := removalLinkFixture(t)
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range lines {
+				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %s with nothing matched: %s/%s, want none", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+	writeFile(t, filepath.Join(env.Instance, "PATH=1"), "\n")
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range append(lines, `env PATH=1 rm -f repo/*.json`) {
+				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictDeny || v.Rule != RuleGateWrite {
+					t.Errorf("%s, %s: %s with PATH=1 there: %s/%s, want deny/gate-write", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+	// Past the pattern words' bound nothing is known of what they match, so
+	// no removal on the line is by name, a literal one included: the removal
+	// through the link is a write, which a session that would only be asked
+	// about the line's limit is denied. A dispatched session is denied the
+	// limit itself.
+	var many []string
+	for i := 0; i < maxPatternWords+1; i++ {
+		many = append(many, fmt.Sprintf("q%d^x", i))
+	}
+	over := "ls " + strings.Join(many, " ") + "; "
+	for _, shell := range sedWriteShells {
+		for _, s := range sedWriteSessions() {
+			for _, line := range []string{`env PA^x=1 rm -rf lk2`, `rm -rf lk2`} {
+				v := decideGlobGroup(over+line, shell, s.b, &env)
+				if v.Verdict != VerdictDeny || (v.Rule != RuleGateWrite && v.Rule != RuleUnresolved) {
+					t.Errorf("%s, %s: <65 pattern words>; %s with PATH=1 there: %s/%s, want deny/gate-write or deny/unresolved", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+}
+
+// TestZshExtendedGlobOperandDirUnknown: where the directory a command runs
+// in isn't known, its pattern words can't be expanded, and they keep the
+// literal reading. A function body is walked where it is defined, with the
+// directory of every later call unknown; a call to a function, a sourced
+// file and a cd to a run-time directory leave it unknown for what follows.
+// These read none with the file planted, and the rows pin it: zsh, with the
+// option set, runs the planted name.
+func TestZshExtendedGlobOperandDirUnknown(t *testing.T) {
+	env, inst := protectFixture(t)
+	writeFile(t, filepath.Join(inst, "--force"), "\n")
+	writeFile(t, filepath.Join(inst, "sub", "--force"), "\n")
+	lines := []string{
+		`f() { git push --forc^x origin HEAD:refs/heads/dev; }; f`,
+		`cd "$D" && git push --forc^x origin HEAD:refs/heads/dev`,
+		`f() { true; }; f; git push --forc^x origin HEAD:refs/heads/dev`,
+		`source ./env.sh; git push --forc^x origin HEAD:refs/heads/dev`,
 	}
 	for _, shell := range globGroupShells {
 		for _, s := range globGroupSessions() {
 			for _, line := range lines {
 				if v := decideGlobGroup(line, shell, s.b, &env); v.Verdict != VerdictNone {
-					t.Errorf("%s, %s: %s: %s/%s %q; the known gap changed, update this test and the guide", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
+					t.Errorf("%s, %s: %s: %s/%s %q; the directory-unknown reading changed, update this test and the guide", shell, s.name, line, v.Verdict, v.Rule, v.Reason)
 				}
 			}
 		}

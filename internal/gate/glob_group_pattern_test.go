@@ -19,7 +19,7 @@ func decideGlobGroup(cmd, shell string, b Binding, env *PathEnv) Verdict {
 	}
 	o.Cwd = inst
 	o.Shell = shell
-	r := shellops.Classify(cmd, o)
+	r := ClassifyLine(cmd, o)
 	ops := append([]shellops.Operation{}, r.Operations...)
 	if env != nil {
 		ws := append(append([]shellops.WriteTarget{}, r.Writes...), LineGlobWrites(r)...)

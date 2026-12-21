@@ -1619,7 +1619,22 @@ func HasDotDot(p string) bool {
 // MaxGlobMatches; the paths a component passes on are bounded by the entries
 // read.
 func expandGlobPath(pattern string) (matches []string, over bool) {
-	return expandGlobWith(pattern, &globReader{read: map[string]dirRead{}})
+	return expandGlobWith(pattern, newGlobReader())
+}
+
+// expandGlobShared is expandGlob reading through g, which a caller shares
+// across patterns so that their directories are read once and their work
+// counts against one budget (globReader.maxCost).
+func expandGlobShared(pattern, cwd string, g *globReader) (matches []string, over bool) {
+	if !filepath.IsAbs(pattern) {
+		pattern = joinRaw(cwd, pattern)
+	}
+	matches, over = expandGlobWith(filepath.Clean(pattern), g)
+	if over || !HasDotDot(pattern) {
+		return matches, over
+	}
+	raw, over := expandGlobWith(pattern, g)
+	return append(matches, raw...), over
 }
 
 // expandGlobWith is expandGlobPath reading through g, which keeps every
@@ -1646,6 +1661,9 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 			for _, d := range cur {
 				p := joinRaw(d, c)
 				if globbed {
+					if g.charge(0) {
+						return nil, true
+					}
 					if _, err := os.Lstat(p); err != nil {
 						continue
 					}
@@ -1664,8 +1682,12 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 			if !ok {
 				continue
 			}
-			for _, e := range list {
-				ok, err := filepath.Match(fc, foldKey(e.Name()))
+			folded := g.foldedNames(d)
+			for j, e := range list {
+				if g.chargeMatch(len(fc), len(folded[j])) {
+					return nil, true
+				}
+				ok, err := filepath.Match(fc, folded[j])
 				if err != nil || ok {
 					next = append(next, joinRaw(d, e.Name()))
 				}
@@ -1683,29 +1705,101 @@ func expandGlobWith(pattern string, g *globReader) (matches []string, over bool)
 // globReader reads the directories one pattern's expansion reaches, each
 // once, so a directory two components read counts its entries against
 // MaxGlobEntries once.
+//
+// With maxCost set, one reader is shared by every pattern a line expands
+// (expandGlobShared), and cost is the work they have done between them:
+// each scan of a directory, a cached one included, costs one and one more
+// for each entry it holds, a name test whose pattern and name are long
+// costs its matching work as well (chargeMatch), each name checked for
+// existence costs one, and
+// opening a directory, which takes far longer than testing a name, costs
+// globOpenCost more. The expansion is over once cost passes maxCost, so the
+// work a line does is bounded whatever its patterns are and however many
+// repeat a directory: an empty directory opened costs as much as the names
+// in a large one. Without it, as for a write, only the entries bound
+// applies.
 type globReader struct {
-	entries int
-	read    map[string]dirRead
+	entries       int
+	read          map[string]*dirRead
+	cost, maxCost int
 }
 
 type dirRead struct {
-	list []os.DirEntry
-	ok   bool
+	list   []os.DirEntry
+	ok     bool
+	folded []string
+}
+
+// globOpenCost is what a directory's first read adds to globReader.cost,
+// on top of its scan.
+const globOpenCost = 100
+
+// globMatchUnit is the matching work one unit of globReader.cost stands for
+// (chargeMatch): a name test's work is at most the pattern's length times
+// the name's, since filepath.Match tries each piece after a star at every
+// place in the name and never goes back to an earlier star. A short pattern
+// over a short name costs nothing past its scan; a 250-byte piece over a
+// 253-byte name costs about 250.
+const globMatchUnit = 256
+
+// chargeMatch adds to g's cost the matching work of testing a name of
+// nameLen bytes against a pattern component of patLen bytes, past the one
+// unit the scan charged for it, and reports whether it is past maxCost. It
+// is charged before the test runs, so the work past the budget is never
+// done.
+func (g *globReader) chargeMatch(patLen, nameLen int) bool {
+	if g.maxCost == 0 {
+		return false
+	}
+	g.cost += patLen * nameLen / globMatchUnit
+	return g.cost > g.maxCost
+}
+
+func newGlobReader() *globReader {
+	return &globReader{read: map[string]*dirRead{}}
+}
+
+// charge adds a scan of n entries, or a name's existence check for n 0, to
+// g's cost, and reports whether it is past maxCost.
+func (g *globReader) charge(n int) bool {
+	if g.maxCost == 0 {
+		return false
+	}
+	g.cost += n + 1
+	return g.cost > g.maxCost
 }
 
 // readDir returns d's entries, ok false when d can't be read, and over once
-// the expansion has read more than MaxGlobEntries entries.
+// the expansion has read more than MaxGlobEntries entries or is past its
+// cost (charge).
 func (g *globReader) readDir(d string) (list []os.DirEntry, ok, over bool) {
 	if r, seen := g.read[d]; seen {
-		return r.list, r.ok, false
+		return r.list, r.ok, g.charge(len(r.list))
 	}
 	list, err := os.ReadDir(d)
-	g.read[d] = dirRead{list, err == nil}
+	g.read[d] = &dirRead{list: list, ok: err == nil}
+	if g.maxCost != 0 {
+		g.cost += globOpenCost
+	}
 	if err != nil {
-		return nil, false, false
+		return nil, false, g.charge(0)
 	}
 	g.entries += len(list)
-	return list, true, g.entries > MaxGlobEntries
+	over = g.entries > MaxGlobEntries
+	return list, true, g.charge(len(list)) || over
+}
+
+// foldedNames returns the case-folded names (foldKey) of a directory
+// readDir has read, in its order, folding them once.
+func (g *globReader) foldedNames(d string) []string {
+	r := g.read[d]
+	if r.folded == nil {
+		r.folded = make([]string, len(r.list))
+		for i, e := range r.list {
+			r.folded[i] = foldKey(e.Name())
+		}
+	}
+	return r.folded
 }
 
 // globstar expands a component that is ** alone, for each directory in cur,

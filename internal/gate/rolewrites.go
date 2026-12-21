@@ -465,7 +465,7 @@ func liftShape(p string) (ok, before bool) {
 // pattern starts in is gone through, so each must lead to a directory below
 // that one.
 func readPartClean(pattern string, starBefore bool, env PathEnv) bool {
-	g := &globReader{read: map[string]dirRead{}}
+	g := newGlobReader()
 	expandGlobWith(pattern, g)
 	root := filepath.Clean(globBase(pattern))
 	for d, r := range g.read {

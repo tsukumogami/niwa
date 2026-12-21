@@ -1834,16 +1834,61 @@ leaves a pattern that matches backup names only, and lifts it. A `^` that starts
 (`.claude/^x`), or an operator in a word that already holds `*`, `?` or `[`,
 makes the word a glob in every place, as before.
 
-What this gives up is an operand that a file planted under the exact name
-turns into another word. With `EXTENDED_GLOB` set and a file named `graphql`
-in the directory, `gh api grap^x -f query=x` runs `gh api graphql`, and
-with a file at `refs/heads/main`, `git push origin HEAD:refs/heads/mai^x`
-pushes to main. The gate reads both as their literal words and gives them
-nothing. Closing that takes an operation that holds only when the pattern
-matches a file, which the gate doesn't have yet. Quote the character
-(`'HEAD~2'`) to keep a word literal in every reading. The gate's own
-expansion reads `**` as one directory level, so `(*/)#` reaches what `**/`
-does and no further.
+An operand that a file under the exact name would turn into another word is
+read through that file. When the directory the command runs in is known,
+the gate expands each such word against it, as it expands a glob write
+target, reading the operator as wide as for a write. A word that matches no
+file keeps its literal reading. A word that matches is read again with the
+names it matched in its place, as zsh runs it with the option set, and the
+line gets what both readings give. With a file named `graphql` in the
+directory, `gh api grap^x -f query=...` reads as `gh api graphql`, and
+a `mergePullRequest` mutation there is refused as the merge. With a file named
+`--force`, `git push --forc^x origin HEAD:refs/heads/dev` asks as the force
+push. With a file at `repos/o/r/pulls/1/merge`, `gh api -X PUT
+repos/o/r/pulls/1/merg^x` is refused as the merge, and with one at
+`HEAD:refs/tags/v1`, `git push origin HEAD:refs/ta^x/v1` asks as the tag
+push. Without those files the same lines get nothing. `zsh -c` text is read
+the same way; `sh -c` and `bash -c` text has no `EXTENDED_GLOB`, so its
+words stay literal. Quoting or escaping the operator (`'grap^x'`,
+`grap\^x`) keeps a word literal in every reading, and lifts a refusal that
+comes from a planted file.
+
+Since the operators are read wide, a word can reach names zsh wouldn't
+give it. `x#` (any run of `x`) reads as `*`, so `git push x#` is read
+through every name in the directory, and with any file there it is
+unresolved where the session holds nothing. `HEAD^` reads as `HEAD*`, so
+with files named `HEAD` and `HEAD:refs/tags/v1` it reads as
+`git push HEAD HEAD:refs/tags/v1`, a tag push, though zsh wouldn't match
+`HEAD` itself. A match also ignores case, whatever the file system does,
+so `head^` is read through a file named `HEAD` on a file system that tells
+them apart.
+zsh's own expansions are refused too: with a file named `main`,
+`git push origin main~:refs/heads/dev` is `git push origin main`, which is
+unresolved. Quote the operator (`'x#'`, `'HEAD^'`, `'main~:refs/heads/dev'`)
+or escape it (`HEAD\^`) to lift any of these.
+
+The expansion has limits, and they hold for the whole line, not for each
+word. A line has at most 64 distinct such words, a word counted once for
+each directory it's read in, so 33 words before a `cd` and the same 33
+after it count as 66. Each directory is read once however many words read
+it, the entries read across the line count against `MaxGlobEntries`, and
+each word's names against `MaxGlobMatches`. The work of all the words
+together has one budget: each name a word tests costs one, a long name
+tested by a long pattern costs about the two lengths multiplied and divided
+by 256, and opening a directory costs a hundred. That's 20,000 in all, such
+as 64 short words over a directory of 300 names, two over one of 9,000,
+about 200 directories opened, or about 70 names of 253 bytes tested by a
+pattern with 250 bytes after a star. Past any of these the line is
+unresolved with the reason `limit`, whether or not anything matches, so
+`ls q1^x q2^x ...` with 65 different words is refused, and so is a line of
+64 such words in a directory of 9,000 files. Quote the operators or split
+the line to lift it. A word is read only where the directory is known, so a word in
+a function body, or after a call to a function, a sourced file or a `cd` to
+a directory known only at run time, keeps its literal reading: `f() { git
+push --forc^x origin x; }; f` gets nothing even with `--force` planted. A
+file that appears between the gate's check and the shell's expansion is out
+of reach, as it is for a glob write. The gate's own expansion reads `(*/)#`
+as `**/`, which walks every level of the tree within the bounds above.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target

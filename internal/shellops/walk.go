@@ -89,6 +89,10 @@ type classifier struct {
 	// of it (arg.xpat), for addWrite: a write target is also written
 	// through that pattern, as a glob target the gate expands.
 	xpats map[string]string
+	// patternWords are the words Result.PatternWords lists, seenPattern the
+	// ones listed already.
+	patternWords []PatternWord
+	seenPattern  map[PatternWord]bool
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -304,6 +308,9 @@ func (c *classifier) result() Result {
 		}),
 		RedirectGlobs: dedupe(c.redirectGlobs, func(x WriteTarget) string {
 			return x.Path + "|" + x.Dir + "|" + x.Via
+		}),
+		PatternWords: dedupe(c.patternWords, func(x PatternWord) string {
+			return x.Word + "\x00" + x.Pattern + "\x00" + x.Dir
 		}),
 	}
 }
@@ -3182,7 +3189,70 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 			}
 			continue
 		}
+		from := len(out)
 		out = c.appendExpanded(out, v, active, info)
+		if c.patternIn(out[from:]) {
+			out = c.matchedWords(out, from, sc)
+		}
+	}
+	return out
+}
+
+// patternIn reports a word among as that EXTENDED_GLOB makes a pattern
+// (arg.xpat) and that stays literal.
+func (c *classifier) patternIn(as []arg) bool {
+	for _, a := range as {
+		if a.xpat != "" && a.literal {
+			return true
+		}
+	}
+	return false
+}
+
+// matchedWords lists each pattern word in out[from:] (Result.PatternWords)
+// when the directory its command runs in is known, and puts in its place
+// the names Options.Matches gives for it, if any: zsh with EXTENDED_GLOB
+// set runs those names, each a word of its own. A word with no matches
+// stays as it is, the word zsh runs when nothing matches (NO_NOMATCH) and
+// the one the option off leaves. A probe's words aren't listed: what it
+// finds comes back as the caller reads it.
+func (c *classifier) matchedWords(out []arg, from int, sc *scope) []arg {
+	dir := sc.dirOrEmpty()
+	if dir == "" || !path.IsAbs(dir) || c.probing {
+		return out
+	}
+	tail := append([]arg(nil), out[from:]...)
+	out = out[:from]
+	for _, a := range tail {
+		if a.xpat == "" || !a.literal {
+			out = append(out, a)
+			continue
+		}
+		pw := PatternWord{Word: a.val, Pattern: mustMatch(a.xpat), Dir: dir}
+		if !c.seenPattern[pw] {
+			if c.seenPattern == nil {
+				c.seenPattern = map[PatternWord]bool{}
+			}
+			c.seenPattern[pw] = true
+			c.patternWords = append(c.patternWords, pw)
+		}
+		names, ok := c.opts.Matches[pw]
+		if !ok || len(names) == 0 {
+			out = append(out, a)
+			continue
+		}
+		total := 0
+		for _, n := range names {
+			total += len(n)
+		}
+		if !c.grow(0, total) || !c.charge(len(names)) {
+			out = append(out, a)
+			continue
+		}
+		for _, n := range names {
+			m := finishArg(n, make([]bool, len(n)), wordInfo{literal: true, via: a.via}, c.zsh)
+			out = append(out, m)
+		}
 	}
 	return out
 }
