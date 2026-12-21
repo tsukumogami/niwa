@@ -213,9 +213,14 @@ type classifier struct {
 	readHome   bool
 	homeUnsure bool
 	// readPWD and pwdUnsure are readHome and homeUnsure for $PWD (withPWD,
-	// noteHome).
+	// noteHome). pwdAs, when set, is what $PWD reads as instead of the
+	// directory (withPWDAs).
 	readPWD   bool
 	pwdUnsure bool
+	pwdAs     string
+	// funcPWD: a function body the line defines may write PWD, so a call
+	// to any function the line defines may have (walkCall).
+	funcPWD bool
 	// funcBodies holds the body of each function the line defines, as last
 	// defined, and funcFed the bodies being walked again for a call that
 	// reads standard input (feedFunc). funcFedWith holds each input and
@@ -632,6 +637,12 @@ type scope struct {
 	// (the shell's $PWD) no longer names the directory the walker follows.
 	// It is set up the chain, as homeWritten is.
 	pwdWritten bool
+	// pwdLater: pwdWritten is set, but $PWD still holds the shell's
+	// directory as far as the walker reads it: in a function body or trap
+	// handler (funcScope), whose $PWD is the shell's at the call or signal,
+	// and after a sourced file (walkCall), unless the text itself wrote PWD
+	// (noteWrite clears it). pwdvar.go then reads $PWD as the relative path.
+	pwdLater bool
 	// sourced: the reason a relative write target is unresolved, not
 	// matched by pattern only as one after cd "$X" is: the line sourced a
 	// file (ReasonSourced), or ran eval text, a trap handler or a function
@@ -724,6 +735,17 @@ func (s *scope) unsetVar(name string) {
 // name (""), drops the target the gate would look up. An inherited name
 // reaches gh whether or not it's exported, so no write is exempt. sc may
 // be nil where a caller has no scope.
+// notePWDLater sets pwdLater on the scopes noteWrite marked PWD written in:
+// a write that leaves $PWD the shell's directory (a sourced file).
+func (s *scope) notePWDLater() {
+	for p := s; p != nil; p = p.up {
+		p.pwdLater = true
+		if p.prefixEnv {
+			break
+		}
+	}
+}
+
 func (s *scope) noteWrite(name string) {
 	if s != nil && (name == "" || movesGHTarget(name)) {
 		s.markGHMoved()
@@ -741,7 +763,7 @@ func (s *scope) noteWrite(name string) {
 	}
 	if s != nil && (name == "" || name == "PWD") {
 		for p := s; p != nil; p = p.up {
-			p.pwdWritten = true
+			p.pwdWritten, p.pwdLater = true, false
 			if p.prefixEnv {
 				break
 			}
@@ -947,6 +969,7 @@ func (s *scope) clone() *scope {
 		ghMoved:       s.ghMoved,
 		homeWritten:   s.homeWritten,
 		pwdWritten:    s.pwdWritten,
+		pwdLater:      s.pwdLater,
 		sourced:       s.sourced,
 		sourcedEver:   s.sourcedEver,
 		old:           s.old,
@@ -1092,7 +1115,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// OLDPWD, see noteWrite) reaches what follows the text, not the
 		// second reading's start, where a ~ or cd - before the write still
 		// reads as it would.
-		hw, pw, ow, sw := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
+		hw, pw, ow, sw, pl := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater
 		// Each reading starts from the functions defined before the text:
 		// the first reading's definitions are bodies of its own parse,
 		// which the second must not call before it defines its own. What
@@ -1100,11 +1123,12 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		bodies := maps.Clone(c.funcBodies)
 		walk(first, firstZsh, c.copy(sc))
 		c.funcBodies = bodies
-		zh, zp, zo, zs := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten
-		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten = hw, pw, ow, sw
+		zh, zp, zo, zs, zl := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater
+		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater = hw, pw, ow, sw, pl
 		walk(f, false, sc)
 		sc.homeWritten = sc.homeWritten || zh
 		sc.pwdWritten = sc.pwdWritten || zp
+		sc.pwdLater = sc.pwdLater && zl
 		sc.oldWritten = sc.oldWritten || zo
 		sc.stackWritten = sc.stackWritten || zs
 	}
@@ -1368,38 +1392,44 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
 			if r.Word != nil {
-				v, info := c.wordValue(r.Word, sc)
-				if info.tilde {
-					c.tildeUnresolved(sc, pickVia(via, info.via))
-				} else if info.literal && v != "" {
-					c.addContentWrite(v, sc, pickVia(via, info.via))
-				} else if info.glob {
-					c.braceRedirect(r.Word, sc, via)
-				} else if info.baseLit {
-					// > "$D"/s.sh: the file name is known, its directory
-					// isn't.
-					c.noteContentBase(info.base, pickVia(via, info.via))
-				}
+				// > "$PWD"/f where the walker can't read the directory is
+				// > f (pwdRelWord).
+				c.asRelative(c.pwdRelWord(r.Word, sc, depth, via), func() {
+					v, info := c.wordValue(r.Word, sc)
+					if info.tilde {
+						c.tildeUnresolved(sc, pickVia(via, info.via))
+					} else if info.literal && v != "" {
+						c.addContentWrite(v, sc, pickVia(via, info.via))
+					} else if info.glob {
+						c.braceRedirect(r.Word, sc, via)
+					} else if info.baseLit {
+						// > "$D"/s.sh: the file name is known, its directory
+						// isn't.
+						c.noteContentBase(info.base, pickVia(via, info.via))
+					}
+				})
 				c.homeRedirect(r.Word, s, sc, depth, via)
-				c.pwdRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, sc, depth, via)
 			}
 		case syntax.DplIn:
 			// Standard input from another descriptor: stmtStdin.
 		case syntax.DplOut:
 			if r.Word != nil {
-				v, info := c.wordValue(r.Word, sc)
-				if info.tilde {
-					c.tildeUnresolved(sc, pickVia(via, info.via))
-				} else if info.literal && v != "" && v != "-" && !isDigits(v) {
-					c.addContentWrite(v, sc, pickVia(via, info.via))
-				} else if info.glob {
-					// >& with a word that isn't a descriptor is &>.
-					c.braceRedirect(r.Word, sc, via)
-				} else if info.baseLit && strings.Contains(v, "/") {
-					c.noteContentBase(info.base, pickVia(via, info.via))
-				}
+				c.asRelative(c.pwdRelWord(r.Word, sc, depth, via), func() {
+					v, info := c.wordValue(r.Word, sc)
+					if info.tilde {
+						c.tildeUnresolved(sc, pickVia(via, info.via))
+					} else if info.literal && v != "" && v != "-" && !isDigits(v) {
+						c.addContentWrite(v, sc, pickVia(via, info.via))
+					} else if info.glob {
+						// >& with a word that isn't a descriptor is &>.
+						c.braceRedirect(r.Word, sc, via)
+					} else if info.baseLit && strings.Contains(v, "/") {
+						c.noteContentBase(info.base, pickVia(via, info.via))
+					}
+				})
 				c.homeRedirect(r.Word, s, sc, depth, via)
-				c.pwdRedirect(r.Word, s, sc, depth, via)
+				c.pwdRedirect(r.Word, sc, depth, via)
 			}
 		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrIn:
 			// Here-documents, here-strings and input files: stmtStdin.
@@ -1576,6 +1606,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.defining = append(append([]string(nil), saved...), names...)
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
 			c.defining = saved
+			if !c.pwdSame(fs) {
+				c.funcPWD = true
+			}
 			for _, n := range names {
 				c.bindFunc(n, cmd.Body)
 			}
@@ -1856,6 +1889,9 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.pwdWritten {
 		dst.pwdWritten = true
 	}
+	if !after.pwdLater {
+		dst.pwdLater = false
+	}
 	if after.sourced != "" {
 		dst.sourced = after.sourced
 	}
@@ -1900,6 +1936,7 @@ func (c *classifier) funcScope(sc *scope) *scope {
 	n.homeAt = ""
 	n.homeWritten = true
 	n.pwdWritten = true
+	n.pwdLater = !sc.pwdWritten || sc.pwdLater
 	if c.funcCfgUnknown {
 		n.cfgUnknown = true
 	}
@@ -3519,7 +3556,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			// Under a possibly changed IFS the fields an unquoted
 			// expansion splits into aren't known.
 			if v, ok := c.paramValue(x, sc); ok && !c.ifsTaint && c.grow(b.Len(), len(v)) {
-				info.via = ViaAssignment
+				if !c.pwdStandIn(x) {
+					info.via = ViaAssignment
+				}
 				// An unquoted expansion's value is split and globbed,
 				// so its glob characters stay active.
 				write(v, true)
@@ -3726,7 +3765,9 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 			b.WriteString(unescapeDouble(x.Value))
 		case *syntax.ParamExp:
 			if v, ok := c.paramValue(x, sc); ok && c.grow(b.Len(), len(v)) {
-				info.via = ViaAssignment
+				if !c.pwdStandIn(x) {
+					info.via = ViaAssignment
+				}
 				b.WriteString(v)
 				continue
 			}
@@ -3768,7 +3809,7 @@ func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
 		return c.homeDir(sc)
 	}
 	if c.readPWD && name == "PWD" {
-		return c.pwdDir(sc)
+		return c.pwdValue(sc)
 	}
 	return "", false
 }

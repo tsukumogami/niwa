@@ -77,7 +77,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// that what the command runs writes (eval text, a sourced file) is the
 	// line's own.
 	env.prefixEnv = false
-	argv := c.evalArgs(call.Args, sc)
+	// rm "$PWD"/f where the walker can't read the directory is rm f
+	// (pwdRelCall).
+	var argv []arg
+	c.asRelative(c.pwdRelCall(call, sc, depth, via), func() { argv = c.evalArgs(call.Args, sc) })
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
 	}
@@ -134,7 +137,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if home {
 		homeArgv = c.homeArgs(call, sc)
 	}
-	if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via, call.Assigns) {
+	if usesVar("PWD", call.Args...) && c.pwdReadable(sc, depth, via) {
 		// Read before the command runs, as the shell expands its words.
 		c.pwdWrites(call, sc, depth, via)
 	}
@@ -278,6 +281,11 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.feedFunc(argv[0].val, sc, depth, via, in)
 			sc.dirKnown = false
 			sc.forgetMoves()
+			// A PWD= prefix on a function call may outlast it (POSIX leaves
+			// that unspecified), and a body may write PWD itself.
+			if c.funcPWD || assignsName(call.Assigns, "PWD") {
+				sc.noteWrite("PWD")
+			}
 			if why := c.funcReach[argv[0].val]; why != "" {
 				sc.loseDir(why)
 			}
@@ -292,6 +300,17 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	if !allowed {
 		sc.breakVars()
 	}
+}
+
+// assignsName reports whether one of a command's prefix assignments names
+// name.
+func assignsName(assigns []*syntax.Assign, name string) bool {
+	for _, a := range assigns {
+		if a.Name != nil && a.Name.Value == name {
+			return true
+		}
+	}
+	return false
 }
 
 // moveRank orders the reasons a function call can leave the caller's
@@ -2159,9 +2178,20 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// PWD among them; walkCall follows the directory it may change. One
 		// that only sets the environment leaves HOME.
 		if c.envSource {
+			same := c.pwdSame(sc)
 			sc.noteEnvSource()
+			if same {
+				sc.notePWDLater()
+			}
 		} else {
+			// One that sets PWD itself is rare; one that changes directory
+			// is what walkCall follows, so $PWD after it is still read as
+			// the relative path (pwdLater).
+			same := c.pwdSame(sc)
 			sc.noteWrite("")
+			if same {
+				sc.notePWDLater()
+			}
 		}
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
