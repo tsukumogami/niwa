@@ -2608,11 +2608,12 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 	if in == nil {
 		return
 	}
-	if !in.literal {
-		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
-		return
+	if in.literal {
+		c.classifyText(in.text, d, sc, depth+1, ViaShellText)
 	}
-	c.classifyText(in.text, d, sc, depth+1, ViaShellText)
+	if !in.literal || in.partial {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
+	}
 }
 
 // scriptOperand matches a script operand (of a shell, source or .) against

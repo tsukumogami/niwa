@@ -1117,15 +1117,18 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 }
 
 // walkStmtsIn is walkStmts for a list whose standard input is in (nil for
-// none known): a process substitution's. Every statement is given it, as
-// any of them may read it; reading the same text twice can only add
-// operations.
+// none known): that of the group or subshell they make up, or of a process
+// substitution. The first statement reads it; each later one reads
+// whatever the earlier ones left, taken as unknown text (restOf).
 func (c *classifier) walkStmtsIn(stmts []*syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	execs := 0
 	defer func() { c.captured -= execs }()
-	for _, s := range stmts {
+	for i, s := range stmts {
 		if c.tripped {
 			return
+		}
+		if i == 1 {
+			in = restOf(in)
 		}
 		c.walkStmt(s, sc, depth, via, in)
 		if execRedirect(s) {
@@ -1170,6 +1173,27 @@ type stdin struct {
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
+	// partial: the command reads some part of text, all of it or none
+	// (restOf). A reader of literal text walks it and also counts the read
+	// as unresolved, so the line gets both readings.
+	partial bool
+}
+
+// restOf is what a command reads after an earlier one in the same group
+// read from in: some part of it, or nothing, which isn't known. Literal
+// text is kept, marked partial: the command may read all of it, as when
+// the earlier one reads nothing (true; sh), or only a part, which counts as
+// unknown text, so a reader gets both readings and neither can make the
+// line looser than the other. Names a find prints are still under its
+// paths, and input known to be empty stays empty.
+func restOf(in *stdin) *stdin {
+	if in == nil || (in.literal && in.text == "") {
+		return in
+	}
+	if in.literal {
+		return &stdin{literal: true, text: in.text, partial: true, findPaths: in.findPaths}
+	}
+	return &stdin{literal: false, findPaths: in.findPaths}
 }
 
 // timeProgramStmt returns the statement after time read as the time program
@@ -1361,23 +1385,29 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
-		c.walkStmts(cmd.Stmts, sc, depth, via)
+		c.walkStmtsIn(cmd.Stmts, sc, depth, via, in)
 	case *syntax.Subshell:
-		c.walkStmts(cmd.Stmts, c.copy(sc), depth, via)
+		c.walkStmtsIn(cmd.Stmts, c.copy(sc), depth, via, in)
+	// A compound command reading a pipe or a redirect passes it on: the
+	// first command it runs reads it, and any other reads what was left
+	// (restOf). A loop runs its commands again, so every one in it reads
+	// what was left.
 	case *syntax.IfClause:
+		first := in
 		for cl := cmd; cl != nil; cl = cl.Else {
 			c.cond++
-			c.walkStmts(cl.Cond, sc, depth, via)
+			c.walkStmtsIn(cl.Cond, sc, depth, via, first)
 			c.cond--
-			c.walkStmts(cl.Then, sc, depth, via)
+			first = restOf(in)
+			c.walkStmtsIn(cl.Then, sc, depth, via, first)
 		}
 	case *syntax.WhileClause:
 		// The condition runs again before every iteration.
 		c.loop(sc, func(sc *scope) {
 			c.cond++
-			c.walkStmts(cmd.Cond, sc, depth, via)
+			c.walkStmtsIn(cmd.Cond, sc, depth, via, restOf(in))
 			c.cond--
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.ForClause:
 		// The word list (in the statement's sweep) and a C-style loop's
@@ -1403,15 +1433,21 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				// walker doesn't read as it.
 				c.execVar(wi.Name.Value, NonLiteral, wordInfo{}, sc, depth, via)
 			}
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.RepeatClause:
 		c.loop(sc, func(sc *scope) {
-			c.walkStmts(cmd.Do, sc, depth, via)
+			c.walkStmtsIn(cmd.Do, sc, depth, via, restOf(in))
 		})
 	case *syntax.CaseClause:
-		for _, it := range cmd.Items {
-			c.walkStmts(it.Stmts, sc, depth, via)
+		// One arm runs: its first command reads the input. An arm a ;& or
+		// ;;& falls into reads what was left.
+		for i, it := range cmd.Items {
+			arm := in
+			if i > 0 && cmd.Items[i-1].Op != syntax.Break {
+				arm = restOf(in)
+			}
+			c.walkStmtsIn(it.Stmts, sc, depth, via, arm)
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
@@ -1460,10 +1496,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
-			c.walkStmts(cmd.Try.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Try.Stmts, sc, depth, via, in)
 		}
 		if cmd.Always != nil {
-			c.walkStmts(cmd.Always.Stmts, sc, depth, via)
+			c.walkStmtsIn(cmd.Always.Stmts, sc, depth, via, restOf(in))
 		}
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
@@ -1809,10 +1845,12 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.pipeOutOf, c.pipeOut = b, mine
 	default:
 		// The left of && and || is a condition: a list there is no chain.
+		// Inside a group reading a pipe (| (cd d && sh)), the right side
+		// reads what the left left.
 		c.cond++
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.cond--
-		c.walkStmt(b.Y, sc, depth, via, nil)
+		c.walkStmt(b.Y, sc, depth, via, restOf(in))
 	}
 }
 
@@ -1932,6 +1970,19 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 		return c.pipeOutput(b.Y, sc, c.pipeOutput(b.X, sc, in))
+	}
+	// A subshell or group of one command writes what it writes, as far as
+	// a find's names go: find .claude | (sort) | xargs rm removes under
+	// .claude. Its text is left unknown. The inner call charges its own step.
+	var inner []*syntax.Stmt
+	switch g := s.Cmd.(type) {
+	case *syntax.Subshell:
+		inner = g.Stmts
+	case *syntax.Block:
+		inner = g.Stmts
+	}
+	if len(inner) == 1 && len(s.Redirs) == 0 {
+		return &stdin{literal: false, findPaths: c.pipeOutput(inner[0], sc, in).findPaths}
 	}
 	call, ok := s.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 {
