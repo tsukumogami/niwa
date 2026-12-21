@@ -1448,12 +1448,34 @@ as zsh's manual defines it. A globbing flag that changes what matches, such as
 `(#i)` or `(#a1)`, makes the rest of the word a star in each path component:
 `.claude/(#a1)settingz.json` is `.claude/*`. `(#cN,M)` repeats the piece
 before it, as `#` does, and the flags that only capture or anchor are
-dropped. So in that reading `^` anywhere, and a `~` or `#` after a word's first
-character, make a word a glob, as zsh with the option set does: `git show
-HEAD~2` and `git log HEAD^` have a glob argument, which reaches no gated
-name and gets nothing, while a gated line holding one, such as
-`git~x push --force origin main`, is unresolved where the `git` line is the
-force push. Quote the character (`'HEAD~2'`) to keep it literal. The gate's own
+dropped.
+
+A word that is a glob only through these operators, such as `HEAD~1`,
+`HEAD^`, `merge~x` or `out/{#}`, is read two ways. As an operand it is the
+literal word it is with the option off, so `git push origin HEAD~1:main`,
+`git rebase -i HEAD~3` and `parallel cp x out/{#} ::: a` read as the quoted
+forms do. With the option on, zsh expands such a word to the files it matches,
+and one that matches none either stops the command (`NOMATCH`, the default) or
+is left as typed (`NO_NOMATCH`), so it never becomes another word unless a
+file under that name exists. Two places also read the pattern. A program or
+script name could be any program it reaches, so `gi^x push --force origin
+main` is unresolved where the `git` line is the force push, and `git~x` is
+read as `git`. A write target is also written through the pattern, expanded
+against the session's directory the way a glob target is: `cp x
+.claude/settings.json~bak` is refused as the write to `.claude/settings.json`
+when that file exists, and `cp x repo/notes.txt~bak` names only the literal
+file when `repo/notes.txt` doesn't. A `^` that starts a path component
+(`.claude/^x`), or an operator in a word that already holds `*`, `?` or `[`,
+makes the word a glob in every place, as before.
+
+What this gives up is an operand that a file planted under the exact name
+turns into another word. With `EXTENDED_GLOB` set and a file named `graphql`
+in the directory, `gh api grap^x -f query=x` runs `gh api graphql`, and
+with a file at `refs/heads/main`, `git push origin HEAD:refs/heads/mai^x`
+pushes to main. The gate reads both as their literal words and gives them
+nothing. Closing that takes an operation that holds only when the pattern
+matches a file, which the gate doesn't have yet. Quote the character
+(`'HEAD~2'`) to keep a word literal in every reading. The gate's own
 expansion reads `**` as one directory level, so `(*/)#` reaches what `**/`
 does and no further.
 
