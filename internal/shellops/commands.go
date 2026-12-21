@@ -2229,6 +2229,11 @@ func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via
 		if r.at >= len(rest) || done[key] {
 			continue
 		}
+		// Each reading classifies the rest of the line again, so its length
+		// counts against the step budget, and many readings run it out.
+		if !c.charge(len(rest) - r.at) {
+			break
+		}
 		done[key] = true
 		cmd, python := rest[r.at:], r.python
 		if python == nil && row.pyScripts && cmd[0].literal {
