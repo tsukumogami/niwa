@@ -1318,10 +1318,19 @@ func patterns(argv []arg) []string {
 			if out == nil {
 				out = make([]string, len(argv))
 			}
-			out[i] = a.val
+			out[i] = a.pattern()
 		}
 	}
 	return out
+}
+
+// pattern is a glob word as a pattern (arg.pat), or its value for a glob
+// built without one, which holds no quoted glob character.
+func (a arg) pattern() string {
+	if a.pat != "" {
+		return a.pat
+	}
+	return a.val
 }
 
 func words(argv []arg) []string {
@@ -1669,6 +1678,12 @@ type wrapperRow struct {
 	// leading positional words the wrapper itself consumes before the
 	// command (timeout's duration, nice's legacy -N is an option).
 	positional int
+	// settings: NAME=value words among its options set the command's
+	// environment (env, and sudo per sudo(8)). No other row's wrapper takes
+	// them: doas has none, and systemd-run and run0 set one only through -E
+	// or --setenv (read by setenvValue), so a bare NAME=value word is the
+	// command's name.
+	settings bool
 }
 
 func opts(names ...string) map[string]bool {
@@ -1702,9 +1717,10 @@ var wrappers = map[string]wrapperRow{
 	"unshare":     {boolOpts: opts("-m", "-u", "-i", "-n", "-p", "-U", "-C", "-T", "-f", "-r", "--fork", "--map-root-user", "--mount", "--uts", "--ipc", "--net", "--pid", "--user", "--cgroup", "--time", "--kill-child", "--mount-proc"), valueOpts: opts("-S", "-G", "-R", "-w", "--setuid", "--setgid", "--root", "--wd", "--propagation")},
 	"systemd-run": {valueOpts: opts("-p", "-u", "-E", "--property", "--unit", "--setenv", "--description", "--slice", "--uid", "--gid", "--nice", "--working-directory", "--on-active", "--on-calendar"), boolOpts: opts("--user", "--scope", "-t", "--pty", "-P", "--pipe", "-q", "--quiet", "--wait", "-G", "--collect", "-S", "--shell", "--same-dir", "-d")},
 	"xvfb-run":    {valueOpts: opts("-n", "-s", "-f", "-e", "-p", "--server-num", "--server-args", "--auth-file", "--error-file", "--xauth-protocol", "-w", "--wait"), boolOpts: opts("-a", "--auto-servernum")},
-	"sudo":        {valueOpts: opts("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"), boolOpts: opts("-A", "-b", "-E", "-H", "-i", "-k", "-K", "-n", "-P", "-S", "-s", "-B", "--askpass", "--background", "--preserve-env", "--set-home", "--login", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--bell", "-e", "--edit")},
+	"sudo":        {valueOpts: opts("-u", "-g", "-C", "-D", "-p", "-r", "-t", "-U", "-T", "--user", "--group", "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user", "--command-timeout"), boolOpts: opts("-A", "-b", "-E", "-h", "-H", "-i", "-k", "-K", "-n", "-P", "-S", "-s", "-B", "--askpass", "--background", "--preserve-env", "--set-home", "--login", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--bell", "-e", "--edit", "--help"), settings: true}, // -h is help alone and names a host only attached (-h<host>)
+	"run0":        {valueOpts: opts("-u", "-g", "-D", "--user", "--group", "--chdir", "--unit", "--property", "--description", "--slice", "--nice", "--setenv", "--background", "--machine", "--shell-prompt-prefix", "--lightweight", "--area"), boolOpts: opts("--no-ask-password", "--slice-inherit", "--pty", "--pipe", "-i", "--via-shell", "--empower", "-h", "--help", "--version")},
 	"doas":        {valueOpts: opts("-u", "-C"), boolOpts: opts("-n", "-s", "-L")},
-	"env":         {valueOpts: opts("-u", "-C", "--unset", "--chdir", "-P"), boolOpts: opts("-i", "-0", "-v", "--ignore-environment", "--null", "--debug", "-")},
+	"env":         {valueOpts: opts("-u", "-C", "--unset", "--chdir", "-P"), boolOpts: opts("-i", "-0", "-v", "--ignore-environment", "--null", "--debug", "-"), settings: true},
 	"flock":       {valueOpts: opts("-w", "-E", "--timeout", "--conflict-exit-code"), boolOpts: opts("-s", "-x", "-u", "-n", "-o", "-F", "--shared", "--exclusive", "--unlock", "--nonblock", "--close", "--no-fork", "--verbose"), positional: 1},
 	"repeat":      {positional: 1},
 	"chronic":     {boolOpts: opts("-e", "-v")},
@@ -1713,8 +1729,9 @@ var wrappers = map[string]wrapperRow{
 }
 
 // movingWrappers are the wrappers with an option that runs the command in
-// another directory (env -C, sudo -D), and doas, which switches user.
-var movingWrappers = opts("env", "sudo", "doas", "unshare", "systemd-run")
+// another directory (env -C, sudo -D, run0 -D), and doas, which switches
+// user.
+var movingWrappers = opts("env", "sudo", "doas", "unshare", "systemd-run", "run0")
 
 // staysPut reports whether the program or builtin base writes, and runs any
 // command it is given, in the directory it was started in. One not named here
@@ -1793,7 +1810,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if !w.literal {
 		switch {
 		case w.glob && !strings.Contains(w.val, NonLiteral):
-			if could := c.globCouldBe(w.val); len(could) > 0 {
+			if could := c.globCouldBe(w.pattern()); len(could) > 0 {
 				c.unresolved(ReasonGlobWord, could, words(argv), sc, nameVia)
 				return
 			}
@@ -1918,7 +1935,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 				execute = true
 			}
 		}
-		if execute && i < len(rest) {
+		if execute && i < len(rest) && c.handOn(rest[i:]) {
 			c.dispatch(rest[i:], nil, sc, depth, nameVia, in)
 		}
 	case shells[base] != 0:
@@ -1955,9 +1972,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 			c.rsyncWrites(rest, sc, depth, nameVia)
 		}
 		if base == "gdb" || base == "lldb" {
-			if prog, unknown := debugged(base, rest); len(prog) > 0 {
+			if prog, unknown := debugged(base, rest); len(prog) > 0 && c.handOn(prog) {
 				c.dispatch(prog, nil, sc, depth, nameVia, nil)
-				if unknown {
+				if unknown && c.handOn(prog[:1]) {
 					// A start-up command may give it other arguments.
 					c.dispatch([]arg{prog[0], runtimeArg}, nil, sc, depth, nameVia, nil)
 				}
@@ -1967,6 +1984,10 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// Decided by command rules on Commands.
 	case packageRunners[base]:
 		c.packageRunner(base, rest, sc, depth, nameVia)
+	case launchers[base].verb != "":
+		if !c.launcher(base, rest, sc, depth, nameVia, in) {
+			c.catchAll(argv, argvW, sc, nameVia)
+		}
 	case readOnly[base] || c.ro[base]:
 	default:
 		c.catchAll(argv, argvW, sc, nameVia)
@@ -1993,15 +2014,59 @@ var packageRunnerVerbs = map[string]map[string]bool{
 // packageRunnerValue are the runners' options that take the next word.
 var packageRunnerValue = opts("-p", "--package", "--registry", "--prefix", "-w", "--workspace", "--cache", "--userconfig", "-C", "--dir", "--filter")
 
+// runnerVerbs returns every place among npm's, pnpm's or yarn's leading
+// options where one of verbs may sit (pnpm -C x exec, npm --prefix x exec,
+// yarn --cwd x exec). An option with = takes nothing more, and any other is
+// read both as a flag and as taking the next word: the tools differ (-w is a
+// flag to pnpm and takes a value to npm). Each place is visited once, in
+// order.
+func runnerVerbs(rest []arg, verbs map[string]bool) []int {
+	if len(rest) == 0 {
+		return nil
+	}
+	if rest[0].literal && verbs[rest[0].val] {
+		return []int{0}
+	}
+	var at []int
+	reach := make([]bool, len(rest)+2)
+	reach[0] = true
+	for i, a := range rest {
+		if !reach[i] || !a.literal {
+			continue
+		}
+		if verbs[a.val] {
+			at = append(at, i)
+			continue
+		}
+		if !strings.HasPrefix(a.val, "-") || a.val == "-" || a.val == "--" {
+			continue
+		}
+		reach[i+1] = true
+		if !strings.Contains(a.val, "=") {
+			reach[i+2] = true
+		}
+	}
+	return at
+}
+
 // packageRunner reads a package runner's options and classifies the command
 // it runs, or the shell text of -c/--call. An option it doesn't know is
 // read as a flag: these runners' value options are the listed few.
 func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int, via string) {
 	if verbs, ok := packageRunnerVerbs[base]; ok {
-		if len(rest) == 0 || !rest[0].literal || !verbs[rest[0].val] {
+		at := runnerVerbs(rest, verbs)
+		if len(at) == 0 {
 			return
 		}
-		rest = rest[1:]
+		// Each further place the verb may sit is read as well, from the
+		// verb on, so the verb is the first word there.
+		for _, k := range at[1:] {
+			if !c.handOn(rest[k:]) {
+				return
+			}
+			c.packageRunner(base, rest[k:], sc, depth, via)
+		}
+		rest = rest[at[0]+1:]
 	}
 	i := 0
 	for i < len(rest) {
@@ -2028,9 +2093,218 @@ func (c *classifier) packageRunner(base string, rest []arg, sc *scope, depth int
 		}
 		i++
 	}
-	if i < len(rest) {
+	if i < len(rest) && c.handOn(rest[i:]) {
 		c.dispatch(rest[i:], nil, c.child(sc), depth+1, via, nil)
 	}
+}
+
+// launcherRow is a project or environment tool whose verb runs a command
+// in its environment: the options before the verb and after it, then the
+// command and its words. valueOpts take a value (the next word, after = for
+// a long option, or the rest of a short cluster), flagOpts take none, and
+// pythonOpts are flags after which the command is run by Python, as the
+// words they name. pyScripts is set for a launcher that runs a command word
+// ending .py or .pyw (or, for uv, -) as a Python script. An option in none
+// of the lists may or may not take a value, so launcher reads it both ways.
+type launcherRow struct {
+	verb       string
+	valueOpts  map[string]bool
+	flagOpts   map[string]bool
+	pythonOpts map[string][]string
+	pyScripts  bool
+}
+
+// condaRun is conda run's row, which mamba and micromamba share. It holds
+// micromamba's own run options too.
+var condaRun = launcherRow{verb: "run",
+	valueOpts: opts("-n", "--name", "-p", "--prefix", "--cwd", "-r", "--root-prefix", "--rc-file",
+		"-a", "--attach", "--label", "-e", "--env"),
+	flagOpts: opts("-v", "--verbose", "-q", "--quiet", "--dev", "--debug-wrapper-scripts", "--no-capture-output",
+		"--live-stream", "--json", "--clean-env", "-d", "--detach", "--no-plugins", "-h", "--help")}
+
+// launchers run the command after their verb in a project's or an
+// environment's interpreter: uv run, poetry run, pipx run, conda run (and
+// mamba's and micromamba's), and bundle exec. Each row lists the options
+// before and after the verb, from the tool's reference.
+var launchers = map[string]launcherRow{
+	"uv": {verb: "run",
+		valueOpts: opts("-w", "--with", "--with-editable", "--with-requirements", "-p", "--python",
+			"--project", "--directory", "--package", "--extra", "--group", "--only-group", "--no-group",
+			"--index", "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links",
+			"--env-file", "--config-file", "--cache-dir", "--color", "--exclude-newer", "--exclude-newer-package",
+			"-P", "--upgrade-package", "--reinstall-package", "--refresh-package", "--prerelease", "--resolution",
+			"--link-mode", "--fork-strategy", "--index-strategy", "--keyring-provider", "-C", "--config-setting",
+			"--config-settings", "--config-settings-package", "--no-build-isolation-package",
+			"--allow-insecure-host", "--trusted-host", "--python-platform", "--python-preference",
+			"--preview-features", "--no-extra", "--no-binary-package", "--no-build-package", "--no-sources-package",
+			"--no-editable-package", "--prerelease-package", "--tls-ca-store", "--upgrade-group"),
+		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "-n", "--no-cache", "-h", "--help", "-V", "--version",
+			"--native-tls", "--no-native-tls", "--offline", "--no-offline", "--preview", "--no-preview",
+			"--isolated", "--show-settings", "--no-progress", "--no-installer-metadata", "--no-config",
+			"--managed-python", "--no-managed-python", "--no-python-downloads", "--allow-python-downloads",
+			"--all-extras", "--no-dev", "--dev", "--only-dev", "--no-default-groups", "--all-groups", "--exact",
+			"--no-editable", "--no-env-file", "--active", "--no-active", "--no-sync", "--locked", "--frozen",
+			"--no-index", "-U", "--upgrade", "--reinstall", "--force-reinstall", "--pre", "--no-build-isolation",
+			"--compile-bytecode", "--compile", "--no-sources", "--no-build", "--no-binary", "--refresh",
+			"--all-packages", "--no-project", "--no-cache-dir", "--system-certs",
+			"--require-build-hashes", "--no-require-build-hashes"),
+		pythonOpts: map[string][]string{"-s": {"python"}, "--script": {"python"}, "--gui-script": {"python"},
+			"-m": {"python", "-m"}, "--module": {"python", "-m"}},
+		pyScripts: true},
+	"poetry": {verb: "run", valueOpts: opts("-C", "--directory", "-P", "--project"),
+		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "-n", "--no-interaction", "--ansi", "--no-ansi",
+			"--no-plugins", "--no-cache", "-h", "--help", "-V", "--version")},
+	"pipx": {verb: "run", valueOpts: opts("--spec", "--python", "--pip-args", "-i", "--index-url", "--backend"),
+		flagOpts: opts("-q", "--quiet", "-v", "--verbose", "--no-cache", "--pypackages", "--path",
+			"--system-site-packages", "--fetch-missing-python", "-h", "--help", "--version"),
+		pyScripts: true},
+	"conda":      condaRun,
+	"mamba":      condaRun,
+	"micromamba": condaRun,
+	"bundle": {verb: "exec", valueOpts: opts("--gemfile", "-r", "--retry"),
+		flagOpts: opts("--keep-file-descriptors", "-V", "--verbose", "--no-color", "-h", "--help")},
+}
+
+// option reads one option word of the row: whether its value is the next
+// word, the words Python is run with when it is one of pythonOpts, and
+// false when the row doesn't list it (or one letter of a short cluster).
+func (row launcherRow) option(w string) (takesNext bool, python []string, ok bool) {
+	if strings.HasPrefix(w, "--") {
+		name, _, attached := strings.Cut(w, "=")
+		switch {
+		case row.valueOpts[name]:
+			return !attached, nil, true
+		case attached:
+			return false, nil, false
+		case row.pythonOpts[name] != nil:
+			return false, row.pythonOpts[name], true
+		case row.flagOpts[name]:
+			return false, nil, true
+		}
+		return false, nil, false
+	}
+	for k := 1; k < len(w); k++ {
+		o := "-" + w[k:k+1]
+		switch {
+		case row.valueOpts[o]:
+			// The rest of the word is its value, or the next word is.
+			return k == len(w)-1, python, true
+		case row.pythonOpts[o] != nil:
+			python = row.pythonOpts[o]
+		case !row.flagOpts[o]:
+			return false, nil, false
+		}
+	}
+	return false, python, true
+}
+
+// launcher reads a launcher's options up to its verb and after it, and
+// classifies the command it runs with the line's standard input, which the
+// command inherits. A command the launcher hands to Python (see launcherRow)
+// is read as that python line. An option the row doesn't list is read both
+// ways, as a flag and as taking the next word (an attached long value takes
+// nothing more), and the command each reading finds is classified, so what
+// either would run is seen. It reports false for such a line, and for a line
+// with another verb (uv pip install, uv tool run) or a word before the verb
+// it can't read; the caller then reads the line as any unknown program too,
+// so a gated command among its words stays unresolved.
+func (c *classifier) launcher(base string, rest []arg, sc *scope, depth int, via string, in *stdin) bool {
+	row := launchers[base]
+	type reading struct {
+		at     int
+		python []string
+	}
+	type state struct {
+		at       int
+		verbSeen bool
+		python   string
+	}
+	clean := true
+	var found []reading
+	// Every state a reading passes is recorded, and a reading that comes to
+	// one already passed stops there, since the rest of it was read then.
+	// So the walk is linear, and each pass counts against the step budget.
+	passed := map[state]bool{}
+	var walk func(i int, verbSeen bool, python []string)
+	walk = func(i int, verbSeen bool, python []string) {
+		for ; i < len(rest); i++ {
+			s := state{i, verbSeen, strings.Join(python, " ")}
+			if passed[s] || !c.step() {
+				return
+			}
+			passed[s] = true
+			a := rest[i]
+			switch {
+			case !verbSeen && !a.literal:
+				clean = false
+				return
+			case !verbSeen && a.val == row.verb:
+				verbSeen = true
+				continue
+			case !verbSeen && !strings.HasPrefix(a.val, "-"):
+				clean = false
+				return
+			case verbSeen && a.literal && a.val == "--":
+				found = append(found, reading{i + 1, python})
+				return
+			case verbSeen && (!a.literal || !strings.HasPrefix(a.val, "-") || a.val == "-"):
+				// The command; dispatch reads a word it can't.
+				found = append(found, reading{i, python})
+				return
+			}
+			next, py, ok := row.option(a.val)
+			if !ok {
+				clean = false
+				if !strings.HasPrefix(a.val, "--") || !strings.Contains(a.val, "=") {
+					walk(i+2, verbSeen, python)
+				}
+				continue
+			}
+			if py != nil && !verbSeen {
+				clean = false
+				return
+			}
+			if py != nil {
+				python = py
+			}
+			if next {
+				i++
+			}
+		}
+		if !verbSeen {
+			clean = false
+		}
+	}
+	walk(0, false, nil)
+	done := map[string]bool{}
+	for _, r := range found {
+		key := strconv.Itoa(r.at) + " " + strings.Join(r.python, " ")
+		if r.at >= len(rest) || done[key] {
+			continue
+		}
+		// Each reading classifies the rest of the line again, so its length
+		// counts against the step budget, and many readings run it out.
+		if !c.charge(len(rest) - r.at) {
+			break
+		}
+		done[key] = true
+		cmd, python := rest[r.at:], r.python
+		if python == nil && row.pyScripts && cmd[0].literal {
+			w := cmd[0].val
+			if strings.HasSuffix(w, ".py") || strings.HasSuffix(w, ".pyw") || (base == "uv" && w == "-") {
+				python = []string{"python"}
+			}
+		}
+		if python != nil {
+			words := make([]arg, 0, len(python)+len(cmd))
+			for _, w := range python {
+				words = append(words, arg{val: w, literal: true})
+			}
+			cmd = append(words, cmd...)
+		}
+		c.dispatch(cmd, nil, c.child(sc), depth+1, via, in)
+	}
+	return clean
 }
 
 func isPlainWrapper(base string) bool {
@@ -2053,7 +2327,7 @@ func (c *classifier) known(base string) bool {
 // globCouldBe lists what a glob command word could match among gated
 // programs, shells, wrappers, interpreters and listed scripts.
 func (c *classifier) globCouldBe(pattern string) []Kind {
-	pat := foldName(path.Base(pattern))
+	pat := GoPattern(foldName(path.Base(pattern)))
 	match := func(name string) bool {
 		ok, err := path.Match(pat, name)
 		return err != nil || ok
@@ -2361,7 +2635,7 @@ func (c *classifier) scriptOperand(rest []arg, argvW []string, sc *scope, via st
 			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 		}
 	case op.glob && !strings.Contains(op.val, NonLiteral):
-		if could := c.globCouldBe(op.val); len(could) > 0 {
+		if could := c.globCouldBe(op.pattern()); len(could) > 0 {
 			c.unresolved(ReasonGlobWord, []Kind{Script}, argvW, sc, via)
 		}
 	case op.baseLit:
@@ -2513,7 +2787,14 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		v := a.val
 		if v == "--" {
-			i++
+			// -- ends the options, not the operands: timeout -- 1 cmd
+			// still takes 1 as its duration. The word after -- is read as
+			// the command too, as a line missing its operand would have
+			// it.
+			if positional > 0 && i+1 < len(rest) && c.handOn(rest[i+1:]) {
+				c.dispatch(rest[i+1:], nil, sc, depth, via, in)
+			}
+			i += 1 + positional
 			break
 		}
 		if base == "env" && strings.HasPrefix(v, "-") {
@@ -2523,17 +2804,28 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			// takes any unambiguous prefix of a long one (--ch=).
 			sc.markGHMoved()
 		}
-		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
-			name, val, _ := strings.Cut(v, "=")
-			if strings.HasPrefix(name, "BASH_FUNC_") {
-				// bash imports BASH_FUNC_name%%=() { ...; } as a
-				// function that shadows the command name.
+		if row.settings && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
+			if base == "sudo" && strings.HasPrefix(v, "/") {
+				// sudo may run a path holding = as the command rather
+				// than take it as a setting: read it both ways.
+				if !c.handOn(rest[i:]) {
+					return
+				}
+				c.dispatch(rest[i:], nil, c.child(sc), depth, via, in)
+			}
+			c.wrapperSetting(v, sc, depth, via)
+			i++
+			continue
+		}
+		if set, words, ok := setenvValue(base, rest, i); ok {
+			if set.literal && strings.Contains(set.val, "=") {
+				c.wrapperSetting(set.val, sc, depth, via)
+			} else if !set.literal {
+				// A setting whose name can't be read could be any name,
+				// BASH_FUNC_ among them.
 				c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
 			}
-			c.execVar(name, val, wordInfo{literal: a.literal}, sc, depth, via)
-			// env puts the name in the command's environment.
-			sc.exported[name] = true
-			i++
+			i += words
 			continue
 		}
 		envS := base == "env" && len(v) > 1 && v[0] == '-' && v[1] != '-' && strings.IndexByte(v, 'S') > 0 &&
@@ -2610,14 +2902,212 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		}
 		break
 	}
-	if i >= len(rest) {
+	if i >= len(rest) || !c.handOn(rest[i:]) {
 		return
 	}
 	if givesArgv0(base, rest[:i]) {
 		defer func(prev bool) { c.argv0Given = prev }(c.argv0Given)
 		c.argv0Given = true
 	}
+	if base == "sudo" && sudoRunsAShell(rest[:i]) {
+		if text, at, ok := c.sudoShellText(rest[i:]); ok && text != "" {
+			// The shell reads the joined words: read them as it does,
+			// besides as the words they were.
+			c.classifyRejoined(text, at, false, dialectBash, c.child(sc), depth+1, ViaShellText)
+		} else if c.tripped {
+			return
+		}
+	}
+	if base == "run0" && run0RunsAShell(rest[:i]) {
+		// run0 -i joins the words with plain spaces, escaping nothing, as
+		// ssh does: the shell reads ; && | and quotes in them.
+		text, at, ok := c.remoteText(rest[i:])
+		if !ok {
+			return
+		}
+		c.classifyRejoined(text, at, false, dialectBash, c.child(sc), depth+1, ViaShellText)
+	}
 	c.dispatch(rest[i:], nil, sc, depth, via, in)
+}
+
+// run0RunsAShell reports whether run0's options may hold -i (alone or in a
+// cluster) or --via-shell (or a prefix getopt_long takes for it), with which
+// run0 joins the command's words with spaces and hands the string to the
+// user's shell's -c (systemd's EXEC_COMMAND_VIA_SHELL). A word read as
+// holding one when it doesn't only adds a reading.
+func run0RunsAShell(words []arg) bool {
+	for _, a := range words {
+		v := a.val
+		if !a.literal || v == "--" {
+			continue
+		}
+		if strings.HasPrefix(v, "--") {
+			long, _, _ := strings.Cut(v, "=")
+			if len(long) > len("--v") && strings.HasPrefix("--via-shell", long) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(v, "-") {
+			continue // an option's value
+		}
+		for _, r := range v[1:] {
+			if r == 'i' {
+				return true
+			}
+			if strings.ContainsRune("ugD", r) {
+				break // the rest of the word is the option's value
+			}
+		}
+	}
+	return false
+}
+
+// wrapperSetting reads a wrapper's NAME=value setting as env's: the name goes
+// in the command's environment, and a BASH_FUNC_ name defines a function
+// that can shadow the command, so it is unresolved.
+func (c *classifier) wrapperSetting(v string, sc *scope, depth int, via string) {
+	name, val, _ := strings.Cut(v, "=")
+	if strings.HasPrefix(name, "BASH_FUNC_") {
+		// bash imports BASH_FUNC_name%%=() { ...; } as a function that
+		// shadows the command name.
+		c.unresolved(ReasonRunTime, c.catalog(), nil, sc, via)
+	}
+	c.execVar(name, val, wordInfo{literal: true}, sc, depth, via)
+	sc.exported[name] = true
+}
+
+// setenvValue reads systemd-run's -E and --setenv, and run0's --setenv, at
+// rest[i]: the setting they give and how many words the option takes. The
+// value is attached (-ENAME=v, --setenv=NAME=v) or the next word, and
+// getopt_long takes a long option's unambiguous prefix (--set). A value
+// with no = passes the caller's own variable through and sets nothing new.
+// systemdRunValueLetters are systemd-run's short options other than -E that
+// take a value (--unit, --property, --machine, --host, --capsule).
+const systemdRunValueLetters = "upMHC"
+
+func setenvValue(base string, rest []arg, i int) (arg, int, bool) {
+	if base != "systemd-run" && base != "run0" {
+		return arg{}, 0, false
+	}
+	v := rest[i].val
+	long, attached, hasEq := strings.Cut(v, "=")
+	switch {
+	case strings.HasPrefix(v, "--") && len(long) >= len("--set") && strings.HasPrefix("--setenv", long):
+		if hasEq {
+			return arg{val: attached, literal: true}, 1, true
+		}
+	case base == "systemd-run" && len(v) > 1 && v[0] == '-' && v[1] != '-':
+		// -E alone, attached (-ENAME=v) or after flags in a cluster
+		// (-qE), up to a letter that takes the rest as its own value.
+		e := -1
+		for k := 1; k < len(v); k++ {
+			if v[k] == 'E' {
+				e = k
+				break
+			}
+			if strings.IndexByte(systemdRunValueLetters, v[k]) >= 0 {
+				return arg{}, 0, false
+			}
+		}
+		if e < 0 {
+			return arg{}, 0, false
+		}
+		if e+1 < len(v) {
+			return arg{val: v[e+1:], literal: true}, 1, true
+		}
+	default:
+		return arg{}, 0, false
+	}
+	if i+1 >= len(rest) {
+		return arg{val: "", literal: true}, 1, true
+	}
+	return rest[i+1], 2, true
+}
+
+// sudoRunsAShell reports whether sudo's options may hold -s or -i (alone, in
+// a cluster such as -Es, or as --shell, --login or a prefix of either), with
+// which sudo hands the command to a shell's -c as one string. A word read as
+// holding one when it doesn't only adds a reading.
+func sudoRunsAShell(words []arg) bool {
+	for _, a := range words {
+		v := a.val
+		if !a.literal || v == "--" {
+			continue
+		}
+		if strings.HasPrefix(v, "--") {
+			long, _, _ := strings.Cut(v, "=")
+			if len(long) > 2 && (strings.HasPrefix("--shell", long) || strings.HasPrefix("--login", long)) {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(v, "-") {
+			continue // a setting, or an option's value
+		}
+		for _, r := range v[1:] {
+			if r == 's' || r == 'i' {
+				return true
+			}
+			if strings.ContainsRune("ugCDhprtUT", r) {
+				break // the rest of the word is the option's value
+			}
+		}
+	}
+	return false
+}
+
+// sudoShellText is the string sudo -s or -i gives the shell's -c, when the
+// words hold something the shell reads apart from the words themselves: a $,
+// which sudo leaves for the shell to expand, a newline, which its backslash
+// turns into a line continuation, or an empty word, which leaves only its
+// space. Every other byte that isn't a
+// letter, a digit, _ or - gets a backslash, so with neither the shell reads
+// back the same words and the text is empty. A run-time part goes out as an
+// unquoted expansion of runTimeVar, as in remoteText.
+func (c *classifier) sudoShellText(cmd []arg) (out string, at []int, ok bool) {
+	special := false
+	for _, a := range cmd {
+		// An empty word adds nothing to the string but its space, so the
+		// shell's first word can be a later one.
+		if a.literal && a.val == "" || strings.ContainsAny(strings.ReplaceAll(a.val, NonLiteral, ""), "$\n") {
+			special = true
+			break
+		}
+	}
+	if !special {
+		return "", nil, true
+	}
+	expansion := "${" + runTimeVar + "}"
+	dollar := strings.IndexByte(expansion, '$')
+	n := 0
+	for _, a := range cmd {
+		n += 1 + 2*len(a.val) + strings.Count(a.val, NonLiteral)*len(expansion)
+	}
+	if !c.grow(0, n) {
+		return "", nil, false
+	}
+	var b strings.Builder
+	b.Grow(n)
+	for i, a := range cmd {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		for k, piece := range strings.Split(a.val, NonLiteral) {
+			if k > 0 {
+				at = append(at, b.Len()+dollar)
+				b.WriteString(expansion)
+			}
+			for j := 0; j < len(piece); j++ {
+				ch := piece[j]
+				if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '$') {
+					b.WriteByte('\\')
+				}
+				b.WriteByte(ch)
+			}
+		}
+	}
+	return b.String(), at, true
 }
 
 // givesArgv0 reports whether exec's or env's words before the command may
@@ -2807,6 +3297,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				}
 			}
 		}
+		if !c.handOn(cmd) {
+			return
+		}
 		c.dispatch(cmd, nil, sc, depth, via, &stdin{literal: false})
 		// The names a find on the left of the pipe prints are under the
 		// paths it searches, so a command that writes the names it reads
@@ -2912,7 +3405,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						cmd[k].last = rest[j].val == "+" && k == len(cmd)-1
 					}
 				}
-				if len(cmd) > 0 {
+				if len(cmd) > 0 && c.handOn(cmd) {
 					c.dispatch(cmd, nil, sc, depth, via, nil)
 					if c.matchWritten(probe, sc, depth, via) {
 						writes = true
@@ -2950,7 +3443,7 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 						cmd = append(cmd, a)
 					}
 				}
-				if len(cmd) > 0 {
+				if len(cmd) > 0 && c.handOn(cmd) {
 					c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
 				}
 				return
@@ -3580,7 +4073,9 @@ var matchArg = arg{val: findMatch, literal: true, base: findMatch, baseLit: true
 // shell's -c text reading its positional parameters, rsync and sed -i all
 // count the same way.
 func (c *classifier) matchWritten(cmd []arg, sc *scope, depth int, via string) bool {
-	if len(cmd) == 0 {
+	// The probe classifies the command again, so it counts as handing it
+	// on: find -exec find -exec ... reads each tail twice.
+	if len(cmd) == 0 || !c.handOn(cmd) {
 		return false
 	}
 	return c.probeWrites(func(sub *classifier) {
@@ -4529,6 +5024,50 @@ readings:
 	return cmds, guessed
 }
 
+// bsdScriptCommand returns where the command BSD script runs starts in
+// script [-adeFfkpqrw] [-t time] [-T fmt] [file [command ...]], or 0 when
+// the words hold none. util-linux script runs a command only after -- or
+// from -c, both read on their own, so a line read this way that is
+// util-linux script's only adds a reading: a long option is skipped as a
+// flag. A -c in a cluster (util-linux script's, which BSD script refuses)
+// means there is none.
+func bsdScriptCommand(rest []arg) int {
+	i := 0
+	for i < len(rest) {
+		v := rest[i].val
+		if !rest[i].literal || v == "-" || !strings.HasPrefix(v, "-") {
+			break
+		}
+		if v == "--" {
+			i++
+			break
+		}
+		if strings.HasPrefix(v, "--") {
+			i++
+			continue
+		}
+		for k := 1; k < len(v); k++ {
+			if v[k] == 'c' {
+				return 0
+			}
+			if v[k] == 't' || v[k] == 'T' {
+				// -t and -T take a value: the rest of the cluster, or
+				// the next word.
+				if k == len(v)-1 {
+					i++
+				}
+				break
+			}
+		}
+		i++
+	}
+	// rest[i] is the file; the command follows it.
+	if i+1 >= len(rest) {
+		return 0
+	}
+	return i + 1
+}
+
 // shellTextWrapper handles watch, script -c, su -c, tmux and at/batch.
 func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
 	switch base {
@@ -4543,6 +5082,21 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 		}
 		c.joinedText(rest[min(i, len(rest)):], argvW, sc, depth, ViaShellText)
 	case "script", "su":
+		if base == "script" {
+			// util-linux script: script [options] [file] [-- command]. It
+			// finds the first -- before reading its options, and joins the
+			// words after it with spaces for sh -c.
+			for k, a := range rest {
+				if a.literal && a.val == "--" {
+					if k+1 < len(rest) && c.handOn(rest[k+1:]) {
+						if text, ok := c.literalText(rest[k+1:], " ", argvW, sc, ViaShellText); ok {
+							c.exactShellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
+						}
+					}
+					break
+				}
+			}
+		}
 		for i, a := range rest {
 			// -c alone or in a cluster (script -qc, su -lc).
 			isC := a.val == "-c" || a.val == "--command" ||
@@ -4564,17 +5118,17 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 			} else {
 				c.shellTextArg(text, sc, depth, ViaShellText)
 			}
-			return
+			if at := bsdScriptCommand(rest); base != "script" || at == 0 || i < at {
+				return
+			}
+			// A -c among the words BSD script runs as the command (cp -c)
+			// is that command's: read the command too.
+			break
 		}
-		if base == "script" && len(rest) >= 2 && !strings.HasPrefix(rest[len(rest)-2].val, "-") {
-			// BSD script: script [-q] file command...
-			for i := 0; i < len(rest); i++ {
-				if !strings.HasPrefix(rest[i].val, "-") {
-					if i+1 < len(rest) {
-						c.dispatch(rest[i+1:], nil, sc, depth, via, nil)
-					}
-					return
-				}
+		if base == "script" {
+			// BSD script: script [options] [file [command ...]].
+			if at := bsdScriptCommand(rest); at > 0 && c.handOn(rest[at:]) {
+				c.dispatch(rest[at:], nil, sc, depth, via, nil)
 			}
 		}
 	case "tmux":

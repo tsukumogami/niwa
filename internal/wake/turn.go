@@ -18,6 +18,22 @@ var nameShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$`)
 // counted instead, so nothing the waits command printed reaches the session
 // unchecked. Each need item adds a line saying the need is settled.
 func TurnText(waitID string, met []Item) string {
+	header, needs := TurnHeader(waitID, met)
+	var b strings.Builder
+	b.WriteString(header)
+	for _, n := range needs {
+		fmt.Fprintf(&b, "\nNeed %s is settled.", n)
+	}
+	if len(needs) > 0 {
+		b.WriteString("\nRead its answer the way you read your own needs before you go on.")
+	}
+	return b.String()
+}
+
+// TurnHeader is the first two lines of TurnText for waitID and met, with no
+// trailing line break, and the need identities of the met need items it
+// shows, in order: the needs TurnText says are settled.
+func TurnHeader(waitID string, met []Item) (string, []string) {
 	if !ValidWaitID(waitID) {
 		waitID = "(unnamed)"
 	}
@@ -41,15 +57,7 @@ func TurnText(waitID string, met []Item) string {
 		}
 		shown = append(shown, fmt.Sprintf("%d %s met", unshown, word))
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "niwa wake: wait %s has a met item.\nMet: %s", waitID, strings.Join(shown, ", "))
-	for _, n := range needs {
-		fmt.Fprintf(&b, "\nNeed %s is settled.", n)
-	}
-	if len(needs) > 0 {
-		b.WriteString("\nRead its answer the way you read your own needs before you go on.")
-	}
-	return b.String()
+	return fmt.Sprintf("niwa wake: wait %s has a met item.\nMet: %s", waitID, strings.Join(shown, ", ")), needs
 }
 
 // itemLabel is an item's kind and target, or false when its target fails a

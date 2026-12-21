@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -28,7 +29,7 @@ func TestStagedRecord_OrderFieldsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadStagedRecord: %v", err)
 	}
-	if got != rec {
+	if !reflect.DeepEqual(got, rec) {
 		t.Fatalf("round trip mismatch: got %+v want %+v", got, rec)
 	}
 }

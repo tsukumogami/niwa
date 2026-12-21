@@ -1,3 +1,3 @@
-claude attach 6a7b8c9d
-claude logs 6a7b8c9d
-claude stop 6a7b8c9d
+claude attach 6a7b8c9d  # for a person at a terminal; a session uses the niwa lines below
+niwa sessions 6a7b8c9d --last-message
+niwa stop 6a7b8c9d

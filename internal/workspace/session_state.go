@@ -399,6 +399,9 @@ func readSessionStateFile(root, sessionID string) (SessionState, string, error) 
 	if err != nil {
 		return SessionState{}, "", err
 	}
+	if err := checkLaunchStore(root, SessionStateDirName); err != nil {
+		return SessionState{}, "", err
+	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return SessionState{}, "", err
@@ -745,13 +748,8 @@ func lockSessionState(ctx context.Context, root, sessionID, holder string) (func
 	if err != nil {
 		return nil, err
 	}
-	for _, dir := range []string{LaunchDir(root), SessionStateDir(root)} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("creating the session-state store: %w", err)
-		}
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return nil, fmt.Errorf("securing the session-state store: %w", err)
-		}
+	if err := prepareLaunchStore(root, SessionStateDirName); err != nil {
+		return nil, err
 	}
 	release, err := filelock.WaitFileLock(ctx, lockPath, holder, sessionStateLockTimeout)
 	if err != nil {
@@ -852,10 +850,15 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 // RemoveSessionState removes sessionID's state file, its lock file and its
 // wake-authority marker (MarkWakeAuthority), for a session that was reaped
 // or destroyed. A file that is already gone is no error, and a symlink in
-// any of those places is removed, never followed.
+// any of those places is removed, never followed. A session-state store that
+// is a symlink, isn't a directory or belongs to another user is an error,
+// and nothing is removed.
 func RemoveSessionState(root, sessionID string) error {
 	path, err := SessionStatePath(root, sessionID)
 	if err != nil {
+		return err
+	}
+	if err := checkLaunchStore(root, SessionStateDirName); err != nil {
 		return err
 	}
 	lockPath, err := sessionStateLockPath(root, sessionID)

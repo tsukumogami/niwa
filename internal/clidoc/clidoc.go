@@ -192,15 +192,39 @@ var StalePassagesAboutReviews = []string{
 // gives.
 const (
 	ReviewNeedNone        = "none"
+	ReviewNeedOpen        = "open"
 	ReviewNeedUnavailable = "unavailable"
 
 	ReviewNeedReasonKotoVersion = "koto-version"
 	ReviewNeedReasonNoSessionID = "no-session-id"
+	// The reasons a failed attempt on the review's koto anchor gives.
+	ReviewNeedReasonAnchorForeign  = "anchor-foreign"
+	ReviewNeedReasonInvalidRecord  = "invalid-record"
+	ReviewNeedReasonTooManyNeeds   = "too-many-needs"
+	ReviewNeedReasonRaiseFailed    = "raise-failed"
+	ReviewNeedReasonWithdrawFailed = "withdraw-failed"
+	ReviewNeedReasonWaitFailed     = "wait-failed"
+	ReviewNeedReasonClearFailed    = "clear-failed"
 	// ReviewNeedReasonUnknown: the record holds an unavailable need with a
 	// reason this niwa doesn't know, so the row says the reason is unknown
 	// rather than print the record's word or none.
 	ReviewNeedReasonUnknown = "unknown"
 )
+
+// ReviewNeeds lists every word a review row's need takes, the page test's
+// reference.
+func ReviewNeeds() []string {
+	return []string{ReviewNeedNone, ReviewNeedOpen, ReviewNeedUnavailable}
+}
+
+// ReviewNeedReasons lists every reason an unavailable need gives, the page
+// test's reference.
+func ReviewNeedReasons() []string {
+	return []string{ReviewNeedReasonKotoVersion, ReviewNeedReasonNoSessionID, ReviewNeedReasonAnchorForeign,
+		ReviewNeedReasonInvalidRecord, ReviewNeedReasonTooManyNeeds, ReviewNeedReasonRaiseFailed,
+		ReviewNeedReasonWithdrawFailed, ReviewNeedReasonWaitFailed, ReviewNeedReasonClearFailed,
+		ReviewNeedReasonUnknown}
+}
 
 // Review is the review object of a niwa.session.list/v1 row whose
 // session_role is pr-reviewer. Every member is read from the review's staged
@@ -222,6 +246,9 @@ type Review struct {
 	DraftUnreadable bool   `json:"draft_unreadable,omitempty"`
 	Need            string `json:"need"`
 	NeedReason      string `json:"need_reason,omitempty"`
+	// Note says a person's answer to a need hasn't reached the review and
+	// how to pass it on; empty when there is nothing to say.
+	Note string `json:"note,omitempty"`
 }
 
 // WatchDraft is the niwa.watch.draft/v1 document: one review's draft and the
@@ -263,7 +290,9 @@ type WatchReview struct {
 	Body             string          `json:"body"`
 	Comments         []ReviewComment `json:"comments"`
 	Digest           string          `json:"digest"`
-	CapturedAt       string          `json:"captured_at"`
+	// Check lists what in the text does more on GitHub than its words show.
+	Check      ReviewCheck `json:"check"`
+	CapturedAt string      `json:"captured_at"`
 	// InstanceDraft is one of the InstanceDraft words.
 	InstanceDraft string        `json:"instance_draft"`
 	ReviewNeed    ReviewNeed    `json:"review_need"`
@@ -279,6 +308,59 @@ type ReviewComment struct {
 	StartLine *int    `json:"start_line"`
 	StartSide *string `json:"start_side"`
 	Body      string  `json:"body"`
+}
+
+// ReviewCheck is the "check before sending" block of a captured draft. Every
+// string in it is built by niwa from a narrow pattern, never copied from the
+// text, so it is safe to show as it is. Each list is an empty array when
+// there is nothing of its kind.
+type ReviewCheck struct {
+	Links         []ReviewCheckLink    `json:"links"`
+	Mentions      []ReviewCheckName    `json:"mentions"`
+	References    []ReviewCheckName    `json:"references"`
+	Hidden        []ReviewCheckHidden  `json:"hidden"`
+	Suggestions   []ReviewCheckPlace   `json:"suggestions"`
+	SlashCommands []ReviewCheckName    `json:"slash_commands"`
+	HighEntropy   []ReviewCheckEntropy `json:"high_entropy"`
+	// ConfirmEntropy is true when HighEntropy lists anything.
+	ConfirmEntropy bool `json:"confirm_entropy"`
+}
+
+// ReviewCheckPlace names where an item is: Where is "body" or
+// "comments[<i>]", and Line counts from 1.
+type ReviewCheckPlace struct {
+	Where string `json:"where"`
+	Line  int    `json:"line"`
+}
+
+// ReviewCheckLink is a link or an image: Kind is "link" or "image", and Host
+// the host in ASCII, empty when niwa can't read one it can show.
+type ReviewCheckLink struct {
+	ReviewCheckPlace
+	Kind string `json:"kind"`
+	Host string `json:"host"`
+}
+
+// ReviewCheckName is a mention, a cross-reference or a slash command.
+type ReviewCheckName struct {
+	ReviewCheckPlace
+	Name string `json:"name"`
+	Team bool   `json:"team,omitempty"`
+}
+
+// ReviewCheckHidden is a block GitHub would hide: Kind is "html-comment",
+// "details" or "link-definition".
+type ReviewCheckHidden struct {
+	ReviewCheckPlace
+	Kind string `json:"kind"`
+}
+
+// ReviewCheckEntropy is a long high-entropy run, named by where it starts and
+// how long it is, never by its characters.
+type ReviewCheckEntropy struct {
+	ReviewCheckPlace
+	Column int `json:"column"`
+	Length int `json:"length"`
 }
 
 // ReviewNeed is the state of the need the review raised.
@@ -373,6 +455,10 @@ type HeldForPerson struct {
 	SetAt       string                   `json:"set_at,omitempty"`
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 	Unreadable  bool                     `json:"unreadable,omitempty"`
+	// Refused, with Unreadable, is the launch store's refusal when niwa
+	// won't read the directory a hold would be in. It is for text lines
+	// only and isn't part of the document.
+	Refused string `json:"-"`
 }
 
 // The words a session's mode fact takes. SetBy is who set the current mode:
@@ -820,7 +906,9 @@ const (
 // words Left holds.
 const (
 	DiscardStepChecks      = "checks"
+	DiscardStepNeeds       = "needs"
 	DiscardStepMarkHandled = "mark-handled"
+	DiscardStepWait        = "wait"
 	DiscardStepSession     = "session"
 	DiscardStepInstance    = "instance"
 	DiscardStepMapping     = "mapping"
@@ -829,8 +917,8 @@ const (
 
 // WatchDiscardSteps returns a discard's steps in the order they run.
 func WatchDiscardSteps() []string {
-	return []string{DiscardStepChecks, DiscardStepMarkHandled, DiscardStepSession,
-		DiscardStepInstance, DiscardStepMapping, DiscardStepRecord}
+	return []string{DiscardStepChecks, DiscardStepNeeds, DiscardStepMarkHandled, DiscardStepWait,
+		DiscardStepSession, DiscardStepInstance, DiscardStepMapping, DiscardStepRecord}
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping

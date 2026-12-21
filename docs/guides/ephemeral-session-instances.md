@@ -439,18 +439,33 @@ instance: an entry that can't be opened, won't decode, records no `sessionId`
 or names another session, and a jobs directory that is missing, isn't a
 directory, is a symlink, isn't yours, or is writable by everyone or by a
 group that isn't your private one (or whose members can't be read), including one
-someone deleted by hand. The kept line names the directory and what is wrong
-with it, with the ways out: fix it or set `CLAUDE_CONFIG_DIR` to the
-directory Claude Code uses, or run `niwa destroy <name>` for an instance you
-know is finished, which doesn't wait on this reading. For a mode fault the
-`chmod go-w` or `chmod g-w` that clears it, with the directory's path, comes
-right after the fault, and the explanation (which group, or what couldn't be
-read) goes last, so the line keeps the command when it's cut at 200
-characters:
+someone deleted by hand. For a jobs directory fault, the kept line gives what
+is wrong and the directory's path first, then the ways out: fix it, set
+`CLAUDE_CONFIG_DIR` to the directory Claude Code uses, or run
+`niwa destroy <name>` for an instance you know is finished, which doesn't wait
+on this reading. The explanation goes last. The kept line cuts the reason at
+200 characters, marking the cut with `...`. For every fault but a mode
+fault, a jobs directory of ordinary length keeps the fault, the path and the
+ways out whole, and only the explanation is cut. A mode fault's line is
+longer, since its fix names the `chmod` with the path: it always keeps the
+fault and the `chmod` fix, but with a path past about 30 characters the cut
+can take the end of the destroy hint. A directory that is missing, isn't a directory, is a
+symlink or isn't yours names the path with the fault. As printed:
 
 ```
-Claude Code's jobs directory is writable by its group 1000; fix it with chmod g-w /home/a/.claude/jobs, set CLAUDE_CONFIG_DIR to the directory Claude Code uses, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was deleted (group 1000 isn't the user's private group)
+Claude Code's jobs directory /home/a/.claude/jobs isn't yours; fix it, set CLAUDE_CONFIG_DIR, or run niwa destroy <name> if the instance is finished; niwa can't tell whether the claude session was ...
 ```
+
+A mode fault names the `chmod go-w` or `chmod g-w` that clears it, with the
+path, right after the fault, and the explanation (which group, or what
+couldn't be read) goes last, where the cut takes it first. As printed:
+
+```
+Claude Code's jobs directory is writable by its group 1000; fix it with chmod g-w /home/a/.claude/jobs, set CLAUDE_CONFIG_DIR, or run niwa destroy <name> if the instance is finished; niwa can't tel...
+```
+
+A jobs directory deep enough that the line can't hold the ways out still
+shows the fault and the path, so the line says what to look at.
 
 This is the whole rule: **entry present = live, entry gone = deleted.** Job-entry
 presence is a faithful proxy for "the session still exists in the Agent View,"
@@ -546,7 +561,9 @@ keeps the unit for any of these:
   activity it can't read keeps nothing.
 - **A record niwa can't read.** A mode record or wait record that's there
   but can't be read keeps the unit. That keep has no date and is due at
-  once.
+  once. When niwa won't read the directory a wait record would be in, as
+  when the launch store's `held` directory is a symbolic link, the line
+  names the directory and how to clear it.
 
 Each keep prints as its own line, after whatever check kept the unit first,
 one per session in session-id order:
@@ -557,6 +574,7 @@ niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waits on koto (w-0123456789ab); look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read: /home/a/ws/.niwa-launch/held is a symbolic link, and niwa won't read or write through it; remove the link, and niwa makes a private directory there on its next write; no date to look again, due
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its koto wait can't be read (the waits command timed out after 5s); look again 2026-12-18T13:00:00Z
 ```
 

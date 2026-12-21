@@ -178,7 +178,7 @@ Feature: niwa watch discard removes one staged review by name
     Then the exit code is 1
     And the output contains "its record holds no session id"
     And the output contains "no unpushed work found there"
-    And the output contains "remove that session in claude agents, then run discard again"
+    And the output contains "remove that session in Claude Code's agent view, then run discard again"
     And the noted review is whole
     Given the noted review's session was removed in claude agents
     When I discard the noted review by its handle

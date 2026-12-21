@@ -19,7 +19,7 @@ Feature: destroy, resume and reset keep a session's authority and its history
   Scenario: a destroyed worker resumed with a prompt gets its widened authority and one pending notice back
     Given the retask worker is busy mid-turn
     When I run the change "niwa authority change --session {session} --add close-issue" at a terminal
-    Then the exit code is 0
+    Then the exit code is 9
     And the output contains "notice pending: busy"
     And the worker's authority record owes 1 notice
     Given the retask worker ends its turn and its job entry is gone

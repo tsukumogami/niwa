@@ -442,7 +442,8 @@ func TestContinueReview_DigestRefusalText(t *testing.T) {
 		strconv.Quote("CLAUDE.md"),
 		"changed since the review was staged",
 		"niwa apply",
-		"claude rm " + watchCharShortID,
+		dismissReviewHint(f.loadRecord(t)),
+		freshReviewAfterDiscard,
 	} {
 		if !strings.Contains(line, want) {
 			t.Errorf("defer line lacks %q:\n%s", want, line)
@@ -492,7 +493,7 @@ func TestContinueReview_MissingDigestDefers(t *testing.T) {
 	// continueReview directly.
 	out, _, err := f.run(t)
 	line := f.assertGateRefused(t, out, err, watchDeferMissingDigest, before)
-	if !strings.Contains(line, "claude rm "+watchCharShortID) {
+	if !strings.Contains(line, dismissReviewHint(rec)) {
 		t.Errorf("defer line lacks the recovery:\n%s", line)
 	}
 

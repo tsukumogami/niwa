@@ -54,12 +54,33 @@ const (
 	// around it that a role could lift without it, so its reason says to
 	// remove the space.
 	ReasonPathSpace = "path-space"
+	// ReasonHomeUnread: a write to a path named like GNU parallel's
+	// configuration when neither the hook's home nor the account's home can
+	// be read, so the gate can't tell whether it is parallel's own.
+	ReasonHomeUnread = "home-unread"
+	// ReasonTildeUnexpanded marks an edit tool's gate-write whose path
+	// starts with a ~ prefix the gate can't expand (no absolute HOME, an
+	// unknown user, ~+ or ~-), so its reason says the path may be
+	// protected rather than that it is.
+	ReasonTildeUnexpanded = "tilde-unexpanded"
+	// ReasonSessionEnv marks a gate-write whose target is in Claude Code's
+	// session-env directory, so its reason names those scripts.
+	ReasonSessionEnv = "session-env"
+	// ReasonSessionRecords marks a gate-write whose target is in Claude
+	// Code's sessions directory, so its reason names those records.
+	ReasonSessionRecords = "session-records"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
 	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
+	// reasonSessionEnvWrite and reasonSessionRecordWrite are for a target in
+	// Claude Code's session-env or sessions directory, under home's .claude,
+	// the account home's or CLAUDE_CONFIG_DIR. Neither is the gate's own,
+	// and nothing lifts either.
+	reasonSessionEnvWrite    = "gate-write: a write to Claude Code's session-env directory, whose scripts Claude Code sources before each Bash command, so a write there would change how a later command runs after the gate decided it; only Claude Code writes there, and no role lifts it"
+	reasonSessionRecordWrite = "gate-write: a write to Claude Code's per-process session records (its sessions directory), which niwa reads to place a caller, so a planted record could name another session; only Claude Code writes them, and no role lifts it"
 	// reasonParallelConfig covers a target that is parallel's configuration
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
@@ -84,6 +105,9 @@ const (
 	// removal or rename call that names a path which is or holds the gate's
 	// own files.
 	reasonGateWriteInterpreterRemoval = "gate-write: interpreter code makes a removal or rename call and names a path that is or holds the gate's own files; nothing lifts that: run the removal as its own Bash rm or mv, or check the directory with test -d or ls"
+	// reasonGateWriteTilde is for an edit tool's path whose ~ prefix the
+	// gate can't expand.
+	reasonGateWriteTilde = "gate-write: niwa can't expand this ~ prefix, so the path may name the gate's own files, and no role lifts that; write the path out in full, or, for ~/, set HOME in the session's launch environment"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
@@ -153,6 +177,7 @@ var rewriteHints = map[string]string{
 	ReasonRef:                        "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                  "use a tool the gate lists",
 	ReasonRunLookup:                  "retry once gh can read the workflow from GitHub",
+	ReasonHomeUnread:                 "neither HOME nor the account's home can be read, so this may be GNU parallel's configuration; set HOME in the session's launch environment",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is

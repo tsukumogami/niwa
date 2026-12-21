@@ -261,9 +261,9 @@ func TestReviewFactsApply(t *testing.T) {
 			state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
-			name:  "finished draft, new koto: none",
+			name:  "finished draft, new koto: a need is raised",
 			draft: "LGTM", draftTime: after, job: "idle", kotoOK: true,
-			drafted: reviewRowHeadA, headCommit: reviewRowHeadA, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+			drafted: reviewRowHeadA, headCommit: reviewRowHeadA, need: watch.NeedOpen, state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
 			name:  "draft but session working: none",
@@ -282,7 +282,7 @@ func TestReviewFactsApply(t *testing.T) {
 				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
 			},
 			draft: "LGTM again", draftTime: after, job: "idle", kotoOK: true,
-			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedOpen, state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
 			name: "the draft the delivery found, untouched: drafted stays, row stale",
@@ -302,7 +302,7 @@ func TestReviewFactsApply(t *testing.T) {
 				r.DeliveredDraftDigest = digestOf("LGTM")
 			},
 			draft: "LGTM, and the new commit too", draftTime: delivered, job: "idle", kotoOK: true,
-			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedOpen, state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
 			name: "a first draft where the delivery found none: drafted moves",
@@ -311,7 +311,7 @@ func TestReviewFactsApply(t *testing.T) {
 				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
 			},
 			draft: "LGTM", draftTime: before, job: "idle", kotoOK: true,
-			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedOpen, state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
 			name: "same bytes rewritten after the delivery: drafted moves",
@@ -321,7 +321,7 @@ func TestReviewFactsApply(t *testing.T) {
 				r.DeliveredDraftDigest = digestOf("LGTM")
 			},
 			draft: "LGTM", draftTime: after, job: "idle", kotoOK: true,
-			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedOpen, state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
 			name: "same bytes in the delivery's own instant: drafted stays, row stale",
@@ -358,6 +358,7 @@ func TestReviewFactsApply(t *testing.T) {
 			jobsDir, inst := t.TempDir(), t.TempDir()
 			kotoCalls := stubReviewKoto(t, tc.kotoOK)
 			stubReviewListing(t, &removal.Listing{Err: os.ErrInvalid})
+			stubNeedKoto(t, newFakeKoto(t).run)
 			rec := reviewRowRecord(inst)
 			if tc.mutate != nil {
 				tc.mutate(&rec)

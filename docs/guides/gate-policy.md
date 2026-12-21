@@ -86,7 +86,32 @@ How the entries match:
 
 - A command rule's words match whole, with case folded (only `gh` and `git`
   subcommand words compare exactly), against the command after wrappers such
-  as `env`, `nice` or `timeout` are stripped. A last word ending in `.`
+  as `env`, `nice` or `timeout` are stripped. The `NAME=value` settings
+  `env` and `sudo` take among their options are read as settings, so the
+  command after them is the one matched, and a name such as `HOME`, `PATH`
+  or `GH_REPO` counts the same behind either; after `sudo --` such a word is
+  the command's name, as sudo reads it. After `sudo`, such a word that
+  starts with `/` is also read as the command, since sudo may run a path
+  holding `=` (`sudo /opt/a=b/tool`). A setting given through `systemd-run
+  -E` (alone, attached, or at the end of a cluster such as `-qE`) or
+  `--setenv`, or `run0 --setenv`, counts as one after `env` does, and a
+  setting whose name isn't literal could be any name, as after `env`. With
+  `sudo -s` or `-i`, sudo joins the command's words for the shell's `-c`,
+  escaping everything but letters, digits, `_`, `-` and `$`; when the words
+  hold a `$`, a newline or an empty word, the joined text is also read as
+  that shell reads it. So `sudo -s '' gh pr merge 1` counts as the merge,
+  and `sudo -s '$SHELL' -c 'gh pr merge 1'` counts as a line that could run
+  anything, since `$SHELL` is known only at run time. A `$` in a plain
+  argument still gets nothing (`sudo -s echo '$HOME'`), but one that lands
+  in the command's name or in code another program runs is refused even
+  when the line is harmless: `sudo -s 'ls $HOME'`, `sudo -i 'echo $HOME'`,
+  `sudo -s bash -c 'echo $HOME'`, `sudo -s awk '{print $1}' f`. Dropping
+  `-s` or `-i` reads the words as words again.
+  With `run0 -i` or `--via-shell`, run0 joins the words with plain spaces
+  and escapes nothing, so the joined text is always read as the shell reads
+  it too: `run0 -i echo x ';' gh pr merge 1` counts as the merge.
+  sudo's `-h` takes a host only attached (`-h<host>`); alone it never takes
+  the next word. A last word ending in `.`
   matches any word with that prefix, so `git config alias.` matches
   `git config alias.m ...`. A rule that matches only through a word the
   shell may expand to file names is treated as unresolved.
@@ -533,8 +558,8 @@ The gate knows the place of an absolute directory, and of a relative one only
 while nothing but plain `cd <dir>`s have moved the line. After `cd -P`, `pushd`,
 `popd` or `cd -`, with an option of parallel's that may move the jobs (`--wd`
 and its other names, `-S`, `--profile`), or behind a program that may run its
-command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `git`,
-and any program the gate doesn't know), the name counts as the input. Write the
+command in another directory (`env`, `sudo`, `unshare`, `systemd-run`, `run0`,
+`git`, and any program the gate doesn't know), the name counts as the input. Write the
 directory as an absolute path there, with a suffix after the name, since a
 copy under the input's own name counts only where parallel runs `cp` itself.
 It counts as the input too when the path after the name goes back up
@@ -558,7 +583,22 @@ input. So do a name after a prefix (`out/x-{/}`) and `--plus`'s strings
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
-in `x authority bind-$X` or `x authority $X`, is denied. The word check
+in `x authority bind-$X` or `x authority $X`, is denied. A glob operand that
+could match `authority` (`[!.]*`, `a*`) counts as it only where its words
+could run: not on a line whose program is one of a few that run nothing
+they're given, whatever options a glob turns out to be (`cp`, `mv`, `rm`,
+`ln`, `ls`, `cat`, `grep`, `head`, `tail`, `diff`, `echo` to the terminal
+and the like), on a line of nothing but such programs as plain commands.
+A line that sets `PATH`, zsh's `path` or any other variable (in front of
+the command or as a statement of its own, `export PATH=.` included),
+defines a function, writes to a process substitution (`> >(sh)`) or starts
+a coprocess isn't quiet, nor is one with any other command on it. So
+`cp [!.]* "$dest"` isn't denied, while `./run [!.]* "$d"`,
+`rsync -a [!.]* "$d"` (a glob can expand to a file named `-e`),
+`PATH=. cp [!.]* "$d"`, `ls -d [!.]* "$x" > >(sh)` and
+`ls -d [!.]* "$x" | sh` are, and the reason names the fix: start the glob
+with `./` (`./[!.]*`), which can be neither `authority` nor an option.
+The word check
 denies any line holding `bind-root` as a whole word in any case, which
 catches wrappers the classifier doesn't see through (`script`, `timeout`,
 `setsid`, `stdbuf`), and any line where `authority` is followed by a word
@@ -914,13 +954,22 @@ home from the user database, when that differs, stays refused, and so do
 entry's `parallel/` and an `$XDG_CONFIG_HOME/parallel/` outside home. No part
 of the path below the home directory may be a symbolic link, so a link that
 leads out of the entry is refused, as is everything under `~/.parallel` when
-`~/.parallel` itself is a link (as a dotfiles manager makes it). A directory
+`~/.parallel` itself is a link (as a dotfiles manager makes it). The same
+holds for `~/.config`: when it is a link into a dotfiles checkout, nothing
+under `~/.config/parallel/` is ever lifted, whatever the role's entries say,
+since the write would land in that checkout rather than under home.
+`~/.parallel/` and `~/.parallelrc` are unaffected by a linked `~/.config`; to
+let a role set parallel up in that layout, give it those paths instead, or
+change `~/.config/parallel/` from a terminal. A directory
 holding a protected name, a link or a hard link to another protected file,
 a hard link to one, a glob and a path with a `..` are refused as for
 repository entries. The forms that lift are the same: the edit tools given the
-full path (a path starting with `~` isn't lifted), or one Bash write from the
-table above as its own call, where `~/.parallelrc` and a `cd` into the home
-directory are read as the shell reads them. `niwa gate explain` reports a
+full path, or one Bash write from the table above as its own call, where
+`~/.parallelrc` and a `cd` into the home directory are read as the shell reads
+them. An edit tool given a path starting with `~` isn't lifted, since the tool
+may take the `~` literally; when the path written in full could be lifted, the
+refusal says `a path starting with ~ (write it in full) stops a role's lift`
+and names the edit tools with the full path. `niwa gate explain` reports a
 lifted write as `none` with rule `role:<name>` and a reason naming the entry,
 and the verdict log records it.
 
@@ -1178,6 +1227,16 @@ shows the operation's reason as `parallel-config`. The `PARALLEL_HOME`, `XDG_CON
 with, which is the session's. A value that a later command sets for itself and the hook
 never sees names a directory this list doesn't hold.
 
+The paths under home come from the hook's `HOME` and the account's home in
+the user database. When neither can be read, the gate can't place them, so a
+write to any path named like them (a `.parallel` or `.config/parallel`
+directory or what's in one, or a `.parallelrc`) is unresolved, through Bash
+or an edit tool, with the reason `home-unread` and a hint to set `HOME` in
+the session's launch environment (the session can't set it for itself). As
+for any unresolved operation, a dispatched session is refused and one no
+dispatch started is asked. Parallel's `will-cite` marker and its working
+directories stay free.
+
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
 them, so a session may write them. The directory itself, and everything else
@@ -1193,6 +1252,24 @@ own, and `niwa gate explain` shows the operation's reason as `wake-files`.
 Only niwa writes them: a session that could write the switch would turn the
 wake pass on without the person's confirmation, and one that could write a
 record could mark a wait woken or held.
+
+A write under Claude Code's `session-env/` or `sessions/` directory (under
+`~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's `.claude/`) is
+`gate-write` too, but neither directory is the gate's, so its reason says
+what the file is: the scripts Claude Code sources before each Bash command,
+or the per-process session records niwa reads to place a caller. `niwa gate
+explain` shows the operation's reason as `session-env` or `session-records`.
+Only Claude Code writes them, and no role lifts a write there. A glob target
+gets the same reason when every match lies in one of the two directories
+(`rm -f ~/.claude/sessions/*.json`). If any match lies outside that one
+directory, whether in the other one or anywhere else, or the glob reaches past
+the glob limit, it keeps the gate's own reason. Interpreter code naming one of
+these paths keeps its own reason. Making a directory there (`mkdir`,
+`mkdir -p`) is allowed, as `mkdir` is everywhere: an empty directory holds no
+script to source and no record to read, a write into it is refused on its own,
+and refusing the `mkdir` would need a lift that nothing else here has. A
+target built from a variable (`> "$D/x.sh"`) isn't seen here either, as for
+every protected path.
 
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
@@ -1279,7 +1356,11 @@ Some examples, not a full list:
 - one in an alias.
 
 The gate expands a glob a command writes through and checks each match, up to
-1,000 matches and 10,000 directory entries. A glob past that is refused, since
+1,000 matches and 10,000 directory entries. A redirect's glob target
+(`> ~/.claude/settings.jso?`, `>> .niwa/*.json`) is expanded the same way as
+a glob operand of `tee` or `rm`, since the shell writes the file the pattern
+expands to, and it gets the same verdict and reason the `tee` form of the
+same glob gets. A glob past that is refused, since
 a protected path may be among the rest. One that only `$HOME` places
 (`rm -rf "$HOME/cache/"*`, or `cd "$HOME/cache" && rm -f *.o`) is refused past
 the limit only when the directory its first glob character is in is a
@@ -1288,6 +1369,28 @@ gate's own fixed paths. Past the limit the gate stops expanding, so a
 protected name after the glob (`rm -rf "$HOME/cache/"*/.git`) doesn't count
 there. A glob written with `~` or in full is refused past the limit wherever
 it is.
+
+Brackets match as bash reads them: `[!z]` is negated as `[^z]` is, so
+`rm -f .niwa/[!z]uthority.json` is refused, while a quoted or escaped `!` or
+`^` (`[\!s]`, `["!"s]`) is a member, so `rm -f .claude/[\!s]ettings.json` is
+refused too. A quoted `*`, `?` or `[` matches only itself. A bracket holding a
+POSIX class (`[[:alpha:]]`), an equivalence class or a collating symbol
+matches any one character, which is wider than bash, so a line naming an
+ordinary file next to a protected one can be refused; a `[:` with no closing
+`:]` is an ordinary member. A negated bracket holding a letter or any range,
+a range of digits (`[!0-9]`) included, also matches any one character: bash
+matches it against the name's own case, so `[!S]` matches the `s` in
+`settings.json`, but the gate compares names with case folded and can't tell
+`[!S]` from `[!s]`, and it doesn't look inside a range. So
+`rm -f .claude/[!s]ettings.json` is refused. A negated bracket of other
+characters, such as `[!.]`, is matched exactly. A glob command word, and a
+glob `gh api` endpoint, is matched against gated programs, shells, scripts
+and command rules the same way, so `cu[!x]l` could be `curl` and `g[!I]t`
+could be `git`. A glob with no match is left as written by bash, and a write
+makes a file of that name, so the pattern itself is checked
+as a path: `tee .niwa/zz*` is refused as `tee .niwa/zz` is, and so is
+`rm -f .git/hooks/*.sample` once no sample is left. A glob is never lifted by
+a role's `writes` entry, matched or not; name the files.
 
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
@@ -1387,7 +1490,12 @@ the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
-can't be expanded is a gate write.
+can't be expanded (no absolute `HOME` for `~/`, an unknown user, `~+` or
+`~-`) is a gate write, since it may name a protected file, even when it's
+an ordinary one such as `~/notes.txt`. Its reason says so rather than
+calling it a write to the gate's own files: write the path out in full, or,
+for `~/`, set `HOME` in the session's launch environment. `niwa gate
+explain` shows it as `tilde-unexpanded`.
 
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
@@ -1488,7 +1596,33 @@ by a letter is checked as a write target, as the arguments after the code,
 script or `python -m` module are. awk is the exception for arguments: its
 operands are files it reads, so only its program is checked (`print >`,
 `getline` or `system` there can name a file), and `awk -F= '/url/{print $2}'
-.git/config` gets no verdict. A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
+.git/config` gets no verdict. When awk reads its program from a file (`-f`,
+`--file`, `-fprog.awk`, `--file=prog.awk`), the file's body isn't read, so
+its operands are checked as a script's arguments are: `awk -f prog.awk
+.claude/settings.json` is a `gate-write`. Code run through a launcher that
+starts an interpreter is read the same way: `uv run`, `poetry run`,
+`pipx run`, `conda run`, `mamba run`, `micromamba run` and `bundle exec`,
+after their own options, as well as the package runners (`npx`, `npm exec`
+and the others). Each launcher's options are read from its reference, with
+their values in every spelling (`uv run -w x`, `-wx`, `--with=x`, `-qw x`),
+so a value isn't taken for the command. A command uv hands to Python is read
+as that python line: a `.py` or `.pyw` path, the word after `--script`, `-s`
+or `--gui-script`, a module after `-m` or `--module`, and `-` for a script on
+standard input, so `uv run x.py .claude/settings.json` is decided as `python
+x.py .claude/settings.json` is. `pipx run` reads a `.py` path the same way.
+An option the launcher's list doesn't hold might take a value or not, so
+the line is read both ways, with the option as a flag and with it taking the
+next word, and the command each reading finds is decided: `uv run --new-option
+rm -f .claude/settings.json` and `uv run --new-option x rm -f
+.claude/settings.json` are both a `gate-write`, while `uv run --new-flag pytest
+-q` is decided as `pytest` is. The second reading can take the program for
+the option's value and decide a word after it as the command, so `uv run
+--new-flag pytest -k curl` is decided as `curl` would be; a `--` before the
+command (`uv run --new-flag -- pytest -k curl`) ends the options and leaves
+one reading. Such a line, and a line with another verb (`uv
+pip install`, `uv tool run`), is also read as any unknown program is, so `uv
+tool run gh pr merge 1` and `uv run --new-option gh pr merge 1` are unresolved.
+A word that starts with `~/`, `$HOME/` or `${HOME}/` is checked
 again with the home directory in place of that prefix. A word that names a
 protected file, or a path inside a protected directory, matched and resolved
 as any other write target is, makes the call a `gate-write`:
@@ -1561,10 +1695,39 @@ with `cat`, `jq` or `git config`, or write it with the edit tools. Code that
 names only ordinary paths (`json.load(open('package.json'))`, a test
 fixture under `tests/`) gets no verdict from this.
 
-Two things stay out of reach. The body of a script run by its path
-(`python3 edit.py`) isn't read, only the arguments after it. And a name the
-code builds at run time (`os.path.join(home, '.claude', 'settings.json')`,
-a value read from a file or the environment) isn't a word on the line.
+A name the code builds from string literals is read as the name it builds,
+so these are `gate-write` too:
+
+```
+python3 -c "open('.cla' + 'ude/settings.json', 'w')"
+python3 -c "import os; open(os.path.join('.claude', 'settings.json'), 'w')"
+python3 -c 'open("\x2eclaude/settings.json", "w")'
+node -e "require('fs').writeFileSync(['.claude', 'settings.json'].join('/'), '{}')"
+perl -e 'open(my $f, ">", join("/", ".claude", "settings.json"))'
+```
+
+That covers literals joined by the language's concatenation (`+`, Perl's
+and PHP's `.`, Lua's `..`, and literals side by side in Python and awk); a
+path-join call whose arguments are all literals (`os.path.join`,
+`Path(...)` with several arguments, Node's `path.join` and
+`path.resolve`, Ruby's `File.join`, and `joinpath` when its own arguments
+spell the name, as in `Path('.').joinpath('.claude', 'settings.json')`,
+since the path it's called on isn't read); a separator join of a literal list
+(Python's `'/'.join([...])`, `[...].join('/')` in JavaScript and Ruby,
+Perl's `join`, PHP's `join` and `implode`); and a literal whose escapes
+spell the name (`\x2e`, `\x{2e}`, `\u002e`, octal `\056`, Lua's decimal
+`\046`). A raw string (`r"..."`) and a single-quoted Perl, Ruby or PHP
+string aren't decoded, as those languages don't decode them.
+
+Some things stay out of reach. The body of a script run by its path
+(`python3 edit.py`) isn't read, only the arguments after it. A name any piece
+of which is built at run time isn't seen: a variable or a call in the chain
+(`os.path.join(home, '.claude', 'settings.json')`), a formatted string, a
+value read from a file or the environment, or one decoded at run time
+(`bytes.fromhex`, `base64`). Neither is Python's `/` operator on a `Path`,
+a `joinpath` that adds to the path it's called on
+(`Path('.claude').joinpath('settings.json')`), or a join whose separator is
+a name rather than a literal (`os.sep.join(['.claude', 'settings.json'])`).
 
 ## `niwa gate hook`
 
@@ -1605,7 +1768,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
-| `cause` | Present only on a `policy` failure: the error that stopped the policy loading, which names the key (and, for a load error, the file). Control characters are replaced and it's at most 1 KiB |
+| `cause` | Present only on a `policy` or `timeout` failure. For `policy`, the error that stopped the policy loading, which names the key (and, for a load error, the file); for `timeout`, how many milliseconds the gate waited and how many the watchdog allows. Control characters are replaced and it's at most 1 KiB |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -1915,7 +2078,7 @@ why:
 
 | `failure` | Cause |
 |---|---|
-| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk) |
+| `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk, a busy machine); `cause` says how long the gate waited and what the watchdog allows |
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
 | `policy` | The `[gate]` policy can't load and the call could be gated; `cause` says why |
@@ -2023,9 +2186,10 @@ setting ignores it and keeps its own closed behaviour. An older niwa that
 rewrites the machine config (`niwa config set`) drops keys it doesn't know,
 this one included.
 
-A policy failure's reason names the fix: `the gate failed (policy); the
-workspace config didn't load (see cause), ...`, followed by `niwa apply` and
-`niwa gate explain '<command>'`.
+A policy failure's reason names the fix and stays under 120 bytes, so a hook
+that shows a person only the start of the reason still shows it: `the gate
+failed (policy); config didn't load (see cause): fix it, then niwa apply;
+niwa gate explain '<cmd>' checks one`. The key that failed is in `cause`.
 
 To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
 policy line carries it), fix the config it names, and run `niwa apply` from
@@ -2062,12 +2226,13 @@ logged.
 | `tool` | The tool name; empty for an `explain` of commands only |
 | `verdict`, `rule`, `reason`, `operations` | As in the documents; an `explain` line carries its most restrictive result |
 | `failure` | On a failure line only |
-| `cause` | On a `policy` failure line only, as in the hook document |
+| `cause` | On a `policy` or `timeout` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
 closed vocabularies, and the free-form fields are capped at 128 bytes each.
-`cause` is niwa's own config error, never the command; it can quote a value
-from the config file it names, and is capped at 1 KiB.
+`cause` is niwa's own config error or a timeout's wait, never the command; a
+config error can quote a value from the config file it names, and `cause` is
+capped at 1 KiB.
 Each line is under 4 KiB and goes out in a single append, so lines from hooks
 running in parallel don't interleave. The file is created with mode 0600.
 When it reaches 4 MiB it's renamed to `gate.log.1`, replacing the previous

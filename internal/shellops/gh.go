@@ -687,7 +687,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		// endpoint, whose query may be a mutation. A glob qualifier can run
 		// code of its own.
 		read := method == "GET" || method == "HEAD"
-		globGraphQL := ep.glob && !strings.Contains(ep.val, NonLiteral) && globCouldBeGraphQL(ep.val)
+		globGraphQL := ep.glob && !strings.Contains(ep.val, NonLiteral) && globCouldBeGraphQL(ep.pattern())
 		if !read || ep.hasQual || globGraphQL {
 			unres(ReasonNonLiteralWord, ghKinds...)
 		}
@@ -844,7 +844,7 @@ func containsSeg(segs []string, s string) bool {
 // graphql may still send a mutation.
 func globCouldBeGraphQL(pattern string) bool {
 	last := strings.ToLower(pattern[strings.LastIndexByte(pattern, '/')+1:])
-	ok, err := path.Match(last, "graphql")
+	ok, err := path.Match(GoPattern(last), "graphql")
 	return ok || err != nil
 }
 

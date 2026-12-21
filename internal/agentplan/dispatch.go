@@ -400,6 +400,13 @@ type LaunchSpec struct {
 	// vocabulary, not niwa's.
 	HintVerbs []string
 
+	// NiwaReaches says niwa sessions <handle> --last-message and niwa stop
+	// <handle> work on this agent's sessions, so the hint block prints them
+	// after HintVerbs' lines, in place of the agent's own logs and stop. A
+	// session that follows a hint then runs niwa, which the workspace's gate
+	// doesn't ask about.
+	NiwaReaches bool
+
 	// ResumeLaunchArgs are the arguments, after LeadingArgs, that start a
 	// worker again on an existing session, followed by the session id. It is
 	// how `niwa resume` brings a dispatched worker back once the session's
@@ -512,7 +519,9 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// A backgrounded session is meant to be attached to while it works;
 		// that is what backgrounding it is for.
 		ResumeDuringTurn: true,
-		HintVerbs:        []string{"attach", "logs", "stop"},
+		// Attaching has no niwa command; the last message and a stop do.
+		HintVerbs:   []string{"attach"},
+		NiwaReaches: true,
 		// `claude --bg --resume <session id>` from the session's directory
 		// starts a background worker on the same conversation.
 		ResumeLaunchArgs: []string{"--resume"},

@@ -53,6 +53,24 @@ func TestWakeAlertText(t *testing.T) {
 	}
 }
 
+// The koto-unreadable alert gives the hold's age as time, the 6 minutes the
+// pass waits before it alerts, never a count of passes, and names the
+// follow-up command with the review's handle.
+func TestWakeReviewAlertKotoUnreadableSaysSixMinutes(t *testing.T) {
+	a, ok := WakeReviewAlert(WakeAlertKotoUnreadable, wakeAlertSession, wakeAlertWait, "acme-widget-7", "build-1")
+	if !ok {
+		t.Fatal("the kind isn't built")
+	}
+	for _, w := range []string{"couldn't be read for 6 minutes", wakeAlertWait, "niwa retask -- acme-widget-7 <text>"} {
+		if !strings.Contains(a.Body, w) {
+			t.Errorf("body = %q, want it to hold %q", a.Body, w)
+		}
+	}
+	if strings.Contains(a.Body, "passes") {
+		t.Errorf("body = %q counts passes, want the time", a.Body)
+	}
+}
+
 // A kind that isn't one of the three builds nothing.
 func TestWakeAlertUnknownKind(t *testing.T) {
 	for _, kind := range []string{"", "running", "switch-off", "cleared"} {

@@ -580,6 +580,10 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 			switch h := r.Session.HeldForPerson; {
 			case h == nil:
 				line += "\t-"
+			case h.Unreadable && h.Refused != "":
+				// Nothing is known of a hold, only that niwa won't read
+				// the directory it would be in.
+				line += "\thold unknown (launch store refused)"
 			case h.Unreadable:
 				line += "\theld (hold record unreadable)"
 			default:
@@ -589,6 +593,13 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
+	// A review's need note follows the table, one line each, so a person
+	// whose answer hasn't reached a review reads what to do.
+	for _, r := range doc.Sessions {
+		if r.Review != nil && r.Review.Note != "" {
+			fmt.Fprintf(out, "\nReview %s: %s\n", sessionsDash(r.Review.Handle), r.Review.Note)
+		}
+	}
 }
 
 // listRoleCell is the ROLE cell: pr-reviewer for a review row, the row's

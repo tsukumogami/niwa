@@ -64,6 +64,9 @@ type classifier struct {
 	curFunc   string
 	funcDepth int
 	writes    []WriteTarget
+	// redirectGlobs are the output redirects whose target is a glob
+	// pattern (Result.RedirectGlobs).
+	redirectGlobs []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -242,6 +245,9 @@ func (c *classifier) result() Result {
 		Refs: dedupe(c.refs, func(x RefTarget) string {
 			return x.Name + "|" + x.Remote + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Delete) + "|" + strconv.FormatBool(x.ResolvedOnly)
 		}),
+		RedirectGlobs: dedupe(c.redirectGlobs, func(x WriteTarget) string {
+			return x.Path + "|" + x.Dir + "|" + x.Via
+		}),
 	}
 }
 
@@ -276,6 +282,15 @@ func (c *classifier) charge(n int) bool {
 		c.tripped = true
 	}
 	return !c.tripped
+}
+
+// handOn counts the words a wrapper or runner hands on to be classified as a
+// command of their own, and reports whether the budget still holds. Each
+// level of a chain (nice nice ..., npx npx ...) classifies the rest of the
+// line again, so a long chain runs the budget out rather than taking time
+// it never counts.
+func (c *classifier) handOn(words []arg) bool {
+	return c.charge(len(words))
 }
 
 // copy, child and remoteCopy build a new scope from sc and charge the step
@@ -1144,6 +1159,22 @@ type stdin struct {
 	findPaths []arg
 }
 
+// timeProgramStmt returns the statement after time read as the time program
+// runs it, or nil when that reading adds nothing. Bash's time keyword takes
+// only -p, so time -v cmd runs a program named -v there. Where time is the
+// program instead (sh, dash, a shell without the keyword), -v and the rest
+// are its options and cmd is what it runs.
+func timeProgramStmt(s *syntax.Stmt) *syntax.Stmt {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || !strings.HasPrefix(call.Args[0].Lit(), "-") {
+		return nil
+	}
+	word := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: "time"}}}
+	alt := *s
+	alt.Cmd = &syntax.CallExpr{Assigns: call.Assigns, Args: append([]*syntax.Word{word}, call.Args...)}
+	return &alt
+}
+
 // walkStmt walks one statement. in is the standard input a pipeline feeds
 // it, or nil.
 func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
@@ -1215,6 +1246,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 					c.tildeUnresolved(sc, pickVia(via, info.via))
 				} else if info.literal && v != "" && v != "-" && !isDigits(v) {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
+				} else if info.glob {
+					// >& with a word that isn't a descriptor is &>.
+					c.braceRedirect(r.Word, sc, via)
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
@@ -1421,6 +1455,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
 			c.walkStmt(cmd.Stmt, sc, depth, via, in)
+			if alt := timeProgramStmt(cmd.Stmt); alt != nil {
+				c.walkStmt(alt, sc, depth, via, in)
+			}
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
@@ -2711,7 +2748,14 @@ func (c *classifier) execVar(name, v string, info wordInfo, sc *scope, depth int
 
 // arg is one evaluated word.
 type arg struct {
-	val     string
+	val string
+	// pat, for a glob, is val as a pattern: every glob character the shell
+	// doesn't read as one (quoted or escaped on the line) is backslashed,
+	// so a matcher reads [\!s] as the set {!, s} and \* as a star. Only
+	// what expands the glob or matches it against a name reads it
+	// (patterns, a redirect target, globCouldBe, globCouldBeGraphQL);
+	// every other reader gets val, the text the shell hands on.
+	pat     string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
 	tilde   bool // see wordInfo.tilde
@@ -2818,14 +2862,21 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 
 // braceRedirect records the words a brace expansion makes of a redirect's
 // target: zsh writes to each of them (> {a,b}), where bash refuses the line.
+// A word that is still a glob pattern (> .claude/settings.jso?) is recorded
+// in redirectGlobs: the shell writes the file the pattern expands to, which
+// only the gate, reading the filesystem, can tell.
 func (c *classifier) braceRedirect(w *syntax.Word, sc *scope, via string) {
-	if v, active, _ := c.wordParts(w, sc); !hasBraceExpansion(v, active) {
-		return
-	}
+	v, active, _ := c.wordParts(w, sc)
+	brace := hasBraceExpansion(v, active)
 	for _, a := range c.evalArgs([]*syntax.Word{w}, sc) {
-		if a.tilde {
-			c.tildeUnresolved(sc, pickVia(via, a.via))
-		} else if a.literal && a.val != "" {
+		switch {
+		case a.tilde:
+			if brace {
+				c.tildeUnresolved(sc, pickVia(via, a.via))
+			}
+		case a.glob && a.val != "" && !strings.Contains(a.val, NonLiteral):
+			c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: a.pattern(), Dir: sc.dirOrEmpty(), Via: pickVia(via, a.via)})
+		case brace && a.literal && a.val != "":
 			c.addContentWrite(a.val, sc, pickVia(via, a.via))
 		}
 	}
@@ -2904,6 +2955,7 @@ func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
+		a.pat = escapeQuotedGlob(v, active)
 	}
 	a.base = v[strings.LastIndexByte(v, '/')+1:]
 	a.baseLit = a.base != "" && !strings.Contains(a.base, NonLiteral)
@@ -3163,6 +3215,35 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 		}
 	}
 	return b.String(), active, info
+}
+
+// escapeQuotedGlob returns a glob word's value as a pattern: every glob
+// character the shell doesn't read as one (quoted or escaped on the line,
+// which active says) gets a backslash, so a matcher reads [\!s] as the set
+// {!, s} and '*'.c as a literal star, as the shell does.
+func escapeQuotedGlob(v string, active []bool) string {
+	quoted := func(i int) bool {
+		return i < len(active) && !active[i] && strings.IndexByte(`*?[]\!^`, v[i]) >= 0
+	}
+	first := -1
+	for i := 0; i < len(v); i++ {
+		if quoted(i) {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return v
+	}
+	var b strings.Builder
+	b.WriteString(v[:first])
+	for i := first; i < len(v); i++ {
+		if quoted(i) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
 }
 
 // scanGlob reports an active glob character: * ? [, ( for zsh's glob

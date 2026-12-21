@@ -58,6 +58,15 @@ func TestCommandLabelShowsTheProgramAndItsFirstArgumentOnly(t *testing.T) {
 		{"a first word with a value after = when the program file can't be read", "", []string{"tool=hunter2"}, "tool=..."},
 		{"a first word with a comma when the program file can't be read", "", []string{"tool,hunter2"}, "tool,..."},
 		{"a first word behind a braille blank when the program file can't be read", "", []string{"\u2800-zsh"}, "zsh"},
+		// A private-use character has no form outside the font that assigns
+		// it one, and the null notehead is drawn as nothing in most fonts;
+		// before a dash either reads as if the label opened with the dash.
+		{"a short flag behind a private-use character", "/usr/bin/tool", []string{"tool", "\ue000-phunter2"}, "tool -p..."},
+		{"a short flag behind a supplementary private-use character", "/usr/bin/tool", []string{"tool", "\U000f0000-phunter2"}, "tool -p..."},
+		{"a private-use character inside an argument", "/usr/bin/tool", []string{"tool", "notes\ue000.txt"}, "tool notes.txt"},
+		{"a short flag behind a null notehead", "/usr/bin/tool", []string{"tool", "\U0001d159-phunter2"}, "tool -p..."},
+		{"a first word behind a private-use character when the program file can't be read", "", []string{"\ue000-zsh"}, "zsh"},
+		{"a first word with a combining mark after its dash when the program file can't be read", "", []string{"-\u0301zsh"}, "zsh"},
 		{"a short flag behind a combining acute accent", "/usr/bin/tool", []string{"tool", "\u0301-phunter2"}, "tool -p..."},
 		{"a short flag behind a combining keycap", "/usr/bin/tool", []string{"tool", "\u20e3-phunter2"}, "tool -p..."},
 		{"a short flag behind two combining marks", "/usr/bin/tool", []string{"tool", "\u0301\u20e3-phunter2"}, "tool -p..."},

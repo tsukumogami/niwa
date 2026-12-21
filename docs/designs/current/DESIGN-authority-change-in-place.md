@@ -76,7 +76,7 @@ against every source including a role, and the session is retasked so its
 resume message names its roles, authorities, level and the changes since it
 was last told. When the session is busy, held for a person or otherwise not
 wakeable, the change stands and the notice waits, kept with the record so it
-survives destroy and resume, and the command exits 0 and reports the notice
+survives destroy and resume, and the command exits 9 and reports the notice
 as `pending` with retask's own reason.
 
 That turns into five technical problems:
@@ -407,8 +407,9 @@ line containing "doesn't cancel an action the session already started"; then
 `changed` (`added`, `removed`, `level_from`, `level_to`; null for a no-op),
 the history `entry` appended, and `notice` (`state` of `delivered`,
 `pending` or `none`, and `reason` when pending). Exit 0 for a recorded change
-whatever the notice state and for a no-op, 1 for a refusal, 2 for a usage
-error, as `docs/guides/program-results.md` defines them.
+that was told and for a no-op, 9 for a recorded change whose notice is
+pending (the result is the only thing on standard output), 1 for a refusal,
+2 for a usage error, as `docs/guides/program-results.md` defines them.
 
 #### Alternatives Considered
 
@@ -544,7 +545,7 @@ The change, step by step:
    over 65,536 bytes (`target-unusable`).
 6. On a no-op, print `no change` and exit 0 with no retask.
 7. Run `retaskCore` with kind `authority-change`; its outcome decides
-   `notice delivered` or `notice pending: <reason>`. Exit 0.
+   `notice delivered` (exit 0) or `notice pending: <reason>` (exit 9).
 
 Reading paths: `niwa authority check` and the gate already bind through `CurrentGrant`; they
 need nothing beyond its new branch. The never-wider check reads a

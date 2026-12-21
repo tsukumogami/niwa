@@ -150,6 +150,29 @@ func ParallelConfigWrite(p string, env PathEnv) bool {
 	return !ProtectedWrite(p, env)
 }
 
+// HomeUnreadParallel reports whether p is named like GNU parallel's
+// configuration under a home directory (a .parallel or .config/parallel
+// directory or what is in one, or a .parallelrc) while neither env.Home nor
+// env.AccountHome is an absolute path. ProtectedWrite builds that protection
+// from those homes, so with neither it can't place parallel's own: such a
+// write is unresolved rather than let through. p is matched as written and
+// with its links resolved; a relative p with no Cwd is matched as given.
+func HomeUnreadParallel(p string, env PathEnv) bool {
+	if p == "" || filepath.IsAbs(env.Home) || filepath.IsAbs(env.AccountHome) {
+		return false
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return parallelNamed(splitFold(filepath.Clean(p)))
+	}
+	for _, q := range append(resolved, written) {
+		if parallelNamed(splitFold(q)) {
+			return true
+		}
+	}
+	return false
+}
+
 // WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
 // wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
 // marker (on), its needed stamp, its records under sessions/ or its log. It
@@ -173,6 +196,54 @@ func WakeWrite(p string, env PathEnv) bool {
 }
 
 var fWake = foldKey("wake")
+
+// ClaudeSessionWrite returns ReasonSessionEnv when p lies in Claude Code's
+// session-env directory, ReasonSessionRecords when it lies in its sessions
+// directory, either one under home's .claude, the account home's or
+// CLAUDE_CONFIG_DIR, and "" otherwise. It is matched as written and with
+// every symlink resolved, as WakeWrite is; a relative p whose directory isn't
+// known matches neither. It only picks the reason: whether p is protected is
+// ProtectedWrite's to say.
+func ClaudeSessionWrite(p string, env PathEnv) string {
+	if p == "" {
+		return ""
+	}
+	written, resolved, ok := pathReadings(p, env.Cwd)
+	if !ok {
+		return ""
+	}
+	a := newAnchors(env)
+	for _, q := range append(resolved, written) {
+		t := splitFold(q)
+		for _, tr := range a.sessionEnvTrees {
+			if within(t, splitFold(tr)) {
+				return ReasonSessionEnv
+			}
+		}
+		for _, tr := range a.sessionTrees {
+			if within(t, splitFold(tr)) {
+				return ReasonSessionRecords
+			}
+		}
+	}
+	return ""
+}
+
+// sameSessionReason returns ClaudeSessionWrite's reason when every one of a
+// glob's matches gets that same reason, and "" when there are none or they
+// differ.
+func sameSessionReason(matches []string, env PathEnv) string {
+	if len(matches) == 0 {
+		return ""
+	}
+	r := ClaudeSessionWrite(matches[0], env)
+	for _, m := range matches[1:] {
+		if r == "" || ClaudeSessionWrite(m, env) != r {
+			return ""
+		}
+	}
+	return r
+}
 
 // inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
 // under it.
@@ -240,10 +311,16 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		var lifts, full []string
-		stop := ""
+		stop, sessionReason := "", ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over && (!w.HomeVar || ProtectedWrite(globBase(w.Path), e))
+			// With no match the shell leaves the pattern as written, its
+			// quotes removed, and a write through it makes a file of that
+			// name.
+			if !over && len(matches) == 0 && w.Name == "" {
+				matches = []string{unescapeGlob(w.Path)}
+			}
 			if w.Name != "" {
 				matches, e.Cwd = namesIn(w, matches), env.Cwd
 			}
@@ -257,6 +334,9 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				if hit && !wakeHit && (LiftPath(m, e) != "" || FullLiftPath(m, e, false) != "") {
 					stop = stopGlob
 				}
+			}
+			if hit && !over {
+				sessionReason = sameSessionReason(matches, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
@@ -305,8 +385,17 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				op.Reason = ReasonParallelConfig
 			case named[w] && lifts == nil && full == nil:
 				op.Reason = ReasonParallelName
+			case !hasGlob(w.Path):
+				op.Reason = ClaudeSessionWrite(w.Path, e)
+			default:
+				// A glob's matches may lie in several places: it gets a
+				// session directory's reason only when all of them lie in
+				// that one, and keeps the general reason otherwise.
+				op.Reason = sessionReason
 			}
 			out = append(out, op)
+		} else if HomeUnreadParallel(w.Path, e) {
+			out = append(out, shellops.Operation{Kind: shellops.Unresolved, CouldBe: []shellops.Kind{shellops.GateWrite}, Reason: ReasonHomeUnread, Dir: w.Dir, Via: w.Via})
 		}
 	}
 	return out
@@ -547,6 +636,12 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 	return out
 }
 
+// LineGlobWrites returns every glob write target of a classified line: the
+// glob operands GlobWrites reads, then its redirect glob targets.
+func LineGlobWrites(r shellops.Result) []shellops.WriteTarget {
+	return append(GlobWrites(r.Commands), r.RedirectGlobs...)
+}
+
 // foldKey maps every rune to the smallest rune of its case-folding orbit, so
 // two strings get the same key exactly when strings.EqualFold holds for each
 // rune pair; the Kelvin sign and k share a key.
@@ -722,6 +817,10 @@ type anchors struct {
 	env PathEnv
 	// trees are directories whose whole contents are protected.
 	trees []string
+	// sessionEnvTrees and sessionTrees are Claude Code's session-env and
+	// sessions directories among trees, kept apart so a write there gets a
+	// reason naming them (ClaudeSessionWrite).
+	sessionEnvTrees, sessionTrees []string
 	// parallelTrees are GNU parallel's config directories: protected like
 	// trees, except for the will-cite marker directly inside one and what
 	// parallelWork opens. The hard-link check reads them on their own
@@ -767,6 +866,16 @@ func newAnchors(env PathEnv) *anchors {
 			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
 		}
 	}
+	// addSessionDirs guards Claude Code's session-env and sessions
+	// directories under claudeDir, as trees and on their own lists.
+	addSessionDirs := func(claudeDir string) {
+		if claudeDir != "" && filepath.IsAbs(claudeDir) {
+			a.sessionEnvTrees = append(a.sessionEnvTrees, filepath.Join(claudeDir, "session-env"))
+			a.sessionTrees = append(a.sessionTrees, filepath.Join(claudeDir, "sessions"))
+		}
+		addTree(claudeDir, "session-env")
+		addTree(claudeDir, "sessions")
+	}
 	if r := env.WorkspaceRoot; r != "" && filepath.IsAbs(r) {
 		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority"), filepath.Join(r, ".niwa-lineage")})
 	}
@@ -786,15 +895,21 @@ func newAnchors(env PathEnv) *anchors {
 	addTree(h, ".claude", "shell-snapshots")
 	// Claude Code sources the *.sh files under session-env/<session>/ before
 	// each Bash command, so a write there would change how a later command
-	// runs after the gate has decided it.
-	addTree(h, ".claude", "session-env")
-	// Claude Code's per-process session records, which niwa places a
-	// caller by: a planted record would name another session.
-	addTree(h, ".claude", "sessions")
+	// runs after the gate has decided it. sessions/ holds Claude Code's
+	// per-process session records, which niwa places a caller by: a planted
+	// record would name another session.
+	if h != "" {
+		addSessionDirs(filepath.Join(h, ".claude"))
+	}
 	// The account's home from the user database, which dispatch reads the
 	// machine config and the session records from whatever the hook's HOME
 	// says: both are guarded there too.
 	addTree(env.AccountHome, ".config", "niwa")
+	if env.AccountHome != "" && filepath.IsAbs(env.AccountHome) {
+		ac := filepath.Join(env.AccountHome, ".claude")
+		a.sessionEnvTrees = append(a.sessionEnvTrees, filepath.Join(ac, "session-env"))
+		a.sessionTrees = append(a.sessionTrees, filepath.Join(ac, "sessions"))
+	}
 	addTree(env.AccountHome, ".claude", "sessions")
 	addTree(env.AccountHome, ".claude", "session-env")
 	// GNU parallel prepends the options in /etc/parallel/config, in config
@@ -844,7 +959,10 @@ func newAnchors(env PathEnv) *anchors {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots", "session-env", "sessions"}, claudeDirs...) {
+		addTree(c, "plugins")
+		addTree(c, "shell-snapshots")
+		addSessionDirs(c)
+		for _, d := range claudeDirs {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")
@@ -866,6 +984,8 @@ func newAnchors(env PathEnv) *anchors {
 	// Each anchor is also kept with its symlinks resolved, so a home or
 	// temporary directory reached through a link still matches.
 	a.trees = withResolved(a.trees)
+	a.sessionEnvTrees = withResolved(a.sessionEnvTrees)
+	a.sessionTrees = withResolved(a.sessionTrees)
 	a.parallelTrees = withResolved(a.parallelTrees)
 	a.niwaDirs = withResolved(a.niwaDirs)
 	a.files = withResolved(a.files)
@@ -1225,7 +1345,9 @@ func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
 
 // globBase is the directory the pattern p's first glob character is in, not
-// cleaned: . when it is in p's first component.
+// cleaned and with its escapes removed: . when it is in p's first component.
+// An escaped glob character counts as one, which can only give a directory
+// higher up.
 func globBase(p string) string {
 	i := strings.LastIndexByte(p[:strings.IndexAny(p, "*?[")], filepath.Separator)
 	switch {
@@ -1234,7 +1356,24 @@ func globBase(p string) string {
 	case i == 0:
 		return p[:1]
 	}
-	return p[:i]
+	return unescapeGlob(p[:i])
+}
+
+// unescapeGlob removes the backslash before each character a pattern
+// escapes, giving the name the shell reads for a part with no glob in it.
+// shellops escapes a glob word's quoted glob characters this way.
+func unescapeGlob(p string) string {
+	if !strings.Contains(p, `\`) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '\\' && i+1 < len(p) {
+			i++
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
 }
 
 // expandGlob expands a glob path against the filesystem the way a shell
@@ -1279,13 +1418,14 @@ func expandGlobPath(pattern string) (matches []string, over bool) {
 		}
 		var next []string
 		if !hasGlob(c) {
+			c = unescapeGlob(c)
 			for _, d := range cur {
 				next = append(next, joinRaw(d, c))
 			}
 			cur = next
 			continue
 		}
-		fc := foldKey(c)
+		fc := shellops.GoPattern(foldKey(c))
 		for _, d := range cur {
 			list, err := os.ReadDir(d)
 			if err != nil {

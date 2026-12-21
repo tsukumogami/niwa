@@ -631,6 +631,30 @@ func TestUnmatchedBracesLinear(t *testing.T) {
 	}
 }
 
+// TestLauncherUnlistedOptionsBounded covers a launcher line made of options
+// its row doesn't list. Each is read both as a flag and as taking the next
+// word, so the walk must visit each of its states once, and the rest of the
+// line each reading hands on (another launcher, or any command) must count
+// against the step budget. A walk that replays the rest of the line per
+// option, or classifies each reading's command uncounted, takes seconds.
+func TestLauncherUnlistedOptionsBounded(t *testing.T) {
+	for _, cmd := range []string{
+		"uv run " + strings.Repeat("-Z ", 8000) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a uv ", 4000) + "run rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-Z ", (MaxInput-40)/3) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a uv ", (MaxInput-40)/6) + "run rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
+		"uv run " + strings.Repeat("-a x ", (MaxInput-40)/5) + "rm -f .claude/settings.json",
+		"poetry run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
+	} {
+		r, cpu, _ := classifyCost(t, cmd, testOpts())
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound)
+		}
+		t.Logf("%q... (%d bytes): %v CPU, %q", cmd[:16], len(cmd), cpu, summary(r))
+	}
+}
+
 // TestHandlersCallbacksAndAliasScopes covers shell text that runs through a
 // builtin's handler or callback, a function body bash imports from the
 // environment, a command name hash rebinds, and aliases that reach a later

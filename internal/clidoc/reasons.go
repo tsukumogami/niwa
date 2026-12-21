@@ -38,6 +38,10 @@ const (
 // open give for a review whose draft file is there but can't be read.
 const ReasonDraftUnreadable = "draft-unreadable"
 
+// ReasonWaitClearFailed is the reason a follow-up to a niwa watch review gives
+// when the review's koto wait couldn't be ended before its turn.
+const ReasonWaitClearFailed = "wait-clear-failed"
+
 // The reasons niwa watch review gives for a draft it won't copy out of a
 // review's instance, and for a caller that may be the review's own session.
 const (
@@ -210,6 +214,7 @@ var reasons = []Reason{
 	{"review-working", "A follow-up named a niwa watch review whose session is in the middle of a turn; a follow-up is never queued and never interrupts a review's turn."},
 	{"no-session-id", "A follow-up named a niwa watch review whose staged record holds no session id, so there is no session to resume."},
 	{"settings-drift", "A follow-up named a niwa watch review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them."},
+	{ReasonWaitClearFailed, "A follow-up named a niwa watch review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
@@ -333,10 +338,10 @@ var reasons = []Reason{
 
 	// niwa watch draft's word for a draft it found but can't read.
 	{ReasonDraftUnreadable, "The review's draft file is there but can't be read; nothing of it is printed, and the command exits 8."},
-	{ReasonDraftMissing, "The review's instance holds no watch-review-draft.json yet."},
-	{ReasonDraftUnsafePath, "The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; nothing was written."},
-	{ReasonDraftInvalid, "The draft isn't a niwa.review-draft/v1 document for the commit under review; the detail names the field, and nothing was written."},
-	{ReasonDraftNotCurrent, "The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, or the review session is still working or niwa can't tell; the detail says which and what to do."},
+	{ReasonDraftMissing, "The review's instance holds no watch-review-draft.json yet; for edit, no copy has been captured, and edit never captures one."},
+	{ReasonDraftUnsafePath, "The draft isn't a file niwa copies: a link, a hard link, a directory or other special file, a file outside the review's instance or not owned by the user, or one larger than 1 MiB; for edit, the file the editor saved is a link, a hard link or not the user's; nothing was written."},
+	{ReasonDraftInvalid, "The draft isn't a niwa.review-draft/v1 document for the commit under review, holds a character outside the allowlist, or is over a cap; the detail names the field, and for a character its line and column, and nothing was written."},
+	{ReasonDraftNotCurrent, "The draft or its captured copy may not be for the commit under review: the review was continued or staged by an older niwa, the copy is of an earlier commit, the review session is still working or niwa can't tell, or the copy changed while edit's editor was open; the detail says which and what to do."},
 	{ReasonCallerInStagedInstance, "The command runs in a staged session, in or under a staged instance, or in a niwa watch review's own session, or niwa can't rule that out."},
 }
 

@@ -13,6 +13,9 @@ type spellingCase struct {
 	binary     string
 	resumeArgs []string
 	hintVerbs  []string
+	// niwaReaches says the hint block prints niwa's own last-message and
+	// stop lines for this agent in place of its logs and stop verbs.
+	niwaReaches bool
 }
 
 // TestLaunchSpecSpellingsAreLiteral is the one test here that types the strings
@@ -38,10 +41,11 @@ type spellingCase struct {
 func TestLaunchSpecSpellingsAreLiteral(t *testing.T) {
 	cases := []spellingCase{
 		{
-			ag:         agent.AgentClaude,
-			binary:     "claude",
-			resumeArgs: []string{"attach"},
-			hintVerbs:  []string{"attach", "logs", "stop"},
+			ag:          agent.AgentClaude,
+			binary:      "claude",
+			resumeArgs:  []string{"attach"},
+			hintVerbs:   []string{"attach"},
+			niwaReaches: true,
 		},
 		{
 			ag:         agent.AgentCodex,
@@ -65,6 +69,9 @@ func TestLaunchSpecSpellingsAreLiteral(t *testing.T) {
 			}
 			if !slices.Equal(spec.HintVerbs, tc.hintVerbs) {
 				t.Errorf("(%s) hint verbs are %q, want exactly %q; these are printed as `%s <verb> <handle>` for a developer to type", tc.ag, spec.HintVerbs, tc.hintVerbs, tc.binary)
+			}
+			if spec.NiwaReaches != tc.niwaReaches {
+				t.Errorf("(%s) NiwaReaches is %v, want %v; it decides whether the hint block prints niwa sessions --last-message and niwa stop", tc.ag, spec.NiwaReaches, tc.niwaReaches)
 			}
 		})
 	}

@@ -68,6 +68,34 @@ func (c Captured) Approval() Approval {
 	}
 }
 
+// DraftDocument is c's text as a niwa.review-draft/v1 document, the form an
+// edit reads back: the commit it was captured for, the suggested verdict as
+// the draft's verdict, the body and the comments. The verdict that would be
+// sent isn't in it, since an edit of the text never changes that.
+func (c Captured) DraftDocument() ([]byte, error) {
+	comments := c.Comments
+	if comments == nil {
+		comments = []Comment{}
+	}
+	doc := struct {
+		Schema         string    `json:"schema"`
+		ReviewedCommit string    `json:"reviewed_commit"`
+		Verdict        string    `json:"verdict"`
+		Body           string    `json:"body"`
+		Comments       []Comment `json:"comments"`
+	}{DraftSchema, c.Commit, c.SuggestedVerdict, c.Body, comments}
+	// HTML escaping off, so a person editing the text reads < and > as
+	// themselves.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // valid checks everything a captured draft must hold, on the way in and on
 // the way out.
 func (c Captured) valid() error {
