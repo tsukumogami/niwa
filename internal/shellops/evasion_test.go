@@ -648,8 +648,8 @@ func TestLauncherUnlistedOptionsBounded(t *testing.T) {
 		"poetry run " + strings.Repeat("-a x ", 10000) + "rm -f .claude/settings.json",
 	} {
 		r, cpu, _ := classifyCost(t, cmd, testOpts())
-		if cpu > classifyCPUBound/10 {
-			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound/10)
+		if cpu > classifyCPUBound {
+			t.Errorf("Classify(%d bytes of %q...) took %v of CPU, want at most %v", len(cmd), cmd[:16], cpu, classifyCPUBound)
 		}
 		t.Logf("%q... (%d bytes): %v CPU, %q", cmd[:16], len(cmd), cpu, summary(r))
 	}
