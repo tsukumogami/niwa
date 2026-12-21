@@ -394,3 +394,40 @@ func TestGateHookTrustedSourceKeepsHome(t *testing.T) {
 	c := `. ~/env && echo x > "$HOME/.claude/settings.json"`
 	wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 }
+
+// TestGateHookHomeVariableRedirectGlob pins that a redirect whose target is
+// a glob $HOME places is expanded and its matches checked, as the same glob
+// after tee or written with ~ is, and that one matching nothing protected
+// reads none.
+func TestGateHookHomeVariableRedirectGlob(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	h := os.Getenv("HOME")
+	for _, p := range []string{"proj/r0/.git/hooks/pre-commit", "proj/r0/.git/config", "proj/r0/.claude/settings.json", "proj/r1/x.txt"} {
+		f := filepath.Join(h, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []string{
+		`echo x > "$HOME/proj/"*/.git/hooks/pre-commit`,
+		`echo x > "$HOME"/proj/*/.git/hooks/pre-commit`,
+		`echo x > $HOME/proj/*/.git/hooks/pre-commit`,
+		`echo x >> "$HOME/proj/"r*/.claude/settings.json`,
+		`echo x > "$HOME/proj/"r?/.git/config`,
+		`echo x &> "${HOME}/proj/"*/.git/config`,
+		`echo x > ~/proj/*/.git/hooks/pre-commit`,
+		`echo x | tee "$HOME/proj/"*/.git/hooks/pre-commit`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
+	}
+	for _, c := range []string{
+		`echo x > "$HOME/proj/"*/x.txt`,
+		`echo x > "$HOME/proj/"r*/new.log`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}

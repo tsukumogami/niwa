@@ -121,6 +121,17 @@ const (
 	// reasonGateWriteLiftable is that reason when no declared entry names
 	// the target: it names the key that would.
 	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
+	// reasonGlobOver is for a write through a glob past the expansion bounds
+	// that no role lifts: anything but a removal, or a removal that starts
+	// somewhere protected, that could name a protected path, or whose read
+	// part shows one.
+	reasonGlobOver = "gate-write: a glob past the expansion bounds (1,000 matches or 10,000 directory entries read), so the gate can't see whether it reaches its own files, and no role lifts that; name the directories, or write the depth out"
+	// reasonGlobOverRemoval starts the reason of a removal through such a
+	// glob that a role's glob_writes entry could lift.
+	reasonGlobOverRemoval = "gate-write: a removal through a glob past the expansion bounds, so the gate can't see all it reaches"
+	// reasonGlobOverLiftable is that reason when no declared entry names the
+	// directory: it names the key that would.
+	reasonGlobOverLiftable = reasonGlobOverRemoval + "; a glob_writes entry naming the directory it starts in, in a base [authority.roles.<name>] glob_writes list, lifts it for a session holding that role"
 	// reasonParallelHome starts the reason of a write to GNU parallel's
 	// configuration under the hook's home that a role's ~/ entry could lift.
 	// reasonParallelConfig is the reason where nothing could.
