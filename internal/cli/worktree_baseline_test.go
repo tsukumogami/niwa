@@ -20,10 +20,11 @@ import (
 // directories and niwa's home lookup pointed there (newVerdictFixture).
 
 // baselineConfig is a workspace configuration with Claude content enabled
-// for myrepo from a content source, extra appended, and removal under
-// ignored_files = "unique".
-func baselineConfig(extra string) string {
+// for myrepo from a content source, myrepo at url, extra appended, and
+// removal under ignored_files = "unique".
+func baselineConfig(url, extra string) string {
 	return "[workspace]\nname = \"testws\"\ncontent_dir = \"claude\"\n\n" +
+		"[groups.public]\n\n[repos.myrepo]\nurl = \"" + url + "\"\ngroup = \"public\"\n\n" +
 		"[content.repos.myrepo]\nsource = \"repos/myrepo.md\"\n\n" + extra + "\n" + removalUnique
 }
 
@@ -32,7 +33,7 @@ func baselineConfig(extra string) string {
 func newBaselineFixture(t *testing.T, extra string) *verdictFixture {
 	t.Helper()
 	f := newVerdictFixture(t, removalUnique)
-	putFile(t, workspaceConfigPath(f.ws), baselineConfig(extra))
+	putFile(t, workspaceConfigPath(f.ws), baselineConfig("file://"+f.bare, extra))
 	f.setContent(t, "# myrepo\n\nfirst\n")
 	return f
 }

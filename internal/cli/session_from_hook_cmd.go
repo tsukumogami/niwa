@@ -271,9 +271,9 @@ var fingerprintWorktree = worktree.FingerprintWorktree
 //     nothing shows the worktree holds only niwa's files.
 //
 // A worktree the rule lets go is removed through the swept remover with
-// DestroySession unforced, so its `git status` guard still keeps a niwa file
+// DestroySessionProving, so its `git status` guard still keeps a niwa file
 // git doesn't ignore yet (a failure before niwa recorded its git excludes),
-// and a session branch with commits survives.
+// and the session branch goes only on worktreeBranchProver's proof.
 //
 // The returned error always names the original cause; the outcome is
 // appended as "(the worktree was kept: <reason>)" or "(the partially created
@@ -313,9 +313,15 @@ func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string,
 		// worktreeVerdict has printed the kept line.
 		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
 	}
-	state, err = worktree.DestroySession(
-		context.Background(), instanceRoot, sessionID, false /* force */, swept, swept,
-	)
+	// The fresh branch goes only on worktreeBranchProver's proof, as in
+	// `niwa worktree destroy`: nothing is fetched, so a branch made at a
+	// clone's HEAD the live default has moved past stays, with the warning.
+	prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, state.Repo)
+	state, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+	if err != nil || state.BranchWarning != "" {
+		prover.takeBack(stderr)
+	}
+	closeProver()
 	done()
 	if err != nil {
 		if errors.Is(err, worktree.ErrWorktreeDirty) {
@@ -442,8 +448,9 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //     (worktreeVerdict). A kept worktree stays with its record active and a
 //     kept line on stderr. The removal itself goes through the swept
 //     worktree, so what the rule read is read again right before the delete.
-//  4. Destroy without force. The dirty guard stays armed, and an unmerged
-//     branch survives (`git branch -d`).
+//  4. Destroy without force. The dirty guard stays armed, and the branch is
+//     deleted only on worktreeBranchProver's proof; a kept branch gets a
+//     `niwa: kept branch` line.
 //  5. A dirty rejection means real uncommitted work: log and retain rather
 //     than force-delete. The developer reclaims it with `niwa worktree
 //     destroy --force`; the session record persists, so this is a surfaced
@@ -479,8 +486,20 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		if swept == nil {
 			return
 		}
-		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, swept, swept)
+		// The branch goes only on worktreeBranchProver's proof, as in `niwa
+		// worktree destroy`; a kept branch gets a line saying why, and the
+		// hook still succeeds.
+		prover, closeProver := newWorktreeBranchProver(context.Background(), instanceRoot, state.Repo)
+		var ended worktree.SessionLifecycleState
+		ended, err = worktree.DestroySessionProving(context.Background(), instanceRoot, sessionID, swept, swept, prover)
+		if err != nil || ended.BranchWarning != "" {
+			prover.takeBack(stderr)
+		}
+		closeProver()
 		done()
+		if err == nil {
+			printKeptBranch(stderr, state, ended.BranchWarning)
+		}
 	} else {
 		// An already-terminal record: DestroySession
 		// answers it with no git call.

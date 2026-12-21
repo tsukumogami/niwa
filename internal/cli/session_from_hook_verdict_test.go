@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
@@ -18,29 +17,14 @@ import (
 // Every repository, remote, instance and configuration here is under
 // t.TempDir(), with HOME and the XDG directories pointed there too.
 
-// newHookVerdictFixture is the single-instance layout with a clone URL in
-// workspace.toml naming a local bare repository that holds main, and a
-// removal environment that admits file remotes, so the held-ref proof runs
-// against a remote instead of keeping on "no clone URL for this
-// repository". removal is appended to the configuration.
+// newHookVerdictFixture is the single-instance layout, whose workspace.toml
+// names a local bare repository holding main by file URL, with a removal
+// environment that admits file remotes (liveOrigin), so the held-ref proof
+// and the branch proof run against a remote instead of keeping on "no clone
+// URL for this repository". removal is appended to the configuration.
 func newHookVerdictFixture(t *testing.T, removalCfg string) *verdictFixture {
 	t.Helper()
-	f := newSingleVerdictFixture(t, removalCfg)
-	bare := filepath.Join(canonicalTempDir(t), "myrepo.git")
-	passGit(t, f.repoPath, "init", "-q", "--bare", "-b", "main", bare)
-	passGit(t, f.repoPath, "remote", "add", "origin", "file://"+bare)
-	passGit(t, f.repoPath, "push", "-q", "origin", "main")
-	cfg := "[workspace]\nname = \"testws\"\ndefault_branch = \"main\"\n\n[groups." + f.group + "]\n\n[repos." + f.repo +
-		"]\nurl = \"file://" + bare + "\"\ngroup = \"" + f.group + "\"\n\n[repos." + f.repo +
-		".claude]\nenabled = false\n\n" + removalCfg
-	putFile(t, workspaceConfigPath(f.ws), cfg)
-
-	prev := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
-		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
-	}
-	t.Cleanup(func() { newRemovalEnv = prev })
-	return f
+	return newSingleVerdictFixture(t, removalCfg)
 }
 
 // hookRemove sends WorktreeRemove for the worktree path as given.
@@ -186,7 +170,7 @@ func TestHookTeardownVerdict_ADetachedCommitARefReachesGoesWithNoProofQueried(t 
 	f.wantHookRemoved(t, st, stderr)
 
 	b, _ := os.ReadFile(log)
-	if strings.Contains(string(b), "ls-remote") {
+	if heldRefQueried(string(b)) {
 		t.Errorf("a proof remote was queried:\n%s", b)
 	}
 
@@ -196,9 +180,21 @@ func TestHookTeardownVerdict_ADetachedCommitARefReachesGoesWithNoProofQueried(t 
 	_, destroyErr, err := f.destroy(t, "worktree", st2.SessionID)
 	f.assertRemovedClean(t, st2, destroyErr, err)
 	b, _ = os.ReadFile(log)
-	if strings.Contains(string(b), "ls-remote") {
+	if heldRefQueried(string(b)) {
 		t.Errorf("a proof remote was queried by destroy:\n%s", b)
 	}
+}
+
+// heldRefQueried reports whether a git call log holds an ls-remote other
+// than the branch proof's read of the default branch (`ls-remote --symref`),
+// which every unforced removal of a session branch makes.
+func heldRefQueried(log string) bool {
+	for _, l := range strings.Split(log, "\n") {
+		if strings.Contains(l, "ls-remote") && !strings.Contains(l, "ls-remote --symref") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestHookTeardownVerdict_ADetachedCommitKeepsThroughALinkedInstanceDirectory(t *testing.T) {
@@ -441,15 +437,21 @@ func TestHookTeardownVerdict_ASiblingsWorkDoesNotKeepTheEmptyWorktree(t *testing
 	}
 }
 
-func TestHookTeardownVerdict_CommitsOnTheSessionBranchLeaveTheBranchAndNoWarning(t *testing.T) {
+// The worktree goes, and the branch holding the commit stays with one line
+// saying so: the kept-branch line, and no kept-worktree line or warning.
+func TestHookTeardownVerdict_CommitsOnTheSessionBranchLeaveTheBranchAndTheKeptBranchLine(t *testing.T) {
 	f := newHookVerdictFixture(t, "")
 	st := f.worktree(t, "committed")
 	oid := commitNew(t, st.WorktreePath, "work.txt")
 
 	stderr := f.hookRemove(t, st.WorktreePath)
-	if strings.Contains(stderr, "niwa: kept") || strings.Contains(stderr, "warning") {
-		t.Errorf("stderr has a kept line or a warning:\n%s", stderr)
+	keptBranch := "niwa: kept branch " + st.EffectiveBranchName() + " of worktree "
+	for _, l := range strings.Split(stderr, "\n") {
+		if (strings.Contains(l, "niwa: kept") && !strings.HasPrefix(l, keptBranch)) || strings.Contains(l, "warning") {
+			t.Errorf("stderr has a kept-worktree line or a warning: %q", l)
+		}
 	}
+	wantKeptBranchLine(t, st, stderr)
 	if _, err := os.Stat(st.WorktreePath); !os.IsNotExist(err) {
 		t.Errorf("worktree still on disk (stat err %v)", err)
 	}

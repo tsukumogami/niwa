@@ -260,23 +260,8 @@ func TestWorktreeDestroy_KeepsABranchNoPullRequestHolds(t *testing.T) {
 }
 
 // The by-session form of `niwa worktree destroy` proves the branch too: a
-// tip origin's default branch holds goes, though the clone's checked-out
-// main lacks it, and a tip nothing holds stays with the release add text.
-func TestWorktreeDestroyBySession_DeletesABranchOriginsDefaultHolds(t *testing.T) {
-	f := newVerdictFixture(t, removalUnique)
-	st := f.worktree(t, "landed")
-	passGit(t, st.WorktreePath, "commit", "-q", "--allow-empty", "-m", "work")
-	passGit(t, f.repoPath, "update-ref", "refs/remotes/origin/main", "refs/heads/"+st.EffectiveBranchName())
-
-	_, stderr, err := f.destroy(t, "worktree", verdictMappingID)
-	if err != nil {
-		t.Fatalf("destroy = %v\nstderr:\n%s", err, stderr)
-	}
-	if branchInRepo(t, f.repoPath, st.EffectiveBranchName()) {
-		t.Errorf("branch %s was kept; origin's default branch holds its tip\nstderr:\n%s", st.EffectiveBranchName(), stderr)
-	}
-}
-
+// tip nothing holds stays with the release add text. (The live default's
+// proof is in worktree_branch_live_test.go.)
 func TestWorktreeDestroyBySession_KeepsABranchNothingHoldsNamingReleaseAdd(t *testing.T) {
 	f := newVerdictFixture(t, removalUnique)
 	st := f.worktree(t, "unmerged")
