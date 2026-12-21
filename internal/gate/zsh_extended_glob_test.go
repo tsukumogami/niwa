@@ -245,6 +245,17 @@ func TestZshExtendedGlobOperandReadWide(t *testing.T) {
 		}
 	}
 	wantGlobGroupNone(t, []string{`git push 'x#'`, `git push x\#`}, &env)
+
+	// HEAD^ reads as HEAD*, which takes HEAD too, so the line reads as
+	// git push HEAD HEAD:refs/tags/v1, a tag push.
+	writeFile(t, filepath.Join(inst, "HEAD"), "\n")
+	writeFile(t, filepath.Join(inst, "HEAD:refs/tags/v1"), "\n")
+	for _, shell := range globGroupShells {
+		if v := decideGlobGroup(`git push HEAD^`, shell, nothing, &env); v.Verdict != VerdictDeny {
+			t.Errorf("%s: git push HEAD^: %s/%s, want deny", shell, v.Verdict, v.Rule)
+		}
+	}
+	wantGlobGroupNone(t, []string{`git push 'HEAD^'`, `git push HEAD\^`, `git push "HEAD^"`}, &env)
 }
 
 // TestZshExtendedGlobOperandDirUnknown: where the directory a command runs

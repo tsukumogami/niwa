@@ -1608,8 +1608,14 @@ comes from a planted file.
 Since the operators are read wide, a word can reach names zsh wouldn't
 give it. `x#` (any run of `x`) reads as `*`, so `git push x#` is read
 through every name in the directory, and with any file there it is
-unresolved where the session holds nothing. Quote the operator (`'x#'`) to
-lift it.
+unresolved where the session holds nothing. `HEAD^` reads as `HEAD*`, so
+with files named `HEAD` and `HEAD:refs/tags/v1` it reads as
+`git push HEAD HEAD:refs/tags/v1`, a tag push, though zsh wouldn't match
+`HEAD` itself. A match may also ignore case where the file system does.
+zsh's own expansions are refused too: with a file named `main`,
+`git push origin main~:refs/heads/dev` is `git push origin main`, which is
+unresolved. Quote the operator (`'x#'`, `'HEAD^'`, `'main~:refs/heads/dev'`)
+or escape it (`HEAD\^`) to lift any of these.
 
 The expansion has limits. Each word is a glob with the glob bounds
 (`MaxGlobEntries` entries read, `MaxGlobMatches` names), and a line has at
