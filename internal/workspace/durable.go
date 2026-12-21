@@ -1067,6 +1067,20 @@ func parseMergeTreeStdin(out string) (results []mergeTreeResult, ok bool) {
 	return results, true
 }
 
+// ParseMergeTreeStdin is parseMergeTreeStdin for a caller outside the
+// scan: each merge's clean status and written tree, in input order.
+func ParseMergeTreeStdin(out string) (clean []bool, trees []string, ok bool) {
+	results, ok := parseMergeTreeStdin(out)
+	if !ok {
+		return nil, nil, false
+	}
+	for _, r := range results {
+		clean = append(clean, r.clean)
+		trees = append(trees, r.tree)
+	}
+	return clean, trees, true
+}
+
 // isHexID reports whether s looks like a full object id.
 func isHexID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
