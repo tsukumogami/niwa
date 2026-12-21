@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/pflag"
 	"github.com/tsukumogami/niwa/internal/github"
 )
 
@@ -29,6 +30,24 @@ func TestForceDestroyWaiver_PastesTheNameOrNoCommand(t *testing.T) {
 		if !strings.Contains(got, "no command is printed") || strings.Contains(got, "niwa destroy --force a") {
 			t.Errorf("name %q: want no command, got %q", c.name, got)
 		}
+	}
+}
+
+// destroy reads a name after -- as its instance, not a flag, so the hints'
+// `niwa destroy -- <name>` does what it says. A new flag set holding
+// destroy's flags is parsed; the flags themselves are shared, so the line
+// parsed sets none of them, and the test checks --force stayed unset.
+func TestDestroyTakesANameAfterDoubleDash(t *testing.T) {
+	fs := pflag.NewFlagSet("destroy", pflag.ContinueOnError)
+	fs.AddFlagSet(destroyCmd.Flags())
+	if err := fs.Parse([]string{"--", "--force"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fs.Args(); len(got) != 1 || got[0] != "--force" {
+		t.Fatalf("args after -- = %q, want [--force]", got)
+	}
+	if destroyForce || fs.Changed("force") {
+		t.Fatal("the name after -- set destroy's --force")
 	}
 }
 

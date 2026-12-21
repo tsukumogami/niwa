@@ -21,15 +21,20 @@ var (
 // words, from a record or a directory name, can't be pasted as it is.
 const noCommandNote = "no command is printed, because its name doesn't show as it is in a terminal"
 
-// destroyPasteCommand is `niwa destroy <name>` for the instance directory
-// name, or false when the name can't be pasted as it is or starts with a
-// dash, which destroy would read as one of its flags.
-func destroyPasteCommand(name string) (string, bool) {
-	q, ok := paste.Operand(name)
+// destroyPasteCommand is `niwa destroy [flags] <name>` for the instance
+// directory name, or false when the name can't be pasted as it is. A name
+// starting with a dash, which destroy would read as one of its flags, gets
+// -- before it. flags are niwa's own fixed words.
+func destroyPasteCommand(name string, flags ...string) (string, bool) {
+	q, ok := paste.Word(name)
 	if !ok {
 		return "", false
 	}
-	return "niwa destroy " + q, true
+	words := append([]string{"niwa destroy"}, flags...)
+	if strings.HasPrefix(name, "-") {
+		words = append(words, "--")
+	}
+	return strings.Join(append(words, q), " "), true
 }
 
 // destroyWay is how a refusal ends that sends a person to `niwa destroy`:

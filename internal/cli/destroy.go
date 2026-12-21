@@ -246,9 +246,14 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 }
 
 // forceDestroyWaiver is the refusal's line naming --force for the instance
-// directory name.
+// directory name: the command, or, when the name can't be pasted as it is,
+// the subcommand and a note that no command is printed.
 func forceDestroyWaiver(name string) string {
-	return fmt.Sprintf("--force destroys the instance anyway and deletes this work; from the workspace root: niwa destroy --force %s", name)
+	const lead = "--force destroys the instance anyway and deletes this work; from the workspace root: "
+	if cmd, ok := destroyPasteCommand(name, "--force"); ok {
+		return lead + cmd
+	}
+	return lead + "niwa destroy --force, naming the instance; " + noCommandNote
 }
 
 // destroyCommand is niwa destroy's body; runDestroy prints the refusal
