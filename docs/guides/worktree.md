@@ -948,7 +948,9 @@ branch is deleted, locally only, when one of these holds:
 - a release recorded for that branch at that commit lets it go
   ([release-by-proof.md](release-by-proof.md)). `niwa worktree destroy` by
   session says so on stderr, `released branch <name> in <repo> at <commit> on
-  <proof>`, and by worktree id it lists the release in its `--json` document;
+  <proof>`, followed by `via <server>` for a release checked against a server
+  other than GitHub's own API, and by worktree id it lists the release in its
+  `--json` document;
 - GitHub shows exactly one pull request in the repository the workspace
   configuration names, whose head is that repository owner's branch of this
   name (a fork's branch of the same name doesn't count), merged into the

@@ -860,9 +860,20 @@ func writeReleaseList(w io.Writer, instance string, set release.Set, branches []
 		if releaseApplies(set, rel, branches, heads) {
 			applies = "applies"
 		}
-		fmt.Fprintf(w, "%s %s %s at %s  %s  %s  %s\n",
-			rel.Item.Repo, rel.Item.Kind, rel.Item.Name, rel.Commit, rel.Proof, check, applies)
+		fmt.Fprintf(w, "%s %s %s at %s  %s%s  %s  %s\n",
+			rel.Item.Repo, rel.Item.Kind, rel.Item.Name, rel.Commit, rel.Proof, releaseServer(rel.APIBase), check, applies)
 	}
+}
+
+// releaseServer is " via <api base>" for a release recorded while
+// NIWA_GITHUB_API_URL pointed niwa at a server other than GitHub's own API,
+// so a person can see which server checked it, scrubbed for a terminal. It
+// is "" when the release names no server or names GitHub's own.
+func releaseServer(apiBase string) string {
+	if apiBase == "" || strings.TrimRight(apiBase, "/") == github.DefaultAPIURL {
+		return ""
+	}
+	return " via " + removal.ScrubEvidence(apiBase, 200)
 }
 
 func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
