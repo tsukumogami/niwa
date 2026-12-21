@@ -589,15 +589,19 @@ could run: not on a line whose program is one of a few that run nothing
 they're given, whatever options a glob turns out to be (`cp`, `mv`, `rm`,
 `ln`, `ls`, `cat`, `grep`, `head`, `tail`, `diff`, `echo` to the terminal
 and the like), on a line of nothing but such programs as plain commands.
-A line that sets `PATH`, zsh's `path` or any other variable (in front of
-the command or as a statement of its own, `export PATH=.` included),
-defines a function, writes to a process substitution (`> >(sh)`) or starts
-a coprocess isn't quiet, nor is one with any other command on it. So
-`cp [!.]* "$dest"` isn't denied, while `./run [!.]* "$d"`,
-`rsync -a [!.]* "$d"` (a glob can expand to a file named `-e`),
-`PATH=. cp [!.]* "$d"`, `ls -d [!.]* "$x" > >(sh)` and
-`ls -d [!.]* "$x" | sh` are, and the reason names the fix: start the glob
-with `./` (`./[!.]*`), which can be neither `authority` nor an option.
+A plain `cd` with no glob of its own may stand on that line too, and any of
+its statements may run in the background with `&`. A line that sets `PATH`,
+`CDPATH`, zsh's `path` or any other variable (in front of the command or as
+a statement of its own, `export PATH=.` included), defines a function,
+writes to a process substitution (`> >(sh)`), starts a coprocess or
+disowns a job with zsh's `&|` or `&!` isn't quiet, nor is one with any
+other command on it, `wait` and `pushd` among them. So `cp [!.]* "$dest"`,
+`cp [!.]* "$dest" &` and `cd "$D" && cp [!.]* "$dest"` aren't denied, while
+`./run [!.]* "$d"`, `rsync -a [!.]* "$d"` (a glob can expand to a file
+named `-e`), `PATH=. cp [!.]* "$d"`, `cd [!.]* "$d"`,
+`ls -d [!.]* "$x" > >(sh)` and `ls -d [!.]* "$x" | sh` are, and the reason
+names the fix: start the glob with `./` (`./[!.]*`), which can be neither
+`authority` nor an option.
 The word check
 denies any line holding `bind-root` as a whole word in any case, which
 catches wrappers the classifier doesn't see through (`script`, `timeout`,
