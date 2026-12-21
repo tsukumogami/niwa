@@ -294,6 +294,12 @@ type Command struct {
 	// names (cu*l, GH_TOK?N), or "". A command rule whose word matches the
 	// pattern could match the command.
 	Patterns []string
+	// Globbed, when set, has one entry per Argv word: whether the shell may
+	// expand the word to file names, run-time part or not. Patterns has no
+	// entry for a glob behind a run-time part ("$D"/*), since no rule can be
+	// matched against it; Globbed still marks it. Nil when no word is a
+	// glob.
+	Globbed []bool
 	// Assigns holds the command's literal prefix assignments, NAME=value.
 	Assigns []string
 	Dir     string

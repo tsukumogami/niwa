@@ -166,7 +166,7 @@ func TestBindRootRunTimeGlobBackgroundAndCd(t *testing.T) {
 		`cd ?? && cp [!.]* "$X"`,
 		`cd "$D"/* && cp [!.]* "$X"`,
 		`cd "$D"* && cp [!.]* "$X"`,
-		// The same cd with and without its glob stays two commands.
+		// The same cd with and without its glob.
 		`cd "$D"x && cp [!.]* "$X"; cd "$D"* && cp [!.]* "$X"`,
 		`PATH=. cd "$D" && cp [!.]* "$X"`,
 		`cd "$D" && PATH=. cp [!.]* "$X"`,
