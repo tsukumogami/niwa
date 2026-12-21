@@ -50,6 +50,14 @@ func TestPipeIntoFuncAndEval(t *testing.T) {
 		{"eval 'f() { cat; }'; echo gh pr merge 1 | f; eval 'f() { sh; }'; echo gh pr merge 1 | f", merge},
 		{"f() { f() { sh; }; cat; }; echo gh pr merge 1 | f; echo gh pr merge 1 | f", merge},
 		{"f() { f() { sh; }; f; }; echo gh pr merge 1 | f", both},
+		// The same one call down: g's body is unchanged, but the f it calls
+		// is not. A cat stage hands on unknown text, as in a plain pipe.
+		{"f() { cat; }; g() { f; }; echo gh pr merge 1 | g; f() { sh; }; echo gh pr merge 1 | g", merge},
+		{"f() { cat; }; g() { cat | f; }; echo gh pr merge 1 | g; f() { sh; }; echo gh pr merge 1 | g", "echo gh pr merge 1 | cat | sh"},
+		{"bash -c 'f() { cat; }; g() { f; }; echo gh pr merge 1 | g; f() { sh; }; echo gh pr merge 1 | g'", "bash -c '" + merge + "'"},
+		{"bash -c 'f() { cat; }; g() { cat | f; }; echo gh pr merge 1 | g; f() { sh; }; echo gh pr merge 1 | g'", "bash -c 'echo gh pr merge 1 | cat | sh'"},
+		{"zsh -c 'f() { cat; }; g() { f; }; echo gh pr merge 1 | g; f() { sh; }; echo gh pr merge 1 | g'", "zsh -c '" + merge + "'"},
+		{"zsh -c 'f() { cat; }; g() { cat | f; }; echo gh pr merge 1 | g; f() { sh; }; echo gh pr merge 1 | g'", "zsh -c 'echo gh pr merge 1 | cat | sh'"},
 	}
 	harmless := []string{
 		"f() { make; }; echo x | f",
