@@ -74,10 +74,58 @@ func TestOtherDescriptorIsNotStdin(t *testing.T) {
 	wantOwnStdinLike(t, pairs)
 }
 
+// TestZeroFdNumberIsStdin: a descriptor number counts by its value, so 00
+// and 000 are standard input, as POSIX and bash read them.
+func TestZeroFdNumberIsStdin(t *testing.T) {
+	const merge = `echo gh pr merge 1 | sh`
+	wantOwnStdinLike(t, []struct{ line, like string }{
+		{`sh 00<<<'gh pr merge 1'`, merge},
+		{`sh 000<<<'gh pr merge 1'`, merge},
+		{"sh 00<<EOF\ngh pr merge 1\nEOF", merge},
+		{`bash -c "sh 00<<<'gh pr merge 1'"`, merge},
+		{`bash -s 00<<<'gh pr merge 1'`, `echo gh pr merge 1 | bash -s`},
+		{`sh 00< x`, `cmd | sh`},
+		{`sh 00<> x`, `cmd | sh`},
+		{`sh 00<&3`, `cmd | sh`},
+		{`echo safe | cat 00<<<'gh pr merge 1' | sh`, merge},
+		{`bash -c "cat <<<'echo hi' 00<<<'gh pr merge 1' | sh"`, merge},
+	})
+}
+
+// TestZshTwoDigitFdIsStdin: zsh's lexer takes one digit before a redirect,
+// so 10<<<x is the word 10 and a here-string on standard input. Under the
+// zsh host a number of two or more digits counts as standard input, which
+// is never narrower; under bash's grammar it is descriptor 10.
+func TestZshTwoDigitFdIsStdin(t *testing.T) {
+	wantOwnStdinLikeUnder(t, []string{"/bin/zsh"}, []struct{ line, like string }{
+		{`bash -s 10<<<'gh pr merge 1'`, `echo gh pr merge 1 | bash -s`},
+		{`sh -s 10<<<'gh pr merge 1'`, `echo gh pr merge 1 | sh -s`},
+		{`source /dev/stdin 10<<<'gh pr merge 1'`, `echo gh pr merge 1 | source /dev/stdin`},
+		{"bash -s 10<<EOF\ngh pr merge 1\nEOF", `echo gh pr merge 1 | bash -s`},
+		{`zsh -c "bash -s 10<<<'gh pr merge 1'"`, `echo gh pr merge 1 | bash -s`},
+		{`sh 12< x`, `cmd | sh`},
+	})
+	// Under bash's grammar, bash -c's text included, it is descriptor 10.
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			for _, line := range []string{`bash -c "bash -s 10<<<'gh pr merge 1'"`, `bash -c "sh 10<<<'gh pr merge 1'"`} {
+				if v := decideUnder(line, shell, s.b); v.Verdict != VerdictNone {
+					t.Errorf("%s, %s: %q: %s/%s, want none", shell, s.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+}
+
 func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
 	t.Helper()
+	wantOwnStdinLikeUnder(t, sinkShells, pairs)
+}
+
+func wantOwnStdinLikeUnder(t *testing.T, shells []string, pairs []struct{ line, like string }) {
+	t.Helper()
 	checks := map[string]bool{}
-	for _, shell := range sinkShells {
+	for _, shell := range shells {
 		for _, s := range sinkSessions() {
 			for _, p := range pairs {
 				got := decideUnder(p.line, shell, s.b)
