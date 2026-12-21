@@ -49,6 +49,8 @@ func TestWrapperFormsBounded(t *testing.T) {
 	for _, cmd := range []string{
 		strings.Repeat("script -q f ", 8000) + tail,
 		strings.Repeat("script f cp -c x ", 5000) + tail,
+		strings.Repeat("script -- ", 10000) + tail,
+		strings.Repeat("script -q f -- ", 6500) + tail,
 		strings.Repeat("timeout -- 1 ", 7500) + tail,
 		strings.Repeat("pnpm -C x exec ", 6000) + tail,
 		"pnpm " + strings.Repeat("-z exec ", 12000) + tail,

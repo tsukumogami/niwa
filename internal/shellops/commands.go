@@ -4873,10 +4873,11 @@ readings:
 
 // bsdScriptCommand returns where the command BSD script runs starts in
 // script [-adeFfkpqrw] [-t time] [-T fmt] [file [command ...]], or 0 when
-// the words hold none. GNU script runs no command after its file, so a line
-// read this way that is GNU script's only adds a reading: a long option is
-// skipped as a flag. A -c in a cluster (GNU script's, which BSD script
-// refuses) means there is none.
+// the words hold none. util-linux script runs a command only after -- or
+// from -c, both read on their own, so a line read this way that is
+// util-linux script's only adds a reading: a long option is skipped as a
+// flag. A -c in a cluster (util-linux script's, which BSD script refuses)
+// means there is none.
 func bsdScriptCommand(rest []arg) int {
 	i := 0
 	for i < len(rest) {
@@ -4928,6 +4929,21 @@ func (c *classifier) shellTextWrapper(base string, rest []arg, argvW []string, s
 		}
 		c.joinedText(rest[min(i, len(rest)):], argvW, sc, depth, ViaShellText)
 	case "script", "su":
+		if base == "script" {
+			// util-linux script: script [options] [file] [-- command]. It
+			// finds the first -- before reading its options, and joins the
+			// words after it with spaces for sh -c.
+			for k, a := range rest {
+				if a.literal && a.val == "--" {
+					if k+1 < len(rest) && c.handOn(rest[k+1:]) {
+						if text, ok := c.literalText(rest[k+1:], " ", argvW, sc, ViaShellText); ok {
+							c.exactShellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
+						}
+					}
+					break
+				}
+			}
+		}
 		for i, a := range rest {
 			// -c alone or in a cluster (script -qc, su -lc).
 			isC := a.val == "-c" || a.val == "--command" ||
