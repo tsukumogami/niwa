@@ -123,10 +123,12 @@ func (c *classifier) stmtStdin(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	return joined
 }
 
-// readsHeredoc reports whether s has a here-document or here-string.
+// readsHeredoc reports whether s has a here-document or here-string on
+// standard input.
 func readsHeredoc(s *syntax.Stmt) bool {
 	for _, r := range s.Redirs {
 		switch {
+		case r.N != nil && r.N.Value != "0":
 		case (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil:
 			return true
 		case r.Op == syntax.WordHdoc && r.Word != nil:

@@ -1932,7 +1932,9 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 			// zsh every input (stmtStdin).
 			return c.stmtStdin(s, sc, in)
 		}
-		if len(argv) == 1 {
+		// A here-document on another descriptor isn't what cat prints:
+		// such a cat reads as one with none.
+		if len(argv) == 1 && !readOwnStdin {
 			for _, r := range s.Redirs {
 				if (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil {
 					v, info := c.heredocValue(r)
