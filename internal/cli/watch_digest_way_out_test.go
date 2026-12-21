@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -27,7 +30,7 @@ func TestSettingsFileRefusalsNameAWayOut(t *testing.T) {
 			arrange: func(t *testing.T, rec *watch.StagedRecord) {
 				writeReviewSettings(t, *rec, ".mcp.json", `{}`)
 			},
-			want: []string{".mcp.json exists in the review instance", "delete the file and a later pass tries the wake again", "to drop the review, delete the file first, then "},
+			want: []string{".mcp.json exists in the review instance", "delete the file, and a later pass tries the wake again", "to drop the review, delete it first, then "},
 		},
 		"a settings.local.json added since staging": {
 			arrange: func(t *testing.T, rec *watch.StagedRecord) {
@@ -75,46 +78,92 @@ func TestSettingsFileRefusalsNameAWayOut(t *testing.T) {
 	}
 }
 
-// An .mcp.json the workspace's file table copies into the instance is in
-// every review: deleting it only lets this one wake, so the refusal names
-// the table and the entry's source instead of leaving the delete as the
-// whole way out.
-func TestMCPConfigFromTheFileTableNamesTheEntry(t *testing.T) {
-	_, rec, _ := settingsReview(t)
-	writeReviewSettings(t, rec, ".mcp.json", `{}`)
-	st, err := workspace.LoadState(rec.InstancePath)
+// createReviewInstance runs a real review Create (Applier.ReviewInstance) for
+// the workspace at root, naming the instance name, and returns its path.
+func createReviewInstance(t *testing.T, root, name string) string {
+	t.Helper()
+	loaded, err := config.Load(filepath.Join(root, config.ConfigDir, config.ConfigFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(rec.InstancePath, ".mcp.json")
-	hash, err := workspace.HashFile(p)
-	if err != nil {
+	if err := os.MkdirAll(filepath.Join(root, name, "default", "app", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	st.ManagedFiles = append(st.ManagedFiles, workspace.ManagedFile{
-		Path:        p,
-		ContentHash: hash,
-		Sources:     []workspace.SourceEntry{{Kind: workspace.SourceKindPlaintext, SourceID: "mcp.json"}},
+	applier := workspace.NewApplier(&stubRepoLister{
+		repos: map[string][]github.Repo{
+			"testorg": {{Name: "app", SSHURL: "git@github.com:testorg/app.git"}},
+		},
 	})
-	if err := workspace.SaveState(rec.InstancePath, st); err != nil {
-		t.Fatal(err)
+	applier.Reporter = workspace.NewReporterWithTTY(io.Discard, false)
+	applier.Cloner = &workspace.Cloner{}
+	applier.ReviewInstance = true
+	inst, err := applier.Create(context.Background(), loaded.Config, filepath.Join(root, config.ConfigDir), root, name)
+	if err != nil {
+		t.Fatalf("review Create: %v", err)
 	}
+	return inst
+}
 
-	err = checkReviewSettingsFiles(rec.InstancePath, rec, snapshotReviewSettings(rec.InstancePath))
+// An .mcp.json the workspace's [instance.files] copies is in every review,
+// and a real review Create records the copy with no source to name, so the
+// one refusal line says both cases in fixed text: move the servers under
+// [mcp.servers], which a review doesn't get, and take the entry out, or
+// delete the file. Following it lets this review and a later one through.
+func TestMCPConfigFromTheFileTableNamesTheEntry(t *testing.T) {
+	root := setupDeclaredDispatchWorkspace(t, "\n[instance.files]\n\"mcp.json\" = \".mcp.json\"\n")
+	writeTestFile(t, filepath.Join(root, config.ConfigDir, "mcp.json"), `{"mcpServers":{}}`)
+	inst := createReviewInstance(t, root, "review-1")
+	mcp := filepath.Join(inst, ".mcp.json")
+	if _, err := os.Lstat(mcp); err != nil {
+		t.Fatalf("the review Create didn't copy the file table's .mcp.json: %v", err)
+	}
+	rec := watch.StagedRecord{InstancePath: inst, Handle: "review-1"}
+
+	err := checkReviewSettingsFiles(inst, rec, snapshotReviewSettings(inst))
 	if err == nil {
 		t.Fatal("the settings-file check let the review through")
 	}
 	got := err.Error()
 	for _, w := range []string{
 		".mcp.json exists in the review instance",
-		"the workspace's file table copies it into every review",
-		`from "mcp.json" in the workspace config`,
-		"[instance.files]",
+		"if the workspace's [instance.files] copies .mcp.json, every review gets it",
+		"declare those servers under [mcp.servers] instead",
+		"take the entry out",
+		"delete the file, and a later pass tries the wake again",
 		dismissReviewHint(rec),
 	} {
 		if !strings.Contains(got, w) {
 			t.Errorf("the refusal lacks %q: %s", w, got)
 		}
+	}
+
+	// Follow the line: take the entry out, apply, delete the file.
+	writeTestFile(t, filepath.Join(root, config.ConfigDir, config.ConfigFile), declaredWorkspaceTOML)
+	loaded, err := config.Load(filepath.Join(root, config.ConfigDir, config.ConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applier := workspace.NewApplier(&stubRepoLister{
+		repos: map[string][]github.Repo{
+			"testorg": {{Name: "app", SSHURL: "git@github.com:testorg/app.git"}},
+		},
+	})
+	applier.Reporter = workspace.NewReporterWithTTY(io.Discard, false)
+	applier.Cloner = &workspace.Cloner{}
+	if err := applier.Apply(context.Background(), loaded.Config, filepath.Join(root, config.ConfigDir), inst); err != nil {
+		t.Fatalf("apply after taking the entry out: %v", err)
+	}
+	if err := os.Remove(mcp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := checkReviewSettingsFiles(inst, rec, snapshotReviewSettings(inst)); err != nil {
+		t.Errorf("this review is still refused after the line was followed: %v", err)
+	}
+
+	later := createReviewInstance(t, root, "review-2")
+	laterRec := watch.StagedRecord{InstancePath: later, Handle: "review-2"}
+	if err := checkReviewSettingsFiles(later, laterRec, snapshotReviewSettings(later)); err != nil {
+		t.Errorf("a later review is refused after the entry was taken out: %v", err)
 	}
 }
 
