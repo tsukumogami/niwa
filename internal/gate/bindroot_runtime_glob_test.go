@@ -159,6 +159,15 @@ func TestBindRootRunTimeGlobBackgroundAndCd(t *testing.T) {
 		`cd [!.]* "$X"`,
 		`cd [!.]* "$X" | sh`,
 		`cd [!.]* "$X" > >(sh)`,
+		// A glob as cd's directory moves the line to a directory it names,
+		// one of whose files may then be a niwa: a literal glob and one
+		// behind a run-time part alike (#1603).
+		`cd x* && cp [!.]* "$X"`,
+		`cd ?? && cp [!.]* "$X"`,
+		`cd "$D"/* && cp [!.]* "$X"`,
+		`cd "$D"* && cp [!.]* "$X"`,
+		// The same cd with and without its glob stays two commands.
+		`cd "$D"x && cp [!.]* "$X"; cd "$D"* && cp [!.]* "$X"`,
 		`PATH=. cd "$D" && cp [!.]* "$X"`,
 		`cd "$D" && PATH=. cp [!.]* "$X"`,
 		`builtin cd "$D" && cp [!.]* "$X"`,
