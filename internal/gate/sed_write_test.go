@@ -152,22 +152,29 @@ func TestSedLabelEndsAtSemicolon(t *testing.T) {
 func TestSedScriptFileListedInScripts(t *testing.T) {
 	pol := Floor()
 	pol.Scripts[authority.MergePR] = append(pol.Scripts[authority.MergePR], "fix.sed")
-	const run = `./fix.sed`
+	// A listed script file reads as a shell running the same operand, by
+	// the one rule for both, so the two lifts can't drift apart.
 	const runTime = `sed "$S" x`
 	wantSedWriteLikeIn(t, pol, []struct{ line, like string }{
-		{`sed -f fix.sed x`, run},
-		{`sed -n -f fix.sed x`, run},
-		{`sed -nf fix.sed x`, run},
-		{`sed -ffix.sed x`, run},
-		{`sed --file=fix.sed x`, run},
-		{`sed --file scripts/fix.sed x`, run},
-		{`sed -e p -f /abs/dir/FIX.SED x`, run},
-		{`sed -i -f fix.sed x`, run},
+		{`sed -f fix.sed x`, `sh fix.sed`},
+		{`sed -n -f fix.sed x`, `sh fix.sed`},
+		{`sed -nf fix.sed x`, `sh fix.sed`},
+		{`sed -ffix.sed x`, `sh fix.sed`},
+		{`sed --file=fix.sed x`, `sh fix.sed`},
+		{`sed --file scripts/fix.sed x`, `sh scripts/fix.sed`},
+		{`sed -e p -f /abs/dir/FIX.SED x`, `sh /abs/dir/FIX.SED`},
+		{`sed -i -f fix.sed x`, `sh fix.sed`},
+		{`sed -f "$D/fix.sed" x`, `sh "$D/fix.sed"`},
+		{`sed -f "$D"/fix.sed x`, `sh "$D"/fix.sed`},
+		{`echo p > fix.sed && sed -f fix.sed x`, `echo p > fix.sed && sh fix.sed`},
 		{`sed -f other.sed x`, runTime},
 		{`sed -f fix.sed -f other.sed x`, runTime},
-		{`sed -f "$D/fix.sed" x`, runTime},
+		{`sed -f "$D" x`, runTime},
+		{`sed -f fix.s* x`, runTime},
+		{`sed -f <(echo p) x`, runTime},
+		{`sed -f /dev/fd/3 x 3<<<p`, runTime},
 		{`echo p | sed -f - x`, runTime},
-		{`echo p > fix.sed && sed -f fix.sed x`, `echo p > fix.sed && sed "$S" x`},
+		{`sed x -f`, runTime},
 	})
 }
 
