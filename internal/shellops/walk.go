@@ -1916,9 +1916,21 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	// A brace expansion can make many words of one: the stage's walk has
 	// expanded them once already, and what it writes is taken as unknown
 	// rather than expanding them again. Unknown text read by a shell is
-	// unresolved, as the expanded text would be at best.
-	for _, w := range call.Args {
-		if v, active, _ := c.wordParts(w, sc); hasBraceExpansion(v, active) {
+	// unresolved, as the expanded text would be at best. The command name
+	// alone decides, when it is literal and has no brace of its own: a
+	// filter fed by a find still passes on the find's paths, and a find's
+	// words are expanded, since its paths are where the names it prints
+	// are.
+	if braceWords(c, call.Args, sc) {
+		name := ""
+		if lit := call.Args[0].Lit(); lit != "" && !strings.ContainsAny(lit, "{}") {
+			name = foldName(path.Base(lit))
+		}
+		switch {
+		case name == "" || name == "find" || name == "gfind":
+		case pipeFilters[name] && in != nil && len(in.findPaths) > 0:
+			return &stdin{literal: false, findPaths: in.findPaths}
+		default:
 			return &stdin{literal: false}
 		}
 	}
@@ -1978,6 +1990,16 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 		}
 	}
 	return &stdin{literal: false}
+}
+
+// braceWords reports whether any of words holds an active brace expansion.
+func braceWords(c *classifier, words []*syntax.Word, sc *scope) bool {
+	for _, w := range words {
+		if v, active, _ := c.wordParts(w, sc); hasBraceExpansion(v, active) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainPrintfFormat reports whether printf prints format as it stands, apart
