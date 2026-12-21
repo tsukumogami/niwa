@@ -1612,13 +1612,35 @@ and `echo x > "${PWD}/.niwa/authority.json"` are denied as the same paths
 written out are, and `rm -f $PWD/.claude/*/*/*.sh` is expanded as the
 written-out glob is. It's read under the rule `~+` follows, and only while
 nothing since the last `cd` niwa followed (a sourced file, `eval` text, a
-trap handler) may have moved the shell. After a `PWD=` assignment, the
-value assigned is read, as for any variable. In text a shell or another
-program runs, in a function body, under a `PWD=` prefix on the same command,
-and after a `cd` niwa can't follow, `$PWD` stays a variable niwa doesn't
-know, and so does `$OLDPWD` everywhere. A role's `writes` entry never lifts
-a write through `$PWD`, since it isn't one fixed word: write the path out,
-relative or in full, to have the entry lift it.
+trap handler) may have moved the shell. A `PWD=` prefix on the same command
+doesn't change it: the shell expands the command's words before the prefix
+takes effect, so `PWD=/tmp rm -f "$PWD"/.claude/settings.json` removes the
+line's own file and is denied as that path.
+
+Where niwa doesn't follow the directory, `$PWD` is read as the relative path
+at the same point: `"$PWD"/rest` and `${PWD}/rest` as `rest`, and `"$PWD"`
+alone as `.`. That holds in a function body and a trap handler, after a `cd`,
+a sourced file or a function call niwa can't follow, after a `cd -` with no
+move of the line's to undo, and in text `eval` or a shell runs. The line then
+gets exactly the verdict the same line with the relative path written out
+gets, whatever niwa's reading of a relative path there is: `source x.sh; rm
+-f "$PWD"/main.go` is refused as `source x.sh; rm -f main.go` is, and
+`bash -c 'rm -f "$PWD"/.claude/settings.json'` is denied as the written-out
+form is. Only a word that starts with `$PWD`, alone or before a `/`, is read
+this way.
+
+After a `PWD=` assignment, `$PWD` is the value assigned, as for any variable,
+and one niwa doesn't know (`PWD=$Y`, `read PWD`) leaves `$PWD` unknown. A
+`PWD=` prefix on a call to a function the line defines counts as an
+assignment, since it may outlast the call, and so does a call to any of the
+line's functions once one of their bodies assigns `PWD`. `${PWD}x`, `x$PWD`,
+`${PWD%/*}` and `$(pwd)` stay words niwa doesn't know, and so does `$OLDPWD`
+everywhere. A function body is read where it's defined, so one defined before
+a `PWD=$Y` and called after it still reads `$PWD` as the relative path, which
+refuses at least what an unknown value would. Where niwa reads `$PWD` as the
+directory, a role's `writes` entry doesn't lift the write, since it isn't one
+fixed word: write the path out, relative or in full, to have the entry lift
+it.
 
 The gate expands a glob a command writes through and checks each match, up to
 1,000 matches and 10,000 directory entries. Only what the whole pattern
