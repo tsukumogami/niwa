@@ -204,11 +204,12 @@ func onStdin(r *syntax.Redirect, zsh, bash bool) (on, maybe bool) {
 // A bare exec with an input redirect on standard input (bareExecStdin)
 // makes that redirect's text the shell's input, as stmtStdin reads it with
 // nothing fed in. Text known in full (a here-string, a literal
-// here-document, <&-) is then what the later commands read, when no
-// redirect of the exec's, on any descriptor, can fail (execCantFail). A
-// file or descriptor may fail to open, and bash outside POSIX mode then
-// skips the whole exec and leaves the input as it was, so otherwise they
-// read what was left of in as well (joined). <&0 changes nothing.
+// here-document, /dev/null, <&-) is then what the later commands read. Only
+// when no redirect of the exec's, on any descriptor, can fail
+// (execCantFail), which leaves closes alone, is it all they read. Any
+// other redirect may fail, and bash outside POSIX mode then skips the whole
+// exec and leaves the input as it was, so otherwise they read what was left
+// of in as well (joined). <&0 changes nothing.
 //
 // When s runs such an exec elsewhere in this shell (execsStdin), in a body
 // or a function it calls, the exec may not run, or may run after a command
@@ -250,7 +251,7 @@ func (c *classifier) bareExecInput(s *syntax.Stmt, sc *scope, in *stdin) *stdin 
 	if next == nil {
 		return nil
 	}
-	if !next.literal || !c.execCantFail(s, sc) {
+	if !next.literal || !execCantFail(s) {
 		next = c.withLeft(in, next)
 	}
 	return fromBody(next)
@@ -308,24 +309,27 @@ func cmdWord(w *syntax.Word) string {
 	return b.String()
 }
 
-// execCantFail reports whether no redirect of s can fail: each is a
-// here-string, a here-document, a close (<&-, >&-) or an open of /dev/null
-// (named literally, or by a word whose value the walker knows), which every
-// host has, on any descriptor. Opening another file and duplicating a
-// descriptor can fail.
-func (c *classifier) execCantFail(s *syntax.Stmt, sc *scope) bool {
+// execCantFail reports whether no redirect of s can fail: each is a close
+// (<&-, >&-) on the default descriptor or one of 0 to 9. Every other
+// redirect may fail, and outside POSIX mode the shell then skips the whole
+// exec:
+//   - opening a file, /dev/null included, needs a free descriptor, which
+//     ulimit -n can leave none of;
+//   - a here-document or here-string is a temporary file under bash 3.2,
+//     under any bash for a document past the pipe buffer and under zsh, so
+//     an unwritable TMPDIR, which the line can set, makes it fail;
+//   - duplicating a descriptor fails when it isn't open;
+//   - a named descriptor ({fd}) fails when the name is readonly ({UID},
+//     {BASH_VERSINFO}) or, on a close, when its value isn't a number;
+//   - a descriptor of two or more digits may be past the limit.
+func execCantFail(s *syntax.Stmt) bool {
 	for _, r := range s.Redirs {
+		if r.N != nil && (len(r.N.Value) != 1 || r.N.Value[0] < '0' || r.N.Value[0] > '9') {
+			return false
+		}
 		switch r.Op {
-		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 		case syntax.DplIn, syntax.DplOut:
 			if r.Word == nil || r.Word.Lit() != "-" {
-				return false
-			}
-		case syntax.RdrIn, syntax.RdrInOut, syntax.RdrOut, syntax.AppOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll:
-			if r.Word == nil {
-				return false
-			}
-			if v, info := c.wordValue(r.Word, sc); !info.literal || v != "/dev/null" {
 				return false
 			}
 		default:
