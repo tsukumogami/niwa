@@ -1242,7 +1242,7 @@ func (c *classifier) cdGlob(a arg, sc *scope) (arg, bool) {
 	case len(names) == 1 && c.grow(0, len(names[0])):
 		return arg{val: names[0], literal: true, via: a.via}, true
 	case len(names) > 1:
-		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonGlobWord, Dir: dir})
+		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonGlobDir, Dir: dir})
 	}
 	return a, false
 }

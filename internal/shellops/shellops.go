@@ -106,6 +106,7 @@ const (
 	ReasonDepth            = "depth"
 	ReasonNonLiteralWord   = "nonliteral-word"
 	ReasonGlobWord         = "glob-word"
+	ReasonGlobDir          = "glob-dir" // a glob as cd's directory matches several names
 	ReasonRunTime          = "run-time"
 	ReasonNonLiteralText   = "nonliteral-text"
 	ReasonForeignShell     = "foreign-shell"
