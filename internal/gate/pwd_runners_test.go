@@ -46,7 +46,22 @@ func TestRunnerKeepsThePWDReading(t *testing.T) {
 		{`find . -name x -execdir rm -f "$PWD"/.claude/settings.json \;`, `find . -name x -exec rm -f .claude/settings.json \;`},
 		{`find . -name x -exec cp {} "$PWD"/.claude/ \;`, `find . -name x -exec cp {} .claude/ \;`},
 		{`echo x | xargs rm -f "$HOME"/.claude/settings.json`, `echo x | xargs rm -f ~/.claude/settings.json`},
+		{`echo x | xargs -I{} cp {} "$HOME"/.claude/`, `echo x | xargs -I{} cp {} ~/.claude/`},
 		{`find . -name x -exec rm -f "$HOME"/.claude/settings.json \;`, `find . -name x -exec rm -f ~/.claude/settings.json \;`},
+	})
+}
+
+// A wrapper runs its command with the words the shell filled in, so a
+// "$HOME" path under env, sudo, nohup or nice is read as its ~ spelling is,
+// as a "$PWD" one is (TestWrapperKeepsThePWDReading).
+func TestWrapperKeepsTheHomeReading(t *testing.T) {
+	env, _ := protectFixture(t)
+	twinVerdicts(t, env, []struct{ line, like string }{
+		{`env rm -f "$HOME"/.claude/settings.json`, `env rm -f ~/.claude/settings.json`},
+		{`sudo rm -f "$HOME"/.claude/settings.json`, `sudo rm -f ~/.claude/settings.json`},
+		{`nohup rm -f "$HOME"/.claude/settings.json`, `nohup rm -f ~/.claude/settings.json`},
+		{`nice rm -f "${HOME}/.claude/settings.json"`, `nice rm -f ~/.claude/settings.json`},
+		{`env -i sed -i s/a/b/ "$HOME"/.claude/settings.json`, `env -i sed -i s/a/b/ ~/.claude/settings.json`},
 	})
 }
 
@@ -66,7 +81,10 @@ func TestPWDRunnersHarmless(t *testing.T) {
 				`find . -name x -exec rm -f "$PWD"/build/out.txt \;`,
 				`find "$HOME" -name x -exec cp {} build/ \;`,
 				`find "$HOME"/.claude -name x -exec cp {} build/ \;`,
+				`find "$HOME" -name x -exec cp {} "$PWD"/build/ \;`,
 				`find "$PWD"/.claude -name x -exec cat {} \;`,
+				`env rm -f "$HOME"/build/out.txt`,
+				`sudo -u nobody rm -f "$HOME"/build/out.txt`,
 			} {
 				if got := decideClassifiedLine(line, shell, env, s.b); got.Verdict != VerdictNone {
 					t.Errorf("%s, %s: %q: %s/%s, want none", shell, s.name, line, got.Verdict, got.Rule)
