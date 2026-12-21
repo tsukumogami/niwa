@@ -680,6 +680,8 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			}
 			if in != nil && in.literal {
 				text = append(text, in.text)
+			} else if in != nil && in.known != "" {
+				text = append(text, in.known)
 			}
 			f := c.textFacts(strings.Join(text, " "))
 			facts = &f
@@ -2607,6 +2609,9 @@ func (c *classifier) stdinText(in *stdin, d dialect, argvW []string, sc *scope, 
 	}
 	if !in.literal {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, ViaShellText)
+		if in.known != "" {
+			c.classifyText(in.known, d, sc, depth+1, ViaShellText)
+		}
 		return
 	}
 	c.classifyText(in.text, d, sc, depth+1, ViaShellText)

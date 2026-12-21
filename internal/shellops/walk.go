@@ -1162,6 +1162,11 @@ func plainAndList(b *syntax.BinaryCmd) bool {
 type stdin struct {
 	text    string
 	literal bool
+	// known, when literal is false, is the text of the inputs the walker
+	// does know in zsh's joined inputs (stmtStdin): the command reads it as
+	// well as text the walker can't know, so a reader flags the unknown
+	// text and reads this too.
+	known string
 	// findPaths are the paths a find on the left of the pipe searches: the
 	// names it prints are under them (pipeOutput).
 	findPaths []arg
@@ -1209,8 +1214,6 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 
 	// Redirects: write targets and here-documents.
 	for _, r := range s.Redirs {
-		// stdinFd: the redirect is on standard input (no number, or 0).
-		stdinFd := r.N == nil || r.N.Value == "0"
 		if r.N != nil && strings.HasPrefix(r.N.Value, "{") {
 			// {NAME}>f sets NAME to the descriptor bash opens.
 			c.noteHome(strings.Trim(r.N.Value, "{}"))
@@ -1229,24 +1232,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
-			if r.Op == syntax.RdrInOut && stdinFd {
-				// <> opens the file for reading too: its contents aren't
-				// known.
-				in = &stdin{literal: false}
-			}
 		case syntax.DplIn:
-			// <&N reads standard input from another descriptor, whose
-			// text the walker doesn't follow; <&- closes it and <&0
-			// changes nothing.
-			if stdinFd && r.Word != nil {
-				switch v, info := c.wordValue(r.Word, sc); {
-				case info.literal && v == "-":
-					in = &stdin{literal: true}
-				case info.literal && v == "0":
-				default:
-					in = &stdin{literal: false}
-				}
-			}
+			// Standard input from another descriptor: stmtStdin.
 		case syntax.DplOut:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
@@ -1260,25 +1247,14 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				}
 				c.homeRedirect(r.Word, s, sc, depth, via)
 			}
-		case syntax.Hdoc, syntax.DashHdoc:
-			if r.Hdoc != nil {
-				v, info := c.heredocValue(r)
-				in = &stdin{text: v, literal: info.literal}
-			} else {
-				in = &stdin{text: "", literal: true}
-			}
-		case syntax.WordHdoc:
-			if r.Word != nil {
-				v, info := c.wordValue(r.Word, sc)
-				in = &stdin{text: v + "\n", literal: info.literal}
-			}
-		case syntax.RdrIn:
-			// Input from a file: its contents aren't known.
-			in = &stdin{literal: false, text: ""}
+		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrIn:
+			// Here-documents, here-strings and input files: stmtStdin.
 		default:
 			c.unmodelled(sc, via)
 		}
 	}
+	// What the command reads, after its own input redirects.
+	in = c.stmtStdin(s, sc, in)
 
 	// A compound command whose output is redirected sends everything its
 	// body writes there.
@@ -1951,6 +1927,11 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope, in *stdin) *stdin {
 	case "find", "gfind":
 		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
+		if len(argv) == 1 && readOwnStdin && readsHeredoc(s) {
+			// cat prints what it reads: the last input redirect, or under
+			// zsh every input (stmtStdin).
+			return c.stmtStdin(s, sc, in)
+		}
 		if len(argv) == 1 {
 			for _, r := range s.Redirs {
 				if (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil {

@@ -292,6 +292,9 @@ func (c *classifier) interpreter(family string, rest []arg, argvW []string, sc *
 	}
 	if !in.literal {
 		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+		if in.known != "" {
+			c.readCode(family, []arg{{val: in.known, literal: true}}, argvW, sc, via)
+		}
 		return
 	}
 	c.readCode(family, []arg{{val: in.text, literal: true}}, argvW, sc, via)

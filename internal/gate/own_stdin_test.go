@@ -70,6 +70,42 @@ func wantOwnStdinLike(t *testing.T, pairs []struct{ line, like string }) {
 	}
 }
 
+// TestKnownInputBesideUnknownText: under zsh a command reading a known
+// gated command and text the walker can't know (a file, $Y, another
+// descriptor) reads both, so its verdict is at least as strict as each
+// alone, in every session: a session no dispatch started denies the known
+// pr-merge at the floor, where unknown text alone only asks.
+func TestKnownInputBesideUnknownText(t *testing.T) {
+	lines := []string{
+		`echo gh pr merge 1 | tee >(sh) < x`,
+		`echo gh pr merge 1 | tee >(sh) <<<"$Y"`,
+		`echo gh pr merge 1 | tee >(sh) <&3`,
+		`echo gh pr merge 1 | tee >(sh) <> x`,
+		`echo gh pr merge 1 | tee /dev/null >(sh) < x <<<'echo hi'`,
+		`echo gh pr merge 1 | sh < x`,
+		`sh <<<'gh pr merge 1' < x`,
+		`sh < x <<<'gh pr merge 1'`,
+		`echo "$Y" | sh <<<'gh pr merge 1'`,
+		`echo "$Y" | cat <<<'gh pr merge 1' <<<'echo hi' | sh`,
+		`cmd | cat > >(sh) <<<'gh pr merge 1' <<<'echo hi'`,
+	}
+	rank := map[string]int{VerdictNone: 0, VerdictAsk: 1, VerdictDeny: 2}
+	for _, shell := range sinkShells {
+		for _, s := range sinkSessions() {
+			known := decideUnder(`echo gh pr merge 1 | sh`, shell, s.b)
+			unknown := decideUnder(`cmd | sh`, shell, s.b)
+			for _, line := range lines {
+				got := decideUnder(line, shell, s.b)
+				for _, want := range []Verdict{known, unknown} {
+					if rank[got.Verdict] < rank[want.Verdict] {
+						t.Errorf("%s, %s: %q: %s/%s, want at least %s/%s", shell, s.name, line, got.Verdict, got.Rule, want.Verdict, want.Rule)
+					}
+				}
+			}
+		}
+	}
+}
+
 // TestOwnStdinHarmlessStayNone: inputs that hold no gated command, and
 // commands that don't run what they read, get no verdict.
 func TestOwnStdinHarmlessStayNone(t *testing.T) {
