@@ -110,7 +110,7 @@ func resolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.Patter
 		if past {
 			return nil, true, g.cost
 		}
-		var names []string
+		var names, abs []string
 		for _, m := range found {
 			if g.charge(0) {
 				return nil, true, g.cost
@@ -118,20 +118,25 @@ func resolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.Patter
 			if _, err := os.Lstat(m); err != nil {
 				continue
 			}
+			name := m
 			if !filepath.IsAbs(w.Pattern) {
 				rel, err := filepath.Rel(w.Dir, m)
 				if err != nil {
 					continue
 				}
-				m = rel
+				name = rel
 			}
 			// A pattern that climbs with .. is expanded both through
 			// the directory and from where it leads, so one name can
-			// come back twice; the shell gives it once.
-			if slices.Contains(names, m) {
+			// come back twice; the shell gives it once. Through a link
+			// the two can be different files under one cleaned name
+			// (x/../hooks, with x a link elsewhere), which stay two
+			// matches.
+			if sameMatch(names, abs, name, m) {
 				continue
 			}
-			names = append(names, m)
+			names = append(names, name)
+			abs = append(abs, m)
 		}
 		if len(names) == 0 {
 			continue
@@ -142,6 +147,32 @@ func resolvePatternWords(ws []shellops.PatternWord) (matches map[shellops.Patter
 		matches[w] = names
 	}
 	return matches, false, g.cost
+}
+
+// sameMatch reports whether name, found at the absolute path m, is already
+// among names, whose absolute paths are abs: the same name for the same
+// file. Two paths are the same file when the system says so, following
+// links; a dangling link is compared as the link itself.
+func sameMatch(names, abs []string, name, m string) bool {
+	for i, n := range names {
+		if n == name && sameFile(abs[i], m) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameFile(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		fa, errA = os.Lstat(a)
+		fb, errB = os.Lstat(b)
+		if errA != nil || errB != nil {
+			return false
+		}
+	}
+	return os.SameFile(fa, fb)
 }
 
 // catalogOf is every operation a line read under opts could be, sorted as
