@@ -40,6 +40,7 @@ func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
 		{"line separator", "https://ghe.example/api/v3\u2028", false},
 		{"zero-width non-joiner", "https://ghe.example/api\u200c/v3", false},
 		{"zero-width joiner", "https://ghe.example/api\u200d/v3", false},
+		{"invalid UTF-8", "https://ghe.example/api\xff/v3", false},
 	} {
 		for _, unchecked := range []bool{false, true} {
 			t.Run(c.name, func(t *testing.T) {
