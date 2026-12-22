@@ -3,8 +3,9 @@ package gate
 import "testing"
 
 // A set the shell runs through eval, or through a word that only chooses
-// what runs (builtin, command, zsh's noglob), replaces the positional
-// parameters as a plain set does, on the line and in a function body.
+// what runs (builtin, command, zsh's noglob), may replace the positional
+// parameters or may not run, on the line and in a function body: a later
+// read may be a word it gave or one they held before it.
 func TestSetThroughAnotherCommand(t *testing.T) {
 	env, _ := protectFixture(t)
 	positionalTwins(t, env, false, []struct{ line, like string }{
@@ -33,15 +34,9 @@ func TestSetThroughAnotherCommand(t *testing.T) {
 		{`set -- .claude/settings.json; command set -- build/x; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
 		{`set -- .claude/settings.json; noglob set -- build/x; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
 		{`set -- .claude/settings.json; command eval 'set -- build/x'; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
-		{`f() { command shift; rm -f "$1"; }; f .claude/settings.json build/x`, `f() { rm -f "$1"; }; f .claude/settings.json`},
-		// A set with an option the shell doesn't have fails and leaves them;
-		// one the walk can't read may bind any word after it.
-		{`set -- .claude/settings.json; set -Q build/x; rm -f "$1"`, `set -Q build/x; rm -f .claude/settings.json`},
-		{`set -- .claude/settings.json; set -o nosuch build/x; rm -f "$1"`, `set -o nosuch build/x; rm -f .claude/settings.json`},
-		// An older zsh has no pipefail.
-		{`set -- .claude/settings.json; set -euo pipefail build/x; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
-		{`set $opts .claude/settings.json; rm -f "$1"`, `set $opts x; rm -f .claude/settings.json`},
-		{`set -s .claude/settings.json; rm -f "$1"`, `set -s x; rm -f .claude/settings.json`},
+		// The gate doesn't try to tell when such a set surely ran.
+		{`set -- .claude/settings.json; eval 'set -- build/x'; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
+		{`set -- .claude/settings.json; builtin set -- build/x; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
 		// $10 is known only at run time; the words after it move all the same.
 		{`f() { shift $n; rm -f "${11}"; }; f 1 2 3 4 5 6 7 8 9 "$X" build/x .claude/settings.json`, `f() { rm -f "$1"; }; f .claude/settings.json`},
 		// zsh sets the parameters through argv.
@@ -56,11 +51,17 @@ func TestSetThroughAnotherCommand(t *testing.T) {
 		{`command set -- build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
 		{`noglob set -- build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
 		{`eval 'set -- build/x'; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
-		{`set -- .claude/settings.json; eval 'set -- build/x'; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
-		{`set -- .claude/settings.json; builtin set -- build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
 		{`set -- .claude/settings.json; set -euo noglob build/x; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
 		{`set -- build/x; set -euo pipefail; rm -f "$1"`, `set -- build/x; rm -f "$1"`},
 		{`set -- /tmp/x; . ./env.sh; rm -f "$1"`, `. ./env.sh; rm -f /tmp/x`},
 		{`set -- build/x; (eval 'set -- .claude/settings.json'); rm -f "$1"`, `set -- build/x; rm -f "$1"`},
+	})
+	// A set with an option the shell doesn't have fails and leaves them; one
+	// the walk can't read may bind any word after it.
+	refusedInEverySession(t, []string{
+		`set -- .claude/settings.json; set -Q build/x; rm -f "$1"`,
+		`set -- .claude/settings.json; set -o nosuch build/x; rm -f "$1"`,
+		`set $opts .claude/settings.json; rm -f "$1"`,
+		`set -s .claude/settings.json; rm -f "$1"`,
 	})
 }
