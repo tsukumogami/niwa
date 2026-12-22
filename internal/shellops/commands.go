@@ -59,7 +59,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.noteValue(a.Name.Value, c.assignText(a, v, sc))
 				c.execVar(a.Name.Value, NonLiteral, wordInfo{}, env, depth, via)
 				env.exported[a.Name.Value] = true
-				delete(env.vars, a.Name.Value)
+				env.dropVar(a.Name.Value)
 				assigns = append(assigns, a.Name.Value+"="+NonLiteral)
 			}
 			continue
@@ -73,11 +73,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		// runTimeVar never holds a known value (see setVar).
 		if info.literal && a.Name.Value != runTimeVar {
 			assigns = append(assigns, a.Name.Value+"="+v)
-			env.vars[a.Name.Value] = v
-			delete(env.maybe, a.Name.Value)
+			env.holdVar(a.Name.Value, v)
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
-			delete(env.vars, a.Name.Value)
+			env.dropVar(a.Name.Value)
 		}
 	}
 	// The prefix assignments stop at env (see prefixEnv); a HOME or PWD

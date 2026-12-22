@@ -700,6 +700,10 @@ func (c *classifier) inherit(from *classifier) {
 		from.lineFuncs = map[string]bool{}
 	}
 	c.lineFuncs = from.lineFuncs
+	if from.swept == nil {
+		from.swept = sweptNodes{}
+	}
+	c.swept, c.repeats = from.swept, from.repeats
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
