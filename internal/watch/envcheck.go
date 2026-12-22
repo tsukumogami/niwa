@@ -218,10 +218,10 @@ func checkOwnerMode(path string, uid int) error {
 	}
 	perm := info.Mode().Perm()
 	if perm&0o002 != 0 {
-		return fmt.Errorf("is world-writable (mode %s); %s", info.Mode(), pathCommand("chmod o-w", path))
+		return fmt.Errorf("is world-writable (mode %s); %s", info.Mode(), PathCommand("chmod o-w", path))
 	}
 	if perm&0o020 != 0 && (owner != uid || !userPrivateGroup(gid, uid)) {
-		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; %s", info.Mode(), gid, pathCommand("chmod g-w", path))
+		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; %s", info.Mode(), gid, PathCommand("chmod g-w", path))
 	}
 	return nil
 }
