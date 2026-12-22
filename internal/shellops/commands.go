@@ -1777,7 +1777,8 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 }
 
 // runsProgram reports a command name that runs a program: a literal word
-// that isn't a bash or zsh builtin, a zsh precommand modifier, a function
+// that isn't a bash or zsh builtin (a zsh module's included, see
+// moduleBuiltins), a zsh precommand modifier, a function
 // the line defines anywhere, or an alias the walker knows. A program runs in
 // a process of its own, so it can't change the shell's variables. A name
 // that runs a function the shell inherited from its environment is read as
@@ -1786,7 +1787,7 @@ func (c *classifier) runsProgram(name string, sc *scope) bool {
 	if name == "" || name == "-" || name == "nocorrect" || knownBuiltin(name) || knownBuiltin(foldName(name)) {
 		return false
 	}
-	if c.funcNames[name] || c.lineFuncs[name] {
+	if moduleBuiltins[name] || c.funcNames[name] || c.lineFuncs[name] {
 		return false
 	}
 	_, alias := sc.aliases[name]
