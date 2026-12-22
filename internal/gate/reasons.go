@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -272,6 +273,19 @@ func undispatchedReason(k shellops.Kind, d Decision) string {
 // the [gate] table maps to deny, so the two say it in the same words.
 func FixedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is mapped to " + string(d)
+}
+
+// findWordReason is for a find that counts as a write only because the gate
+// can't read one of its words (Operation.FindWord). It gives the word's
+// place and not its text, since the verdict log keeps reasons and never
+// holds the command's.
+func findWordReason(op shellops.Operation) string {
+	word := "gate-write: word " + strconv.Itoa(op.FindWord) + " after find "
+	const path = ", and find searches a path that is or holds the gate's own files; "
+	if op.FindQuote {
+		return word + "is unquoted, so the shell may expand it to -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
+	}
+	return word + "is known only at run time, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower directory"
 }
 
 // commandReason names the matched rule. The rule text is a [gate.commands]

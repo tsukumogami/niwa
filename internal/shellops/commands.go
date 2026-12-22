@@ -5187,12 +5187,19 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				break
 			}
 		}
-		files0, seenLit := false, false
+		// unread is the first word that may be -delete, or -1: what makes
+		// the find count as a write where nothing else does.
+		unread := -1
+		// lit is the place after the first literal path.
+		files0, lit := false, -1
 		for _, p := range paths {
 			if p.literal {
-				seenLit = true
-			} else if seenLit {
-				writes = true
+				if lit < 0 {
+					lit = slices.Index(rest, p) + 1
+				}
+			} else if lit >= 0 {
+				unread = lit + max(slices.Index(rest[lit:], p), 0)
+				break
 			}
 		}
 		// execEnd is where the last -exec's command ends on its long
@@ -5202,8 +5209,8 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			v, lit := rest[i].val, rest[i].literal
 			switch {
 			case !lit:
-				if i > execEnd {
-					writes = true
+				if i > execEnd && unread < 0 {
+					unread = i
 				}
 			case findValues(v) > 0:
 				if v == "-files0-from" {
@@ -5275,12 +5282,22 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				}
 			}
 		}
-		if !writes {
+		if !writes && unread < 0 {
 			return
 		}
 		// A search path known only at run time is left out, as rm "$f"
 		// leaves its operand.
+		n := len(c.writes)
 		c.addLiteralWrites(paths, sc, via)
+		if !writes {
+			// Quoting makes a glob the literal it looks like. A word with a
+			// run-time part may be -delete quoted too.
+			w := rest[unread]
+			for i := n; i < len(c.writes); i++ {
+				c.writes[i].FindWord = unread + 1
+				c.writes[i].FindQuote = w.glob && !strings.Contains(w.val, NonLiteral)
+			}
+		}
 		if files0 {
 			c.unresolved(ReasonFindPathsFromFile, c.catalog(), argvW, sc, via)
 		}

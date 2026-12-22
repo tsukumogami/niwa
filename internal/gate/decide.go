@@ -575,6 +575,11 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		case op.Reason == ReasonSessionRecords:
 			it.why = reasonSessionRecordWrite
 		}
+		if op.FindWord > 0 && it.decide == nil {
+			// The find may only read: the word to change says more than
+			// what its path is. A write a role could lift keeps its say.
+			it.why = findWordReason(*op)
+		}
 	default:
 		d, ok := p.mapping(op.Kind)
 		rule := RuleOperationPrefix + string(op.Kind)

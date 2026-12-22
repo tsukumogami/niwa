@@ -2180,7 +2180,14 @@ such as `${1%.x}`. A write to any other name known only at run time
 (`> "$OUT"`) isn't a write of the match. A word of the expression known only at run
 time, other than the value of a primary such as `-name`, may be `-delete`,
 so the literal paths count as written then (`find .niwa $X`); so does a
-run-time word among the paths after a literal one. A path `find` searches
+run-time word among the paths after a literal one. When only such a word
+makes the `find` count, the refusal gives its place after `find`, counted
+once the gate has expanded what it can, and says what lifts it. An unquoted
+glob or group (`( -name a -o -name b )`) is lifted by quoting or escaping
+it. A word with a run-time part (`$X`, `"$X"`, `$(cmd)`) may be `-delete`
+quoted too, so it has to be written out. The refusal never quotes the word,
+since [the verdict log](#the-verdict-log) keeps reasons and holds no command
+text. A write a role could lift keeps the reason that says how. A path `find` searches
 that is known only at run time (`find "$D" -delete`) isn't a write target,
 as `rm "$f"`'s operand isn't. When `find` writes and reads its paths from a
 file (`-files0-from`), the command is unresolved, with the reason

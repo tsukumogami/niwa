@@ -45,6 +45,7 @@ func TestFindUnreadWordReason(t *testing.T) {
 		{"find . -name x $(zzsecret)", "word 4 after find", runTime},
 		{"find -L . -type f $zzsecret -print", "word 5 after find", runTime},
 		{"find $zzsecret . $zzsecret", "word 3 after find", runTime},
+		{"find . $zzsecret*", "word 2 after find", runTime},
 		// The first such word is the one named.
 		{"find . -name x $zzsecret zz*", "word 4 after find", runTime},
 	} {
