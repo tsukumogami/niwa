@@ -428,6 +428,13 @@ func TestVariablesAfterAFunctionThatRunsByItself(t *testing.T) {
 		{name: "anonymous, function keyword", cmd: `X=foo; function { X=gh; }; ls; "$X" y 1`, want: all},
 		{name: "trap function", cmd: `TRAPDEBUG() { X=gh; }; X=foo; ls; "$X" y 1`, want: all},
 		{name: "trap function in a function", cmd: `f() { TRAPDEBUG() { X=gh; }; }; f; X=foo; ls; "$X" y 1`, want: all},
+		// Inside another function, it counts as that one's own commands.
+		{name: "anonymous in a function", cmd: `X=foo; f() { () { X=gh; }; }; f; "$X" y 1`, want: all},
+		{name: "reference in an anonymous one in a function", cmd: `f() { () { declare -gn X=Y; }; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference three deep", cmd: `f() { () { () { declare -gn X=Y; }; }; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference in a function defined and called in one", cmd: `f() { h() { declare -gn X=Y; }; h; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "function defined and called in one", cmd: `X=foo; f() { h() { X=gh; }; h; }; f; "$X" y 1`, want: all},
+		{name: "trap function in an anonymous one", cmd: `() { TRAPDEBUG() { X=gh; }; }; X=foo; ls; "$X" y 1`, want: all},
 		// One that can't assign keeps them.
 		{name: "anonymous, only a program", cmd: `X=gh; () { ls; }; $X pr merge 1`, want: "pr-merge"},
 		{name: "trap function, only a program", cmd: `TRAPINT() { ls; }; X=gh; ls; $X pr merge 1`, want: "pr-merge"},
