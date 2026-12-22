@@ -57,6 +57,28 @@ func TestSetInEvalTextAfterAnErrorMayNotRun(t *testing.T) {
 	positionalTwins(t, env, true, plain)
 }
 
+// With zsh's magicequalsubst on, =name is expanded after an = inside a word
+// too, and a name it can't find is an error that skips the set.
+func TestSetWithAnInnerEqualsNameMayNotRun(t *testing.T) {
+	env, _ := protectFixture(t)
+	type pair = struct{ line, like string }
+	var pairs, plain []pair
+	for _, opt := range []string{`-o magicequalsubst`, `--magicequalsubst`, `-o magic_equal_subst`} {
+		for _, word := range []string{`a==nosuch`, `a=x:=nosuch`, `\"\"=nosuch`} {
+			pairs = append(pairs,
+				pair{`zsh ` + opt + ` -c 'eval "set -- build/x ` + word + `"; rm -f "$1"' zsh .claude/settings.json`, `rm -f .claude/settings.json`},
+				pair{`zsh ` + opt + ` -c 'f() { eval "set -- build/x ` + word + `"; rm -f "$1"; }; f .claude/settings.json'`, `rm -f .claude/settings.json`},
+			)
+		}
+		plain = append(plain,
+			pair{`zsh ` + opt + ` -c 'eval "set -- build/x --k=v"; rm -f "$1"' zsh .claude/settings.json`, `rm -f build/x`},
+			pair{`zsh ` + opt + ` -c 'f() { eval "set -- build/x --k=v"; rm -f "$1"; }; f .claude/settings.json'`, `rm -f build/x`},
+		)
+	}
+	positionalTwins(t, env, false, pairs)
+	positionalTwins(t, env, true, plain)
+}
+
 // An assignment before the command fails when the variable is readonly, and
 // bash then skips the command and goes on with the line.
 func TestSetBehindAnAssignmentMayNotRun(t *testing.T) {
