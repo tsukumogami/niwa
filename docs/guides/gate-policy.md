@@ -2282,12 +2282,19 @@ unknown variable gets no verdict, and a command named by one is unresolved.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
-is denied, and its new words are bound as a call's are. A `set` in literal
-`eval` text does the same (`eval 'set -- .claude/settings.json'; rm -f
-"$1"`), and so does one behind `builtin`, behind `command` in bash, or
-behind `noglob`, `nocorrect` or `-` in zsh. In the other shell those last
-words don't run the `set`, so the words it would replace are checked too,
-as they are when the line defines a function named `eval`. zsh also sets them
+is denied, and its new words are bound as a call's are. `eval` text does the
+same when all of it is one plain `set` whose words are literal: no glob, no
+leading `~` or `=`, no expansion, no assignment and no redirect (`eval 'set
+-- .claude/settings.json'; rm -f "$1"`). In zsh an error in `eval`'s text
+ends the text and the line goes on, so after any other literal text the
+words the parameters held before it are checked as well as the ones it
+leaves. A `set` behind `builtin`, behind `command` in bash, or behind
+`noglob`, `nocorrect` or `-` in zsh replaces them too. In the other shell
+those last words don't run the `set`, so the words it would replace are
+checked too, as they are when the line defines a function named `eval` or
+named as the word before the `set`, and when an assignment comes before the
+command (`R=2 set -- x`), which bash skips when the variable is readonly.
+zsh also sets them
 by assignment: `argv=(.claude/settings.json)` and
 `argv=.claude/settings.json` are read as `set -- .claude/settings.json`,
 `argv+=(x)` puts `x` after them, and `argv[2]=x` and `2=x` set the second.
