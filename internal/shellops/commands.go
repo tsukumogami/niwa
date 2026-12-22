@@ -4018,12 +4018,13 @@ func (c *classifier) plainSet(text string) bool {
 
 // surelyLiteral reports a word no shell expands under any option: quoted
 // text with no expansion in it, and bare characters that are never a
-// pattern, a brace list, an escape or, at the start of the word, =name.
+// pattern, a brace list, an escape or =name, which zsh's magicequalsubst
+// also expands after an = or a : inside the word (a==name, a=x:=name).
 func surelyLiteral(w *syntax.Word) bool {
-	for i, p := range w.Parts {
+	for _, p := range w.Parts {
 		switch p := p.(type) {
 		case *syntax.Lit:
-			if i == 0 && strings.HasPrefix(p.Value, "=") || strings.ContainsFunc(p.Value, func(r rune) bool {
+			if strings.HasPrefix(p.Value, "=") || strings.Contains(p.Value, "==") || strings.Contains(p.Value, ":=") || strings.ContainsFunc(p.Value, func(r rune) bool {
 				return r < 0x80 && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_./,:=+@%-", r)
 			}) {
 				return false

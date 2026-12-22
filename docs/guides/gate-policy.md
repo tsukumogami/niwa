@@ -2284,7 +2284,9 @@ first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
 is denied, and its new words are bound as a call's are. `eval` text does the
 same when all of it is one plain `set` whose words are literal: no glob, no
-leading `~` or `=`, no expansion, no assignment and no redirect (`eval 'set
+bare `~`, no bare `=` that starts the word or follows an `=`, a `:` or a
+quoted part (zsh's `magicequalsubst` expands `a==name`; `--k=v` is fine), no
+expansion, no assignment and no redirect (`eval 'set
 -- .claude/settings.json'; rm -f "$1"`). In zsh an error in `eval`'s text
 ends the text and the line goes on, so after any other literal text the
 words the parameters held before it are checked as well as the ones it
