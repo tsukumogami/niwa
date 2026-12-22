@@ -629,6 +629,53 @@ func TestIsFetchFrom(t *testing.T) {
 	}
 }
 
+// git clone logs its URL without the user, and that one difference passes.
+func TestSameRepository(t *testing.T) {
+	for _, tc := range []struct {
+		logged, url string
+		want        bool
+	}{
+		{"github.com:o/r.git", "git@github.com:o/r.git", true},
+		{"ssh://github.com/o/r", "git@github.com:o/r.git", true},
+		{"https://github.com/o/r.git", "https://github.com/o/r", true},
+		{"https://github.com/o/r", "git@github.com:o/r.git", false},
+		{"github.com:o/other.git", "git@github.com:o/r.git", false},
+		{"other.example:o/r.git", "git@github.com:o/r.git", false},
+		{"/srv/r", "git@github.com:o/r.git", false},
+		{"/srv/r", "/srv/r", false},
+		{"file:///srv/r", "file:///srv/r", false},
+		{"", "git@github.com:o/r.git", false},
+		{"", "", false},
+	} {
+		if got := sameRepository(tc.logged, tc.url, false); got != tc.want {
+			t.Errorf("sameRepository(%q, %q) = %v, want %v", tc.logged, tc.url, got, tc.want)
+		}
+	}
+}
+
+// Where git would fetch a remote from, with every matching insteadOf applied.
+func TestFetchConfigDiverts(t *testing.T) {
+	const url = "https://github.com/o/r.git"
+	for _, tc := range []struct {
+		name string
+		fc   fetchConfig
+		want bool
+	}{
+		{"as it is", fetchConfig{urls: map[string][]string{"origin": {url}}}, false},
+		{"no URL", fetchConfig{}, true},
+		{"a second URL elsewhere", fetchConfig{urls: map[string][]string{"origin": {url, "/srv/r"}}}, true},
+		{"rewritten to ssh", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"git@github.com:", "https://github.com/"}}}, true},
+		{"rewritten to a local path", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"/srv/", "https://"}}}, true},
+		{"a shorter match elsewhere", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"https://github.com/o/", "https://github.com/o/"}, {"/srv/", "https://"}}}, true},
+		{"an empty insteadOf", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"/srv/", ""}}}, true},
+		{"no match", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"/srv/", "gh:"}}}, false},
+	} {
+		if got := tc.fc.diverts("origin", url, false); got != tc.want {
+			t.Errorf("%s: diverts = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // Reftable repositories keep no log files, so nothing is told from them.
 func TestHeldKeepsATrackingRefInAReftableClone(t *testing.T) {
 	h := trackingFixture(t)

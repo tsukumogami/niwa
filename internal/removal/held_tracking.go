@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/remoteurl"
 )
 
 // Why a remote-tracking ref no proof remote holds still keeps, as the
@@ -32,6 +34,10 @@ const (
 	whyLogsBad      = "the clone's logs can't be read"
 	whyNotFiles     = "its refs aren't stored as files"
 	whyConfigBad    = "the clone's configuration can't be read"
+	whyLinesPredate = "this clone's logs hold a line dated before it was made"
+	whyLinePredates = "its log holds a line dated before the clone was made"
+	whyElsewhere    = "this clone was made from another URL than its remote's"
+	whyDiverted     = "git is set to fetch its remote from another URL"
 	whyOtherRemote  = "its remote isn't one niwa checks"
 	whyTooMany      = "it has too many commits to check"
 	whyNotListed    = "its commits can't be listed"
@@ -65,7 +71,12 @@ const logsSafeFor = 30 * 24 * time.Hour
 //     person in the clone and in each of its worktrees, its refs are files,
 //     and the logs of HEAD and of the local branches are whole.
 //   - The clone's log of HEAD starts with git clone's own line, less than 30
-//     days old, and nothing sets another expiry for reflogs.
+//     days old, and nothing sets another expiry for reflogs. No line read is
+//     dated before that one.
+//   - That line names the URL of the ref's remote (sameRepository), and git
+//     would fetch the remote from there now, insteadOf applied. A clone of a
+//     local repository has that one's unpushed branches as its
+//     remote-tracking refs, whatever its remote is set to afterwards.
 //   - The ref has no log, which is how git clone leaves one, or its log is
 //     whole, ends at the ref's commit, and every line is a fetch or a pull
 //     from its own remote.
@@ -77,14 +88,20 @@ const logsSafeFor = 30 * 24 * time.Hour
 // one before it ended. That alone doesn't show nothing was dropped: git gc
 // drops lines one by one, and with a commit's line and the checkout away from
 // it both gone, the lines around them still join up. So the age counts too: no
-// line under 30 days old is ever dropped by default. A ref that came with the
-// clone and was fetched again since keeps, since its log starts at the cloned
-// commit, just as after a push made with reflogs off.
+// line under 30 days old is ever dropped by default. git goes by the date in
+// the line, which GIT_COMMITTER_DATE sets, so an old date in a young clone
+// counts as well. A ref that came with the clone and was fetched again since
+// keeps, since its log starts at the cloned commit, just as after a push made
+// with reflogs off.
 //
-// What gets past it: a commit made in a worktree that is gone, pushed by URL,
-// then fetched back; one pushed while reflogs were turned off and not fetched
-// since; and logs somebody edited or expired by hand. In each the branch has
-// to be deleted from the remote after that for anything to be lost.
+// What gets past it, first where the commit was on the remote, so that its
+// branch has to be deleted there for anything to be lost: a commit made in a
+// worktree that is gone, pushed by URL, then fetched back; one pushed from
+// such a worktree with reflogs off and not fetched since; and one whose lines
+// had old dates and were already dropped. Then where it may never have been
+// there: a fetch made while the remote had another URL, for that one command
+// or set and set back; a ref written with reflogs off by something other than
+// a push; and logs somebody edited or expired by hand.
 //
 // refs are all the refs the repository lists.
 func (e *Env) trackingKeeps(ctx context.Context, t repoTarget, o callOpts, answers []proofAnswer, ps proofSet, refs, pending []ref) map[string]string {
@@ -172,9 +189,14 @@ func (e *Env) judgeTracking(ctx context.Context, t repoTarget, o callOpts, answe
 	if err != nil {
 		return keepAll(rest, whyLogsBad)
 	}
+	diverted := map[string]bool{}
 	for _, dir := range append([]string{common}, admins...) {
-		if why := e.logsKept(ctx, dir); why != "" {
+		fc, why := e.fetchConfigIn(ctx, dir)
+		if why != "" {
 			return keepAll(rest, why)
+		}
+		for name, url := range ps.names {
+			diverted[name] = diverted[name] || fc.diverts(name, url, e.allowFile)
 		}
 	}
 	logs := &logReader{common: common}
@@ -185,7 +207,17 @@ func (e *Env) judgeTracking(ctx context.Context, t repoTarget, o callOpts, answe
 
 	var walk []ref
 	for _, rf := range rest {
-		if why := logs.onlyFetched(rf, trackingRemote(ps, rf.Name)); why != "" {
+		remote := trackingRemote(ps, rf.Name)
+		why := ""
+		switch {
+		case diverted[remote]:
+			why = whyDiverted
+		case !sameRepository(logs.clonedFrom, ps.names[remote], e.allowFile):
+			why = whyElsewhere
+		default:
+			why = logs.onlyFetched(rf, remote)
+		}
+		if why != "" {
 			keeps[rf.Name] = why
 			continue
 		}
@@ -296,36 +328,104 @@ func worktreeAdmins(common string) ([]string, error) {
 	return out, nil
 }
 
-// logsKept says why the logs in the git directory dir can't be relied on, ""
-// when git writes them there as files. The settings are read as the person's
-// own git resolves them in that directory: the system, global, repository and
-// worktree levels, includes followed.
-func (e *Env) logsKept(ctx context.Context, dir string) string {
+// fetchConfig is where git fetches each remote from in one git directory.
+type fetchConfig struct {
+	// urls are the remote.<name>.url values by name, and insteadOf the
+	// url.<base>.insteadOf values, each with its base.
+	urls      map[string][]string
+	insteadOf [][2]string
+}
+
+// diverts reports whether git would fetch the remote called name from
+// anywhere but the proof remote at url. Every insteadOf that matches counts,
+// not only the longest, which is the one git applies: a shorter one may have
+// applied before the longer was added.
+func (fc fetchConfig) diverts(name, url string, allowFile bool) bool {
+	want, err := remoteurl.Parse(url, allowFile)
+	if err != nil || len(fc.urls[name]) == 0 {
+		return true
+	}
+	other := func(raw string) bool {
+		u, err := remoteurl.Parse(raw, allowFile)
+		return err != nil || u.Key() != want.Key()
+	}
+	for _, raw := range fc.urls[name] {
+		if other(raw) {
+			return true
+		}
+		for _, r := range fc.insteadOf {
+			if rest, ok := strings.CutPrefix(raw, r[1]); ok && other(r[0]+rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sameRepository reports whether logged, the URL git clone wrote in its log
+// line, is the proof remote's at url, compared as selectProofs compares URLs.
+// git leaves the user out of the URL it logs (git@host:a/b.git is logged as
+// host:a/b.git), so the user is left out of both.
+func sameRepository(logged, url string, allowFile bool) bool {
+	a, err := remoteurl.Parse(logged, allowFile)
+	if err != nil {
+		return false
+	}
+	b, err := remoteurl.Parse(url, allowFile)
+	if err != nil {
+		return false
+	}
+	a.User, b.User = "", ""
+	return a.Key() == b.Key()
+}
+
+// fetchConfigIn reads where git fetches from in the git directory dir. why
+// says why the logs there can't be relied on, "" when git writes them there
+// as files. The settings are read as the person's own git resolves them in
+// that directory: the system, global, repository and worktree levels,
+// includes followed.
+func (e *Env) fetchConfigIn(ctx context.Context, dir string) (fc fetchConfig, why string) {
 	user := UserGitEnvFrom(os.Getenv)
 	for _, p := range []string{user.XDGConfigHome, user.ConfigSystem, user.ConfigGlobal} {
 		if p != "" && !filepath.IsAbs(p) {
 			// git would read it from wherever it runs.
-			return whyConfigBad
+			return fc, whyConfigBad
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, configReadTimeout)
 	defer cancel()
 	cmd, err := e.gitCommand(ctx, repoDirs{GitDir: dir}, callOpts{}, "config", "--includes", "-z", "--get-regexp",
-		`^(core\.(logallrefupdates|bare)|extensions\.refstorage|gc\.(.*\.)?reflogexpire(unreachable)?)$`)
+		`^(core\.(logallrefupdates|bare)|extensions\.refstorage|gc\.(.*\.)?reflogexpire(unreachable)?|remote\..*\.url|url\..*\.insteadof)$`)
 	if err != nil {
-		return whyConfigBad
+		return fc, whyConfigBad
 	}
 	cmd.Env = userConfigEnv(cmd.Env, user)
 	out, err := run(cmd)
 	if err != nil && (cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1) {
-		return whyConfigBad
+		return fc, whyConfigBad
 	}
+	fc.urls = map[string][]string{}
 	logs, bare, storage, expiry := "", false, "files", false
 	for _, rec := range strings.Split(string(out), "\x00") {
 		if rec == "" {
 			continue
 		}
 		key, value, valued := strings.Cut(rec, "\n")
+		// git prints the section and the variable in lowercase and what is
+		// between them as written.
+		name, isURL := remoteURLKey(key)
+		base, isInstead := strings.CutSuffix(key, ".insteadof")
+		if isURL || isInstead {
+			if !valued {
+				return fc, whyConfigBad
+			}
+			if isURL {
+				fc.urls[name] = append(fc.urls[name], value)
+			} else {
+				fc.insteadOf = append(fc.insteadOf, [2]string{strings.TrimPrefix(base, "url."), value})
+			}
+			continue
+		}
 		if !valued {
 			// A key with no value is true.
 			value = "true"
@@ -351,15 +451,15 @@ func (e *Env) logsKept(ctx context.Context, dir string) string {
 	}
 	switch {
 	case storage != "files":
-		return whyNotFiles
+		return fc, whyNotFiles
 	case logs == "" && bare, gitFalse(logs):
-		return whyReflogsOff
+		return fc, whyReflogsOff
 	case expiry:
-		return whyExpirySet
+		return fc, whyExpirySet
 	case logs == "", strings.EqualFold(logs, "always"), gitTrue(logs):
-		return ""
+		return fc, ""
 	}
-	return whyConfigBad
+	return fc, whyConfigBad
 }
 
 // logLine is one line of a reflog.
@@ -374,6 +474,20 @@ type logReader struct {
 	common string
 	bytes  int64
 	files  int
+	// cloned and clonedFrom are the date and the URL of git clone's line,
+	// once madeHere has read it.
+	cloned     time.Time
+	clonedFrom string
+}
+
+// predates reports whether a line is dated before git clone's own.
+func (l *logReader) predates(lines []logLine) bool {
+	for _, line := range lines {
+		if line.when.Before(l.cloned) {
+			return true
+		}
+	}
+	return false
 }
 
 // errLogBound is a read stopped at one of the bounds.
@@ -480,7 +594,8 @@ func wholeLog(lines []logLine) bool {
 // madeHere is every commit the logs of the clone's HEADs and local branches
 // name, which is every commit made or checked out in a worktree that is still
 // there or on a branch that is. why is set when the logs don't say: one is
-// missing, can't be read, has lost lines or is old enough to have.
+// missing, can't be read, has lost lines or is old enough to have. It also
+// sets cloned and clonedFrom.
 func (l *logReader) madeHere(admins []string) (made map[string]bool, why string) {
 	made = map[string]bool{}
 	head := filepath.Join(l.common, "logs", "HEAD")
@@ -502,11 +617,19 @@ func (l *logReader) madeHere(admins []string) (made map[string]bool, why string)
 		// line is as old as any line there was. A log that starts any other
 		// way (an orphan branch's first commit starts from nothing too) has
 		// lost it, and one dated ahead tells no age.
-		if p == head && !strings.HasPrefix(lines[0].message, "clone: from ") {
-			return false, whyLogsTrimmed
+		if p == head {
+			from, ok := strings.CutPrefix(lines[0].message, "clone: from ")
+			if !ok {
+				return false, whyLogsTrimmed
+			}
+			if age := time.Since(lines[0].when); age < 0 || age >= logsSafeFor {
+				return false, whyLogsOld
+			}
+			// This log is read first, so every other one is held to its date.
+			l.cloned, l.clonedFrom = lines[0].when, from
 		}
-		if age := time.Since(lines[0].when); p == head && (age < 0 || age >= logsSafeFor) {
-			return false, whyLogsOld
+		if l.predates(lines) {
+			return false, whyLinesPredate
 		}
 		for _, line := range lines {
 			made[line.old], made[line.new] = true, true
@@ -579,6 +702,8 @@ func (l *logReader) onlyFetched(rf ref, remote string) string {
 		return whyNotAFetch
 	case !wholeLog(lines) || lines[len(lines)-1].new != rf.OID:
 		return whyLogTrimmed
+	case l.predates(lines):
+		return whyLinePredates
 	}
 	return ""
 }
