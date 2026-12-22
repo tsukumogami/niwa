@@ -429,7 +429,12 @@ it was only ever fetched. All of these must hold:
 - The clone is less than 30 days old, by the `git clone` line its log of
   `HEAD` starts with, no `gc.reflogExpire` or `gc.reflogExpireUnreachable`
   setting (one for some refs only included) gives anything but `never`, and
-  the logs of every `HEAD` and local branch have no gap.
+  the logs of every `HEAD` and local branch have no gap. No line niwa reads is
+  dated before the `git clone` line, since git drops lines by their date.
+- That `git clone` line names the remote's own URL, and git would fetch the
+  remote from there now, with your `url.<base>.insteadOf` settings applied. A
+  clone of a local directory has that directory's unpushed branches as its
+  remote-tracking refs, whatever its remote is set to afterwards.
 - The ref has no log, as a ref that came with the clone has none, or its log
   is whole and holds only fetches and pulls from that remote.
 - No commit it has beyond the remote's default branch appears in the log of a
@@ -442,9 +447,10 @@ after the ref's name:
 repository check: tools/app: commits the clone URL does not show: refs/remotes/origin/my-branch (this clone pushed it)
 ```
 
-"this clone pushed it", "it holds a commit this clone made or checked out" and
-"its log shows an update that isn't a fetch from its remote" may be real work:
-look at the ref before letting it go. The other reasons say niwa couldn't
+"this clone pushed it", "it holds a commit this clone made or checked out",
+"its log shows an update that isn't a fetch from its remote" and "this clone
+was made from another URL than its remote's" may be real work: look at the ref
+before letting it go. The other reasons say niwa couldn't
 tell.
 
 These refs keep the instance even when they are only leftovers:
@@ -455,16 +461,33 @@ These refs keep the instance even when they are only leftovers:
 | Any in a clone with a reflog expiry set | "git is set to expire this clone's logs on its own schedule" | Delete the ref |
 | A branch somebody checked out in the clone | "it holds a commit this clone made or checked out" | Delete the ref |
 | A ref that came with the clone and was fetched again since | "old lines are missing from its log" | Delete the ref |
+| Any in a clone whose remote's URL was changed since, from https to ssh or after the repository moved, and any of a remote added after the clone | "this clone was made from another URL than its remote's" | Delete the ref |
+| Any where an `insteadOf` setting rewrites the remote's URL to another, https to ssh included | "git is set to fetch its remote from another URL" | Remove the setting, or delete the ref |
+| Any in a clone whose logs hold a line with an older date, as `GIT_COMMITTER_DATE` or `git rebase --committer-date-is-author-date` can leave | "this clone's logs hold a line dated before it was made", or "its log holds a line dated before the clone was made" for the ref's own | Delete the ref |
 
 Once you've looked, `git branch -d -r origin/my-branch` in the clone deletes
 that one ref. `niwa destroy --force` lets everything the instance holds go.
 
-Some work gets past this check: a commit made in a worktree that has since
-been removed, pushed by URL and then fetched back; a commit pushed from such a
-worktree while reflogs were turned off and not fetched since; and anything
-whose log lines somebody edited or expired by hand. In each case the commit was
-on the remote, and it's lost only when its branch there was deleted without
-being merged.
+Some work gets past this check. In these cases the commit was on the remote, so
+it's lost only when its branch there was deleted without being merged:
+
+- A commit made in a worktree that has since been removed, pushed by URL and
+  then fetched back.
+- A commit pushed from such a worktree while reflogs were turned off, and not
+  fetched since.
+- A commit pushed by URL and fetched back, whose lines in the clone's logs were
+  written with an old date and that `git gc` has already dropped. A line that's
+  gone can't be seen.
+
+In these the commit may never have been on the remote, so nothing else need
+hold it:
+
+- A fetch made while the remote had another URL, whether the URL was changed
+  and changed back or was set for that one command. The log names only the
+  remote.
+- A ref written while reflogs were turned off by something other than a push,
+  such as `git update-ref` or a fetch from a local directory.
+- Logs somebody edited or expired by hand.
 
 ### The liveness rule
 
