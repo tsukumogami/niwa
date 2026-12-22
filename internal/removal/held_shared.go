@@ -41,7 +41,9 @@ func (s *heldShares) of(common string) *heldShare {
 // proof remotes' answers, whether each commit judged against it is held.
 // Only commits are shared, never a verdict on a ref or a worktree: each
 // worktree still lists its own refs and HEAD, and its own index, changes and
-// untracked files are read in it alone.
+// untracked files are read in it alone. So heldInStore's answer may depend
+// only on the commit, the proof remotes' answers and the shared object
+// store, never on anything that differs between one clone's worktrees.
 type heldShare struct {
 	// mu is held while commits are judged, so worktrees of one clone read
 	// at the same time wait for one answer rather than each making it.

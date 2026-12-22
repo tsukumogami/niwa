@@ -198,6 +198,8 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 
 	var scanItems []removal.Check
 	policy := a.policy
+	// Empty rather than nil, which means a caller that judges no worktree:
+	// it stands when the time is already up and the walk below doesn't run.
 	policy.JudgedWorktrees = []string{}
 	if a.ctx.Err() == nil {
 		worktrees := newDestroyWorktrees(a.ctx, a.root, dir, false)
