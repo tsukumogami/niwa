@@ -145,13 +145,10 @@ func TestHeldLetsGoOfAStaleFetchedRef(t *testing.T) {
 			h.stale(t, "theirs")
 			gitRun(t, h.clone, "config", "core.logAllRefUpdates", "always")
 		}},
-		{"insteadOf for another address", func(t *testing.T, h heldFixture) {
+		{"log expiry off, both ways git spells it", func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
-			gitRun(t, h.clone, "config", "url.file:///elsewhere/.insteadOf", "https://h/")
-		}},
-		{"insteadOf spelling the same URL another way", func(t *testing.T, h heldFixture) {
-			h.stale(t, "theirs")
-			gitRun(t, h.clone, "config", "url."+h.remoteURL+"/.insteadOf", h.remoteURL)
+			gitRun(t, h.clone, "config", "gc.reflogExpire", "false")
+			gitRun(t, h.clone, "config", "gc.reflogExpireUnreachable", "never")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,7 +174,8 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 		reflogsOff = "reflogs are off in this clone"
 		noHeadLog  = "this clone has no log of HEAD"
 		elsewhere  = "this clone was made from another URL than its remote's"
-		diverted   = "git is set to fetch its remote from another URL"
+		redirected = "git is set to rewrite remote URLs"
+		remotes    = "this clone has more than one remote or remote URL"
 	)
 	// clonedFrom makes the clone again from src, a repository with a branch
 	// nobody pushed, then points origin at the remote.
@@ -349,17 +347,63 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 		{"cloned from another URL, its remote then set", elsewhere, func(t *testing.T, h heldFixture) {
 			clonedFrom(t, h, "file://"+h.other)
 		}},
-		{"insteadOf in the clone's configuration", diverted, func(t *testing.T, h heldFixture) {
+		{"insteadOf in the clone's configuration", redirected, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
 			gitRun(t, h.clone, "config", "url.file:///elsewhere/.insteadOf", "file:///")
 		}},
-		{"insteadOf in the person's configuration", diverted, func(t *testing.T, h heldFixture) {
+		{"insteadOf in the person's configuration", redirected, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
 			writeFile(t, filepath.Join(h.home, ".gitconfig"), "[url \"file://"+h.other+"\"]\n\tinsteadOf = "+h.remoteURL+"\n")
 		}},
-		{"another URL for the remote in the person's configuration", diverted, func(t *testing.T, h heldFixture) {
+		{"insteadOf in one worktree's configuration", redirected, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			wt := innerWorktrees(t, h, "wt1")[0]
+			gitRun(t, h.clone, "config", "extensions.worktreeConfig", "true")
+			gitRun(t, wt, "config", "--worktree", "url.file:///elsewhere/.insteadOf", "file:///")
+		}},
+		{"insteadOf that matches no remote", redirected, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "url.file:///elsewhere/.insteadOf", "https://h/")
+		}},
+		{"pushInsteadOf", redirected, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "url.file:///elsewhere/.pushInsteadOf", "file:///")
+		}},
+		{"another URL for the remote in the person's configuration", remotes, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
 			writeFile(t, filepath.Join(h.home, ".gitconfig"), "[remote \"origin\"]\n\turl = file://"+h.other+"\n")
+		}},
+		{"a push URL", remotes, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "remote.origin.pushurl", h.remoteURL)
+		}},
+		// The second remote has no fetch refspec, so the push writes no line in
+		// origin's log.
+		{"pushed through a second remote at the same URL", remotes, func(t *testing.T, h heldFixture) {
+			gitRun(t, h.clone, "config", "remote.second.url", h.remoteURL)
+			mine(t, h, "second")
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+		}},
+		// The log line is "fetch -q", which names no remote.
+		{"fetched from a second remote by a bare fetch", remotes, func(t *testing.T, h heldFixture) {
+			gitRun(t, h.other, "checkout", "-q", "-b", "theirs")
+			commitFile(t, h.other, "mine.txt", "mine\n", "never pushed")
+			gitRun(t, h.clone, "config", "remote.fork.url", h.other)
+			gitRun(t, h.clone, "config", "remote.fork.fetch", "+refs/heads/theirs:refs/remotes/origin/theirs")
+			gitRun(t, h.clone, "config", "branch.main.remote", "fork")
+			gitRun(t, h.clone, "fetch", "-q")
+		}},
+		{"a second remote in a remotes file", remotes, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			if err := os.MkdirAll(filepath.Join(h.clone, ".git", "remotes"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(h.clone, ".git", "remotes", "fork"), "URL: "+h.other+"\n")
+		}},
+		{"fetched from a path, with the remote's name in an option", notAFetch, func(t *testing.T, h heldFixture) {
+			gitRun(t, h.other, "checkout", "-q", "-b", "theirs")
+			commitFile(t, h.other, "mine.txt", "mine\n", "never pushed")
+			gitRun(t, h.clone, "fetch", "-q", "-o", "x origin", h.other, "theirs:refs/remotes/origin/theirs")
 		}},
 		{"reflogs off in the clone", reflogsOff, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
@@ -407,6 +451,9 @@ func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
 	const (
 		cloneLogs = "old lines are missing from this clone's logs"
 		ownLog    = "old lines are missing from its log"
+		// A line dated before the clone or in the future.
+		cloneDates = "this clone's logs hold a line with a date that can't be right"
+		ownDates   = "its log holds a line with a date that can't be right"
 	)
 	at := func(t *testing.T, daysAgo int) {
 		t.Setenv("GIT_COMMITTER_DATE", time.Now().AddDate(0, 0, -daysAgo).Format(time.RFC3339))
@@ -514,13 +561,30 @@ func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
 		}},
 		// git takes a line's date from GIT_COMMITTER_DATE, and drops lines by
 		// that date, so a young clone can lose one written with an old date.
-		{"a line of HEAD's is dated before the clone", "this clone's logs hold a line dated before it was made", 0, func(t *testing.T, h heldFixture) {
+		{"a line of HEAD's is dated before the clone", cloneDates, 0, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
 			at(t, 40)
 			use(t, h)
 		}},
-		{"a line of its own is dated before the clone", "its log holds a line dated before the clone was made", 0, func(t *testing.T, h heldFixture) {
+		{"a line of HEAD's is dated in the future", cloneDates, 0, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			at(t, -2)
+			use(t, h)
+		}},
+		{"the clone is dated in the future", cloneDates, 0, func(t *testing.T, h heldFixture) {
+			at(t, -2)
+			if err := os.RemoveAll(h.clone); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, h.instance, "clone", "-q", h.remoteURL, h.clone)
+			h.stale(t, "theirs")
+		}},
+		{"a line of its own is dated before the clone", ownDates, 0, func(t *testing.T, h heldFixture) {
 			at(t, 40)
+			h.stale(t, "theirs")
+		}},
+		{"a line of its own is dated in the future", ownDates, 0, func(t *testing.T, h heldFixture) {
+			at(t, -2)
 			h.stale(t, "theirs")
 		}},
 		{"its own first line is gone", ownLog, 0, func(t *testing.T, h heldFixture) {
@@ -609,7 +673,15 @@ func TestIsFetchFrom(t *testing.T) {
 	for msg, want := range map[string]bool{
 		"fetch: storing head":                                            true,
 		"fetch -q origin: fast-forward":                                  true,
-		"fetch --prune --depth 5 origin: forced-update":                  true,
+		"fetch --prune --no-tags origin: forced-update":                  true,
+		"fetch --depth 5 origin: forced-update":                          false,
+		"fetch -o x origin /srv/x: storing head":                         false,
+		"fetch -qo x origin /srv/x: storing head":                        false,
+		"fetch -ox origin /srv/x: storing head":                          false,
+		"fetch --server-option=x origin /srv/x: storing head":            false,
+		"fetch --server-opt x origin /srv/x: storing head":               false,
+		"fetch origin --upload-pack x: storing head":                     false,
+		"pull -X origin /srv/x: storing head":                            false,
 		"fetch origin +refs/heads/a:refs/remotes/origin/a: storing head": true,
 		"pull --rebase origin main: fast-forward":                        true,
 		"fetch fork: storing head":                                       false,
@@ -649,29 +721,6 @@ func TestSameRepository(t *testing.T) {
 	} {
 		if got := sameRepository(tc.logged, tc.url, false); got != tc.want {
 			t.Errorf("sameRepository(%q, %q) = %v, want %v", tc.logged, tc.url, got, tc.want)
-		}
-	}
-}
-
-// Where git would fetch a remote from, with every matching insteadOf applied.
-func TestFetchConfigDiverts(t *testing.T) {
-	const url = "https://github.com/o/r.git"
-	for _, tc := range []struct {
-		name string
-		fc   fetchConfig
-		want bool
-	}{
-		{"as it is", fetchConfig{urls: map[string][]string{"origin": {url}}}, false},
-		{"no URL", fetchConfig{}, true},
-		{"a second URL elsewhere", fetchConfig{urls: map[string][]string{"origin": {url, "/srv/r"}}}, true},
-		{"rewritten to ssh", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"git@github.com:", "https://github.com/"}}}, true},
-		{"rewritten to a local path", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"/srv/", "https://"}}}, true},
-		{"a shorter match elsewhere", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"https://github.com/o/", "https://github.com/o/"}, {"/srv/", "https://"}}}, true},
-		{"an empty insteadOf", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"/srv/", ""}}}, true},
-		{"no match", fetchConfig{urls: map[string][]string{"origin": {url}}, insteadOf: [][2]string{{"/srv/", "gh:"}}}, false},
-	} {
-		if got := tc.fc.diverts("origin", url, false); got != tc.want {
-			t.Errorf("%s: diverts = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
