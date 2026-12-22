@@ -364,17 +364,18 @@ func releaseAPIURL(instance string) (string, error) {
 }
 
 // loopbackHTTPURL reports whether v is a plain-http URL on a loopback
-// address with no user, password or control character.
+// address that passes every other rule of watch's check: it is checked again
+// with https in http's place, so the two can't differ in anything else.
 func loopbackHTTPURL(v string) bool {
-	if watch.CheckNoControl("", v) != nil {
-		return false
-	}
 	u, err := url.Parse(v)
-	if err != nil || u.Scheme != "http" || u.User != nil {
+	if err != nil || u.Scheme != "http" {
 		return false
 	}
 	ip := net.ParseIP(u.Hostname())
-	return ip != nil && ip.IsLoopback()
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	return watch.CheckEndpointValue("NIWA_GITHUB_API_URL", "https"+v[len("http"):]) == nil
 }
 
 // releaseForge is the forge release add checks proofs against. A variable

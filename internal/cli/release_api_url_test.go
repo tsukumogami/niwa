@@ -35,6 +35,11 @@ func TestReleaseAddChecksTheAPIURLBeforeSendingTheToken(t *testing.T) {
 		{"query", "https://ghe.example/api/v3?x=1", false},
 		{"fragment", "https://ghe.example/api/v3#f", false},
 		{"no host", "https:///api/v3", false},
+		{"bare fragment", "https://ghe.example/api/v3#", false},
+		{"format character", "https://ghe.example/api/v3\u202e", false},
+		{"line separator", "https://ghe.example/api/v3\u2028", false},
+		{"zero-width non-joiner", "https://ghe.example/api\u200c/v3", false},
+		{"zero-width joiner", "https://ghe.example/api\u200d/v3", false},
 	} {
 		for _, unchecked := range []bool{false, true} {
 			t.Run(c.name, func(t *testing.T) {
@@ -90,6 +95,11 @@ func TestReleaseAPIURL_TestBuildAcceptsOnlyLoopbackHTTP(t *testing.T) {
 		"http://127.0.0.1:41234/\x1b[2K":  false,
 		"ftp://127.0.0.1:41234":           false,
 		"http://localhost.example:41234/": false,
+		"http://127.0.0.1:41234/api?x=1":  false,
+		"http://127.0.0.1:41234/api?":     false,
+		"http://127.0.0.1:41234/api#f":    false,
+		"http://127.0.0.1:41234/api#":     false,
+		"http://127.0.0.1:41234/\u202e":   false,
 	} {
 		t.Setenv("NIWA_GITHUB_API_URL", url)
 		got, err := releaseAPIURL("inst")
