@@ -69,6 +69,8 @@ func TestVariableBeforeAStatThatAssignsIsUnknown(t *testing.T) {
 		`a() { stat -[A] X f; }; a`,
 		`a() { stat -L? X f; }; a`,
 		`a() { stat [-]A X f; }; a`,
+		`a() { stat \-A X f; }; a`,
+		`a() { stat -\A X f; }; a`,
 		`a() { stat -L"$1" X f; }; a A`,
 		`a() { stat -A X f; }; a`,
 		`a() { stat "-A" X f; }; a`,
