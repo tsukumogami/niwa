@@ -265,13 +265,13 @@ func checkSpec(spec Spec) error {
 	if !filepath.IsAbs(spec.NiwaPath) {
 		return fmt.Errorf("niwa path %q is not an absolute path", spec.NiwaPath)
 	}
-	if err := watch.CheckNoControl("the workspace root", spec.Root); err != nil {
+	if err := watch.CheckPathChars("the workspace root", spec.Root); err != nil {
 		return err
 	}
-	if err := watch.CheckNoControl("the niwa path", spec.NiwaPath); err != nil {
+	if err := watch.CheckPathChars("the niwa path", spec.NiwaPath); err != nil {
 		return err
 	}
-	if err := watch.CheckNoControl("the home directory", spec.Home); err != nil {
+	if err := watch.CheckPathChars("the home directory", spec.Home); err != nil {
 		return err
 	}
 	for _, e := range spec.Env {

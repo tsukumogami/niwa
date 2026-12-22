@@ -1198,8 +1198,11 @@ func (u unlandedCount) text() string {
 // maxWalkMerges bounds the merges countUnlanded's walk asks for one tip. A
 // commit's check merges it into the default branch and into each of the
 // default branch's commits since their merge base that touch the commit's
-// paths, so a branch forked long ago can cost a hundred merges a commit.
-var maxWalkMerges = 256
+// paths, so a branch forked long ago can cost a hundred merges a commit, and
+// a clone with dozens of such branches spends most of its scan here. The
+// bound decides only how exact the count is: the branch was already found
+// not landed, and a walk that reaches the bound says "at least".
+var maxWalkMerges = 64
 
 // walkChunk is how many commits of the walk are asked together: one
 // rev-parse and one merge-tree for all of them, rather than two per commit.

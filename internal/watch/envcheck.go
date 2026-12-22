@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The value checks a schedule's captured environment gets. Install runs them
@@ -79,15 +80,69 @@ func (e *EnvValueError) Error() string {
 }
 
 // CheckNoControl refuses a value or path holding a newline, a NUL or any other
-// control character. Such a value could end a line of a unit file or the
-// crontab, or put a terminal escape in front of whoever reads it.
+// control character, a format character (Unicode category Cf: the bidi
+// controls, zero-width characters and the byte-order mark) or a line or
+// paragraph separator (U+2028, U+2029). A control character could end a line
+// of a unit file or the crontab, or put a terminal escape in front of whoever
+// reads it; a format character makes a value read as something it isn't; a
+// separator breaks the line in a terminal.
+//
+// The zero-width non-joiner and joiner (U+200C, U+200D) pass: they are part
+// of ordinary Persian and Indic words and of many emoji, so a folder's name
+// may hold them. A byte that isn't UTF-8 passes too, since a real directory's
+// name can hold one. CheckEndpointValue refuses both where a token is sent,
+// and whatever prints a path uses ShowPath.
+//
+// The refusal names the character and never repeats the value, which can
+// hold a password; CheckPathChars shows a path.
 func CheckNoControl(name, value string) error {
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return &EnvValueError{Name: name, Reason: fmt.Sprintf("holds a control character (%U)", r)}
-		}
+	if problem := charProblem(value, false); problem != "" {
+		return &EnvValueError{Name: name, Reason: problem}
 	}
 	return nil
+}
+
+// CheckPathChars is CheckNoControl for a path: its refusal also shows the
+// path, by ShowPath, and says what lifts it.
+func CheckPathChars(name, path string) error {
+	if problem := charProblem(path, false); problem != "" {
+		return &EnvValueError{Name: name, Reason: fmt.Sprintf(
+			"(%s) %s; rename the file or directory with that character in its name, then install again", ShowPath(path), problem)}
+	}
+	return nil
+}
+
+// checkPATHChars checks each entry of a PATH with CheckNoControl's rule. Its
+// error joins one refusal per entry at fault, each naming the entry's
+// position, counted from 1, and showing its text.
+func checkPATHChars(value string) error {
+	var errs []error
+	for i, entry := range filepath.SplitList(value) {
+		if problem := charProblem(entry, false); problem != "" {
+			errs = append(errs, &EnvValueError{Name: "PATH", Reason: fmt.Sprintf(
+				"entry %d (%s) %s; rename the directory or take the entry off PATH, then install again", i+1, ShowPath(entry), problem)})
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// charProblem is the first character value may not hold, as the end of a
+// refusal, or "" when there is none. endpoint is for a URL or a host name,
+// which may hold neither the zero-width non-joiner and joiner nor a byte that
+// isn't UTF-8. A directory's name can hold either, so a path passes with them.
+func charProblem(value string, endpoint bool) string {
+	for i, r := range value {
+		switch {
+		case r == utf8.RuneError && endpoint && !strings.HasPrefix(value[i:], "\ufffd"):
+			return fmt.Sprintf("holds a byte that isn't UTF-8 (0x%02x)", value[i])
+		case unicode.IsControl(r):
+			return fmt.Sprintf("holds a control character (%U)", r)
+		case (r == '\u200c' || r == '\u200d') && !endpoint:
+		case unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
+			return fmt.Sprintf("holds a format or separator character (%U)", r)
+		}
+	}
+	return ""
 }
 
 // CheckPathValue checks one path-valued value: no control character, an
@@ -97,11 +152,11 @@ func CheckNoControl(name, value string) error {
 // empty when there is no workspace to stay out of. A path that doesn't exist
 // fails: there is nothing to check the owner of.
 func CheckPathValue(name, value, workspaceRoot string, uid int) error {
-	if err := CheckNoControl(name, value); err != nil {
+	if err := CheckPathChars(name, value); err != nil {
 		return err
 	}
 	if reason := pathProblem(value, workspaceRoot, uid); reason != "" {
-		return &EnvValueError{Name: name, Reason: fmt.Sprintf("(%s) %s", value, reason)}
+		return &EnvValueError{Name: name, Reason: fmt.Sprintf("(%s) %s", ShowPath(value), reason)}
 	}
 	return nil
 }
@@ -163,10 +218,10 @@ func checkOwnerMode(path string, uid int) error {
 	}
 	perm := info.Mode().Perm()
 	if perm&0o002 != 0 {
-		return fmt.Errorf("is world-writable (mode %s); run `chmod o-w %s`", info.Mode(), path)
+		return fmt.Errorf("is world-writable (mode %s); %s", info.Mode(), pathCommand("chmod o-w", path))
 	}
 	if perm&0o020 != 0 && (owner != uid || !userPrivateGroup(gid, uid)) {
-		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; run `chmod g-w %s`", info.Mode(), gid, path)
+		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; %s", info.Mode(), gid, pathCommand("chmod g-w", path))
 	}
 	return nil
 }
@@ -271,11 +326,13 @@ func unwrapPathError(err error) error {
 // CheckEndpointValue checks a value that decides where the pass's token or
 // traffic goes. NIWA_GITHUB_API_URL must be an https URL with no user or
 // password; GH_HOST must be a bare host name; a proxy URL must carry no user
-// or password. NO_PROXY and any other name get only the control-character
-// check.
+// or password. NO_PROXY and any other name get only the character check. The
+// four endpoints and NO_PROXY are host names and URLs, so for them it refuses
+// the zero-width joiners and bytes that aren't UTF-8 too; LANG isn't one, and
+// gets CheckNoControl's rule.
 func CheckEndpointValue(name, value string) error {
-	if err := CheckNoControl(name, value); err != nil {
-		return err
+	if problem := charProblem(value, name != "LANG"); problem != "" {
+		return &EnvValueError{Name: name, Reason: problem}
 	}
 	switch name {
 	case "NIWA_GITHUB_API_URL":
@@ -292,7 +349,7 @@ func CheckEndpointValue(name, value string) error {
 		if u.Host == "" {
 			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
-		if hasQueryOrFragment(u) {
+		if hasQueryOrFragment(u, value) {
 			return &EnvValueError{Name: name, Reason: "must not carry a query or fragment"}
 		}
 	case "GH_HOST":
@@ -322,18 +379,20 @@ func CheckEndpointValue(name, value string) error {
 		if u.Host == "" {
 			return &EnvValueError{Name: name, Reason: "names no host"}
 		}
-		if hasQueryOrFragment(u) {
+		if hasQueryOrFragment(u, value) {
 			return &EnvValueError{Name: name, Reason: "must not carry a query or fragment"}
 		}
 	}
 	return nil
 }
 
-// hasQueryOrFragment reports whether u carries a query (an empty one written
-// as a bare "?" included) or a fragment. A token placed there would be written
-// into the unit file or crontab block, which hold no credentials.
-func hasQueryOrFragment(u *url.URL) bool {
-	return u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != ""
+// hasQueryOrFragment reports whether u, parsed from raw, carries a query (an
+// empty one written as a bare "?" included) or a fragment (a bare "#"
+// included, which url.URL doesn't record, so raw is read for it). A token
+// placed there would be written into the unit file or crontab block, which
+// hold no credentials.
+func hasQueryOrFragment(u *url.URL, raw string) bool {
+	return u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" || strings.Contains(raw, "#")
 }
 
 // bareHostName reports whether s is a DNS host name: dot-separated labels of
@@ -378,7 +437,8 @@ type DroppedEntry struct {
 // directory. Every other path-valued variable that fails is refused by name,
 // since a planted CA file or gh config would be worse than a missing one.
 // Endpoint values get CheckEndpointValue. The errors are joined, one per
-// variable, in the order of CapturedEnvNames.
+// variable (for PATH, one per entry holding a refused character), in the
+// order of CapturedEnvNames.
 func CheckScheduleEnv(env map[string]string, workspaceRoot string, uid int) (CheckedEnv, error) {
 	out := CheckedEnv{Values: make(map[string]string, len(env))}
 	var errs []error
@@ -399,15 +459,17 @@ func CheckScheduleEnv(env map[string]string, workspaceRoot string, uid int) (Che
 			errs = append(errs, &EnvValueError{Name: name, Reason: "is not a variable a schedule captures"})
 			continue
 		}
-		if err := CheckNoControl(name, value); err != nil {
-			errs = append(errs, err)
-			continue
-		}
 		switch {
 		case name == "PATH":
+			// A character refused in one entry refuses PATH: it isn't
+			// dropped, since the person can't see what to fix.
+			if err := checkPATHChars(value); err != nil {
+				errs = append(errs, err)
+				continue
+			}
 			var kept []string
 			for _, entry := range filepath.SplitList(value) {
-				// The whole value passed the control-character check above.
+				// Every entry passed the character check above.
 				if reason := pathProblem(entry, workspaceRoot, uid); reason != "" {
 					out.Dropped = append(out.Dropped, DroppedEntry{Entry: entry, Reason: reason})
 					continue
@@ -443,28 +505,33 @@ func envOrder(name string) int {
 
 // CheckBinary checks a binary a scheduled pass is about to run against what
 // install recorded: path, as resolved now, must resolve to the recorded real
-// path, and the real file and its directory must be owned by uid or root and
+// path, neither may hold a character CheckNoControl refuses, and the real file and its directory must be owned by uid or root and
 // not be writable by another user (checkOwnerMode). The content isn't pinned, since the
 // binaries are supposed to change on upgrade.
 func CheckBinary(b ScheduleBinary, path string, uid int) error {
-	if err := CheckNoControl(b.Name, path); err != nil {
+	if err := CheckPathChars(b.Name, path); err != nil {
 		return err
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s can't be resolved: %v", path, unwrapPathError(err))}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s can't be resolved: %v", ShowPath(path), unwrapPathError(err))}
+	}
+	if problem := charProblem(real, false); problem != "" {
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf(
+			"at %s resolves to %s, which %s; rename the file or directory with that character in its name, then install again",
+			ShowPath(path), ShowPath(real), problem)}
 	}
 	if b.RealPath == "" {
 		return &EnvValueError{Name: b.Name, Reason: "has no recorded real path to check against"}
 	}
 	if real != b.RealPath {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("now resolves to %s, not %s as installed", real, b.RealPath)}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("now resolves to %s, not %s as installed", ShowPath(real), ShowPath(b.RealPath))}
 	}
 	if err := checkOwnerMode(real, uid); err != nil {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s %v", real, err)}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s %v", ShowPath(real), err)}
 	}
 	if err := checkOwnerMode(filepath.Dir(real), uid); err != nil {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("directory %s %v", filepath.Dir(real), err)}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("directory %s %v", ShowPath(filepath.Dir(real)), err)}
 	}
 	return nil
 }

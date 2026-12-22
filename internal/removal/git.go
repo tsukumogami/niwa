@@ -766,6 +766,10 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 			o.excludesUnset = rc.excludesUnset
 		}
 	}
+	scratchWrites := e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree"
+	if scratchWrites {
+		o.config = scratchWriteConfig
+	}
 	cmd, err := e.gitCommand(ctx, r, o, args...)
 	if err != nil {
 		return nil, err
@@ -774,7 +778,7 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 	// Any future scan call that writes objects (merge-tree is the only one
 	// today) must be routed through the scratch copy here too, or the
 	// read-only mode's guarantee no longer holds.
-	if e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree" {
+	if scratchWrites {
 		copied, err := e.scanObjectsCopy(ctx, r, dir)
 		if err != nil {
 			return nil, err
@@ -783,6 +787,15 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 	}
 	return cmd, nil
 }
+
+// scratchWriteConfig makes the objects a read-only scan's merge-tree writes
+// cheap to write. A scan of a clone with many unlanded branches writes tens
+// of thousands of trees and blobs, each its own file, that nothing reads
+// after the pass: they are stored without compressing them, and moved into
+// place with one rename rather than a link and an unlink. Neither changes an
+// object's id or merge-tree's answer. A call that writes into the repository
+// itself never gets it.
+var scratchWriteConfig = []string{"core.looseCompression=0", "core.createObject=rename"}
 
 // groupKill puts cmd in its own process group and makes a cancelled context
 // kill the whole group.
