@@ -3356,7 +3356,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
+	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its
@@ -4267,7 +4267,7 @@ func (c *classifier) globCouldBeScript(pattern string) bool {
 }
 
 // contentWritten reports a path whose content the line produces
-// (contentWrites: a redirection, tee, dd of=, an in-place edit, a copy of
+// (a content write: a redirection, tee, dd of=, an in-place edit, a copy of
 // such a file, or a copy, move or link of any file onto a listed script's
 // name: ontoListed). The writes are those walked so far, and the maps are
 // never reset: a text is walked once as zsh and once as bash, and the
@@ -7569,8 +7569,8 @@ func cpLinks(rest []arg) bool {
 }
 
 // writer records the literal targets of a write-capable command. Every
-// target goes to writes; a target whose content the command produces goes
-// to contentWrites too (tee, dd of=, and a cp, install, mv or ln whose
+// target goes to writes; a target whose content the command produces is a
+// content write too (tee, dd of=, and a cp, install, mv or ln whose
 // source is content the line made: see contentSource).
 func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	if name, ok := gnuWriterNames[base]; ok {
@@ -7879,8 +7879,8 @@ func (c *classifier) copiedContent(base string, operands []arg, target string, t
 		if !c.contentSource(s, sc) {
 			continue
 		}
-		// The write targets are already in writes; these go to
-		// contentWrites only, so the joined name isn't reported as one.
+		// The write targets are already in writes; these are noted as
+		// content writes only, so the joined name isn't reported as one.
 		if !targetSet {
 			c.noteContent(dest, sc, via)
 		}
@@ -7922,7 +7922,7 @@ func (c *classifier) contentSource(s arg, sc *scope) bool {
 	case s.procSubst:
 		return true
 	case !s.literal:
-		return len(c.contentWrites) > 0
+		return c.madeContent
 	case s.val == "/dev/stdin" || isFdPath(s.val):
 		return true
 	}
@@ -7946,7 +7946,7 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		// is .claude/settings.json): the shell writes what it matches.
 		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via})
 	}
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
+	c.writes = push(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
 		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, ownName: own})
 	}
@@ -7966,9 +7966,8 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 	if p == "" {
 		return
 	}
-	w := WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via}
-	c.contentWrites = append(c.contentWrites, w)
-	c.indexContent(w)
+	c.madeContent = true
+	c.indexContent(WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
 }
 
 // noteContentBase records a file named base, in a directory known only at
@@ -7978,9 +7977,8 @@ func (c *classifier) noteContentBase(base, via string) {
 	if base == "" || base == "." || base == ".." {
 		return
 	}
-	w := WriteTarget{Path: base, Via: via}
-	c.contentWrites = append(c.contentWrites, w)
-	c.indexContent(w)
+	c.madeContent = true
+	c.indexContent(WriteTarget{Path: base, Via: via})
 }
 
 // gofmt rewrites its operands in place under -w; without it, it only

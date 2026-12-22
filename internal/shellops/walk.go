@@ -99,14 +99,15 @@ type classifier struct {
 	// ones listed already.
 	patternWords []PatternWord
 	seenPattern  map[PatternWord]bool
-	// contentWrites are the files whose content the line produced: a
+	// The content writes are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
 	// (chmod, rm, a cp of a file already there); contentWritten reads
 	// these, through the maps indexContent builds: contentPaths by
 	// absolute path, contentBases by file name, and contentBasesNoDir by
-	// file name for a write whose directory isn't known.
-	contentWrites     []WriteTarget
+	// file name for a write whose directory isn't known. madeContent says
+	// there was one, whether or not the maps hold it.
+	madeContent       bool
 	contentPaths      map[string]bool
 	contentBases      map[string]bool
 	contentBasesNoDir map[string]bool
@@ -424,6 +425,16 @@ func dedupeCommands(xs []Command) []Command {
 		out[i].Globbed = g
 	}
 	return out
+}
+
+// push appends x to xs, with twice the room once it's full. append gives a
+// long list a quarter more, so a list built one by one is copied more often,
+// into arrays that add up to several times its size.
+func push[T any](xs []T, x T) []T {
+	if len(xs) == cap(xs) {
+		xs = slices.Grow(xs, len(xs)+1)
+	}
+	return append(xs, x)
 }
 
 func dedupe[T any](xs []T, key func(T) string) []T {
