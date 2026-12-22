@@ -145,6 +145,14 @@ func TestHeldLetsGoOfAStaleFetchedRef(t *testing.T) {
 			h.stale(t, "theirs")
 			gitRun(t, h.clone, "config", "core.logAllRefUpdates", "always")
 		}},
+		{"insteadOf for another address", func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "url.file:///elsewhere/.insteadOf", "https://h/")
+		}},
+		{"insteadOf spelling the same URL another way", func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "url."+h.remoteURL+"/.insteadOf", h.remoteURL)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := trackingFixture(t)
@@ -168,7 +176,21 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 		badLog     = "its log can't be read"
 		reflogsOff = "reflogs are off in this clone"
 		noHeadLog  = "this clone has no log of HEAD"
+		elsewhere  = "this clone was made from another URL than its remote's"
+		diverted   = "git is set to fetch its remote from another URL"
 	)
+	// clonedFrom makes the clone again from src, a repository with a branch
+	// nobody pushed, then points origin at the remote.
+	clonedFrom := func(t *testing.T, h heldFixture, src string) {
+		gitRun(t, h.other, "checkout", "-q", "-b", "theirs")
+		commitFile(t, h.other, "mine.txt", "mine\n", "never pushed")
+		gitRun(t, h.other, "checkout", "-q", "main")
+		if err := os.RemoveAll(h.clone); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, h.instance, "clone", "-q", src, h.clone)
+		gitRun(t, h.clone, "remote", "set-url", "origin", h.remoteURL)
+	}
 	// mine pushes a commit made in a worktree that is then removed: only the
 	// ref's own log says where it came from.
 	mine := func(t *testing.T, h heldFixture, to string) {
@@ -321,6 +343,24 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 			h.theirs(t, "theirs")
 			gitRun(t, h.clone, "fetch", "-q", h.remoteURL, "theirs:refs/remotes/origin/theirs")
 		}},
+		{"cloned from a local path, its remote then set", elsewhere, func(t *testing.T, h heldFixture) {
+			clonedFrom(t, h, h.other)
+		}},
+		{"cloned from another URL, its remote then set", elsewhere, func(t *testing.T, h heldFixture) {
+			clonedFrom(t, h, "file://"+h.other)
+		}},
+		{"insteadOf in the clone's configuration", diverted, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "url.file:///elsewhere/.insteadOf", "file:///")
+		}},
+		{"insteadOf in the person's configuration", diverted, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			writeFile(t, filepath.Join(h.home, ".gitconfig"), "[url \"file://"+h.other+"\"]\n\tinsteadOf = "+h.remoteURL+"\n")
+		}},
+		{"another URL for the remote in the person's configuration", diverted, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			writeFile(t, filepath.Join(h.home, ".gitconfig"), "[remote \"origin\"]\n\turl = file://"+h.other+"\n")
+		}},
 		{"reflogs off in the clone", reflogsOff, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
 			gitRun(t, h.clone, "config", "core.logAllRefUpdates", "false")
@@ -471,6 +511,17 @@ func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeFile(t, h.refLog("HEAD"), strings.Join(kept, "")+strings.TrimPrefix(string(after), string(body)))
+		}},
+		// git takes a line's date from GIT_COMMITTER_DATE, and drops lines by
+		// that date, so a young clone can lose one written with an old date.
+		{"a line of HEAD's is dated before the clone", "this clone's logs hold a line dated before it was made", 0, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			at(t, 40)
+			use(t, h)
+		}},
+		{"a line of its own is dated before the clone", "its log holds a line dated before the clone was made", 0, func(t *testing.T, h heldFixture) {
+			at(t, 40)
+			h.stale(t, "theirs")
 		}},
 		{"its own first line is gone", ownLog, 0, func(t *testing.T, h heldFixture) {
 			h.stale(t, "theirs")
