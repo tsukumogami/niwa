@@ -420,6 +420,20 @@ func TestVariablesAfterAFunctionDefinedAgain(t *testing.T) {
 	})
 }
 
+// zsh runs an anonymous function where it stands, and one named for a trap
+// (TRAPDEBUG) whenever the trap fires.
+func TestVariablesAfterAFunctionThatRunsByItself(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "anonymous", cmd: `X=foo; () { X=gh; }; ls; "$X" y 1`, want: all},
+		{name: "anonymous, function keyword", cmd: `X=foo; function { X=gh; }; ls; "$X" y 1`, want: all},
+		{name: "trap function", cmd: `TRAPDEBUG() { X=gh; }; X=foo; ls; "$X" y 1`, want: all},
+		{name: "trap function in a function", cmd: `f() { TRAPDEBUG() { X=gh; }; }; f; X=foo; ls; "$X" y 1`, want: all},
+		// One that can't assign keeps them.
+		{name: "anonymous, only a program", cmd: `X=gh; () { ls; }; $X pr merge 1`, want: "pr-merge"},
+		{name: "trap function, only a program", cmd: `TRAPINT() { ls; }; X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
 // A builtin of a zsh module that isn't loaded by default runs in the shell
 // once it is, and may write a variable. The module may have been loaded
 // before the line.
