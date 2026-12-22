@@ -105,18 +105,19 @@ var moduleBuiltins = opts(
 )
 
 // statAssigns reports words after stat under which zsh/stat's builtin
-// writes a variable: -A array or -H hash among its options, or a word known
-// only at run time where an option may stand. The options are read as the
+// writes a variable: -A array or -H hash among its options, or an option
+// whose text isn't all known before run time. The options are read as the
 // builtin reads them: a word starting with - is letters, f and F take the
-// rest of the word or the next one (f a descriptor's number), a word
-// starting with + names an element, and any other word, or one starting
-// with --, ends them. A letter the builtin doesn't have, as in stat -c %s,
-// is an error that writes nothing.
+// rest of the word or the next one (f a descriptor's number, see
+// maybeNumber), a word starting with + names an element, and any other
+// word, or one starting with --, ends them. A letter the builtin doesn't
+// have, as in stat -c %s, is an error that writes nothing.
 func statAssigns(words []arg) bool {
 next:
 	for i := 0; i < len(words); i++ {
 		v := words[i].val
-		if !words[i].literal && (v == "" || strings.Contains("+*?[{"+NonLiteral, v[:1])) {
+		// What starts with any other text isn't an option, whatever follows.
+		if !words[i].literal && (v == "" || strings.Contains(`+*?[{(<^\`+NonLiteral, v[:1])) {
 			return true
 		}
 		if v == "" || v[0] != '-' && v[0] != '+' {
@@ -130,7 +131,7 @@ next:
 		}
 		for j := 1; j < len(v); j++ {
 			switch v[j] {
-			case 'A', 'H', NonLiteral[0]:
+			case 'A', 'H':
 				return true
 			case 'f', 'F':
 				value := arg{val: v[j+1:], literal: words[i].literal}
@@ -144,17 +145,26 @@ next:
 				if !value.literal {
 					return true
 				}
-				if v[j] == 'f' && !isDigits(value.val) {
+				if v[j] == 'f' && !maybeNumber(value.val) {
 					return false
 				}
 				continue next
 			case 'g', 'n', 'N', 'o', 'l', 'L', 't', 'T', 'r', 's':
 			default:
-				return false
+				// A letter here is an error; a glob's character, or an
+				// expansion, may be any letter.
+				letter := v[j]|0x20 >= 'a' && v[j]|0x20 <= 'z'
+				return !words[i].literal && !letter
 			}
 		}
 	}
 	return false
+}
+
+// maybeNumber reports text zsh's stat may take as -f's number: blanks, signs
+// and digits. It may hold no digit, or nothing, which reads as 0.
+func maybeNumber(s string) bool {
+	return strings.Trim(s, "+-0123456789 \t\n\v\f\r") == ""
 }
 
 // textArgs gives a call's words from its text alone: one holding anything
