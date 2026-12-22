@@ -162,6 +162,19 @@ func TestHeldLetsGoOfAStaleFetchedRef(t *testing.T) {
 	}
 }
 
+// pushByURL pushes theirs from dir by URL and leaves no remote-tracking ref for
+// it, as older gits do. Newer ones write the ref with a push line, which would
+// keep it for that instead.
+func (h heldFixture) pushByURL(t *testing.T, dir string) {
+	t.Helper()
+	gitRun(t, dir, "push", "-q", h.remoteURL, "theirs")
+	for _, p := range []string{h.refLog("refs/remotes/origin/theirs"), filepath.Join(h.clone, ".git", "refs", "remotes", "origin", "theirs")} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A remote-tracking ref that may be the last copy of something made here, or
 // one niwa can't tell about, keeps the instance and says why.
 func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
@@ -202,7 +215,7 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 	byURL := func(t *testing.T, h heldFixture, last string) {
 		gitRun(t, h.clone, "checkout", "-q", "-b", "theirs")
 		commitFile(t, h.clone, "mine.txt", "mine\n", "my work")
-		gitRun(t, h.clone, "push", "-q", h.remoteURL, "theirs")
+		h.pushByURL(t, h.clone)
 		if last != "theirs" {
 			gitRun(t, h.clone, "branch", "-m", "theirs", last)
 		}
@@ -266,7 +279,7 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 			wt := innerWorktrees(t, h, "wt1")[0]
 			gitRun(t, wt, "checkout", "-q", "-b", "theirs")
 			commitFile(t, wt, "mine.txt", "mine\n", "my work")
-			gitRun(t, wt, "push", "-q", h.remoteURL, "theirs")
+			h.pushByURL(t, wt)
 			gitRun(t, wt, "checkout", "-q", "--detach", "main")
 			gitRun(t, wt, "branch", "-q", "-D", "theirs")
 			gitRun(t, h.clone, "fetch", "-q", "origin")
@@ -674,6 +687,7 @@ func TestIsFetchFrom(t *testing.T) {
 		"fetch: storing head":                                            true,
 		"fetch -q origin: fast-forward":                                  true,
 		"fetch --prune --no-tags origin: forced-update":                  true,
+		"fetch --multiple origin /srv/x: storing head":                   false,
 		"fetch --depth 5 origin: forced-update":                          false,
 		"fetch -o x origin /srv/x: storing head":                         false,
 		"fetch -qo x origin /srv/x: storing head":                        false,

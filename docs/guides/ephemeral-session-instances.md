@@ -428,15 +428,20 @@ it was only ever fetched. All of these must hold:
   refs are stored as files.
 - The clone is less than 30 days old, by the `git clone` line its log of
   `HEAD` starts with, no `gc.reflogExpire` or `gc.reflogExpireUnreachable`
-  setting (one for some refs only included) gives anything but `never`, and
-  the logs of every `HEAD` and local branch have no gap. No line niwa reads is
-  dated before the `git clone` line, since git drops lines by their date.
-- That `git clone` line names the remote's own URL, and git would fetch the
-  remote from there now, with your `url.<base>.insteadOf` settings applied. A
-  clone of a local directory has that directory's unpushed branches as its
-  remote-tracking refs, whatever its remote is set to afterwards.
+  setting (one for some refs only included) gives anything but `never` or
+  `false`, and the logs of every `HEAD` and local branch have no gap. No line
+  niwa reads is dated before the `git clone` line or in the future. By default git drops no
+  line dated under 30 days ago, which holds only when those dates are honest:
+  a backdated clock or `GIT_COMMITTER_DATE` makes a new line old.
+- That `git clone` line names the remote's own URL. A clone of a local
+  directory has that directory's unpushed branches as its remote-tracking
+  refs, whatever its remote is set to afterwards.
+- The clone's configuration, yours included, has exactly one remote with one
+  URL, and no `url.<base>.insteadOf` or `pushInsteadOf` at all. A log line
+  doesn't say where the remote was at the time.
 - The ref has no log, as a ref that came with the clone has none, or its log
-  is whole and holds only fetches and pulls from that remote.
+  is whole and holds only fetches and pulls from that remote, run with no
+  option that takes a value.
 - No commit it has beyond the remote's default branch appears in the log of a
   `HEAD` or of a local branch.
 
@@ -461,9 +466,11 @@ These refs keep the instance even when they are only leftovers:
 | Any in a clone with a reflog expiry set | "git is set to expire this clone's logs on its own schedule" | Delete the ref |
 | A branch somebody checked out in the clone | "it holds a commit this clone made or checked out" | Delete the ref |
 | A ref that came with the clone and was fetched again since | "old lines are missing from its log" | Delete the ref |
-| Any in a clone whose remote's URL was changed since, from https to ssh or after the repository moved, and any of a remote added after the clone | "this clone was made from another URL than its remote's" | Delete the ref |
-| Any where an `insteadOf` setting rewrites the remote's URL to another, https to ssh included | "git is set to fetch its remote from another URL" | Remove the setting, or delete the ref |
-| Any in a clone whose logs hold a line with an older date, as `GIT_COMMITTER_DATE` or `git rebase --committer-date-is-author-date` can leave | "this clone's logs hold a line dated before it was made", or "its log holds a line dated before the clone was made" for the ref's own | Delete the ref |
+| Any in a clone whose remote's URL was changed since, from https to ssh or after the repository moved | "this clone was made from another URL than its remote's" | Delete the ref |
+| Any while an `insteadOf` or `pushInsteadOf` is set, in your configuration or the clone's, whether or not it matches the remote | "git is set to rewrite remote URLs" | Delete the ref |
+| Any in a clone with a second remote, a second URL or a push URL | "this clone has more than one remote or remote URL" | Delete the ref |
+| One fetched with an option that takes a value, such as `--depth 1`, with `--multiple`, or with short options run together, such as `-pq` | "its log shows an update that isn't a fetch from its remote" | Delete the ref |
+| Any in a clone whose logs hold a line dated before the clone or in the future, as `GIT_COMMITTER_DATE` or a wrong clock can leave | "this clone's logs hold a line with a date that can't be right", or "its log holds" one for the ref's own | Delete the ref |
 
 Once you've looked, `git branch -d -r origin/my-branch` in the clone deletes
 that one ref. `niwa destroy --force` lets everything the instance holds go.
@@ -475,18 +482,23 @@ it's lost only when its branch there was deleted without being merged:
   then fetched back.
 - A commit pushed from such a worktree while reflogs were turned off, and not
   fetched since.
-- A commit pushed by URL and fetched back, whose lines in the clone's logs were
-  written with an old date and that `git gc` has already dropped. A line that's
+
+In these the commit may never have been on the remote, so the ref niwa lets go
+may be the only copy:
+
+- A commit pushed from a worktree that has since been removed, or fetched,
+  while the remote was somewhere else: a redirect for that one command
+  (`git -c url.<base>.insteadOf=...` or the environment), or a URL, an
+  `insteadOf` or a second remote that was configured and then taken out. The
+  log names only the remote.
+- Work whose log lines were written with an old date, under a backdated clock
+  or `GIT_COMMITTER_DATE`, and that `git gc` has already dropped. A line that's
   gone can't be seen.
-
-In these the commit may never have been on the remote, so nothing else need
-hold it:
-
-- A fetch made while the remote had another URL, whether the URL was changed
-  and changed back or was set for that one command. The log names only the
-  remote.
 - A ref written while reflogs were turned off by something other than a push,
   such as `git update-ref` or a fetch from a local directory.
+- A log line made to look like a fetch, by `git update-ref -m`, by
+  `GIT_REFLOG_ACTION` or by fetching from a directory whose name starts with
+  the remote's name and a space.
 - Logs somebody edited or expired by hand.
 
 ### The liveness rule
