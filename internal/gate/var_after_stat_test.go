@@ -1,0 +1,72 @@
+package gate
+
+import "testing"
+
+// zsh/stat's stat writes the array -A names or the hash -H names, so a
+// variable assigned before one with either option isn't known after it.
+// sysread, syswrite and zuntie, builtins of modules too, always count so.
+func TestVariableBeforeAStatThatAssignsIsUnknown(t *testing.T) {
+	env, _ := protectFixture(t)
+	const run, unknown = `; $X -f .claude/settings.json`, `; $U -f .claude/settings.json`
+	var pairs []struct{ line, like string }
+	for _, cmd := range []string{
+		`stat -A X f`,
+		`stat -H X f`,
+		`stat -AX f`,
+		`stat -LA X f`,
+		`stat -LsHX f`,
+		`stat -L -A X f`,
+		`stat +mtime -A X f`,
+		`stat -f 3 -A X`,
+		`stat -f3 -A X`,
+		`stat -F %s -A X f`,
+		`stat "-A" X f`,
+		`builtin stat -A X f`,
+		`command stat -A X f`,
+		`noglob stat -A X f`,
+		`builtin noglob stat -LA X f`,
+		`true | stat -A X f`,
+		`true | builtin stat -A X f`,
+		// An option known only at run time may be either.
+		`stat $o X f`,
+		`stat -$o X f`,
+		`a() { stat -A X f; }; a`,
+		`a() { stat "-A" X f; }; a`,
+		`a() { builtin stat -LH X f; }; a`,
+		`a() { stat "$1" X f; }; a -A`,
+		`syswrite -c X y`,
+		`zuntie X`,
+	} {
+		pairs = append(pairs, struct{ line, like string }{`X=echo; ` + cmd + run, cmd + unknown})
+	}
+	positionalTwins(t, env, false, pairs)
+}
+
+// Without -A or -H, stat is the program, or prints as it does.
+func TestVariableKeepsItsValueAcrossStat(t *testing.T) {
+	env, _ := protectFixture(t)
+	var pairs []struct{ line, like string }
+	for _, cmd := range []string{
+		`stat f`,
+		`stat -c %s f`,
+		`stat -c %A f`,
+		`stat -c%A f`,
+		`stat -c '%A %H' f`,
+		`stat --format=%A f`,
+		`stat --printf=%H f`,
+		`stat -f %z f`,
+		`stat -f %HT f`,
+		`stat -f%HT f`,
+		`stat -L -f %A f`,
+		`stat -c %s "$f"`,
+		`stat -f %z "$f"`,
+		`stat f -A`,
+		`command stat -c %s f`,
+		`stat -c %s f | cat`,
+		`a() { stat -c %s "$1"; }; a f`,
+		`a() { stat -f %z "$1" 2>/dev/null || stat -c '%s' "$1"; }; a f`,
+	} {
+		pairs = append(pairs, struct{ line, like string }{`X=echo; ` + cmd + `; $X hi`, cmd + `; echo hi`})
+	}
+	positionalTwins(t, env, true, pairs)
+}
