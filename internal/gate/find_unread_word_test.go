@@ -57,6 +57,24 @@ func TestFindUnreadWordReason(t *testing.T) {
 			t.Errorf("%s: reason %q holds the command's text", tc.cmd, got)
 		}
 	}
+	// It says what kind of character stops the word being read, as a place
+	// is hard to count to in a long line.
+	for _, tc := range []struct{ cmd, want string }{
+		{"find . ( -name zza -o -name zzb )", "an unquoted parenthesis"},
+		{"find . -size +0 zz*", "an unquoted *"},
+		{"find . zz?", "an unquoted ?"},
+		{"find . zz[ab]", "an unquoted ["},
+		{`find . 'zz*'[ab]`, "an unquoted ["},
+		{`find . zz\?*`, "an unquoted *"},
+		{`find . "zz("?`, "an unquoted ?"},
+		{"find . $zzsecret", "a variable or a command's output"},
+		{"find . $(zzsecret)", "a variable or a command's output"},
+		{"find . $zzsecret*", "a variable or a command's output"},
+	} {
+		if got := reason(tc.cmd); !strings.Contains(got, tc.want) || strings.Contains(got, "zz") {
+			t.Errorf("%s: reason %q, want %q and none of the command's text", tc.cmd, got, tc.want)
+		}
+	}
 	// A write whatever the unread word is, and no unread word at all.
 	for _, cmd := range []string{
 		"find . -name '*.pyc' -delete",
