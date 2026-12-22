@@ -677,6 +677,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 // uses it for a sub-call's classifier and for the second walk, so both
 // take the same fields.
 func (c *classifier) inherit(from *classifier) {
+	c.parsers = from.parsers
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
@@ -690,7 +691,20 @@ func (c *classifier) inherit(from *classifier) {
 	if from.posWrites == nil {
 		from.posWrites = map[fedMemo]bool{}
 	}
-	c.posWrites = from.posWrites
+	if from.passedTo == nil {
+		from.passedTo = map[string]bool{}
+	}
+	c.posWrites, c.passedTo = from.posWrites, from.passedTo
+	// A name either walk reads as a function isn't a program in the other
+	// (runsProgram).
+	if from.lineFuncs == nil {
+		from.lineFuncs = map[string]bool{}
+	}
+	c.lineFuncs = from.lineFuncs
+	if from.swept == nil {
+		from.swept = sweptNodes{}
+	}
+	c.swept, c.repeats = from.swept, from.repeats
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.

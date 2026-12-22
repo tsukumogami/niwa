@@ -2246,14 +2246,36 @@ gate decides that from the body and the functions it passes a parameter on
 to, once for each set of variables the call sees, whatever directory it
 runs in. Every call is read with its own words: a call after another, or
 after a `cd` to a directory known only at run time, is checked as the first
-is (`f x; f .claude/settings.json`). One limit: once a command the gate
-doesn't follow has run, such as `rm`, `cat` or a call to a function the
-line defines, a variable assigned after it isn't followed, and a write
-through it gets no verdict. That holds for a copy of a parameter in a body
-too (`local D=$1`, `D=$1`). So `rm -f x; E=.claude/settings.json; rm -f
-"$E"` and `f() { local D=$1; rm -f "$D"; }; f x; f .claude/settings.json`
-get none, while `E=.claude/settings.json; rm -f "$E"` and the same function
-line without `f x` are denied. `echo`, `true` and `cd` don't end it.
+is (`f x; f .claude/settings.json`). A variable keeps its value across a
+command that can't change it: a program (`ls`, `rm`, `git`), `echo`,
+`true`, `test`, `printf` without `-v`, `cd`, and a function the line
+defines when neither its body nor a function it calls can assign. One the
+line defines more than once counts as assigning when any of its bodies so
+far can, as a later definition may not have run. So
+`E=.claude/settings.json; ls; rm -f "$E"` is denied, and so is `f() { local
+D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
+as the program, so a function of that name inherited from the environment
+isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
+`wait`, a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
+`-H` among the options zsh's own `stat` would read, which it assigns
+through (or with an option any part of which is known only at run time, a
+glob included), or a function that assigns, makes the variables assigned
+before it unknown, and one assigned after it holds its value again. zsh's
+`stat` reads no option after `--`, an operand or a letter it doesn't have,
+or after a `-f` value holding anything but blanks, signs and digits, so
+`stat -f %z` and `stat -c %s` change nothing. Only a fully literal word ends
+the options, since any other may expand to none in zsh. zsh's anonymous functions run
+where they stand, so one that assigns does the same. After `eval`,
+`source`, a `trap`, a nameref, a command whose name is known only at run
+time, a function that runs one of these, or the definition of a function
+zsh runs as a trap (`TRAPDEBUG`) whose body can assign, no variable resolves
+for the rest of the line. Two kinds are unknown once any command but the allowed builtins has
+run: a variable whose last assignment may not have run (in a branch of `if`
+or `case`, on the right of `&&` or `||`, in the background, in a pipeline's
+last stage), and one that a
+`declare` attribute such as `-l` or `-i`, or `readonly` with a second
+assignment, may keep from holding what it was assigned. A write through an
+unknown variable gets no verdict, and a command named by one is unresolved.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`

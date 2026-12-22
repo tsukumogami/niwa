@@ -763,6 +763,16 @@ pair of its own: it moves with the worktree holding it. It is scanned for
 unpushed work like any other worktree, before anything is removed, and
 removed before the worktree holding it.
 
+A named pipe, a socket or a symbolic link the check doesn't accept, under
+`tmp/` in the session's job directory, doesn't fail the check when nothing else
+there does. Cleanup unlinks each one itself right before `claude rm`, after the
+worktrees are moved aside, without opening it or following it, and checks the
+directory again until nothing is left to unlink. When one can't be unlinked, or
+the check then finds something cleanup doesn't clear, `claude rm` doesn't run
+and cleanup refuses with `cleanup-incomplete`. Then, and whenever `claude rm`
+keeps the entry, each link goes back as it was. A pipe or a socket doesn't. The
+`detail` names what was cleared, what couldn't be, and what was put back.
+
 When `claude rm` keeps the entry, the worktrees stay aside while cleanup tries
 once more. It vets the session's job directory again, the same vet as before
 the first call, so the directory is the session's own and the one `claude rm`

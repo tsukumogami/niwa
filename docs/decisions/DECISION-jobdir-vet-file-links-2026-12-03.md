@@ -25,7 +25,10 @@ rationale: |
 
 ## Status
 
-Accepted
+Accepted. Which links the vet accepts still stands. The way out it quotes for a
+link inside the job directory, and the vet stopping at the first entry it
+refuses, are replaced by
+[DECISION-jobdir-cleanup-clears-2026-12-22.md](DECISION-jobdir-cleanup-clears-2026-12-22.md).
 
 ## Context
 
