@@ -124,8 +124,10 @@ func TestHeldWorkOfOneInnerWorktreeKeeps(t *testing.T) {
 	}
 }
 
-// A check that failed in the clone proves nothing, so its worktree asks again
-// rather than reading the failure as an answer, and the unit is kept.
+// A check that failed proves nothing, so the next repository of the same
+// clone asks again rather than reading the failure as an answer, and the unit
+// is kept. The clone and its worktree are read side by side, so either may be
+// the one whose check fails.
 func TestHeldFailedAnswerIsNotShared(t *testing.T) {
 	h := newHeldFixture(t)
 	gitRun(t, h.clone, "checkout", "-q", "-b", "squashed")
@@ -154,10 +156,11 @@ func TestHeldFailedAnswerIsNotShared(t *testing.T) {
 		t.Fatalf("verdict %s %+v; want the unit kept for the check that failed", v.Kind, v.Checks)
 	}
 	if n := calls("index-pack"); n != 2 {
-		t.Errorf("the unit's commits were brought into a store %d times; want 2, the worktree asking again after the clone's failure", n)
+		t.Errorf("the unit's commits were brought into a store %d times; want 2, the second repository asking again after the first one's failure", n)
 	}
-	if text := checksText(v); strings.Contains(text, "wt1: ") {
-		t.Errorf("the clone's failure is named in the worktree, whose own check ran:\n%s", text)
+	text := checksText(v)
+	if clone, wt := strings.Contains(text, "tools/app: "), strings.Contains(text, "wt1: "); clone == wt {
+		t.Errorf("the failure is named in the clone: %v, in its worktree: %v; want only the one whose check failed:\n%s", clone, wt, text)
 	}
 }
 

@@ -137,8 +137,8 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	// stores and its own network calls. They run a few at a time, since one
 	// repository spends most of its time waiting on its proof remote, and
 	// their results are judged below in path order, as they always were.
-	// Clones are read before linked worktrees, which share their commits'
-	// answers (heldShare).
+	// Clones are started before linked worktrees, which share their commits'
+	// answers (heldShare); whichever of the two gets there first judges.
 	results := make([]repoResult, len(repos))
 	linked := make([]bool, len(repos))
 	for i, o := range repos {

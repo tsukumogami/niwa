@@ -109,10 +109,12 @@ func answersKey(answers []proofAnswer) string {
 	return b.String()
 }
 
-// cloneFirst is the order repositories are read in: every repository that
+// cloneFirst is the order repositories are started in: every repository that
 // isn't a linked worktree, then the linked worktrees, each group in the
-// order given. A clone's worktrees then mostly find its commits judged, and
-// different clones are read side by side rather than waiting on one.
+// order given. Different clones are then mostly read side by side rather than
+// several worktrees waiting on one clone's share. It's only for speed: reads
+// overlap, so a worktree may still judge the shared commits before its clone
+// does, and the answers are the same either way.
 func cloneFirst(linked []bool) []int {
 	order := make([]int, 0, len(linked))
 	for _, want := range []bool{false, true} {
