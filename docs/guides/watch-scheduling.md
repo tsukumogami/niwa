@@ -354,8 +354,10 @@ Indic words and of many emoji, so a folder may well be named with them.
 `NIWA_GITHUB_API_URL`, `GH_HOST`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`
 refuse them like the rest, and refuse a byte that isn't valid UTF-8 too. A
 real directory's name can hold such a byte, so a path isn't refused for one.
-What install and a pass print shows either as its code point or byte, as in
-`a<U+200D>b` or `a<0xff>b`, the dry run's unit or crontab text included.
+What install, a pass and `status` print shows either as its code point or
+byte, as in `a<U+200D>b` or `a<0xff>b`, the dry run's unit or crontab text
+included. Where that changes a command the dry run lists, the next line says
+the command can't be pasted as shown. `status --json` keeps the path itself.
 
 One `PATH` entry with a refused character refuses the install; it isn't
 dropped the way an entry other users can write to is. The message names each

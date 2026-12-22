@@ -53,6 +53,25 @@ func ShowPath(path string) string {
 	return b.String()
 }
 
+// ShowPathIn is err with path, wherever err's message holds it, shown by
+// ShowPath. A file error repeats the path it failed on, so a message that
+// wraps one can't show the path by formatting it alone. The result unwraps to
+// err; it is err itself when the path shows as it is.
+func ShowPathIn(err error, path string) error {
+	if err == nil || ShowPath(path) == path {
+		return err
+	}
+	return &shownPathError{msg: strings.ReplaceAll(err.Error(), path, ShowPath(path)), err: err}
+}
+
+type shownPathError struct {
+	msg string
+	err error
+}
+
+func (e *shownPathError) Error() string { return e.msg }
+func (e *shownPathError) Unwrap() error { return e.err }
+
 // pathCommand is how a refusal ends that names the command clearing it: the
 // command and path, to paste, or, when path doesn't show as it is in a
 // terminal, path by ShowPath and a note that no command is printed. A pasted

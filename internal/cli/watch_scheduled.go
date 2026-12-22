@@ -146,15 +146,15 @@ func (p *scheduledPass) run() error {
 	// Rotate before anything else writes: the pass holds the lock, so no
 	// other pass rotates at the same time, and a skipped pass never gets here.
 	if _, err := watch.RotateWatchLog(p.home, p.cwd); err != nil {
-		fmt.Fprintf(p.cmd.ErrOrStderr(), "niwa watch: warning: %s\n", watch.SanitizeErrorLine(err.Error()))
+		fmt.Fprintf(p.cmd.ErrOrStderr(), "niwa watch: warning: %s\n", watch.SanitizeErrorLine(watch.ShowPathIn(err, p.home).Error()))
 	}
 
 	rec, err := watch.LoadScheduleRecord(p.home, p.cwd)
 	if errors.Is(err, watch.ErrNoScheduleRecord) {
-		return p.fail(fmt.Errorf("niwa watch: no schedule is installed for %s; run `niwa watch schedule install` in the workspace root to set one up", p.cwd))
+		return p.fail(fmt.Errorf("niwa watch: no schedule is installed for %s; run `niwa watch schedule install` in the workspace root to set one up", watch.ShowPath(p.cwd)))
 	}
 	if err != nil {
-		return p.fail(fmt.Errorf("niwa watch: %v; run `niwa watch schedule install` again to replace it", err))
+		return p.fail(fmt.Errorf("niwa watch: %v; run `niwa watch schedule install` again to replace it", watch.ShowPathIn(err, p.home)))
 	}
 	if rec.Driver == watch.DriverCron {
 		if err := applyCronEnv(p.cmd, rec, p.cwd); err != nil {
@@ -167,11 +167,11 @@ func (p *scheduledPass) run() error {
 		return p.fail(fmt.Errorf("niwa watch: classifying working directory: %w", err))
 	}
 	if class.WorkspaceRoot == "" {
-		return p.fail(fmt.Errorf("niwa watch: %s is not inside a niwa workspace; run `niwa watch schedule install` from the workspace root", p.cwd))
+		return p.fail(fmt.Errorf("niwa watch: %s is not inside a niwa workspace; run `niwa watch schedule install` from the workspace root", watch.ShowPath(p.cwd)))
 	}
 	root := class.WorkspaceRoot
 	if hostdir.WorkspaceKey(root) != hostdir.WorkspaceKey(p.cwd) {
-		return p.fail(fmt.Errorf("niwa watch: a scheduled pass runs in the workspace root %s, not in %s; run `niwa watch schedule install` from the workspace root", root, p.cwd))
+		return p.fail(fmt.Errorf("niwa watch: a scheduled pass runs in the workspace root %s, not in %s; run `niwa watch schedule install` from the workspace root", watch.ShowPath(root), watch.ShowPath(p.cwd)))
 	}
 
 	token, err := p.preflight(rec)
