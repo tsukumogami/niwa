@@ -122,7 +122,6 @@ func TestVariableChangedAfterAssignmentStaysUnknown(t *testing.T) {
 				{`a() { E=x; local E; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { E=x; local E; }; a; rm -f "$U"`},
 				{`a() { local -g E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { local -g E=x; }; a; rm -f "$U"`},
 				{`a() { [ -n "$1" ] && local E; E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { [ -n "$1" ] && local E; E=x; }; a; rm -f "$U"`},
-				{`a() { local E & E=x; }; E=.claude/settings.json; a; rm -f "$E"`, `a() { local E & E=x; }; a; rm -f "$U"`},
 				{`a() { return $((E=1)); }; E=.claude/settings.json; a; rm -f "$E"`, `a() { return $((E=1)); }; a; rm -f "$U"`},
 			} {
 				got := decideHookLine(p.line, shell, env.Instance, env, s.b)

@@ -1746,7 +1746,7 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 	case *syntax.Block:
 		for _, s := range b.Stmts {
 			// One run in the background declares nothing here.
-			if d, ok := s.Cmd.(*syntax.DeclClause); ok && !runsApart(s) {
+			if d, ok := s.Cmd.(*syntax.DeclClause); ok && (!runsApart(s) || c.bgShared()) {
 				top[d] = true
 			}
 		}
@@ -1760,7 +1760,7 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 		}
 		switch x := n.(type) {
 		case *syntax.Stmt:
-			return !runsApart(x)
+			return !runsApart(x) || c.bgShared()
 		case *syntax.CallExpr:
 			if len(x.Args) == 0 {
 				break
@@ -1846,7 +1846,7 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 		case *syntax.CoprocClause:
 			// bash sets a variable of the coprocess's name.
 			keeps = x.Name == nil
-			return false
+			return keeps && c.bgShared()
 		case *syntax.LetClause, *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.CStyleLoop,
 			*syntax.ForClause, *syntax.FuncDecl:
 			keeps = false
@@ -1894,7 +1894,7 @@ func (c *classifier) noteText(f *syntax.File, facts *lineFacts) {
 			}
 			return true
 		}
-		if apart == nil {
+		if apart == nil && !c.bgShared() {
 			switch x := n.(type) {
 			case *syntax.Stmt:
 				if runsApart(x) {
@@ -1936,7 +1936,9 @@ func (c *classifier) noteText(f *syntax.File, facts *lineFacts) {
 	if facts == nil {
 		return
 	}
-	facts.noteFixed(f, fixed, false)
+	facts.noteFixed(f, fixed, c.bgShared())
+	// An attribute given in the background may be the shell's own too.
+	c.bgChanged = c.bgChanged || c.zsh && facts.apart != nil
 	if fixed = append(fixed, apartFixed...); anyApart && len(fixed) > 0 {
 		if facts.apart == nil {
 			facts.apart = &lineFacts{}
@@ -2127,9 +2129,9 @@ func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
 		}
 		switch x := n.(type) {
 		case *syntax.Stmt:
-			return !runsApart(x)
+			return !runsApart(x) || c.bgShared()
 		case *syntax.CoprocClause:
-			return false
+			return c.bgShared()
 		case *syntax.CallExpr:
 			var argv []arg
 			for _, w := range x.Args {

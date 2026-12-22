@@ -615,8 +615,46 @@ func Classify(cmd string, opts Options) (res Result) {
 // verdict. A sub-call (parent, nil for Classify; see inherit) starts from
 // the caller's step and expansion counts, its IFS and git-configuration
 // taint, and its noHelp; the caller takes the counts back with absorb.
+//
+// A line where a background command zsh runs changes something is walked
+// once more, with that change in the shell itself (bgShared), and what both
+// walks found counts. A sub-call leaves that to the line's own call, whose
+// second walk makes it again.
 func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
+	c := runWalks(opts, parent, nil, walk)
+	if parent != nil || !c.bgChanged || c.tripped {
+		return c
+	}
+	here := runWalks(opts, nil, c, walk)
+	if !here.tripped {
+		here.addWalk(c)
+	}
+	return here
+}
+
+// addWalk adds to c what an earlier walk of the same text found.
+func (c *classifier) addWalk(first *classifier) {
+	for _, o := range first.ops {
+		c.addOp(o)
+	}
+	c.merge(first)
+	c.cmds = append(first.cmds, c.cmds...)
+	c.writes = append(first.writes, c.writes...)
+	c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
+	c.patternWords = append(first.patternWords, c.patternWords...)
+	c.refs = append(first.refs, c.refs...)
+}
+
+// runWalks is run's walks for one reading of zsh's background commands. For
+// the second reading apart is what the first one's walks left: this one runs
+// on from its step and expansion counts and the function names it read.
+func runWalks(opts Options, parent, apart *classifier, walk func(c *classifier)) *classifier {
 	c := newClassifier(opts)
+	if apart != nil {
+		c.steps, c.expanded = apart.steps, apart.expanded
+		c.lineFuncs, c.copyRedefined = apart.lineFuncs, apart.copyRedefined
+		c.bgHere = true
+	}
 	if parent != nil {
 		c.inherit(parent)
 		// Text a command runs is in the leading segment only while the
@@ -658,15 +696,8 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.setFunc = first.setFunc || first.setDefined
 		c.moverFunc = first.moverFunc || first.moverDefined
 		walk(c)
-		for _, o := range first.ops {
-			c.addOp(o)
-		}
-		c.merge(first)
-		c.cmds = append(first.cmds, c.cmds...)
-		c.writes = append(first.writes, c.writes...)
-		c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
-		c.patternWords = append(first.patternWords, c.patternWords...)
-		c.refs = append(first.refs, c.refs...)
+		c.bgChanged = c.bgChanged || first.bgChanged
+		c.addWalk(first)
 	}
 	c.arithVerdict()
 	return c
@@ -682,6 +713,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
 	c.bash = from.bash
+	c.bgHere = from.bgHere
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
 	c.setFunc = from.setFunc || from.setDefined
@@ -714,6 +746,7 @@ func (c *classifier) absorb(sub *classifier) {
 	c.setDefined = c.setDefined || sub.setDefined
 	c.moverDefined = c.moverDefined || sub.moverDefined
 	c.copyRedefined = c.copyRedefined || sub.copyRedefined
+	c.bgChanged = c.bgChanged || sub.bgChanged
 	if sub.tripped {
 		c.tripped = true
 	}

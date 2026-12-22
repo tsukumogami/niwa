@@ -2,8 +2,8 @@ package gate
 
 import "testing"
 
-// A command run in the background runs in a subshell, so what it assigns,
-// sets or moves to never reaches the shell that started it.
+// A command run in the background runs in a subshell in bash, and may in zsh,
+// so the shell that started it may still hold what it held before.
 func TestBackgroundCommandLeavesTheShellAsItWas(t *testing.T) {
 	env, _ := protectFixture(t)
 	const target, write = `P=.claude/settings.json; `, `rm -f .claude/settings.json`
@@ -67,15 +67,14 @@ func TestBackgroundDeclarationCountsWhereItRuns(t *testing.T) {
 	})
 }
 
-// A harmless word the shell held before the background command is what a
-// later command reads, whatever the background one assigned.
+// A background command that assigns a harmless word over another refuses
+// nothing after it.
 func TestBackgroundAssignmentRefusesNothingAfterIt(t *testing.T) {
 	env, _ := protectFixture(t)
 	positionalTwins(t, env, true, []struct{ line, like string }{
-		{`P=notes.txt; P=.claude/settings.json & rm -f "$P"`, `rm -f notes.txt`},
-		{`P=notes.txt; { P=.claude/settings.json; ls; } & ls; rm -f "$P"`, `rm -f notes.txt`},
+		{`P=notes.txt; P=other.txt & rm -f "$P"`, `rm -f notes.txt`},
+		{`P=notes.txt; { P=other.txt; ls; } & ls; rm -f "$P"`, `rm -f notes.txt`},
 		{`X=echo; X=y & $X hi`, `echo hi`},
-		{`X=echo; a() { X=y & }; a; $X hi`, `echo hi`},
-		{`set -- notes.txt; set -- .claude/settings.json & rm -f "$1"`, `rm -f notes.txt`},
+		{`set -- notes.txt; set -- other.txt & rm -f "$1"`, `rm -f notes.txt`},
 	})
 }

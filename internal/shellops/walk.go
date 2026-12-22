@@ -324,6 +324,10 @@ type classifier struct {
 	// pipeline isn't read again from its first stage at every |.
 	pipeKeepsOf *syntax.BinaryCmd
 	pipeKeeps   bool
+	// bgChanged: a background command in zsh's reading changed a scope of
+	// its own, so run walks the line again with bgHere set, where such a
+	// command changes the shell's (bgShared).
+	bgChanged, bgHere bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -1500,7 +1504,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	// both walks two readings of the text, first and then f, the one what
 	// follows the text sees.
-	both := func(first *syntax.File, firstZsh bool, f *syntax.File) {
+	both := func(first *syntax.File, firstZsh bool, f *syntax.File, zsh bool) {
 		// A write the first reading marks up the chain (HOME, PWD,
 		// OLDPWD, see noteWrite) reaches what follows the text, not the
 		// second reading's start, where a ~ or cd - before the write still
@@ -1515,7 +1519,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.funcBodies = bodies
 		zh, zp, zo, zs, zl := sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater
 		sc.homeWritten, sc.pwdWritten, sc.oldWritten, sc.stackWritten, sc.pwdLater = hw, pw, ow, sw, pl
-		walk(f, false, sc)
+		walk(f, zsh, sc)
 		sc.homeWritten = sc.homeWritten || zh
 		sc.pwdWritten = sc.pwdWritten || zp
 		sc.pwdLater = sc.pwdLater && zl
@@ -1534,7 +1538,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// one digit before a redirect (splitNumberWords): read the
 			// text as they do too.
 			if df, err := c.parsers.parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
-				both(df, false, f)
+				both(df, false, f, false)
 				return
 			}
 		}
@@ -1556,8 +1560,17 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			backgroundLast(zf, text)
 		}
 		switch {
+		case zerr == nil && c.bgHere && (c.zsh || depth == 0):
+			// The first walk read it as bash does, which this one changes
+			// nothing in.
+			walk(zf, true, sc)
+		case zerr == nil && berr == nil && c.zsh:
+			// Text the shell around it runs, in that shell's zsh reading:
+			// what follows sees what zsh leaves, which differs after a
+			// background command (backgroundLast, bgShared).
+			both(bf, false, zf, true)
 		case zerr == nil && berr == nil:
-			both(zf, true, bf)
+			both(zf, true, bf, false)
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -1817,8 +1830,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	}
 	// The leading segment holds plain calls and && or || lists of them,
 	// with no redirection; anything else ends it (classifier.lead).
-	apart := runsApart(s)
-	if len(s.Redirs) > 0 || s.Negated || apart {
+	if len(s.Redirs) > 0 || s.Negated || runsApart(s) {
 		c.lead = false
 	}
 	switch cmd := s.Cmd.(type) {
@@ -1830,9 +1842,11 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	default:
 		c.lead = false
 	}
-	if apart {
+	if runsApart(s) && !c.bgShared() {
 		// Its words are expanded in the subshell too.
+		shell := sc
 		sc = c.apartScope(sc)
+		defer c.noteApart(shell, sc)
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
@@ -1869,7 +1883,36 @@ func runsApart(s *syntax.Stmt) bool {
 func (c *classifier) apartScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.apart = true
+	n.written = map[string]bool{}
 	return n
+}
+
+// bgShared reports a walk that reads a background command as running in the
+// shell itself. zsh's manual says such a command runs in the background, not
+// that it runs in a subshell, so what it assigns, sets or moves to may hold
+// in the shell after it. run walks a line where that matters both ways, and
+// what either walk finds counts. bash's manual does say it: a subshell.
+func (c *classifier) bgShared() bool { return c.zsh && c.bgHere }
+
+// noteApart records that a background command zsh runs left n, its scope,
+// other than sc, the scope of the shell that started it, so the line needs
+// the other walk (bgShared).
+func (c *classifier) noteApart(sc, n *scope) {
+	c.bgChanged = c.bgChanged || c.zsh && n.differs(sc)
+}
+
+// differs reports a scope copied from sc whose walk changed anything a later
+// command could tell by. That a program ran (broken) is no change.
+func (s *scope) differs(sc *scope) bool {
+	return len(s.written) > 0 || s.drops != sc.drops || s.sealed != sc.sealed ||
+		s.posFrom != sc.posFrom || len(s.posMay) != len(sc.posMay) ||
+		s.moved || s.movedWhy != "" || s.dir != sc.dir || s.dirKnown != sc.dirKnown || s.homeAt != sc.homeAt ||
+		s.sourced != sc.sourced || s.sourcedEver != sc.sourcedEver ||
+		s.old != sc.old || s.oldSet != sc.oldSet || s.stackBroken != sc.stackBroken || !slices.Equal(s.stack, sc.stack) ||
+		s.elsewhere != sc.elsewhere || s.physical != sc.physical || s.allexport != sc.allexport ||
+		s.lookupUnknown != sc.lookupUnknown || s.cfgUnknown != sc.cfgUnknown ||
+		!s.varsShared && (!maps.Equal(s.vars, sc.vars) || !maps.Equal(s.maybe, sc.maybe)) ||
+		!maps.Equal(s.exported, sc.exported) || !maps.Equal(s.gitCfg, sc.gitCfg) || !maps.Equal(s.aliases, sc.aliases)
 }
 
 // walkRedirects reads the write targets of a statement's redirects.
@@ -1958,7 +2001,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 	// may not run, or runs elsewhere (see probeRead). So may one with a
 	// redirect that fails to open: the shell skips the command, a set or
 	// shift included.
-	plain := !s.Negated && !runsApart(s) && !redirectsMayFail(s.Redirs)
+	plain := !s.Negated && (!runsApart(s) || c.bgShared()) && !redirectsMayFail(s.Redirs)
 	switch s.Cmd.(type) {
 	case nil, *syntax.CallExpr, *syntax.Block:
 	default:
@@ -2179,7 +2222,14 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
-			c.walkStmt(cmd.Stmt, c.apartScope(sc), depth, via, in)
+			n := sc
+			if !c.bgShared() {
+				n = c.apartScope(sc)
+			}
+			c.walkStmt(cmd.Stmt, n, depth, via, in)
+			if n != sc {
+				c.noteApart(sc, n)
+			}
 		}
 		// bash puts the coprocess's descriptors in a variable of its name.
 		if cmd.Name != nil {
