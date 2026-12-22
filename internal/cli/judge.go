@@ -197,10 +197,17 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 	}
 
 	var scanItems []removal.Check
-	policy := a.unitPolicy(dir)
+	policy := a.policy
+	// Empty rather than nil, which means a caller that judges no worktree:
+	// it stands when the time is already up and the walk below doesn't run.
+	policy.JudgedWorktrees = []string{}
 	if a.ctx.Err() == nil {
 		worktrees := newDestroyWorktrees(a.ctx, a.root, dir, false)
 		defer worktrees.close()
+		// The worktrees unitPolicy would name, from the walk just made for
+		// the scan rather than the same walk again: on an instance of a few
+		// hundred thousand files each one takes seconds.
+		policy.JudgedWorktrees = judgedWorktreePaths(worktrees.found)
 		res := runDestroyScan(a.ctx, a.env, a.root, dir, worktrees, unit.Releases, false)
 		if res.judging != nil && res.judging != worktrees {
 			defer res.judging.close()
