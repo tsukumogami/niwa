@@ -1614,7 +1614,7 @@ func (c *classifier) keepsVars(argv []arg, sc *scope) bool {
 	if _, alias := sc.aliases[name]; !alias && c.funcNames[name] {
 		return c.bodyKeeps(name, sc)
 	}
-	return c.runsProgram(name, sc)
+	return c.runsProgram(name, sc) && (name != "stat" || !statAssigns(own[1:]))
 }
 
 // bodyKeeps reports a function the line defines none of whose bodies can
@@ -1722,6 +1722,10 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 					keeps = keeps && a.literal && isDigits(a.val)
 				}
 				return keeps
+			}
+			if name == "stat" {
+				// keepsVars reads its options, quoted ones too.
+				argv = append(argv[:at+1], textArgs(x.Args[at+1:])...)
 			}
 			if name == "printf" || foldName(name) == "printf" {
 				if at+1 >= len(x.Args) {

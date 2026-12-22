@@ -3212,7 +3212,7 @@ func (c *classifier) keepsVarsStmt(s *syntax.Stmt, sc *scope) bool {
 	switch cmd := s.Cmd.(type) {
 	case *syntax.CallExpr:
 		name := cmd.Args[0].Lit()
-		return !strings.Contains(name, `\`) && c.runsProgram(name, sc)
+		return !strings.Contains(name, `\`) && c.runsProgram(name, sc) && (name != "stat" || !statAssigns(textArgs(cmd.Args[1:])))
 	case *syntax.BinaryCmd:
 		return (cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll) && c.keepsVarsStmt(cmd.X, sc) && c.keepsVarsStmt(cmd.Y, sc)
 	}
