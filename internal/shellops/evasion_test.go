@@ -389,6 +389,25 @@ func TestAttributedAssignmentsAfterAProgram(t *testing.T) {
 	})
 }
 
+// What a call does to the variables follows the functions it reaches as
+// they stand then: one defined, or defined again, after an earlier call
+// counts, and so does a body a later definition may not have replaced.
+func TestVariablesAfterAFunctionDefinedAgain(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "callee", cmd: `g() { ls; }; f() { g; }; f; g() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "callee of a callee", cmd: `h() { ls; }; g() { h; }; f() { g; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "a program's name", cmd: `f() { ls; }; f; eval 'ls() { X=gh; }'; X=foo; f; "$X" y 1`, want: all},
+		{name: "reference", cmd: `g() { ls; }; f() { g; }; f; g() { declare -gn X=Y; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference defined later", cmd: `f() { g; }; f; g() { declare -gn X=Y; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "may be defined again", cmd: `g() { X=gh; }; [ -f x ] && g() { ls; }; X=foo; g; "$X" y 1`, want: all},
+		{name: "defined again in a subshell", cmd: `g() { X=gh; }; ( g() { ls; } ); X=foo; g; "$X" y 1`, want: all},
+		{name: "reference may be defined again", cmd: `g() { declare -gn X=Y; }; [ -f x ] && g() { read Q; }; g; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "mutual calls", cmd: `f() { g; }; g() { f; h; }; h() { ls; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		// One defined again with a body that can't assign keeps them.
+		{name: "still keeps", cmd: `g() { ls; }; f() { g; }; f; g() { git status; }; X=gh; f; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
 // TestUnknownValueInArithmeticOrNameSlot covers a value the walker doesn't
 // know reaching a slot bash evaluates as arithmetic or as a variable name
 // with a subscript. The value can carry a($(cmd)) whatever the line looks
