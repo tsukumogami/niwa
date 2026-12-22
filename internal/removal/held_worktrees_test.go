@@ -219,3 +219,36 @@ func TestReadOnlyScan_CheapWritesStayInTheScratchCopy(t *testing.T) {
 		t.Errorf("an acting scan's merge-tree changes how the repository writes objects: %s", args)
 	}
 }
+
+// What a commit was found to be against one set of proof remotes' refs says
+// nothing against another, and a run that was cut short records nothing.
+func TestHeldCommits_AnswersAreKeyedByWhatTheRemotesList(t *testing.T) {
+	h := newHeldFixture(t)
+	p := h.policy(t)
+	commit := strings.Repeat("a", 40)
+	listing := func(url, oid string) []proofAnswer {
+		return []proofAnswer{{pr: proofRemote{url: url}, refs: []lsRef{{OID: oid, Name: "refs/heads/main"}}, tips: map[string]bool{oid: true}}}
+	}
+	tip, moved := strings.Repeat("b", 40), strings.Repeat("c", 40)
+	known := listing("https://example.com/a.git", tip)
+	var shares heldShares
+	target := repoTarget{shared: shares.of("/clone/.git")}
+	target.shared.byAnswers[answersKey(known)] = map[string]bool{commit: true}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if held, errs := p.Env.heldCommits(ctx, target, callOpts{}, known, []string{commit}); !held[commit] || len(errs) != 0 {
+		t.Errorf("the recorded answer wasn't used: held %v, errors %q", held, errs)
+	}
+	for name, other := range map[string][]proofAnswer{
+		"another remote": listing("https://example.com/b.git", tip),
+		"a moved ref":    listing("https://example.com/a.git", moved),
+	} {
+		if held, _ := p.Env.heldCommits(ctx, target, callOpts{}, other, []string{commit}); held[commit] {
+			t.Errorf("%s: a commit held against one listing was read as held against this one", name)
+		}
+	}
+	if n := len(target.shared.byAnswers); n != 1 {
+		t.Errorf("%d listings have recorded answers; want 1, since every other run was cut short", n)
+	}
+}
