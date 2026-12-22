@@ -332,7 +332,10 @@ home: `/etc/group` lists it with no member but you, and no other account in
 files, so a group it can't find there (one served by LDAP or sssd) is treated
 as shared. A group-writable directory owned by root is refused whatever its
 group. For an entry dropped as group- or world-writable, the message
-names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`.
+names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`, quoted when the path
+needs it. When a character of the path wouldn't show as it is in a terminal,
+such as a zero-width joiner, the message shows it as its code point and
+prints no command, since a pasted one would miss the directory.
 
 Credentials are never written to a unit file, the crontab or the install
 record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
@@ -349,7 +352,12 @@ Two zero-width characters are allowed in paths and `LANG`: the non-joiner
 (U+200C) and the joiner (U+200D), which are part of ordinary Persian and
 Indic words and of many emoji, so a folder may well be named with them.
 `NIWA_GITHUB_API_URL`, `GH_HOST`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`
-refuse them like the rest.
+refuse them like the rest, and refuse a byte that isn't valid UTF-8 too. A
+real directory's name can hold such a byte, so a path isn't refused for one.
+What install, a pass and `status` print shows either as its code point or
+byte, as in `a<U+200D>b` or `a<0xff>b`, the dry run's unit or crontab text
+included. Where that changes a command the dry run lists, the next line says
+the command can't be pasted as shown. `status --json` keeps the path itself.
 
 One `PATH` entry with a refused character refuses the install; it isn't
 dropped the way an entry other users can write to is. The message names each
@@ -358,7 +366,8 @@ point, as in `PATH entry 3 (/opt/a<U+202E>b)`. Rename the directory or take
 the entry off `PATH`, then install again. The message for the workspace root,
 the home directory, a binary or another path shows the path the same way:
 rename the file or directory that has the character in its name, then install
-again. For a variable that isn't a path, the message names the code point but
+again. For a binary that's a symlink, the path it resolves to is held to the
+same rule. For a variable that isn't a path, the message names the code point but
 not the value.
 
 Install and the scheduled pass's preflight share one set of value checks.

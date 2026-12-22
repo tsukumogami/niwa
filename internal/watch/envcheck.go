@@ -89,7 +89,9 @@ func (e *EnvValueError) Error() string {
 //
 // The zero-width non-joiner and joiner (U+200C, U+200D) pass: they are part
 // of ordinary Persian and Indic words and of many emoji, so a folder's name
-// may hold them. CheckEndpointValue refuses them where a token is sent.
+// may hold them. A byte that isn't UTF-8 passes too, since a real directory's
+// name can hold one. CheckEndpointValue refuses both where a token is sent,
+// and whatever prints a path uses ShowPath.
 //
 // The refusal names the character and never repeats the value, which can
 // hold a password; CheckPathChars shows a path.
@@ -101,11 +103,11 @@ func CheckNoControl(name, value string) error {
 }
 
 // CheckPathChars is CheckNoControl for a path: its refusal also shows the
-// path, by showChars, and says what lifts it.
+// path, by ShowPath, and says what lifts it.
 func CheckPathChars(name, path string) error {
 	if problem := charProblem(path, false); problem != "" {
 		return &EnvValueError{Name: name, Reason: fmt.Sprintf(
-			"(%s) %s; rename the file or directory with that character in its name, then install again", showChars(path), problem)}
+			"(%s) %s; rename the file or directory with that character in its name, then install again", ShowPath(path), problem)}
 	}
 	return nil
 }
@@ -118,45 +120,29 @@ func checkPATHChars(value string) error {
 	for i, entry := range filepath.SplitList(value) {
 		if problem := charProblem(entry, false); problem != "" {
 			errs = append(errs, &EnvValueError{Name: "PATH", Reason: fmt.Sprintf(
-				"entry %d (%s) %s; rename the directory or take the entry off PATH, then install again", i+1, showChars(entry), problem)})
+				"entry %d (%s) %s; rename the directory or take the entry off PATH, then install again", i+1, ShowPath(entry), problem)})
 		}
 	}
 	return errors.Join(errs...)
 }
 
 // charProblem is the first character value may not hold, as the end of a
-// refusal, or "" when there is none. refuseJoiners refuses the zero-width
-// non-joiner and joiner too.
-func charProblem(value string, refuseJoiners bool) string {
-	for _, r := range value {
+// refusal, or "" when there is none. endpoint is for a URL or a host name,
+// which may hold neither the zero-width non-joiner and joiner nor a byte that
+// isn't UTF-8. A directory's name can hold either, so a path passes with them.
+func charProblem(value string, endpoint bool) string {
+	for i, r := range value {
 		switch {
+		case r == utf8.RuneError && endpoint && !strings.HasPrefix(value[i:], "\ufffd"):
+			return fmt.Sprintf("holds a byte that isn't UTF-8 (0x%02x)", value[i])
 		case unicode.IsControl(r):
 			return fmt.Sprintf("holds a control character (%U)", r)
-		case (r == '\u200c' || r == '\u200d') && !refuseJoiners:
+		case (r == '\u200c' || r == '\u200d') && !endpoint:
 		case unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
 			return fmt.Sprintf("holds a format or separator character (%U)", r)
 		}
 	}
 	return ""
-}
-
-// showChars is value with every control, format and separator character, the
-// joiners included, written as its code point in angle brackets, as in
-// "a<U+202E>b", and every invalid byte as "<0xff>": what a refusal prints so
-// a character no one can see can be found.
-func showChars(value string) string {
-	var b strings.Builder
-	for i, r := range value {
-		switch {
-		case r == utf8.RuneError && !strings.HasPrefix(value[i:], "\ufffd"):
-			fmt.Fprintf(&b, "<0x%02x>", value[i])
-		case unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp):
-			fmt.Fprintf(&b, "<%U>", r)
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 // CheckPathValue checks one path-valued value: no control character, an
@@ -170,7 +156,7 @@ func CheckPathValue(name, value, workspaceRoot string, uid int) error {
 		return err
 	}
 	if reason := pathProblem(value, workspaceRoot, uid); reason != "" {
-		return &EnvValueError{Name: name, Reason: fmt.Sprintf("(%s) %s", value, reason)}
+		return &EnvValueError{Name: name, Reason: fmt.Sprintf("(%s) %s", ShowPath(value), reason)}
 	}
 	return nil
 }
@@ -232,10 +218,10 @@ func checkOwnerMode(path string, uid int) error {
 	}
 	perm := info.Mode().Perm()
 	if perm&0o002 != 0 {
-		return fmt.Errorf("is world-writable (mode %s); run `chmod o-w %s`", info.Mode(), path)
+		return fmt.Errorf("is world-writable (mode %s); %s", info.Mode(), pathCommand("chmod o-w", path))
 	}
 	if perm&0o020 != 0 && (owner != uid || !userPrivateGroup(gid, uid)) {
-		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; run `chmod g-w %s`", info.Mode(), gid, path)
+		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; %s", info.Mode(), gid, pathCommand("chmod g-w", path))
 	}
 	return nil
 }
@@ -342,7 +328,8 @@ func unwrapPathError(err error) error {
 // password; GH_HOST must be a bare host name; a proxy URL must carry no user
 // or password. NO_PROXY and any other name get only the character check. The
 // four endpoints and NO_PROXY are host names and URLs, so for them it refuses
-// the zero-width joiners too; LANG isn't one, and gets CheckNoControl's rule.
+// the zero-width joiners and bytes that aren't UTF-8 too; LANG isn't one, and
+// gets CheckNoControl's rule.
 func CheckEndpointValue(name, value string) error {
 	if problem := charProblem(value, name != "LANG"); problem != "" {
 		return &EnvValueError{Name: name, Reason: problem}
@@ -518,7 +505,7 @@ func envOrder(name string) int {
 
 // CheckBinary checks a binary a scheduled pass is about to run against what
 // install recorded: path, as resolved now, must resolve to the recorded real
-// path, and the real file and its directory must be owned by uid or root and
+// path, neither may hold a character CheckNoControl refuses, and the real file and its directory must be owned by uid or root and
 // not be writable by another user (checkOwnerMode). The content isn't pinned, since the
 // binaries are supposed to change on upgrade.
 func CheckBinary(b ScheduleBinary, path string, uid int) error {
@@ -527,19 +514,24 @@ func CheckBinary(b ScheduleBinary, path string, uid int) error {
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s can't be resolved: %v", path, unwrapPathError(err))}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s can't be resolved: %v", ShowPath(path), unwrapPathError(err))}
+	}
+	if problem := charProblem(real, false); problem != "" {
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf(
+			"at %s resolves to %s, which %s; rename the file or directory with that character in its name, then install again",
+			ShowPath(path), ShowPath(real), problem)}
 	}
 	if b.RealPath == "" {
 		return &EnvValueError{Name: b.Name, Reason: "has no recorded real path to check against"}
 	}
 	if real != b.RealPath {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("now resolves to %s, not %s as installed", real, b.RealPath)}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("now resolves to %s, not %s as installed", ShowPath(real), ShowPath(b.RealPath))}
 	}
 	if err := checkOwnerMode(real, uid); err != nil {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s %v", real, err)}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("at %s %v", ShowPath(real), err)}
 	}
 	if err := checkOwnerMode(filepath.Dir(real), uid); err != nil {
-		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("directory %s %v", filepath.Dir(real), err)}
+		return &EnvValueError{Name: b.Name, Reason: fmt.Sprintf("directory %s %v", ShowPath(filepath.Dir(real)), err)}
 	}
 	return nil
 }
