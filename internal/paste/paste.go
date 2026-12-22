@@ -19,7 +19,7 @@ import (
 // (watch.CleanLine and removal.ScrubEvidence) would change it. A word that
 // prints as something else, with an invisible character dropped, combining
 // marks cut past the cap or a token redacted, could name another branch or
-// path than the one niwa means. A plain word (plainWord) is used bare; any
+// path than the one niwa means. watch.ShellWord writes it: a plain word bare; any
 // other goes in single quotes, which the three shells read literally; a
 // single quote inside is written as a closing quote, a backslash-escaped
 // quote and an opening quote. So shell syntax in a branch name (git allows
@@ -33,10 +33,7 @@ func Word(s string) (string, bool) {
 	if s == "" || !utf8.ValidString(s) || watch.CleanLine(s) != s || removal.ScrubEvidence(s, utf8.RuneCountInString(s)) != s {
 		return "", false
 	}
-	if plainWord(s) {
-		return s, true
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", true
+	return watch.ShellWord(s), true
 }
 
 // Operand is Word for a word the command reads as an operand with no --
@@ -63,20 +60,4 @@ func Command(format string, words ...string) (string, bool) {
 		args[i] = q
 	}
 	return fmt.Sprintf(format, args...), true
-}
-
-// plainWord reports whether s can stand bare in sh, bash and zsh: letters,
-// digits and ._/+@,:- only, and = anywhere but first, where zsh expands it.
-func plainWord(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
-		case strings.IndexByte("._/+@,:-", c) >= 0:
-		case c == '=' && i > 0:
-		default:
-			return false
-		}
-	}
-	return true
 }

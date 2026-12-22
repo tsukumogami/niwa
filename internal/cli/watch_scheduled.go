@@ -250,7 +250,7 @@ func applyCronEnv(cmd *cobra.Command, rec *watch.ScheduleRecord, root string) er
 			strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 	for _, d := range checked.Dropped {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: dropped PATH entry %s: %s\n", watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: dropped PATH entry %s: %s\n", watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
 	}
 	for name, value := range checked.Values {
 		if err := os.Setenv(name, value); err != nil {
@@ -359,7 +359,7 @@ func (p *scheduledPass) resolveBinary(rec *watch.ScheduleRecord, name string) (s
 				return path, nil
 			}
 		}
-		return "", fmt.Errorf("niwa watch: niwa isn't at %s any more%s; run `niwa watch schedule install` again", path, p.probeHint(name))
+		return "", fmt.Errorf("niwa watch: niwa isn't at %s any more%s; run `niwa watch schedule install` again", watch.ShowPath(path), p.probeHint(name))
 	}
 	path, err := exec.LookPath(name)
 	if err != nil {
@@ -373,7 +373,7 @@ func (p *scheduledPass) probeHint(name string) string {
 	for _, dir := range wellKnownBinDirs(p.home) {
 		path := filepath.Join(dir, name)
 		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-			return fmt.Sprintf(" (there is one at %s)", path)
+			return fmt.Sprintf(" (there is one at %s)", watch.ShowPath(path))
 		}
 	}
 	return ""

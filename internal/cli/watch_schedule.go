@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -461,7 +462,7 @@ func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, []w
 		return nil, nil, fmt.Errorf("the environment failed its check: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 	for _, d := range checked.Dropped {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s: %s\n", watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s: %s\n", watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
 	}
 	return checked.Values, checked.Dropped, nil
 }
@@ -480,18 +481,18 @@ func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]
 			for _, d := range dropped {
 				if lookPathIn(name, d.Entry) != "" {
 					return nil, fmt.Errorf("%s isn't on PATH after dropping %s, which held it: that entry %s",
-						name, watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+						name, watch.ShowPath(d.Entry), watch.SanitizeErrorLine(d.Reason))
 				}
 			}
 			return nil, fmt.Errorf("%s isn't on PATH (after dropping the entries that failed their check)", name)
 		}
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return nil, fmt.Errorf("%s at %s can't be resolved: %v", name, path, err)
+			return nil, fmt.Errorf("%s at %s can't be resolved: %v", name, watch.ShowPath(path), withoutPath(err))
 		}
 		info, err := os.Stat(real)
 		if err != nil {
-			return nil, fmt.Errorf("%s at %s can't be inspected: %v", name, real, err)
+			return nil, fmt.Errorf("%s at %s can't be inspected: %v", name, watch.ShowPath(real), withoutPath(err))
 		}
 		owner, _ := statOwner(info)
 		b := watch.ScheduleBinary{Name: name, Path: path, RealPath: real, UID: owner, Mode: info.Mode().Perm()}
@@ -501,6 +502,16 @@ func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]
 		out = append(out, b)
 	}
 	return out, nil
+}
+
+// withoutPath is a file error without the path it repeats raw, for a message
+// that already shows the path by watch.ShowPath.
+func withoutPath(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }
 
 // lookPathIn finds an executable regular file named name in the
@@ -593,43 +604,51 @@ func envNames(env []scheduler.EnvVar) []string {
 
 // printCaptured says what install found and will use.
 func printCaptured(w io.Writer, ws scheduleWorkspace, driver scheduler.Driver, env map[string]string, binaries []watch.ScheduleBinary) {
-	fmt.Fprintf(w, "Schedule %s for %s\n", ws.id, ws.root)
+	fmt.Fprintf(w, "Schedule %s for %s\n", ws.id, watch.ShowPath(ws.root))
 	fmt.Fprintf(w, "  driver: %s, every %s\n", driver.Name(), scheduler.FormatInterval(scheduleEvery))
 	for _, b := range binaries {
-		fmt.Fprintf(w, "  %s: %s (%s, mode %s)\n", b.Name, b.Path, b.RealPath, b.Mode)
+		fmt.Fprintf(w, "  %s: %s (%s, mode %s)\n", b.Name, watch.ShowPath(b.Path), watch.ShowPath(b.RealPath), b.Mode)
 	}
 	for _, e := range orderedEnv(env) {
-		fmt.Fprintf(w, "  captured %s=%s\n", e.Name, watch.SanitizeErrorLine(e.Value))
+		fmt.Fprintf(w, "  captured %s=%s\n", e.Name, watch.ShowPath(e.Value))
 	}
 	fmt.Fprintf(w, "  allow-uncontained: %s, allow-endpoints: %s\n", yesNo(scheduleAllowUncontained), yesNo(scheduleAllowEndpoints))
 }
 
-// printDryRun prints every file and command install would write and run.
+// printDryRun prints every file and command install would write and run. A
+// path in any of them may hold a character that shows as nothing, or a byte
+// that isn't UTF-8, so each is shown by watch.ShowChars; what install writes
+// holds the character itself.
 func printDryRun(w io.Writer, ws scheduleWorkspace, r scheduler.Rendered) {
 	fmt.Fprintln(w, "Dry run: nothing is written and nothing is run.")
-	fmt.Fprintf(w, "Would write %s (mode 0600)\n", watch.ScheduleRecordPath(ws.home, ws.root))
+	fmt.Fprintf(w, "Would write %s (mode 0600)\n", watch.ShowPath(watch.ScheduleRecordPath(ws.home, ws.root)))
 	if r.LogPath != "" {
-		fmt.Fprintf(w, "Would create %s (mode 0600)\n", r.LogPath)
+		fmt.Fprintf(w, "Would create %s (mode 0600)\n", watch.ShowPath(r.LogPath))
 	}
 	for _, f := range r.Files {
-		fmt.Fprintf(w, "Would write %s (mode %04o):\n%s", f.Path, f.Mode.Perm(), indent(string(f.Content)))
+		fmt.Fprintf(w, "Would write %s (mode %04o):\n%s", watch.ShowPath(f.Path), f.Mode.Perm(), indentShown(string(f.Content)))
 	}
 	if r.CrontabBlock != "" {
-		fmt.Fprintf(w, "Would save the crontab to %s (mode 0600), then add to it:\n%s", scheduler.CrontabBackupPath(ws.home, ws.key), indent(r.CrontabBlock))
+		fmt.Fprintf(w, "Would save the crontab to %s (mode 0600), then add to it:\n%s", watch.ShowPath(scheduler.CrontabBackupPath(ws.home, ws.key)), indentShown(r.CrontabBlock))
 	}
 	fmt.Fprintln(w, "Would run, in order:")
 	for _, c := range r.Commands {
-		fmt.Fprintf(w, "  %s\n", c.String())
+		fmt.Fprintf(w, "  %s\n", watch.ShowChars(c.String()))
 	}
 }
 
-func indent(s string) string {
+// indentShown is s with each line indented and shown by watch.ShowChars.
+func indentShown(s string) string {
 	var b strings.Builder
 	for _, l := range strings.SplitAfter(s, "\n") {
 		if l == "" {
 			continue
 		}
-		b.WriteString("    " + l)
+		line, ended := strings.CutSuffix(l, "\n")
+		b.WriteString("    " + watch.ShowChars(line))
+		if ended {
+			b.WriteByte('\n')
+		}
 	}
 	if !strings.HasSuffix(b.String(), "\n") {
 		b.WriteString("\n")
