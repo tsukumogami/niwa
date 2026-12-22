@@ -1665,8 +1665,17 @@ func (c *classifier) keepsVars(argv []arg, sc *scope) bool {
 	name := own[0].val
 	if _, alias := sc.aliases[name]; !alias && c.funcNames[name] {
 		return c.bodyKeeps(name, sc)
+	} else if name == "wait" && !alias && !c.lineFuncs[name] {
+		return waitKeeps(own[1:])
 	}
 	return c.runsProgram(name, sc) && (name != "stat" || !statAssigns(own[1:]))
+}
+
+// waitKeeps reports the words after a wait that writes no variable: jobs
+// and process ids, all literal. An option may be bash's -p NAME, and so may
+// a word known only at run time.
+func waitKeeps(words []arg) bool {
+	return !slices.ContainsFunc(words, func(a arg) bool { return !a.literal || strings.HasPrefix(a.val, "-") })
 }
 
 // bodyKeeps reports a function the line defines none of whose bodies can

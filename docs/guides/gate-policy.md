@@ -2256,7 +2256,8 @@ far can, as a later definition may not have run. So
 D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
 as the program, so a function of that name inherited from the environment
 isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
-`wait`, a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
+`wait` with an option or a word known only at run time (bash's `wait -p`
+writes a variable), a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
 `-H` among the options zsh's own `stat` would read, which it assigns
 through (or with an option any part of which is known only at run time, a
 glob included), or a function that assigns, makes the variables assigned
@@ -2278,7 +2279,10 @@ assignment, may keep from holding what it was assigned. A write through an
 unknown variable gets no verdict, and a command named by one is unresolved.
 A command in the background (`&`, zsh's `&!` and `&|`) and a coprocess run
 in a subshell, so the variables, parameters and directory of the shell that
-started them stay as they were: after `E=a; E=b &`, `$E` is `a`. A named
+started them stay as they were: after `E=a; E=b &`, `$E` is `a`. Of a list
+joined by `&&` or `||`, bash runs all of it in the background and zsh only
+its last pipeline, so after `E=a; E=b && ls &`, `$E` is `a` in bash and `b`
+in zsh. A named
 coprocess makes the variable of its name unknown.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a

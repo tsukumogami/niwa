@@ -1546,12 +1546,14 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			return
 		}
 		splitNumberWords(f)
+		backgroundLast(f, text)
 		walk(f, true, sc)
 	default:
 		zf, zerr := c.parsers.parse(text, syntax.LangZsh)
 		bf, berr := c.parsers.parse(text, syntax.LangBash)
 		if zerr == nil {
 			splitNumberWords(zf)
+			backgroundLast(zf, text)
 		}
 		switch {
 		case zerr == nil && berr == nil:
@@ -1567,6 +1569,29 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 		}
 	}
+}
+
+// backgroundLast moves the & (or &! or &|) that ends a list joined by && or
+// || in f, zsh's reading of text, onto the list's last pipeline: zsh runs
+// only that in the background, and the rest in the shell itself. bash runs
+// the whole list in a subshell, which is what the parser's own tree says.
+func backgroundLast(f *syntax.File, text string) {
+	if !strings.Contains(text, "&") {
+		return
+	}
+	syntax.Walk(f, func(n syntax.Node) bool {
+		s, ok := n.(*syntax.Stmt)
+		if !ok || !s.Background && !s.Disown {
+			return true
+		}
+		// The walk visits the last pipeline after this, and finds the mark
+		// already on it.
+		if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && b.Y != nil && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
+			b.Y.Background, b.Y.Disown = s.Background, s.Disown
+			s.Background, s.Disown = false, false
+		}
+		return true
+	})
 }
 
 func parse(text string, lang syntax.LangVariant) (*syntax.File, error) {
@@ -1833,6 +1858,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 
 // runsApart reports a statement the shell runs without waiting for it, in a
 // subshell of its own: one ended by &, by zsh's &| or &!, or by mksh's |&.
+// In zsh's reading a list ended by one isn't such a statement, only its last
+// pipeline is (backgroundLast).
 func runsApart(s *syntax.Stmt) bool {
 	return s.Background || s.Disown || s.Coprocess
 }

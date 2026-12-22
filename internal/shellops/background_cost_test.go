@@ -27,7 +27,11 @@ func TestBackgroundCommandsBounded(t *testing.T) {
 		"between":       numbered(n, "V%d=x; ls & "),
 		"declaring":     numbered(n, "readonly V%d=x & "),
 		"in functions":  numbered(n, "f%d() { V=x & }; "),
-		"nested bodies": numbered(1000, "f%d() { ls & ") + strings.Repeat("}; ", 1000),
+		"lists":         strings.Repeat("A=x && ls & ", n),
+		"one long list": strings.Repeat("ls && ", n) + "ls & ",
+		"nested lists":  strings.Repeat("{ ls && ", 1000) + "ls & " + strings.Repeat("} & ", 1000),
+		"waits":         strings.Repeat("A=x & wait; ", n),
+		"nested bodies":numbered(1000, "f%d() { ls & ") + strings.Repeat("}; ", 1000),
 	} {
 		line := cmd + "echo x > notes.txt"
 		_, cpu, alloc := classifyCost(t, line, testOpts())

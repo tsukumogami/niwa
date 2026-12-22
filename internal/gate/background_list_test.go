@@ -53,7 +53,6 @@ func TestBackgroundCommandHidesNoWriteAfterIt(t *testing.T) {
 		protected + `{ P=x; ls; } & wait; rm -f "$P"`,
 		protected + `a() { P=x; }; a & wait; rm -f "$P"`,
 		protected + `a() { P=x & }; a; wait; rm -f "$P"`,
-		protected + `coproc { P=x; }; wait; rm -f "$P"`,
 		protected + `P=x &! wait; rm -f "$P"`,
 		protected + `P=x &| wait; rm -f "$P"`,
 		`P=x & P=.claude/settings.json; rm -f "$P"`,
@@ -61,6 +60,11 @@ func TestBackgroundCommandHidesNoWriteAfterIt(t *testing.T) {
 	} {
 		pairs = append(pairs, struct{ line, like string }{line, write})
 	}
+	// zsh's reading of a coproc is unresolved whatever follows it.
+	pairs = append(pairs, struct{ line, like string }{
+		protected + `coproc { P=x; }; wait; rm -f "$P"`,
+		protected + `coproc { P=x; }; wait; ` + write,
+	})
 	positionalTwins(t, env, false, pairs)
 	// bash's wait -p writes a variable, and so may a word known only at run
 	// time or a function of the name: what $X holds is unknown after one.
