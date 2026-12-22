@@ -96,6 +96,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: u.ReviewHeadsErr})
 	}
 	var repos []opened
+	var shares heldShares
 	for _, r := range f.repos {
 		if p.ConfigError != nil {
 			keeps = append(keeps, Check{Paths: []string{r.Rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
@@ -117,6 +118,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			walk:       &f,
 			repo:       r,
 			discards:   discards.inJobDir(),
+			shared:     shares.of(r.Common),
 		}
 		if inInstance(r) {
 			t.discards = discards.inInstance()
@@ -135,8 +137,16 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	// stores and its own network calls. They run a few at a time, since one
 	// repository spends most of its time waiting on its proof remote, and
 	// their results are judged below in path order, as they always were.
+	// Clones are read before linked worktrees, which share their commits'
+	// answers (heldShare).
 	results := make([]repoResult, len(repos))
-	readRepos(len(repos), repoReadWidth, func(i int) {
+	linked := make([]bool, len(repos))
+	for i, o := range repos {
+		linked[i] = o.r.Linked
+	}
+	order := cloneFirst(linked)
+	readRepos(len(repos), repoReadWidth, func(n int) {
+		i := order[n]
 		results[i] = repos[i].res
 		if repos[i].ok {
 			results[i] = p.Env.readRepo(ctx, repos[i].t, rp, repos[i].rc)
@@ -280,6 +290,10 @@ type repoTarget struct {
 	// this repository, by where it was found. The zero value, for a
 	// repository judged apart from a walk, releases nothing.
 	discards discardsIn
+	// shared are the answers the repository shares with the others of its
+	// common git directory in one repository check; nil for a repository
+	// judged on its own, which shares nothing.
+	shared *heldShare
 }
 
 // reviewHeadsFor is the recorded heads whose repository is rel, the
