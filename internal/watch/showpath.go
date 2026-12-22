@@ -72,13 +72,19 @@ type shownPathError struct {
 func (e *shownPathError) Error() string { return e.msg }
 func (e *shownPathError) Unwrap() error { return e.err }
 
-// pathCommand is how a refusal ends that names the command clearing it: the
+// ShowsAsIs reports whether path shows in a terminal as it is, so a command
+// printed with it names it when pasted.
+func ShowsAsIs(path string) bool {
+	return ShowPath(path) == path && CleanLine(path) == path
+}
+
+// PathCommand is how a refusal ends that names the command clearing it: the
 // command and path, to paste, or, when path doesn't show as it is in a
 // terminal, path by ShowPath and a note that no command is printed. A pasted
 // command would otherwise miss the path, or name another one. path is
 // absolute, so no command reads it as an option.
-func pathCommand(command, path string) string {
-	if ShowPath(path) == path && CleanLine(path) == path {
+func PathCommand(command, path string) string {
+	if ShowsAsIs(path) {
 		return fmt.Sprintf("run `%s %s`", command, shellword.Quote(path))
 	}
 	return fmt.Sprintf("no command is printed, because the path %s doesn't show as it is in a terminal", ShowPath(path))

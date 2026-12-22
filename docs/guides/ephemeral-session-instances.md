@@ -1295,20 +1295,39 @@ owned by root and not writable by group or others. Anything else outside,
 at the job directory itself, at the jobs
 root or on any directory on the way to it is always refused. A scratch clone
 of a repository that tracks links is the usual case: one whose links all
-point at its own files passes. `--force` doesn't skip the check. When
-`niwa destroy` or a worker's cleanup refuses on a link, it names the way out.
-For a link inside the job directory: remove what holds it (the scratch clone,
-say) and run the command again, or check where the link points, then run
-`niwa destroy --keep-session` and
-`claude rm <id>` yourself. For a job directory reached through a link: run
+point at its own files passes. `--force` doesn't skip the check. A named pipe,
+a socket, a device and an entry on another filesystem are refused too.
+
+One refusal lists every entry that blocks, up to 100 of them, each with what
+clears it:
+
+- A pipe, a socket or a refused link under the job directory's `tmp/`, where a
+  worker keeps its scratch files: `niwa cleanup <id>`, which unlinks it itself
+  once every other check has passed, with no flag. It never opens the entry or
+  follows a link, so what a link points to isn't touched. A link a scratch
+  clone holds untracked is unpushed work like any other, and needs
+  `--discard-unpushed`. `niwa destroy` and a reap clear nothing. `niwa cleanup`
+  doesn't take a review's session, so `niwa watch discard` names an `rm`
+  instead.
+- The same entries anywhere else in the job directory, and `tmp` itself when it
+  is a link: an `rm` of that entry, which removes a link and not what it points
+  to.
+- A device or a file of an unknown type: look at what it is, then `rm` it.
+- Another filesystem: `umount` it.
+
+A path that doesn't show as it is in a terminal gets no command to paste; the
+characters that don't show are written as code points instead. For a job
+directory reached through a link: run
 `niwa destroy --keep-session`, check where the link points, then run
 `claude rm <id>` yourself. The way out is printed after the failure's text,
 never cut off by the bound on it. A reap makes the same check for a unit
 marked over, and a refusal keeps the unit. A reap of an unmarked unit runs no
 `claude rm`, so it makes no such check.
-`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why, and
+`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why,
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
-the system-binary shims.
+the system-binary shims, and
+`docs/decisions/DECISION-jobdir-cleanup-clears-2026-12-22.md` records what
+cleanup clears.
 
 **The worktrees inside the instance.** Before the flip, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's

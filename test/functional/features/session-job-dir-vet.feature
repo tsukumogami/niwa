@@ -229,6 +229,23 @@ Feature: niwa vets a session's job directory before every claude rm
     And the removal record of the dispatch instance lists the waived items printed
 
   @critical
+  Scenario: niwa cleanup removes a session that left a link and a pipe, which niwa destroy lists
+    Given the dispatch session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" has exited
+    And the session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" left a link to the outside directory and a named pipe in its tmp directory
+    When I destroy the dispatch instance from the workspace root with "--force"
+    Then the exit code is not 0
+    And the error output contains "nothing was destroyed"
+    And the error output contains "tmp/out"
+    And the error output contains "tmp/pipe"
+    And the error output contains "niwa cleanup f1f1f1f1"
+    And the fake claude removed no session
+    When I clean up the dispatch instance from the workspace root with ""
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+    And the fake claude removed session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1"
+    And the outside directory is unchanged
+
+  @critical
   Scenario: niwa destroy stops on a group-writable job directory and names the fix
     Given the dispatch session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" has exited
     And the job directory of session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" is group writable
