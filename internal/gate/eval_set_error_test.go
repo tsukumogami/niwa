@@ -79,6 +79,127 @@ func TestSetWithAnInnerEqualsNameMayNotRun(t *testing.T) {
 	positionalTwins(t, env, true, plain)
 }
 
+// With zsh's cshjunkiequotes on, a quoted part can't hold a bare newline,
+// and a backslash in double quotes escapes nothing, so a quoted word may be
+// an error that skips the set.
+func TestSetWithAQuotedPartCshRefusesMayNotRun(t *testing.T) {
+	env, _ := protectFixture(t)
+	type pair = struct{ line, like string }
+	// lines runs eval with its word written as given, in -c text and in a
+	// function inside it.
+	lines := func(opt, word, like string) []pair {
+		run := strings.ReplaceAll(`eval `+word+`; rm -f "$1"`, `'`, `'\''`)
+		return []pair{
+			{`zsh ` + opt + ` -c '` + run + `' zsh .claude/settings.json`, like},
+			{`zsh ` + opt + ` -c 'f() { ` + run + `; }; f .claude/settings.json'`, like},
+		}
+	}
+	var pairs, plain []pair
+	for _, opt := range []string{`-o cshjunkiequotes`, `--cshjunkiequotes`, `-o csh_junkie_quotes`} {
+		for _, word := range []string{
+			`$'set -- build/x \'a\nb\''`,
+			`$'set -- build/x "a\nb"'`,
+			`'set -- build/x "a\$b"'`,
+			`'set -- build/x "a\"b"'`,
+			`'set -- build/x "a\\b"'`,
+		} {
+			pairs = append(pairs, lines(opt, word, `rm -f .claude/settings.json`)...)
+		}
+		for _, word := range []string{
+			`'set -- build/x "a b"'`,
+			`$'set -- build/x \'x.y\''`,
+			`'set -- build/x "*.txt"'`,
+			`'set -- build/x "--k=v"'`,
+		} {
+			plain = append(plain, lines(opt, word, `rm -f build/x`)...)
+		}
+	}
+	positionalTwins(t, env, false, pairs)
+	positionalTwins(t, env, true, plain)
+}
+
+// A global alias may be named --, or any other word that starts with a dash,
+// and then the set that follows holds what the alias stands for.
+func TestSetAfterADashNamedGlobalAliasMayNotRun(t *testing.T) {
+	refusedOrNone(t, true, []string{
+		`zsh -c 'alias -g -- --="*.nomatch"; eval "set -- build/x"; rm -f "$1"' zsh .claude/settings.json`,
+		`zsh -c 'alias -g -- -x="*.nomatch"; eval "set -- build/x -x"; rm -f "$1"' zsh .claude/settings.json`,
+	})
+	refusedOrNone(t, false, []string{
+		`zsh -c 'alias -- ll=ls; eval "set -- build/x"; rm -f "$1"' zsh .claude/settings.json`,
+	})
+}
+
+// With bash's keyword option on, a word that reads as an assignment is one
+// and not a parameter, so a set with no other word replaces nothing.
+func TestSetUnderBashKeywordMayNotRun(t *testing.T) {
+	var lines []string
+	for _, sh := range []string{
+		`bash -k -c`, `bash -kc`, `bash -ek -c`, `bash -o keyword -c`, `bash -eo keyword -c`, `sh -k -c`, `sh -o keyword -c`,
+	} {
+		for _, run := range []string{`set build=x`, `eval "set build=x"`} {
+			lines = append(lines,
+				sh+` '`+run+`; rm -f "$1"' bash .claude/settings.json`,
+				sh+` 'f() { `+run+`; rm -f "$1"; }; f .claude/settings.json'`,
+			)
+		}
+	}
+	refusedOrNone(t, true, lines)
+	refusedOrNone(t, false, []string{
+		`bash -c 'set -- build/x; rm -f "$1"' bash .claude/settings.json`,
+		`bash -c 'eval "set -- build/x"; rm -f "$1"' bash .claude/settings.json`,
+		`bash -ec 'ls'`,
+		`bash -euo pipefail -c 'eval "set -- build/x"; rm -f "$1"' bash y`,
+		`bash +k -c 'ls'`,
+		`sh -c 'rm -f "$1"' sh build/x`,
+		`bash build.sh -k`,
+	})
+}
+
+// The third character of zsh's histchars starts a comment, so a value the
+// line gives it may make a comment of the set.
+func TestSetUnderHistcharsMayNotRun(t *testing.T) {
+	const run = `eval "set -- build/x"; rm -f "$1"`
+	const inner = `zsh -c '` + run + `' zsh .claude/settings.json`
+	refusedOrNone(t, true, []string{
+		`zsh -c 'histchars="!^s"; ` + run + `' zsh .claude/settings.json`,
+		`zsh -c 'histchars=$V; ` + run + `' zsh .claude/settings.json`,
+		`zsh -c 'f() { histchars="!^s"; ` + run + `; }; f .claude/settings.json'`,
+		`zsh -c 'typeset histchars="!^s"; ` + run + `' zsh .claude/settings.json`,
+		`zsh -c 'read histchars; ` + run + `' zsh .claude/settings.json`,
+		`histchars='!^s' ` + inner,
+		`histchars="$V" ` + inner,
+		`export histchars='!^s'; ` + inner,
+		`histchars='!^s'; export histchars; ` + inner,
+		`env histchars='!^s' ` + inner,
+		`env histchars="$V" ` + inner,
+		`HISTCHARS='!^s' ` + inner,
+		`env HISTCHARS='!^s' ` + inner,
+	})
+	refusedOrNone(t, false, []string{
+		inner,
+		`X='!^s' ` + inner,
+		`env X='!^s' ` + inner,
+		`zsh -c 'echo "$histchars"; ` + run + `' zsh .claude/settings.json`,
+	})
+}
+
+// refusedOrNone checks that every line is refused in every session, or in
+// none.
+func refusedOrNone(t *testing.T, refused bool, lines []string) {
+	t.Helper()
+	env, _ := protectFixture(t)
+	for _, line := range lines {
+		for _, shell := range sedWriteShells {
+			for _, s := range sedWriteSessions() {
+				if got := decideHookLine(line, shell, env.Instance, env, s.b); (got.Verdict != VerdictNone) != refused {
+					t.Errorf("%s, %s: %q: %s, want refused %t", shell, s.name, line, got.Verdict, refused)
+				}
+			}
+		}
+	}
+}
+
 // An assignment before the command fails when the variable is readonly, and
 // bash then skips the command and goes on with the line.
 func TestSetBehindAnAssignmentMayNotRun(t *testing.T) {
