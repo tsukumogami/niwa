@@ -62,6 +62,26 @@ func TestVariableAssignedAfterCommandKeepsItsValue(t *testing.T) {
 	})
 }
 
+// What a call does follows the functions it reaches as they stand then,
+// whatever an earlier call found.
+func TestCallFollowsAFunctionDefinedAgain(t *testing.T) {
+	env, _ := protectFixture(t)
+	positionalTwins(t, env, false, []struct{ line, like string }{
+		{`X=echo; f() { :; }; g() { f; }; g; f() { X=rm; }; g; $X -f .claude/settings.json`,
+			`f() { :; }; g() { f; }; g; f() { X=rm; }; g; $U -f .claude/settings.json`},
+		{`g() { echo "$1"; }; f() { g "$1"; }; f x; g() { rm -f "$1"; }; f .claude/settings.json`,
+			`g() { echo "$1"; }; f() { g "$1"; }; g() { rm -f "$1"; }; f .claude/settings.json`},
+		{`g() { echo "$1"; }; f() { g "$1"; }; f x; h() { g() { rm -f "$1"; }; }; h; f .claude/settings.json`,
+			`g() { echo "$1"; }; f() { g "$1"; }; g() { rm -f "$1"; }; f .claude/settings.json`},
+		{`E=notes.txt; g() { ls; }; f() { g; }; f <x; g() { rm -f "$E"; }; E=.claude/settings.json; f <x`,
+			`rm -f .claude/settings.json`},
+	})
+	positionalTwins(t, env, true, []struct{ line, like string }{
+		{`g() { ls; }; f() { g; }; f; g() { git status; }; E=notes.txt; f; rm -f "$E"`,
+			`g() { ls; }; f() { g; }; f; g() { git status; }; f; rm -f notes.txt`},
+	})
+}
+
 // A command that may change a variable, or how a later assignment to it
 // lands, still leaves it unknown: the line reads as one that never
 // assigned it.

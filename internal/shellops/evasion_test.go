@@ -403,6 +403,18 @@ func TestVariablesAfterAFunctionDefinedAgain(t *testing.T) {
 		{name: "defined again in a subshell", cmd: `g() { X=gh; }; ( g() { ls; } ); X=foo; g; "$X" y 1`, want: all},
 		{name: "reference may be defined again", cmd: `g() { declare -gn X=Y; }; [ -f x ] && g() { read Q; }; g; X=foo; Y=gh; "$X" y 1`, want: all},
 		{name: "mutual calls", cmd: `f() { g; }; g() { f; h; }; h() { ls; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "called before and after", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { X=gh; }; g; "$X" y 1`, want: all},
+		{name: "defined again in a branch", cmd: `X=foo; f() { :; }; g() { f; }; g; [ -n "$S" ] && f() { X=gh; }; g; "$X" y 1`, want: all},
+		{name: "defined again in the loop", cmd: `f() { :; }; g() { f; }; for i in 1 2; do X=foo; g; "$X" y 1; f() { X=gh; }; done`, want: all},
+		{name: "defined again by a function", cmd: `X=foo; f() { :; }; g() { f; }; h() { f() { X=gh; }; }; g; h; g; "$X" y 1`, want: all},
+		{name: "read", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { read X; }; g; "$X" y 1`, want: all},
+		{name: "printf -v", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { printf -v X gh; }; g; "$X" y 1`, want: all},
+		{name: "eval of it", cmd: `X=true; f() { :; }; g() { f; }; g; f() { X='gh pr merge 1'; }; g; eval "$X"`, want: all},
+		{name: "sh -c of it", cmd: `X=true; f() { :; }; g() { f; }; g; f() { X='gh pr merge 1'; }; g; sh -c "$X"`, want: all},
+		{name: "alias", cmd: `X=foo; g() { ls; }; g; alias ls='X=gh'; eval 'g() { ls; }'; g; "$X" y 1`, want: all},
+		// The words of a call reach what a callee runs now.
+		{name: "callee runs its word", cmd: `g() { echo "$1"; }; f() { g "$1"; }; f gh; g() { "$1" pr merge 1; }; f gh`, want: all},
+		{name: "variable a new callee reads", cmd: `g() { echo x; }; f() { g y; }; X=foo; f y; g() { "$X" pr merge 1; }; X=gh; f y`, want: all},
 		// One defined again with a body that can't assign keeps them.
 		{name: "still keeps", cmd: `g() { ls; }; f() { g; }; f; g() { git status; }; X=gh; f; $X pr merge 1`, want: "pr-merge"},
 	})
