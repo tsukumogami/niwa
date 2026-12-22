@@ -266,23 +266,36 @@ type classifier struct {
 	// the body, not the name, as a name defined again holds another body.
 	// fedStack holds the walks in progress, innermost last. posWrites holds,
 	// for each body and directory, whether a call's words can change what
-	// it writes (positionalWrites), shared with every probe, and
-	// posMentions whether a body's text may read them (mentionsPositional).
+	// it writes (positionalWrites), shared with every probe, passedTo the
+	// names a body it read passes them to, a new body for one of which
+	// empties posWrites (bindFunc), and posMentions whether a body's text
+	// may read them (mentionsPositional).
 	funcBodies map[string]*syntax.Stmt
 	// lineFuncs holds every function name the text walked so far defines,
 	// read before its walk, so a command named like one defined later on
 	// the line (in a loop, or before a body that calls it runs) isn't read
-	// as a program (runsProgram). sealBodies and keepBodies hold bodySeals'
-	// and bodyKeeps' answers for each body.
-	lineFuncs  map[string]bool
-	sealBodies map[*syntax.Stmt]bool
-	keepBodies map[*syntax.Stmt]bool
-	bodyToks   map[*syntax.Stmt][]string // bodyNames' answer for each body
+	// as a program (runsProgram). seals marks the functions bodySeals
+	// reports and drops those bodyKeeps refuses, from the bodies each name
+	// has been bound to and the names each body has (noteBody). keepBodies
+	// holds oneBodyKeeps' answers and keptOf how many of a name's bodies
+	// bodyKeeps has read. namedIn holds the bodies whose text holds each
+	// name, newBodies those not in it yet, and reach reachOf's answers.
+	lineFuncs    map[string]bool
+	bound        map[execEdge]bool
+	bodiesOf     map[string][]*syntax.Stmt
+	namesOf      map[*syntax.Stmt][]string
+	seals, drops bodyMarks
+	keepBodies   map[*syntax.Stmt]bool
+	keptOf       map[string]int
+	namedIn      map[string][]*syntax.Stmt
+	newBodies    []*syntax.Stmt
+	reach        map[string]*bodyMarks
 
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
 	posWrites   map[fedMemo]bool
+	passedTo    map[string]bool
 	posMentions map[*syntax.Stmt]bool
 	// setWords: a set the walk followed replaced the positional
 	// parameters with its words (setPositional).
@@ -1982,7 +1995,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 				c.funcPWD = true
 			}
 			for _, n := range names {
-				c.bindFunc(n, cmd.Body)
+				c.bindFunc(n, cmd.Body, sc)
 			}
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)

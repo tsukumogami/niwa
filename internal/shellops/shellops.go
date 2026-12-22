@@ -690,7 +690,10 @@ func (c *classifier) inherit(from *classifier) {
 	if from.posWrites == nil {
 		from.posWrites = map[fedMemo]bool{}
 	}
-	c.posWrites = from.posWrites
+	if from.passedTo == nil {
+		from.passedTo = map[string]bool{}
+	}
+	c.posWrites, c.passedTo = from.posWrites, from.passedTo
 	// A name either walk reads as a function isn't a program in the other
 	// (runsProgram).
 	if from.lineFuncs == nil {
