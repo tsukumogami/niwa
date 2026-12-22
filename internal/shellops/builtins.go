@@ -111,30 +111,32 @@ var moduleBuiltins = opts(
 // rest of the word or the next one (f a descriptor's number, see
 // maybeNumber), a word starting with + names an element, and any other
 // word, or one starting with --, ends them. A letter the builtin doesn't
-// have, as in stat -c %s, is an error that writes nothing.
+// have, as in stat -c %s, is an error that writes nothing. Only a word that
+// is all literal ends the options or is that error: in zsh any other may
+// expand to no word, and the options after it are read then.
 func statAssigns(words []arg) bool {
 next:
 	for i := 0; i < len(words); i++ {
-		v := words[i].val
+		v, literal := words[i].val, words[i].literal
 		// What starts with any other text isn't an option, whatever follows.
-		if !words[i].literal && (v == "" || strings.Contains(`+*?[{(<^\`+NonLiteral, v[:1])) {
+		if !literal && (v == "" || strings.Contains(`+*?[{(<^\`+NonLiteral, v[:1])) {
 			return true
 		}
-		if v == "" || v[0] != '-' && v[0] != '+' {
-			return false
-		}
-		if v[0] == '+' {
+		if v != "" && v[0] == '+' {
 			continue
 		}
-		if len(v) == 1 || v[1] == '-' || v[1] == '+' {
-			return false
+		if len(v) < 2 || v[0] != '-' || v[1] == '-' || v[1] == '+' {
+			if literal {
+				return false
+			}
+			continue
 		}
 		for j := 1; j < len(v); j++ {
 			switch v[j] {
 			case 'A', 'H':
 				return true
 			case 'f', 'F':
-				value := arg{val: v[j+1:], literal: words[i].literal}
+				value := arg{val: v[j+1:], literal: literal}
 				if value.val == "" {
 					i++
 					if i == len(words) {
@@ -153,8 +155,13 @@ next:
 			default:
 				// A letter here is an error; a glob's character, or an
 				// expansion, may be any letter.
-				letter := v[j]|0x20 >= 'a' && v[j]|0x20 <= 'z'
-				return !words[i].literal && !letter
+				if literal {
+					return false
+				}
+				if ch := v[j] | 0x20; ch < 'a' || ch > 'z' {
+					return true
+				}
+				continue next
 			}
 		}
 	}
