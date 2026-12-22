@@ -277,16 +277,24 @@ func FixedReason(k shellops.Kind, d Decision) string {
 
 // findWordReason is for a find that counts as a write only because the gate
 // can't read one of its words (Operation.FindWord). It gives the word's
-// place and not its text, since the verdict log keeps reasons and never
-// holds the command's.
+// place and the kind of character that stops it being read, and not its
+// text, since the verdict log keeps reasons and never holds the command's.
 func findWordReason(op shellops.Operation) string {
 	word := "gate-write: word " + strconv.Itoa(op.FindWord) + " after find "
 	const path = ", and find searches a path that is or holds the gate's own files; "
 	if op.FindQuote {
-		return word + "is unquoted, so the shell may expand it to -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
+		holds := "is unquoted"
+		if name := globCharNames[op.FindChar]; name != "" {
+			holds = "holds an unquoted " + name
+		}
+		return word + holds + ", so the shell may expand it to -delete" + path + `quote or escape it (\( and \) around a group), or write it out`
 	}
-	return word + "is known only at run time, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower directory"
+	return word + "holds a variable or a command's output, known only at run time, so it may be -delete" + path + "write it out (quoting doesn't lift this), or search a narrower directory"
 }
+
+// globCharNames says what a refusal calls each character that makes a word a
+// glob (Operation.FindChar).
+var globCharNames = map[byte]string{'(': "parenthesis", '{': "brace", '*': "*", '?': "?", '[': "[", '^': "^", '~': "~"}
 
 // commandReason names the matched rule. The rule text is a [gate.commands]
 // entry, never the command.

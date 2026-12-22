@@ -5293,9 +5293,10 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			// Quoting makes a glob the literal it looks like. A word with a
 			// run-time part may be -delete quoted too.
 			w := rest[unread]
+			quote := w.glob && !strings.Contains(w.val, NonLiteral)
 			for i := n; i < len(c.writes); i++ {
 				c.writes[i].FindWord = unread + 1
-				c.writes[i].FindQuote = w.glob && !strings.Contains(w.val, NonLiteral)
+				c.writes[i].FindQuote, c.writes[i].FindChar = quote, w.globBy
 			}
 		}
 		if files0 {

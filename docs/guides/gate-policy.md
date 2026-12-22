@@ -2182,7 +2182,9 @@ time, other than the value of a primary such as `-name`, may be `-delete`,
 so the literal paths count as written then (`find .niwa $X`); so does a
 run-time word among the paths after a literal one. When only such a word
 makes the `find` count, the refusal gives its place after `find`, counted
-once the gate has expanded what it can, and says what lifts it. An unquoted
+once the gate has expanded what it can, names the kind of character that
+stops the word being read (an unquoted parenthesis, say, or a variable or a
+command's output) and says what lifts it. An unquoted
 glob or group (`( -name a -o -name b )`) is lifted by quoting or escaping
 it. A word with a run-time part (`$X`, `"$X"`, `$(cmd)`) may be `-delete`
 quoted too, so it has to be written out. The refusal never quotes the word,

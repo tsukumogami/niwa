@@ -463,7 +463,7 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, FindWord: w.FindWord, FindQuote: w.FindQuote, LiftStop: stop, LiftPaths: lifts, LiftFull: full, GlobOver: globOver, GlobRoot: globRoot}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, FindWord: w.FindWord, FindQuote: w.FindQuote, FindChar: w.FindChar, LiftStop: stop, LiftPaths: lifts, LiftFull: full, GlobOver: globOver, GlobRoot: globRoot}
 			switch {
 			case wakeHit:
 				op.Reason = ReasonWakeFiles

@@ -67,6 +67,7 @@ func TestFindUnreadWordReason(t *testing.T) {
 		{`find . 'zz*'[ab]`, "an unquoted ["},
 		{`find . zz\?*`, "an unquoted *"},
 		{`find . "zz("?`, "an unquoted ?"},
+		{"find . ~zzuser", "an unquoted ~"},
 		{"find . $zzsecret", "a variable or a command's output"},
 		{"find . $(zzsecret)", "a variable or a command's output"},
 		{"find . $zzsecret*", "a variable or a command's output"},

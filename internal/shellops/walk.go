@@ -3746,7 +3746,10 @@ type arg struct {
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
 	tilde   bool // see wordInfo.tilde
-	via     string
+	// globBy is the first character that makes the word a glob, or 0 when
+	// it isn't one or that isn't clear. Only a refusal's wording reads it.
+	globBy byte
+	via    string
 	// base is the file-name part (after the last /) and baseLit whether it
 	// is literal even when the directory part isn't.
 	base    string
@@ -4071,7 +4074,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
-		out = append(out, arg{val: v, glob: true, tilde: info.tilde, via: info.via})
+		out = append(out, arg{val: v, glob: true, globBy: '{', tilde: info.tilde, via: info.via})
 	default:
 		out = append(out, c.noteXpat(finishArg(v, active, info, c.zsh)))
 	}
@@ -4125,8 +4128,12 @@ func hasActiveGlob(p string) bool {
 }
 
 func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
-	info.glob = info.glob || scanGlob(v, active, zsh)
-	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, tilde: info.tilde, via: info.via, procSubst: info.procSubst}
+	by := scanGlob(v, active, zsh)
+	if by == 0 && info.glob && len(active) > 0 && active[0] && v[0] == '~' {
+		by = '~'
+	}
+	info.glob = info.glob || by != 0
+	a := arg{val: v, globBy: by, literal: info.literal && !info.glob, glob: info.glob, tilde: info.tilde, via: info.via, procSubst: info.procSubst}
 	// An unquoted run-time part may split into several words or none.
 	a.oneField = !info.glob && !info.fields && !info.split
 	if info.glob {
@@ -4426,33 +4433,33 @@ func escapeQuotedGlob(v string, active []bool) string {
 	return b.String()
 }
 
-// scanGlob reports an active glob character: * ? [, ( for zsh's glob
+// scanGlob is the first active glob character, or 0: * ? [, ( for zsh's glob
 // grouping and qualifiers (bash refuses an unquoted ( inside a word, so only
 // a zsh reading gets here with one), and in the zsh walk a leading ^,
 // zsh's negation under EXTENDED_GLOB, which a user's startup files may set.
 // bash never reads ^ as a glob. zsh's other EXTENDED_GLOB operators are
 // scanZshExtended's.
-func scanGlob(v string, active []bool, zsh bool) bool {
+func scanGlob(v string, active []bool, zsh bool) byte {
 	for i := 0; i < len(v) && i < len(active); i++ {
 		if !active[i] {
 			continue
 		}
 		switch v[i] {
 		case '*', '?', '(':
-			return true
+			return v[i]
 		case '[':
 			// A bracket expression needs a ] after it; a lone [ (the
 			// test command, [ -f x ]) matches itself.
 			if strings.IndexByte(v[i+1:], ']') >= 0 {
-				return true
+				return v[i]
 			}
 		case '^':
 			if zsh && (i == 0 || v[i-1] == '/') {
-				return true
+				return v[i]
 			}
 		}
 	}
-	return false
+	return 0
 }
 
 // scanZshExtended reports an active EXTENDED_GLOB operator scanGlob doesn't
