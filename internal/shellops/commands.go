@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -274,16 +273,23 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
 			if foldName(own[0].val) == "set" {
-				c.inThisShell(argv, len(call.Assigns) > 0, sc, func(sc *scope) { c.setPositional(own, sc) })
+				if len(own) == len(argv) {
+					c.setPositional(own, sc)
+				} else {
+					// Behind another word (builtin, command, noglob) the
+					// set may not run, so what the parameters held is kept
+					// with its words.
+					after := c.copy(sc)
+					c.setPositional(own, after)
+					sc.mayTakePositional(after)
+				}
 			}
 		case "eval":
-			// The text was walked on env's copy (eval), which holds the
-			// parameters it leaves.
-			if c.funcNames["eval"] {
-				sc.mayTakePositional(env)
-			} else {
-				c.inThisShell(argv, len(call.Assigns) > 0, sc, func(sc *scope) { sc.takePositional(env) })
-			}
+			// The text was walked on env's copy (eval), which may hold the
+			// words a set in it gave. An error, an option or an alias can
+			// keep that set from running, so what the parameters held is
+			// always kept with them.
+			sc.mayTakePositional(env)
 		case "shift":
 			// shift moves every positional parameter down. On a line that
 			// defines a function named shift anywhere, no shift is
@@ -294,7 +300,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.lineDefinesShift() || c.probeHold > 0 {
 				losePositional(sc)
 			} else {
-				c.inThisShell(argv, len(call.Assigns) > 0, sc, func(sc *scope) { shiftPositional(sc, own[1:]) })
+				shiftPositional(sc, own[1:])
 			}
 		}
 		if mover {
@@ -338,7 +344,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		sc.broken = true
 	}
 	if !allowed && !c.keepsVars(argv, sc) {
-		if mayChangePositionalArgv(argv, sc) && !followsPositional(argv) {
+		if mayChangePositionalArgv(argv, sc) {
 			sc.breakVars()
 		} else {
 			sc.breakOthers()
@@ -357,47 +363,6 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 		sc.unsettle(names)
 	}
-}
-
-// followsPositional reports a set, shift or eval, whose effect on the
-// positional parameters walkCall has given the scope already, known or lost.
-func followsPositional(argv []arg) bool {
-	own := builtinTarget(argv)
-	if len(own) == 0 || !own[0].literal {
-		return false
-	}
-	switch foldName(own[0].val) {
-	case "set", "shift", "eval":
-		return true
-	}
-	return false
-}
-
-// inThisShell applies change, what the builtin argv names does to the
-// positional parameters, to sc. Behind a word this shell may not read as a
-// precommand the builtin may not run, so the parameters may keep what they
-// held: zsh's command runs only a program (unless POSIX_BUILTINS is set),
-// bash has no noglob, nocorrect or -, and a function the line defines with
-// the word's name runs in its place. Nor may one behind an assignment
-// (assigned): bash skips the command when the variable is readonly.
-func (c *classifier) inThisShell(argv []arg, assigned bool, sc *scope, change func(sc *scope)) {
-	runs := !assigned
-	for _, a := range argv[:len(argv)-len(builtinTarget(argv))] {
-		runs = runs && !c.funcNames[a.val] && !c.lineFuncs[a.val]
-		switch foldName(a.val) {
-		case "command":
-			runs = runs && !c.zsh
-		case "noglob", "nocorrect", "-":
-			runs = runs && c.zsh
-		}
-	}
-	if runs {
-		change(sc)
-		return
-	}
-	after := c.copy(sc)
-	change(after)
-	sc.mayTakePositional(after)
 }
 
 // positionalSetters are the builtins that may change the shell's own
@@ -2570,10 +2535,8 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 			wordAlias = true
 		}
 	}
-	ended := false // after --, a name may start with a dash
 	for _, a := range argv[1:] {
-		if !ended && strings.HasPrefix(a.val, "-") {
-			ended = a.val == "--"
+		if strings.HasPrefix(a.val, "-") {
 			continue
 		}
 		name, value, ok := strings.Cut(a.val, "=")
@@ -3978,90 +3941,13 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdi
 	}
 	// eval joins its words with spaces and runs the result as written, in
 	// this shell. The text is walked on a copy, so the directory it may
-	// change isn't followed here, but a set in it is. Its first command
-	// reads eval's standard input.
+	// change isn't followed here, but the words a set in it gives are kept
+	// with those the parameters held. Its first command reads eval's
+	// standard input.
 	walked := c.copy(sc)
-	text := strings.Join(parts, " ")
-	c.classifyExactIn(text, dialectHost, walked, depth+1, ViaShellText, in)
+	c.classifyExactIn(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText, in)
 	c.ranText(sc, walked)
-	if c.plainSet(text) {
-		sc.takePositional(walked)
-	} else {
-		sc.mayTakePositional(walked)
-	}
-}
-
-// plainSet reports eval text that is one set and nothing else, with words
-// that are all literal, so that nothing in it can fail before the set runs.
-// In zsh an error (a glob with no match, a =name or ~name it can't find,
-// failing arithmetic, an assignment to a readonly variable) ends eval's text
-// and not the line, so after any other text the positional parameters may be
-// as they were.
-func (c *classifier) plainSet(text string) bool {
-	if !strings.HasPrefix(strings.TrimSpace(text), "set") {
-		return false
-	}
-	f, err := c.parsers.parse(text, syntax.LangZsh)
-	if err != nil || len(f.Stmts) != 1 {
-		return false
-	}
-	s := f.Stmts[0]
-	call, ok := s.Cmd.(*syntax.CallExpr)
-	if !ok || s.Negated || s.Background || s.Coprocess || len(s.Redirs) > 0 || len(call.Assigns) > 0 {
-		return false
-	}
-	for _, w := range call.Args {
-		if !surelyLiteral(w) {
-			return false
-		}
-	}
-	return len(call.Args) > 0 && call.Args[0].Lit() == "set"
-}
-
-// plainQuoted reports quoted text every shell reads as it stands under any
-// option: printable ASCII and non-ASCII letters and digits, with none of
-// the characters a shell may read in quotes. zsh's cshjunkiequotes refuses
-// a bare newline in either kind of quotes and lets a backslash escape
-// nothing in double ones.
-func plainQuoted(text string) bool {
-	return !strings.ContainsFunc(text, func(r rune) bool {
-		if r >= 0x80 {
-			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-		}
-		return r < ' ' || r == 0x7f || strings.ContainsRune("\\`$\"'!", r)
-	})
-}
-
-// surelyLiteral reports a word no shell expands, or fails on, under any
-// option: quoted text that is plain (plainQuoted), and bare characters that
-// are never a pattern, a brace list, an escape or =name, which zsh's
-// magicequalsubst also expands after an = or a : inside the word (a==name,
-// a=x:=name).
-func surelyLiteral(w *syntax.Word) bool {
-	for _, p := range w.Parts {
-		switch p := p.(type) {
-		case *syntax.Lit:
-			if strings.HasPrefix(p.Value, "=") || strings.Contains(p.Value, "==") || strings.Contains(p.Value, ":=") || strings.ContainsFunc(p.Value, func(r rune) bool {
-				return r < 0x80 && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_./,:=+@%-", r)
-			}) {
-				return false
-			}
-		case *syntax.SglQuoted:
-			if p.Dollar || !plainQuoted(p.Value) {
-				return false
-			}
-		case *syntax.DblQuoted:
-			if p.Dollar || slices.ContainsFunc(p.Parts, func(q syntax.WordPart) bool {
-				l, lit := q.(*syntax.Lit)
-				return !lit || !plainQuoted(l.Value)
-			}) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
+	sc.mayTakePositional(walked)
 }
 
 // ranText applies to sc what running eval text walked on the scope walked
@@ -4207,9 +4093,6 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 	d, _ := shellDialect(base)
 	cflag := false
 	stdinFlag := false
-	// Every shell but zsh has set -k, keyword: a word that reads as an
-	// assignment is one, wherever it stands (setBuiltin).
-	keyword := false
 	i := 0
 	for ; i < len(rest); i++ {
 		a := rest[i]
@@ -4219,10 +4102,6 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		if a.val == "--" || a.val == "-" {
 			i++
 			break
-		}
-		if d != dialectZsh && strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") {
-			keyword = keyword || strings.Contains(a.val, "k") ||
-				strings.Contains(a.val, "o") && i+1 < len(rest) && rest[i+1].val == "keyword"
 		}
 		if shellOptsWithValue[a.val] {
 			i++
@@ -4246,9 +4125,6 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			continue
 		}
 		break
-	}
-	if keyword {
-		c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, via)
 	}
 	if cflag {
 		if i >= len(rest) {
@@ -6356,30 +6232,20 @@ func callPositional(sc *scope, args []arg) {
 	bindPositional(sc, append([]arg{zero}, args...))
 }
 
-// setLetters and setOptions are the options set takes in bash and in zsh
-// alike, in a shell of any kind: a set with any other may fail, which leaves
-// the positional parameters as they were. An older zsh has no pipefail.
-const setLetters = "aefhkuvxC"
-
-var setOptions = opts("allexport", "errexit", "noclobber", "noglob", "nounset", "verbose", "xtrace")
-
 // setPositional follows what set, with its words argv, does to the
 // positional parameters: the words after its options, after --, or after a
 // lone - when any follow, replace them all (set -- with nothing after it
 // unsets them), and with none of those it leaves them. A word only known at
 // run time among the options may be any of them, zsh's -A and -s (an array,
-// a sort) aren't read, a set given an option the shell doesn't have
-// (setOptions) fails and leaves them, and a set that may not run, or may run
-// a function of the line's named set, may or may not replace them: the
-// walker then can't place any of them (losePositional), as after a shift it
-// doesn't follow, and a later read may be any word set was given.
+// a sort) aren't read, and a set that may not run, or may run a function of
+// the line's named set, may or may not replace them: the walker then can't
+// place any of them (losePositional), as after a shift it doesn't follow.
 func (c *classifier) setPositional(argv []arg, sc *scope) {
-	i, replace, sure := 1, false, !c.lineDefinesSet()
+	i, replace := 1, false
 	for ; i < len(argv); i++ {
 		a := argv[i]
 		if !a.literal {
 			losePositional(sc)
-			mayBindPositional(sc, argv[i:])
 			return
 		}
 		v := a.val
@@ -6390,31 +6256,25 @@ func (c *classifier) setPositional(argv []arg, sc *scope) {
 		}
 		if len(v) < 2 || v[0] != '-' && v[0] != '+' {
 			replace = true
-			sure = sure && v != "+"
 			break
 		}
 		if strings.ContainsAny(v[1:], "As") {
 			losePositional(sc)
-			mayBindPositional(sc, argv[i+1:])
 			return
 		}
-		named := strings.HasSuffix(v, "o")
-		sure = sure && strings.Trim(strings.TrimSuffix(v[1:], "o"), setLetters) == ""
 		// -o (or a cluster ending in it) takes the next word.
-		if named && i+1 < len(argv) {
+		if strings.HasSuffix(v, "o") && i+1 < len(argv) {
 			i++
 			if !argv[i].literal {
 				losePositional(sc)
-				mayBindPositional(sc, argv[i:])
 				return
 			}
-			sure = sure && setOptions[argv[i].val]
 		}
 	}
 	if !replace {
 		return
 	}
-	if !sure {
+	if c.lineDefinesSet() {
 		losePositional(sc)
 		mayBindPositional(sc, argv[i:])
 		return

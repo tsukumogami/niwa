@@ -1267,24 +1267,9 @@ func samePositional(a, b *scope) bool {
 	return within(a, b) && within(b, a)
 }
 
-// takePositional gives s the positional parameters of after, a copy of s in
-// which text this shell runs (eval's) was walked.
-func (s *scope) takePositional(after *scope) {
-	if samePositional(s, after) {
-		return
-	}
-	forgetPositional(s, -1)
-	for name, v := range after.vars {
-		if isPositionalVar(name) {
-			s.setVar(name, v)
-		}
-	}
-	s.posFrom, s.posMay = after.posFrom, slices.Clip(after.posMay)
-}
-
-// mayTakePositional is takePositional for text or a command that may not
-// have run in this shell: a later read may be any word the parameters held
-// before it or hold in after.
+// mayTakePositional reads after, a copy of s in which text or a command
+// that may not run in this shell was walked: a later read may be any word
+// the parameters held before it or hold in after.
 func (s *scope) mayTakePositional(after *scope) {
 	if !samePositional(s, after) {
 		s.addPositional(after)

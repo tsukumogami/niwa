@@ -285,9 +285,10 @@ func setSafeName(name string) bool {
 // where they are assigned (assign, execVar); BASH_*, ZSH_*, HIST*, dis_*
 // and zsh's hook arrays (zshHookArrays) are matched by unmodelledVar.
 //
-// Left out on purpose: MAILPATH, mailpath, watch, WATCH and WATCHFMT are
-// read only by an interactive shell (before a prompt), which a command line
-// doesn't start, as the prompt variables are; zsh's modules and parameters are read-only, so assigning
+// Left out on purpose: MAILPATH, mailpath, watch, WATCH, WATCHFMT and
+// histchars are read only by an interactive shell (before a prompt, or for
+// history expansion), which a command line doesn't start, as the prompt
+// variables are; zsh's modules and parameters are read-only, so assigning
 // one fails and runs nothing, and in bash they are ordinary names.
 var specialVars = opts(
 	// bash: options a child shell reads from its environment and command
@@ -299,9 +300,6 @@ var specialVars = opts(
 	// contents).
 	"fpath", "FPATH", "module_path", "MODULE_PATH", "NULLCMD", "READNULLCMD", "nameddirs", "dirstack",
 	"mapfile",
-	// zsh: its third character starts a comment in any shell (HISTCHARS,
-	// matched by unmodelledVar, is the same variable).
-	"histchars",
 	// git and gh: where git finds its subcommands and the hooks a new
 	// repository gets, configuration files the walker can't read, the
 	// transports git allows (ext:: runs a command), and gh's configuration
