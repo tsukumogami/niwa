@@ -128,7 +128,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	}
 	var storeErrs []string
 	if len(pending) > 0 && len(answers) > 0 {
-		held, errs := e.heldInStore(ctx, t, o, answers, commitsOf(pending))
+		held, errs := e.heldCommits(ctx, t, o, answers, commitsOf(pending))
 		storeErrs = errs
 		var still []ref
 		for _, rf := range pending {

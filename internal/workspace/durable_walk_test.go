@@ -147,6 +147,38 @@ func TestDurable_CountWalkBoundKeepsEveryVerdict(t *testing.T) {
 	}
 }
 
+// A branch whose count walk needs more merges than the bound the scan ships
+// with is still listed as work that never left the clone, and says its count
+// is a lower bound: the bound is never read as a landed commit.
+func TestDurable_CountWalkPastTheShippedBoundStaysUnlanded(t *testing.T) {
+	const n = 12 // each walked commit is merged into each of main's n commits
+	f := newDurableFixture(t)
+	gitRun(t, f.repo, "checkout", "-q", "main")
+	gitRun(t, f.repo, "checkout", "-q", "-b", "never-landed")
+	for i := 0; i < n; i++ {
+		f.commit(f.repo, "shared.txt", fmt.Sprintf("local %d\n", i), fmt.Sprintf("local %d", i))
+	}
+	for i := 0; i < n; i++ {
+		f.pushToMainFromOther("shared.txt", fmt.Sprintf("main %d\n", i), fmt.Sprintf("main %d", i))
+	}
+	f.settle()
+
+	withWalkMerges(t, 1<<30)
+	requireBranchLoss(t, f.scan(), "never-landed", LossLocalOnlyBranch, fmt.Sprintf("%d commits", n))
+	withWalkMerges(t, shippedWalkMerges)
+	s := f.scan()
+	requireBranchLoss(t, s, "never-landed", LossLocalOnlyBranch, "at least ")
+	for _, l := range allLosses(s) {
+		if got, ok := leadingCount(l.Detail, "at least "); l.Branch == "never-landed" && (!ok || got < 1 || got > n) {
+			t.Errorf("the lower bound isn't between 1 and the real count of %d: %q", n, l.Detail)
+		}
+	}
+}
+
+// shippedWalkMerges is the bound the scan ships with, read before any test
+// changes it.
+var shippedWalkMerges = maxWalkMerges
+
 // leadingCount reads the number at the start of detail after prefix.
 func leadingCount(detail, prefix string) (int, bool) {
 	rest, ok := strings.CutPrefix(detail, prefix)
