@@ -39,7 +39,8 @@ func (s *heldShares) of(common string) *heldShare {
 
 // heldShare is what one object store's commits were found to be: per set of
 // proof remotes' answers, whether each commit judged against it is held.
-// Only commits are shared, never a verdict on a ref or a worktree: each
+// Only commits are shared, never a verdict on a worktree or on a ref other
+// than the clone's remote-tracking refs (byTracking): each
 // worktree still lists its own refs and HEAD, and its own index, changes and
 // untracked files are read in it alone. So heldInStore's answer may depend
 // only on the commit, the proof remotes' answers and the shared object
@@ -49,6 +50,11 @@ type heldShare struct {
 	// at the same time wait for one answer rather than each making it.
 	mu        sync.Mutex
 	byAnswers map[string]map[string]bool
+	// byTracking is why each remote-tracking ref keeps, by what the answer
+	// was made from (trackingKeeps). It is an answer on refs, which the
+	// share otherwise never holds: these refs belong to the clone, and the
+	// answer reads only what the clone and all its worktrees share.
+	byTracking map[string]map[string]string
 }
 
 // heldCommits is heldInStore with the commits t's share already has an

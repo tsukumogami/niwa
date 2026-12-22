@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // trackingFixture is a heldFixture for stale remote-tracking refs: ones whose
@@ -19,7 +21,14 @@ func trackingFixture(t *testing.T) heldFixture {
 		t.Setenv(k, "")
 	}
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	return newHeldFixture(t)
+	h := newHeldFixture(t)
+	// Cloned again now that the remote's HEAD names a branch, so the log of
+	// HEAD starts with git clone's line, as in every clone niwa makes.
+	if err := os.RemoveAll(h.clone); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, h.instance, "clone", "-q", h.remoteURL, h.clone)
+	return h
 }
 
 // theirs pushes a branch of someone else's to the remote and returns its tip.
@@ -63,6 +72,24 @@ func (h heldFixture) inGoneWorktree(t *testing.T, branch, start string, do func(
 // refLog is the log file of a ref in the clone.
 func (h heldFixture) refLog(ref string) string {
 	return filepath.Join(h.clone, ".git", "logs", filepath.FromSlash(ref))
+}
+
+// dropLogLine makes a ref's log n fetch lines that end at the ref's commit,
+// then takes line i out.
+func (h heldFixture) dropLogLine(t *testing.T, name string, n, i int) {
+	t.Helper()
+	tip := gitRun(t, h.clone, "rev-parse", name)
+	var lines []string
+	old := strings.Repeat("0", 40)
+	for k := range n {
+		id := tip
+		if k < n-1 {
+			id = strings.Repeat(fmt.Sprint(k+1), 40)
+		}
+		lines = append(lines, old+" "+id+" A <a@example.com> 1700000000 +0000\tfetch origin: fast-forward\n")
+		old = id
+	}
+	writeFile(t, h.refLog(name), strings.Join(append(lines[:i:i], lines[i+1:]...), ""))
 }
 
 func (h heldFixture) judge(t *testing.T) Verdict {
@@ -333,6 +360,224 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 	}
 }
 
+// git gc drops log lines by age, 90 days, or 30 for a commit the ref no longer
+// reaches. A log that lost its push line reads like one only ever fetched, so
+// logs that lost any line prove nothing.
+func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
+	const (
+		cloneLogs = "old lines are missing from this clone's logs"
+		ownLog    = "old lines are missing from its log"
+	)
+	at := func(t *testing.T, daysAgo int) {
+		t.Setenv("GIT_COMMITTER_DATE", time.Now().AddDate(0, 0, -daysAgo).Format(time.RFC3339))
+	}
+	// more pushes a commit of someone else's on top of the remote's theirs.
+	more := func(t *testing.T, h heldFixture) {
+		gitRun(t, h.other, "fetch", "-q", "origin")
+		gitRun(t, h.other, "checkout", "-q", "-B", "theirs", "origin/theirs")
+		commitFile(t, h.other, "on-top.txt", "t\n", "on top")
+		gitRun(t, h.other, "push", "-q", "origin", "theirs")
+	}
+	// byURL pushes a commit made in the clone by URL and deletes its branch.
+	byURL := func(t *testing.T, h heldFixture) {
+		gitRun(t, h.clone, "checkout", "-q", "-b", "theirs")
+		commitFile(t, h.clone, "mine.txt", "mine\n", "my work")
+		gitRun(t, h.clone, "push", "-q", h.remoteURL, "theirs")
+		gitRun(t, h.clone, "checkout", "-q", "main")
+		gitRun(t, h.clone, "branch", "-q", "-D", "theirs")
+	}
+	// use moves the clone's HEAD, so its log has lines from today.
+	use := func(t *testing.T, h heldFixture) {
+		gitRun(t, h.clone, "checkout", "-q", "-b", "today")
+		commitFile(t, h.clone, "today.txt", "today\n", "today")
+		gitRun(t, h.clone, "push", "-q", "origin", "today")
+		gitRun(t, h.clone, "checkout", "-q", "main")
+		gitRun(t, h.clone, "branch", "-q", "-D", "today")
+	}
+	for _, tc := range []struct {
+		name, why string
+		// clonedAgo is how many days old the clone is. Above zero, git's own
+		// expiry runs before the check; below, it doesn't.
+		clonedAgo int
+		do        func(t *testing.T, h heldFixture)
+	}{
+		{"a push line over 90 days old is gone", cloneLogs, 101, func(t *testing.T, h heldFixture) {
+			at(t, 100)
+			h.inGoneWorktree(t, "theirs", "main", func(wt string) {
+				commitFile(t, wt, "mine.txt", "mine\n", "my work")
+				gitRun(t, wt, "push", "-q", "origin", "theirs")
+			})
+			at(t, 0)
+			more(t, h)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+			use(t, h)
+		}},
+		{"HEAD's lines over 30 days old are gone", cloneLogs, 41, func(t *testing.T, h heldFixture) {
+			at(t, 40)
+			byURL(t, h)
+			at(t, 0)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+			use(t, h)
+		}},
+		{"all of HEAD's lines are over 30 days old", "this clone has no log of HEAD", 41, func(t *testing.T, h heldFixture) {
+			at(t, 40)
+			byURL(t, h)
+			at(t, 0)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+		}},
+		// The first commit of an orphan branch logs a line from no commit, so
+		// once the older lines go the log looks like a young clone's. No
+		// branch as old as the clone is left to show its age.
+		{"HEAD's log starts again at an orphan branch", cloneLogs, 41, func(t *testing.T, h heldFixture) {
+			at(t, 40)
+			byURL(t, h)
+			at(t, 0)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+			gitRun(t, h.clone, "checkout", "-q", "--orphan", "fresh")
+			commitFile(t, h.clone, "fresh.txt", "fresh\n", "fresh")
+			gitRun(t, h.clone, "push", "-q", "origin", "fresh")
+			gitRun(t, h.clone, "checkout", "-q", "--detach", "origin/main")
+			gitRun(t, h.clone, "branch", "-q", "-D", "fresh", "main")
+		}},
+		{"an expiry is set", "git is set to expire this clone's logs on its own schedule", 0, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			gitRun(t, h.clone, "config", "gc.refs/remotes/*.reflogExpire", "7 days")
+		}},
+		{"over 30 days old with nothing expired yet", "this clone is over 30 days old, so git may have dropped lines from its logs", -31, func(t *testing.T, h heldFixture) {
+			at(t, 0)
+			h.stale(t, "theirs")
+		}},
+		// The two lines that name the work are gone and what is left still
+		// joins up, so only the age tells.
+		{"HEAD's log lost the work without leaving a gap", "this clone is over 30 days old, so git may have dropped lines from its logs", -41, func(t *testing.T, h heldFixture) {
+			at(t, 40)
+			byURL(t, h)
+			at(t, 0)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+			body, err := os.ReadFile(h.refLog("HEAD"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []string
+			for _, line := range strings.SplitAfter(string(body), "\n") {
+				// The lines git drops: the commit and the checkout away.
+				if !strings.Contains(line, "my work") && !strings.Contains(line, "from theirs to main") {
+					kept = append(kept, line)
+				}
+			}
+			use(t, h)
+			after, err := os.ReadFile(h.refLog("HEAD"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, h.refLog("HEAD"), strings.Join(kept, "")+strings.TrimPrefix(string(after), string(body)))
+		}},
+		{"its own first line is gone", ownLog, 0, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			h.dropLogLine(t, "refs/remotes/origin/theirs", 2, 0)
+		}},
+		{"its own middle line is gone", ownLog, 0, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			h.dropLogLine(t, "refs/remotes/origin/theirs", 3, 1)
+		}},
+		{"its own last line is gone", ownLog, 0, func(t *testing.T, h heldFixture) {
+			h.stale(t, "theirs")
+			h.dropLogLine(t, "refs/remotes/origin/theirs", 3, 2)
+		}},
+		{"pushed with reflogs off for that command, then fetched", ownLog, 0, func(t *testing.T, h heldFixture) {
+			h.inGoneWorktree(t, "theirs", "main", func(wt string) {
+				commitFile(t, wt, "mine.txt", "mine\n", "my work")
+				gitRun(t, wt, "-c", "core.logAllRefUpdates=false", "push", "-q", "origin", "theirs")
+			})
+			more(t, h)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+		}},
+		{"came with the clone, then fetched again", ownLog, 0, func(t *testing.T, h heldFixture) {
+			h.theirs(t, "theirs")
+			if err := os.RemoveAll(h.clone); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, h.instance, "clone", "-q", h.remoteURL, h.clone)
+			more(t, h)
+			gitRun(t, h.clone, "fetch", "-q", "origin")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at(t, max(tc.clonedAgo, -tc.clonedAgo))
+			h := trackingFixture(t)
+			tc.do(t, h)
+			at(t, 0)
+			if tc.clonedAgo > 0 {
+				gitRun(t, h.clone, "reflog", "expire", "--all")
+			}
+			h.gone(t, "theirs")
+			keepWith(t, h.judge(t), "refs/remotes/origin/theirs ("+tc.why+")")
+		})
+	}
+}
+
+// A clone under 30 days old has lost nothing to git gc's expiry.
+func TestHeldLetsGoAfterAnExpiryThatTrimsNothing(t *testing.T) {
+	t.Setenv("GIT_COMMITTER_DATE", time.Now().AddDate(0, 0, -29).Format(time.RFC3339))
+	h := trackingFixture(t)
+	gitRun(t, h.clone, "checkout", "-q", "-b", "mine")
+	commitFile(t, h.clone, "mine.txt", "mine\n", "my work")
+	gitRun(t, h.clone, "push", "-q", "origin", "mine")
+	gitRun(t, h.clone, "checkout", "-q", "main")
+	gitRun(t, h.clone, "branch", "-q", "-D", "mine")
+	h.stale(t, "theirs")
+	gitRun(t, h.clone, "reflog", "expire", "--all")
+	if v := h.judge(t); v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want the fetched ref let go", v.Kind, v.Checks)
+	}
+}
+
+// Past a bound on what is read, the refs keep.
+func TestHeldKeepsATrackingRefPastABound(t *testing.T) {
+	h := trackingFixture(t)
+	h.stale(t, "theirs")
+	func() {
+		defer func(n int64) { maxTrackingLogBytes = n }(maxTrackingLogBytes)
+		maxTrackingLogBytes = 100
+		keepWith(t, h.judge(t), "(the clone's logs can't be read)")
+	}()
+	func() {
+		defer func(n int) { maxTrackingLogFiles = n }(maxTrackingLogFiles)
+		maxTrackingLogFiles = 2
+		keepWith(t, h.judge(t), "(its log can't be read)")
+	}()
+	func() {
+		defer func(n int) { maxTrackingCommits = n }(maxTrackingCommits)
+		maxTrackingCommits = 0
+		keepWith(t, h.judge(t), "(it has too many commits to check)")
+	}()
+}
+
+// Only what git fetch and git pull write for the ref's own remote passes.
+func TestIsFetchFrom(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"fetch: storing head":                                            true,
+		"fetch -q origin: fast-forward":                                  true,
+		"fetch --prune --depth 5 origin: forced-update":                  true,
+		"fetch origin +refs/heads/a:refs/remotes/origin/a: storing head": true,
+		"pull --rebase origin main: fast-forward":                        true,
+		"fetch fork: storing head":                                       false,
+		"fetch origin2: storing head":                                    false,
+		"fetch -o origin /srv/x: storing head":                           false,
+		"fetch /srv/origin: storing head":                                false,
+		"fetch https://h/o.git a: storing head":                          false,
+		"fetch origin: updating tag":                                     false,
+		"fetch origin":                                                   false,
+		"update by push":                                                 false,
+		"commit: storing head":                                           false,
+		"":                                                               false,
+	} {
+		if got := isFetchFrom(msg, "origin"); got != want {
+			t.Errorf("isFetchFrom(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
 // Reftable repositories keep no log files, so nothing is told from them.
 func TestHeldKeepsATrackingRefInAReftableClone(t *testing.T) {
 	h := trackingFixture(t)
@@ -456,4 +701,46 @@ func gitTry(dir string, args ...string) (string, error) {
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+// The logs and commits of a clone's stale refs are read once, however many
+// refs there are and however many worktrees list them: one walk of commits,
+// and one configuration read for the clone and each of its worktrees.
+func TestHeldReadsStaleRefsOnce(t *testing.T) {
+	h := trackingFixture(t)
+	h.staleMany(t, 40)
+	innerWorktrees(t, h, "wt1", "wt2", "wt3")
+	p := h.policy(t)
+	walks, reads := 0, 0
+	p.Env.observe = func(_ repoDirs, args []string) {
+		switch {
+		case args[0] == "rev-list" && slices.Contains(args, "--topo-order"):
+			walks++
+		case args[0] == "config" && slices.Contains(args, "--get-regexp"):
+			reads++
+		}
+	}
+	if v := Evaluate(context.Background(), h.unit(), p); v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want the fetched refs let go", v.Kind, v.Checks)
+	}
+	if walks != 1 || reads != 4 {
+		t.Errorf("%d commit walks and %d configuration reads for 40 refs and 3 worktrees, want 1 and 4", walks, reads)
+	}
+}
+
+// staleMany leaves the clone with n fetched refs of branches gone from the
+// remote, a commit each.
+func (h heldFixture) staleMany(t *testing.T, n int) {
+	t.Helper()
+	push := []string{"push", "-q", "origin"}
+	drop := []string{"push", "-q", "origin"}
+	for i := range n {
+		gitRun(t, h.other, "checkout", "-q", "--detach", "main")
+		id := commitFile(t, h.other, "many.txt", fmt.Sprintf("many %d\n", i), fmt.Sprintf("work %d", i))
+		push = append(push, fmt.Sprintf("%s:refs/heads/many-%d", id, i))
+		drop = append(drop, fmt.Sprintf(":refs/heads/many-%d", i))
+	}
+	gitRun(t, h.other, push...)
+	gitRun(t, h.clone, "fetch", "-q", "origin")
+	gitRun(t, h.other, drop...)
 }

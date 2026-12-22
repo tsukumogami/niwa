@@ -413,6 +413,53 @@ hook's teardowns, `niwa worktree destroy` and `niwa apply`'s check that a clone
 registers a worktree still run bare `git`, with the repository's own
 configuration and hooks.
 
+### Leftover remote-tracking refs
+
+A clone that fetched somebody else's branch keeps its copy
+(`refs/remotes/origin/their-branch`) after that branch is merged and deleted
+from the remote. When the merge was a squash, no remote holds those commits
+any more. The removal rule lets such a ref go when the clone's own logs show
+it was only ever fetched. All of these must hold:
+
+- The ref is under a remote niwa checks pushes against, every such remote
+  answered, and nothing failed while reading the repository.
+- The clone keeps reflogs, as your git configuration and the clone's resolve
+  `core.logAllRefUpdates`, in the clone and in each of its worktrees, and its
+  refs are stored as files.
+- The clone is less than 30 days old, by the `git clone` line its log of
+  `HEAD` starts with, no `gc.reflogExpire` or `gc.reflogExpireUnreachable`
+  setting (one for some refs only included) gives anything but `never`, and
+  the logs of every `HEAD` and local branch have no gap.
+- The ref has no log, as a ref that came with the clone has none, or its log
+  is whole and holds only fetches and pulls from that remote.
+- No commit it has beyond the remote's default branch appears in the log of a
+  `HEAD` or of a local branch.
+
+Any other ref no remote holds keeps the instance, and the evidence says why
+after the ref's name:
+
+```text
+repository check: tools/app: commits the clone URL does not show: refs/remotes/origin/my-branch (this clone pushed it)
+```
+
+"this clone pushed it", "it holds a commit this clone made or checked out" and
+"its log shows an update that isn't a fetch from its remote" may be real work:
+look at the ref before letting it go. The other reasons say niwa couldn't
+tell. The common one is "this clone is over 30 days old, so git may have
+dropped lines from its logs": `git gc` drops log lines from 30 days on, and a
+dropped line can leave no trace. A ref that came with the clone and was
+fetched again since also keeps, with "old lines are missing from its log".
+
+Once you've looked, `git branch -d -r origin/my-branch` in the clone deletes
+that one ref, and `niwa destroy --force` lets everything the instance holds go.
+
+Some work gets past this check: a commit made in a worktree that has since
+been removed, pushed by URL and then fetched back; a commit pushed from such a
+worktree while reflogs were turned off and not fetched since; and anything
+whose log lines somebody edited or expired by hand. In each case the commit was
+on the remote, and it's lost only when its branch there was deleted without
+being merged.
+
 ### The liveness rule
 
 A Claude Code session is **live** as long as its job entry at
