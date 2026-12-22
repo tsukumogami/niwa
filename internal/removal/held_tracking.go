@@ -84,7 +84,8 @@ const logsSafeFor = 30 * 24 * time.Hour
 //     from its own remote.
 //   - No commit it has beyond the remote's default branch is in the log of
 //     any worktree's HEAD or of any local branch. A commit pushed by URL
-//     leaves no push line, and comes back looking like anyone's.
+//     may leave no push line (git 2.54 writes none, 2.56 does), and then
+//     comes back looking like anyone's.
 //
 // A log is whole when it starts from no commit and each line starts where the
 // one before it ended. That alone doesn't show nothing was dropped: git gc
@@ -100,8 +101,8 @@ const logsSafeFor = 30 * 24 * time.Hour
 // What gets past it. In the first two the commit was on the remote; in the
 // rest it may never have been:
 //
-//   - a commit made in a worktree that is gone, pushed by URL, then fetched
-//     back
+//   - a commit made in a worktree that is gone, pushed by URL with a git that
+//     writes no push line for that, then fetched back
 //   - one pushed from such a worktree with reflogs off, not fetched since
 //   - one pushed from such a worktree, or fetched, while the remote was
 //     somewhere else: a redirect for one command (git -c, the environment), or

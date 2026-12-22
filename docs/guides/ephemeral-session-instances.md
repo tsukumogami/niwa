@@ -479,7 +479,8 @@ Some work gets past this check. In these cases the commit was on the remote, so
 it's lost only when its branch there was deleted without being merged:
 
 - A commit made in a worktree that has since been removed, pushed by URL and
-  then fetched back.
+  then fetched back, with a git that doesn't log such a push on the ref. Git
+  2.54 doesn't; git 2.56 does, and the ref keeps.
 - A commit pushed from such a worktree while reflogs were turned off, and not
   fetched since.
 

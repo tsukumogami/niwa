@@ -163,8 +163,8 @@ func TestHeldLetsGoOfAStaleFetchedRef(t *testing.T) {
 }
 
 // pushByURL pushes theirs from dir by URL and leaves no remote-tracking ref for
-// it, as older gits do. Newer ones write the ref with a push line, which would
-// keep it for that instead.
+// it, as git 2.54 does. Git 2.56 writes the ref with a push line, which would
+// keep it for that instead (TestHeldKeepsAPushByURL).
 func (h heldFixture) pushByURL(t *testing.T, dir string) {
 	t.Helper()
 	gitRun(t, dir, "push", "-q", h.remoteURL, "theirs")
@@ -172,6 +172,23 @@ func (h heldFixture) pushByURL(t *testing.T, dir string) {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A push by URL keeps the ref whatever this git writes for it: the push line
+// says so, or the log of HEAD does.
+func TestHeldKeepsAPushByURL(t *testing.T) {
+	h := trackingFixture(t)
+	gitRun(t, h.clone, "checkout", "-q", "-b", "theirs")
+	commitFile(t, h.clone, "mine.txt", "mine\n", "my work")
+	gitRun(t, h.clone, "push", "-q", h.remoteURL, "theirs")
+	gitRun(t, h.clone, "checkout", "-q", "main")
+	gitRun(t, h.clone, "branch", "-q", "-D", "theirs")
+	gitRun(t, h.clone, "fetch", "-q", "origin")
+	h.gone(t, "theirs")
+	c := keepWith(t, h.judge(t), "commits the clone URL does not show", "refs/remotes/origin/theirs (")
+	if !strings.Contains(c.Evidence, "(this clone pushed it)") && !strings.Contains(c.Evidence, "(it holds a commit this clone made or checked out)") {
+		t.Errorf("kept as %q; want the push or the commit made here", c.Evidence)
 	}
 }
 
@@ -210,8 +227,8 @@ func TestHeldKeepsATrackingRefThatMayHoldWork(t *testing.T) {
 			gitRun(t, wt, "push", "-q", to, "theirs")
 		})
 	}
-	// byURL pushes a commit made in the clone itself by URL, which leaves no
-	// push line, and deletes the branch, renamed to last first.
+	// byURL pushes a commit made in the clone itself with pushByURL, and
+	// deletes the branch, renamed to last first.
 	byURL := func(t *testing.T, h heldFixture, last string) {
 		gitRun(t, h.clone, "checkout", "-q", "-b", "theirs")
 		commitFile(t, h.clone, "mine.txt", "mine\n", "my work")
@@ -482,7 +499,7 @@ func TestHeldKeepsATrackingRefOnceLogsAreTrimmed(t *testing.T) {
 	byURL := func(t *testing.T, h heldFixture) {
 		gitRun(t, h.clone, "checkout", "-q", "-b", "theirs")
 		commitFile(t, h.clone, "mine.txt", "mine\n", "my work")
-		gitRun(t, h.clone, "push", "-q", h.remoteURL, "theirs")
+		h.pushByURL(t, h.clone)
 		gitRun(t, h.clone, "checkout", "-q", "main")
 		gitRun(t, h.clone, "branch", "-q", "-D", "theirs")
 	}
