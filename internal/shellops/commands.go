@@ -6587,12 +6587,27 @@ func extendsPositional(sc *scope, words []arg) bool {
 // gives, those bound before it or before a shift it doesn't follow, and
 // those after a word of unknown field count. A later read of one may be any
 // literal or glob word among them, so the parameters are lost even where
-// nothing bound them before.
+// nothing bound them before. Each word is kept once: a loop or a body adds
+// the words it ended with to those it started from (addPositional), so the
+// list would double at each one. The words read are steps.
 func mayBindPositional(sc *scope, words []arg) {
-	for _, w := range filledWords(words) {
-		if w.literal || w.glob {
-			sc.posMay = append(slices.Clip(sc.posMay), w)
-			sc.posFrom = max(sc.posFrom, 1)
+	words = slices.DeleteFunc(slices.Clone(filledWords(words)), func(w arg) bool { return !w.literal && !w.glob })
+	if len(words) == 0 {
+		return
+	}
+	sc.posFrom = max(sc.posFrom, 1)
+	if sc.meter != nil && !sc.meter.charge(len(sc.posMay)+len(words)) {
+		return
+	}
+	held := make(map[arg]bool, len(sc.posMay)+len(words))
+	for _, w := range sc.posMay {
+		held[w] = true
+	}
+	sc.posMay = slices.Clip(sc.posMay)
+	for _, w := range words {
+		if !held[w] {
+			held[w] = true
+			sc.posMay = append(sc.posMay, w)
 		}
 	}
 }

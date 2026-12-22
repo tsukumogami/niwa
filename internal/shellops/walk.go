@@ -1240,7 +1240,7 @@ func (s *scope) breakVars() {
 // samePositional reports a and b holding the same positional parameters,
 // known or lost.
 func samePositional(a, b *scope) bool {
-	if a.posFrom != b.posFrom || len(a.posMay) != len(b.posMay) {
+	if a.posFrom != b.posFrom || !slices.Equal(a.posMay, b.posMay) {
 		return false
 	}
 	within := func(a, b *scope) bool {
@@ -2356,7 +2356,7 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.sealed {
 		dst.seal()
 	}
-	lose := after.posFrom != entry.posFrom || len(after.posMay) != len(entry.posMay)
+	lose := after.posFrom != entry.posFrom || !slices.Equal(after.posMay, entry.posMay)
 	for name := range after.written {
 		lose = lose || isPositionalVar(name)
 	}
