@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/scrub"
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // ShowChars is value with every character that shows as nothing (a control,
@@ -52,33 +53,6 @@ func ShowPath(path string) string {
 	return b.String()
 }
 
-// ShellWord is s as one word of a sh, bash or zsh command: bare when every
-// character is plain (plainWord), else in single quotes, which the three
-// shells read literally. It doesn't judge whether s shows as it is in a
-// terminal; paste.Word and pathCommand do.
-func ShellWord(s string) string {
-	if plainWord(s) {
-		return s
-	}
-	return shellQuote(s)
-}
-
-// plainWord reports whether s can stand bare in sh, bash and zsh: letters,
-// digits and ._/+@,:- only, and = anywhere but first, where zsh expands it.
-func plainWord(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
-		case strings.IndexByte("._/+@,:-", c) >= 0:
-		case c == '=' && i > 0:
-		default:
-			return false
-		}
-	}
-	return s != ""
-}
-
 // pathCommand is how a refusal ends that names the command clearing it: the
 // command and path, to paste, or, when path doesn't show as it is in a
 // terminal, path by ShowPath and a note that no command is printed. A pasted
@@ -86,7 +60,7 @@ func plainWord(s string) bool {
 // absolute, so no command reads it as an option.
 func pathCommand(command, path string) string {
 	if ShowPath(path) == path && CleanLine(path) == path {
-		return fmt.Sprintf("run `%s %s`", command, ShellWord(path))
+		return fmt.Sprintf("run `%s %s`", command, shellword.Quote(path))
 	}
 	return fmt.Sprintf("no command is printed, because the path %s doesn't show as it is in a terminal", ShowPath(path))
 }

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/shellword"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -19,10 +20,8 @@ import (
 // (watch.CleanLine and removal.ScrubEvidence) would change it. A word that
 // prints as something else, with an invisible character dropped, combining
 // marks cut past the cap or a token redacted, could name another branch or
-// path than the one niwa means. watch.ShellWord writes it: a plain word bare; any
-// other goes in single quotes, which the three shells read literally; a
-// single quote inside is written as a closing quote, a backslash-escaped
-// quote and an opening quote. So shell syntax in a branch name (git allows
+// path than the one niwa means. shellword.Quote writes the word: a plain one
+// bare, any other in single quotes. So shell syntax in a branch name (git allows
 // ; $ | & ` and the rest) is only ever text, and a word starting with =, #
 // or ~ is quoted too.
 //
@@ -33,7 +32,7 @@ func Word(s string) (string, bool) {
 	if s == "" || !utf8.ValidString(s) || watch.CleanLine(s) != s || removal.ScrubEvidence(s, utf8.RuneCountInString(s)) != s {
 		return "", false
 	}
-	return watch.ShellWord(s), true
+	return shellword.Quote(s), true
 }
 
 // Operand is Word for a word the command reads as an operand with no --
