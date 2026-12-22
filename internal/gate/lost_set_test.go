@@ -40,7 +40,7 @@ func TestSetThroughAnotherCommand(t *testing.T) {
 		{`set -- .claude/settings.json; set -o nosuch build/x; rm -f "$1"`, `set -o nosuch build/x; rm -f .claude/settings.json`},
 		// An older zsh has no pipefail.
 		{`set -- .claude/settings.json; set -euo pipefail build/x; rm -f "$1"`, `set -- .claude/settings.json; rm -f "$1"`},
-		{`set $opts .claude/settings.json; rm -f "$1"`,`set $opts x; rm -f .claude/settings.json`},
+		{`set $opts .claude/settings.json; rm -f "$1"`, `set $opts x; rm -f .claude/settings.json`},
 		{`set -s .claude/settings.json; rm -f "$1"`, `set -s x; rm -f .claude/settings.json`},
 		// $10 is known only at run time; the words after it move all the same.
 		{`f() { shift $n; rm -f "${11}"; }; f 1 2 3 4 5 6 7 8 9 "$X" build/x .claude/settings.json`, `f() { rm -f "$1"; }; f .claude/settings.json`},

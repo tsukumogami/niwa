@@ -57,6 +57,21 @@ func TestSetInEvalTextAfterAnErrorMayNotRun(t *testing.T) {
 	positionalTwins(t, env, true, plain)
 }
 
+// An assignment before the command fails when the variable is readonly, and
+// bash then skips the command and goes on with the line.
+func TestSetBehindAnAssignmentMayNotRun(t *testing.T) {
+	env, _ := protectFixture(t)
+	type pair = struct{ line, like string }
+	var pairs []pair
+	for _, run := range []string{`eval 'set -- build/x'`, `builtin set -- build/x`, `set build/x`, `set -- build/x`} {
+		pairs = append(pairs,
+			pair{`f() { R=2 ` + run + `; rm -f "$1"; }; f .claude/settings.json`, `rm -f .claude/settings.json`},
+			pair{`set -- .claude/settings.json; R=2 ` + run + `; rm -f "$1"`, `rm -f .claude/settings.json`},
+		)
+	}
+	positionalTwins(t, env, false, pairs)
+}
+
 // A function of the line's named as a word before the set runs in its
 // place, so the parameters may keep the words they held.
 func TestSetBehindARedefinedWordMayNotRun(t *testing.T) {
