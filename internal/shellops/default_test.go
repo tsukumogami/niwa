@@ -233,6 +233,9 @@ var knownLimitClasses = []tcase{
 	{name: "written with &>", cmd: `echo 'gh pr merge 1' &> s; bash s`, want: all},
 	{name: "written with >|", cmd: `echo 'gh pr merge 1' >| s; bash s`, want: all},
 	{name: "zsh global alias", cmd: `alias -g X='pr merge 1'; gh X`, want: all},
+	{name: "zsh global alias named with a dash", cmd: `alias -g -- -x='pr merge 1'; gh -x`, want: all},
+	{name: "histchars", cmd: `histchars='@^#'`, want: all},
+	{name: "bash's keyword option", cmd: `bash -k -c ls`, want: all},
 	{name: "zsh suffix alias", cmd: `alias -s txt='gh pr merge 1 <'; ./a.txt`, want: all},
 	// Arithmetic on a program's output and package runners are out of
 	// scope by design.
@@ -532,12 +535,11 @@ var defaultControls = []tcase{
 	{name: "gh --repo before the group", cmd: `gh --repo o/r pr view 1`, want: ""},
 	{name: "ssh -- before the host", cmd: `ssh -v -- h uptime`, want: ""},
 	// zsh's modules is read-only (assigning it fails and runs nothing) and
-	// an ordinary name in bash; the mail, watch and history variables are
-	// read only by an interactive shell.
+	// an ordinary name in bash; the mail and watch variables are read only
+	// by an interactive shell.
 	{name: "modules as a loop list", cmd: `modules="api web"; for m in $modules; do (cd $m && go test ./...); done`, want: ""},
 	{name: "MAILPATH", cmd: `MAILPATH='/tmp/m?$(gh pr merge 1)'`, want: ""},
 	{name: "zsh watch", cmd: `watch=(all); WATCHFMT='%n'`, want: ""},
-	{name: "histchars", cmd: `histchars='@^#'`, want: ""},
 	// Only zsh's fixed hook arrays are special; another *_functions name
 	// is ordinary.
 	{name: "test_functions", cmd: `test_functions=$(grep -c x f)`, want: ""},

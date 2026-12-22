@@ -2570,8 +2570,10 @@ func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string)
 			wordAlias = true
 		}
 	}
+	ended := false // after --, a name may start with a dash
 	for _, a := range argv[1:] {
-		if strings.HasPrefix(a.val, "-") {
+		if !ended && strings.HasPrefix(a.val, "-") {
+			ended = a.val == "--"
 			continue
 		}
 		name, value, ok := strings.Cut(a.val, "=")
@@ -4016,10 +4018,25 @@ func (c *classifier) plainSet(text string) bool {
 	return len(call.Args) > 0 && call.Args[0].Lit() == "set"
 }
 
-// surelyLiteral reports a word no shell expands under any option: quoted
-// text with no expansion in it, and bare characters that are never a
-// pattern, a brace list, an escape or =name, which zsh's magicequalsubst
-// also expands after an = or a : inside the word (a==name, a=x:=name).
+// plainQuoted reports quoted text every shell reads as it stands under any
+// option: printable ASCII and non-ASCII letters and digits, with none of
+// the characters a shell may read in quotes. zsh's cshjunkiequotes refuses
+// a bare newline in either kind of quotes and lets a backslash escape
+// nothing in double ones.
+func plainQuoted(text string) bool {
+	return !strings.ContainsFunc(text, func(r rune) bool {
+		if r >= 0x80 {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		}
+		return r < ' ' || r == 0x7f || strings.ContainsRune("\\`$\"'!", r)
+	})
+}
+
+// surelyLiteral reports a word no shell expands, or fails on, under any
+// option: quoted text that is plain (plainQuoted), and bare characters that
+// are never a pattern, a brace list, an escape or =name, which zsh's
+// magicequalsubst also expands after an = or a : inside the word (a==name,
+// a=x:=name).
 func surelyLiteral(w *syntax.Word) bool {
 	for _, p := range w.Parts {
 		switch p := p.(type) {
@@ -4030,13 +4047,13 @@ func surelyLiteral(w *syntax.Word) bool {
 				return false
 			}
 		case *syntax.SglQuoted:
-			if p.Dollar {
+			if p.Dollar || !plainQuoted(p.Value) {
 				return false
 			}
 		case *syntax.DblQuoted:
 			if p.Dollar || slices.ContainsFunc(p.Parts, func(q syntax.WordPart) bool {
-				_, lit := q.(*syntax.Lit)
-				return !lit
+				l, lit := q.(*syntax.Lit)
+				return !lit || !plainQuoted(l.Value)
 			}) {
 				return false
 			}
@@ -4190,6 +4207,9 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 	d, _ := shellDialect(base)
 	cflag := false
 	stdinFlag := false
+	// Every shell but zsh has set -k, keyword: a word that reads as an
+	// assignment is one, wherever it stands (setBuiltin).
+	keyword := false
 	i := 0
 	for ; i < len(rest); i++ {
 		a := rest[i]
@@ -4199,6 +4219,10 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 		if a.val == "--" || a.val == "-" {
 			i++
 			break
+		}
+		if d != dialectZsh && strings.HasPrefix(a.val, "-") && !strings.HasPrefix(a.val, "--") {
+			keyword = keyword || strings.Contains(a.val, "k") ||
+				strings.Contains(a.val, "o") && i+1 < len(rest) && rest[i+1].val == "keyword"
 		}
 		if shellOptsWithValue[a.val] {
 			i++
@@ -4222,6 +4246,9 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			continue
 		}
 		break
+	}
+	if keyword {
+		c.unresolved(ReasonUnmodelled, c.catalog(), argvW, sc, via)
 	}
 	if cflag {
 		if i >= len(rest) {

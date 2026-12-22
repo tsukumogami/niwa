@@ -2286,8 +2286,13 @@ is denied, and its new words are bound as a call's are. `eval` text does the
 same when all of it is one plain `set` whose words are literal: no glob, no
 bare `~`, no bare `=` that starts the word or follows an `=`, a `:` or a
 quoted part (zsh's `magicequalsubst` expands `a==name`; `--k=v` is fine), no
+backslash, quote, `!`, newline or other control character inside quotes
+(zsh's `cshjunkiequotes` refuses some of them; `"a b"` is fine), no
 expansion, no assignment and no redirect (`eval 'set
--- .claude/settings.json'; rm -f "$1"`). In zsh an error in `eval`'s text
+-- .claude/settings.json'; rm -f "$1"`). `bash -k` or `-o keyword`, which
+turns a word such as `a=b` into an assignment, is unresolved as `set -k` is,
+and so is an assignment to zsh's `histchars`, whose third character starts a
+comment. In zsh an error in `eval`'s text
 ends the text and the line goes on, so after any other literal text the
 words the parameters held before it are checked as well as the ones it
 leaves. A `set` behind `builtin`, behind `command` in bash, or behind
