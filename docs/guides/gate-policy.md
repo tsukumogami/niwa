@@ -2266,11 +2266,15 @@ time, a function that runs one of these, or the definition of a function
 zsh runs as a trap (`TRAPDEBUG`) whose body can assign, no variable resolves
 for the rest of the line. Two kinds are unknown once any command but the allowed builtins has
 run: a variable whose last assignment may not have run (in a branch of `if`
-or `case`, on the right of `&&` or `||`, in the background, in a pipeline's
+or `case`, on the right of `&&` or `||`, in a pipeline's
 last stage), and one that a
 `declare` attribute such as `-l` or `-i`, or `readonly` with a second
 assignment, may keep from holding what it was assigned. A write through an
 unknown variable gets no verdict, and a command named by one is unresolved.
+A command in the background (`&`, zsh's `&!` and `&|`) and a coprocess run
+in a subshell, so the variables, parameters and directory of the shell that
+started them stay as they were: after `E=a; E=b &`, `$E` is `a`. A named
+coprocess makes the variable of its name unknown.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`

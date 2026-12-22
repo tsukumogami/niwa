@@ -20,6 +20,15 @@ type lineFacts struct {
 	// (noteDecl).
 	altered    map[string]bool
 	alteredAny bool
+	// apart holds the altered names of the declarations in background
+	// commands, which change nothing in the shell that started them. Only a
+	// scope one of them may run in reads it (scope.apart).
+	apart *lineFacts
+}
+
+// alters reports a variable altered covers.
+func (l *lineFacts) alters(name string) bool {
+	return l != nil && (l.alteredAny || l.altered[name])
 }
 
 // noteDecl reads a declaration for what changes the value a later assignment
@@ -65,15 +74,23 @@ func (l *lineFacts) noteDecl(d *syntax.DeclClause) (fixed []string) {
 }
 
 // noteFixed records the names among fixed, which f makes read-only, that f
-// assigns more than once: the later assignments fail.
-func (l *lineFacts) noteFixed(f *syntax.File, fixed []string) {
+// assigns more than once: the later assignments fail. all counts those in
+// background commands too.
+func (l *lineFacts) noteFixed(f *syntax.File, fixed []string, all bool) {
 	if len(fixed) == 0 {
 		return
 	}
 	assigned := map[string]int{}
 	syntax.Walk(f, func(n syntax.Node) bool {
-		if x, ok := n.(*syntax.Assign); ok && x.Name != nil && !x.Naked {
-			assigned[x.Name.Value]++
+		switch x := n.(type) {
+		case *syntax.Stmt:
+			return all || !runsApart(x)
+		case *syntax.CoprocClause:
+			return all
+		case *syntax.Assign:
+			if x.Name != nil && !x.Naked {
+				assigned[x.Name.Value]++
+			}
 		}
 		return true
 	})

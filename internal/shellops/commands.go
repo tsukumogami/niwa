@@ -1726,8 +1726,9 @@ func (c *classifier) oneBodyKeeps(body *syntax.Stmt, sc *scope) bool {
 // ${NAME=word}, subscript, slice or zsh flag, no [[ ]] comparing numbers
 // (arithmetic too) or matching =~ (which sets BASH_REMATCH or MATCH), no
 // printf whose first word may be an option (-v), no {var} redirect, for or
-// select loop, coprocess or function definition. A body in ( ) runs in a
-// subshell, which can't change its caller's variables whatever it runs.
+// select loop, named coprocess or function definition. A body in ( ) runs in
+// a subshell, which can't change its caller's variables whatever it runs,
+// and so does a command in the background (runsApart).
 func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 	top := map[*syntax.DeclClause]bool{}
 	switch b := body.Cmd.(type) {
@@ -1736,7 +1737,7 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 	case *syntax.Block:
 		for _, s := range b.Stmts {
 			// One run in the background declares nothing here.
-			if d, ok := s.Cmd.(*syntax.DeclClause); ok && !s.Background && !s.Coprocess {
+			if d, ok := s.Cmd.(*syntax.DeclClause); ok && !runsApart(s) {
 				top[d] = true
 			}
 		}
@@ -1749,6 +1750,8 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 			return false
 		}
 		switch x := n.(type) {
+		case *syntax.Stmt:
+			return !runsApart(x)
 		case *syntax.CallExpr:
 			if len(x.Args) == 0 {
 				break
@@ -1831,8 +1834,12 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 			keeps = x.Op != syntax.TsVarSet && x.Op != syntax.TsRefVar
 		case *syntax.Redirect:
 			keeps = x.N == nil || !strings.HasPrefix(x.N.Value, "{")
+		case *syntax.CoprocClause:
+			// bash sets a variable of the coprocess's name.
+			keeps = x.Name == nil
+			return false
 		case *syntax.LetClause, *syntax.ArithmCmd, *syntax.ArithmExp, *syntax.CStyleLoop,
-			*syntax.ForClause, *syntax.CoprocClause, *syntax.FuncDecl:
+			*syntax.ForClause, *syntax.FuncDecl:
 			keeps = false
 		}
 		return keeps
@@ -1861,14 +1868,48 @@ func (c *classifier) runsProgram(name string, sc *scope) bool {
 // noteText reads f, a text about to be walked, for what counts wherever it
 // stands, in any body or substitution: it adds the names of the functions f
 // defines to lineFuncs, and what its declarations do to later assignments to
-// facts, if not nil (noteDecl, noteFixed).
+// facts, if not nil (noteDecl, noteFixed), or to facts.apart for one in a
+// background command.
 func (c *classifier) noteText(f *syntax.File, facts *lineFacts) {
-	var fixed []string
+	var fixed, apartFixed []string
+	// apart is the outermost background command the walk is in, and open
+	// counts the nodes entered in it.
+	var apart syntax.Node
+	open, anyApart := 0, false
 	syntax.Walk(f, func(n syntax.Node) bool {
+		if n == nil {
+			if apart != nil {
+				if open--; open == 0 {
+					apart = nil
+				}
+			}
+			return true
+		}
+		if apart == nil {
+			switch x := n.(type) {
+			case *syntax.Stmt:
+				if runsApart(x) {
+					apart = x
+				}
+			case *syntax.CoprocClause:
+				apart = x
+			}
+			anyApart = anyApart || apart != nil
+		}
+		if apart != nil {
+			open++
+		}
 		switch d := n.(type) {
 		case *syntax.DeclClause:
-			if facts != nil {
+			switch {
+			case facts == nil:
+			case apart == nil:
 				fixed = append(fixed, facts.noteDecl(d)...)
+			default:
+				if facts.apart == nil {
+					facts.apart = &lineFacts{}
+				}
+				apartFixed = append(apartFixed, facts.apart.noteDecl(d)...)
 			}
 		case *syntax.FuncDecl:
 			if c.lineFuncs == nil {
@@ -1883,8 +1924,15 @@ func (c *classifier) noteText(f *syntax.File, facts *lineFacts) {
 		}
 		return true
 	})
-	if facts != nil {
-		facts.noteFixed(f, fixed)
+	if facts == nil {
+		return
+	}
+	facts.noteFixed(f, fixed, false)
+	if fixed = append(fixed, apartFixed...); anyApart && len(fixed) > 0 {
+		if facts.apart == nil {
+			facts.apart = &lineFacts{}
+		}
+		facts.apart.noteFixed(f, fixed, true)
 	}
 }
 
@@ -2061,7 +2109,7 @@ func isTrapFunc(name string) bool { return strings.HasPrefix(name, "TRAP") }
 // makes a nameref or defines a trap's function (isTrapFunc), and, when it
 // doesn't, the names it calls or defines (noted). A command word that isn't
 // one plain literal (quoted, escaped, expanded) may be any command, so it
-// seals.
+// seals. A command in the background does none of this to the caller.
 func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
 	called := map[string]bool{}
 	syntax.Walk(body, func(n syntax.Node) bool {
@@ -2069,6 +2117,10 @@ func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
 			return false
 		}
 		switch x := n.(type) {
+		case *syntax.Stmt:
+			return !runsApart(x)
+		case *syntax.CoprocClause:
+			return false
 		case *syntax.CallExpr:
 			var argv []arg
 			for _, w := range x.Args {

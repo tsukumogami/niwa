@@ -871,6 +871,10 @@ type scope struct {
 	// physical: the line set the shell's physical option, so a cd goes up
 	// from where a link leads without -P too.
 	physical bool
+	// apart: the scope is a background command's or one in it, or a function
+	// body's, which such a command may call, so what a declaration in the
+	// background does to later assignments counts here (lineFacts.apart).
+	apart bool
 	// varsShared: another scope holds the same vars and maybe, so a change
 	// to either copies them first (ownVars), charged to meter.
 	varsShared bool
@@ -1139,6 +1143,7 @@ func (s *scope) remoteScope() *scope {
 		exported:      map[string]bool{},
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
+		apart:         s.apart,
 		up:            s,
 	}
 	for k, v := range s.gitCfg {
@@ -1217,6 +1222,7 @@ func (s *scope) clone() *scope {
 		parallelSet:  s.parallelSet,
 		elsewhere:    s.elsewhere,
 		physical:     s.physical,
+		apart:        s.apart,
 		up:           s,
 	}
 	for k := range s.exported {
@@ -1365,7 +1371,7 @@ func (s *scope) unsettled(name string) bool {
 	if isPositionalVar(name) {
 		return false
 	}
-	return s.maybe[name] || s.facts != nil && (s.facts.alteredAny || s.facts.altered[name])
+	return s.maybe[name] || s.facts != nil && (s.facts.alters(name) || s.apart && s.facts.apart.alters(name))
 }
 
 // assignedIn is the variables walk assigns or forgets in s.
@@ -1383,9 +1389,8 @@ func (s *scope) assignedIn(walk func()) map[string]bool {
 	return names
 }
 
-// mayRun is walk for commands that may not run, or run in a process of
-// their own: a branch of an if or a case, the right side of && or ||, a
-// command in the background. What they assign may not be what a variable
+// mayRun is walk for commands that may not run: a branch of an if or a case,
+// the right side of && or ||. What they assign may not be what a variable
 // holds after them (maybe).
 func (s *scope) mayRun(walk func()) {
 	s.unsettle(s.assignedIn(walk))
@@ -1787,7 +1792,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	}
 	// The leading segment holds plain calls and && or || lists of them,
 	// with no redirection; anything else ends it (classifier.lead).
-	if len(s.Redirs) > 0 || s.Negated || s.Background || s.Coprocess {
+	apart := runsApart(s)
+	if len(s.Redirs) > 0 || s.Negated || apart {
 		c.lead = false
 	}
 	switch cmd := s.Cmd.(type) {
@@ -1798,6 +1804,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	default:
 		c.lead = false
+	}
+	if apart {
+		// Its words are expanded in the subshell too.
+		sc = c.apartScope(sc)
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
@@ -1813,12 +1823,26 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		c.captured++
 		defer func() { c.captured-- }()
 	}
-	if call, ok := s.Cmd.(*syntax.CallExpr); s.Background || s.Coprocess || ok && len(call.Args) == 0 && len(s.Redirs) > 0 {
+	if call, ok := s.Cmd.(*syntax.CallExpr); ok && len(call.Args) == 0 && len(s.Redirs) > 0 {
 		// Assignments with a redirect that fails may not be made.
 		sc.mayRun(func() { c.walkStmtBody(s, sc, depth, via, in) })
 		return
 	}
 	c.walkStmtBody(s, sc, depth, via, in)
+}
+
+// runsApart reports a statement the shell runs without waiting for it, in a
+// subshell of its own: one ended by &, by zsh's &| or &!, or by mksh's |&.
+func runsApart(s *syntax.Stmt) bool {
+	return s.Background || s.Disown || s.Coprocess
+}
+
+// apartScope is the scope of such a statement, or of a coprocess: nothing
+// it assigns, sets or moves to reaches the shell that started it.
+func (c *classifier) apartScope(sc *scope) *scope {
+	n := c.copy(sc)
+	n.apart = true
+	return n
 }
 
 // walkRedirects reads the write targets of a statement's redirects.
@@ -1907,7 +1931,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 	// may not run, or runs elsewhere (see probeRead). So may one with a
 	// redirect that fails to open: the shell skips the command, a set or
 	// shift included.
-	plain := !s.Negated && !s.Background && !s.Coprocess && !redirectsMayFail(s.Redirs)
+	plain := !s.Negated && !runsApart(s) && !redirectsMayFail(s.Redirs)
 	switch s.Cmd.(type) {
 	case nil, *syntax.CallExpr, *syntax.Block:
 	default:
@@ -1953,7 +1977,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			c.funcEmits[c.curFunc] = c.joinEmits(c.funcEmits[c.curFunc], e)
 		}
 	case *syntax.BinaryCmd:
-		if c.chain == nil && c.cond == 0 && !s.Background && !s.Coprocess && plainAndList(cmd) {
+		if c.chain == nil && c.cond == 0 && !runsApart(s) && plainAndList(cmd) {
 			// A move before the list isn't one the list's cd - or popd may
 			// go back through: only the list's own moves count.
 			c.chain = cmd
@@ -2128,7 +2152,11 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 		}
 	case *syntax.CoprocClause:
 		if cmd.Stmt != nil {
-			sc.mayRun(func() { c.walkStmt(cmd.Stmt, sc, depth, via, in) })
+			c.walkStmt(cmd.Stmt, c.apartScope(sc), depth, via, in)
+		}
+		// bash puts the coprocess's descriptors in a variable of its name.
+		if cmd.Name != nil {
+			sc.unsetVar(cmd.Name.Lit())
 		}
 	case *syntax.DeclClause:
 		c.walkDecl(cmd, sc, depth, via)
@@ -2442,6 +2470,7 @@ func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
 	n.resetVars(map[string]string{})
 	n.broken, n.sealed = false, false
+	n.apart = true
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
 	n.posMay = nil
