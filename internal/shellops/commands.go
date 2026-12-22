@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"cmp"
 	"path"
 	"regexp"
 	"slices"
@@ -137,6 +138,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			// whether it ran a command that seals the variables, doesn't
 			// reach sc.
 			if !c.allowlistedArgv(argv, sc) {
+				sc.mayTakePositional(env)
 				sc.breakVars()
 				sc.seal()
 			}
@@ -271,8 +273,23 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
 			if foldName(own[0].val) == "set" {
-				c.setPositional(own, sc)
+				if len(own) == len(argv) {
+					c.setPositional(own, sc)
+				} else {
+					// Behind another word (builtin, command, noglob) the
+					// set may not run, so what the parameters held is kept
+					// with its words.
+					after := c.copy(sc)
+					c.setPositional(own, after)
+					sc.mayTakePositional(after)
+				}
 			}
+		case "eval":
+			// The text was walked on env's copy (eval), which may hold the
+			// words a set in it gave. An error, an option or an alias can
+			// keep that set from running, so what the parameters held is
+			// always kept with them.
+			sc.mayTakePositional(env)
 		case "shift":
 			// shift moves every positional parameter down. On a line that
 			// defines a function named shift anywhere, no shift is
@@ -3917,17 +3934,20 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string, in *stdi
 	for i, a := range rest {
 		if !a.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), append([]string{"eval"}, words(rest)...), sc, via)
+			losePositional(sc)
 			return
 		}
 		parts[i] = a.val
 	}
 	// eval joins its words with spaces and runs the result as written, in
 	// this shell. The text is walked on a copy, so the directory it may
-	// change isn't followed here. Its first command reads eval's standard
-	// input.
+	// change isn't followed here, but the words a set in it gives are kept
+	// with those the parameters held. Its first command reads eval's
+	// standard input.
 	walked := c.copy(sc)
 	c.classifyExactIn(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText, in)
 	c.ranText(sc, walked)
+	sc.mayTakePositional(walked)
 }
 
 // ranText applies to sc what running eval text walked on the scope walked
@@ -6520,14 +6540,8 @@ func losePositional(sc *scope) {
 	// read may be any of them (posMay). One holding the match in a probe
 	// stands for it already.
 	var was []arg
-	for k := 1; ; k++ {
-		v, ok := sc.lookup(strconv.Itoa(k))
-		if !ok {
-			if k > 9 {
-				break
-			}
-			continue
-		}
+	for _, name := range boundNumbered(sc) {
+		v := sc.vars[name]
 		bound = true
 		if !strings.Contains(v, findMatch) {
 			was = append(was, arg{val: v, literal: true, oneField: true})
@@ -6592,25 +6606,55 @@ func extendsPositional(sc *scope, words []arg) bool {
 // gives, those bound before it or before a shift it doesn't follow, and
 // those after a word of unknown field count. A later read of one may be any
 // literal or glob word among them, so the parameters are lost even where
-// nothing bound them before.
+// nothing bound them before. Each word is kept once: a loop or a body adds
+// the words it ended with to those it started from (addPositional), so the
+// list would double at each one. The words read are steps.
 func mayBindPositional(sc *scope, words []arg) {
-	for _, w := range filledWords(words) {
-		if w.literal || w.glob {
-			sc.posMay = append(slices.Clip(sc.posMay), w)
-			sc.posFrom = max(sc.posFrom, 1)
+	words = slices.DeleteFunc(slices.Clone(filledWords(words)), func(w arg) bool { return !w.literal && !w.glob })
+	if len(words) == 0 {
+		return
+	}
+	sc.posFrom = max(sc.posFrom, 1)
+	if sc.meter != nil && !sc.meter.charge(len(sc.posMay)+len(words)) {
+		return
+	}
+	held := make(map[arg]bool, len(sc.posMay)+len(words))
+	for _, w := range sc.posMay {
+		held[w] = true
+	}
+	sc.posMay = slices.Clip(sc.posMay)
+	for _, w := range words {
+		if !held[w] {
+			held[w] = true
+			sc.posMay = append(sc.posMay, w)
 		}
 	}
 }
 
+// boundNumbered is the numbered positional parameters sc binds, $1 up, in
+// order. One known only at run time leaves a gap ($10 unbound, $11 bound).
+func boundNumbered(sc *scope) []string {
+	var names []string
+	for name := range sc.vars {
+		if name != "@" && name != "*" && positionalName(name) {
+			names = append(names, name)
+		}
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+	})
+	return names
+}
+
 // forgetPositional unsets every positional parameter: $1 up to count (or
-// $9 when count is smaller or unknown) and on while one is bound, then $@,
+// $9 when count is smaller or unknown) and each one bound past it, then $@,
 // $* and $#.
 func forgetPositional(sc *scope, count int) {
-	for k := 1; ; k++ {
-		if _, bound := sc.lookup(strconv.Itoa(k)); !bound && k > count && k > 9 {
-			break
-		}
+	for k := 1; k <= max(count, 9); k++ {
 		sc.unsetVar(strconv.Itoa(k))
+	}
+	for _, name := range boundNumbered(sc) {
+		sc.unsetVar(name)
 	}
 	sc.unsetVar("@")
 	sc.unsetVar("*")

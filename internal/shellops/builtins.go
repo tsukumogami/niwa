@@ -112,8 +112,9 @@ var moduleBuiltins = opts(
 // maybeNumber), a word starting with + names an element, and any other
 // word, or one starting with --, ends them. A letter the builtin doesn't
 // have, as in stat -c %s, is an error that writes nothing. Only a word that
-// is all literal ends the options or is that error: in zsh any other may
-// expand to no word, and the options after it are read then.
+// is all literal ends the options or is that error: in zsh most others may
+// expand to no word, and the options after it are read then. This doesn't
+// tell which ("src/$f" is always one word).
 func statAssigns(words []arg) bool {
 next:
 	for i := 0; i < len(words); i++ {
