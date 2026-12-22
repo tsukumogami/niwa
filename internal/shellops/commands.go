@@ -1023,7 +1023,7 @@ func (c *classifier) reachOf(name string) *bodyMarks {
 			c.namedIn = map[string][]*syntax.Stmt{}
 		}
 		for _, body := range c.newBodies {
-			for _, t := range bodyNames(body) {
+			for _, t := range c.bodyNames(body) {
 				c.namedIn[t] = append(c.namedIn[t], body)
 			}
 		}
@@ -1044,8 +1044,9 @@ func (c *classifier) reachOf(name string) *bodyMarks {
 // bodyNames is the names in body's text: every word of every literal and
 // quoted part, so a name inside sh -c or eval text, an arithmetic
 // expression or a test -v counts, and every name a parameter expansion or
-// an assignment names.
-func bodyNames(body *syntax.Stmt) []string {
+// an assignment names. A function defined in it counts by its own name
+// (noted).
+func (c *classifier) bodyNames(body *syntax.Stmt) []string {
 	set := map[string]bool{}
 	note := func(s string) {
 		for _, t := range nameTokens(s) {
@@ -1054,6 +1055,13 @@ func bodyNames(body *syntax.Stmt) []string {
 	}
 	syntax.Walk(body, func(n syntax.Node) bool {
 		switch x := n.(type) {
+		case *syntax.FuncDecl:
+			if inner := c.noted(x); len(inner) > 0 {
+				for _, g := range inner {
+					set[g] = true
+				}
+				return false
+			}
 		case *syntax.Lit:
 			note(x.Value)
 		case *syntax.SglQuoted:
@@ -1931,7 +1939,7 @@ func (c *classifier) noteBody(f string, body *syntax.Stmt, sc *scope) {
 	c.reach = nil
 	if first {
 		c.newBodies = append(c.newBodies, body)
-		seals, calls := textSeals(body)
+		seals, calls := c.textSeals(body)
 		for _, g := range calls {
 			c.seals.addCall(body, g)
 			seals = seals || c.seals.names[g]
@@ -1948,11 +1956,48 @@ func (c *classifier) noteBody(f string, body *syntax.Stmt, sc *scope) {
 	}
 }
 
-// textSeals reports a body whose own text runs a command sealsVars names or
-// makes a nameref, and, when it doesn't, the names it calls. A command word
-// that isn't one plain literal (quoted, escaped, expanded) may be any
-// command, so it seals.
-func textSeals(body *syntax.Stmt) (seals bool, calls []string) {
+// runsByItself drops the variables for a definition whose body runs with no
+// call to it: zsh runs an anonymous function (no names) where it stands,
+// and one named for a trap whenever the trap fires, before each later
+// command with TRAPDEBUG. One that can't change them leaves them.
+func (c *classifier) runsByItself(names []string, body *syntax.Stmt, sc *scope) {
+	trap := slices.ContainsFunc(names, isTrapFunc)
+	if len(names) == 0 {
+		// Noted under a name no line can write, so a body around it finds
+		// what it does without reading it again (noted). A body walked
+		// again keeps the name it has.
+		if len(c.namesOf[body]) == 0 {
+			c.noteBody("\x00anonymous"+strconv.Itoa(len(c.namesOf)), body, sc)
+		}
+	} else if !trap {
+		return
+	}
+	if c.textKeeps(body, sc) {
+		return
+	}
+	sc.breakOthers()
+	if trap || c.seals.bodies[body] {
+		sc.seal()
+	}
+}
+
+// noted is the names of a function defined inside a body, once the walk of
+// that definition has noted its own body (noteBody): the body around it
+// then counts as calling it, and needn't read its text. Reading it at every
+// level would cost the square of the nesting.
+func (c *classifier) noted(d *syntax.FuncDecl) []string {
+	return c.namesOf[d.Body]
+}
+
+// isTrapFunc reports a name zsh runs as a trap: TRAP and a signal's name.
+func isTrapFunc(name string) bool { return strings.HasPrefix(name, "TRAP") }
+
+// textSeals reports a body whose own text runs a command sealsVars names,
+// makes a nameref or defines a trap's function (isTrapFunc), and, when it
+// doesn't, the names it calls or defines (noted). A command word that isn't
+// one plain literal (quoted, escaped, expanded) may be any command, so it
+// seals.
+func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
 	called := map[string]bool{}
 	syntax.Walk(body, func(n syntax.Node) bool {
 		if seals {
@@ -1977,6 +2022,18 @@ func textSeals(body *syntax.Stmt) (seals bool, calls []string) {
 			}
 		case *syntax.DeclClause:
 			seals = declSeals(x)
+		case *syntax.FuncDecl:
+			seals = x.Name != nil && isTrapFunc(x.Name.Value) ||
+				slices.ContainsFunc(x.Names, func(n *syntax.Lit) bool { return isTrapFunc(n.Value) })
+			if inner := c.noted(x); len(inner) > 0 {
+				for _, g := range inner {
+					if !called[g] {
+						called[g] = true
+						calls = append(calls, g)
+					}
+				}
+				return false
+			}
 		}
 		return !seals
 	})

@@ -2258,10 +2258,12 @@ as the program, so a function of that name inherited from the environment
 isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
 `wait`, a zsh module's builtin (`strftime`, `sysread`) or a function that
 assigns, makes the variables assigned before it unknown, and
-one assigned after it holds its value again. After `eval`, `source`, a
-`trap`, a nameref, a command whose name is known only at run time, or a
-function that runs one of these, no variable resolves for the rest of the
-line. Two kinds are unknown once any command but the allowed builtins has
+one assigned after it holds its value again. zsh's anonymous functions run
+where they stand, so one that assigns does the same. After `eval`,
+`source`, a `trap`, a nameref, a command whose name is known only at run
+time, a function that runs one of these, or the definition of a function
+zsh runs as a trap (`TRAPDEBUG`) whose body can assign, no variable resolves
+for the rest of the line. Two kinds are unknown once any command but the allowed builtins has
 run: a variable whose last assignment may not have run (in a branch of `if`
 or `case`, on the right of `&&` or `||`, in the background, in a pipeline's
 last stage), and one that a

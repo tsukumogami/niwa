@@ -2063,6 +2063,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			for _, n := range names {
 				c.bindFunc(n, cmd.Body, sc)
 			}
+			c.runsByItself(names, cmd.Body, sc)
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
