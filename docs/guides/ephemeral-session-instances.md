@@ -445,13 +445,19 @@ repository check: tools/app: commits the clone URL does not show: refs/remotes/o
 "this clone pushed it", "it holds a commit this clone made or checked out" and
 "its log shows an update that isn't a fetch from its remote" may be real work:
 look at the ref before letting it go. The other reasons say niwa couldn't
-tell. The common one is "this clone is over 30 days old, so git may have
-dropped lines from its logs": `git gc` drops log lines from 30 days on, and a
-dropped line can leave no trace. A ref that came with the clone and was
-fetched again since also keeps, with "old lines are missing from its log".
+tell.
+
+These refs keep the instance even when they are only leftovers:
+
+| The leftover | The reason shown | What lifts it |
+|---|---|---|
+| Any in a clone over 30 days old. `git gc` drops log lines from 30 days on, and a dropped line can leave no trace | "this clone is over 30 days old, so git may have dropped lines from its logs", or that old lines or the log of `HEAD` are missing once lines have gone | Delete the ref |
+| Any in a clone with a reflog expiry set | "git is set to expire this clone's logs on its own schedule" | Delete the ref |
+| A branch somebody checked out in the clone | "it holds a commit this clone made or checked out" | Delete the ref |
+| A ref that came with the clone and was fetched again since | "old lines are missing from its log" | Delete the ref |
 
 Once you've looked, `git branch -d -r origin/my-branch` in the clone deletes
-that one ref, and `niwa destroy --force` lets everything the instance holds go.
+that one ref. `niwa destroy --force` lets everything the instance holds go.
 
 Some work gets past this check: a commit made in a worktree that has since
 been removed, pushed by URL and then fetched back; a commit pushed from such a
