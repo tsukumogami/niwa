@@ -60,10 +60,16 @@ type proofAnswer struct {
 // some proof remote answered: an early keep (no clone URL, no proof remote
 // that could be read, a scratch store that couldn't be used) still keeps.
 //
+// Last of all, when every proof remote answered and every step ran, a
+// remote-tracking ref left unheld is let go when the clone's logs show it is
+// only a fetched copy of somebody else's branch (trackingKeeps). Any other
+// keeps and says why.
+//
 // Remotes that aren't proof remotes and proof remotes that couldn't be read
 // keep the unit only when some ref is left unheld.
 func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []ref, ps proofSet) heldOutcome {
 	var out heldOutcome
+	listed := refs
 	if len(refs) == 0 {
 		return out
 	}
@@ -146,6 +152,16 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	}
 
 	out.errs = append(append(append(out.errs, reviewErrs...), unreachable...), storeErrs...)
+	var tracking map[string]string
+	if len(out.errs) == 0 {
+		tracking = e.trackingKeeps(ctx, t, o, answers, ps, listed, pending)
+		pending = slices.DeleteFunc(pending, func(rf ref) bool {
+			return strings.HasPrefix(rf.Name, trackingRefRoot) && tracking[rf.Name] == ""
+		})
+		if len(pending) == 0 && len(unheldTags) == 0 {
+			return out
+		}
+	}
 	out.keeps = append(out.keeps, ps.notes...)
 	if len(answers) == 0 {
 		// Nothing answered, so nothing can be said about which commits a
@@ -182,6 +198,8 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 			pushed = append(pushed, "branch "+b)
 		case isBranch:
 			labels = append(labels, "branch "+b+" (isn't pushed)")
+		case tracking[rf.Name] != "":
+			labels = append(labels, rf.Name+" ("+tracking[rf.Name]+")")
 		default:
 			labels = append(labels, refLabel(rf.Name))
 		}
