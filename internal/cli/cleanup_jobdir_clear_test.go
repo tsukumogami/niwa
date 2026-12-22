@@ -301,7 +301,7 @@ func TestCleanupPutsLinksBackWhenTheEntryIsKept(t *testing.T) {
 	assertLink(t, link, target)
 	assertGone(t, pipe)
 	assertMarked(t, target)
-	if want := "put back the symbolic link " + link; !strings.Contains(doc.Detail, want) {
+	if want := "put back a symbolic link " + link; !strings.Contains(doc.Detail, want) {
 		t.Errorf("the refusal %q doesn't say %q", doc.Detail, want)
 	}
 
@@ -309,6 +309,38 @@ func TestCleanupPutsLinksBackWhenTheEntryIsKept(t *testing.T) {
 	out, _, err = f.run(t, "--json", tgtAlpha.sessionID)
 	cleaned(t, out, err)
 	assertMarked(t, target)
+}
+
+// A clear that can't finish leaves the links as they were, and the refusal
+// says what was cleared and what blocks. Here clearing tmp/b makes c, a link
+// outside tmp that went through it, dangle, and cleanup doesn't remove that
+// one. claude rm never runs.
+func TestCleanupPutsLinksBackWhenTheClearStops(t *testing.T) {
+	f := newClearFixture(t)
+	real := markedDir(t, filepath.Join(f.tmp, "real"))
+	b, c, pipe := filepath.Join(f.tmp, "b"), filepath.Join(f.jobDir, "c"), filepath.Join(f.tmp, "pipe")
+	symlink(t, "real", b)
+	symlink(t, "tmp/b/marker", c)
+	mkfifo(t, pipe)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
+	assertCleanupKeptAll(t, f.cleanupFixture, tgtAlpha)
+	assertLink(t, b, "real")
+	assertLink(t, c, "tmp/b/marker")
+	assertGone(t, pipe)
+	assertMarked(t, real)
+	for _, want := range []string{
+		"so it didn't run",
+		"Run `rm " + c + "`, which removes only the link",
+		"put back a symbolic link " + b,
+		"niwa cleared a named pipe " + pipe + ", which it doesn't put back",
+		"Nothing else was removed",
+	} {
+		if !strings.Contains(doc.Detail, want) {
+			t.Errorf("the refusal doesn't say %q:\n%s", want, doc.Detail)
+		}
+	}
 }
 
 // tmp itself a link isn't the worker's scratch directory but whatever it
@@ -359,7 +391,7 @@ func TestCleanupListsEveryJobDirectoryBlocker(t *testing.T) {
 		"run `rm " + outLink + "`",
 		"a named pipe at " + inPipe,
 		"a symbolic link at " + inLink,
-		"`niwa cleanup " + tgtAlpha.sessionID[:8] + "` removes it itself",
+		"leave it to `niwa cleanup " + tgtAlpha.sessionID[:8] + "`, which removes it itself",
 	} {
 		if !strings.Contains(doc.Detail, want) {
 			t.Errorf("the refusal doesn't say %q:\n%s", want, doc.Detail)
@@ -382,10 +414,10 @@ func TestCleanupPrintsNoCommandForAPathThatDoesntShow(t *testing.T) {
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
-	if !strings.Contains(doc.Detail, "a named pipe at "+filepath.Join(f.jobDir, "pi<U+200D>pe")) {
+	if !strings.Contains(doc.Detail, filepath.Join(f.jobDir, "pi<U+200D>pe")) || strings.Contains(doc.Detail, "\u200d") {
 		t.Errorf("the refusal doesn't show the path by code point: %q", doc.Detail)
 	}
-	if strings.Contains(doc.Detail, "`rm ") || !strings.Contains(doc.Detail, "o command is printed") {
+	if strings.Contains(doc.Detail, "`rm ") || !strings.Contains(doc.Detail, "no command is printed") {
 		t.Errorf("the refusal names a command for a path that doesn't show: %q", doc.Detail)
 	}
 }

@@ -996,7 +996,8 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 		}
 		return keepWhy{Reason: reason, Answer: vetAnswer(err)}
 	}
-	return keepWhy{Reason: reason + vetRemedy(err), Answer: vetAnswer(err)}
+	// By hand: niwa cleanup refuses a review's session.
+	return keepWhy{Reason: reason + remedySentence(removal.VetRemedyByHand(err)), Answer: vetAnswer(err)}
 }
 
 // noteLeftStopped records a session discard leaves stopped, for report.
