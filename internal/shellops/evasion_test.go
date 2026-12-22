@@ -420,6 +420,27 @@ func TestVariablesAfterAFunctionDefinedAgain(t *testing.T) {
 	})
 }
 
+// A builtin of a zsh module that isn't loaded by default runs in the shell
+// once it is, and may write a variable. The module may have been loaded
+// before the line.
+func TestVariablesAfterAModuleBuiltin(t *testing.T) {
+	var cases []tcase
+	for _, cmd := range []string{
+		"strftime -s X %s", "zstat -A X f", "sysread X", "sysopen -u X f", "syserror -e X", "zsystem flock -f X f",
+		"zselect -A X -r 0", "pcre_match -v X a", "ztcp h 80", "zsocket f", "zpty -r p X", "zcurses input w X",
+		"zgetattr f a X", "zlistattr f X", "zgdbmpath X", "zftp params",
+	} {
+		cases = append(cases, tcase{name: cmd, cmd: `X=foo; ` + cmd + `; "$X" y 1`, want: all})
+	}
+	cases = append(cases,
+		// The builtin itself reads as before, and an assignment after it
+		// holds.
+		tcase{name: "alone", cmd: `strftime %s 1`, want: ""},
+		tcase{name: "assigned after", cmd: `strftime -s Y %s; X=gh; $X pr merge 1`, want: "pr-merge"},
+	)
+	runCases(t, cases)
+}
+
 // TestUnknownValueInArithmeticOrNameSlot covers a value the walker doesn't
 // know reaching a slot bash evaluates as arithmetic or as a variable name
 // with a subscript. The value can carry a($(cmd)) whatever the line looks
