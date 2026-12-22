@@ -17,73 +17,78 @@ type lineFacts struct {
 	qualified bool
 	// altered holds the variables an attribute may keep from storing what
 	// the line assigns them, and alteredAny says it may be any of them
-	// (noteAltered).
+	// (noteDecl).
 	altered    map[string]bool
 	alteredAny bool
 }
 
-// noteAltered reads f for declarations that change what a later assignment
-// to a name stores: an attribute that rewrites the value (-l, -u, -i and
-// zsh's padding), or readonly on a name f assigns more than once, whose
-// later assignments fail. It goes by the text alone, wherever the
-// declaration stands, as one in a function runs at the call. A tied pair
-// (zsh's typeset -T) and a name that isn't plain text may be any name. The
-// options that change nothing about a value stored whole are -a, -A, -f,
-// -g, -p, -t and -x; an -n is a nameref, which seals the scope.
-func (l *lineFacts) noteAltered(f *syntax.File) {
-	assigned := map[string]int{}
-	var fixed []string
-	alter := func(name string) {
-		if l.altered == nil {
-			l.altered = map[string]bool{}
+// noteDecl reads a declaration for what changes the value a later assignment
+// to a name stores: an attribute that rewrites it (-l, -u, -i and zsh's
+// padding). It returns the names the declaration makes read-only instead
+// (noteFixed). It goes by the text alone, wherever the declaration stands,
+// as one in a function runs at the call. A tied pair (zsh's typeset -T) and
+// a name that isn't plain text may be any name. The options that change
+// nothing about a value stored whole are -a, -A, -f, -g, -p, -t and -x; an
+// -n is a nameref, which seals the scope.
+func (l *lineFacts) noteDecl(d *syntax.DeclClause) (fixed []string) {
+	rewrites, reads := false, d.Variant != nil && d.Variant.Value == "readonly"
+	for _, a := range d.Args {
+		if a.Name != nil || a.Value == nil {
+			continue
 		}
-		l.altered[name] = true
+		o := a.Value.Lit()
+		if len(o) < 2 || o[0] != '-' && o[0] != '+' {
+			continue
+		}
+		reads = reads || strings.Contains(o, "r")
+		rewrites = rewrites || strings.Trim(o[1:], "aAfgnprtx") != ""
+		l.alteredAny = l.alteredAny || strings.Contains(o, "T")
 	}
+	if !rewrites && !reads {
+		return nil
+	}
+	for _, a := range d.Args {
+		switch {
+		case a.Name == nil:
+			if a.Value != nil {
+				if o := a.Value.Lit(); o == "" || o[0] != '-' && o[0] != '+' {
+					l.alteredAny = true
+				}
+			}
+		case rewrites:
+			l.alter(a.Name.Value)
+		default:
+			fixed = append(fixed, a.Name.Value)
+		}
+	}
+	return fixed
+}
+
+// noteFixed records the names among fixed, which f makes read-only, that f
+// assigns more than once: the later assignments fail.
+func (l *lineFacts) noteFixed(f *syntax.File, fixed []string) {
+	if len(fixed) == 0 {
+		return
+	}
+	assigned := map[string]int{}
 	syntax.Walk(f, func(n syntax.Node) bool {
-		switch x := n.(type) {
-		case *syntax.Assign:
-			if x.Name != nil && !x.Naked {
-				assigned[x.Name.Value]++
-			}
-		case *syntax.DeclClause:
-			rewrites, reads := false, x.Variant != nil && x.Variant.Value == "readonly"
-			for _, a := range x.Args {
-				if a.Name != nil || a.Value == nil {
-					continue
-				}
-				o := a.Value.Lit()
-				if len(o) < 2 || o[0] != '-' && o[0] != '+' {
-					continue
-				}
-				reads = reads || strings.Contains(o, "r")
-				rewrites = rewrites || strings.Trim(o[1:], "aAfgnprtx") != ""
-				l.alteredAny = l.alteredAny || strings.Contains(o, "T")
-			}
-			if !rewrites && !reads {
-				break
-			}
-			for _, a := range x.Args {
-				switch {
-				case a.Name == nil:
-					if a.Value != nil {
-						if o := a.Value.Lit(); o == "" || o[0] != '-' && o[0] != '+' {
-							l.alteredAny = true
-						}
-					}
-				case rewrites:
-					alter(a.Name.Value)
-				default:
-					fixed = append(fixed, a.Name.Value)
-				}
-			}
+		if x, ok := n.(*syntax.Assign); ok && x.Name != nil && !x.Naked {
+			assigned[x.Name.Value]++
 		}
 		return true
 	})
 	for _, name := range fixed {
 		if assigned[name] > 1 {
-			alter(name)
+			l.alter(name)
 		}
 	}
+}
+
+func (l *lineFacts) alter(name string) {
+	if l.altered == nil {
+		l.altered = map[string]bool{}
+	}
+	l.altered[name] = true
 }
 
 // runLookup names the variables whose value changes which program or text a

@@ -31,7 +31,9 @@ const (
 // classifier holds the state of one Classify call.
 type classifier struct {
 	opts Options
-	zsh  bool // the walk is in zsh's grammar
+	// parsers are shared with every sub-call (inherit).
+	parsers parsers
+	zsh     bool // the walk is in zsh's grammar
 	// bash: the walk is in text bash itself parses: dialectBashOnly, or
 	// the bash reading of the line or of text the shell around it runs
 	// (eval, an alias) while that shell is bash. Only there is a number of
@@ -179,19 +181,19 @@ type classifier struct {
 	// funcNames the functions the line defines (settleIFS).
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
-	// funcCalls holds, for each function the line defines, the command
-	// names its body calls, and funcCallers the reverse; defining holds
-	// the functions whose bodies are being walked, innermost last.
+	// bodyCalls holds the command names the body of each function the line
+	// defines calls, and funcCallers the bodies calling each name; defining
+	// is the body being walked, the innermost (nil outside any).
 	// funcReach holds, for each name, the reason a call to it leaves the
 	// caller's directory unfollowed: the strongest reason among the bodies
 	// it reaches through calls to functions the line defines (funcMoved,
 	// addFuncCall, defineFunc). It is kept up to date as the line is
 	// walked, so a function defined after the one that calls it counts, at
 	// any depth, and a call reads it in constant time.
-	funcCalls   map[string]map[string]bool
-	funcCallers map[string]map[string]bool
+	bodyCalls   map[bodyKey]*funcBody
+	funcCallers map[string][]*funcBody
 	funcReach   map[string]string
-	defining    []string
+	defining    *funcBody
 	// shiftDefined: the walk read a function named shift, anywhere in the
 	// text, a subshell, a function body or a sub-call's text included.
 	// shiftFunc: an earlier walk of the line did, so every shift on it
@@ -341,8 +343,8 @@ func newClassifier(opts Options) *classifier {
 		ifsCalls:    map[string]bool{},
 		funcNames:   map[string]bool{},
 		funcEmits:   map[string]string{},
-		funcCalls:   map[string]map[string]bool{},
-		funcCallers: map[string]map[string]bool{},
+		parsers:     parsers{},
+		funcCallers: map[string][]*funcBody{},
 		funcReach:   map[string]string{},
 		lead:        true,
 	}
@@ -1476,10 +1478,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		// Read before the walk, so a definition anywhere in the text counts,
 		// before or after the parallel line, as it may in a loop.
 		c.copyRedefined = c.copyRedefined || redefinesCopy(f)
-		c.noteLineFuncs(f)
-		if sc.facts != nil {
-			sc.facts.noteAltered(f)
-		}
+		c.noteText(f, sc.facts)
 		c.walkStmtsIn(f.Stmts, sc, depth, via, in)
 		c.zsh = outer
 	}
@@ -1509,7 +1508,7 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 	switch d {
 	case dialectBash, dialectBashOnly:
-		f, err := parse(text, syntax.LangBash)
+		f, err := c.parsers.parse(text, syntax.LangBash)
 		if err != nil {
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
@@ -1518,14 +1517,14 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 			// sh is dash on some hosts, and dash, ash, posh and mksh take
 			// one digit before a redirect (splitNumberWords): read the
 			// text as they do too.
-			if df, err := parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
+			if df, err := c.parsers.parse(text, syntax.LangBash); err == nil && splitNumberWords(df) {
 				both(df, false, f)
 				return
 			}
 		}
 		walk(f, false, sc)
 	case dialectZsh:
-		f, err := parse(text, syntax.LangZsh)
+		f, err := c.parsers.parse(text, syntax.LangZsh)
 		if err != nil {
 			c.unresolved(ReasonUnparseable, c.catalog(), nil, sc, via)
 			return
@@ -1533,8 +1532,8 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		splitNumberWords(f)
 		walk(f, true, sc)
 	default:
-		zf, zerr := parse(text, syntax.LangZsh)
-		bf, berr := parse(text, syntax.LangBash)
+		zf, zerr := c.parsers.parse(text, syntax.LangZsh)
+		bf, berr := c.parsers.parse(text, syntax.LangBash)
 		if zerr == nil {
 			splitNumberWords(zf)
 		}
@@ -1554,14 +1553,32 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	}
 }
 
-func parse(text string, lang syntax.LangVariant) (f *syntax.File, err error) {
+func parse(text string, lang syntax.LangVariant) (*syntax.File, error) {
+	return parsers{}.parse(text, lang)
+}
+
+// parsers keeps a parser for each language between parses: one holds
+// buffers of several kilobytes, which a line that has many short texts
+// parsed (an alias, eval) would allocate for each.
+type parsers map[syntax.LangVariant]*syntax.Parser
+
+func (ps parsers) parse(text string, lang syntax.LangVariant) (f *syntax.File, err error) {
+	p := ps[lang]
+	if p == nil {
+		p = syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(false))
+	}
+	// One that failed part way isn't used again.
+	delete(ps, lang)
 	defer func() {
 		if r := recover(); r != nil {
 			f, err = nil, errParsePanic
 		}
 	}()
-	p := syntax.NewParser(syntax.Variant(lang), syntax.KeepComments(false))
-	return p.Parse(strings.NewReader(text), "")
+	f, err = p.Parse(strings.NewReader(text), "")
+	if err == nil {
+		ps[lang] = p
+	}
+	return f, err
 }
 
 type parsePanic struct{}
@@ -2041,7 +2058,7 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			c.funcEmits[c.curFunc] = ""
 			fs := c.funcScope(sc)
 			saved := c.defining
-			c.defining = append(append([]string(nil), saved...), names...)
+			c.defining = c.bodyOf(names)
 			// The words a set in the body may bind are the body's own: they
 			// are probed in the body alone, not in the text around it.
 			outerMay, outerSeen := c.lostMay, c.lostMaySeen
