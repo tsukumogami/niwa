@@ -3,6 +3,8 @@ package shellops
 import (
 	"path"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // lineFacts holds what the walk saw anywhere on the line, in any scope:
@@ -13,6 +15,80 @@ type lineFacts struct {
 	lookupWritten bool
 	// qualified: a command's word ends in a zsh glob qualifier list.
 	qualified bool
+	// altered holds the variables an attribute may keep from storing what
+	// the line assigns them, and alteredAny says it may be any of them
+	// (noteDecl).
+	altered    map[string]bool
+	alteredAny bool
+}
+
+// noteDecl reads a declaration for what changes the value a later assignment
+// to a name stores: an attribute that rewrites it (-l, -u, -i and zsh's
+// padding). It returns the names the declaration makes read-only instead
+// (noteFixed). It goes by the text alone, wherever the declaration stands,
+// as one in a function runs at the call. A tied pair (zsh's typeset -T) and
+// a name that isn't plain text may be any name. The options that change
+// nothing about a value stored whole are -a, -A, -f, -g, -p, -t and -x; an
+// -n is a nameref, which seals the scope.
+func (l *lineFacts) noteDecl(d *syntax.DeclClause) (fixed []string) {
+	rewrites, reads := false, d.Variant != nil && d.Variant.Value == "readonly"
+	for _, a := range d.Args {
+		if a.Name != nil || a.Value == nil {
+			continue
+		}
+		o := a.Value.Lit()
+		if len(o) < 2 || o[0] != '-' && o[0] != '+' {
+			continue
+		}
+		reads = reads || strings.Contains(o, "r")
+		rewrites = rewrites || strings.Trim(o[1:], "aAfgnprtx") != ""
+		l.alteredAny = l.alteredAny || strings.Contains(o, "T")
+	}
+	if !rewrites && !reads {
+		return nil
+	}
+	for _, a := range d.Args {
+		switch {
+		case a.Name == nil:
+			if a.Value != nil {
+				if o := a.Value.Lit(); o == "" || o[0] != '-' && o[0] != '+' {
+					l.alteredAny = true
+				}
+			}
+		case rewrites:
+			l.alter(a.Name.Value)
+		default:
+			fixed = append(fixed, a.Name.Value)
+		}
+	}
+	return fixed
+}
+
+// noteFixed records the names among fixed, which f makes read-only, that f
+// assigns more than once: the later assignments fail.
+func (l *lineFacts) noteFixed(f *syntax.File, fixed []string) {
+	if len(fixed) == 0 {
+		return
+	}
+	assigned := map[string]int{}
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if x, ok := n.(*syntax.Assign); ok && x.Name != nil && !x.Naked {
+			assigned[x.Name.Value]++
+		}
+		return true
+	})
+	for _, name := range fixed {
+		if assigned[name] > 1 {
+			l.alter(name)
+		}
+	}
+}
+
+func (l *lineFacts) alter(name string) {
+	if l.altered == nil {
+		l.altered = map[string]bool{}
+	}
+	l.altered[name] = true
 }
 
 // runLookup names the variables whose value changes which program or text a
