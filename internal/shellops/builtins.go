@@ -89,6 +89,17 @@ var unmodelledBuiltins = opts(
 	"compset", "comptags", "comptry", "compvalues",
 )
 
+// moduleBuiltins are the builtins of zsh modules that aren't loaded by
+// default and may write a variable (one an operand names, or REPLY, reply
+// and the module's own). They read as ordinary command words, as loading a
+// module is unresolved, but one may have been loaded before the line, so
+// they don't count as programs (runsProgram). zsh/stat's stat is left out:
+// it is far more often the program.
+var moduleBuiltins = opts(
+	"strftime", "zstat", "sysopen", "sysread", "syserror", "zsystem", "zselect", "pcre_match", "ztcp",
+	"zsocket", "zpty", "zcurses", "zgetattr", "zlistattr", "ztie", "zgdbmpath", "zftp",
+)
+
 // knownBuiltin reports a name that is a bash or zsh builtin.
 func knownBuiltin(name string) bool {
 	return modelledBuiltins[name] || unmodelledBuiltins[name]

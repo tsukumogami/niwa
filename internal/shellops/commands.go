@@ -60,7 +60,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				c.noteValue(a.Name.Value, c.assignText(a, v, sc))
 				c.execVar(a.Name.Value, NonLiteral, wordInfo{}, env, depth, via)
 				env.exported[a.Name.Value] = true
-				delete(env.vars, a.Name.Value)
+				env.dropVar(a.Name.Value)
 				assigns = append(assigns, a.Name.Value+"="+NonLiteral)
 			}
 			continue
@@ -74,11 +74,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		// runTimeVar never holds a known value (see setVar).
 		if info.literal && a.Name.Value != runTimeVar {
 			assigns = append(assigns, a.Name.Value+"="+v)
-			env.vars[a.Name.Value] = v
-			delete(env.maybe, a.Name.Value)
+			env.holdVar(a.Name.Value, v)
 		} else {
 			assigns = append(assigns, a.Name.Value+"="+NonLiteral)
-			delete(env.vars, a.Name.Value)
+			env.dropVar(a.Name.Value)
 		}
 	}
 	// The prefix assignments stop at env (see prefixEnv); a HOME or PWD
@@ -577,7 +576,7 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	}
 	key := fedMemo{body: body, key: c.fedKey(sc, in, body, args) + argsKey(args)}
 	if w := c.funcFedWith[key]; w != nil && c.stillBound(w) {
-		c.reuseWalk(w)
+		c.reuseWalk(w, sc)
 		return
 	}
 	if c.funcFed == nil {
@@ -609,7 +608,7 @@ func (c *classifier) feedFunc(f string, sc *scope, depth int, via string, in *st
 	delete(c.funcFed, body)
 	c.fedStack = c.fedStack[:len(c.fedStack)-1]
 	c.funcFedWith[key] = w
-	c.reuseWalk(w)
+	c.reuseWalk(w, sc)
 }
 
 // probeDir is the directory positionalWrites' probe runs in: absolute, and
@@ -624,9 +623,10 @@ const probeDir = "/niwa-probe-dir-5c2e09"
 // walk it again with them. Most bodies a script calls with words (die,
 // log) only print them, and a walk per call of each would cost a script
 // with a few hundred such calls more than the step budget holds. The answer
-// is kept for each body and directory, as feedFunc keeps its walks, whatever
-// the call's variables; a body that calls itself is read as writing none
-// inside its own probe, which already walks it.
+// is kept for each body and the variables it reads (varsKey), until a
+// function it was followed into gets another body (bindFunc); a body that
+// calls itself is read as writing none inside its own probe, which already
+// walks it.
 func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, via string) bool {
 	if c.posWrites == nil {
 		c.posWrites = map[fedMemo]bool{}
@@ -661,13 +661,21 @@ func (c *classifier) positionalWrites(body *syntax.Stmt, sc *scope, depth int, v
 	}) || slices.ContainsFunc(sub.cmds, globsMatch)
 	// A body passing its words on to a function the line defines that
 	// writes through its own (f() { g "$1"; }) writes what g does with them.
+	unbound := false
 	for _, g := range c.passesPositional(body) {
 		if v || c.tripped {
 			break
 		}
 		if gb := c.funcBodies[g]; gb != nil {
 			v = c.positionalWrites(gb, sc, depth, via)
+		} else {
+			unbound = true
 		}
+	}
+	if unbound && c.probing && !v {
+		// The walk this one probes for may hold g's body.
+		delete(c.posWrites, k)
+		return false
 	}
 	c.posWrites[k] = v
 	return v
@@ -688,14 +696,17 @@ func (c *classifier) passesPositional(body *syntax.Stmt) []string {
 		for len(args) > 1 && (args[0].Lit() == "noglob" || args[0].Lit() == "nocorrect" || args[0].Lit() == "-") {
 			args = args[1:]
 		}
-		if len(args) < 2 || !c.funcNames[args[0].Lit()] {
+		if len(args) < 2 || args[0].Lit() == "" || !slices.ContainsFunc(args[1:], wordMentionsPositional) {
 			return true
 		}
-		for _, w := range args[1:] {
-			if wordMentionsPositional(w) {
-				out = append(out, args[0].Lit())
-				break
-			}
+		g := args[0].Lit()
+		// One not defined yet may be by the next call.
+		if c.passedTo == nil {
+			c.passedTo = map[string]bool{}
+		}
+		c.passedTo[g] = true
+		if c.funcNames[g] || c.lineFuncs[g] {
+			out = append(out, g)
 		}
 		return true
 	})
@@ -832,11 +843,16 @@ func (c *classifier) consultFunc(f string, body *syntax.Stmt) {
 }
 
 // bindFunc makes f's body body, for the walk in progress too.
-func (c *classifier) bindFunc(f string, body *syntax.Stmt) {
+func (c *classifier) bindFunc(f string, body *syntax.Stmt, sc *scope) {
 	if c.funcBodies == nil {
 		c.funcBodies = map[string]*syntax.Stmt{}
 	}
+	if c.passedTo[f] && c.funcBodies[f] != body {
+		// positionalWrites' answers followed the body f held.
+		clear(c.posWrites)
+	}
 	c.funcBodies[f] = body
+	c.noteBody(f, body, sc)
 	if !c.noteBinding(f, body) {
 		return
 	}
@@ -869,7 +885,7 @@ func (c *classifier) stillBound(w *fedWalk) bool {
 // called it, and makes the definitions it made again, as the body runs
 // them each time it is called. Each name passed on is a step. With no
 // walk around it, only the definitions are made again.
-func (c *classifier) reuseWalk(w *fedWalk) {
+func (c *classifier) reuseWalk(w *fedWalk, sc *scope) {
 	if !c.charge(len(w.defined)) {
 		return
 	}
@@ -885,7 +901,7 @@ func (c *classifier) reuseWalk(w *fedWalk) {
 		}
 	}
 	for f, b := range w.defined {
-		c.bindFunc(f, b)
+		c.bindFunc(f, b, sc)
 	}
 }
 
@@ -959,60 +975,126 @@ func (c *classifier) varsKey(sc *scope, body *syntax.Stmt, noPositional bool, te
 // ZDOTDIR.
 var implicitReads = opts("HOME", "PWD", "OLDPWD", "CDPATH", "cdpath", "PATH", "path", "IFS", "PS4", "ENV", "BASH_ENV", "ZDOTDIR")
 
-// readNames is every name a walk of body in sc can read a variable by: the
-// names in its text, in the text of the functions the line defines that it
-// names, in the values of the variables named (eval, sh -c and ${!x} run or
-// read them), in the text of the aliases named and in texts (the call's
-// words and input). A variable outside it is never looked up in the walk.
-// all reports a scope in which every assignment is exported, where it
-// can't be cut down.
+// readNames reports the names among the scope's variables, gh and assigns
+// that a walk of body in sc can read a variable by: those in its text, in
+// the text of the functions the line defines that it names, in the values
+// of the variables named (eval, sh -c and ${!x} run or read them) or of a
+// positional parameter, in the text of the aliases named and in texts (the
+// call's words and input). A variable outside it is never looked up in the
+// walk. It asks of each name held which bodies reach it (reachOf) rather
+// than collecting every name the body reaches, which on a line of many
+// functions is every name on it, for each call. all reports a scope in which
+// every assignment is exported, a body the line never bound, or values that
+// name one another in too long a chain, where it can't be cut down.
 func (c *classifier) readNames(sc *scope, body *syntax.Stmt, texts []string) (names map[string]bool, all bool) {
-	if sc.allexport {
+	if sc.allexport || len(c.namesOf[body]) == 0 {
 		return nil, true
 	}
 	names = map[string]bool{}
-	var pending []string
-	add := func(toks []string) {
-		for _, t := range toks {
-			if !names[t] {
-				names[t] = true
-				pending = append(pending, t)
-			}
+	roots := map[string]bool{}
+	add := func(text string) {
+		for _, t := range nameTokens(text) {
+			roots[t] = true
 		}
-	}
-	seen := map[*syntax.Stmt]bool{}
-	if body != nil {
-		seen[body] = true
-		add(c.bodyNames(body))
 	}
 	for _, t := range texts {
-		add(nameTokens(t))
+		add(t)
 	}
-	for len(pending) > 0 {
-		t := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if v, ok := sc.vars[t]; ok {
-			add(nameTokens(v))
+	held := make([]string, 0, len(sc.vars)+len(sc.aliases)+2)
+	for name, v := range sc.vars {
+		if isPositionalVar(name) {
+			add(v)
+			continue
 		}
-		if g := c.funcBodies[t]; g != nil && !seen[g] {
-			seen[g] = true
-			add(c.bodyNames(g))
+		held = append(held, name)
+	}
+	for name := range sc.aliases {
+		held = append(held, name)
+	}
+	if sc.broken {
+		held = append(held, "gh", assigns)
+	}
+	reads := func(name string) bool {
+		m := c.reachOf(name)
+		if roots[name] || m.bodies[body] {
+			return true
 		}
-		if al, ok := sc.aliases[t]; ok {
-			add(nameTokens(al.value))
+		if len(m.names) < len(roots) {
+			for f := range m.names {
+				if roots[f] {
+					return true
+				}
+			}
+			return false
+		}
+		for t := range roots {
+			if m.names[t] {
+				return true
+			}
+		}
+		return false
+	}
+	// A value read names more: go over the rest again until none does.
+	for pass := 0; ; pass++ {
+		if pass == 8 {
+			return nil, true
+		}
+		before := len(roots)
+		rest := held[:0]
+		for _, name := range held {
+			if !reads(name) {
+				rest = append(rest, name)
+				continue
+			}
+			names[name] = true
+			if v, ok := sc.vars[name]; ok {
+				add(v)
+			}
+			if al, ok := sc.aliases[name]; ok {
+				add(al.value)
+			}
+		}
+		held = rest
+		if len(roots) == before || len(held) == 0 {
+			return names, false
 		}
 	}
-	return names, false
 }
 
-// bodyNames is the names in body's text, kept for each body: every word
-// of every literal and quoted part, so a name inside sh -c or eval text, an
-// arithmetic expression or a test -v counts, and every name a parameter
-// expansion or an assignment names.
-func (c *classifier) bodyNames(body *syntax.Stmt) []string {
-	if toks, ok := c.bodyToks[body]; ok {
-		return toks
+// reachOf marks the bodies whose text names name, and those that reach one
+// by naming a function bound to it. It is kept until the line binds another
+// body, and costs what the bodies it marks do: nothing for a name no body
+// holds.
+func (c *classifier) reachOf(name string) *bodyMarks {
+	if n := len(c.newBodies); n > 0 {
+		if c.namedIn == nil {
+			c.namedIn = map[string][]*syntax.Stmt{}
+		}
+		for _, body := range c.newBodies {
+			for _, t := range c.bodyNames(body) {
+				c.namedIn[t] = append(c.namedIn[t], body)
+			}
+		}
+		c.newBodies = nil
 	}
+	if m := c.reach[name]; m != nil {
+		return m
+	}
+	m := &bodyMarks{callers: c.namedIn}
+	c.markName(m, name)
+	if c.reach == nil {
+		c.reach = map[string]*bodyMarks{}
+	}
+	c.reach[name] = m
+	return m
+}
+
+// bodyNames is the names in body's text: every word of every literal and
+// quoted part, so a name inside sh -c or eval text, an arithmetic
+// expression or a test -v counts, and every name a parameter expansion or
+// an assignment names. A function defined in it counts by its own name
+// (noted).
+func (c *classifier) bodyNames(body *syntax.Stmt) []string {
 	set := map[string]bool{}
 	note := func(s string) {
 		for _, t := range nameTokens(s) {
@@ -1021,6 +1103,13 @@ func (c *classifier) bodyNames(body *syntax.Stmt) []string {
 	}
 	syntax.Walk(body, func(n syntax.Node) bool {
 		switch x := n.(type) {
+		case *syntax.FuncDecl:
+			if inner := c.noted(x); len(inner) > 0 {
+				for _, g := range inner {
+					set[g] = true
+				}
+				return false
+			}
 		case *syntax.Lit:
 			note(x.Value)
 		case *syntax.SglQuoted:
@@ -1041,10 +1130,6 @@ func (c *classifier) bodyNames(body *syntax.Stmt) []string {
 	for t := range set {
 		toks = append(toks, t)
 	}
-	if c.bodyToks == nil {
-		c.bodyToks = map[*syntax.Stmt][]string{}
-	}
-	c.bodyToks[body] = toks
 	return toks
 }
 
@@ -1580,12 +1665,33 @@ func (c *classifier) keepsVars(argv []arg, sc *scope) bool {
 	return c.runsProgram(name, sc)
 }
 
-// bodyKeeps reports a function the line defines whose body can't change its
-// caller's variables (textKeeps). The answer is kept for each body; a body
-// that calls itself, directly or through another, is read as changing them.
+// bodyKeeps reports a function the line defines none of whose bodies can
+// change its caller's variables (oneBodyKeeps). keptOf counts the bodies of
+// each name read already: one of them that comes to change them, through a
+// function it calls, marks the name (drops).
 func (c *classifier) bodyKeeps(f string, sc *scope) bool {
-	body := c.funcBodies[f]
-	if body == nil {
+	if c.funcBodies[f] == nil || c.drops.names[f] {
+		return false
+	}
+	bodies := c.bodiesOf[f]
+	for _, body := range bodies[c.keptOf[f]:] {
+		if !c.oneBodyKeeps(body, sc) {
+			return false
+		}
+	}
+	if c.keptOf == nil {
+		c.keptOf = map[string]int{}
+	}
+	c.keptOf[f] = len(bodies)
+	return true
+}
+
+// oneBodyKeeps reports a body that can't change its caller's variables
+// (textKeeps). The answer is kept for each body until a function it calls is
+// bound to a body that does (noteBody); a body that calls itself, directly
+// or through another, is read as changing them.
+func (c *classifier) oneBodyKeeps(body *syntax.Stmt, sc *scope) bool {
+	if c.drops.bodies[body] {
 		return false
 	}
 	if v, ok := c.keepBodies[body]; ok {
@@ -1597,6 +1703,9 @@ func (c *classifier) bodyKeeps(f string, sc *scope) bool {
 	c.keepBodies[body] = false
 	v := c.textKeeps(body, sc)
 	c.keepBodies[body] = v
+	if !v {
+		c.markBody(&c.drops, body)
+	}
 	return v
 }
 
@@ -1650,6 +1759,7 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 				at = len(argv) - len(own)
 			}
 			name := argv[at].val
+			c.drops.addCall(body, name)
 			if name == "export" || foldName(name) == "export" || isMover(name) {
 				keeps = false
 				break
@@ -1723,7 +1833,8 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 }
 
 // runsProgram reports a command name that runs a program: a literal word
-// that isn't a bash or zsh builtin, a zsh precommand modifier, a function
+// that isn't a bash or zsh builtin (a zsh module's included, see
+// moduleBuiltins), a zsh precommand modifier, a function
 // the line defines anywhere, or an alias the walker knows. A program runs in
 // a process of its own, so it can't change the shell's variables. A name
 // that runs a function the shell inherited from its environment is read as
@@ -1732,7 +1843,7 @@ func (c *classifier) runsProgram(name string, sc *scope) bool {
 	if name == "" || name == "-" || name == "nocorrect" || knownBuiltin(name) || knownBuiltin(foldName(name)) {
 		return false
 	}
-	if c.funcNames[name] || c.lineFuncs[name] {
+	if moduleBuiltins[name] || c.funcNames[name] || c.lineFuncs[name] {
 		return false
 	}
 	_, alias := sc.aliases[name]
@@ -1781,31 +1892,161 @@ func (c *classifier) sealsVars(argv []arg, sc *scope) bool {
 	return c.funcNames[own[0].val] && c.bodySeals(own[0].val)
 }
 
-// bodySeals reports a function the line defines whose body, or a function
-// the line defines that it calls, runs a command sealsVars names or makes a
-// nameref (declSeals). It is read from the body's text, kept for each body,
-// as a call may run it in any scope.
+// bodySeals reports a function the line defines one of whose bodies, or a
+// function the line defines that it calls, runs a command sealsVars names or
+// makes a nameref (declSeals). noteBody reads it from each body's text, as a
+// call may run it in any scope.
 func (c *classifier) bodySeals(f string) bool {
-	body := c.funcBodies[f]
-	if body == nil {
-		return true
-	}
-	if v, ok := c.sealBodies[body]; ok {
-		return v
-	}
-	v := c.textSeals(body, map[*syntax.Stmt]bool{body: true})
-	if c.sealBodies == nil {
-		c.sealBodies = map[*syntax.Stmt]bool{}
-	}
-	c.sealBodies[body] = v
-	return v
+	return c.funcBodies[f] == nil || c.seals.names[f]
 }
 
-// textSeals is bodySeals for one body, seen holding the bodies already read.
-// A command word that isn't one plain literal (quoted, escaped, expanded)
-// may be any command, so it seals.
-func (c *classifier) textSeals(body *syntax.Stmt, seen map[*syntax.Stmt]bool) bool {
-	seals := false
+// bodyMarks is a property of functions that passes from a function to every
+// body calling it: the bodies and names that have it, and the bodies that
+// call each name. A name has it once any body the line gave it does, as a
+// definition that may not run (after &&, in a subshell) may not have
+// replaced the one before. Each name and body is marked once and a mark is
+// never taken back, so the whole costs what the bodies' calls do however
+// the definitions and calls are ordered.
+type bodyMarks struct {
+	bodies  map[*syntax.Stmt]bool
+	names   map[string]bool
+	callers map[string][]*syntax.Stmt
+}
+
+func (m *bodyMarks) addCall(body *syntax.Stmt, name string) {
+	if m.callers == nil {
+		m.callers = map[string][]*syntax.Stmt{}
+	}
+	m.callers[name] = append(m.callers[name], body)
+}
+
+// markBody marks body, the names bound to it (namesOf) and all that reach
+// them.
+func (c *classifier) markBody(m *bodyMarks, body *syntax.Stmt) {
+	if m.bodies[body] {
+		return
+	}
+	if m.bodies == nil {
+		m.bodies = map[*syntax.Stmt]bool{}
+	}
+	m.bodies[body] = true
+	for _, f := range c.namesOf[body] {
+		c.markName(m, f)
+	}
+}
+
+// markName marks the name f and all that reach it.
+func (c *classifier) markName(m *bodyMarks, f string) {
+	if m.names[f] {
+		return
+	}
+	if m.names == nil {
+		m.names = map[string]bool{}
+	}
+	if m.bodies == nil {
+		m.bodies = map[*syntax.Stmt]bool{}
+	}
+	m.names[f] = true
+	pending := []string{f}
+	for len(pending) > 0 {
+		n := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, body := range m.callers[n] {
+			if m.bodies[body] {
+				continue
+			}
+			m.bodies[body] = true
+			for _, g := range c.namesOf[body] {
+				if !m.names[g] {
+					m.names[g] = true
+					pending = append(pending, g)
+				}
+			}
+		}
+	}
+}
+
+// noteBody records, the first time f is bound to body, what that makes the
+// functions calling f do to the variables: seals from the text of every
+// body, read once, and drops only where a body already read calls f, as
+// bodyKeeps reads the rest at a call.
+func (c *classifier) noteBody(f string, body *syntax.Stmt, sc *scope) {
+	e := execEdge{f, body}
+	if body == nil || c.bound[e] {
+		return
+	}
+	if c.bound == nil {
+		c.bound = map[execEdge]bool{}
+		c.bodiesOf = map[string][]*syntax.Stmt{}
+		c.namesOf = map[*syntax.Stmt][]string{}
+	}
+	c.bound[e] = true
+	first := len(c.namesOf[body]) == 0
+	c.bodiesOf[f] = append(c.bodiesOf[f], body)
+	c.namesOf[body] = append(c.namesOf[body], f)
+	c.reach = nil
+	if first {
+		c.newBodies = append(c.newBodies, body)
+		seals, calls := c.textSeals(body)
+		for _, g := range calls {
+			c.seals.addCall(body, g)
+			seals = seals || c.seals.names[g]
+		}
+		if seals {
+			c.markBody(&c.seals, body)
+		}
+	}
+	if c.seals.bodies[body] {
+		c.markName(&c.seals, f)
+	}
+	if len(c.drops.callers[f]) > 0 && !c.oneBodyKeeps(body, sc) {
+		c.markName(&c.drops, f)
+	}
+}
+
+// runsByItself drops the variables for a definition whose body runs with no
+// call to it: zsh runs an anonymous function (no names) where it stands,
+// and one named for a trap whenever the trap fires, before each later
+// command with TRAPDEBUG. One that can't change them leaves them.
+func (c *classifier) runsByItself(names []string, body *syntax.Stmt, sc *scope) {
+	trap := slices.ContainsFunc(names, isTrapFunc)
+	if len(names) == 0 {
+		// Noted under a name no line can write, so a body around it finds
+		// what it does without reading it again (noted). A body walked
+		// again keeps the name it has.
+		if len(c.namesOf[body]) == 0 {
+			c.noteBody("\x00anonymous"+strconv.Itoa(len(c.namesOf)), body, sc)
+		}
+	} else if !trap {
+		return
+	}
+	if c.textKeeps(body, sc) {
+		return
+	}
+	sc.breakOthers()
+	if trap || c.seals.bodies[body] {
+		sc.seal()
+	}
+}
+
+// noted is the names of a function defined inside a body, once the walk of
+// that definition has noted its own body (noteBody): the body around it
+// then counts as calling it, and needn't read its text. Reading it at every
+// level would cost the square of the nesting.
+func (c *classifier) noted(d *syntax.FuncDecl) []string {
+	return c.namesOf[d.Body]
+}
+
+// isTrapFunc reports a name zsh runs as a trap: TRAP and a signal's name.
+func isTrapFunc(name string) bool { return strings.HasPrefix(name, "TRAP") }
+
+// textSeals reports a body whose own text runs a command sealsVars names,
+// makes a nameref or defines a trap's function (isTrapFunc), and, when it
+// doesn't, the names it calls or defines (noted). A command word that isn't
+// one plain literal (quoted, escaped, expanded) may be any command, so it
+// seals.
+func (c *classifier) textSeals(body *syntax.Stmt) (seals bool, calls []string) {
+	called := map[string]bool{}
 	syntax.Walk(body, func(n syntax.Node) bool {
 		if seals {
 			return false
@@ -1823,16 +2064,28 @@ func (c *classifier) textSeals(body *syntax.Stmt, seen map[*syntax.Stmt]bool) bo
 			}
 			if !own[0].literal || sealNames[own[0].val] || sealNames[foldName(own[0].val)] {
 				seals = true
-			} else if g := c.funcBodies[own[0].val]; g != nil && !seen[g] {
-				seen[g] = true
-				seals = c.textSeals(g, seen)
+			} else if g := own[0].val; !called[g] {
+				called[g] = true
+				calls = append(calls, g)
 			}
 		case *syntax.DeclClause:
 			seals = declSeals(x)
+		case *syntax.FuncDecl:
+			seals = x.Name != nil && isTrapFunc(x.Name.Value) ||
+				slices.ContainsFunc(x.Names, func(n *syntax.Lit) bool { return isTrapFunc(n.Value) })
+			if inner := c.noted(x); len(inner) > 0 {
+				for _, g := range inner {
+					if !called[g] {
+						called[g] = true
+						calls = append(calls, g)
+					}
+				}
+				return false
+			}
 		}
 		return !seals
 	})
-	return seals
+	return seals, calls
 }
 
 // declSeals reports a declare, local, typeset or readonly that may make a

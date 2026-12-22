@@ -2251,16 +2251,21 @@ after a `cd` to a directory known only at run time, is checked as the first
 is (`f x; f .claude/settings.json`). A variable keeps its value across a
 command that can't change it: a program (`ls`, `rm`, `git`), `echo`,
 `true`, `test`, `printf` without `-v`, `cd`, and a function the line
-defines whose body can't assign. So `E=.claude/settings.json; ls; rm -f
-"$E"` is denied, and so is `f() { local D=$1; rm -f "$D"; }; f x; f
-.claude/settings.json`. A command name is taken as the program, so a
-function of that name inherited from the environment isn't seen. Any other
-command, such as `read`, `unset`, `mapfile`, `kill`, `wait` or a
-function that assigns, makes the variables assigned before it unknown, and
-one assigned after it holds its value again. After `eval`, `source`, a
-`trap`, a nameref, a command whose name is known only at run time, or a
-function that runs one of these, no variable resolves for the rest of the
-line. Two kinds are unknown once any command but the allowed builtins has
+defines when neither its body nor a function it calls can assign. One the
+line defines more than once counts as assigning when any of its bodies so
+far can, as a later definition may not have run. So
+`E=.claude/settings.json; ls; rm -f "$E"` is denied, and so is `f() { local
+D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
+as the program, so a function of that name inherited from the environment
+isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
+`wait`, a zsh module's builtin (`strftime`, `sysread`) or a function that
+assigns, makes the variables assigned before it unknown, and
+one assigned after it holds its value again. zsh's anonymous functions run
+where they stand, so one that assigns does the same. After `eval`,
+`source`, a `trap`, a nameref, a command whose name is known only at run
+time, a function that runs one of these, or the definition of a function
+zsh runs as a trap (`TRAPDEBUG`) whose body can assign, no variable resolves
+for the rest of the line. Two kinds are unknown once any command but the allowed builtins has
 run: a variable whose last assignment may not have run (in a branch of `if`
 or `case`, on the right of `&&` or `||`, in the background, in a pipeline's
 last stage), and one that a

@@ -266,23 +266,42 @@ type classifier struct {
 	// the body, not the name, as a name defined again holds another body.
 	// fedStack holds the walks in progress, innermost last. posWrites holds,
 	// for each body and directory, whether a call's words can change what
-	// it writes (positionalWrites), shared with every probe, and
-	// posMentions whether a body's text may read them (mentionsPositional).
+	// it writes (positionalWrites), shared with every probe, passedTo the
+	// names a body it read passes them to, a new body for one of which
+	// empties posWrites (bindFunc), and posMentions whether a body's text
+	// may read them (mentionsPositional).
 	funcBodies map[string]*syntax.Stmt
 	// lineFuncs holds every function name the text walked so far defines,
 	// read before its walk, so a command named like one defined later on
 	// the line (in a loop, or before a body that calls it runs) isn't read
-	// as a program (runsProgram). sealBodies and keepBodies hold bodySeals'
-	// and bodyKeeps' answers for each body.
-	lineFuncs  map[string]bool
-	sealBodies map[*syntax.Stmt]bool
-	keepBodies map[*syntax.Stmt]bool
-	bodyToks   map[*syntax.Stmt][]string // bodyNames' answer for each body
+	// as a program (runsProgram). seals marks the functions bodySeals
+	// reports and drops those bodyKeeps refuses, from the bodies each name
+	// has been bound to and the names each body has (noteBody). keepBodies
+	// holds oneBodyKeeps' answers and keptOf how many of a name's bodies
+	// bodyKeeps has read. namedIn holds the bodies whose text holds each
+	// name, newBodies those not in it yet, and reach reachOf's answers.
+	lineFuncs    map[string]bool
+	bound        map[execEdge]bool
+	bodiesOf     map[string][]*syntax.Stmt
+	namesOf      map[*syntax.Stmt][]string
+	seals, drops bodyMarks
+	keepBodies   map[*syntax.Stmt]bool
+	keptOf       map[string]int
+	namedIn      map[string][]*syntax.Stmt
+	newBodies    []*syntax.Stmt
+	reach        map[string]*bodyMarks
 
 	funcFed     map[*syntax.Stmt]bool
 	funcFedWith map[fedMemo]*fedWalk
 	fedStack    []*fedWalk
 	posWrites   map[fedMemo]bool
+	passedTo    map[string]bool
+	// swept holds, for each statement swept in a function body or a loop
+	// (repeats above 0), the nodes in its own words the sweep acts on,
+	// shared with every probe. Other statements are seldom walked twice, so
+	// keeping theirs would only cost memory.
+	swept       sweptNodes
+	repeats     int
 	posMentions map[*syntax.Stmt]bool
 	// setWords: a set the walk followed replaced the positional
 	// parameters with its words (setPositional).
@@ -442,8 +461,9 @@ func (c *classifier) handOn(words []arg) bool {
 }
 
 // copy, child and remoteCopy build a new scope from sc and charge the step
-// budget for every name the copy holds, so a line can't buy a large copy
-// with every pipeline stage, subshell or substitution it opens. Once the
+// budget for every name copied, so a line can't buy a large copy with every
+// pipeline stage, subshell or substitution it opens. The variables are
+// copied, and charged, only when one side changes them (ownVars). Once the
 // budget trips they return an empty scope that resolves nothing: the
 // result is discarded then, and the empty scope keeps the rest of the walk
 // from copying anything.
@@ -451,25 +471,34 @@ func (c *classifier) copy(sc *scope) *scope {
 	if !c.chargeCopy(sc) {
 		return sc.spent()
 	}
-	return sc.clone()
+	n := sc.clone()
+	n.meter = c
+	return n
 }
 
 func (c *classifier) child(sc *scope) *scope {
 	if !c.chargeCopy(sc) {
 		return sc.spent()
 	}
-	return sc.childScope()
+	n := sc.childScope()
+	n.meter = c
+	return n
 }
 
 func (c *classifier) remoteCopy(sc *scope) *scope {
 	if !c.chargeCopy(sc) {
 		return sc.spent()
 	}
-	return sc.remoteScope()
+	n := sc.remoteScope()
+	n.meter = c
+	return n
 }
 
 func (c *classifier) chargeCopy(sc *scope) bool {
-	return c.charge(1 + len(sc.vars) + len(sc.aliases) + len(sc.gitCfg) + len(sc.exported))
+	if sc.meter == nil {
+		sc.meter = c
+	}
+	return c.charge(1 + len(sc.aliases) + len(sc.gitCfg) + len(sc.exported))
 }
 
 // grow counts n bytes the walk adds to a word already holding cur bytes
@@ -829,6 +858,10 @@ type scope struct {
 	// physical: the line set the shell's physical option, so a cd goes up
 	// from where a link leads without -P too.
 	physical bool
+	// varsShared: another scope holds the same vars and maybe, so a change
+	// to either copies them first (ownVars), charged to meter.
+	varsShared bool
+	meter      *classifier
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -843,8 +876,7 @@ func (s *scope) setVar(name, v string) {
 		s.unsetVar(name)
 		return
 	}
-	s.vars[name] = v
-	delete(s.maybe, name)
+	s.holdVar(name, v)
 	if s.written != nil {
 		s.written[name] = true
 	}
@@ -853,12 +885,51 @@ func (s *scope) setVar(name, v string) {
 
 // unsetVar forgets name's value: it is assigned, but not to a known value.
 func (s *scope) unsetVar(name string) {
-	delete(s.vars, name)
-	delete(s.maybe, name)
+	s.dropVar(name)
 	if s.written != nil {
 		s.written[name] = true
 	}
 	s.noteWrite(name)
+}
+
+// holdVar and dropVar change vars alone, for a caller that isn't an
+// assignment in s (a command's own prefix) or notes it another way.
+func (s *scope) holdVar(name, v string) {
+	s.ownVars()
+	s.vars[name] = v
+	delete(s.maybe, name)
+}
+
+func (s *scope) dropVar(name string) {
+	_, held := s.vars[name]
+	if !held && !s.maybe[name] {
+		return
+	}
+	s.ownVars()
+	delete(s.vars, name)
+	delete(s.maybe, name)
+}
+
+// ownVars gives s a vars and maybe of its own before a change to either. A
+// copy shares both with the scope it was made from until one of the two
+// changes them, since most copies (the environment of a plain command)
+// never do. The copy is charged here, to the classifier that made it.
+func (s *scope) ownVars() {
+	if !s.varsShared {
+		return
+	}
+	s.varsShared = false
+	if s.meter != nil && !s.meter.charge(len(s.vars)) {
+		// Past the budget the walk's result is discarded (spent).
+		s.vars, s.maybe = map[string]string{}, nil
+		return
+	}
+	s.vars, s.maybe = maps.Clone(s.vars), maps.Clone(s.maybe)
+}
+
+// resetVars replaces every variable s holds with vars.
+func (s *scope) resetVars(vars map[string]string) {
+	s.vars, s.maybe, s.varsShared = vars, nil, false
 }
 
 // noteWrite is where every write to a variable is seen: an assignment,
@@ -1016,11 +1087,17 @@ func newScope(cwd string) *scope {
 // parent's aliases don't reach a new process.
 func (s *scope) childScope() *scope {
 	n := s.clone()
-	n.vars = map[string]string{}
+	n.resetVars(map[string]string{})
 	n.posFrom, n.posMay = 0, nil // a new shell gets its own positional parameters
-	for k, v := range s.vars {
-		if s.exported[k] {
+	for k := range s.exported {
+		if v, ok := s.vars[k]; ok {
 			n.vars[k] = v
+		}
+		if s.maybe[k] {
+			if n.maybe == nil {
+				n.maybe = map[string]bool{}
+			}
+			n.maybe[k] = true
 		}
 	}
 	n.aliases = map[string]*alias{}
@@ -1084,12 +1161,16 @@ func (s *scope) spent() *scope {
 // clone returns a scope for a subshell: changes in it don't leak back.
 // Callers go through classifier.copy, which charges the budget for it.
 func (s *scope) clone() *scope {
+	s.varsShared = true // until either changes them (ownVars)
 	n := &scope{
-		vars:     make(map[string]string, len(s.vars)),
+		vars:       s.vars,
+		maybe:      s.maybe,
+		varsShared: true,
+		meter:      s.meter,
+
 		broken:   s.broken,
 		sealed:   s.sealed,
 		drops:    s.drops,
-		maybe:    maps.Clone(s.maybe),
 		aliases:  make(map[string]*alias, len(s.aliases)),
 		dir:      s.dir,
 		dirKnown: s.dirKnown,
@@ -1128,9 +1209,6 @@ func (s *scope) clone() *scope {
 	for k := range s.exported {
 		n.exported[k] = true
 	}
-	for k, v := range s.vars {
-		n.vars[k] = v
-	}
 	for k, v := range s.aliases {
 		n.aliases[k] = v
 	}
@@ -1156,8 +1234,7 @@ func (s *scope) breakVars() {
 	losePositional(s)
 	s.broken = true
 	s.drops++
-	s.maybe = nil
-	s.vars = map[string]string{}
+	s.resetVars(map[string]string{})
 }
 
 // samePositional reports a and b holding the same positional parameters,
@@ -1288,8 +1365,7 @@ func (s *scope) breakOthers() {
 	from := s.posFrom
 	s.broken = true
 	s.drops++
-	s.maybe = nil
-	s.vars = kept
+	s.resetVars(kept)
 	s.posFrom = from
 }
 
@@ -1354,9 +1430,10 @@ func (s *scope) mayRun(walk func()) {
 // unsettle adds names to maybe.
 func (s *scope) unsettle(names map[string]bool) {
 	for name := range names {
-		if _, ok := s.vars[name]; !ok || isPositionalVar(name) {
+		if _, ok := s.vars[name]; !ok || isPositionalVar(name) || s.maybe[name] {
 			continue
 		}
+		s.ownVars()
 		if s.maybe == nil {
 			s.maybe = map[string]bool{}
 		}
@@ -2022,7 +2099,9 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 			// are probed in the body alone, not in the text around it.
 			outerMay, outerSeen := c.lostMay, c.lostMaySeen
 			c.lostMay, c.lostMaySeen = nil, nil
+			c.repeats++
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
+			c.repeats--
 			may := c.lostMay
 			c.lostMay, c.lostMaySeen = outerMay, outerSeen
 			if len(may) > 0 && !c.probing {
@@ -2035,8 +2114,9 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 				c.funcPWD = true
 			}
 			for _, n := range names {
-				c.bindFunc(n, cmd.Body)
+				c.bindFunc(n, cmd.Body, sc)
 			}
+			c.runsByItself(names, cmd.Body, sc)
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
@@ -2195,6 +2275,8 @@ func (c *classifier) loop(sc *scope, body func(*scope)) {
 	entry := c.copy(sc)
 	probe := c.copy(sc)
 	probe.written = map[string]bool{}
+	c.repeats++
+	defer func() { c.repeats-- }()
 	body(probe)
 	forgetChanges(sc, entry, probe)
 	outer := sc.written
@@ -2282,8 +2364,7 @@ func forgetChanges(dst, entry, after *scope) {
 		dst.addPositional(after)
 	}
 	for name := range after.written {
-		delete(dst.vars, name)
-		delete(dst.maybe, name)
+		dst.dropVar(name)
 	}
 	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
 		dst.dirKnown = false
@@ -2373,7 +2454,7 @@ func (c *classifier) itemsText(wi *syntax.WordIter, sc *scope) string {
 // later uses in the body.
 func (c *classifier) funcScope(sc *scope) *scope {
 	n := c.copy(sc)
-	n.vars, n.maybe = map[string]string{}, nil
+	n.resetVars(map[string]string{})
 	n.broken, n.sealed = false, false
 	// A call binds the body's own positional parameters, so the words a
 	// set before the definition may have bound aren't what the body reads.
@@ -2800,12 +2881,7 @@ func plainPrintfFormat(format string) bool {
 // commands read what procSubstInput gives them.
 func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	visit := func(n syntax.Node) bool {
-		if c.tripped || !c.step() {
-			return false
-		}
 		switch x := n.(type) {
-		case *syntax.Stmt:
-			return x == s
 		case *syntax.CmdSubst:
 			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
@@ -2896,7 +2972,50 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string, in 
 		}
 		return true
 	}
-	syntax.Walk(s, visit)
+	if nodes, ok := c.swept[s]; ok {
+		for _, n := range nodes {
+			if c.tripped || !c.step() {
+				return
+			}
+			visit(n)
+		}
+		return
+	}
+	var nodes []syntax.Node
+	syntax.Walk(s, func(n syntax.Node) bool {
+		if c.tripped || !c.step() {
+			return false
+		}
+		if x, ok := n.(*syntax.Stmt); ok {
+			return x == s
+		}
+		if sweeps(n) {
+			nodes = append(nodes, n)
+			return visit(n)
+		}
+		return true
+	})
+	if c.tripped || c.repeats == 0 {
+		return
+	}
+	if c.swept == nil {
+		c.swept = sweptNodes{}
+	}
+	c.swept[s] = nodes
+}
+
+type sweptNodes map[*syntax.Stmt][]syntax.Node
+
+// sweeps reports a node of a kind sweep's visit acts on. A statement is
+// read in full once: a body walked again, for a call or in a probe, has
+// only these visited again (classifier.swept).
+func sweeps(n syntax.Node) bool {
+	switch n.(type) {
+	case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ParamExp, *syntax.Assign, *syntax.ArithmExp,
+		*syntax.ArithmCmd, *syntax.LetClause, *syntax.CStyleLoop, *syntax.TestClause:
+		return true
+	}
+	return false
 }
 
 // arith reads an arithmetic expression. It sets ifsSet for one that may

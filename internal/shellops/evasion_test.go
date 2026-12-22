@@ -389,6 +389,79 @@ func TestAttributedAssignmentsAfterAProgram(t *testing.T) {
 	})
 }
 
+// What a call does to the variables follows the functions it reaches as
+// they stand then: one defined, or defined again, after an earlier call
+// counts, and so does a body a later definition may not have replaced.
+func TestVariablesAfterAFunctionDefinedAgain(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "callee", cmd: `g() { ls; }; f() { g; }; f; g() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "callee of a callee", cmd: `h() { ls; }; g() { h; }; f() { g; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "a program's name", cmd: `f() { ls; }; f; eval 'ls() { X=gh; }'; X=foo; f; "$X" y 1`, want: all},
+		{name: "reference", cmd: `g() { ls; }; f() { g; }; f; g() { declare -gn X=Y; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference defined later", cmd: `f() { g; }; f; g() { declare -gn X=Y; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "may be defined again", cmd: `g() { X=gh; }; [ -f x ] && g() { ls; }; X=foo; g; "$X" y 1`, want: all},
+		{name: "defined again in a subshell", cmd: `g() { X=gh; }; ( g() { ls; } ); X=foo; g; "$X" y 1`, want: all},
+		{name: "reference may be defined again", cmd: `g() { declare -gn X=Y; }; [ -f x ] && g() { read Q; }; g; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "mutual calls", cmd: `f() { g; }; g() { f; h; }; h() { ls; }; f; h() { X=gh; }; X=foo; f; "$X" y 1`, want: all},
+		{name: "called before and after", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { X=gh; }; g; "$X" y 1`, want: all},
+		{name: "defined again in a branch", cmd: `X=foo; f() { :; }; g() { f; }; g; [ -n "$S" ] && f() { X=gh; }; g; "$X" y 1`, want: all},
+		{name: "defined again in the loop", cmd: `f() { :; }; g() { f; }; for i in 1 2; do X=foo; g; "$X" y 1; f() { X=gh; }; done`, want: all},
+		{name: "defined again by a function", cmd: `X=foo; f() { :; }; g() { f; }; h() { f() { X=gh; }; }; g; h; g; "$X" y 1`, want: all},
+		{name: "read", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { read X; }; g; "$X" y 1`, want: all},
+		{name: "printf -v", cmd: `X=foo; f() { :; }; g() { f; }; g; f() { printf -v X gh; }; g; "$X" y 1`, want: all},
+		{name: "eval of it", cmd: `X=true; f() { :; }; g() { f; }; g; f() { X='gh pr merge 1'; }; g; eval "$X"`, want: all},
+		{name: "sh -c of it", cmd: `X=true; f() { :; }; g() { f; }; g; f() { X='gh pr merge 1'; }; g; sh -c "$X"`, want: all},
+		{name: "alias", cmd: `X=foo; g() { ls; }; g; alias ls='X=gh'; eval 'g() { ls; }'; g; "$X" y 1`, want: all},
+		// The words of a call reach what a callee runs now.
+		{name: "callee runs its word", cmd: `g() { echo "$1"; }; f() { g "$1"; }; f gh; g() { "$1" pr merge 1; }; f gh`, want: all},
+		{name: "variable a new callee reads", cmd: `g() { echo x; }; f() { g y; }; X=foo; f y; g() { "$X" pr merge 1; }; X=gh; f y`, want: all},
+		// One defined again with a body that can't assign keeps them.
+		{name: "still keeps", cmd: `g() { ls; }; f() { g; }; f; g() { git status; }; X=gh; f; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// zsh runs an anonymous function where it stands, and one named for a trap
+// (TRAPDEBUG) whenever the trap fires.
+func TestVariablesAfterAFunctionThatRunsByItself(t *testing.T) {
+	runCases(t, []tcase{
+		{name: "anonymous", cmd: `X=foo; () { X=gh; }; ls; "$X" y 1`, want: all},
+		{name: "anonymous, function keyword", cmd: `X=foo; function { X=gh; }; ls; "$X" y 1`, want: all},
+		{name: "trap function", cmd: `TRAPDEBUG() { X=gh; }; X=foo; ls; "$X" y 1`, want: all},
+		{name: "trap function in a function", cmd: `f() { TRAPDEBUG() { X=gh; }; }; f; X=foo; ls; "$X" y 1`, want: all},
+		// Inside another function, it counts as that one's own commands.
+		{name: "anonymous in a function", cmd: `X=foo; f() { () { X=gh; }; }; f; "$X" y 1`, want: all},
+		{name: "reference in an anonymous one in a function", cmd: `f() { () { declare -gn X=Y; }; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference three deep", cmd: `f() { () { () { declare -gn X=Y; }; }; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "reference in a function defined and called in one", cmd: `f() { h() { declare -gn X=Y; }; h; }; f; X=foo; Y=gh; "$X" y 1`, want: all},
+		{name: "function defined and called in one", cmd: `X=foo; f() { h() { X=gh; }; h; }; f; "$X" y 1`, want: all},
+		{name: "trap function in an anonymous one", cmd: `() { TRAPDEBUG() { X=gh; }; }; X=foo; ls; "$X" y 1`, want: all},
+		// One that can't assign keeps them.
+		{name: "anonymous, only a program", cmd: `X=gh; () { ls; }; $X pr merge 1`, want: "pr-merge"},
+		{name: "trap function, only a program", cmd: `TRAPINT() { ls; }; X=gh; ls; $X pr merge 1`, want: "pr-merge"},
+	})
+}
+
+// A builtin of a zsh module that isn't loaded by default runs in the shell
+// once it is, and may write a variable. The module may have been loaded
+// before the line.
+func TestVariablesAfterAModuleBuiltin(t *testing.T) {
+	var cases []tcase
+	for _, cmd := range []string{
+		"strftime -s X %s", "zstat -A X f", "sysread X", "sysopen -u X f", "syserror -e X", "zsystem flock -f X f",
+		"zselect -A X -r 0", "pcre_match -v X a", "ztcp h 80", "zsocket f", "zpty -r p X", "zcurses input w X",
+		"zgetattr f a X", "zlistattr f X", "zgdbmpath X", "zftp params",
+	} {
+		cases = append(cases, tcase{name: cmd, cmd: `X=foo; ` + cmd + `; "$X" y 1`, want: all})
+	}
+	cases = append(cases,
+		// The builtin itself reads as before, and an assignment after it
+		// holds.
+		tcase{name: "alone", cmd: `strftime %s 1`, want: ""},
+		tcase{name: "assigned after", cmd: `strftime -s Y %s; X=gh; $X pr merge 1`, want: "pr-merge"},
+	)
+	runCases(t, cases)
+}
+
 // TestUnknownValueInArithmeticOrNameSlot covers a value the walker doesn't
 // know reaching a slot bash evaluates as arithmetic or as a variable name
 // with a subscript. The value can carry a($(cmd)) whatever the line looks
