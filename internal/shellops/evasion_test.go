@@ -221,9 +221,8 @@ func TestWordListsStayLinear(t *testing.T) {
 		{"run-time words through env -S, full size", rewrittenInput("env -S", 150<<10, 30000, false)},
 		{"run-time words through ssh, full size", rewrittenInput("ssh h", 150<<10, 30000, false)},
 		{"run-time words through an alias, full size", rewrittenInput("", 150<<10, 30000, true)},
-		// Past about 1500 uses the walk stops at the budget having
-		// allocated about 55 MB; 1000 uses keep a quarter of the bound
-		// spare.
+		// From about 1000 uses on the walk stops at the budget, having
+		// allocated about 55 MB.
 		{"run-time words beside a large alias", largeAliasInput(1000, "$V")},
 		// An alias whose value ends in a blank expands the next word too:
 		// each word in the chain appends the alias's value again.

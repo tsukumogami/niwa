@@ -2258,8 +2258,9 @@ far can, as a later definition may not have run. So
 D=$1; rm -f "$D"; }; f x; f .claude/settings.json`. A command name is taken
 as the program, so a function of that name inherited from the environment
 isn't seen. Any other command, such as `read`, `unset`, `mapfile`, `kill`,
-`wait`, a zsh module's builtin (`strftime`, `sysread`) or a function that
-assigns, makes the variables assigned before it unknown, and
+`wait`, a zsh module's builtin (`strftime`, `sysread`), `stat` with `-A` or
+`-H` (or an option known only at run time), which zsh's own `stat` assigns
+through, or a function that assigns, makes the variables assigned before it unknown, and
 one assigned after it holds its value again. zsh's anonymous functions run
 where they stand, so one that assigns does the same. After `eval`,
 `source`, a `trap`, a nameref, a command whose name is known only at run

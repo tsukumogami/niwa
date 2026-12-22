@@ -2,6 +2,8 @@ package shellops
 
 import (
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // The shells' builtins. A builtin runs inside the shell, so what it does
@@ -94,11 +96,86 @@ var unmodelledBuiltins = opts(
 // and the module's own). They read as ordinary command words, as loading a
 // module is unresolved, but one may have been loaded before the line, so
 // they don't count as programs (runsProgram). zsh/stat's stat is left out:
-// it is far more often the program.
+// it is far more often the program, so its words decide (statAssigns).
+// zsh/files' names (chmod, rm, sync, ...) are programs' too, but none of
+// those builtins writes a variable.
 var moduleBuiltins = opts(
-	"strftime", "zstat", "sysopen", "sysread", "syserror", "zsystem", "zselect", "pcre_match", "ztcp",
-	"zsocket", "zpty", "zcurses", "zgetattr", "zlistattr", "ztie", "zgdbmpath", "zftp",
+	"strftime", "zstat", "sysopen", "sysread", "syswrite", "syserror", "zsystem", "zselect", "pcre_match",
+	"ztcp", "zsocket", "zpty", "zcurses", "zgetattr", "zlistattr", "ztie", "zuntie", "zgdbmpath", "zftp",
 )
+
+// statAssigns reports words after stat under which zsh/stat's builtin
+// writes a variable: -A array or -H hash among its options, or a word known
+// only at run time where an option may stand. The options are read as the
+// builtin reads them: a word starting with - is letters, f and F take the
+// rest of the word or the next one (f a descriptor's number), a word
+// starting with + names an element, and any other word, or one starting
+// with --, ends them. A letter the builtin doesn't have, as in stat -c %s,
+// is an error that writes nothing.
+func statAssigns(words []arg) bool {
+next:
+	for i := 0; i < len(words); i++ {
+		v := words[i].val
+		if !words[i].literal && (v == "" || strings.Contains("+*?[{"+NonLiteral, v[:1])) {
+			return true
+		}
+		if v == "" || v[0] != '-' && v[0] != '+' {
+			return false
+		}
+		if v[0] == '+' {
+			continue
+		}
+		if len(v) == 1 || v[1] == '-' || v[1] == '+' {
+			return false
+		}
+		for j := 1; j < len(v); j++ {
+			switch v[j] {
+			case 'A', 'H', NonLiteral[0]:
+				return true
+			case 'f', 'F':
+				value := arg{val: v[j+1:], literal: words[i].literal}
+				if value.val == "" {
+					i++
+					if i == len(words) {
+						return false
+					}
+					value = words[i]
+				}
+				if !value.literal {
+					return true
+				}
+				if v[j] == 'f' && !isDigits(value.val) {
+					return false
+				}
+				continue next
+			case 'g', 'n', 'N', 'o', 'l', 'L', 't', 'T', 'r', 's':
+			default:
+				return false
+			}
+		}
+	}
+	return false
+}
+
+// textArgs gives a call's words from its text alone: one holding anything
+// but literal text is known only at run time, after what literal text it
+// starts with.
+func textArgs(words []*syntax.Word) []arg {
+	args := make([]arg, 0, len(words))
+	for _, w := range words {
+		v, ok := formatWord(w)
+		if !ok {
+			v = NonLiteral
+			if len(w.Parts) > 0 {
+				if l, lit := w.Parts[0].(*syntax.Lit); lit {
+					v = l.Value + NonLiteral
+				}
+			}
+		}
+		args = append(args, arg{val: v, literal: ok})
+	}
+	return args
+}
 
 // knownBuiltin reports a name that is a bash or zsh builtin.
 func knownBuiltin(name string) bool {

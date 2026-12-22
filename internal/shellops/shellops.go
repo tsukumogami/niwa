@@ -677,6 +677,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 // uses it for a sub-call's classifier and for the second walk, so both
 // take the same fields.
 func (c *classifier) inherit(from *classifier) {
+	c.parsers = from.parsers
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp

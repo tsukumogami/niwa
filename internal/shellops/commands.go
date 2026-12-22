@@ -312,9 +312,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 		// A call in a body being walked is one that body makes, read at
 		// its own calls once the line has defined what it reaches.
-		for _, f := range c.defining {
-			c.addFuncCall(f, fn[0].val)
-		}
+		c.addFuncCall(fn[0].val)
 		if c.funcNames[fn[0].val] {
 			c.feedFunc(fn[0].val, sc, depth, via, in, fn[1:])
 			sc.dirKnown = false
@@ -476,11 +474,67 @@ func moveRank(why string) int {
 	return 0
 }
 
+// funcBody is what the bodies one definition's names are given, in one place
+// (inside outer), call. A call in a body is a call every body around it makes
+// too, but is recorded in the innermost alone, and found through outer: a
+// record in each would cost the square of the depth.
+type funcBody struct {
+	names []string
+	outer *funcBody
+	calls map[string]bool
+	// why is the strongest reason a call in the body raised, which every
+	// body around it holds at least.
+	why string
+}
+
+// bodyKey names a funcBody: the body around it and its names, joined.
+type bodyKey struct {
+	outer *funcBody
+	names string
+}
+
+// bodyOf returns the funcBody of a definition of names in the body being
+// walked. A function with no name is called by none, so its calls are those
+// of the body around it.
+func (c *classifier) bodyOf(names []string) *funcBody {
+	if len(names) == 0 {
+		return c.defining
+	}
+	key := bodyKey{outer: c.defining, names: strings.Join(names, " ")}
+	b := c.bodyCalls[key]
+	if b == nil {
+		if c.bodyCalls == nil {
+			c.bodyCalls = map[bodyKey]*funcBody{}
+		}
+		b = &funcBody{names: names, outer: c.defining}
+		c.bodyCalls[key] = b
+	}
+	return b
+}
+
+// raiseBody carries why, the reason of a call in b, to b's names and to
+// those of the bodies around it that don't hold it yet.
+func (c *classifier) raiseBody(b *funcBody, why string) {
+	for _, f := range raised(nil, b, why) {
+		c.raiseReach(f, why)
+	}
+}
+
+// raised appends to names those of b and the bodies around it that hold a
+// weaker reason than why, and has each hold it.
+func raised(names []string, b *funcBody, why string) []string {
+	for ; b != nil && moveRank(why) > moveRank(b.why); b = b.outer {
+		b.why = why
+		names = append(names, b.names...)
+	}
+	return names
+}
+
 // raiseReach records that a call to f leaves the caller's directory
 // unfollowed for why, and carries the reason to every function that
 // reaches f through calls, while it is stronger than what each holds. A
-// name's reason only rises, and there are two reasons, so each call edge is
-// crossed at most twice over the whole line.
+// reason only rises, and there are two reasons, so each call and each body
+// is crossed at most twice over the whole line.
 func (c *classifier) raiseReach(f, why string) {
 	work := []string{f}
 	for len(work) > 0 {
@@ -494,8 +548,8 @@ func (c *classifier) raiseReach(f, why string) {
 		if !c.funcNames[g] {
 			continue
 		}
-		for p := range c.funcCallers[g] {
-			work = append(work, p)
+		for _, b := range c.funcCallers[g] {
+			work = raised(work, b, why)
 		}
 	}
 }
@@ -506,22 +560,20 @@ func (c *classifier) funcMoved(f, why string) {
 	c.raiseReach(f, why)
 }
 
-// addFuncCall records that the body of the function f, being walked, calls
+// addFuncCall records that the function body being walked, if one is, calls
 // the command name g.
-func (c *classifier) addFuncCall(f, g string) {
-	if c.funcCalls[f][g] {
+func (c *classifier) addFuncCall(g string) {
+	b := c.defining
+	if b == nil || b.calls[g] {
 		return
 	}
-	if c.funcCalls[f] == nil {
-		c.funcCalls[f] = map[string]bool{}
+	if b.calls == nil {
+		b.calls = map[string]bool{}
 	}
-	c.funcCalls[f][g] = true
-	if c.funcCallers[g] == nil {
-		c.funcCallers[g] = map[string]bool{}
-	}
-	c.funcCallers[g][f] = true
+	b.calls[g] = true
+	c.funcCallers[g] = append(c.funcCallers[g], b)
 	if c.funcNames[g] && c.funcReach[g] != "" {
-		c.raiseReach(f, c.funcReach[g])
+		c.raiseBody(b, c.funcReach[g])
 	}
 }
 
@@ -1167,8 +1219,8 @@ func (c *classifier) defineFunc(f string) {
 	}
 	c.funcNames[f] = true
 	if why := c.funcReach[f]; why != "" {
-		for p := range c.funcCallers[f] {
-			c.raiseReach(p, why)
+		for _, b := range c.funcCallers[f] {
+			c.raiseBody(b, why)
 		}
 	}
 }
@@ -1662,7 +1714,7 @@ func (c *classifier) keepsVars(argv []arg, sc *scope) bool {
 	if _, alias := sc.aliases[name]; !alias && c.funcNames[name] {
 		return c.bodyKeeps(name, sc)
 	}
-	return c.runsProgram(name, sc)
+	return c.runsProgram(name, sc) && (name != "stat" || !statAssigns(own[1:]))
 }
 
 // bodyKeeps reports a function the line defines none of whose bodies can
@@ -1771,6 +1823,10 @@ func (c *classifier) textKeeps(body *syntax.Stmt, sc *scope) bool {
 				}
 				return keeps
 			}
+			if name == "stat" {
+				// keepsVars reads its options, quoted ones too.
+				argv = append(argv[:at+1], textArgs(x.Args[at+1:])...)
+			}
 			if name == "printf" || foldName(name) == "printf" {
 				if at+1 >= len(x.Args) {
 					keeps = false
@@ -1850,25 +1906,34 @@ func (c *classifier) runsProgram(name string, sc *scope) bool {
 	return !alias
 }
 
-// noteLineFuncs adds the names of the functions f defines anywhere, in any
-// body or substitution, to lineFuncs.
-func (c *classifier) noteLineFuncs(f *syntax.File) {
+// noteText reads f, a text about to be walked, for what counts wherever it
+// stands, in any body or substitution: it adds the names of the functions f
+// defines to lineFuncs, and what its declarations do to later assignments to
+// facts, if not nil (noteDecl, noteFixed).
+func (c *classifier) noteText(f *syntax.File, facts *lineFacts) {
+	var fixed []string
 	syntax.Walk(f, func(n syntax.Node) bool {
-		d, ok := n.(*syntax.FuncDecl)
-		if !ok {
-			return true
-		}
-		if c.lineFuncs == nil {
-			c.lineFuncs = map[string]bool{}
-		}
-		if d.Name != nil {
-			c.lineFuncs[d.Name.Value] = true
-		}
-		for _, name := range d.Names {
-			c.lineFuncs[name.Value] = true
+		switch d := n.(type) {
+		case *syntax.DeclClause:
+			if facts != nil {
+				fixed = append(fixed, facts.noteDecl(d)...)
+			}
+		case *syntax.FuncDecl:
+			if c.lineFuncs == nil {
+				c.lineFuncs = map[string]bool{}
+			}
+			if d.Name != nil {
+				c.lineFuncs[d.Name.Value] = true
+			}
+			for _, name := range d.Names {
+				c.lineFuncs[name.Value] = true
+			}
 		}
 		return true
 	})
+	if facts != nil {
+		facts.noteFixed(f, fixed)
+	}
 }
 
 // sealNames are the commands that may change any variable, or how a later
@@ -3339,7 +3404,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
+	c.cmds = push(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Globbed: globbed(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0, Rewritable: c.rewritable})
 	c.inFirst = false
 	for _, a := range argv {
 		// A qualifier chooses matches by what they are or lead to, and its
@@ -4252,7 +4317,7 @@ func (c *classifier) globCouldBeScript(pattern string) bool {
 }
 
 // contentWritten reports a path whose content the line produces
-// (contentWrites: a redirection, tee, dd of=, an in-place edit, a copy of
+// (a content write: a redirection, tee, dd of=, an in-place edit, a copy of
 // such a file, or a copy, move or link of any file onto a listed script's
 // name: ontoListed). The writes are those walked so far, and the maps are
 // never reset: a text is walked once as zsh and once as bash, and the
@@ -7594,8 +7659,8 @@ func cpLinks(rest []arg) bool {
 }
 
 // writer records the literal targets of a write-capable command. Every
-// target goes to writes; a target whose content the command produces goes
-// to contentWrites too (tee, dd of=, and a cp, install, mv or ln whose
+// target goes to writes; a target whose content the command produces is a
+// content write too (tee, dd of=, and a cp, install, mv or ln whose
 // source is content the line made: see contentSource).
 func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	if name, ok := gnuWriterNames[base]; ok {
@@ -7904,8 +7969,8 @@ func (c *classifier) copiedContent(base string, operands []arg, target string, t
 		if !c.contentSource(s, sc) {
 			continue
 		}
-		// The write targets are already in writes; these go to
-		// contentWrites only, so the joined name isn't reported as one.
+		// The write targets are already in writes; these are noted as
+		// content writes only, so the joined name isn't reported as one.
 		if !targetSet {
 			c.noteContent(dest, sc, via)
 		}
@@ -7947,7 +8012,7 @@ func (c *classifier) contentSource(s arg, sc *scope) bool {
 	case s.procSubst:
 		return true
 	case !s.literal:
-		return len(c.contentWrites) > 0
+		return c.madeContent
 	case s.val == "/dev/stdin" || isFdPath(s.val):
 		return true
 	}
@@ -7971,7 +8036,7 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 		// is .claude/settings.json): the shell writes what it matches.
 		c.redirectGlobs = append(c.redirectGlobs, WriteTarget{Path: mustMatch(xp), Dir: dir, Via: via})
 	}
-	c.writes = append(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
+	c.writes = push(c.writes, WriteTarget{Path: p, Dir: dir, Via: via, Removes: c.removing, elsewhere: c.probing && sc.elsewhere, ownName: own})
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
 		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via, Removes: c.removing, ownName: own})
 	}
@@ -7991,9 +8056,8 @@ func (c *classifier) noteContent(p string, sc *scope, via string) {
 	if p == "" {
 		return
 	}
-	w := WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via}
-	c.contentWrites = append(c.contentWrites, w)
-	c.indexContent(w)
+	c.madeContent = true
+	c.indexContent(WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
 }
 
 // noteContentBase records a file named base, in a directory known only at
@@ -8003,9 +8067,8 @@ func (c *classifier) noteContentBase(base, via string) {
 	if base == "" || base == "." || base == ".." {
 		return
 	}
-	w := WriteTarget{Path: base, Via: via}
-	c.contentWrites = append(c.contentWrites, w)
-	c.indexContent(w)
+	c.madeContent = true
+	c.indexContent(WriteTarget{Path: base, Via: via})
 }
 
 // gofmt rewrites its operands in place under -w; without it, it only
