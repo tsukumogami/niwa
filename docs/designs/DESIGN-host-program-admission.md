@@ -326,8 +326,8 @@ macOS, `/usr/bin/zenity` or else `/usr/bin/kdialog` on Linux. The program and
 the folders above it must belong to root and be writable by nobody else. The
 question is a fixed text. What comes from the program is passed as plain text
 with control characters removed. "No" is the default button. Anything but a
-clear yes within two minutes is a no or an error, and the answer then gives the
-terminal command.
+clear yes within two minutes leaves the program as it was. Only a no, or closing
+the window, holds back the next one for a day.
 
 #### Alternatives Considered
 
@@ -414,14 +414,8 @@ package hostprogram
 type Request struct {
     Placed        attribution.Attribution // today's placement of this caller
     Caller        Caller                  // Parent for the command, Self for the library
-    Hosts         HostedSessions          // nil until sessions can be registered
     Own           bool                    // the caller says the request is its own
     AsksAuthority bool                    // it names an authority, a level or a pass-on right
-}
-
-// HostedSessions says whether a process hosts live sessions.
-type HostedSessions interface {
-    HostsLive(pid int, start uint64) (bool, error)
 }
 
 type Decision struct {
@@ -450,19 +444,21 @@ func Decide(ctx context.Context, r Request) Decision
    a session's. A key that matches none is refused when no agent is above the
    caller. With an agent above, dispatch does what it does today: the launch
    goes ahead and holds nothing. "Where a key is looked up" below says who the
-   refusal reaches.
+   refusal reaches. With no agent above, a key together with `Own` is refused
+   first.
 2. **An agent**, by a variable in the environment or a process above. The
    request has no standing, as today.
 3. **A process above that can't be read.** No admission is used.
-4. **The hosted-session rule.** If the record of hosted sessions says the
-   caller hosts live ones and the request doesn't say it's the program's own,
-   it's refused. It's refused too when that record can't be read.
-5. **An admission.** Recognised gives kind `person` with the program set.
-6. **Today's answer:** a person at a terminal, or unknown without one.
+4. **An admission.** A recognised script gives kind `person` with the program
+   set. A recognised app does too when `Own` is set. When it isn't, the
+   admission isn't used. A request that asks for authority is then refused with
+   `asker-not-named`, unless the caller has a terminal or the machine-wide
+   switch still lets it through.
+5. **Today's answer:** a person at a terminal, or unknown without one.
 
-Step 5 also runs for a caller that has a terminal, so that an app a person
-opened from one is still named in the records. There, a damaged store changes
-nothing: the caller is a person either way.
+Step 4 also runs for a caller that has a terminal, so that an app a person
+opened from one is still named in the records when it says who asks. There, a
+damaged store changes nothing: the caller is a person either way.
 
 **What it wraps.** `Decide` doesn't place callers itself. Each command hands it
 the placement it uses today: dispatch from `PlaceWithSessionRecord`, and
@@ -496,8 +492,21 @@ created, and passed to the authority cap, the pass-on check, the launch
 record, the lineage entry and the limit on permission modes. A recognised
 program takes the same path as a person at a terminal: the share for a session
 with no parent, both ceilings, no parent session, and no dispatcher whose mode
-could limit the launch's. `niwa dispatch` gains `--own-request`, which sets
-`Own`.
+could limit the launch's.
+
+**Saying who asks.** `niwa dispatch` and `niwa authority change` gain
+`--own-request`, which sets `Own`. An app that wants its admission used gives
+it, or passes on a session's key. The flag gives nothing by itself. An
+unadmitted program and a caller below an agent get what they get without it,
+and a person at a terminal never needs it. The flag and a key contradict each
+other, so with no agent above the caller, a request with both is refused with
+`asker-conflict`, before the key is looked up. Below an agent the flag is
+ignored, and the key decides as it does today.
+
+An app that says nobody is asking keeps today's answer. Launches that apps make
+now go on working after the app is admitted, with no authority, and an app
+never gets the person's default share by accident. No record of which programs
+host sessions is needed for this.
 
 **Reasons.** One word for each, the same in the command and the library:
 
@@ -506,24 +515,32 @@ could limit the launch's. `niwa dispatch` gains `--own-request`, which sets
 | `program-not-admitted` | no admission has this path | admit it, or start it with `niwa program start` if it's an admitted script |
 | `program-changed` | contents, or tsuku's record, differ from what was admitted | admit it again |
 | `program-unrecorded` | tsuku's record for the calling version is missing or can't be read | install it again, or update niwa |
-| `program-restart` | niwa can't tell which file is running | restart the app |
-| `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair |
-| `asker-not-named` | a program that hosts sessions didn't say who asks | the program has to say |
+| `program-restart` | niwa can't tell which file is running, or the app runs from a removed version or from the trash | restart the app |
+| `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair, and names `HOME` or `XDG_CONFIG_HOME` when that's the cause |
+| `asker-not-named` | an admitted app asks for authority, or changes one, and doesn't say who asks | the program has to say |
+| `asker-conflict` | no agent is above, and the request carries a session's key and says it's the program's own | the program has to say one |
+| `agent-above` | an agent's process or marks are above the caller, and it isn't identified as a session | start the program outside the agent's session |
 | `caller-key-unknown` | a key that matches no session in this workspace | a person opens a new terminal; a program asks in the session's own workspace, or corrects the key |
 | `caller-unplaced` | a process above can't be read (today's word) | start it another way |
 
 niwa sees only an interpreter when a script is run directly, so it can't tell
 an admitted script from another program there. The message names both steps.
 
-Admitting and starting use two of today's words and add five:
+Below an agent, a launch's own messages stay as they are today; `agent-above`
+is what `status`, `ask`, `admit` and `withdraw` answer there.
+
+Admitting and starting use two of today's words and add eight:
 
 | Word | When |
 |---|---|
-| `person-only` | admitting or withdrawing below an agent, or without a terminal (today's word) |
+| `person-only` | admitting or withdrawing without a terminal (today's word) |
 | `failed` | the log line or the store couldn't be written (today's word) |
 | `program-kind` | a file that can't be admitted; the message says which kind |
 | `program-name-taken` | another admission holds the name |
-| `window-unavailable` | no dialog program, no desktop, a window already open, a recent no, or an error |
+| `declined` | the person said no, now or in the last 24 hours |
+| `no-answer` | the window ran out after two minutes |
+| `window-busy` | a window is already open, or this program's last one ended without an answer a moment ago (one minute, or three when the program ended with its own window open) |
+| `window-unavailable` | no dialog program, no desktop, or an error |
 | `platform-unsupported` | niwa can't rely on its own running program here |
 | `program-start-unsafe` | the start already had children, is process 1, was given arguments, or couldn't seal the contents |
 
@@ -562,7 +579,9 @@ other executable is an app, unless it's one of these, which are refused with
 
 The guide lists them all.
 
-**Names and replacing.** A name has at most 64 characters. In the window, a
+**Names and replacing.** A name has at most 64 characters. For an app tsuku
+installed it's the tool's name, and otherwise it comes from the file's.
+`ask` takes no name, so an app can't suggest one. In the window, a
 taken name gets `-2`, `-3` and so on, and the dialog shows the result. Admitting
 a path that's on file, or another version of an app tsuku installed that has
 the same tool and place inside its folder, replaces that entry. The question
@@ -574,19 +593,47 @@ settled with the library's owner before they're built:
 
 ```go
 type ProgramState struct {
-    Admitted                bool
-    Name, Path, Kind        string
+    Admitted                 bool
+    Name, Path, Kind         string
     Reason, Message, Command string // set when it isn't admitted
+    WindowReason             string // why no window would open now, or empty
+    WindowAfter              time.Time // from when one would, when niwa knows
+    Warnings                 []string
 }
 
-func OwnAdmission(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
-func RequestAdmission(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
-func RequestWithdrawal(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
+type ProgramOptions struct {
+    NiwaPath string // the niwa program, for the command in Command
+}
+
+func ProgramStatus(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
+func AskToAdmit(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
+func AskToWithdraw(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
 ```
 
-`ProgramOptions` holds the path of the `niwa` program, which the terminal
-command in `Command` needs. The library's launch call will build a `Request`
-and call `Decide`. Its reserved reason, `program-not-admitted`, is the word
+- *Answers and errors.* Not admitted, declined and no window are answers: a
+  state with its reason, and no error. An error means the call couldn't finish.
+  It's the library's own error type, and it wraps the context's error when the
+  context ended.
+- *A withdrawal that couldn't be logged* succeeded, and says so in `Warnings`.
+- *Time.* When the context ends, a call closes its window and returns within
+  two seconds. That isn't a no.
+- *Side effects.* The calls write nothing to the process's output, and leave its
+  environment and working folder alone.
+
+`WindowReason` holds `agent-above`, `declined`, `window-busy` or
+`window-unavailable`, so an app can leave out a button that would do nothing.
+`status --json` has the same members.
+
+The library's launch call will build a `Request` and call `Decide` once, before
+it creates anything. Its authority request gets a member that says who asks,
+with three values. *Not said* is the zero value, and gives a session with no
+grants and the strict level, admitted or not. *The program itself* sets `Own`.
+*A session* carries its key. The command follows the same rule through its
+flag. The guide says that a withdrawal after that decision doesn't stop the
+session being made, and that the log can show an allowed launch whose session
+never ran.
+
+The library's reserved reason, `program-not-admitted`, is the word
 above, and its authority request stops being refused. The library can't
 recognise a call below a script, since its process doesn't run niwa's file. A
 program the script runs gets `program-not-admitted` from it, and the message
@@ -657,7 +704,9 @@ program first. A tsuku record is about 2 KB as a rule (measured), so 100
 admissions take about a fifth of the limit.
 
 The home comes from the system's user database. If `HOME` or `XDG_CONFIG_HOME`
-would put niwa's configuration elsewhere, no admission is used.
+would put niwa's configuration elsewhere, no admission is used. The message
+names the variable, and says that admissions can't be used while it's set that
+way.
 
 **tsuku's records.** At admission, niwa looks for a folder above the program
 that holds a `state.json`, with the program under `tools/<tool>-<version>/` or
@@ -688,10 +737,18 @@ letters, digits and `.`, `+`, `_`, `-` and `~`. One with any other character
 doesn't count, so a version can't change the meaning of an address that niwa
 compares.
 
+**An app that was updated while it runs.** Its version's folder, and tsuku's
+record of it, may be gone. The app isn't recognised then. But when the running
+file is no longer at its path, or tsuku still holds another version that
+counts, the reason is `program-restart` and not `program-unrecorded`. A file in
+the account's trash folder, or in a volume's, gets `program-restart` too, and
+neither `ask` nor `admit` takes it. This changes only the message.
+
 **The log.** `.niwa/programs/programs.log` under the account's home, mode 0600.
 One JSON object a line, with schema `niwa.programs.log/v1`: `time`, `event`
 (`launch`, `authority-change`, `start`, `admit`, `withdraw`), `program`,
-`path`, `person`, `asked`, `outcome` (`allowed` or the reason), and for a
+`path`, `person`, `asked`, `asker` (for an app `own-request`, which records what
+the program said and no more), `outcome` (`allowed` or the reason), and for a
 launch its `dispatch_id`. `asked` is cut at 512 bytes and `path` at 1,024, with
 a mark where something was cut. The guide says that `program` is what niwa was
 called as. A launch writes its line before anything is created,
@@ -702,7 +759,7 @@ written, the launch, change, start or admission is refused with `failed`; a
 withdrawal goes ahead and says so.
 
 The same folder, mode 0700, holds the held-back questions (`asked.json`: path
-or tool, admit or withdraw, and when the no was given) and two locks, one for
+or tool, admit or withdraw, why, and until when) and two locks, one for
 the store and one held while a window is open. If `asked.json` can't be read,
 no window opens and the terminal still works.
 
@@ -844,6 +901,20 @@ On Linux the dialog reads its settings from an empty folder niwa keeps in
 `.niwa/programs/`, so its look and its modules are the system's. It's told where
 the account's own display authority file is.
 
+niwa writes the hold before it opens a window, for three minutes, so that a
+program that ends early can't open another at once. When the window closes, the
+hold becomes 24 hours after a no, one minute after anything else but a yes, and
+nothing after a yes. A dialog program doesn't always tell the "No" button from
+closing the window, and both are the person's act, so both are a no.
+
+`niwa program ask` looks at its caller twice a second. When the caller has
+ended, or niwa gets a signal to stop, it closes the dialog and records nothing.
+It looks once more before it records a yes. In the library the window belongs
+to the app's own process. If that process ends, nobody reads the answer, and the
+dialog's own limit closes it within the two minutes. The dialog holds the
+window's lock too, so no other window opens before it's gone, and the hold of
+three minutes stays.
+
 **What the person is told about permission prompts.** The window's text and the
 terminal's both hold this sentence, from one constant, just before the
 question:
@@ -863,15 +934,15 @@ whole list. `destroy`, `reset` and `watch decide` stay as they are.
 
 ### Data Flow
 
-**An app launches a session.** The app runs `niwa dispatch`. niwa reads the
-process above it, finds no key and no agent, reads `programs.json`, and gets
-the app's running file from the kernel. The path matches. `Decide` answers
-person, with the program. Dispatch checks the ceilings, writes the log line,
-and creates the instance. The lineage entry names the program.
+**An app launches a session.** The app runs `niwa dispatch --own-request`. niwa
+reads the process above it, finds no key and no agent, reads `programs.json`,
+and gets the app's running file from the kernel. The path matches. `Decide`
+answers person, with the program. Dispatch checks the ceilings, writes the log
+line, and creates the instance. The lineage entry names the program.
 
 **A person admits the app.** The app calls `status`, gets
 `program-not-admitted`, and shows its own explanation with a button. The button
-calls `ask`. niwa checks that no agent is above and no recent no is on file,
+calls `ask`. niwa checks that no agent is above and no hold is on file,
 takes the window's lock and shows the dialog. A yes writes the log line and the
 admission.
 
@@ -904,7 +975,7 @@ Depends on phase 1. Nothing calls the decision yet.
 
 Deliverables:
 - `caller_linux.go`, `caller_darwin.go`, `kinds.go`, `match.go`, `tsuku.go`
-- `decide.go`, with the hosted-session rule against a stand-in record
+- `decide.go`, with the rule on who asks
 - the timing test
 - tests that start small programs, replace them while they run, and compare
   tsuku records taken from real installs
@@ -928,7 +999,9 @@ Deliverables:
 Depends on phase 3, and on the limit on permission modes being merged.
 
 Deliverables:
-- `Decide` used by dispatch and `niwa authority change`; `--own-request`
+- `Decide` used by dispatch and `niwa authority change`; `--own-request` on both
+- tests that the flag gives an unadmitted program nothing, and that an app
+  naming nobody still launches, with no authority
 - the optional members in the lineage entry, the authority record and its
   history, and the wording that reads them
 - a test that the last release's readers accept the records, and one that a
@@ -1012,17 +1085,18 @@ the environment and in every process above. An agent that runs an admitted app
 gets what it had. A process above that can't be read ends in no admission.
 
 **An agent asks through a host.** A program that hosts sessions passes the
-session's key, and the request is then that session's. When niwa knows of
-hosted sessions and the program doesn't say who asks, niwa refuses. A host that
-says a session's request is its own can't be caught; the person agreed to trust
-that program, and the question they answered says so.
+session's key, and the request is then that session's. An app that doesn't say
+who asks gets nothing from its admission. One that says a session's request is
+its own can't be caught. The person was told that the program's requests count
+as theirs, and agreed. The log records what the program said.
 
 **An agent changes the admissions.** The gate refuses writes to the admissions
-file and the log's folder, and no grant or role lifts that. The admissions file's
-full path belongs on the list of files a sandbox denies the agent, because a
-write to it would make a person of any program. A read accepts only a file that
-the account owns, with one name and closed permissions. A process outside every
-session can still write it, as it can write anything else the account owns.
+file and the log's folder, and no grant or role lifts that. The admissions
+file's full path belongs on the list of files a sandbox denies the agent,
+because a write to it would make a person of any program. A read accepts only a
+file that the account owns, with one name and closed permissions. A process
+outside every session can still write it, as it can write anything else the
+account owns.
 
 **An agent changes the program.** A script's contents, and an app's where agents
 work, must match, so an edit ends the recognition and the gate lets it happen.

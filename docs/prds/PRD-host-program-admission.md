@@ -154,13 +154,21 @@ launch admission.
   starts follow the workspace's permission setting, and that in a workspace
   that skips permission prompts they skip them too. It says so for apps and
   scripts, whatever the setting is at that moment.
-- **R4. A no is a no.** A no, a closed window and two minutes without an answer
-  all leave the program as it was, and then no window opens for the same
-  program for 24 hours. An error in the window leaves it as it was too, without
-  the 24 hours. "The same program" here is the same path, or another version,
-  by tsuku's records, of the app that was refused. Admitting and withdrawing
-  are held back separately. An account has at most one of these windows open at
-  a time. None of this limits the terminal.
+- **R4. A no is a no.** After a no, or when the person closes the window, the
+  program stays as it was, and no window opens for the same program for 24
+  hours. Anything else that ends the window without an answer isn't a no: two
+  minutes passing, an error, or the program cancelling or ending. The program
+  stays as it was then too, and no window opens for it for one minute, so a
+  program can't open one after another. "The same program" here is the same
+  path, or another version, by tsuku's records, of the app that was refused.
+  Admitting and withdrawing are held back separately. An account has at most
+  one of these windows open at a time. None of this limits the terminal.
+- **R34. The window follows the program.** When the program cancels its request
+  or ends while niwa's command holds the window open, the window closes within
+  two seconds, and an answer given after that records nothing. When the library
+  holds it, a cancelled request does the same. If the program itself ends
+  there, an answer records nothing, the window goes away by itself within the
+  two minutes, and the wait before the next is three minutes, not one.
 - **R5. Withdrawing.** A person can withdraw any program at a terminal, and an
   app may ask for the window to withdraw itself, under the same rules. The
   program's next launch or authority change isn't the person's. A session it
@@ -171,12 +179,15 @@ launch admission.
   where R10 or R11 asks for that, and for an app under R9 the versions that
   count now. Anyone may read the list. Reading it changes no file.
 - **R7. Names.** Each admission has a name, unique for the account, of
-  lowercase letters, digits and hyphens. niwa takes it from the file's name
-  unless the person gives one. A name another admission holds is refused at a
-  terminal. In the window, niwa adds a number to it and shows the result.
-  Admitting the same path again, or another version of an app tsuku installed
-  whether or not R9 counts it, shows what changed, and a yes replaces that
-  admission and keeps its name. A no leaves the old one as it was.
+  lowercase letters, digits and hyphens. niwa takes it from tsuku's name for
+  the tool when tsuku installed the app, and otherwise from the file's name,
+  unless the person gives one. A program can't suggest its own, because it
+  could pose as another, and the full path always stands beside the name. A
+  name another admission holds is refused at a terminal. In the window, niwa
+  adds a number to it and shows the result. Admitting the same path again, or
+  another version of an app tsuku installed whether or not R9 counts it, shows
+  what changed, and a yes replaces that admission and keeps its name. A no
+  leaves the old one as it was.
 
 ### Which program it is
 
@@ -200,19 +211,20 @@ launch admission.
   that version's own folder, and its record matches what niwa kept. A version
   whose name doesn't start with a digit counts only when it's the admitted one,
   so niwa never counts a version whose folder its gate wouldn't protect (R27).
-  These must match: the tool's
-  name, every install step in order with all its settings, the check tsuku runs
-  after installing, the dependencies with their steps, and each download's
-  address. Before comparing, niwa puts a fixed word for the version's own
-  number, and for each dependency's, wherever it stands in those, and leaves
-  out checksums and sizes. When the calling version is the admitted one, those
-  must match too. Times and tsuku's own name for the recipe's source
-  aren't compared. A version still counts after tsuku removes the admitted one.
-  If anything differs, the version isn't recognised until a person admits it.
-  If the records can't be read or understood, no version is recognised, and the
-  answer says why. A program inside one of tsuku's version folders that has no
-  complete record can't be admitted, and the answer says to install it again.
-  An app from another installer that makes a folder for each version is
+  These must match: the tool's name, every install step in order with all its
+  settings, the check tsuku runs after installing, the dependencies with their
+  steps, and each download's address. Before comparing, niwa puts a fixed word
+  for the version's own number, and for each dependency's, wherever it stands
+  in those, and leaves out checksums and sizes. When the calling version is the
+  admitted one, those must match too. Times and tsuku's own name for the
+  recipe's source aren't compared. A version still counts after tsuku removes
+  the admitted one. If anything differs, the version isn't recognised until a
+  person admits it. If the records can't be read or understood, no version is
+  recognised, and the answer says why. An app that's still running from a
+  version that was removed, or from the trash, isn't recognised, and the answer
+  says to restart it. A program inside one of tsuku's version folders that has
+  no complete record can't be admitted, and the answer says to install it
+  again. An app from another installer that makes a folder for each version is
   admitted again after an update.
 - **R10. An app agents work on must be unchanged.** When the app's file is
   inside a niwa workspace or a git working tree, at its admission or at the
@@ -268,7 +280,8 @@ launch admission.
 - **R17. The same as the person's.** A launch by a recognised program counts as
   made by the person who admitted it. It may name authorities, a level and the
   right to pass them on. When it names none, the session gets what the person's
-  own launch would without naming any. The session has no parent session. The
+  own launch would without naming any. An app's request has to say it's the
+  app's own (R22). The session has no parent session. The
   program may change the authority of any session the person could.
 - **R18. The same limits.** For a launch and for an authority change, the
   machine's and the workspace's ceilings, and the share a session with no
@@ -292,17 +305,27 @@ launch admission.
   refusal tells a person whose terminal still holds an ended session's key to
   open a new one, and a program that asks for another workspace's session to
   ask in that session's own.
-- **R22. A program that hosts sessions must say.** When niwa knows that the
-  calling program hosts live sessions, a request that neither carries a
-  session's key nor says it's the program's own is refused with its own
-  reason. The rule is built here against a stand-in record of hosted sessions,
-  and takes effect when the library can register them.
+- **R22. An app says who asks.** An app may host sessions, and only the app
+  knows whether a request is its own or a session's. So an app's admission is
+  used only when the request says who asks: the app itself, or a session by its
+  caller key. When it doesn't say, today's answer stands. Without a terminal, a
+  launch that names no authority goes ahead with none and the strictest level,
+  as before the app was admitted. One that names an authority, a level or a
+  pass-on right is refused with its own reason, and so is an authority change.
+  This is the same for niwa's command and its library. With no agent above, a
+  request that carries a session's key and also says it's the program's own is
+  refused with its own reason. Saying so gives nothing by itself: a program
+  that isn't admitted, one below an agent, and a person at a terminal get what
+  they get without it. A script needn't say, because niwa started it.
 
 ### Reading and recording
 
 - **R23. A program can read its own state.** It learns whether it's admitted
   and, if not, the reason and what the person must do. The answer comes in a
-  form for programs and one for people. It starts nothing, opens no window,
+  form for programs and one for people. An app also learns whether niwa would
+  open the window for it now, and if not, why and from when it would. An agent
+  above, a recent no, a window already open and a missing dialog program are
+  each told apart. The read starts nothing, opens no window,
   changes no file and needs no terminal.
 - **R24. Records name the program.** The records of a launch or an authority
   change by a recognised program name the program and the person, so that they
@@ -313,7 +336,9 @@ launch admission.
   that asks for authority and is refused for want of an admission, a start of a
   script whether allowed or refused, and an admission and a withdrawal that
   took effect. A line holds the time, the program's name and path, the person,
-  what was asked, and allowed or the reason it wasn't. A launch's line also
+  what was asked, and allowed or the reason it wasn't. For an app it also says
+  that the program called the request its own, which is all niwa knows about
+  who asked. A launch's line also
   holds the launch's id, and is written before anything is created. A launch
   that fails later adds a second line with the same id. If the line can't be
   written, a launch, an authority change, a script's start and an admission are
@@ -354,7 +379,9 @@ launch admission.
 - **R29. A changed home isn't followed.** When the caller's `HOME` or
   `XDG_CONFIG_HOME` puts niwa's configuration anywhere other than where it
   would be with `HOME` set to the account's home and `XDG_CONFIG_HOME` unset,
-  no admission is used, so a caller can't pick its own ceilings. The
+  no admission is used, so a caller can't pick its own ceilings. The answer
+  names the variable, and says that admissions can't be used while it's set
+  that way. The
   place of tsuku's records is fixed when the app is admitted, and the caller's
   environment doesn't change it.
 - **R30. Older and newer together.** An older niwa on the same machine ignores
@@ -377,11 +404,14 @@ launch admission.
 
 ## Acceptance Criteria
 
+In these criteria an app's request says it's the app's own, unless one says
+otherwise.
+
 The criteria that name macOS run on a macOS machine, and the rest on both
 systems unless they say otherwise. Every automated test runs with a temporary
 account home and stand-ins for the account lookup, the dialog program, the
 graphical session, the clock, the release number, a file's owner, the agent,
-tsuku's records, the record of hosted sessions, a process that can't be read,
+tsuku's records, a process that can't be read,
 whether niwa can rely on its own running program, and a pause between niwa's
 check of a script and the interpreter's start. The stand-ins exist only in test
 builds: a test checks that the released program contains none of their code.
@@ -399,15 +429,27 @@ builds: a test checks that the released program contains none of their code.
       opens. A no at the terminal records nothing.
 - [ ] An app without a terminal and without niwa on PATH asks for the window. A
       yes admits it. A no, a closed dialog and two minutes without an answer
-      each leave it unadmitted, and so does an error.
+      each leave it unadmitted, and so does an error. The answer after a no
+      differs from the one after two minutes, and from the one without a dialog
+      program.
 - [ ] An app that asks for the window to admit another file, or to withdraw
       another app, is refused, and no dialog opens.
-- [ ] After a no, a closed dialog and a two-minute wait alike, a request 23
-      hours later opens no dialog and says why, one after 24 hours opens it,
-      and another app's request opens it at any time. After an error, the next
-      request opens it. A no to another version of the same tsuku app holds
-      this one back too. A no to admitting doesn't hold back withdrawing, nor
-      the reverse. The terminal works throughout.
+- [ ] After two minutes without an answer, an error, and a request the app
+      cancelled, a new request within a minute opens no dialog, and one after a
+      minute does.
+- [ ] When the app cancels, or ends, while niwa's command holds the dialog
+      open, the dialog is closed and the call has returned within two seconds.
+      A yes that comes later records nothing. The same holds when the context
+      of the library's call ends.
+- [ ] The read of an app's own state says whether a window would open now. With
+      an agent above, after a no, with another dialog open and without a dialog
+      program it gives four different reasons, and after a no the time from
+      which one would open.
+- [ ] After a no and after a closed dialog alike, a request 23 hours later
+      opens no dialog and says why, one after 24 hours opens it, and another
+      app's request opens it at any time. A no to another version of the same
+      tsuku app holds this one back too. A no to admitting doesn't hold back
+      withdrawing, nor the reverse. The terminal works throughout.
 - [ ] Input, arguments and environment the app sets don't reach the stand-in
       dialog, apart from the app's own path as text.
 - [ ] While a dialog is open, a second request from any app is refused.
@@ -432,7 +474,8 @@ builds: a test checks that the released program contains none of their code.
 - [ ] An agent session can read the list, and no file changes. The list shows
       an app whose file is gone and a script whose file has changed as such,
       and the versions that count for an app tsuku installed.
-- [ ] An admission takes its name from the file, or the one the person gives. A
+- [ ] An admission takes its name from tsuku's tool when tsuku installed the
+      app, from the file otherwise, or the one the person gives. A
       name with other characters is refused. Another program's name in use is
       refused at a terminal, and gets a number in the window.
 - [ ] Admitting a changed script again, and another version of an app tsuku
@@ -462,10 +505,10 @@ builds: a test checks that the released program contains none of their code.
 - [ ] An app in a git working tree, and one in a niwa workspace without git,
       are recognised while unchanged, and aren't after their file changes. The
       list shows the change. One admitted in a working tree and changed after
-      the tree's git folder is gone isn't recognised either. With tsuku's folders inside a git working tree,
-      another version isn't recognised until it's admitted, and then the
-      earlier one isn't. An app there whose running file niwa can't match to
-      its path is told to restart.
+      the tree's git folder is gone isn't recognised either. With tsuku's
+      folders inside a git working tree, another version isn't recognised until
+      it's admitted, and then the earlier one isn't. An app there whose running
+      file niwa can't match to its path is told to restart.
 - [ ] With an app admitted from one of tsuku's version folders, a newer version
       and an older one that tsuku's records hold from the same source by the
       same steps are both recognised, with their own download names, checksums
@@ -521,6 +564,20 @@ builds: a test checks that the released program contains none of their code.
 
 ### What it gets
 
+- [ ] An admitted app's launch that says nobody is asking and names no
+      authority starts a session with no authority and the strictest level, by
+      the command and by the decision the library uses. The same launch that
+      names an authority or a level is refused with its own reason, and so is
+      its authority change. After the app says the request is its own, all of
+      them go ahead.
+- [ ] A program that isn't admitted, and one below a stand-in agent, get the
+      same with and without saying that the request is their own. A person at a
+      terminal does too. A request that says so and carries a session's key is
+      refused with its own reason, and below an agent it gets what it gets
+      without saying so.
+- [ ] An app whose version was removed while it runs, and one running from the
+      trash, aren't recognised, and the answer says to restart. The window
+      doesn't offer to admit the copy in the trash.
 - [ ] A recognised program can launch with a level and with the right to pass
       an authority on, and can change the authority of a session it started and
       of one the person started.
@@ -546,9 +603,6 @@ builds: a test checks that the released program contains none of their code.
       agent, a launch with that key makes a session with no authority. A
       session's real key used for another workspace is refused too. The text
       has the step for a person's terminal and the one for a program.
-- [ ] With a stand-in record that the caller hosts live sessions, a request
-      that says nothing about who asks is refused with its own reason. The same
-      request marked as the program's own goes ahead.
 
 ### Reading and recording
 
@@ -608,7 +662,7 @@ builds: a test checks that the released program contains none of their code.
       at most 100 ms in the median of 20, on the continuous integration
       machine.
 - [ ] With `HOME` or `XDG_CONFIG_HOME` pointing elsewhere, no admission is
-      used.
+      used, and the text names the variable.
 - [ ] The last release before this one gives a session a recognised program
       started the same authority or less, and leaves the admissions file as it
       was. With times and ids replaced by fixed words before comparing, the
@@ -628,9 +682,7 @@ builds: a test checks that the released program contains none of their code.
 ## Out of Scope
 
 - **The library's launch call and the call that registers hosted sessions.**
-  They use these rules and are built separately. Until sessions can be
-  registered, niwa can't know that a program hosts any, so the rule in R22 is
-  built and tested here, and nothing triggers it yet.
+  They use these rules and are built separately.
 - **Removal, stopping and resuming by an admitted program.** A later feature
   may let one remove an instance by force on the person's word. The record
   leaves room for it, and nothing is built.
@@ -657,8 +709,9 @@ builds: a test checks that the released program contains none of their code.
 
 - Admission protects against three things: an agent inside its session, a
   script that was edited, and a program nobody admitted that calls niwa as
-  itself. It isn't proof of who is calling. An app's admission doesn't stop a process outside an agent's session that
-  sets out to pass as the app; only a sandbox around the agent does.
+  itself. It isn't proof of who is calling. An app's admission doesn't stop a
+  process outside an agent's session that sets out to pass as the app; only a
+  sandbox around the agent does.
 - Scripts get a stronger promise, because niwa starts them itself. But a
   script that runs commands from files others can write lends them the
   person's standing.
@@ -683,6 +736,10 @@ builds: a test checks that the released program contains none of their code.
   as an app, because every other program on that interpreter would look the
   same. Nor can a Linux app image that mounts itself at a new path each time.
 - On Linux, an account that isn't in the local user file can't use admission.
+- An account that keeps `XDG_CONFIG_HOME` in another folder can't use admission
+  while it's set.
+- niwa can't check an app that says a session's request is its own. The person
+  agreed to trust that app.
 
 ## Decisions and Trade-offs
 
