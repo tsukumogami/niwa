@@ -43,7 +43,7 @@ func standingStopWord(word string) bool {
 	return false
 }
 
-// standingStop is what stopStanding found:Word is empty when no stop stands,
+// standingStop is what stopStanding found: Word is empty when no stop stands,
 // and otherwise one of the three words above, with Detail saying why.
 type standingStop struct {
 	Word   string
