@@ -34,6 +34,14 @@ session asks for it first.
 Nothing here changes the bring-back proposed in tsukumogami/niwa#740, which gets
 the read and wires it itself, and nothing here moves a session between programs.
 
+`niwa watch decide` and `niwa watch open` are changed separately, outside these steps, in
+tsukumogami/niwa#1713. So is the place where a `niwa watch` pass removes the live store of
+a document session whose decision isn't on its record yet. The session-start hook that can
+delete a folder it already made is fixed in tsukumogami/niwa#1715. The design says what each has
+to do. The three watch paths get step 1's read through the function they share with
+retask. No step's acceptance waits on them, and until they change they act without
+asking.
+
 ## Decomposition Strategy
 
 Walking skeleton. Step 1 takes one held session, one undecided session and a free
@@ -65,17 +73,18 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 ### Step 1: a session another program has open survives everything niwa does by itself, and the listing says who has it
 
-**Goal**: A stopped session that another program or a plain terminal has open keeps its folder, its worktrees and its conversation through every niwa pass nobody asked for, and `niwa sessions` shows it as `open-elsewhere`. This crosses Claude Code's process records, the new read, the listing, the removal pass and the wake path, on one held session, one undecided session and a free twin of each. Its wiring starts after tsukumogami/niwa#1653 and the fix for tsukumogami/niwa#1696 are merged and a person has done Check A from the design.
+**Goal**: A stopped session that another program or a plain terminal has open keeps its folder, its worktrees and its conversation through every niwa pass nobody asked for, and `niwa sessions` shows it as `open-elsewhere`. This crosses Claude Code's process records, the new read, the listing, the removal pass and the wake path, on one held session, one undecided session and a free twin of each. Its wiring starts after tsukumogami/niwa#1653 is merged and a person has done Check A from the design.
 
 **Acceptance Criteria**:
 
 - [ ] `niwa sessions --json` and the Go library give a held session `open_elsewhere.state` `yes` with the holder's process id, kind, entry point, start time and starting program, and a free one `no`. A part that can't be read is left out and the rest stay. This holds with the holder outside the instance, and with the job entry deleted (AC1, AC2, AC3, AC12).
-- [ ] The state is `unknown` with its cause for each failed read the requirements name, and one unusable record makes only the sessions it could belong to `unknown`. A missing records folder beside an empty job folder still reads `no`, and `niwa reap` removes a finished session there (AC4, AC5, AC6, AC7).
+- [ ] The state is `unknown` with its cause for each failed read the requirements name, and one unusable record makes only the sessions it could belong to `unknown`. A `.json` file whose name isn't a process id makes the session it names `unknown`, or every Claude Code session when it names none, until the file is gone. A missing records folder beside an empty job folder still reads `no`, and `niwa reap` removes a finished session there (AC4, AC5, AC6, AC7).
 - [ ] The text listing prints an `open-elsewhere` line for a held session with the holder's process id and kind, an `open-elsewhere-unknown` line with the cause for an undecided session, and nothing new for any other. No listing or refusal shows the holder's command line, or anything in the record outside the fields the requirements name. Every other command's text for a session nobody holds is unchanged, and so are the word lists for `exists`, the wake state and the removal answer (AC8, AC9, AC10).
 - [ ] A Codex session gets no such answer, and a second source added in a test is named in the listing without changing a member that was there (AC11, AC13).
 - [ ] `niwa reap`, the pass before a launch, `--verdict-only`, the `niwa watch` pass, `niwa watch discard` and the sweep of hook-made worktrees each leave the held and the undecided session's instance, worktree, build tree and job entry in place. The holder works outside the instance, the session's listing rows come in either order, and the output gives `open-elsewhere` or `open-elsewhere-unknown` as the reason. Each command removes the free twin in the same test, or judges it removable. Reap and the pass before a launch do so with the job entry deleted as well (AC14, AC15).
 - [ ] When a holder appears between the first read of a pass or of `niwa watch discard` and its delete, the instance remains. In a reap this includes a holder that appears while the workspace's pre-removal command runs. In a watch pass the review's mapping and staged record remain too (AC16).
 - [ ] A dispatch that fails still has its folder removed, as today.
+- [ ] The wake pass and the watcher still don't stop a running job when the listing shows another running row for its session, as the fix for tsukumogami/niwa#1696 has it.
 - [ ] `niwa retask`, with and without `--interrupt`, and `niwa resume` refuse both sessions, whichever listing row comes first, give the reason word and record no launch. Each succeeds on the free twin (AC22).
 - [ ] Nothing is launched when the holder appears between retask's stop and its wake, after a resume's first check, or after a wake pass's first check, including while the workspace's wait command runs. In the wake pass the wait stays unspent (AC23).
 - [ ] A wake pass and a watcher pass start, stop, wake and discard nothing for either session, say nowhere that it is gone, and act on the free twin. A wait that comes true meanwhile is unspent and wakes the session once after release, even when the conversation has newer turns than niwa's stop (AC25, AC27).
@@ -86,13 +95,13 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 - [ ] After the holder ends, each of these commands gives the result it gives a session that was never held (AC30).
 - [ ] The benchmark of one read with 50 live and 500 ended records reports a median under 50 ms, a reap over 50 finished sessions makes one read plus one for each removal, a wake pass makes one read plus at most four for each attempt to wake a session, and `niwa sessions` starts no program when every live record can be used (AC31, AC32).
 - [ ] The tests of the read pass on macOS and Linux in CI with no API key set, and the build for other systems answers `unknown` when job entries exist (AC33).
-- [ ] The new guide `docs/guides/held-sessions.md` tells a reader what each of these commands does with such a session and which holders niwa can't see.
+- [ ] The new guide `docs/guides/held-sessions.md` tells a reader what each of these commands does with such a session and which holders niwa can't see. For someone writing a program, it says that a missing `open_elsewhere` isn't "no", that `holder` can be missing on a `yes`, and which holder is named when there are two. It says that one unusable record can stop every cleanup and wake on the machine, and how to clear it. It also says that `niwa retire` on a held session leaves its mark until step 2.
 
 **Check**: Run `make test-functional-critical` with a new `@critical` scenario. It stops two sessions, and a stand-in holder that works outside both instances opens the first. `niwa sessions` prints an `open-elsewhere` line with the stand-in's process id for the first session only. `niwa retask` on the first refuses with `open-elsewhere` and that process id, and the stand-in for Claude Code records no launch. The same retask on the second is delivered. The scenario then stops the second again and deletes both job entries. `niwa reap` removes the second session's folder and leaves the first one's, with `open-elsewhere` as the reason. End the holder, and the next `niwa reap` removes the first folder too. Before the release, a person does Check C from the design on a Mac.
 
 **Dependencies**: None
 
-**Files**: `internal/procinfo`, `internal/sessionhold`, `internal/callerplace/procstart.go`, `internal/sessionlist/rows.go`, `sessions.go`, `internal/clidoc/reasons.go`, `internal/removal/rule.go`, `internal/removalpass/pass.go`, `internal/removalpass/pass_act.go`, `internal/removalpass/pass_trim.go`, `internal/removalpass/removal_facts.go`, `internal/removalpass/destroy_preflight.go`, `internal/removalpass/resumed_session.go`, `internal/cli/open_elsewhere.go`, `internal/cli/retask.go`, `internal/cli/resume.go`, `internal/cli/watch.go`, `internal/cli/watch_discard.go`, `internal/cli/watch_open.go`, `internal/cli/watch_documents.go`, `internal/cli/watch_continue.go`, `internal/cli/rollback_rule.go`, `internal/cli/observe.go`, `internal/cli/observe_orphan.go`, `internal/cli/review_followup.go`, `internal/cli/reap_worktrees.go`, `internal/cli/wake_hooks.go`, `internal/cli/authority_change.go`, `internal/observe/orphan.go`, `internal/testutil/claudestub`, `docs/guides/program-results.md`, `docs/guides/held-sessions.md`, `docs/prds/PRD-niwa-session-export.md`
+**Files**: `internal/procinfo`, `internal/sessionhold`, `internal/callerplace/procstart.go`, `internal/sessionlist/rows.go`, `sessions.go`, `internal/clidoc/reasons.go`, `internal/removal/rule.go`, `internal/removalpass/pass.go`, `internal/removalpass/pass_act.go`, `internal/removalpass/pass_trim.go`, `internal/removalpass/removal_facts.go`, `internal/removalpass/destroy_preflight.go`, `internal/removalpass/resumed_session.go`, `internal/cli/open_elsewhere.go`, `internal/cli/retask.go`, `internal/cli/resume.go`, `internal/cli/watch.go`, `internal/cli/watch_discard.go`, `internal/cli/watch_open.go` (only the discard it makes, not the attach), `internal/cli/watch_documents.go`, `internal/cli/watch_continue.go`, `internal/cli/rollback_rule.go`, `internal/cli/observe.go`, `internal/cli/observe_orphan.go`, `internal/cli/review_followup.go`, `internal/cli/reap_worktrees.go`, `internal/cli/wake_hooks.go`, `internal/cli/authority_change.go`, `internal/observe/orphan.go`, `internal/testutil/claudestub`, `docs/guides/program-results.md`, `docs/guides/held-sessions.md`, `docs/prds/PRD-niwa-session-export.md`
 
 ### Step 2: a removal a person asks for leaves a session open elsewhere alone, and force never deletes under its holder
 
@@ -106,7 +115,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 - [ ] After `niwa retire` refuses a held or an undecided session, the hold ends and `niwa reap` runs: the instance is still there, and a free session retired earlier is removed by that reap. The same holds when the holder appears after retire wrote its mark, and no on-reap command runs then (AC17).
 - [ ] With the holder working outside the instance, `niwa destroy --force` and `niwa reset --force` each refuse a held session, its folder remains and the holder's process is still running afterwards. Both go ahead on a free twin (AC18).
 - [ ] On an undecided session the two forced commands go ahead when no process works in the folder. They refuse when one does, and when processes can't be listed (AC19).
-- [ ] On a session answered not held, the two forced commands refuse while a live Claude Code process with another conversation works in the folder, and that process is still running afterwards. Both go ahead once nothing works there. When processes can't be listed and the session is free, destroy warns and goes ahead, and reset refuses as today (AC20).
+- [ ] On a session answered not held, the two forced commands refuse while a live Claude Code process with another conversation works in the folder, and that process is still running afterwards. Both go ahead once nothing works there. When processes can't be listed and the session is free, destroy warns and goes ahead, and reset refuses as today. Both refuse when a process in the folder has no record and can't be read, and both go ahead when only a registered helper or another program that isn't Claude Code works there. A forced destroy of niwa's own running session with no holder goes ahead as today (AC20).
 - [ ] When a forced command goes ahead on an undecided session, standard error names the session, the cause and the remaining risk before anything is deleted, even when the first delete then fails. A free session prints nothing of the kind (AC34).
 - [ ] Each refusal says in its text whether force gets past it. In JSON, `force_overrides` is true only when the same command with `--force` would then go ahead (AC29).
 - [ ] After the holder ends, each command gives the result it gives a session that was never held (AC30).
@@ -120,7 +129,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 ### Step 3: niwa stop says a session is open in another program instead of already stopped
 
-`niwa stop` refuses a held session, names the program to quit and records no stop, while an undecided stopped session still succeeds and says niwa can't tell (AC21, and AC29 and AC30 for stop).
+`niwa stop` refuses a held session, names the program to quit and records no stop, while an undecided stopped session still succeeds and says niwa can't tell, in its text and in `open_elsewhere` in its JSON document (AC21, and AC29 and AC30 for stop).
 
 ## Implementation Sequence
 
@@ -140,12 +149,15 @@ because it moves or edits these files:
 | 2 | in `internal/cli`: `destroy.go`, `destroy_root.go`, `reset.go`, `reset_check.go`, `cleanup.go`, `hand_refusal.go`, `hand_jobdir.go`, `retire.go`; `internal/removalpass/destroy_preflight.go` |
 | 3 | `internal/cli/stop.go` |
 
-Step 1 also waits for the fix for tsukumogami/niwa#1696. It keeps that fix's function
+The fix for tsukumogami/niwa#1696 is on main. Step 1 keeps that fix's function
 in `internal/cli/open_elsewhere.go` and its callers, and replaces what the function
 reads. It doesn't add a second check beside it.
 
-One part of step 1 can be written and merged before either: `internal/procinfo`,
-`internal/sessionhold` and the stand-in for a holder touch nothing those two change.
+If tsukumogami/niwa#1713 merges before step 1, step 1 also makes its calls handle the
+function's third answer, can't tell. That is the only edit it makes there.
+
+One part of step 1 can be written and merged before that: `internal/procinfo`,
+`internal/sessionhold` and the stand-in for a holder touch nothing that branch changes.
 Nobody would notice them alone, so they're part of step 1 and not a step.
 
 Each result the work is for, and where it's met:
@@ -163,6 +175,7 @@ Each result the work is for, and where it's met:
 | Destroy, reset, cleanup and retire keep the folder | R10, R11 | AC14, AC16, AC17 | 2 |
 | Force never deletes under a holder, and says what it can't tell | R12 | AC18, AC19, AC20, AC34 | 2 |
 | Stop doesn't say "already stopped" | R13 | AC21 | 3 |
+| Decide, open and an unfinished decision respect a hold | R24 | AC35 | changed separately |
 | Each refusal says who has it and whether force helps | R9 | AC29 | 1, 2, 3 |
 | After release it's an ordinary session | R19 | AC30 | 1, 2, 3 |
 | Removals are tested against a free twin | R22 | AC14, AC18 | 1, 2 |

@@ -134,7 +134,10 @@ People who move between niwa and a desktop program are affected now.
   undecided the sessions of the instance its process works in. When that process
   works outside every instance, or niwa can't tell where it works, every Claude
   Code session is undecided until the process ends. A record left by a process
-  that has ended affects none.
+  that has ended affects none. A record file whose name isn't a process id can't be
+  tied to a process, so it counts as one niwa can't use for as long as it's there:
+  it makes undecided the session it names, or every Claude Code session when it names
+  none.
 - **R6. What niwa says about a holder.** It gives the process id, whether it
   looks like a terminal or a host program, the entry point Claude Code recorded,
   when the process started, and the name of the program that started it. A part
@@ -177,12 +180,13 @@ People who move between niwa and a desktop program are affected now.
   which session it couldn't decide and why, and that a program working outside the
   folder may still have the session open. The guide says the same. Whatever the
   answer, when niwa can list processes, force doesn't delete a folder where a live
-  Claude Code process works that isn't one of niwa's background sessions. When it
-  can't, and the answer is not held, both commands do what they do today, and a
+  Claude Code process works that isn't one of niwa's background sessions, or a process
+  niwa can't identify. When it can't, and the answer is not held, both commands do what they do today, and a
   destroy that goes ahead warns.
 - **R13. Stop.** `niwa stop` on a held session refuses and changes nothing. On a
   stopped but undecided session it succeeds as today and says it can't tell
-  whether the session is open elsewhere. A running session is stopped as today.
+  whether the session is open elsewhere, in its text and in its JSON form. A running
+  session is stopped as today.
 - **R14. No copy.** `niwa retask` and `niwa resume` refuse a held or undecided
   session and start nothing. niwa asks again after its last other check and
   before the launch, including between its own stop of a session and the wake
@@ -204,6 +208,15 @@ People who move between niwa and a desktop program are affected now.
   that niwa can't tell.
 - **R19. After release.** Once the holder's process ends, the next command or pass
   answers not held, with nothing to clear by hand.
+- **R24. `niwa watch decide`, `niwa watch open` and an unfinished decision.**
+  `niwa watch decide` ends every process that uses the review's folder or its koto
+  store. On a held or undecided session it refuses, ends nothing and records no
+  decision. It asks again after it has stopped niwa's own session and before it ends
+  each round of processes. `niwa watch open` refuses to attach to a held or undecided
+  session, and asks again right before it attaches. When a document session's koto store
+  holds a decision that niwa's record doesn't have yet, a `niwa watch` pass leaves the
+  live store of a held or undecided session in place. All three are changed separately
+  (tsukumogami/niwa#1713). Until then they act without asking.
 
 | Command or pass | Not held | Held | Can't tell | With force |
 |---|---|---|---|---|
@@ -220,6 +233,8 @@ People who move between niwa and a desktop program are affected now.
 | `niwa reset` | as today | refuses | refuses | held: refuses; can't tell: R12 |
 | `niwa watch discard` | as today | keeps | keeps | no force |
 | `niwa watch` pass | as today | leaves alone | leaves alone | no force |
+| `niwa watch decide` (changed separately) | as today | refuses, ends no process | refuses, ends no process | no force |
+| `niwa watch open` (changed separately) | as today | refuses to attach | refuses to attach | no force |
 | Sweep of hook-made worktrees | as today | keeps | keeps | no force |
 | Session watcher | as today | leaves alone, says why | can't tell, leaves alone | no force |
 | Wake pass | as today | holds the wake, wait unspent | holds the wake, wait unspent | no force |
@@ -264,7 +279,8 @@ decided.
 - [ ] **AC4.** The state is `unknown`, with the cause, when the records folder is
   unreadable, when it is missing beside existing Claude Code job entries, and
   when a live process's record for the session lacks what tells a holder from a
-  background worker, and when the session's own job entry can't be read. (R4)
+  background worker, when the session's own job entry can't be read, and when a
+  `.json` file in the records folder has a name that isn't a process id. (R4, R5)
 - [ ] **AC5.** With Claude Code's job folder there and empty, and no records folder,
   the state is `no`, and `niwa reap` removes a finished session. (R4)
 - [ ] **AC6.** A live process's record that names no session makes only instance
@@ -316,7 +332,8 @@ decided.
 - [ ] **AC20.** Those two commands refuse when a live Claude Code process with
   another conversation works in the folder, and neither ends it. When processes
   can't be listed and the session is free, destroy warns and goes ahead, and reset
-  refuses as it does today. (R12)
+  refuses as it does today. Both refuse when niwa can't tell what a process working in
+  the folder is, and both go ahead when only an ordinary program works there. (R12)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
   names the session, the cause and the risk, and that output is there even when the
   first delete then fails. On a free session nothing of the kind is printed. The
@@ -336,7 +353,8 @@ decided.
 
 - [ ] **AC21.** `niwa stop` on a held session exits with a refusal, doesn't say
   "already stopped", and records no stop. On an undecided stopped session it
-  exits 0 and says it can't tell. (R13)
+  exits 0 and says it can't tell, and its JSON document carries the state and the
+  cause. (R13)
 - [ ] **AC22.** `niwa retask`, with and without `--interrupt`, and `niwa resume`
   refuse in both states and with either row listed first, and the stand-in
   records no launch. (R14)
@@ -365,6 +383,11 @@ decided.
   Claude Code, the text says to check what it is before ending it. (R9)
 - [ ] **AC30.** After the holder ends, every command in R10 to R15 and the listing
   gives the same result as for a session that was never held. (R19)
+- [ ] **AC35.** Checked by the separate change R24 names: in both states, `niwa watch
+  decide` leaves every process in the folder running and records no decision, `niwa
+  watch open` attaches nothing, and a `niwa watch` pass leaves the live store in
+  place when it finds a decision its record doesn't have. When the holder appears after decide has stopped niwa's session, no
+  process is ended. Each acts on a free twin. (R24)
 
 ### Quality
 
@@ -389,6 +412,12 @@ decided.
 - **`niwa worktree destroy` and the hook events that remove a worktree.** Both act
   on one named worktree, at the request of a person or of the session itself, and
   neither looks at whether a session is running today.
+- **The session-start hook that makes an instance.** Today it can rebuild, and on a
+  failure delete, the folder of a session it already made one for, whether or not anyone
+  holds the session. tsukumogami/niwa#1715 fixes that.
+- **`niwa worktree attach`.** It resumes a conversation recorded for a worktree, but
+  nothing in niwa records one today, so it always refuses before it starts anything.
+  Whoever makes it work has to ask this read first.
 - **niwa's own running sessions under `niwa destroy --force`.** What force does to
   them is unchanged.
 - **Another machine's holder**, and agents other than Claude Code.
@@ -409,6 +438,12 @@ decided.
 - If a Claude Code release changes its records so that niwa can't read them, niwa
   removes no Claude Code session's folder unforced and wakes none until niwa is
   updated. That's the price of R4.
+- If a release keeps its records somewhere else and leaves the old folder behind, niwa
+  finds nothing wrong there and reads held sessions as free. The hand checks in the
+  design are repeated for a new Claude Code release for this reason.
+- An instance a dispatch left with no session record has no session to ask about. niwa's
+  cleanup of such leftovers keeps its own checks, which find a program working inside the
+  folder and not one working elsewhere.
 
 ## Decisions and Trade-offs
 
