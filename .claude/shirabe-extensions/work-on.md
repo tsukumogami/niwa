@@ -99,8 +99,9 @@ They run here too when:
   there.
 
 A change that touches `.github/**`, `install.sh`, `scripts/**`, `.goreleaser.yaml` or `test/live/**`
-stops for a person, and the run starts nothing here. That person runs whichever of the three the
-rest of the change selects.
+stops for a person, and the run starts nothing here. That person runs the selected checks no hosted
+job covers, `koto-tests` among them. The three can rest on the hosted job, unless the change touches
+`.github/**` or the pull request's base isn't main; then they run here too.
 
 A run reads the map at its merge base, so a branch gets a new placement only after it merges main.
 The workflow starts only for a pull request into main: for any other base, run with
