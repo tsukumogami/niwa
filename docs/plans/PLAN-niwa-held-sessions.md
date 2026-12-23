@@ -116,7 +116,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 **Dependencies**: Step 1
 
-**Files**: `internal/cli/destroy.go`, `internal/cli/destroy_root.go`, `internal/cli/reset.go`, `internal/cli/reset_check.go`, `internal/cli/cleanup.go`, `internal/cli/retire.go`, `internal/cli/hand_refusal.go`, `internal/cli/hand_jobdir.go`, `internal/removalpass/destroy_preflight.go`, `docs/guides/held-sessions.md`
+**Files**: `internal/cli/destroy.go`, `internal/cli/destroy_root.go`, `internal/cli/reset.go`, `internal/cli/reset_check.go`, `internal/cli/cleanup.go`, `internal/cli/retire.go`, `internal/removal/mark.go`, `internal/cli/hand_refusal.go`, `internal/cli/hand_jobdir.go`, `internal/removalpass/destroy_preflight.go`, `docs/guides/held-sessions.md`
 
 ### Step 3: niwa stop says a session is open in another program instead of already stopped
 

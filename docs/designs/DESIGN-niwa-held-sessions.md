@@ -83,8 +83,8 @@ discard` leave such a session alone when the listing shows it, with the word
 - **A failed read is never "not held".** The cost of a wrong "not held" is deleted
   work or a second conversation. (R4)
 - **One answer everywhere.** Every command and pass uses the same read. (R1)
-- **Cheap.** One read a command, under 50 ms with 50 live sessions and 500 old
-  records, and no program run for `niwa sessions` unless a live record is damaged.
+- **Cheap.** One read a command for all its sessions and a few more before a change, each
+  under 50 ms with 50 live sessions and 500 old records, and no program run for `niwa sessions` unless a live record is damaged.
   (R20)
 - **One bad file doesn't stop the machine.** (R5)
 - **Nothing programs parse today changes.** New members only, with room for a
@@ -443,7 +443,7 @@ the rest is `no`.
 | reap, pass before a launch, `--verdict-only` | once a pass; `checkLiveness` and the trim read it from `Unit` | last in `actReap`'s `BeginRemoval` callback, beside `lastCheck`; in `trimTree`, after its gate and right before `TrimTreeFunc` |
 | destroy, `--workspace`, reset | a step of its own ahead of `RemovalPrelude`, `refuseStillNeeded` and `endResetSessions` | before the first delete |
 | cleanup | a step of its own ahead of `RemovalPrelude` | in its `BeginRemoval` callback, and before `claude rm` when there is a job entry |
-| retire | before the mark is written | the removal's own second read, which takes the mark back when it refuses |
+| retire | before the mark is written | the removal's own reads; a refusal there takes the mark back |
 | watch discard | ahead of `RemovalPrelude` and `removeSession` | before the delete |
 | `niwa watch` pass: continue a review | `continueReview`'s checks | retask's second read |
 | `niwa watch` pass: discards | from the pass's read, at the top of `pruneDecidedDocument`, `discardDecidedDraft` and `discardStagedRecord` | after the gate, before the first change; again before the destroy |
@@ -476,11 +476,14 @@ Some of these need care.
 - **Destroy and reset.** Force turns `refuseStillNeeded` into a warning, and
   `endResetSessions` stops what the listing calls running, which could be the holder.
   So the check comes before both, and force doesn't skip it.
-- **Retire.** It writes the mark and then removes. When the removal's last read finds
-  a holder or can't tell, retire takes back the mark it wrote, with
-  `removal.RemoveMarkWrittenSince`, and runs no on-reap
-  command. A mark left there would let a later reap remove the session once it's free,
-  which nobody asked for at that point.
+- **Retire.** It writes the mark and then removes. When any read after the mark is
+  written finds a holder or can't tell, retire takes back the mark it wrote and runs
+  no on-reap command. A mark left there would let a later reap remove the session once
+  it's free, which nobody asked for at that point. This takes a small new function in
+  `internal/removal/mark.go`. Under the instance lock it removes the mark this retire
+  wrote and that mark's ledger entry, or puts back the mark that was there before.
+  `RemoveMarkWrittenSince` can't do it, because it leaves every mark the ledger vouches
+  for. If taking the mark back fails, retire says the mark is still there.
 - **`discardStagedRecord`.** It runs for a review whose job entry is gone. It ends the
   review's wait and deletes its mapping even when the instance is kept, which would
   leave niwa with a held session it no longer knows. So a held or undecided review
