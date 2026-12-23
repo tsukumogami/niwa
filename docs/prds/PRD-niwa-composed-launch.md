@@ -281,7 +281,8 @@ niwa can't place in that order (`auto` and `dontAsk`), prepare refuses with a
 reason of its own, so a session that starts can also come back. A program may name
 a mode as strict as the one the machine and the workspace settle on, or stricter,
 and that mode is used. A looser one is refused by prepare with a reason of its
-own, before anything is created. Each refusal says which modes the request may
+own, before anything is created. Where the machine's setting is `auto` or `dontAsk`,
+only `plan` and `default` may be named. Each refusal says which modes the request may
 name. When the
 machine's setting becomes one of those two later, a resume uses the recorded mode
 and says so in a warning.
@@ -315,7 +316,8 @@ outside this.
 
 **R32. None of the caller's variables reach niwa's files, a log line, a warning
 or an error.** What is recorded is only what niwa set. A message may name a
-variable and never quotes its value. The task isn't recorded either.
+variable and never quotes its value. What a failed child process printed can hold one,
+so it's in no message; the program can ask the error for it, to show to the person. The task isn't recorded either.
 
 ### Functional: refusals
 
@@ -395,7 +397,7 @@ Preparing
 - [ ] For each value in R2, a launch is composed from a request that sets it, one
   that leaves it out with the machine setting present, and one with only the
   workspace setting present. Each equals what a `niwa dispatch` given the same
-  inputs passed to the stand-in. The two modes R28 refuses are left out. (R2)
+  inputs passed to the stand-in. The modes R28 refuses are left out. (R2)
 - [ ] Prepare with no niwa path, with a relative path, with a missing file and
   with a file not called `niwa` is refused, with the missing-path reason in the
   first case and the bad-path reason in the others. No file written by any call
@@ -458,7 +460,8 @@ Composing
   folder, program, arguments and environment alone, for the same request. Every
   argument, variable, settings key and hook the first run records is in the
   second, except those a fixed list in the test names. That list holds only
-  R20's exceptions, and values that differ between any two runs. (R17, R20)
+  R20's exceptions, what R44 adds, and values that differ between any two runs.
+  (R17, R20)
 - [ ] A task holding newlines, quotes, a leading `--` and non-ASCII text equals the
   first message byte for byte. (R18)
 - [ ] The launch's environment holds the marker, not the program's marker and not
@@ -491,7 +494,7 @@ Later starts
   is the stricter in R28's order. (R28)
 - [ ] With the machine's setting at `auto` or `dontAsk`, prepare is refused with
   the mode's reason when the request names no mode, and succeeds when it names
-  one the workspace allows. A session registered before the setting changed resumes in
+  `plan` or `default`, and refuses the two looser ones. A session registered before the setting changed resumes in
   its recorded mode with a warning. (R28)
 - [ ] For each of the four modes the machine and workspace can settle on, prepare
   accepts a request naming it or a stricter one, and refuses each looser one with
@@ -513,7 +516,8 @@ Later starts
 - [ ] With the stand-in running its start hooks, confirm succeeds on a first start and
   on a resume. With it running none, only those from the instance's settings, or only
   those from the launch's settings, confirm fails with the hooks reason within its
-  time limit, on both. (R44)
+  time limit, on both. A resume of a session whose conversation is in a worktree
+  behaves the same. (R44)
 - [ ] With the marks of an earlier start in place and hooks no longer run, confirm for
   a new start fails. (R44)
 - [ ] An inherited variable that turns hooks off is not in the launch's environment, and
@@ -526,6 +530,10 @@ Secrets and refusals
   workspace, niwa's own folders or the temporary folder holds the marker or the
   task, and neither does any error, warning or captured log line. Files the
   workspace's own setup writes from its variables are outside this check. (R32)
+- [ ] With git and the setup script printing the marker and failing, the error's text,
+  its every formatted, encoded and logged form, and those of an error wrapping it, hold
+  the step, program and exit status and not the marker. Asking the error for the
+  output returns it. (R32)
 - [ ] A test lists every reason word the calls can return and fails when one is
   returned that the documentation for that call doesn't name. (R33)
 - [ ] Output captured across every call, successes and refusals, is empty, and the

@@ -151,7 +151,8 @@ Today it's the start of the prompt. On a resume, after a clear and after a
 compaction, niwa's SessionStart hook gives it again.
 
 **Chosen: the system prompt on the first start, and the hook from then on.** The
-task stays the whole first message. `ComposeResume` returns no system prompt text.
+task stays the whole first message. `ComposeResume` returns no system prompt text,
+except for a session said never to have started, which gets a first start.
 
 Claude Code's documentation says text added to the system prompt is recorded with
 the conversation and used until a compaction, on a resume too. So after an
@@ -229,8 +230,8 @@ turn hooks off too. A hook that didn't run stops nothing and nothing reports it.
 
 **Chosen: a proof for each start, which the program waits for before it sends
 anything.** Each compose puts a new random value in the launch. niwa's two start
-hooks, one in the instance's settings and one in the launch's settings file, each
-write a mark that carries it. `ConfirmHooks` returns when both marks are there, or
+hooks, one in the settings of the folder the session starts in and one in the
+launch's settings file, each write a mark that carries it. `ConfirmHooks` returns when both marks are there, or
 fails. The launch also asks for hooks explicitly once Claude Code has a way to. Today
 it has none, so an inherited `CLAUDE_CODE_SIMPLE` is dropped, no switch is guessed,
 and one function in `internal/launchplan` is the place to add one.
@@ -397,12 +398,13 @@ Until it's registered, the program sees an ordinary folder that no listing names
 
 *Permission mode.* The mode the machine and the workspace settle on is the loosest
 a program can have. It's the machine's setting, else `bypassPermissions` in a
-workspace that skips prompts, else `default`. A held session gets that mode, as a
+workspace that skips prompts, else none, which counts as `default` in comparisons and
+puts no mode in `Args`, as in a dispatch. A held session gets that mode, as a
 dispatched one does, unless the request names one. A request can name a mode as
 strict or stricter, in the order `plan`, `default`, `acceptEdits`,
 `bypassPermissions`; a looser one is refused with `permission-mode-too-loose`. A
-machine setting of `auto` or `dontAsk` has no place in that order, so a named mode
-is then compared with the workspace's alone. All of this is one function in
+machine setting of `auto` or `dontAsk` has no place in that order, so a request can
+then name only `plan` or `default`, which are no looser than either. All of this is one function in
 `internal/launchplan`, which `niwa dispatch` doesn't call for the comparison: a
 person can still name any mode there.
 
@@ -412,6 +414,8 @@ middle. Under it:
 - A finished holder record for this session comes first. If its instance, dispatch
   id and holder are the same, the call returns that registration. If not, it's
   refused.
+- A finished holder record for another session of this instance is a refusal,
+  `instance-in-use`.
 - The folder must be there, and its pending marker must be the one prepare wrote.
 - An unfinished registration of this instance, or of this session id by the same
   holder, is cleared as described under [What a crash leaves](#what-a-crash-leaves).
@@ -473,18 +477,30 @@ It doesn't restore a missing instance, check the disk or run a pass.
 **ConfirmHooks** waits for two marks in `<root>/.niwa-launch/starts/`, named by the
 session id, the launch's `StartID` and the place the hook was loaded from.
 
-- *Who writes them.* `niwa instance context`, in the instance's settings, and
+- *Who writes them.* `niwa instance context`, in the settings of the folder the
+  session starts in, and
   `niwa instance resumed-hook`, in the launch's settings file, which then runs on
   every kind of start and records a resume only on a resume. Its entry in a composed
   launch matches `startup|resume|clear|compact`; in a dispatched one it still matches
-  `resume` alone. Both commands exist today, so none is added. Each writes a mark when `NIWA_START_ID` is set and Claude Code
-  names the registered session.
+  `resume` alone. Both commands exist today, so none is added.
+- *In a worktree.* A session whose conversation moved to a worktree resumes there, and
+  Claude Code reads that folder's settings. In a prepared instance the first hook is
+  therefore written into each clone and worktree too, where today it's only at the
+  root. `ComposeResume` checks that it's there and refuses with `hooks-missing` if it
+  isn't.
+- *When.* Each writes its mark when `NIWA_START_ID` is set and Claude Code names the
+  registered session, and before it does anything else.
 - *How long.* Up to 30 seconds, or until the context ends. Then the reason is
   `hooks-not-confirmed`, and the message says which mark is missing. The program ends
   the process and shows it.
 - *Never an earlier start.* `StartID` is random and new at each compose. A compose
-  removes marks more than an hour old.
+  removes marks more than an hour old. A hook takes the value for a file name only if
+  it has the exact shape niwa generates, and the folder gets the same checks as niwa's
+  other stores.
 - *An older niwa* that the hooks find writes no mark, so the start fails.
+
+The marks show that both places' start hooks ran in this start. They don't show that
+each guard works, or that hooks stay on for the rest of the session.
 
 The program has to make this call; niwa can't hold back a message it doesn't send.
 
@@ -497,7 +513,11 @@ The program has to make this call; niwa can't hold back a message it doesn't sen
 | either | niwa can't tell | refused with `state-unknown`, also `niwa resume`'s |
 
 After `session-started` the program asks again without `NotStarted` and `Task`, and
-needs nothing else. What Claude Code does with an unknown id on `--resume` isn't
+needs nothing else. If it knows it never sent the task, for example because
+`ConfirmHooks` failed on the first start, it sends the task itself once the resumed
+start is confirmed. A program says `NotStarted` only when the earlier process has
+ended: until a conversation's first line is written, niwa can't tell that one is
+running. What Claude Code does with an unknown id on `--resume` isn't
 documented, so no launch depends on it.
 
 ### The holder record
@@ -560,11 +580,13 @@ without them are removed as today.
 
 Clearing takes the instance lock without waiting and skips an instance whose lock is
 held. Under the lock it reads the holder record again and goes on only if it's still
-unfinished, with the same dispatch id. It removes only records that carry that id.
-It removes the hold only if the record names an instance of this workspace whose
-pending marker has that id and no other holder record names the instance. Otherwise
-it removes the holder record alone. A folder that's already gone doesn't stop it. It
-can be interrupted and run again.
+unfinished, with the same dispatch id. Before it removes anything else, it checks that
+the record names a real folder directly under this workspace's root and not a link,
+that the folder's pending marker has that id, and that no other holder record names
+the folder. If one of these fails, it removes the holder record alone. If they hold,
+it removes the records that carry the id, then the hold. When the folder is already gone, it still removes
+the mapping, the launch record and the lineage entry that carry the id, so the session
+id can be used again. It can be interrupted and run again.
 
 `launch-settings.json` joins the list of niwa's own files under `.niwa`. Without that
 the removal rule would count it as somebody's work. An older niwa doesn't have the
@@ -607,7 +629,7 @@ name and keeps such a folder once its hold is gone.
 | accepting messages | settings | Settings, `AcceptMessages` |
 | enabled and disabled tool servers | settings | Settings: the approved ones enabled |
 | hook that runs on a resume | settings | Settings, on every kind of start |
-| `NIWA_START_ID` | not there | both, new at each compose |
+| `NIWA_START_ID` | not there | Env only, new at each compose, and never recorded. So each of two launches composed one after the other can be confirmed |
 | `CLAUDE_CODE_SIMPLE`, inherited | passed on | dropped from Env, with a warning that names it: it turns hooks off |
 | first-read guard and its record | settings, record | not needed: the program puts what matters in the task |
 | denied permissions and bundled skills, from a profile | settings | Settings |
@@ -666,10 +688,17 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | **`session-started`** | | | | x | `NotStarted`, and a conversation exists |
 | `transcript-gone` | | | | x | not said to be `NotStarted`, and no conversation exists |
 | `state-unknown` | | x | | x | niwa can't tell whether a conversation exists |
+| `transcript-dir-gone`, `hooks-missing`, `dir-not-trusted` | | | | x | the folder the conversation is in is gone, lacks niwa's hooks or isn't trusted, by `niwa resume`'s words |
 | `invalid-record` | | | | x | a record niwa can't read |
 | `failed` | x | x | x | x | anything else |
 
 `ConfirmHooks` has two: **`hooks-not-confirmed`** and `failed`.
+
+A step of prepare that fails because of a child process gives a `*StepError`, whose
+reason is `failed`. It names the step, the program and its exit status. A method,
+`Output()`, returns the last 64 KiB of what the child printed, after niwa's own
+redaction, so the program can show a person why. For the secret store's command it
+returns standard error alone, since standard output is the secrets.
 
 `authority-unsupported` goes away when programs can be admitted. A program written
 today treats it as "ask for none", which still works then. The documentation tells
@@ -687,13 +716,17 @@ session, and `niwa resume` refuses that session later. That stays.
 with the time the instance was created. The code that writes hook commands reads it,
 in an apply and a worktree creation too. It counts only while that time is the
 instance's, so a later instance of the same name doesn't take it up, and only if the
-path still passes `PrepareInstance`'s checks. Then each command tests that the path
+path still passes `PrepareInstance`'s checks, one of which refuses a path inside the
+instance. Then each command tests that the path
 is a runnable file and runs it, else runs `niwa` from the PATH. In every other case
 the command is today's.
 
 The hook that runs on a resume is in the settings document, and `niwa resume`
-compares its text exactly. That check gains the second form, with the path taken from
-the same file.
+compares its text exactly. That check gains the second form and the wider matcher, for
+a session with a finished holder record only. It compares the path in the recorded
+text with the one in the same file and doesn't ask that the path still runs, so an
+update that moves the named niwa doesn't end the session: its hooks fall back to the
+PATH, and `ConfirmHooks` says whether they ran.
 
 A tool outside niwa that recognizes niwa's hook commands by their exact text won't
 recognize this form, and reads such a session's posture as unknown, the cautious
@@ -720,13 +753,13 @@ a real Claude Code settles all of it. Each row is independent, and only the
 after the start.
 
 - *Calls.* `RegisterSession` loses `SessionID` and runs before the start as now. A
-  fifth call, made when the id is known, records it. `PrepareInstance` and
+  sixth call, made when the id is known, records it. `PrepareInstance` and
   `ComposeResume` don't change, and `ComposeLaunch` leaves `--session-id` out.
 - *Records.* The holder record is named by the dispatch id. The authority record,
   the hold and the lineage entry are written before the start as now. The session
   mapping, and the session id in the launch record and the lineage entry, move to
-  the fifth call, which is where `niwa dispatch` writes them today.
-- *Crashes.* A program that dies between the start and the fifth call leaves a
+  the sixth call, which is where `niwa dispatch` writes them today.
+- *Crashes.* A program that dies between the start and the sixth call leaves a
   session niwa doesn't know in a held folder. The hold mustn't expire there,
   because the session may be running, so a person has to end it. That's a second
   exception to R39.
@@ -781,11 +814,16 @@ lists the three new packages, and its one-owner test names each moved function.
   process and never from an option.
 - `ConfirmHooks` comes after every start and before anything is sent, and an error
   means ending the process.
+- `(*StepError).Output()` can hold the person's secrets and is untrusted text. Show it
+  to the person with control sequences removed. Don't log, store or send it.
 - `PrepareOptions`, `ResumeOptions` and `Launch` hold the person's variables and must
   not be logged or stored.
 - Who ends a hold, every reason word by call, and a default case for new ones.
 
 ## Implementation Approach
+
+This is the order the parts depend on each other in. The plan cuts it into steps that
+each show one behaviour, and moves a part only when a step needs it.
 
 1. **Pin what dispatch does.** Record the arguments, environment, settings and
    records of `niwa dispatch` and `niwa resume` against a stand-in, for a matrix of
@@ -793,14 +831,15 @@ lists the three new packages, and its one-owner test names each moved function.
 2. **Move the working-out** into `launchplan`, and the typed disk reading beside the
    admission code. The pinned outputs don't change.
 3. **Move the records** into `launchreg`, with the holder record, the direct
-   none-and-strict record and the cleanup rule for launch records.
+   none-and-strict record, the cleanup rule for launch records, and clearing as
+   registering needs it.
 4. **Move provisioning** into `provision`: `provisionInstance` and what it calls, and
-   nothing of the removal pass.
+   nothing of the removal pass. The niwa path is an argument from here on, for the
+   hooks and `NIWA_BIN`, so neither can name the host program.
 5. **The four calls** that prepare, register and compose.
 6. **`ConfirmHooks`,** its marks and the launch file's start hook. This completes the
    trial. It's last and by itself because one fact about it is open (Decision 9).
-7. **After the trial:** clearing unfinished registrations and the removal pass in
-   prepare; the hook order; running everything with the caller's variables; the
+7. **After the trial:** clearing before each pass and the removal pass in prepare; the hook order; running everything with the caller's variables; the
    authority text; `--print-launch`; the documentation.
 
 Steps 1 to 6 can start on the library's branch as it stands. The lock they need is
@@ -813,8 +852,8 @@ What only a dispatch uses stays in the command: `--environment`, the koto values
 keep-alive, remote control, the first-read guard, parents and their authority, and
 what `niwa resume` prints and restores.
 
-The trial comes before clearing, so in the trial a program that dies while
-registering can leave a folder only a person can free. It also comes before the hook
+The trial comes before passes clear anything, so in the trial a program that dies
+while registering can leave a folder only a person can free. It also comes before the hook
 order, so its niwa has to be the first on the PATH. With another one there, the start
 fails with `hooks-not-confirmed`.
 
@@ -827,7 +866,9 @@ The removal pass prepare runs is part of it.
 equal the process's, or the call is refused with `environment-mismatch`. After it,
 the rule stays only for the variables that say where niwa's and Claude Code's
 folders are: `HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `CLAUDE_CONFIG_DIR`. For
-those four, one that's set on one side only counts as different.
+those four, one that's set on one side only counts as different. `NIWA_GITHUB_API_URL`
+is read from the same side as the token it's used with, so a token never goes to a
+host its owner didn't choose.
 
 ## Security Considerations
 
@@ -837,8 +878,13 @@ type that holds them print none of it. The launch record's environment is built 
 what niwa sets, instead of being filtered from the whole, and its base path is empty.
 Errors and warnings name variables and never quote values. What a child process
 prints (git, a setup script, the secret store's command) can hold a value, so it
-isn't in any error or warning: those name the step, the program and its exit status.
-That makes a failed prepare harder to explain, and is the price of the promise. A test plants a marker, runs every call to success and to each
+isn't in any error text, warning, progress line or log: those name the step, the
+program and its exit status. The one way to it is `(*StepError).Output()`. The field
+behind it isn't exported, so a logger or encoder that walks the error, or one that
+wraps it, doesn't find it. A test tries each format verb, JSON and structured logging.
+The planted marker is also in PATH, in the telemetry attributes and in a
+passed-through variable, and the stand-ins for git and the setup script print it and
+fail. A test plants a marker, runs every call to success and to each
 refusal, and searches every file and message. During the trial, git, setup scripts
 and niwa's own token read still see the process's environment, so a program must not
 be given credentials there.
@@ -870,7 +916,7 @@ session does too, as a dispatched one does. A program can ask for a stricter mod
 and never for a looser one.
 
 **Hooks that don't run** would leave a session without guards. `ConfirmHooks` catches
-that when Claude Code skips them or they fail. It isn't a defense against the session,
+that when Claude Code skips them or the start hooks fail. It isn't a defense against the session,
 which could write the marks itself, or against a program that doesn't call it.
 
 **The names a program gives.** `Program` and `CopyID` are 1 to 64 printable ASCII
@@ -880,7 +926,9 @@ in `Env`, so a repository's own `claude` can't be picked.
 
 **The named niwa** runs in the session's hooks with the person's rights. The program
 names it, and a program that can start sessions can already run anything as that
-person. The path must be absolute and free of quotes and control characters, so it
+person. The session can write the file that holds the path unless the workspace's own hooks
+stop it, as it can the hook files themselves, so keeping it outside the instance is
+tidiness and not a barrier. The path must be absolute and free of quotes and control characters, so it
 can't change the hook's command.
 
 **The program's plugin folders** carry hooks and tool servers. They're passed on
@@ -906,7 +954,8 @@ limits the trial and is another design's to fix.
 - A folder held for a program that's gone stays until a person acts.
 - Two hook forms exist, and two routes for the authority text.
 - Every start waits for the hooks before its first message.
-- A failed prepare says which step failed and not what the child printed.
+- A failed prepare's own message says which step failed. What the child printed takes
+  a second call.
 - An entry a person sets only in their shell's telemetry attributes is usually lost.
 
 **Mitigations**
