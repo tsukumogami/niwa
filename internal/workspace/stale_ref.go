@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ type unreadableRef struct {
 	Dir string
 	// Why says why niwa left the ref in place. Empty for one it dropped.
 	Why string
+	// Retry marks a ref left only because nobody answered this time: the
+	// connection was lost, or time ran out. The next apply asks again, so it's
+	// a warning and never a clone that needs a person.
+	Retry bool
 }
 
 // goneFromMirror reports which commits no store of the clone's host mirror
@@ -77,12 +82,17 @@ func clearStaleRefs(ctx context.Context, repoDir string, gone goneFromMirror) (d
 		case remoteServes:
 			continue
 		case remoteUnsure:
-			r.Why = "the remote didn't say whether it still has the commit, so try niwa apply again before clearing it"
+			r.Why, r.Retry = "the remote didn't say whether it still has the commit", true
+			left = append(left, r)
+			continue
+		case remoteWontSay:
+			r.Why = "the remote doesn't answer for a commit by its id, so niwa can't prove the commit is gone"
 			left = append(left, r)
 			continue
 		}
 		if why := dropRef(ctx, repoDir, r, gone); why != "" {
-			r.Why = why
+			// A question cut short by the time limit isn't an answer either.
+			r.Why, r.Retry = why, ctx.Err() != nil
 			left = append(left, r)
 			continue
 		}
@@ -118,6 +128,7 @@ const (
 	remoteUnsure  remoteAnswer = iota // no answer, or one that proves nothing
 	remoteServes                      // the commit was fetched
 	remoteRefuses                     // "not our ref": the remote doesn't have it
+	remoteWontSay                     // it takes no request by id, now or later
 )
 
 // askRemote asks origin for commit by id. The fetch's exit status doesn't
@@ -136,10 +147,13 @@ func askRemote(ctx context.Context, repoDir, commit string) remoteAnswer {
 	if err == nil {
 		return remoteUnsure
 	}
-	// upload-pack's own words, which git doesn't translate.
 	for _, line := range strings.Split(out, "\n") {
-		if strings.HasSuffix(strings.TrimSpace(line), "upload-pack: not our ref "+commit) {
+		line = strings.TrimSpace(line)
+		if strings.HasSuffix(line, "upload-pack: not our ref "+commit) {
 			return remoteRefuses
+		}
+		if strings.HasSuffix(line, "Server does not allow request for unadvertised object "+commit) {
+			return remoteWontSay
 		}
 	}
 	return remoteUnsure
@@ -209,11 +223,15 @@ func missingObjects(ctx context.Context, repoDir string, ids []string) (map[stri
 }
 
 // boundedGit runs git under remoteAnswerLimit and returns everything it
-// printed.
+// printed, untranslated, since askRemote reads git's words.
 func boundedGit(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, remoteAnswerLimit)
 	defer cancel()
 	cmd := gitCommand(ctx, args...)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
 	if cmd.WaitDelay == 0 {
 		// A transport process that outlives a killed git would hold the
 		// output pipe open.
@@ -229,6 +247,12 @@ func droppedRefLine(repo string, r unreadableRef) string {
 		repo, r.Ref, r.Dir, r.Commit)
 }
 
+// undecidedRefNote is what the fetch warning says about a ref marked Retry.
+func undecidedRefNote(r unreadableRef) string {
+	return fmt.Sprintf("%s names commit %s, which can't be read, and %s; niwa left the ref in place, and the next niwa apply asks again",
+		r.Ref, r.Commit, r.Why)
+}
+
 // blockedClone is a clone that gets no updates until a person deals with the
 // refs in it.
 type blockedClone struct {
@@ -238,8 +262,9 @@ type blockedClone struct {
 
 // FetchBlockedError is what Apply returns when everything was applied but one
 // or more clones can't be fetched, now or on any later apply, because a ref
-// niwa won't drop names a commit that can't be read. An unreachable remote
-// isn't one: that is a warning, and the next apply tries again.
+// niwa won't drop names a commit that can't be read. A remote that can't be
+// reached, or is lost part way through the questions, isn't one: that is a
+// warning, and the next apply tries again.
 type FetchBlockedError struct{ clones []blockedClone }
 
 func (e *FetchBlockedError) Error() string {
@@ -257,7 +282,8 @@ func (e *FetchBlockedError) Error() string {
 
 // remedy is the command that gets r out of the way of a fetch. A branch and a
 // detached HEAD are moved rather than deleted, which leaves the files in the
-// working tree alone.
+// working tree alone. Deleting refs/stash would take every stash entry with
+// it, so only the newest, the one the ref names, is removed.
 func (r unreadableRef) remedy(defaultBranch string) string {
 	if defaultBranch == "" {
 		defaultBranch = "main"
@@ -268,6 +294,9 @@ func (r unreadableRef) remedy(defaultBranch string) string {
 		return git + " update-ref --no-deref HEAD " + originRefs + defaultBranch
 	case strings.HasPrefix(r.Ref, "refs/heads/"):
 		return git + " update-ref " + shellQuotePath(r.Ref) + " " + originRefs + defaultBranch
+	case r.Ref == "refs/stash":
+		return git + " reflog delete --updateref --rewrite 'refs/stash@{0}', which removes the newest stash entry alone; if " +
+			git + " stash list then prints nothing, also " + git + " update-ref -d refs/stash"
 	default:
 		// Not fetch --prune for a remote-tracking ref: that clears it only when
 		// the remote no longer has a branch of that name.

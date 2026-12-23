@@ -5,10 +5,27 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/mirror"
 )
+
+// The line about a stale ref promises a drop only for a ref of origin's.
+func TestReportMirrorResult_PromisesNoDropForAnotherRemote(t *testing.T) {
+	var out bytes.Buffer
+	ReportMirrorResult(NewReporterWithTTY(&out, false), mirror.Result{
+		RepoID: "app", Fault: mirror.FaultMissing, Outcome: mirror.OutcomeRestored,
+		Unrecoverable: []mirror.LostRef{{Instance: "/w/app", Repo: "app", Ref: "refs/remotes/fork/topic",
+			MissingCommit: strings.Repeat("a", 40), RemoteTracking: true}},
+	})
+	if !strings.Contains(out.String(), "niwa leaves the ref to you") || strings.Contains(out.String(), "niwa apply drops") {
+		t.Errorf("printed %q, want it to say niwa leaves the ref", out.String())
+	}
+}
 
 // Each dropped ref is named in the output, with its clone and its commit.
 func TestApply_NamesEachDroppedRef(t *testing.T) {
@@ -177,6 +194,133 @@ func TestApply_KeepsAStaleRefWhenTheRemoteIsUnreachable(t *testing.T) {
 	}
 }
 
+// A connection lost after the remote first answered proves nothing either: the
+// ref stays, the warning says why, and the command doesn't fail. The next
+// apply, with the remote back, drops the ref and fetches.
+func TestApply_KeepsAStaleRefWhenTheConnectionIsLostPartWay(t *testing.T) {
+	f := newStaleRefFixture(t)
+	f.dropTopic(t)
+	clone, _ := f.lostClone(t)
+	main := f.advanceMain(t)
+
+	// The fetch and the first question get through; every later one is cut.
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := filepath.Join(dir, "upload-pack")
+	body := "#!/bin/sh\necho call >> '" + calls + "'\n" +
+		"[ \"$(wc -l < '" + calls + "')\" -le 2 ] || exit 1\nexec git-upload-pack \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mirrorGit(t, clone, "config", "remote.origin.uploadpack", script)
+
+	var out bytes.Buffer
+	a := f.sb.applier(f.c.home)
+	a.Reporter = NewReporterWithTTY(&out, false)
+	if err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never); err != nil {
+		t.Errorf("Apply = %v, want a lost connection to stay a warning", err)
+	}
+	if got, err := os.ReadFile(calls); err != nil || strings.Count(string(got), "call") != 3 {
+		t.Fatalf("the remote was called %q (%v), want the fetch, ls-remote and one question by id", got, err)
+	}
+	for _, want := range []string{"warning: could not fetch app", "refs/remotes/origin/topic names commit " + f.topic,
+		"the remote didn't say whether it still has the commit", "niwa left the ref in place"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if !hasRef(clone, "refs/remotes/origin/topic") {
+		t.Fatal("the ref is gone")
+	}
+
+	mirrorGit(t, clone, "config", "--unset", "remote.origin.uploadpack")
+	if err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never); err != nil {
+		t.Fatalf("Apply with the remote back: %v", err)
+	}
+	if hasRef(clone, "refs/remotes/origin/topic") {
+		t.Error("the ref is still there")
+	}
+	if got := gitLine(t, clone, "rev-parse", "refs/remotes/origin/main"); got != main {
+		t.Errorf("origin/main = %s, want %s", got, main)
+	}
+}
+
+// An object a mirror store has but can't read is "can't tell", never
+// "missing": the ref stays, and the command fails saying why until the store
+// reads again.
+func TestApply_KeepsAStaleRefWhenAStoreHasAnUnreadableObject(t *testing.T) {
+	f := newStaleRefFixture(t)
+	f.dropTopic(t)
+	clone, _ := f.lostClone(t)
+	stable := mirror.StablePath(f.c.home, f.c.workspaceRoot, "app")
+	path := filepath.Join(stable, "objects", f.topic[:2], f.topic[2:])
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not an object"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := f.sb.applier(f.c.home)
+	err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never)
+	var blocked *FetchBlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("Apply = %v, want a FetchBlockedError", err)
+	}
+	for _, want := range []string{"refs/remotes/origin/topic", "can't tell whether the host mirror has the commit"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q:\n%v", want, err)
+		}
+	}
+	if !hasRef(clone, "refs/remotes/origin/topic") {
+		t.Fatal("the ref is gone")
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never); err != nil {
+		t.Fatalf("Apply once the store reads again: %v", err)
+	}
+	if hasRef(clone, "refs/remotes/origin/topic") {
+		t.Error("the ref is still there")
+	}
+}
+
+// What the message says to run for an unreadable stash removes that entry and
+// keeps the others.
+func TestUnreadableRef_StashRemedyKeepsOtherEntries(t *testing.T) {
+	repo := t.TempDir()
+	mirrorGit(t, repo, "init", "--quiet")
+	file := filepath.Join(repo, "f")
+	write := func(s string) {
+		if err := os.WriteFile(file, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base")
+	mirrorGit(t, repo, "add", ".")
+	mirrorGit(t, repo, "commit", "--quiet", "-m", "base")
+	write("first")
+	mirrorGit(t, repo, "stash", "push", "--quiet")
+	first := gitLine(t, repo, "rev-parse", "refs/stash")
+	write("second")
+	mirrorGit(t, repo, "stash", "push", "--quiet")
+	second := gitLine(t, repo, "rev-parse", "refs/stash")
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", second[:2], second[2:])); err != nil {
+		t.Fatal(err)
+	}
+
+	remedy := unreadableRef{Ref: "refs/stash", Dir: repo}.remedy("")
+	command, _, _ := strings.Cut(remedy, ", which")
+	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", command, err, out)
+	}
+	if got := gitLine(t, repo, "rev-parse", "refs/stash"); got != first {
+		t.Errorf("refs/stash = %s, want the older entry %s", got, first)
+	}
+}
+
 // lostClone returns the clone that never used topic, in a fixture whose
 // mirror was lost and restored, and the mirror half of the proof for it.
 func (f *staleRefFixture) lostClone(t *testing.T) (string, goneFromMirror) {
@@ -205,6 +349,12 @@ func TestAskRemote(t *testing.T) {
 	if got := askRemote(done, clone, f.topic); got != remoteUnsure {
 		t.Errorf("a cancelled question: %v, want remoteUnsure", got)
 	}
+	// A server that speaks only the old protocol takes no request by id.
+	mirrorGit(t, clone, "config", "protocol.version", "0")
+	if got := askRemote(ctx, clone, f.topic); got != remoteWontSay {
+		t.Errorf("a remote that takes no request by id: %v, want remoteWontSay", got)
+	}
+	mirrorGit(t, clone, "config", "--unset", "protocol.version")
 	mirrorGit(t, clone, "remote", "set-url", "origin", "file://"+f.remote+".nowhere")
 	if got := askRemote(ctx, clone, f.topic); got != remoteUnsure {
 		t.Errorf("an unreachable remote: %v, want remoteUnsure", got)

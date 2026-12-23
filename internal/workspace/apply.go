@@ -2188,6 +2188,11 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				cloneErr = fmt.Errorf("cloning repo %s: %w", r.name, r.err)
 				cancel()
 			}
+			// A deleted ref is named even when another repo's clone has failed
+			// the run by now.
+			for _, ref := range r.dropped {
+				a.Reporter.Log("%s", droppedRefLine(r.name, ref))
+			}
 			if cloneErr == nil {
 				if r.retries > 0 {
 					a.Reporter.DeferWarn("cloned %s after %d transient failure(s)", r.name, r.retries)
@@ -2198,9 +2203,6 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 					if a.BorrowNotices != nil {
 						*a.BorrowNotices = append(*a.BorrowNotices, line)
 					}
-				}
-				for _, ref := range r.dropped {
-					a.Reporter.Log("%s", droppedRefLine(r.name, ref))
 				}
 				if r.blocked != nil {
 					blocked = append(blocked, *r.blocked)
@@ -4078,10 +4080,15 @@ func ReportMirrorResult(r *Reporter, res mirror.Result) {
 		}
 	}
 	for _, l := range res.Unrecoverable {
-		if l.RemoteTracking {
-			r.Log("mirror %s: %s in %s is stale: commit %s is gone from the remote and the mirror that kept it was lost; niwa apply drops the ref when it next fetches that clone, and git fetch --prune there does the same",
-				id, l.Ref, l.Instance, l.MissingCommit)
+		if !l.RemoteTracking {
+			continue
 		}
+		next := "niwa apply drops the ref if it stops that clone's fetch; if the remote deleted the branch, git fetch --prune there drops it too"
+		if !strings.HasPrefix(l.Ref, originRefs) {
+			next = "it isn't origin's, so niwa leaves the ref to you"
+		}
+		r.Log("mirror %s: %s in %s is stale: commit %s is gone from the remote and the mirror that kept it was lost; %s",
+			id, l.Ref, l.Instance, l.MissingCommit, next)
 	}
 	if res.LogErr != nil {
 		r.Warn("mirror %s: writing the mirror log failed: %s", id, mirror.CleanText(res.LogErr.Error()))

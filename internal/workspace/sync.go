@@ -25,7 +25,8 @@ type SyncResult struct {
 	Commits int    // number of new commits pulled (0 if skipped)
 	// Dropped are the stale remote-tracking refs that stopped the fetch and
 	// were deleted. Blocked, set only with "fetch-failed", are the unreadable
-	// refs left in the clone, which stop every later fetch too.
+	// refs left in the clone that stop every later fetch too. One that a later
+	// apply may settle by itself is named in Reason instead.
 	Dropped, Blocked []unreadableRef
 }
 
@@ -134,7 +135,15 @@ func syncRepo(ctx context.Context, repoDir, defaultBranch string, gone goneFromM
 			return res, serr
 		}
 	}
-	return SyncResult{Action: "fetch-failed", Reason: err.Error(), Dropped: dropped, Blocked: left}, nil
+	res := SyncResult{Action: "fetch-failed", Reason: err.Error(), Dropped: dropped}
+	for _, ref := range left {
+		if ref.Retry {
+			res.Reason += "; " + undecidedRefNote(ref)
+		} else {
+			res.Blocked = append(res.Blocked, ref)
+		}
+	}
+	return res, nil
 }
 
 // syncFetched is the rest of a sync once the fetch is done: inspect the clone

@@ -15,10 +15,10 @@ import (
 // one was never given.
 //
 // It returns an error, and no answer, whenever it can't be certain: clone
-// doesn't borrow from this mirror, the mirror isn't healthy, or some store of
-// the repo can't be read in full. An id missing from the returned map is held
-// by a store. It says nothing about the remote. It only reads, in the mirror
-// and in clone alike.
+// doesn't borrow from this mirror, the mirror isn't healthy, or something in a
+// store of the repo, or in clone's own object files, can't be read. An id
+// missing from the returned map is held by one of them. It says nothing about
+// the remote. It only reads, in the mirror and in clone alike.
 func GoneFrom(ctx context.Context, home, workspaceRoot, repoID, clone string, ids []string) (map[string]bool, error) {
 	if !ValidRepoID(repoID) {
 		return nil, fmt.Errorf("repo id %q can't name a mirror", CleanText(repoID))
@@ -61,23 +61,53 @@ func GoneFrom(ctx context.Context, home, workspaceRoot, repoID, clone string, id
 			delete(gone, id)
 		}
 	}
+	// A clone can hold the commit itself, in a file it can't open.
+	held, err := objectsHeld(ctx, filepath.Join(clone, ".git"), ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading the clone's own objects: %w", err)
+	}
+	for _, id := range held {
+		delete(gone, id)
+	}
 	return gone, nil
 }
 
-// storeHolds returns which of ids store holds. git calls an object it can't
-// get at "missing", the same word it uses for one that was never there, so
-// the store's files are opened first: only a store that reads in full can
-// say an object isn't in it.
+// storeHolds returns which of ids store holds.
 func storeHolds(ctx context.Context, store string, ids []string) ([]string, error) {
-	if err := objectFilesOpen(filepath.Join(store, "objects")); err != nil {
-		return nil, err
-	}
 	if err := headCommitReadable(ctx, store); err != nil {
 		return nil, err
 	}
-	out, err := gitOutput(ctx, nil, strings.Join(ids, "\n")+"\n", "--git-dir="+store, "cat-file", "--batch-check")
+	return objectsHeld(ctx, store, ids)
+}
+
+// objectsHeld returns which of ids the repository at gitDir holds. git calls
+// an object it can't get at "missing", with exit status 0, the same as one
+// that was never there. So "missing" is believed only from object files that
+// open, for an id with no loose file of its own, and from a git that printed
+// no complaint about a file it read on the way. Anything else is an error.
+func objectsHeld(ctx context.Context, gitDir string, ids []string) ([]string, error) {
+	objects := filepath.Join(gitDir, "objects")
+	if err := objectFilesOpen(objects); err != nil {
+		return nil, err
+	}
+	loose := map[string]bool{}
+	for _, id := range ids {
+		f, err := openRegular(filepath.Join(objects, id[:2], id[2:]))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		_ = f.Close()
+		loose[id] = true
+	}
+	out, complaint, err := gitRunStreams(ctx, "", nil, nil, strings.Join(ids, "\n")+"\n", "--git-dir="+gitDir, "cat-file", "--batch-check")
 	if err != nil {
 		return nil, err
+	}
+	if complaint = strings.TrimSpace(complaint); complaint != "" {
+		return nil, fmt.Errorf("git cat-file: %s", complaint)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != len(ids) {
@@ -87,6 +117,8 @@ func storeHolds(ctx context.Context, store string, ids []string) ([]string, erro
 	for i, id := range ids {
 		if lines[i] != id+" missing" {
 			held = append(held, id)
+		} else if loose[id] {
+			return nil, fmt.Errorf("the file of object %s is there but can't be read", id)
 		}
 	}
 	return held, nil

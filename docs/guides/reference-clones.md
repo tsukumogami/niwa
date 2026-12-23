@@ -51,7 +51,8 @@ app: dropped the stale refs/remotes/origin/topic in /work/myws/tools/app: its co
 It drops a ref only on proof: `origin` was asked for the commit by id and
 refused it as `not our ref`, and the clone borrows from a healthy mirror none
 of whose stores, retired ones included, holds the commit. Any other answer
-keeps the ref. A commit the remote still serves is fetched back into the clone
+keeps the ref. So does an object or pack file niwa can't read, in a store or
+in the clone: that means it can't tell, not that the commit is gone. A commit the remote still serves is fetched back into the clone
 instead. Local branches, tags, the stash, a checked-out commit and other
 remotes' refs are never changed.
 
@@ -69,8 +70,11 @@ everything else was applied, but these clones get no updates until you fix them,
 The command it gives moves a branch to the default branch's last fetched
 commit and leaves your files alone. A branch with unpushed commits of its own
 on top of the lost one doesn't block the fetch, and niwa doesn't mention it
-here. A remote that can't be reached is a different case: that stays a
-warning with exit 0, since the next `niwa apply` can fetch again by itself.
+here. An `origin` ref is listed the same way when niwa can't prove its commit
+gone, with the reason: a store can't be read, or the remote takes no request
+for a commit by its id. A remote that can't be reached, or that is lost while
+niwa asks it about a ref, is a different case: the ref stays, and it's a
+warning with exit 0, since the next `niwa apply` can ask again by itself.
 
 ## Turning borrowing off
 

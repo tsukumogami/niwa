@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,64 @@ func TestGoneFrom_RetiredStores(t *testing.T) {
 	}
 	if gone, err := f.goneFrom(f.a); err == nil {
 		t.Fatalf("a retired store that can't be read: gone %v, want an error", gone)
+	}
+}
+
+// An object file that's there but can't be read is never "gone", in a store
+// or in the clone itself, though git says "missing" for it and exits 0.
+func TestGoneFrom_UnreadableObjects(t *testing.T) {
+	f := newLostFixture(t, lostSetup{})
+	f.dropTopic(t, f.remote, false)
+	f.deleteMirror(t)
+	f.ensure(t, f.opts())
+	store := f.store(t)
+	requireGone := func(when string) {
+		t.Helper()
+		if gone, err := f.goneFrom(f.a); err != nil || !gone[f.topic] {
+			t.Fatalf("%s: gone %v, err %v; want the commit gone", when, gone, err)
+		}
+	}
+	requireGone("before anything is damaged")
+
+	for name, objects := range map[string]string{
+		"store": filepath.Join(store, "objects"),
+		"clone": filepath.Join(f.a, ".git", "objects"),
+	} {
+		dir := filepath.Join(objects, f.topic[:2])
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, f.topic[2:])
+		if err := os.WriteFile(path, []byte("not an object"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if gone, err := f.goneFrom(f.a); err == nil {
+			t.Errorf("a damaged object in the %s: gone %v, want an error", name, gone)
+		}
+		// Root opens any file, whatever its mode.
+		if os.Geteuid() != 0 {
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			if gone, err := f.goneFrom(f.a); err == nil {
+				t.Errorf("an object in the %s that can't be opened: gone %v, want an error", name, gone)
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		requireGone("once the file in the " + name + " is removed")
+	}
+
+	// A second pack whose index opens but holds garbage.
+	pack := filepath.Join(store, "objects", "pack", "pack-"+f.topic)
+	for _, ext := range []string{".pack", ".idx"} {
+		if err := os.WriteFile(pack+ext, []byte(strings.Repeat("garbage ", 512)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if gone, err := f.goneFrom(f.a); err == nil {
+		t.Errorf("a pack index that can't be read: gone %v, want an error", gone)
 	}
 }
 
