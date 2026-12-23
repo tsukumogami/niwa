@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -267,6 +270,190 @@ func TestHostToldToStopEndsItsChild(t *testing.T) {
 	o := finish(t, cmd, &stdout, &stderr)
 	if o.code != 1 || o.report.EndedBy != "terminate" {
 		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+}
+
+// TestInterruptedTurnThenAReply interrupts the first of two turns: it ends
+// with a result of its own, and the next message still gets its own reply from
+// the same child. The child's results carry a uuid of their own too, which
+// isn't the message's.
+func TestInterruptedTurnThenAReply(t *testing.T) {
+	t.Parallel()
+	o := host(t, "--wait", "20s", "--interrupt", "1", "--interrupt-after", "50ms",
+		"--message", "one", "--message", "two", "--", childBin, "--long-turn")
+	want := interruption{Message: 1, Sent: true, Answer: "success", Stopped: true, Alive: true,
+		Result: "error_during_execution", TerminalReason: "aborted_streaming"}
+	if o.report.Interrupt == nil || *o.report.Interrupt != want {
+		t.Errorf("interrupt = %+v, want %+v", o.report.Interrupt, want)
+	}
+	if o.code != 0 || o.report.Replies != 1 || o.report.EndedBy != "close" || o.report.Exit != "exit status 0" {
+		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+	last := o.lines[len(o.lines)-1]
+	if last["result"] != "echo: two" || last["num_turns"] != 2.0 {
+		t.Errorf("last child line = %v, want the same child's reply to the second message", last)
+	}
+	if last["uuid"] == nil || last["user_message_uuid"] == nil || last["uuid"] == last["user_message_uuid"] {
+		t.Errorf("last child line = %v, want a uuid of its own beside the message's", last)
+	}
+}
+
+// TestResultOfAnInterruptedTurnIsNotTheNextReply has a child that prints a
+// second result for the interrupted turn, which reports success, and then ends
+// the next turn in an error. Credited to the next message, the second result
+// would count as a reply.
+func TestResultOfAnInterruptedTurnIsNotTheNextReply(t *testing.T) {
+	const interrupted = `read -r line; id=$(echo "$line" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
+		echo '{"type":"system","subtype":"init"}'; read -r line
+		echo '{"type":"result","subtype":"error_during_execution","is_error":true}'
+		`
+	const second = `; echo '{"type":"result","subtype":"error_max_turns","is_error":true}'; cat >/dev/null`
+	for name, script := range map[string]string{
+		"it comes late and lists its message": interrupted +
+			`read -r line; echo '{"type":"result","subtype":"success","user_message_uuids":["'"$id"'"]}'` + second,
+		"it comes late and names its message": interrupted +
+			`read -r line; echo '{"type":"result","subtype":"success","user_message_uuid":"'"$id"'"}'` + second,
+		"it comes at once and names none": interrupted +
+			`echo '{"type":"result","subtype":"success"}'; read -r line` + second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			o := host(t, "--interrupt", "1", "--interrupt-after", "0s",
+				"--message", "one", "--message", "two", "--", "/bin/sh", "-c", script)
+			if o.report.Interrupt == nil || !o.report.Interrupt.Stopped || !o.report.Interrupt.Alive {
+				t.Errorf("interrupt = %+v, want stopped and alive", o.report.Interrupt)
+			}
+			if o.code != 1 || o.report.Replies != 0 || !strings.Contains(o.report.Error, "error_max_turns") {
+				t.Errorf("exit %d, report %+v, want the second message's own error", o.code, o.report)
+			}
+		})
+	}
+}
+
+// TestChildThatIgnoresTheInterrupt is told to stop and carries on. The host
+// says so, sends nothing more and ends it; host() checks no process is left.
+func TestChildThatIgnoresTheInterrupt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		wait    string
+		child   []string
+		endedBy string
+	}{
+		{"and exits when its input closes", "20s", nil, "close"},
+		{"and has to be killed", "1s", []string{"--ignore-close", "--ignore-term"}, "kill"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := host(t, append([]string{"--timeout", "3s", "--wait", tc.wait, "--interrupt", "1", "--interrupt-after", "50ms",
+				"--message", "one", "--message", "two", "--", childBin, "--long-turn", "--ignore-interrupt"}, tc.child...)...)
+			want := interruption{Message: 1, Sent: true, Answer: "none", Alive: true}
+			if o.report.Interrupt == nil || *o.report.Interrupt != want {
+				t.Errorf("interrupt = %+v, want %+v", o.report.Interrupt, want)
+			}
+			if o.code != 1 || o.report.Replies != 0 || o.report.EndedBy != tc.endedBy ||
+				!strings.Contains(o.report.Error, "did not stop") {
+				t.Errorf("exit %d, report %+v, want ended by %q", o.code, o.report, tc.endedBy)
+			}
+			if len(o.lines) != 1 {
+				t.Errorf("child lines = %v, want only the one that starts its session", o.lines)
+			}
+		})
+	}
+}
+
+// TestInterruptThatStopsNothing covers the other ways an interrupt can fail.
+func TestInterruptThatStopsNothing(t *testing.T) {
+	const start = `read -r line; echo '{"type":"system","subtype":"init"}'; read -r line; `
+	for _, tc := range []struct {
+		name, after string
+		child       []string
+		want        interruption
+		err         string
+	}{
+		{"the turn ends before it is sent", "1m", []string{childBin},
+			interruption{Message: 1, Answer: "none", Alive: true, Result: "success"},
+			"ended before the interrupt was sent"},
+		{"the turn ends before it is sent and the child exits", "1m", []string{"/bin/sh", "-c",
+			`read -r line; echo '{"type":"result","subtype":"error_max_turns","is_error":true}'; sleep 0.1`},
+			interruption{Message: 1, Answer: "none", Result: "error_max_turns"},
+			"ended before the interrupt was sent"},
+		{"the child never starts on the turn", "0s", []string{childBin, "--silent"},
+			interruption{Message: 1, Answer: "none", Alive: true},
+			"the interrupt was not sent: no reply"},
+		{"the turn ends by itself and the interrupt is refused", "0s", []string{"/bin/sh", "-c", start +
+			`id=$(echo "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+			echo '{"type":"control_response","response":{"subtype":"error","request_id":"'"$id"'","error":"not now"}}'
+			echo '{"type":"result","subtype":"success","terminal_reason":"completed"}'; cat >/dev/null`},
+			interruption{Message: 1, Sent: true, Answer: "error: not now", Alive: true, Result: "success", TerminalReason: "completed"},
+			"ended by itself"},
+		{"the child exits with the turn", "0s", []string{"/bin/sh", "-c", start +
+			`echo '{"type":"result","subtype":"error_during_execution","is_error":true}'`},
+			interruption{Message: 1, Sent: true, Answer: "none", Stopped: true, Result: "error_during_execution"},
+			"exited after the interrupt"},
+		{"the child exits without a result", "0s", []string{"/bin/sh", "-c", start},
+			interruption{Message: 1, Sent: true, Answer: "none"},
+			"did not stop: the child exited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			o := host(t, append([]string{"--timeout", "3s", "--interrupt", "1", "--interrupt-after", tc.after,
+				"--message", "one", "--message", "two", "--"}, tc.child...)...)
+			if o.report.Interrupt == nil || *o.report.Interrupt != tc.want {
+				t.Errorf("interrupt = %+v, want %+v", o.report.Interrupt, tc.want)
+			}
+			if o.code != 1 || o.report.Replies != 0 || !strings.Contains(o.report.Error, tc.err) {
+				t.Errorf("exit %d, report %+v, want an error with %q", o.code, o.report, tc.err)
+			}
+		})
+	}
+}
+
+// TestMessageWithoutAnInterrupt holds the message to its three fields when
+// nothing is interrupted: the child prints back the line it was sent.
+func TestMessageWithoutAnInterrupt(t *testing.T) {
+	t.Parallel()
+	o := host(t, "--message", "hi", "--", "/bin/sh", "-c",
+		`read -r line; echo "$line"; echo '{"type":"result","subtype":"success"}'`)
+	want := map[string]any{
+		"type":               "user",
+		"message":            map[string]any{"role": "user", "content": "hi"},
+		"parent_tool_use_id": nil,
+	}
+	if len(o.lines) != 2 || !reflect.DeepEqual(o.lines[0], want) {
+		t.Errorf("child lines = %v, want the message %v first", o.lines, want)
+	}
+	if o.code != 0 || o.report.Replies != 1 || o.report.Interrupt != nil {
+		t.Errorf("exit %d, report %+v", o.code, o.report)
+	}
+}
+
+// TestSendDuringATurn holds Send to one open turn, which run never tests: it
+// stops at the first turn that doesn't end.
+func TestSendDuringATurn(t *testing.T) {
+	t.Parallel()
+	c, err := Start([]string{childBin, "--silent"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Send(context.Background(), "", "one"); err != nil {
+		t.Error(err)
+	}
+	if _, err := c.Send(context.Background(), "", "two"); err == nil || !strings.Contains(err.Error(), "hasn't ended") {
+		t.Errorf("second Send: %v, want a refusal", err)
+	}
+	if _, err := c.End(20 * time.Second); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestInterruptOfNoMessage(t *testing.T) {
+	t.Parallel()
+	for _, n := range []string{"-1", "2"} {
+		cmd := exec.Command(hostBin, "--interrupt", n, "--message", "hi", "--", childBin)
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "--interrupt "+n) {
+			t.Errorf("--interrupt %s: %v, output %q; want exit status 2 and why", n, cmd.ProcessState, out)
+		}
 	}
 }
 
