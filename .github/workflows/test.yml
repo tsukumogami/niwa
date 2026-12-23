@@ -19,17 +19,22 @@ on:
     # ready_for_review starts the macOS jobs below when a draft is marked
     # ready; a draft's own runs stay Linux-only.
     types: [opened, synchronize, reopened, ready_for_review]
+    # Every file starts this workflow except the ones named with "!" here, and
+    # the last pattern that matches a file decides. A /work-on run leaves its
+    # three long checks to the test job below for any change that selects them
+    # in .claude/shirabe-extensions/verification-map.json, so leaving out a
+    # path that selects one would leave the check run nowhere.
+    # internal/verificationmap fails on that; its header has the rules.
     paths:
-      - '**/*.go'
-      - 'go.mod'
-      - 'go.sum'
-      - 'Makefile'
-      - 'test/functional/**'
+      - '**'
+      - '!.github/**'
+      - '!install.sh'
+      - '!scripts/**'
+      - '!.goreleaser.yaml'
+      - '!test/live/**'
+      - '**.go'
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
-      - '.tsuku-recipes/**'
-      - 'docs/guides/**'
-      - 'docs/designs/DESIGN-session-watcher.md'
   # The release dispatches this workflow on the release commit when a
   # required Test check is missing there (a push that changed no path above
   # ran nothing), so every job below runs on a dispatch, macOS included.

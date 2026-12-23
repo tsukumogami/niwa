@@ -3,22 +3,28 @@
 // /work-on runs, against the workflow job it names.
 //
 // A `hosted` entry says a pull-request job runs the tests a local command
-// does, and a run trusts it to settle a local command that timed out. At run
-// time only the job's name and result are read, so nothing there would notice
-// the job running something else. This test holds the text that decides what
-// the job runs to the text someone compared with the local commands: any edit
-// to it fails here until someone compares them again.
+// does. A run leaves the command to that job from the start, and trusts it to
+// settle one that timed out here. At run time only the job's name and result
+// are read, so nothing there would notice the job running something else. This
+// test holds the text that decides what the job runs to the text someone
+// compared with the local commands: any edit to it fails here until someone
+// compares them again.
 //
-// A change to the map alone doesn't start the Tests workflow; the next change
-// that does runs this test over it.
+// Nothing there would notice that a change doesn't start the workflow either:
+// the command would be left to a job that never runs. So checkFilter proves,
+// from the globs on both sides, that every path that selects such a command
+// starts it. The proof is stricter than the filter: it refuses some filters
+// that would work, and passes none that wouldn't.
 package verificationmap
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,24 +38,13 @@ const (
 )
 
 // The parts of the Tests workflow that decide whether the job runs and what it
-// tests, without their comments. They don't cover what another step does to the
+// tests, without their comments. checkFilter reads the trigger's paths. They don't cover what another step does to the
 // checkout or the environment first, or what `make test-functional` itself
 // runs.
 const (
 	pullRequestText = `  pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - '**/*.go'
-      - 'go.mod'
-      - 'go.sum'
-      - 'Makefile'
-      - 'test/functional/**'
-      - '.github/workflows/test.yml'
-      - '.github/actions/ci-download/**'
-      - '.tsuku-recipes/**'
-      - 'docs/guides/**'
-      - 'docs/designs/DESIGN-session-watcher.md'
 `
 
 	workflowEnvText = `env:
@@ -129,6 +124,17 @@ type command struct {
 	Hosted    []hostedJob `json:"hosted"`
 }
 
+type entry struct {
+	Paths    []string `json:"paths"`
+	Commands []string `json:"commands"`
+}
+
+type verificationMap struct {
+	Commands map[string]command `json:"commands"`
+	Entries  []entry            `json:"entries"`
+	Default  []string           `json:"default"`
+}
+
 func readRepo(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(repoRoot, path))
@@ -138,29 +144,176 @@ func readRepo(t *testing.T, path string) string {
 	return string(b)
 }
 
-func readCommands(t *testing.T) map[string]command {
+func readMap(t *testing.T) verificationMap {
 	t.Helper()
-	var m struct {
-		Commands map[string]command `json:"commands"`
-	}
+	var m verificationMap
 	if err := json.Unmarshal([]byte(readRepo(t, mapPath)), &m); err != nil {
 		t.Fatalf("%s: %v", mapPath, err)
 	}
-	return m.Commands
+	return m
 }
 
 func TestHostedEntriesMatchTheWorkflow(t *testing.T) {
-	commands, workflow := readCommands(t), readRepo(t, testsYML)
-	for id, c := range commands {
+	m, workflow := readMap(t), readRepo(t, testsYML)
+	for id, c := range m.Commands {
 		if _, ok := compared[id]; !ok && len(c.Hosted) > 0 {
 			t.Errorf("%s has a hosted entry that nothing here checks: compare the two commands and add it to `compared`", id)
 		}
 	}
 	for id := range compared {
-		if err := checkHosted(id, commands[id], workflow); err != nil {
+		if err := checkHosted(id, m.Commands[id], workflow); err != nil {
 			t.Error(err)
 		}
 	}
+	if err := checkFilter(m, workflow); err != nil {
+		t.Error(err)
+	}
+	if err := checkKotoTests(m); err != nil {
+		t.Error(err)
+	}
+}
+
+// alwaysStart are the files whose edits this package checks, and the action
+// the workflow's downloads go through. A change to one of them alone has to
+// start the workflow, whatever the map selects for it.
+var alwaysStart = []string{mapPath, prosePath, testsYML, "internal/verificationmap/**", ".github/actions/ci-download/**"}
+
+// checkFilter says which path can select a command the map leaves to the
+// hosted job without starting its workflow, or nil when none can.
+func checkFilter(m verificationMap, workflow string) error {
+	filter, err := pathsFilter(workflow)
+	if err != nil {
+		return err
+	}
+	for _, glob := range alwaysStart {
+		if err := starts(filter, glob); err != nil {
+			return fmt.Errorf("a change to %s alone has to start the workflow, and %w", glob, err)
+		}
+	}
+	leaves := func(commands []string) string {
+		for _, id := range commands {
+			if c := m.Commands[id]; len(c.Hosted) > 0 && !c.LocalOnly {
+				return id
+			}
+		}
+		return ""
+	}
+	named := map[string]bool{}
+	for _, e := range m.Entries {
+		id := leaves(e.Commands)
+		for _, glob := range e.Paths {
+			named[glob] = true
+			if id == "" {
+				continue
+			}
+			if err := starts(filter, glob); err != nil {
+				return fmt.Errorf("%s selects %s, which the map leaves to the hosted job, and %w", glob, id, err)
+			}
+		}
+	}
+	// A path no entry names selects the default, so what the filter leaves out
+	// has to be a path some entry names.
+	if id := leaves(m.Default); id != "" {
+		if err := starts(filter, "**"); err != nil {
+			for _, p := range filter {
+				if glob, out := strings.CutPrefix(p, "!"); out && !named[glob] {
+					return fmt.Errorf("%s leaves out %s, which no entry of the map names in those words, so a file there can select the default's %s, which the map leaves to the hosted job", testsYML, glob, id)
+				}
+			}
+			if filter[0] != "**" {
+				return fmt.Errorf("the paths of %s have to start with '**': a file no entry names selects the default's %s, which the map leaves to the hosted job", testsYML, id)
+			}
+		}
+	}
+	return nil
+}
+
+// pathsFilter returns the patterns of the pull_request trigger's paths.
+func pathsFilter(workflow string) ([]string, error) {
+	trigger := block(strings.SplitAfter(withoutComments(workflow), "\n"), "  pull_request:\n")
+	list := block(strings.SplitAfter(trigger, "\n"), "    paths:\n")
+	var filter []string
+	for _, l := range strings.Split(list, "\n")[1:] {
+		if l == "" {
+			continue
+		}
+		p, ok := strings.CutPrefix(l, "      - '")
+		p, end := strings.CutSuffix(p, "'")
+		if !ok || !end {
+			return nil, fmt.Errorf("%s: can't read %q as a quoted pattern of pull_request's paths", testsYML, l)
+		}
+		// GitHub reads these characters as wildcards, and lets `**/` match no
+		// directory at all; the map does neither.
+		if glob := strings.TrimPrefix(p, "!"); strings.ContainsAny(glob, "?+[]!\\'") || strings.Contains(glob, "**/") {
+			return nil, fmt.Errorf("%s: pull_request's paths have %q, which GitHub and the map read differently", testsYML, p)
+		}
+		filter = append(filter, p)
+	}
+	if len(filter) == 0 {
+		return nil, fmt.Errorf("%s: pull_request has no paths this test can read", testsYML)
+	}
+	return filter, nil
+}
+
+// starts says why some path the glob matches may not start the workflow, or
+// nil when each one does. GitHub reads the patterns in order and the last one
+// that matches a file decides. Only `**` or the glob itself counts as matching
+// all the glob's paths, and an exclusion counts against it unless no path can
+// match both.
+func starts(filter []string, glob string) error {
+	err := fmt.Errorf("no pattern of %s's pull_request paths is '**' or %q itself", testsYML, glob)
+	for _, p := range filter {
+		out, excluded := strings.CutPrefix(p, "!")
+		switch {
+		case excluded && !apart(out, glob):
+			err = fmt.Errorf("%s's pull_request paths leave out %s with no later pattern that is %q itself", testsYML, out, glob)
+		case !excluded && (p == "**" || p == glob):
+			err = nil
+		}
+	}
+	return err
+}
+
+// apart reports whether what comes before each glob's first `*` already keeps
+// any path from matching both.
+func apart(a, b string) bool {
+	a, _, _ = strings.Cut(a, "*")
+	b, _, _ = strings.Cut(b, "*")
+	return !strings.HasPrefix(a, b) && !strings.HasPrefix(b, a)
+}
+
+// kotoTests skip on the runners, which have no koto.
+var kotoTests = []string{
+	"TestReviewNeedAgainstKoto", "TestReviewFollowup_ClearAgainstKoto",
+	"TestNeedClientAgainstKoto", "TestSharedWaitItemAgainstKoto",
+}
+
+// checkKotoTests says why a change that leaves their packages to the hosted
+// job may not run the koto tests here, or nil when it does.
+func checkKotoTests(m verificationMap) error {
+	c := m.Commands["koto-tests"]
+	run := strings.Join(c.Run, " ")
+	for _, want := range []string{
+		"-run '^(" + strings.Join(kotoTests, "|") + ")$' ./internal/cli/ ./internal/watch/",
+		fmt.Sprintf("grep -c '^--- PASS: ')\" = %d ]", len(kotoTests)),
+	} {
+		if !strings.Contains(run, want) {
+			return fmt.Errorf("koto-tests has to run and count the koto tests: its command doesn't have %q", want)
+		}
+	}
+	if !c.LocalOnly {
+		return fmt.Errorf("koto-tests has to be local_only: the runners have no koto")
+	}
+	lists := [][]string{m.Default}
+	for _, e := range m.Entries {
+		lists = append(lists, e.Commands)
+	}
+	for _, l := range lists {
+		if (slices.Contains(l, "go-test-race") || slices.Contains(l, "docs-cli-scan")) && !slices.Contains(l, "koto-tests") {
+			return fmt.Errorf("the map selects %q without koto-tests, so the koto tests would run nowhere", l)
+		}
+	}
+	return nil
 }
 
 // checkHosted says why the row's hosted entry can't be trusted to settle its
@@ -173,23 +326,20 @@ func checkHosted(id string, c command, workflow string) error {
 	if want := []hostedJob{{testsYML, testJob, p.runs}}; !reflect.DeepEqual(c.Hosted, want) {
 		return fmt.Errorf("%s: the hosted entry is %+v, and the one compared with the local command is %+v: compare the two commands again, then update `compared`", id, c.Hosted, want)
 	}
-	// A path can select the command without starting the workflow, which has a
-	// path filter. A command left to the job from the start would then pass
-	// with nothing having run it.
-	if !c.LocalOnly {
-		return fmt.Errorf("%s: a row with a hosted entry has to be local_only", id)
-	}
 	lines := strings.SplitAfter(withoutComments(workflow), "\n")
 	for _, l := range lines {
 		if strings.HasPrefix(l, "defaults:") {
 			return fmt.Errorf("%s: the workflow sets `defaults`, which can change how every step runs", id)
 		}
 	}
+	// checkFilter reads the paths.
+	trigger := block(lines, "  pull_request:\n")
+	trigger = strings.Replace(trigger, block(strings.SplitAfter(trigger, "\n"), "    paths:\n"), "", 1)
 	job := block(lines, "  test:\n")
 	// Keys can follow the steps, so what's compared is all of the job but them.
 	settings := strings.Replace(job, block(strings.SplitAfter(job, "\n"), "    steps:\n"), "", 1)
 	for _, part := range []struct{ what, got, want string }{
-		{"pull_request trigger", block(lines, "  pull_request:\n"), pullRequestText},
+		{"pull_request trigger, apart from its paths,", trigger, pullRequestText},
 		{"env", block(lines, "env:\n"), workflowEnvText},
 		{"test job, apart from its steps,", settings, jobText},
 	} {
@@ -254,7 +404,7 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		{"env follows the steps", "functional", "  macos-unit:\n", "    env:\n      GOFLAGS: -short\n  macos-unit:\n", "test job"},
 		{"defaults follow the steps", "functional", "  macos-unit:\n", "    defaults:\n      run:\n        shell: bash {0}\n  macos-unit:\n", "test job"},
 		{"pull requests no longer start it", "go-test-race", "  pull_request:\n", "  pull_request_target:\n", "pull_request trigger"},
-		{"the path filter changes", "go-test-race", "- '**/*.go'\n", "- 'cmd/**'\n", "pull_request trigger"},
+		{"a second filter joins the paths", "go-test-race", "ready_for_review]\n", "ready_for_review]\n    paths-ignore: ['docs/**']\n", "pull_request trigger"},
 		{"the command runs one package", "go-test-race", "NonZeroDirect)$' ./...", "NonZeroDirect)$' ./internal/watch", "Test (sentinel HOME)"},
 		{"the command skips another test", "docs-cli-scan", "-skip '^(TestFeatures|", "-skip '^(TestApply|TestFeatures|", "Test (sentinel HOME)"},
 		{"the script can exit before the command", "docs-cli-scan", "          umask 0002", "          if git diff --quiet; then exit 0; fi\n          umask 0002", "Test (sentinel HOME)"},
@@ -266,7 +416,7 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 			if !strings.Contains(workflow, tc.old) {
 				t.Fatalf("the workflow no longer has %q; update this case", tc.old)
 			}
-			wantError(t, checkHosted(tc.id, readCommands(t)[tc.id], strings.ReplaceAll(workflow, tc.old, tc.new)), tc.want)
+			wantError(t, checkHosted(tc.id, readMap(t).Commands[tc.id], strings.ReplaceAll(workflow, tc.old, tc.new)), tc.want)
 		})
 	}
 	for _, tc := range []struct {
@@ -277,12 +427,116 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		{"the local command changes", func(c *command) { c.Run = append(c.Run, "-tags=x") }, "the local command is now"},
 		{"the row names another job", func(c *command) { c.Hosted = []hostedJob{{testsYML, "Test (macos-latest)", unitCommand}} }, "the hosted entry is"},
 		{"the hosted entry is gone", func(c *command) { c.Hosted = nil }, "the hosted entry is"},
-		{"the row is no longer local_only", func(c *command) { c.LocalOnly = false }, "has to be local_only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := readCommands(t)["go-test-race"]
+			c := readMap(t).Commands["go-test-race"]
 			tc.edit(&c)
 			wantError(t, checkHosted("go-test-race", c, workflow), tc.want)
+		})
+	}
+}
+
+// TestFilterCheckCatchesDrift edits a copy of the workflow's path filter or of
+// the map the ways that would leave a check to a job that never starts.
+func TestFilterCheckCatchesDrift(t *testing.T) {
+	const goFiles = "      - '**.go'\n"
+	leftOut := func(pattern string) func(string, *verificationMap) string {
+		return func(w string, _ *verificationMap) string {
+			return strings.Replace(w, goFiles, "      - '!"+pattern+"'\n"+goFiles, 1)
+		}
+	}
+	replace := func(old, new string) func(string, *verificationMap) string {
+		return func(w string, _ *verificationMap) string { return strings.Replace(w, old, new, 1) }
+	}
+	// A later pattern overrides an earlier one, so a line that puts files back
+	// does nothing above the exclusions.
+	early := func(line string) func(string, *verificationMap) string {
+		const first = "      - '!.github/**'\n"
+		return func(w string, _ *verificationMap) string {
+			push, pr, _ := strings.Cut(w, "  pull_request:\n") // push lists some of the same lines
+			return push + "  pull_request:\n" + strings.Replace(strings.Replace(pr, line, "", 1), first, line+first, 1)
+		}
+	}
+	selects := func(id string, paths ...string) func(string, *verificationMap) string {
+		return func(w string, m *verificationMap) string {
+			m.Entries = append(m.Entries, entry{paths, []string{id}})
+			return w
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(workflow string, m *verificationMap) string
+		want string
+	}{
+		{"the filter leaves out documents", leftOut("docs/**"), "docs/** selects docs-cli-scan"},
+		{"the filter leaves out part of an entry's paths", leftOut("internal/cli/testdata/**"), "internal/** selects go-test-race"},
+		{"the filter leaves out every markdown file", leftOut("**.md"), "alone has to start the workflow"},
+		{"the filter leaves out a path no entry names", leftOut("README.md"), "README.md, which no entry of the map names"},
+		{"the filter leaves out the map", leftOut(".claude/**"), mapPath + " alone has to start the workflow"},
+		{"the filter leaves out its own file", replace(goFiles+"      - '.github/workflows/test.yml'\n", goFiles), testsYML + " alone has to start the workflow"},
+		{"Go files aren't put back", replace(goFiles, ""), "**.go selects go-test-race"},
+		{"Go files are put back too early", early(goFiles), "**.go selects go-test-race"},
+		{"its own file is put back too early", early("      - '.github/workflows/test.yml'\n"), testsYML + " alone has to start the workflow"},
+		{"the download action is put back too early", early("      - '.github/actions/ci-download/**'\n"), "ci-download/** alone has to start the workflow"},
+		{"the filter lists every path the map names", func(w string, m *verificationMap) string {
+			var list strings.Builder
+			for _, e := range append([]entry{{Paths: alwaysStart}}, m.Entries...) {
+				for _, glob := range e.Paths {
+					fmt.Fprintf(&list, "      - '%s'\n", glob)
+				}
+			}
+			return strings.Replace(w, "      - '**'\n", list.String(), 1)
+		}, "have to start with '**'"},
+		{"the filter has a wildcard the map lacks", leftOut("doc?/**"), "read differently"},
+		{"the filter has a pattern the map reads otherwise", leftOut("**/README.md"), "read differently"},
+		{"the paths are gone", replace("    paths:\n      - '**'\n", "    paths-ignore:\n      - 'docs/**'\n"), "no paths this test can read"},
+		{"an entry selects a check for a script", selects("go-test-race", "scripts/ci/**"), "scripts/ci/** selects go-test-race"},
+		{"an entry selects a check for a workflow", selects("docs-cli-scan", ".github/workflows/release.yml"), ".github/workflows/release.yml selects docs-cli-scan"},
+		{"an entry no longer names what the filter leaves out", func(w string, m *verificationMap) string {
+			m.Entries = m.Entries[:len(m.Entries)-1]
+			return w
+		}, "which no entry of the map names"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, m := readRepo(t, testsYML), readMap(t)
+			entries := len(m.Entries)
+			after := tc.edit(before, &m)
+			if after == before && len(m.Entries) == entries {
+				t.Fatal("the edit changed nothing; update this case")
+			}
+			wantError(t, checkFilter(m, after), tc.want)
+		})
+	}
+}
+
+// TestKotoCheckCatchesDrift edits a copy of the map the ways that would leave
+// the koto tests run nowhere.
+func TestKotoCheckCatchesDrift(t *testing.T) {
+	edit := func(f func(*command)) func(*verificationMap) {
+		return func(m *verificationMap) {
+			c := m.Commands["koto-tests"]
+			f(&c)
+			m.Commands["koto-tests"] = c
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*verificationMap)
+		want string
+	}{
+		{"the row is gone", func(m *verificationMap) { delete(m.Commands, "koto-tests") }, "has to run and count"},
+		{"a test is no longer named", edit(func(c *command) { c.Run[2] = strings.Replace(c.Run[2], "|"+kotoTests[3], "", 1) }), "has to run and count"},
+		{"a skipped test passes", edit(func(c *command) { c.Run[2] = strings.Replace(c.Run[2], "= 4 ]", "-ge 0 ]", 1) }), "has to run and count"},
+		{"the row can go to a hosted job", edit(func(c *command) { c.LocalOnly = false }), "has to be local_only"},
+		{"the default leaves it out", func(m *verificationMap) { m.Default = []string{"go-test-race"} }, "without koto-tests"},
+		{"an entry leaves it out", func(m *verificationMap) {
+			m.Entries = append(m.Entries, entry{[]string{"plugins/**"}, []string{"docs-cli-scan"}})
+		}, "without koto-tests"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := readMap(t)
+			tc.edit(&m)
+			wantError(t, checkKotoTests(m), tc.want)
 		})
 	}
 }
@@ -302,12 +556,8 @@ func wantError(t *testing.T, err error, want string) {
 // skippedThere are the tests and scenarios the prose names as skipping on the
 // Linux runner. Nothing here notices a new one.
 var skippedThere = map[string][]string{
-	"internal/cli/*_test.go": {
-		"TestReviewNeedAgainstKoto", "TestReviewFollowup_ClearAgainstKoto",
-		"TestListAgentMCPServers_RealCodexWritesNoConfig",
-	},
-	"internal/watch/*_test.go": {"TestNeedClientAgainstKoto", "TestSharedWaitItemAgainstKoto",
-		"TestKotoStore_SessionViewLetsInstalledKotoStatusRun"},
+	"internal/cli/*_test.go":   {kotoTests[0], kotoTests[1], "TestListAgentMCPServers_RealCodexWritesNoConfig"},
+	"internal/watch/*_test.go": {kotoTests[2], kotoTests[3], "TestKotoStore_SessionViewLetsInstalledKotoStatusRun"},
 	"test/functional/features/*.feature": {
 		"a dispatched Codex worker keeps its granted posture across a resume",
 		"a reap moves a named file into a kept set on another volume",
@@ -343,5 +593,47 @@ func TestSkippedTestsAreNamed(t *testing.T) {
 				t.Errorf("%s doesn't name %q", prosePath, name)
 			}
 		}
+	}
+}
+
+// TestKotoCommandRefusesSkips runs the koto-tests command with a stand-in for
+// go: without a usable koto the tests skip and go test still exits 0, and a
+// test whose subtests all skip even reads as passed.
+func TestKotoCommandRefusesSkips(t *testing.T) {
+	run := readMap(t).Commands["koto-tests"].Run
+	var pass, skip strings.Builder
+	for _, name := range kotoTests {
+		fmt.Fprintf(&pass, "--- PASS: %s (0.01s)\n", name)
+		fmt.Fprintf(&skip, "--- SKIP: %s (0.00s)\n", name)
+	}
+	for _, tc := range []struct {
+		name, output, exit string
+		want               string // empty when the command has to pass
+	}{
+		{"every test passes", pass.String(), "0", ""},
+		{"every test skips", skip.String(), "0", "koto is missing or too old"},
+		{"only a subtest skips", pass.String() + "    --- SKIP: " + kotoTests[3] + "/clear (0.00s)\n", "0", "koto is missing or too old"},
+		{"a test is missing", strings.SplitN(pass.String(), "\n", 2)[1], "0", "not every koto test ran and passed"},
+		{"a test fails", pass.String(), "1", "not every koto test ran and passed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := "#!/bin/sh\ncat <<'EOF'\n" + tc.output + "EOF\nexit " + tc.exit + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(run[0], run[1:]...)
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("the command failed: %v\n%s", err, out)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(string(out), tc.want) {
+				t.Fatalf("error %v, want a failure that says %q:\n%s", err, tc.want, out)
+			}
+		})
 	}
 }
