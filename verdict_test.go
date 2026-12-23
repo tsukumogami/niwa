@@ -103,12 +103,13 @@ func TestEveryVerdictMemberIsProjectedOrListed(t *testing.T) {
 	}
 }
 
-// asked is RemovalVerdict's document and error for s's instance.
+// asked is RemovalVerdict's document and error for s's instance. A verdict
+// beside an error is an error no caller of asked expects.
 func asked(ctx context.Context, s fixturews.Session, l *InstanceLock) (string, error) {
 	v, err := RemovalVerdict(ctx, s.Dir, VerdictOptions{Lock: l})
 	if err != nil {
 		if v != nil {
-			err = fmt.Errorf("a verdict came with the error %w", err)
+			err = fmt.Errorf("a verdict came with the error %v", err)
 		}
 		return "", err
 	}
@@ -279,10 +280,13 @@ func TestCallsAtTheSameTime(t *testing.T) {
 		at()
 		return pass(ctx, root, mode, scope)
 	})
-	locks := func(s fixturews.Session) (*InstanceLock, error) {
-		at()
-		return LockInstance(s.Dir, "overlap")
-	}
+	swap(t, &instancelock.TryFunc, func(instancePath, holder string) (func(), error) {
+		// A verdict tries the lock too, and has met the other call already.
+		if holder == instancelock.HolderLine("overlap") {
+			at()
+		}
+		return try(instancePath, holder)
+	})
 
 	sessions := func() string {
 		l, err := ListSessions(context.Background(), SessionsOptions{})
@@ -335,7 +339,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 			}
 		}},
 		{"LockInstance", func(s fixturews.Session, _ *InstanceLock) {
-			l, err := locks(s)
+			l, err := LockInstance(s.Dir, "overlap")
 			if err != nil && !errors.Is(err, ErrLockHeld) {
 				t.Error(err)
 			}
@@ -355,6 +359,7 @@ func TestCallsAtTheSameTime(t *testing.T) {
 	for i, a := range calls {
 		for _, b := range calls[i:] {
 			for _, second := range []fixturews.Session{w.Stopped, w.Running} {
+				meet = func() {}
 				locked := map[string]*InstanceLock{}
 				for _, c := range []struct {
 					call

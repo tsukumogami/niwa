@@ -81,7 +81,7 @@ func processWide(f *ast.File) []string {
 				if !ok {
 					break
 				}
-				if pkg.Name == "os" && slices.Contains([]string{"Stdout", "Stderr", "Exit", "Executable"}, n.Sel.Name) {
+				if pkg.Name == "os" && slices.Contains([]string{"Stdin", "Stdout", "Stderr", "Exit", "Executable"}, n.Sel.Name) {
 					found = append(found, in+": os."+n.Sel.Name)
 				}
 				// Its default logger prints to standard error.
@@ -104,11 +104,13 @@ func processWide(f *ast.File) []string {
 }
 
 // notRunByTheLibrary lists the places processWide finds in a package of the
-// library, each with the reason it is let be.
+// library, each with the reason it is let be. A second use of one name in one
+// declaration is a place of its own, with (2) after it.
 var notRunByTheLibrary = func() map[string]string {
 	const (
 		apply    = "niwa apply and niwa create, which the library doesn't call"
 		worktree = "niwa's worktree commands, which the library doesn't call"
+		hooks    = "niwa apply and the worktree hooks, which the library doesn't call"
 		fallback = "the writer when a caller gives none, in code only apply and the worktree commands run"
 	)
 	return map[string]string{
@@ -116,55 +118,61 @@ var notRunByTheLibrary = func() map[string]string {
 		// The library does call what may print here.
 		"internal/vault/infisical/bounds.go var: os.Stderr": "written to only after AllowTestTimeout, which only niwa's main calls",
 
-		"internal/watch/containment.go var: os.Executable":                                "names niwa to a review session's guard hook, which niwa watch installs",
-		"internal/workspace/apply.go NewApplier: os.Stderr":                               apply,
-		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                     apply,
-		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":       apply,
-		"internal/workspace/materialize.go emitReports: os.Stderr":                        fallback,
-		"internal/workspace/materialize.go stderr: os.Stderr":                             fallback,
-		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":              fallback,
-		"internal/workspace/materialize.go var: NIWA_BIN":                                 "the name apply writes niwa's path under in a settings document; it isn't read",
-		"internal/workspace/root_materializer.go MaterializeWorkspaceRoot: os.Executable": apply,
-		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":        apply,
-		"internal/workspace/worktree_content.go reporterFor: os.Stderr":                   fallback,
-		"internal/workspace/worktree_content.go reportWorktreeWarnings: os.Stderr":        fallback,
-		"internal/workspace/worktree_content.go runWorktreeHooks: os.Stderr":              worktree,
-		"internal/worktree/attach_state.go ReadAttachState: log.Printf":                   worktree,
-		"internal/worktree/session_discovery.go DiscoverClaudeSessionID: os.Stderr":       worktree,
-		"internal/worktree/session_lifecycle.go ListSessionLifecycleStates: log.Printf":   "niwa apply and the worktree hooks, which the library doesn't call",
+		"internal/watch/containment.go var: os.Executable":                                  "names niwa to a review session's guard hook, which niwa watch installs",
+		"internal/workspace/apply.go NewApplier: os.Stderr":                                 apply,
+		"internal/workspace/apply.go renderUnwiredNotices: os.Stderr":                       apply,
+		"internal/workspace/harness_compat.go WorktreeDelegationFor: os.Executable":         apply,
+		"internal/workspace/materialize.go emitReports: os.Stderr":                          fallback,
+		"internal/workspace/materialize.go stderr: os.Stderr":                               fallback,
+		"internal/workspace/materialize.go stderr: os.Stderr (2)":                           fallback,
+		"internal/workspace/materialize.go warnPromoteUnsupplied: os.Stderr":                fallback,
+		"internal/workspace/materialize.go var: NIWA_BIN":                                   "the name apply writes niwa's path under in a settings document; it isn't read",
+		"internal/workspace/root_materializer.go MaterializeWorkspaceRoot: os.Executable":   apply,
+		"internal/workspace/session_context.go rootContextNiwaPath: os.Executable":          apply,
+		"internal/workspace/worktree_content.go reporterFor: os.Stderr":                     fallback,
+		"internal/workspace/worktree_content.go reportWorktreeWarnings: os.Stderr":          fallback,
+		"internal/workspace/worktree_content.go runWorktreeHooks: os.Stderr":                worktree,
+		"internal/worktree/attach_state.go ReadAttachState: log.Printf":                     worktree,
+		"internal/worktree/session_discovery.go DiscoverClaudeSessionID: os.Stderr":         worktree,
+		"internal/worktree/session_lifecycle.go ListSessionLifecycleStates: log.Printf":     hooks,
+		"internal/worktree/session_lifecycle.go ListSessionLifecycleStates: log.Printf (2)": hooks,
 	}
 }()
 
 // The library never prints for its caller, ends its caller's process or
 // looks for a niwa binary.
 func TestTheLibraryLeavesTheProcessAlone(t *testing.T) {
-	seen := map[string]int{}
+	seen := map[string]bool{}
 	for _, dir := range library(t) {
 		files := parseDir(t, dir, false)
 		if len(files) == 0 {
 			t.Errorf("%s holds no Go file", dir)
 		}
 		for path, f := range files {
+			times := map[string]int{}
 			for _, name := range processWide(f) {
-				seen[filepath.ToSlash(path)+" "+name]++
+				if times[name]++; times[name] > 1 {
+					name += fmt.Sprintf(" (%d)", times[name])
+				}
+				seen[filepath.ToSlash(path)+" "+name] = true
 			}
 		}
 	}
-	for place, n := range seen {
+	for place := range seen {
 		if why, listed := notRunByTheLibrary[place]; !listed || why == "" {
-			t.Errorf("%s, %d times, and notRunByTheLibrary doesn't say why it may", place, n)
+			t.Errorf("%s, and notRunByTheLibrary doesn't say why it may", place)
 		}
 	}
 	for place := range notRunByTheLibrary {
-		if seen[place] == 0 {
+		if !seen[place] {
 			t.Errorf("notRunByTheLibrary lists %s, which is gone", place)
 		}
 	}
-	const planted = "package p\n\nimport (\n\t\"log\"\n\tother \"os\"\n)\n\nfunc f() {\n\tprint(os.Stdout, os.Stderr, os.Getenv(\"NIWA_BIN\"))\n\tos.Executable()\n\tos.Exit(1)\n\tlog.Print()\n}\n"
+	const planted = "package p\n\nimport (\n\t\"log\"\n\tother \"os\"\n)\n\nfunc f() {\n\tprint(os.Stdin, os.Stdout, os.Stderr, os.Getenv(\"NIWA_BIN\"))\n\tos.Executable()\n\tos.Exit(1)\n\tlog.Print()\n}\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, 0)
 	must(t, err)
-	if got := processWide(f); len(got) != 7 {
-		t.Errorf("in a file that names all seven, the test finds %v", got)
+	if got := processWide(f); len(got) != 8 {
+		t.Errorf("in a file that names all eight, the test finds %v", got)
 	}
 }
 

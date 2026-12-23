@@ -311,10 +311,10 @@ func TestOutsideProgramHoldsAnInstance(t *testing.T) {
 	_, release := p.w.StayOnLaunch(t, s)
 	release() // so a launch ends at once
 	niwa := func(args ...string) result { return atTerminal(t, p.w, p.niwa, args...) }
-	resume, destroy := []string{"resume", s.ID}, []string{"destroy", s.Instance}
+	resume, destroy := []string{"resume", s.ID}, []string{"destroy", s.Instance, "--force"}
 	refused := func(h *holding) {
 		t.Helper()
-		for _, args := range [][]string{resume, destroy} {
+		for _, args := range [][]string{resume, destroy, destroy[:2]} {
 			if r := niwa(args...); r.exit == 0 || !strings.Contains(r.stderr, h.line) {
 				t.Errorf("niwa %s gave %+v, want it refused, naming %s", strings.Join(args, " "), r, h.line)
 			}
@@ -337,7 +337,7 @@ func TestOutsideProgramHoldsAnInstance(t *testing.T) {
 	h = p.hold(t, s, "session-host")
 	refused(h)
 	h.kill(t)
-	if r := niwa(append(destroy, "--force")...); r.exit != 0 {
+	if r := niwa(destroy...); r.exit != 0 {
 		t.Errorf("once the holder was killed, niwa destroy gave %+v", r)
 	}
 	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
