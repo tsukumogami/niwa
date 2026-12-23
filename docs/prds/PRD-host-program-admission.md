@@ -318,12 +318,12 @@ launch admission.
   keeps that entry. Through the library neither counts: a launch that names
   nobody always gets no authority and `strict`, and one that asks for authority
   is refused. A session launched with nobody named never starts in a wider
-  permission mode than `default`, unless the person's terminal or that switch
-  counts for it. With no agent above, a request that carries a session's key
-  and also says it's the program's own is refused with its own reason. Saying
-  so gives nothing by itself: a program that isn't admitted, one below an
-  agent, and a person at a terminal get what they get without it. A script
-  needn't say, because niwa started it.
+  permission mode than `default`, nor in Codex, unless the person's terminal or
+  that switch counts for it. With no agent above, a request that carries a
+  session's key and also says it's the program's own is refused with its own
+  reason. Saying so gives nothing by itself: a program that isn't admitted, one
+  below an agent, and a person at a terminal get what they get without it. A
+  script needn't say, because niwa started it.
 
 ### Reading and recording
 
@@ -722,8 +722,9 @@ builds: a test checks that the released program contains none of their code.
   user. That takes a sandbox around the agent.
 - **Capping a session's permission mode** by who launched it. An admitted
   program's launch follows the machine's and the workspace's settings, as a
-  person's does. That limit is a separate feature, and R22 says how a launch
-  that names nobody fits it.
+  person's does, and inside a dispatched instance it's held to that instance's
+  mode, as a person's is. That limit is a separate feature, and R22 says how a
+  launch that names nobody fits it.
 - **Other tools asking for the same admission** before they act for a person.
 
 ## Known Limitations

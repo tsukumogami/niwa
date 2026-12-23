@@ -526,11 +526,23 @@ and `strict`. One that says it's the app's own goes on through the steps above.
 **The permission mode of a launch that names nobody.** The limit on permission
 modes holds a caller without a terminal to `default`, because niwa can't tell
 it from a process an agent left behind. A launch that names nobody is such a
-caller, so its session starts in `default`, or in `plan` when the settings say
-`plan`. Asking for a wider mode is refused, and a wider setting is narrowed. In
-the library that holds from a terminal too. A launch that rests on an admission
-isn't held this way and follows the settings, as a person's does. One that
-carries a session's key is held to that session's mode.
+caller. Only `default` and `plan` count as within `default`, so:
+
+- its session starts in `plan` when the settings say `plan`, and otherwise in
+  `default`. A setting of any other mode becomes `default`, `auto` and
+  `dontAsk` included, which niwa can't order against it
+- asking for any other mode is refused
+- it can't start a Codex session, which it can today, because niwa can't
+  compare Codex's sandbox with a permission mode
+
+In the library this holds from a terminal too.
+
+A launch that rests on an admission is held as a person's would be. Outside a
+dispatched instance that means it follows the settings. Inside one, the mode of
+the dispatch that made the instance limits everyone, a person at a terminal
+included. A launch that carries a session's key is held to that session's mode,
+and inside a dispatched instance to that instance's as well. If the session's
+launch record is missing or can't be read, its mode counts as `default`.
 
 **Reasons.** One word for each, the same in the command and the library:
 
@@ -1049,8 +1061,10 @@ Deliverables:
 - `Decide` used by dispatch and `niwa authority change`; `--own-request` on both
 - tests that the flag gives an unadmitted program nothing, and that an app
   naming nobody still launches, with no authority
-- tests of the mode a launch naming nobody starts in, under a wider setting and
-  under `plan`
+- tests of the mode a launch naming nobody starts in, under each setting, and
+  that it can't start a Codex session
+- tests of the mode with an admitted app's working folder inside a dispatched
+  instance, for its own launch and for one with a session's key
 - tests of `Decide` as the library calls it, naming nobody, with a terminal
   beside without one, and with the switch set
 - a test that a script under each interpreter on the list never gets
@@ -1086,14 +1100,18 @@ go.
 
 Deliverables:
 - the notice, and the release from which the `dispatch` entry has no effect
-- in that guide, how an app checks `accepts` before it passes `--own-request`,
-  and that it ends `niwa program ask` with a stop signal, not a kill
-- a release note that says which scheduled jobs stop working then, and the two
-  steps that keep them going
 - a guide for admitted programs, which tells a script's author what differs
   under niwa: `$0` isn't the script's own path, a lock on it no longer stops a
   second run, files found through `NIWA_SCRIPT` aren't checked, and PATH holds
   only niwa's folder and the system's
+- in that guide, that the list of interpreters is fixed, and that one it misses
+  can be admitted as an app and then vouches for every script it runs
+- in that guide, that inside a dispatched instance an admitted program's
+  sessions are held to that instance's permission mode
+- in that guide, how an app checks `accepts` before it passes `--own-request`,
+  and that it ends `niwa program ask` with a stop signal, not a kill
+- a release note that says which scheduled jobs stop working then, and the two
+  steps that keep them going
 - the switch's own text in the other guides,
   the permission-mode limit's included, which today names only the switch as a
   scheduled job's way out
