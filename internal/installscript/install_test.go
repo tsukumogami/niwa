@@ -100,7 +100,8 @@ type options struct {
 	// checksummed is the content the release's checksums are for; the
 	// downloaded file itself when empty.
 	checksummed string
-	// noSHELL leaves $SHELL unset, as in a container or CI. It is /bin/bash
+	// noSHELL leaves $SHELL out of the environment, as in a container or CI;
+	// bash then sets it itself, dash and busybox sh don't. It is /bin/bash
 	// otherwise, whichever shell runs the script.
 	noSHELL bool
 }

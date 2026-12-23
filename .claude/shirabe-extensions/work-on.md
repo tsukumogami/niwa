@@ -28,8 +28,8 @@ default, since halting every map edit would make the map painful to maintain. Th
 - `install.sh` -> `go test -count=1 ./internal/installscript/` (runs the script with a stand-in
   curl in each shell it finds here: a full install from this repository's release URLs, by name
   and piped, and a wrong checksum refused. `-count=1` because Go's test cache doesn't see the script
-  a shell opens. Not checked: a real download, the options, `INSTALL_DIR`, `GITHUB_TOKEN` and the
-  zsh setup)
+  a shell opens. Not checked: a real download, the options, `INSTALL_DIR`, `GITHUB_TOKEN`, the zsh
+  setup, the env file's shell-init lines, and any OS or architecture but this machine's)
 - `.github/**`, `scripts/**`, `.goreleaser.yaml`, `test/live/**` -> no local check
   exists, so the run stops for a person to check them: no command here checks what these files
   do (`test/live/**` is behind the `live` build tag and needs a real `claude` session) and most
