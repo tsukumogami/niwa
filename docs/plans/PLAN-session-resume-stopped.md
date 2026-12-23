@@ -35,7 +35,7 @@ Three things come from other work, and the plan builds none of them.
 The first is the observer's record of a stalled session and of the error
 on a session's last turn: the reasons `idle-rate-limit-line`,
 `idle-request-error-line` and `stopped-by-reboot`, and the `sources`
-fields `errorKind`, `limitType`, `limitResets` and `rebooted`. That work
+fields `errorKind`, `errorAt`, `limitType`, `limitResets` and `rebooted`. That work
 is in its own pull request and has to land before step 1 starts. The
 second is the handoff record. The third is the read of whether another
 program holds a session. Step 1 adds the holder read as an empty seam and step 5 builds the act
@@ -63,7 +63,7 @@ line kind, the per-session store (`UnstickState`), the session facts
 (mode, wait record, last person activity), the stop note with its `by`
 values and `StoppedOnPurpose()`, the over mark and `removal.ReadMark`,
 and the wake pass's record. From the classing work, landed before this
-step: `limitResets`, `limitType` and `errorKind` in a session's
+step: `limitResets`, `limitType`, `errorKind` and `errorAt` in a session's
 `sources`. None is rebuilt; this step doesn't touch the transcript
 reader.
 
@@ -74,7 +74,7 @@ reader.
 - [ ] With the observer's clock before the reset time, the session's log has a decision line with cause `usage-limit`, decision `leave`, reason `before-reset`, the reset time and the limit type.
 - [ ] A pass at the reset time plus 1 minute still gives `leave` `before-reset`; the first pass at or past the reset time plus 2 minutes writes one more line, `cant-tell` `holder-unreadable`, since no holder read is wired; with the test's holder stand-in answering not held, that line is `would-act` `usage-limit` instead. Further passes with nothing changed write no line.
 - [ ] A line with the reset time only under the quota limits, one with it only under the error's parameters, and one with both equal give the same decisions at the same times; one with the two differing waits for the later. This criterion checks the classing work's `limitResets` end to end and adds no reader of its own.
-- [ ] A session with no `limitResets`, one at or before the error line's own time, one more than 8 days after it, or one more than 8 days after the pass's clock is `cant-tell` `reset-unknown`. One exactly 8 days after the line's time is read. A session first seen 10 minutes after its reset time is due at once.
+- [ ] A session with no `limitResets`, one at or before the error line's own time (`errorAt`), one more than 8 days after it, or one more than 8 days after the pass's clock is `cant-tell` `reset-unknown`. One exactly 8 days after the line's time is read. A session first seen 10 minutes after its reset time is due at once.
 - [ ] The line's limit type is `five_hour` or `seven_day` as the transcript named it and `other` for an unknown or missing value, with the same decision and times in all three cases.
 - [ ] A session whose unit is marked over with `niwa retire` is `leave` `over`; with a mark the ledger doesn't vouch for it is decided as not over; with an unparseable mark it is `cant-tell` `over-unreadable`. The mark and the ledger are unchanged afterwards.
 - [ ] After all of the above, the fake runner's log holds no stop, wake or resume call.
@@ -113,7 +113,7 @@ reader.
 
 ### Step 3: a captured stop replays to the same decision it got live
 
-Already on main: nothing of this. `niwa observe capture` writes a recorded stop from a fixed list of fields with ids replaced and no text, path or name, including the classing work's four `sources` fields and step 2's queued count. A replay test runs the fixtures for every cause through the production cause and decision functions at named clock times and reproduces the decision each got live, without touching a host's record. A marker string placed in a session's messages, error text and job detail appears in no fixture and no line.
+Already on main: nothing of this. `niwa observe capture` writes a recorded stop from a fixed list of fields with ids replaced and no text, path or name, including the classing work's five `sources` fields and step 2's queued count. A replay test runs the fixtures for every cause through the production cause and decision functions at named clock times and reproduces the decision each got live, without touching a host's record. A marker string placed in a session's messages, error text and job detail appears in no fixture and no line.
 
 ### Step 4: a session keeps being watched when its id changes
 

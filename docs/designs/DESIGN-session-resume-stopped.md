@@ -121,21 +121,21 @@ a named dependency:
     `request-error-line`;
   - a death at a host restart, under process died with reason
     `stopped-by-reboot`;
-  - four fields in a session line's `sources`: `errorKind` (the runner's
+  - five fields in a session line's `sources`: `errorKind` (the runner's
     own word, such as `server_error`, `authentication_failed`,
-    `invalid_request` or `rate_limit`), `limitType`, `limitResets` (a
-    UTC time) and `rebooted`.
+    `invalid_request` or `rate_limit`), `errorAt` (the error line's own
+    time, UTC), `limitType`, `limitResets` (a UTC time) and `rebooted`.
 
   A limit reading stands until the session takes a new turn, including
   after `limitResets` has passed, which is what a wait for the reset
   needs. A busy session on a limit stays classed as working and gets no
   decision here. Those rows already read `would: bring-back`; that field
-  is the classing's own and nothing acts on it. This design asks two
-  things of `limitResets` that the classing work has to confirm: that it
-  is the later of the runner's two reset fields
+  is the classing's own and nothing acts on it. This design relies
+  on two things that work provides: `limitResets` is the later of the
+  runner's two reset fields
   (`apiErrorParams.rate_limit_info.resetsAt` and `quotaLimits.resetsAt`)
-  when both are present and either one alone otherwise, and that the
-  error line's own time is available beside it.
+  when both are present and either one alone otherwise, and `errorAt`
+  is the error line's own time.
 - **The handoff record.** Nothing in niwa writes a record that a stop was
   a handover to a successor.
 - **The holder read.** niwa has no general way to tell that another
@@ -199,7 +199,7 @@ pass uses:
   is the later of the two when both are present, either one alone
   otherwise; reading them is the classing work's, and this design states
   that rule as what it needs from `limitResets`. It is readable only when it is
-  later than the line's `timestamp`, no more than 8 days after it, and no
+  later than `errorAt`, no more than 8 days after it, and no
   more than 8 days after the clock of the pass that reads it. The last
   bound is against the observer's own clock, so a line with a made-up
   timestamp can't push a wait past 8 days.
@@ -471,7 +471,7 @@ number, a time, a boolean or a word from a closed set; a value outside
 its set is written as `other`. It holds no path, instance name,
 workspace name or log line. A replay test feeds fixtures through the production cause and
 decision functions at named clock times. Replayed stops never enter a
-host's record. The fixture carries the four `sources` fields the classing work adds and
+host's record. The fixture carries the five `sources` fields the classing work adds and
 the queued count.
 
 *Alternative: hand-written fixtures.* Rejected: the point is the
@@ -547,7 +547,7 @@ hold and limit, is the PRD's ordered decision table, which
 - **`internal/observe/cause.go` (new).** `StopFacts`, `Cause`, and
   `causeOf(class, turn, stop, state) Cause`, where `turn` is what
   `Sources` carries for the last turn (`errorKind`, `limitResets`,
-  `limitType`, the line's time, `rebooted`), `stop` is `StopFacts`, and `state` is the store entry
+  `limitType`, `errorAt`, `rebooted`), `stop` is `StopFacts`, and `state` is the store entry
   (first seen, last live class). Pure.
 - **`internal/observe/bringback.go` (new).** `decideBringBack(cause,
   session, stop, holder, state, host, armed, now) Decision`, where
@@ -680,7 +680,7 @@ Each phase names what it takes from main and builds only the rest.
 
 On main: the classes, the decision line kind, the store,
 `SessionFacts`. From the classing work: the stalled and restart reasons
-and the four `sources` fields. Builds: the queued count reading, `StopFacts` and its wiring to the stop note, over mark and
+and the five `sources` fields. Builds: the queued count reading, `StopFacts` and its wiring to the stop note, over mark and
 wake record readers, `causeOf`, `decideBringBack`, the pass step, the
 `Config.Holder` seam with a test stand-in, the guide and `clidoc` words.
 With no `BringBack` wired, every `act` is written as `would-act`; with no
