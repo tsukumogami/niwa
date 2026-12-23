@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -295,6 +296,47 @@ func TestReset_AProcessListingThatFailsKeepsTheInstance(t *testing.T) {
 			assertResetDeletes(t, f.root, "held")
 		})
 	}
+}
+
+// A process that starts once the work was judged is seen by the last read
+// before the delete, though Claude Code's listing doesn't show it running.
+func TestReset_AProcessThatStartsAfterTheCheckKeepsTheInstance(t *testing.T) {
+	f := newResetStop(t)
+	f.stopped = true
+	resetForce = false
+	held := filepath.Join(f.root, "held")
+	var pid int
+	end := func() {}
+	prev := atFlipFunc
+	t.Cleanup(func() { atFlipFunc = prev })
+	atFlipFunc = func(dir string) {
+		if pid == 0 && filepath.Base(dir) == "held" {
+			pid, end = startClaudeProcess(t, held)
+		}
+	}
+	err, stderr := runResetCheckNamed(t, "held")
+	if err == nil || errors.Is(err, errResetSeam) {
+		t.Fatalf("the reset passed its last read (%v)\nstderr:\n%s", err, stderr)
+	}
+	if pid == 0 {
+		t.Fatalf("no process was started, so the refusal isn't the last read's: %v", err)
+	}
+	f.assertForcedKeeps(t, fmt.Sprintf("pid %d", pid))
+	end()
+	assertResetDeletes(t, f.root, "held")
+}
+
+// Ending the listed session isn't enough when another process of the
+// instance's sessions is still there.
+func TestReset_ForceKeepsTheInstanceWhenASecondProcessOutlivesTheStop(t *testing.T) {
+	f := newResetStop(t)
+	pid, end := startClaudeProcess(t, filepath.Join(f.root, "held"))
+	f.assertForcedKeeps(t, fmt.Sprintf("pid %d", pid))
+	if want := []string{"stop " + ownerSID[:8], "exited"}; !slices.Equal(f.log, want) {
+		t.Errorf("log = %v, want %v: the listed session stopped and exited first", f.log, want)
+	}
+	end()
+	assertResetDeletes(t, f.root, "held")
 }
 
 // A session's process that is there when the work is judged can commit and

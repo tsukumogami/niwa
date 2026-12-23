@@ -126,10 +126,11 @@ func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
 }
 
 // forVerb words the refusal for v and the instance directory named dirName,
-// which is what a command takes; the refusal's own name is the one the state
-// file inside the instance records. Destroy's names --force on a last line of
-// its own, at a terminal only; reset names it on every refusal it returns
-// (resetForceLine), so its text carries none here.
+// the name destroy's --force line has always used. The commands look an
+// instance up by the name its state file records, which is the directory's
+// unless someone renamed the directory. Destroy's names --force on a last line
+// of its own, at a terminal only; reset adds its line to what its check
+// returns (resetForceLine), so its text carries none here.
 func (r *handRefusal) forVerb(v instanceVerb, dirName string) *handRefusal {
 	r.verb, r.undone = v.cmd, "nothing was "+v.past
 	if v == verbDestroy {

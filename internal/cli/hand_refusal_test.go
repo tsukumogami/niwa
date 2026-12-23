@@ -172,8 +172,9 @@ func TestHandRefusalUnlistedCheckFailedOnlyIsCouldNotCheck(t *testing.T) {
 	}
 }
 
-// The --force line names the instance directory, which is what the command
-// takes, not the name the state file inside the instance records.
+// The --force line names the instance directory, as it always has, not the
+// name the state file inside the instance records. The two differ only when
+// someone renamed the directory.
 func TestDestroyInstance_TheForceLineNamesTheDirectory(t *testing.T) {
 	root := resetPair(t)
 	held := filepath.Join(root, "held")
