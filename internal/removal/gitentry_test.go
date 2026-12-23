@@ -73,16 +73,43 @@ func TestEvaluateKeepsAGitDirectoryInAnotherCaseNestedInAClone(t *testing.T) {
 
 // On a disk that ignores letter case a lookup of .git finds .GIT. The walk
 // sorts the entry by the name its listing returns, so the variant still
-// keeps, and the clone listing that finishes interrupted worktree removals
-// doesn't take it for a clone.
+// keeps.
 func TestAGitVariantALookupOfDotGitFindsIsSortedByItsListedName(t *testing.T) {
 	f := newFixture(t)
 	removaltest.RespellGit(t, f.clone)
 	removaltest.LookupFolds(t, f.clone)
 	wantVariantKeep(t, Evaluate(context.Background(), f.unit(), f.policy(t)), "tools/app/.GIT")
-	if got := cloneDirs(f.instance); len(got) != 0 {
-		t.Fatalf("cloneDirs = %q; want no clone for a .GIT directory", got)
+}
+
+// The clone listing that finishes interrupted worktree removals looks .git
+// up, so it takes a directory for a clone when the lookup finds its entry,
+// in whatever case, and doesn't look below a top-level one it took. It runs
+// before any verdict: skipping a .GIT there would reach a clone below it,
+// and finish a removal there with nothing checked first.
+func TestCloneDirsStopsAtATopLevelClone(t *testing.T) {
+	ownClone := func(t *testing.T) (fixture, string) {
+		f := newFixture(t)
+		top := filepath.Join(f.instance, "tools")
+		gitRun(t, f.instance, "init", "-q", top)
+		return f, top
 	}
+	check := func(t *testing.T, f fixture) {
+		t.Helper()
+		if got := cloneDirs(f.instance); len(got) != 1 || got[0] != "tools" {
+			t.Fatalf("cloneDirs = %q; want only tools, not the clone below it", got)
+		}
+	}
+	t.Run(".git", func(t *testing.T) {
+		f, _ := ownClone(t)
+		check(t, f)
+	})
+	// Only a disk that ignores letter case finds .GIT by a lookup of .git.
+	t.Run(".GIT", func(t *testing.T) {
+		f, top := ownClone(t)
+		removaltest.RespellGit(t, top)
+		removaltest.LookupFolds(t, top)
+		check(t, f)
+	})
 }
 
 // A linked worktree in an idle build tree, its .git file stored as .GIT

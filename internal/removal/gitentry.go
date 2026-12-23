@@ -10,7 +10,9 @@ import "strings"
 // git doesn't see such an entry at all. Every walk in this package sorts an
 // entry through gitEntryOf, by the name its directory listing returns: a
 // stat or an open of a path ending in .git would find .GIT too on a
-// case-insensitive disk, and so sort a variant as the exact name.
+// case-insensitive disk, and so sort a variant as the exact name. The clone
+// listing that finishes interrupted worktree removals (cloneDirs) isn't such
+// a walk and does look .git up: see TestCloneDirsStopsAtATopLevelClone.
 //
 // The exact name is judged as it always was. A variant is never judged as a
 // repository: whether git uses it depends on the disk, and judging it as one

@@ -97,20 +97,9 @@ type markedAdmin struct {
 // holding .git. .niwa is not entered.
 func cloneDirs(instance string) []string {
 	var out []string
-	// Read from the listing, not by a lookup of dir/.git: on a disk that
-	// ignores letter case that lookup also finds a .GIT, which is never a
-	// clone niwa finishes a removal in.
 	hasGit := func(dir string) bool {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return false
-		}
-		for _, e := range entries {
-			if gitEntryOf(e.Name()) == gitEntryExact {
-				return e.IsDir()
-			}
-		}
-		return false
+		info, err := os.Lstat(filepath.Join(dir, ".git"))
+		return err == nil && info.IsDir()
 	}
 	top, err := os.ReadDir(instance)
 	if err != nil {
