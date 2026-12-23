@@ -185,6 +185,12 @@ type Verdict struct {
 	// its removal record from them first. A keeping verdict may list some
 	// too; they kept nothing.
 	Released []release.Release
+	// LetGo are the commits only a clone's logs hold that the rules let go,
+	// each with its reason. A removal records them as it does Released.
+	LetGo []release.LetGo
+	// Lost are the commits only a clone's logs hold that keep the unit, the
+	// newest of each line. A person discards one by its repository and id.
+	Lost []LostCommit
 	// Trim is every idle build tree the trim would remove from a unit that
 	// stays, relative to the instance and ending in "/", in path order. It
 	// is set only on a KeepAndTrim verdict.
@@ -407,6 +413,11 @@ type Policy struct {
 	// Only a caller that moves them into the kept set before it removes
 	// anything sets it; nil releases nothing.
 	Discards *DiscardPolicy
+	// LeftoverMemory is where a pass remembers its judgment of the commits
+	// only a clone's logs hold, so the next doesn't compare them again while
+	// nothing they rest on has changed. The caller holds the instance's lock.
+	// Nil, for a caller that writes nothing, judges them in full.
+	LeftoverMemory *LedgerStore
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,
@@ -426,6 +437,10 @@ type evalState struct {
 	// use, and releaser what it releases, nil when the record doesn't count.
 	discard  *DiscardRead
 	releaser *discardReleaser
+	// letGo are the leftover commits the repository check let go.
+	letGo []release.LetGo
+	// lost are the ones that keep.
+	lost []LostCommit
 	// briefCandidates are the files the outside check counted as unique,
 	// which the brief's freshness test dates.
 	briefCandidates []string
@@ -545,6 +560,7 @@ func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
 	v.Released = s.released
+	v.LetGo, v.Lost = s.letGo, s.lost
 	return v, p
 }
 

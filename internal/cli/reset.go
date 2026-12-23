@@ -225,8 +225,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return resetRefused(workspaceRoot, instanceDir, err)
 		}
-		if len(work.releasedRels) > 0 {
-			record, err = writeInstanceRemovalRecord(workspaceRoot, instanceDir, work.created, work.releasedRels, nil)
+		if len(work.releasedRels) > 0 || len(work.letGo) > 0 {
+			record, err = writeInstanceRemovalRecord(workspaceRoot, instanceDir, work.created, work.releasedRels, nil, work.letGo)
 			if err != nil {
 				restoreMarker()
 				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{

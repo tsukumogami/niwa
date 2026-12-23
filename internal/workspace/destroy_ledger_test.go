@@ -31,9 +31,16 @@ func TestDestroyInstanceRemovesItsLedger(t *testing.T) {
 	inst := destroySetupInstance(t, root, "doomed")
 	ledger := writeLedger(t, home, root, "doomed")
 	other := writeLedger(t, home, root, "other")
+	remembered := filepath.Join(hostdir.LedgerDir(home, root), "doomed"+hostdir.LeftoversSuffix)
+	if err := os.WriteFile(remembered, []byte(`{"schema":"niwa.leftovers/v1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := DestroyInstance(root, inst); err != nil {
 		t.Fatalf("DestroyInstance: %v", err)
+	}
+	if _, err := os.Lstat(remembered); !os.IsNotExist(err) {
+		t.Errorf("what was remembered of the instance's commits survived the destroy: %v", err)
 	}
 	if _, err := os.Lstat(ledger); !os.IsNotExist(err) {
 		t.Errorf("the instance's ledger survived the destroy: %v", err)

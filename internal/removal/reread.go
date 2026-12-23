@@ -73,6 +73,14 @@ type RepoRead struct {
 	// paths it counted as unique, keyed by the path status printed. The
 	// re-read takes the same paths again.
 	prints map[string]string
+	// logs is the digest of the clone's logs the rule judged its leftover
+	// commits by, empty for a linked worktree, whose log the clone's covers.
+	// refs, by name, and heads, the commit of every worktree's HEAD, are what
+	// it took as held: a leftover let go for a branch's sake must not go once
+	// that branch has.
+	logs  string
+	refs  map[string]string
+	heads []string
 }
 
 // Linked reports whether the repository is a linked worktree's admin
@@ -106,6 +114,7 @@ type repoState struct {
 	refs      map[string]string
 	worktrees map[string]string
 	stashes   []string
+	logs      string
 }
 
 // Snapshot is a unit's repositories and records as one read saw them.
@@ -344,6 +353,15 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		return nil, err
 	}
 	st.stashes = stashes
+	if r.logs != "" {
+		// A commit made and left since the rule's read moves no ref and no
+		// HEAD: only a log has it.
+		m, err := readMade(dirs.GitDir)
+		if err != nil {
+			return nil, err
+		}
+		st.logs = m.digest
+	}
 	return st, nil
 }
 
@@ -504,6 +522,26 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 		out = append(out, printDiffs(r.Rel, r.prints, st.prints)...)
 		out = append(out, pathDiffs(r.Rel, indexKeys(r.index), st.index)...)
 		out = append(out, pathDiffs(r.Rel, sortedCopy(r.staged), st.staged)...)
+		if r.logs != st.logs {
+			out = append(out, "git's logs in "+r.Rel)
+		}
+		if r.logs != "" {
+			out = append(out, mapDiffs("ref ", r.Rel, r.refs, st.refs, nil)...)
+			out = append(out, listDiffs("HEAD at ", r.Rel, r.heads, worktreeHeads(st.worktrees))...)
+		}
+	}
+	return out
+}
+
+// worktreeHeads are the commits the HEADs in a readWorktrees answer name.
+func worktreeHeads(worktrees map[string]string) []string {
+	var out []string
+	for _, fields := range worktrees {
+		for _, f := range strings.Split(fields, "; ") {
+			if id, ok := strings.CutPrefix(f, "HEAD "); ok && !zeroID(id) {
+				out = append(out, id)
+			}
+		}
 	}
 	return out
 }
@@ -556,6 +594,9 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 		out = append(out, mapDiffs("ref ", rel, b.refs, a.refs, nil)...)
 		out = append(out, mapDiffs("worktree ", rel, b.worktrees, a.worktrees, gone)...)
 		out = append(out, listDiffs("stash ", rel, b.stashes, a.stashes)...)
+		if b.logs != a.logs {
+			out = append(out, "git's logs in "+rel)
+		}
 	}
 	for rel := range after.repos {
 		if _, ok := before.repos[rel]; !ok {

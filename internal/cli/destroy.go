@@ -584,8 +584,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// directory, which claude rm deletes first. Otherwise it stays, since
 	// the work may already be gone.
 	var record string
-	if len(releasedRels) > 0 || len(waived) > 0 {
-		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived)
+	if len(releasedRels) > 0 || len(waived) > 0 || len(judged.letGo) > 0 {
+		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived, judged.letGo)
 		if err != nil {
 			restoreMarker()
 			return &releaseRefusal{

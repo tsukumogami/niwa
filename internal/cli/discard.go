@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -27,6 +28,8 @@ const (
 
 	discardPatchFlag     = "patch"
 	discardWorkspaceFlag = "workspace"
+	discardRepoFlag      = "repo"
+	discardCommitFlag    = "commit"
 )
 
 func init() {
@@ -37,8 +40,9 @@ func init() {
 // package variable so each test gets its own flags.
 func newDiscardCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "discard [--workspace <root-or-name>] [--patch <file>] <instance> <path>...",
-		Short: "Say a person is done with files that keep an instance from being removed",
+		Use: `discard [--workspace <root-or-name>] [--patch <file>] <instance> <path>...
+  niwa discard [--workspace <root-or-name>] <instance> --repo <repo> --commit <id>`,
+		Short: "Say a person is done with files or a commit that keep an instance from being removed",
 		Long: `Record that a person is done with files in an instance, so they stop keeping
 it from being removed. niwa discard deletes nothing itself. When niwa reap or
 niwa retire later removes the instance, the discarded files that would have
@@ -61,11 +65,18 @@ later to a directory, included.
 discarded. It moves into the kept set with the discarded files, and the
 instance is kept if the patch changes before then.
 
+--repo and --commit name one commit instead of paths: a commit no branch, tag,
+stash or remote holds, which niwa reap and niwa list name when it keeps the
+instance. --repo is the repository's path in the instance, and --commit the
+commit's id or the start of it. The commit and the lost commits in its history
+then stop keeping the instance. Nothing moves to the kept set: the removal
+deletes the commit for good, and niwa release log lists it for 30 days.
+
 niwa discard is a person's decision. It refuses from inside any instance of
 the workspace, from an agent session, and from a caller niwa can't place as a
-person at a terminal. It shows the instance, every path with its size and when
-the files leave the kept set on the controlling terminal, and asks for a code
-typed there. No flag skips the code.
+person at a terminal. It shows the instance and every path with its size and
+when the files leave the kept set, or the commit, on the controlling terminal,
+and asks for a code typed there. No flag skips the code.
 
 The workspace is the one the working directory is in, or the one --workspace
 names by its root path or its registry name. Running niwa discard again adds
@@ -76,6 +87,8 @@ paths to the ones already recorded.`,
 		RunE:          runDiscardCommand,
 	}
 	cmd.Flags().String(discardPatchFlag, "", "a regular file in the instance that records what is discarded, kept with it")
+	cmd.Flags().String(discardRepoFlag, "", "with --commit, the repository's path in the instance")
+	cmd.Flags().String(discardCommitFlag, "", "discard one commit that no branch, tag, stash or remote holds")
 	cmd.Flags().StringP(discardWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	return cmd
 }
@@ -101,7 +114,15 @@ func runDiscardCommand(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	repo, _ := cmd.Flags().GetString(discardRepoFlag)
+	commit, _ := cmd.Flags().GetString(discardCommitFlag)
+	byCommit := cmd.Flags().Changed(discardRepoFlag) || cmd.Flags().Changed(discardCommitFlag)
 	switch {
+	case byCommit && (repo == "" || commit == ""):
+		return usageError("niwa: error: --%s and --%s go together, each with a value", discardRepoFlag, discardCommitFlag)
+	case byCommit && (len(args) != 1 || cmd.Flags().Changed(discardPatchFlag)):
+		return usageError("niwa: error: --%s takes one instance, and no path or --%s", discardCommitFlag, discardPatchFlag)
+	case byCommit:
 	case len(args) < 2:
 		return usageError("niwa: error: %s needs an instance and one or more paths", verbDiscard)
 	case wsSet && wsValue == "":
@@ -112,6 +133,9 @@ func runDiscardCommand(cmd *cobra.Command, args []string) error {
 	root, err := sessionWorkspaceRoot(verbDiscard, discardWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
 		return err
+	}
+	if byCommit {
+		return discardCommit(ctx, cmd.OutOrStdout(), root, args[0], repo, commit)
 	}
 	return discardPaths(ctx, cmd.OutOrStdout(), root, args[0], args[1:], patch)
 }
@@ -181,9 +205,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 	if err != nil {
 		return err
 	}
-	refuse := func(format string, a ...any) error {
-		return fmt.Errorf("niwa: cannot discard for %s: %w; nothing was written", t.name, fmt.Errorf(format, a...))
-	}
+	refuse := t.refuse
 
 	var paths []string
 	for _, p := range args {
@@ -205,39 +227,19 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 		rec, patchSize = &removal.DiscardPatch{Path: patch, SHA256: sum}, size
 	}
 
-	// The check niwa kept clear makes before its prompt. No terminal is its
-	// own message, the one a failed open gives below.
-	switch place := keptClearPlace(root); {
-	case place.Kind == attribution.Agent:
-		return refuse("that is a person's decision, and this runs in an agent session (%s); ask a person", place.Evidence)
-	case place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal:
-		return fmt.Errorf("niwa: cannot discard for %s: %w", t.name, errNoTerminal)
-	case !place.IsPerson():
-		return refuse("that is a person's decision, and niwa can't place this caller as a person at a terminal (%s)", place.Evidence)
+	if err := discardByPerson(root, t); err != nil {
+		return err
 	}
 
 	show, err := discardNotice(t, paths, rec, patchSize, time.Now().Add(keptRestoreWindow()))
 	if err != nil {
 		return refuse("%w", err)
 	}
-	switch err := confirmOnTerminal(show, "confirm discarding from "+t.name); {
-	case errors.Is(err, errNoTerminal):
-		return fmt.Errorf("niwa: cannot discard for %s: %w", t.name, errNoTerminal)
-	case errors.Is(err, errNotConfirmed):
-		return refuse("the code typed didn't match")
-	case err != nil:
-		return refuse("%w", err)
-	}
-	discardConfirmed()
-
-	release, err := takeInstanceLock(t.base.Instance, verbDiscard)
+	release, err := confirmDiscard(t, show)
 	if err != nil {
-		return refuse("%s; try again once it is done", instanceLockReason(err))
+		return err
 	}
 	defer release()
-	if created, err := removal.InstanceCreated(t.base.Instance); err != nil || !created.Equal(t.created) {
-		return refuse("the instance changed after the confirmation")
-	}
 	for _, p := range paths {
 		if err := checkDiscardArg(t.base, p); err != nil {
 			return refuse("it changed after the confirmation: %w", err)
@@ -266,6 +268,109 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 	}
 	fmt.Fprintf(out, "niwa: recorded %d discarded %s for %s; whatever is there when the instance is removed goes with it, and the files that would have kept the instance move to the kept set first\n",
 		len(paths), plural(len(paths), "path", "paths"), t.name)
+	return nil
+}
+
+// refuse is a refusal that wrote nothing.
+func (t discardTarget) refuse(format string, a ...any) error {
+	return fmt.Errorf("niwa: cannot discard for %s: %w; nothing was written", t.name, fmt.Errorf(format, a...))
+}
+
+// discardByPerson refuses a caller that isn't a person at a terminal: the
+// check niwa kept clear makes before its prompt. No terminal is its own
+// message, the one a failed open gives in confirmDiscard.
+func discardByPerson(root string, t discardTarget) error {
+	switch place := keptClearPlace(root); {
+	case place.Kind == attribution.Agent:
+		return t.refuse("that is a person's decision, and this runs in an agent session (%s); ask a person", place.Evidence)
+	case place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal:
+		return fmt.Errorf("niwa: cannot discard for %s: %w", t.name, errNoTerminal)
+	case !place.IsPerson():
+		return t.refuse("that is a person's decision, and niwa can't place this caller as a person at a terminal (%s)", place.Evidence)
+	}
+	return nil
+}
+
+// confirmDiscard shows show at the terminal and asks for the code, then takes
+// the instance's lock and checks it is still the instance shown. The caller
+// releases the lock.
+func confirmDiscard(t discardTarget, show string) (release func(), err error) {
+	switch err := confirmOnTerminal(show, "confirm discarding from "+t.name); {
+	case errors.Is(err, errNoTerminal):
+		return nil, fmt.Errorf("niwa: cannot discard for %s: %w", t.name, errNoTerminal)
+	case errors.Is(err, errNotConfirmed):
+		return nil, t.refuse("the code typed didn't match")
+	case err != nil:
+		return nil, t.refuse("%w", err)
+	}
+	discardConfirmed()
+
+	release, err = takeInstanceLock(t.base.Instance, verbDiscard)
+	if err != nil {
+		return nil, t.refuse("%s; try again once it is done", instanceLockReason(err))
+	}
+	if created, err := removal.InstanceCreated(t.base.Instance); err != nil || !created.Equal(t.created) {
+		release()
+		return nil, t.refuse("the instance changed after the confirmation")
+	}
+	return release, nil
+}
+
+// discardCommit records one lost commit of the instance target names as
+// discarded, after a person confirmed it at the terminal. The removal rule
+// finds the commit first: only one it names as keeping the instance can be
+// discarded, so a mistyped id or a commit a branch holds is refused.
+func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commit string) error {
+	if inside, why := insideInstanceStrict(ctx, root); inside {
+		return fmt.Errorf("niwa: cannot discard from inside an instance; run it from a shell outside the workspace's instances (%s); nothing was written", why)
+	}
+	t, err := resolveDiscardTarget(root, target)
+	if err != nil {
+		return err
+	}
+	if err := discardByPerson(root, t); err != nil {
+		return err
+	}
+	repo = filepath.ToSlash(filepath.Clean(repo))
+	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	releases := release.Load(userHomeDir(), root, t.name, t.created)
+	verdict := handVerdict(ctx, env, root, t.base.Instance, t.created, releases, nil, nil)
+	var found []removal.LostCommit
+	for _, c := range verdict.Lost {
+		if c.Repo == repo && len(commit) >= 4 && strings.HasPrefix(c.Commit, strings.ToLower(commit)) {
+			found = append(found, c)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		return t.refuse("%s holds no commit %s that keeps the instance; niwa list names each one that does", keptScrub(repo), keptScrub(commit))
+	case len(found) > 1:
+		return t.refuse("more than one lost commit starts with %s; give more of its id", keptScrub(commit))
+	}
+	c := found[0]
+	unlock, err := confirmDiscard(t, fmt.Sprintf(`niwa: discard from %s (%s):
+  commit %s %q in %s
+No branch, tag, stash or remote holds this commit. It goes when the instance
+is removed, with the lost commits in its history. It is not moved to the kept
+set, and nothing brings it back.
+`, t.name, t.base.Instance, c.Commit, keptScrub(c.Subject), keptScrub(c.Repo)))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	ledger := removal.NewLedgerStore(userHomeDir(), root)
+	now := time.Now()
+	var next removal.DiscardRecord
+	if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
+		next = *have.Record
+	}
+	next.Commits = removal.AddDiscardCommit(next.Commits, c.Repo, c.Commit, discardOwner(), now)
+	if err := removal.WriteDiscard(ledger, t.base.Instance, next, now); err != nil {
+		return t.refuse("%w", err)
+	}
+	fmt.Fprintf(out, "niwa: recorded commit %s in %s as discarded for %s; it goes when the instance is removed\n", c.Commit, keptScrub(c.Repo), t.name)
 	return nil
 }
 

@@ -136,9 +136,9 @@ func writeRemovalRecord(root string, r release.Removal, path string) (string, er
 
 // writeInstanceRemovalRecord is the record write cleanup and destroy make
 // for the instance at dir before their first removal: the record of
-// released and waived, stamped with the time of the write, through
+// released, waived and letGo, stamped with the time of the write, through
 // writeRemovalRecord.
-func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release, waived []release.Waived) (string, error) {
+func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release, waived []release.Waived, letGo []release.LetGo) (string, error) {
 	return writeRemovalRecord(root, release.Removal{
 		Instance:      filepath.Base(dir),
 		Created:       created,
@@ -146,6 +146,7 @@ func writeInstanceRemovalRecord(root, dir string, created time.Time, released []
 		RemovedAt:     time.Now(),
 		Released:      released,
 		Waived:        waived,
+		LetGo:         letGo,
 	}, dir)
 }
 
@@ -814,13 +815,14 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 	// clone and is never removed by the walk.
 	recordName := ""
 	walked := false
-	if len(v.Released) > 0 {
+	if len(v.Released) > 0 || len(v.LetGo) > 0 {
 		name, err := writeRemovalRecord(a.root, release.Removal{
 			Instance:      filepath.Base(t.InstancePath),
 			Created:       created,
 			WorkspaceRoot: a.root,
 			RemovedAt:     time.Now(),
 			Released:      v.Released,
+			LetGo:         v.LetGo,
 		}, t.InstancePath)
 		if err != nil {
 			restoreMarker()
@@ -1424,9 +1426,14 @@ var evaluateFunc = removal.Evaluate
 // set from the linked worktrees found under that unit's instance, so the
 // outside check walks .niwa/worktrees as destroy and a hand removal do. The
 // slice is non-nil when none is found, and the pass's own policy is left as
-// it is for the next unit.
+// it is for the next unit. A pass that may write also remembers its judgment
+// of the unit's leftover commits for the next one.
 func (a *passActor) unitPolicy(instance string) removal.Policy {
 	p := a.policy
 	p.JudgedWorktrees = judgedWorktreePaths(findWorktreesFunc(a.ctx, instance))
+	if !a.verdictOnly {
+		store := removal.NewLedgerStore(userHomeDir(), a.root)
+		p.LeftoverMemory = &store
+	}
 	return p
 }

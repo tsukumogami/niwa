@@ -46,6 +46,19 @@ type DiscardRecord struct {
 	Instance string        `json:"instance"`
 	Paths    []DiscardPath `json:"paths"`
 	Patch    *DiscardPatch `json:"patch,omitempty"`
+	// Commits are the lost commits (leftover.go) the person is done with. A
+	// niwa from before them refuses the whole record, which keeps.
+	Commits []DiscardCommit `json:"commits,omitempty"`
+}
+
+// DiscardCommit is one discarded commit: the repository's path relative to
+// the instance, the commit's full id, who confirmed it and when. It lets go
+// the commit and the lost commits in its history.
+type DiscardCommit struct {
+	Repo      string    `json:"repo"`
+	Commit    string    `json:"commit"`
+	Owner     string    `json:"owner"`
+	WrittenAt time.Time `json:"written_at"`
 }
 
 // DiscardPath is one discarded path: a file or a directory, relative to the
@@ -336,8 +349,16 @@ func (r *DiscardRecord) check(name string) error {
 	if r.Instance != name {
 		return errors.New("it names another instance")
 	}
-	if len(r.Paths) == 0 {
-		return errors.New("it names no path")
+	if len(r.Paths) == 0 && len(r.Commits) == 0 {
+		return errors.New("it names no path and no commit")
+	}
+	for _, c := range r.Commits {
+		if c.WrittenAt.IsZero() {
+			return errors.New("a commit carries no written_at")
+		}
+		if !isObjectID(c.Commit) || !fs.ValidPath(c.Repo) {
+			return errors.New("a commit doesn't name a repository and a full commit id")
+		}
 	}
 	for _, p := range r.Paths {
 		if p.WrittenAt.IsZero() {
@@ -539,6 +560,28 @@ func WriteDiscard(ledger LedgerStore, instancePath string, r DiscardRecord, at t
 			FormatBytes(int64(len(b))), FormatBytes(maxRecordBytes))
 	}
 	return ledger.WriteRecord(instancePath, DiscardName, b, WriterDiscard, at)
+}
+
+// AddDiscardCommit adds commit, in the repository at repo, to have. One
+// already there takes the newer name and time.
+func AddDiscardCommit(have []DiscardCommit, repo, commit, owner string, at time.Time) []DiscardCommit {
+	out := slices.DeleteFunc(slices.Clone(have), func(c DiscardCommit) bool { return c.Repo == repo && c.Commit == commit })
+	return append(out, DiscardCommit{Repo: repo, Commit: commit, Owner: owner, WrittenAt: at.UTC()})
+}
+
+// commitsIn are the commits the record names in the repository at repo, a
+// slash-separated path relative to the instance.
+func (r *discardReleaser) commitsIn(repo string) []string {
+	if r == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range r.rec.Commits {
+		if c.Repo == repo {
+			out = append(out, c.Commit)
+		}
+	}
+	return out
 }
 
 // DiscardFile is one file a discard path covers on disk.

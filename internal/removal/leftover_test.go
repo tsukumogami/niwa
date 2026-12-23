@@ -1,0 +1,284 @@
+package removal
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// historyHelpers are the shell functions the histories are written with. Each
+// starts on a branch topic at the remote's main.
+const historyHelpers = `set -e
+put() { echo "$2" >"$1"; git add "$1"; }
+save() { git push -q -f origin topic; }
+advance() { git checkout -q main; put "$1" "$1"; git commit -qm "main $1"; git push -q origin main; git checkout -q topic; }
+two() { put a.txt one; git commit -qm one; put a.txt two; put b.txt b; git commit -qm two; }
+squash() { git checkout -q main; git merge -q --squash topic >/dev/null; git commit -qm "topic (#1)"; }
+drop() { git push -q origin main; git branch -q -D topic; }
+others() { git clone -q "$REMOTE" "$OTHER-2"; cd "$OTHER-2"; }
+git checkout -q -b topic
+`
+
+// history runs script, after historyHelpers, in the clone and returns what it
+// printed.
+func (h heldFixture) history(t *testing.T, script string) string {
+	t.Helper()
+	return h.shell(t, historyHelpers+script)
+}
+
+func (h heldFixture) shell(t *testing.T, script string) string {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Dir = h.clone
+	cmd.Env = append(os.Environ(),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		"REMOTE="+h.remoteURL, "OTHER="+h.other, "CLONE="+h.clone)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr.String())
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func lostSubjects(v Verdict) []string {
+	var out []string
+	for _, c := range v.Lost {
+		out = append(out, c.Subject)
+	}
+	return out
+}
+
+func TestALostCommitKeepsAndARewrittenOneDoesNot(t *testing.T) {
+	const dropLine = `GIT_SEQUENCE_EDITOR='f() { grep -v dropped "$1" >"$1.n"; mv "$1.n" "$1"; }; f' `
+	cases := []struct {
+		name, script string
+		lost         []string
+	}{
+		// Work a commit elsewhere carries on.
+		{name: "an amended message", script: `put a.txt one; git commit -qm one; git commit -q --amend -m reworded; save`},
+		{name: "amended content", script: `put a.txt one; git commit -qm one; put a.txt two; git commit -q --amend --no-edit; save`},
+		{name: "an amend that dropped a file", script: `put a.txt one; put b.txt b; git commit -qm one; git rm -q -f b.txt; git commit -q --amend --no-edit; save`},
+		{name: "a clean rebase", script: `two; advance m.txt; git rebase -q main; save`},
+		{name: "a rebase with a conflict", script: `put README mine; git commit -qm one
+git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main; git checkout -q topic
+git rebase -q main >/dev/null 2>&1 || true; put README both; git rebase --continue >/dev/null 2>&1; save`},
+		{name: "a fixup", script: `put a.txt one; git commit -qm one; put a.txt two; git commit -qm "fixup! one"; git rebase -q -i --autosquash main; save`},
+		{name: "a fixup onto a moved base", script: `put a.txt one; git commit -qm one; put a.txt two; git commit -qm "fixup! one"; advance m.txt; git rebase -q -i --autosquash main; save`},
+		{name: "a soft reset committed as one", script: `two; git reset -q --soft main; git commit -qm both; save`},
+		{name: "a cherry-pick", script: `put a.txt one; git commit -qm one; c=$(git rev-parse HEAD); git checkout -q -b pick main; put z.txt z; git commit -qm z
+git cherry-pick "$c" >/dev/null; git push -q origin pick; git branch -q -D topic`},
+		{name: "a squash merge", script: `two; squash; drop`},
+		{name: "a squash merge, edited later", script: `two; squash; put a.txt later; git commit -qm later; drop`},
+		{name: "a squash merge onto a moved base", script: `two; advance o.txt; squash; put a.txt later; git commit -qm later; drop`},
+		{name: "a pull with rebase", script: `put a.txt one; git commit -qm one; git push -q -u origin topic
+others; git checkout -q topic; put z.txt z; git commit -qm z; git push -q origin topic
+cd "$CLONE"; put c.txt c; git commit -qm c; git pull -q --rebase; save`},
+		{name: "someone else's branch, looked at and deleted", script: `(others; git checkout -q -b theirs; put t.txt t; git commit -qm theirs; git push -q origin theirs)
+git fetch -q; git checkout -q --detach origin/theirs; git checkout -q topic; git push -q origin :theirs; git fetch -q --prune`},
+		{name: "a commit the remote's branch holds", script: `put a.txt one; git commit -qm one; git push -q origin topic; git checkout -q main; git branch -q -D topic
+git update-ref -d refs/remotes/origin/topic`},
+
+		// Work nothing carries on.
+		{name: "left on a detached HEAD", script: `git checkout -q --detach; put a.txt one; git commit -qm mine; git checkout -q topic`, lost: []string{"mine"}},
+		{name: "reset away", script: `put a.txt one; git commit -qm mine; git reset -q --hard main`, lost: []string{"mine"}},
+		{name: "on a deleted branch", script: `two; git checkout -q main; git branch -q -D topic`, lost: []string{"two"}},
+		{name: "amended, then left", script: `git checkout -q --detach; put a.txt one; git commit -qm first; put a.txt two; git commit -q --amend -m mine; git checkout -q topic`, lost: []string{"mine"}},
+		{name: "dropped in a rebase", script: `put a.txt one; git commit -qm one; put b.txt b; git commit -qm dropped; ` + dropLine + `git rebase -q -i main; save`, lost: []string{"dropped"}},
+		{name: "made after the merge", script: `two; squash; git push -q origin main; git checkout -q topic; put c.txt c; git commit -qm mine; git checkout -q main; git branch -q -D topic`, lost: []string{"mine"}},
+		{name: "undone, then left", script: `git checkout -q --detach; put a.txt one; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q topic`, lost: []string{"mine"}},
+		{name: "made in the same second as a held one", script: `put a.txt one; git commit -qm step; git checkout -q --detach HEAD~1; put b.txt b; git commit -qm step; git checkout -q topic; save`, lost: []string{"step"}},
+		{name: "left in a worktree that moved on", script: `git worktree add -q --detach ../app-wt; cd ../app-wt; put a.txt one; git commit -qm mine; git checkout -q --detach HEAD~1`, lost: []string{"mine"}},
+		{name: "differing from a held one only in white space", script: `printf 'if x:\n    y\n' >a.py; git add a.py; git commit -qm mine; git reset -q --hard main
+printf 'if x:\ny\n' >a.py; git add a.py; git commit -qm other; save`, lost: []string{"mine"}},
+		{name: "a binary file unlike the held one", script: `printf 'a\000b' >x.bin; git add x.bin; git commit -qm mine; git reset -q --hard main; printf 'a\000c' >x.bin; git add x.bin; git commit -qm other; save`, lost: []string{"mine"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHeldFixture(t)
+			h.history(t, tc.script)
+			v := Evaluate(context.Background(), h.unit(), h.policy(t))
+			if got := lostSubjects(v); !slices.Equal(got, tc.lost) {
+				t.Fatalf("lost %q; want %q\nchecks %+v\nlet go %+v", got, tc.lost, v.Checks, v.LetGo)
+			}
+			if tc.lost == nil {
+				if v.Kind != Reap {
+					t.Errorf("verdict %s %+v; want reap", v.Kind, v.Checks)
+				}
+				return
+			}
+			c := keepWith(t, v, "tools/app: commit "+v.Lost[0].Commit[:12], "is on no branch, tag, stash or remote",
+				"git -C "+h.clone+" branch <name> ", ":refs/heads/<name>")
+			if c.Name != CheckRepository || c.Class != KeepHeld {
+				t.Errorf("kept by %s as %v; want an item held by the repository check", c.Name, c.Class)
+			}
+		})
+	}
+}
+
+func TestSavingALostCommitLetsTheUnitGo(t *testing.T) {
+	h := newHeldFixture(t)
+	id := h.history(t, `git checkout -q --detach; put a.txt one; git commit -qm mine; git rev-parse HEAD; git checkout -q topic`)
+	if v := Evaluate(context.Background(), h.unit(), h.policy(t)); v.Kind != Keep || len(v.Lost) != 1 || v.Lost[0].Commit != id {
+		t.Fatalf("verdict %s, lost %+v; want %s kept", v.Kind, v.Lost, id)
+	}
+	gitRun(t, h.clone, "push", "-q", "origin", id+":refs/heads/saved")
+	if v := Evaluate(context.Background(), h.unit(), h.policy(t)); v.Kind != Reap {
+		t.Errorf("verdict %s %+v; want reap once the remote has it", v.Kind, v.Checks)
+	}
+}
+
+func TestLetGoCommitsCarryTheirReason(t *testing.T) {
+	h := newHeldFixture(t)
+	id := h.history(t, `put a.txt one; git commit -qm one; git rev-parse HEAD; put a.txt two; git commit -q --amend --no-edit; save`)
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if len(v.LetGo) != 1 || v.LetGo[0].Commit != id || v.LetGo[0].Repo != "tools/app" || v.LetGo[0].Reason != goReplaced {
+		t.Errorf("let go %+v; want %s as amended", v.LetGo, id)
+	}
+}
+
+func TestALogThatCannotBeReadKeeps(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, log string){
+		"cut short": func(t *testing.T, log string) { writeFile(t, log, "0000 half a line") },
+		"a link": func(t *testing.T, log string) {
+			if err := os.Rename(log, log+".real"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(log+".real", log); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHeldFixture(t)
+			spoil(t, filepath.Join(h.clone, ".git", "logs", "HEAD"))
+			v := Evaluate(context.Background(), h.unit(), h.policy(t))
+			if c := keepWith(t, v, "couldn't be checked", "logs/HEAD"); c.Class != KeepCouldNotCheck {
+				t.Errorf("class %v; want could not check", c.Class)
+			}
+		})
+	}
+}
+
+func TestLeftoversOutOfTimeKeep(t *testing.T) {
+	h := newHeldFixture(t)
+	h.history(t, `put a.txt one; git commit -qm one; git reset -q --hard main`)
+	was := leftoverTime
+	leftoverTime = time.Nanosecond
+	defer func() { leftoverTime = was }()
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if c := keepWith(t, v, "the check ran out of time"); c.Class != KeepCouldNotCheck {
+		t.Errorf("class %v; want could not check", c.Class)
+	}
+}
+
+func TestAnUnreachableRemoteLeavesALostCommitUnchecked(t *testing.T) {
+	h := newHeldFixture(t)
+	h.history(t, `git checkout -q --detach; put a.txt one; git commit -qm mine; git checkout -q topic`)
+	if err := os.Rename(h.remote, h.remote+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if c := keepWith(t, v, `"mine"`, "couldn't be checked against the clone URL"); c.Class != KeepCouldNotCheck {
+		t.Errorf("class %v; want could not check", c.Class)
+	}
+}
+
+// A clone with no log of HEAD that borrows a shared store: what the store
+// holds and nothing in the clone names isn't the clone's, and what the clone
+// stores itself is.
+func TestACloneWithNoLogIsJudgedByItsOwnObjects(t *testing.T) {
+	for _, packed := range []bool{false, true} {
+		h := newHeldFixture(t)
+		for _, n := range []string{"1", "2"} {
+			gitRun(t, h.other, "checkout", "-q", "--detach", "origin/main")
+			commitFile(t, h.other, "stray"+n, n, "stray "+n)
+		}
+		gitRun(t, h.other, "checkout", "-q", "main")
+		if err := os.RemoveAll(h.clone); err != nil {
+			t.Fatal(err)
+		}
+		gitRun(t, h.root, "clone", "-q", "-c", "core.logAllRefUpdates=false", "--reference", h.other, h.remoteURL, h.clone)
+		gitRun(t, h.clone, "checkout", "-q", "main")
+		if _, err := os.Stat(filepath.Join(h.clone, ".git", "logs", "HEAD")); err == nil {
+			t.Fatal("the clone has a log of HEAD")
+		}
+		if v := Evaluate(context.Background(), h.unit(), h.policy(t)); v.Kind != Reap {
+			t.Fatalf("packed %v: verdict %s %+v; the store's strays kept an untouched clone", packed, v.Kind, v.Checks)
+		}
+		h.history(t, `git checkout -q --detach; put a.txt one; git commit -qm mine; git checkout -q main; git branch -q -D topic`)
+		if packed {
+			gitRun(t, h.clone, "repack", "-q", "-a", "-d", "-l", "-k")
+		}
+		v := Evaluate(context.Background(), h.unit(), h.policy(t))
+		if got := lostSubjects(v); !slices.Equal(got, []string{"mine"}) {
+			t.Errorf("packed %v: lost %q; want the clone's own commit\n%+v", packed, got, v.Checks)
+		}
+	}
+}
+
+func TestADiscardedCommitLetsTheUnitGo(t *testing.T) {
+	h := newHeldFixture(t)
+	id := h.history(t, `git checkout -q --detach; put a.txt one; git commit -qm mine; git rev-parse HEAD; put b.txt b; git commit -qm more; git rev-parse HEAD; git checkout -q topic`)
+	older, newest, _ := strings.Cut(id, "\n")
+	writeFile(t, filepath.Join(h.instance, ".niwa", "instance.json"), `{"created":"2026-01-02T03:04:05Z"}`)
+	ledger := NewLedgerStore(h.home, h.root)
+	discard := func(repo, commit string) Verdict {
+		t.Helper()
+		r := DiscardRecord{Commits: AddDiscardCommit(nil, repo, commit, "t", time.Now())}
+		if err := WriteDiscard(ledger, h.instance, r, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		p := h.policy(t)
+		p.Discards = &DiscardPolicy{Ledger: ledger}
+		return Evaluate(context.Background(), h.unit(), p)
+	}
+	for name, v := range map[string]Verdict{
+		"another repository": discard("tools/other", newest),
+		"an older commit":    discard("tools/app", older),
+	} {
+		if len(v.Lost) != 1 || v.Lost[0].Commit != newest {
+			t.Errorf("discarding %s: lost %+v; want the newest commit still kept", name, v.Lost)
+		}
+	}
+	v := discard("tools/app", newest)
+	if len(v.Lost) != 0 || len(v.LetGo) != 2 || v.LetGo[0].Reason != goDiscarded {
+		t.Errorf("lost %+v, let go %+v, checks %+v; want both commits discarded", v.Lost, v.LetGo, v.Checks)
+	}
+	// Without the ledger's word the record is anybody's.
+	if v := Evaluate(context.Background(), h.unit(), h.policy(t)); len(v.Lost) != 1 {
+		t.Errorf("a record nothing vouches for let the commit go: %+v", v)
+	}
+}
+
+func TestACommitMadeAndLeftSinceTheRuleIsADifference(t *testing.T) {
+	h := newHeldFixture(t)
+	p := h.policy(t)
+	v := Evaluate(context.Background(), h.unit(), p)
+	if v.Kind != Reap {
+		t.Fatalf("verdict %s %+v", v.Kind, v.Checks)
+	}
+	before := p.Env.TakeSnapshot(context.Background(), v, h.instance, h.instance, nil)
+	if d := before.RuleDifferences(v); len(d) != 0 {
+		t.Fatalf("differences in an unchanged unit: %q", d)
+	}
+	gitRun(t, h.clone, "checkout", "-q", "--detach")
+	commitFile(t, h.clone, "late", "l", "late")
+	gitRun(t, h.clone, "checkout", "-q", "main")
+	after := p.Env.TakeSnapshot(context.Background(), v, h.instance, h.instance, nil)
+	want := []string{"git's logs in tools/app"}
+	if d := after.RuleDifferences(v); !slices.Equal(d, want) {
+		t.Errorf("against the rule: %q; want %q", d, want)
+	}
+	if d := CompareSnapshots(before, after, nil); !slices.Equal(d, want) {
+		t.Errorf("between snapshots: %q; want %q", d, want)
+	}
+}

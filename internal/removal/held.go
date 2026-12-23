@@ -200,6 +200,8 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 			labels = append(labels, "branch "+b+" (isn't pushed)")
 		case tracking[rf.Name] != "":
 			labels = append(labels, rf.Name+" ("+tracking[rf.Name]+")")
+		case isHeadLabel(rf.Name):
+			labels = append(labels, rf.Name+" at commit "+shortID(rf.OID))
 		default:
 			labels = append(labels, refLabel(rf.Name))
 		}

@@ -882,6 +882,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		released     []clidoc.Released
 		releasedRels []release.Release
 		waived       []release.Waived
+		letGo        []release.LetGo
 		created      time.Time
 		jobs         []doomedJobDir
 		vetErr       error
@@ -990,6 +991,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		// and the rule's keeps are one refusal, as destroy's are.
 		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found), jobs)
 		released, releasedRels = handReleased(scan, verdict)
+		letGo = verdict.LetGo
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 			withWorktrees(findings, worktrees.listed).
 			withReleased(released).
@@ -1132,8 +1134,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			takeBackRemovalRecord(errOut, root, record)
 		}
 	}
-	if len(releasedRels) > 0 || len(waived) > 0 {
-		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived)
+	if len(releasedRels) > 0 || len(waived) > 0 || len(letGo) > 0 {
+		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived, letGo)
 		if err != nil && !p.onDisk {
 			entry.Outcome = cleanupFailed
 			entry.Reason = "the removal record of the waived items couldn't be written, so the session was kept"

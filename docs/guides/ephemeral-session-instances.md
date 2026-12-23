@@ -552,6 +552,74 @@ may be the only copy:
   the remote's name and a space.
 - Logs somebody edited or expired by hand.
 
+### Leftover commits
+
+A commit can be in a clone with nothing pointing at it: one made on a detached
+`HEAD` that was then left, one reset away, or one on a branch that was deleted.
+Git's logs still name it, and they go with the instance. The removal rule looks
+for such commits in every clone of the instance, and one that is work found
+nowhere else keeps the instance:
+
+```text
+repository check: tools/app: commit 1a2b3c4d5e6f "parse the header" is on no branch, tag, stash or remote; to save it: git -C <clone> branch <name> 1a2b3c4d5e6f, or git -C <clone> push origin 1a2b3c4d5e6f:refs/heads/<name>
+```
+
+The same check runs for `niwa reap`, `niwa retire`, `niwa destroy`, `niwa
+cleanup` and an unforced `niwa reset`.
+
+Amending and rebasing leave commits behind too, and those are not lost work.
+So niwa compares each leftover with what the clone's branches, tags, stashes
+and `HEAD`s hold, and lets it go when one of these is true:
+
+- A held commit outside its own history has exactly the same files.
+- A held commit makes the same change. The change is compared line by line,
+  white space included, wherever in the file it sits.
+- All it changes since it left the default branch is in one held commit, as
+  after a squash merge, or in one held branch.
+- The log says it was amended, squashed, fixed up or reworded, and what
+  replaced it is held or was itself let go.
+- It was in a rebase, and a held commit has its author, time and subject.
+- A remote niwa checks pushes against holds it, or its content.
+- A person discarded it with [`niwa discard`](#niwa-discard).
+
+Only commits made in the clone count. Checking out or fetching somebody else's
+branch and leaving it again keeps nothing here.
+
+A removal writes each commit it lets go into its removal record with the
+reason, before it deletes anything. `niwa release log` lists them for 30 days.
+The record holds the id and the subject, not the content.
+
+When niwa can't finish the comparison, it keeps the instance and says
+`commits only its logs hold couldn't be checked`, with the reason. That covers
+a log that is damaged, unreadable or too large, a clone whose refs aren't
+stored as files, more than 5000 leftovers in one clone, and a clone that takes
+longer than 12 seconds. A log's age alone never keeps an instance.
+
+A clone or worktree with no log of `HEAD`, as when `core.logAllRefUpdates` is
+off, doesn't say what was made in it. niwa then judges every commit the clone
+stores itself, and none that it borrows from another object store.
+
+A pass remembers what it found, in `~/.niwa/w-<key>/ledger/<instance>.leftovers`,
+so a unit that stays isn't compared again every time. That answer counts only
+while the clone's logs, every ref, every `HEAD` and every stash are what they
+were; after any change, the whole clone is judged again. What a remote holds
+and what a person discarded are never remembered. The last look before a
+removal reads git again and doesn't use the remembered answer.
+
+Some lost work gets past this check:
+
+- An amend that drops a file or a change. niwa trusts an amend, so what the
+  new commit left out goes with the old one.
+- A change dropped or altered while resolving a conflict in a rebase. The
+  rebased commit keeps the author, time and subject of the first one.
+- A commit made in a worktree that `git worktree remove` has since taken away.
+  The worktree's log of `HEAD` went with it.
+- A commit whose log lines git has already dropped, as `git gc` does from 30
+  days on.
+
+Removing a single worktree, rather than its instance, doesn't make this check
+yet.
+
 ### The liveness rule
 
 A Claude Code session is **live** as long as its job entry at
@@ -1040,7 +1108,11 @@ niwa can't tell that nobody wants it. `niwa discard` is how a person says so:
 
 ```text
 niwa discard [--workspace <root-or-name>] [--patch <file>] <instance> <path>...
+niwa discard [--workspace <root-or-name>] <instance> --repo <repo> --commit <id>
 ```
+
+The first form is for files, and the second for a
+[leftover commit](#leftover-commits).
 
 It deletes nothing. It writes `.niwa/discard.json`, and when a later `niwa
 reap` or `niwa retire` removes the instance, the discarded files that would
@@ -1080,7 +1152,15 @@ leave the kept set, and asks for a code typed at the controlling terminal. Any
 other answer writes nothing, and so does a run with no terminal. No flag skips
 the code. Running it again adds paths to the ones already recorded.
 
-These still keep the unit, whatever is discarded: an unpushed commit, a
+With `--repo` and `--commit`, niwa looks for the commit first. It takes only one
+that keeps the instance, named by its id or the first four or more characters
+of it, in the repository at that path in the instance. The code is asked for in
+the same way. The commit and the lost commits in its history then stop keeping
+the unit. Nothing is saved: the commit doesn't go to the kept set, and the
+removal deletes it for good.
+
+These still keep the unit, whatever is discarded: a commit on a branch that
+isn't pushed, a
 stash, a staged, renamed or conflicted change, a link, a file with a second
 hard link, and a patch that changed after the confirmation. So do files the
 kept set has no room for, under the same size limit and free-disk floor as

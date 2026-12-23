@@ -1,0 +1,1059 @@
+package removal
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/release"
+)
+
+// Leftover commits: commits made in a clone that no branch, tag, stash, HEAD
+// or remote holds any more. One made on a detached HEAD and then left, one
+// reset away and one on a deleted branch are all still in a log of HEAD, and
+// that log goes with the instance. An amend or a rebase leaves commits there
+// too, and those must not keep an instance: the work moved on into another
+// commit. So each leftover is judged. It is let go only when
+//
+//   - a held commit outside its own history has exactly its files, or a held
+//     commit or branch makes the same whole change;
+//   - a held commit makes the same single change;
+//   - the log says it was amended, squashed, fixed up or reworded, and what
+//     replaced it is held or was itself let go;
+//   - it was in a rebase, and a held commit has its author, time and subject.
+//
+// Anything else is lost work and keeps. What gets past the rules: an amend
+// that dropped a file, a commit changed while a rebase conflict was resolved,
+// and a commit whose only log went with git worktree remove.
+
+// The reasons a leftover commit is let go, as the removal record words them.
+const (
+	goSameFiles  = "a held commit has the same files"
+	goSameChange = "a held commit makes the same change"
+	goWholeOne   = "its whole change is in one held commit"
+	goWholeLine  = "its whole change is in a held branch"
+	goReplaced   = "it was amended, and what replaced it is held or was let go"
+	goRebased    = "it was rebased, and a held commit has its author, time and subject"
+	goRemote     = "a remote holds it or its content"
+	goDiscarded  = "a person discarded it"
+)
+
+// leftoverTime bounds the whole judgment of one clone's leftovers. Past it
+// the clone couldn't be checked, which keeps. maxLeftovers bounds how many
+// are judged. Variables so a test can lower them.
+var (
+	leftoverTime = 12 * time.Second
+	maxLeftovers = 5000
+)
+
+// LostCommit is a leftover commit that keeps: Repo names the repository in
+// evidence, and Subject is the commit's own first line.
+type LostCommit struct {
+	Repo, Commit, Subject string
+}
+
+// label names the commit in evidence: commit <short id> "<subject>".
+func (c LostCommit) label() string {
+	return "commit " + shortID(c.Commit) + " " + strconv.Quote(ScrubEvidence(c.Subject, 80))
+}
+
+func shortID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// commitFacts is what the rules read of one commit.
+type commitFacts struct {
+	tree      string
+	parents   []string
+	author    string // name, email, time and subject
+	subject   string
+	committed int64
+}
+
+// leftoverJudge judges one clone's leftovers.
+type leftoverJudge struct {
+	e *Env
+	t repoTarget
+	o callOpts
+
+	// left are the leftovers, newest first; facts has all of them.
+	left  []string
+	isMy  map[string]bool
+	facts map[string]commitFacts
+	// amended maps a commit to what the logs say replaced it, and rebased
+	// are the leftovers that were in a rebase.
+	amended map[string][]string
+	rebased map[string]bool
+	// present are the commits the logs name that are still there.
+	present map[string]bool
+	// why is the reason each commit is let go.
+	why map[string]string
+}
+
+// madeLogs is what the logs say was made in a clone.
+type madeLogs struct {
+	made        map[string]bool
+	amended     map[string][]string
+	rebasedFrom map[string]bool
+	stashes     []string
+	// digest is a hash of every line read, for the re-read to compare.
+	digest string
+	// noHeadLog is set when a worktree has no log of HEAD.
+	noHeadLog bool
+}
+
+// readMade reads the logs of every worktree's HEAD and of the local
+// branches. Lines that only move a ref (a checkout, a reset, a fetch) make
+// nothing: somebody else's branch checked out for a look isn't this clone's
+// work.
+func readMade(common string) (madeLogs, error) {
+	m := madeLogs{made: map[string]bool{}, amended: map[string][]string{}, rebasedFrom: map[string]bool{}}
+	if _, err := os.Lstat(filepath.Join(common, "reftable")); err == nil {
+		return m, errors.New(whyNotFiles)
+	}
+	admins, err := worktreeAdmins(common)
+	if err != nil {
+		return m, err
+	}
+	logs := &logReader{common: common}
+	sum := sha256.New()
+	add := func(p string) (bool, error) {
+		lines, err := logs.read(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		rel, _ := filepath.Rel(common, p)
+		if err != nil {
+			return false, fmt.Errorf("the log %s can't be read: %w", filepath.ToSlash(rel), err)
+		}
+		fmt.Fprintf(sum, "%s\x00", rel)
+		for _, line := range lines {
+			fmt.Fprintf(sum, "%s %s %s\n", line.old, line.new, line.message)
+			action, _, _ := strings.Cut(line.message, ":")
+			if replacesCommit(action) && !zeroID(line.old) {
+				m.amended[line.old] = append(m.amended[line.old], line.new)
+			}
+			if strings.HasSuffix(action, "(start)") {
+				m.rebasedFrom[line.old] = true
+			}
+			if !zeroID(line.new) && !onlyMoves(line) {
+				m.made[line.new] = true
+			}
+		}
+		return len(lines) > 0, nil
+	}
+	for _, dir := range append([]string{common}, admins...) {
+		found, err := add(filepath.Join(dir, "logs", "HEAD"))
+		if err != nil {
+			return m, err
+		}
+		m.noHeadLog = m.noHeadLog || !found
+	}
+	heads := filepath.Join(common, "logs", "refs", "heads")
+	err = filepath.WalkDir(heads, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil && p == heads && errors.Is(err, fs.ErrNotExist):
+			return fs.SkipAll
+		case err != nil:
+			return err
+		case d.IsDir():
+			return nil
+		}
+		_, err = add(p)
+		return err
+	})
+	if err != nil {
+		return m, err
+	}
+	lines, err := logs.read(filepath.Join(common, "logs", "refs", "stash"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return m, fmt.Errorf("the stash's log can't be read: %w", err)
+	}
+	for _, line := range lines {
+		m.stashes = append(m.stashes, line.new)
+	}
+	m.digest = hex.EncodeToString(sum.Sum(nil))
+	return m, nil
+}
+
+// replacesCommit reports whether a log line's action puts a new commit in
+// the place of the old one.
+func replacesCommit(action string) bool {
+	for _, s := range []string{"(amend)", "(fixup)", "(squash)", "(reword)"} {
+		if strings.HasSuffix(action, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// onlyMoves reports whether a log line moved a ref to a commit that was
+// already there.
+func onlyMoves(line logLine) bool {
+	if zeroID(line.old) && line.message == "" {
+		// git worktree add starts a worktree's log this way.
+		return true
+	}
+	for _, p := range []string{"checkout:", "reset:", "clone:", "branch:", "Branch:", "fetch"} {
+		if strings.HasPrefix(line.message, p) {
+			return true
+		}
+	}
+	action, _, _ := strings.Cut(line.message, ":")
+	for _, s := range []string{"(start)", "(finish)", "(abort)"} {
+		if strings.HasSuffix(action, s) {
+			return true
+		}
+	}
+	return strings.HasSuffix(strings.ToLower(line.message), "fast-forward")
+}
+
+// logsDir is the common git directory t's logs are in.
+func (t repoTarget) logsDir() (string, error) {
+	dir := t.repo.Common
+	if dir == "" {
+		dir = t.Dirs.GitDir
+	}
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("the clone's git directory isn't known")
+	}
+	return dir, nil
+}
+
+// leftovers judges the leftover commits of t's clone. refs are every ref and
+// worktree HEAD that stays judged on its own: what one of them reaches is
+// held here. It returns the lost commits still to be asked of the remotes,
+// newest first, with the judge that holds what was let go; nil when the clone
+// has no leftover at all.
+func (e *Env) leftovers(ctx context.Context, t repoTarget, o callOpts, refs []ref, common string, logs madeLogs) (*leftoverJudge, error) {
+	if logs.noHeadLog {
+		// Nothing says what was made here, so every commit the clone itself
+		// stores is asked about. What it borrows from a shared store isn't
+		// its own.
+		own, err := e.ownObjects(ctx, t, o, common)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range own {
+			logs.made[id] = true
+		}
+	}
+	if len(logs.made) == 0 {
+		return nil, nil
+	}
+	j := &leftoverJudge{e: e, t: t, o: o, isMy: map[string]bool{}, amended: logs.amended, rebased: map[string]bool{}, why: map[string]string{}}
+
+	var tips []string
+	for _, rf := range refs {
+		tips = append(tips, rf.OID)
+	}
+	tips = append(tips, logs.stashes...)
+	types, err := j.types(ctx, append(sortedSet(logs.made), tips...))
+	if err != nil {
+		return nil, err
+	}
+	j.present = map[string]bool{}
+	var made, held []string
+	for _, id := range sortedSet(logs.made) {
+		if types[id] == "commit" {
+			made = append(made, id)
+			j.present[id] = true
+		}
+	}
+	for _, id := range uniq(tips) {
+		if types[id] == "commit" || types[id] == "tag" {
+			held = append(held, id)
+		}
+	}
+	if len(made) == 0 {
+		return nil, nil
+	}
+	j.left, err = j.revs(ctx, made, held)
+	if err != nil {
+		return nil, err
+	}
+	if len(j.left) == 0 {
+		return nil, nil
+	}
+	if len(j.left) > maxLeftovers {
+		return nil, fmt.Errorf("it has more than %d commits only its logs hold", maxLeftovers)
+	}
+	for _, c := range j.left {
+		j.isMy[c] = true
+	}
+	if j.facts, err = j.read(ctx, j.left); err != nil {
+		return nil, err
+	}
+	for _, c := range j.left {
+		if _, ok := j.facts[c]; !ok {
+			return nil, errors.New("a commit only its logs hold can't be read")
+		}
+	}
+	for from := range logs.rebasedFrom {
+		for _, c := range j.line(from) {
+			j.rebased[c] = true
+		}
+	}
+	basis := leftoverBasis(common, logs, refs, j.left)
+	if why, ok := t.leftoverMemory.recall(t.Rel, basis); ok {
+		j.why = why
+		return j, nil
+	}
+	if err := j.judge(ctx, refs, held, types); err != nil {
+		return nil, err
+	}
+	t.leftoverMemory.remember(t.Rel, basis, j.why)
+	return j, nil
+}
+
+// judge applies the rules, the cheap ones first: comparing whole branches
+// takes a process or two for each, so it is left to what nothing else
+// explains.
+func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string, types map[string]string) error {
+	main := defaultRef(refs, types)
+	base := ""
+	if main != "" {
+		out, err := j.words(ctx, true, "", append([]string{"merge-base", "--octopus", main}, j.left...)...)
+		if err != nil {
+			return err
+		}
+		if len(out) > 0 {
+			base = out[0]
+		}
+	}
+	var not []string
+	if base != "" {
+		not = []string{base}
+	}
+	held, err := j.revs(ctx, heldTips, not)
+	if err != nil {
+		return err
+	}
+	facts, err := j.read(ctx, held)
+	if err != nil {
+		return err
+	}
+	byTree, authors := map[string][]string{}, map[string]bool{}
+	for c, f := range facts {
+		byTree[f.tree] = append(byTree[f.tree], c)
+		authors[f.author] = true
+	}
+	for _, c := range j.left {
+		same := byTree[j.facts[c].tree]
+		if len(same) == 0 {
+			continue
+		}
+		mine, err := j.revs(ctx, []string{c}, not)
+		if err != nil {
+			return err
+		}
+		own := map[string]bool{}
+		for _, id := range mine {
+			own[id] = true
+		}
+		if !slices.ContainsFunc(same, func(id string) bool { return !own[id] }) {
+			continue
+		}
+		net, err := j.changesSomething(ctx, main, c)
+		if err != nil {
+			return err
+		}
+		if net {
+			j.lineGoes(c, goSameFiles)
+		}
+	}
+	j.followAmends()
+	if j.done() {
+		return nil
+	}
+
+	patches, err := j.patches(ctx, held)
+	if err != nil {
+		return err
+	}
+	mine, err := j.patches(ctx, j.left)
+	if err != nil {
+		return err
+	}
+	heldPatch := map[string]bool{}
+	for _, p := range patches {
+		heldPatch[p] = true
+	}
+	for _, c := range j.left {
+		switch p := mine[c]; {
+		case p != "" && heldPatch[p]:
+			j.goes(c, goSameChange)
+		case j.rebased[c] && authors[j.facts[c].author]:
+			j.goes(c, goRebased)
+		}
+	}
+	j.followAmends()
+	if j.done() {
+		return nil
+	}
+
+	wholes := map[string]string{}
+	for _, c := range j.left {
+		if j.why[c] != "" {
+			continue
+		}
+		if wholes[c], err = j.whole(ctx, main, c); err != nil {
+			return err
+		}
+		if wholes[c] != "" && heldPatch[wholes[c]] {
+			j.lineGoes(c, goWholeOne)
+		}
+	}
+	j.followAmends()
+	if j.done() || main == "" {
+		return nil
+	}
+
+	// A branch that took in a leftover's change was written after it, so a
+	// remote branch older than every leftover still unexplained is passed
+	// over. A tip the default branch contains adds nothing to compare.
+	oldest := int64(-1)
+	for _, c := range j.left {
+		if at := j.facts[c].committed; j.why[c] == "" && (oldest < 0 || at < oldest) {
+			oldest = at
+		}
+	}
+	unmerged, err := j.revs(ctx, heldTips, []string{main})
+	if err != nil {
+		return err
+	}
+	ahead := map[string]bool{}
+	for _, c := range unmerged {
+		ahead[c] = true
+	}
+	branches := map[string]bool{}
+	for _, rf := range refs {
+		if !ahead[rf.OID] || strings.HasPrefix(rf.Name, "refs/tags/") {
+			continue
+		}
+		f, ok := facts[rf.OID]
+		if !strings.HasPrefix(rf.Name, trackingRefRoot) || !ok || f.committed >= oldest {
+			branches[rf.OID] = true
+		}
+	}
+	heldWhole := map[string]bool{}
+	for _, tip := range sortedSet(branches) {
+		w, err := j.whole(ctx, main, tip)
+		if err != nil {
+			return err
+		}
+		if w != "" {
+			heldWhole[w] = true
+		}
+	}
+	for _, c := range j.left {
+		if j.why[c] == "" && wholes[c] != "" && heldWhole[wholes[c]] {
+			j.lineGoes(c, goWholeLine)
+		}
+	}
+	j.followAmends()
+	return nil
+}
+
+// defaultRef is the clone's copy of its remote's default branch: what a
+// remote's HEAD names, or else its main or master.
+func defaultRef(refs []ref, types map[string]string) string {
+	for _, want := range []string{"/HEAD", "/main", "/master"} {
+		for _, rf := range refs {
+			rest, ok := strings.CutPrefix(rf.Name, trackingRefRoot)
+			if ok && strings.Count(rest, "/") == 1 && strings.HasSuffix(rest, want) && types[rf.OID] == "commit" {
+				return rf.OID
+			}
+		}
+	}
+	return ""
+}
+
+func (j *leftoverJudge) goes(c, reason string) {
+	if j.why[c] == "" {
+		j.why[c] = reason
+	}
+}
+
+// lineGoes lets c go with every leftover in its history: the whole line's
+// result is what is held.
+func (j *leftoverJudge) lineGoes(c, reason string) {
+	for _, id := range j.line(c) {
+		j.goes(id, reason)
+	}
+}
+
+// line is c and the leftovers in its history, none when c isn't one.
+func (j *leftoverJudge) line(c string) []string {
+	var out []string
+	seen, todo := map[string]bool{}, []string{c}
+	for len(todo) > 0 {
+		id := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if !j.isMy[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+		todo = append(todo, j.facts[id].parents...)
+	}
+	return out
+}
+
+// followAmends lets go what a commit that is held or let go replaced, until
+// nothing changes: one commit may be amended many times.
+func (j *leftoverJudge) followAmends() {
+	for changed := true; changed; {
+		changed = false
+		for old, news := range j.amended {
+			if !j.isMy[old] || j.why[old] != "" {
+				continue
+			}
+			for _, n := range news {
+				// One that is there and no leftover is held; one git has
+				// dropped replaces nothing.
+				if j.why[n] != "" || !j.isMy[n] && j.present[n] {
+					j.why[old] = goReplaced
+					changed = true
+					break
+				}
+			}
+		}
+	}
+}
+
+func (j *leftoverJudge) done() bool {
+	return !slices.ContainsFunc(j.left, func(c string) bool { return j.why[c] == "" })
+}
+
+// lost are the leftovers nothing explains, newest first.
+func (j *leftoverJudge) lost() []string {
+	var out []string
+	for _, c := range j.left {
+		if j.why[c] == "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// heldRemotely takes the remotes' answer on the lost commits. One whose
+// content the default branch has takes its line with it, unless it changes
+// nothing over the default branch: a commit and its revert leave nothing to
+// find there, and the first of them is still work.
+func (j *leftoverJudge) heldRemotely(ctx context.Context, refs []ref, held map[string]bool) error {
+	types := map[string]string{}
+	for _, rf := range refs {
+		types[rf.OID] = "commit"
+	}
+	main := defaultRef(refs, types)
+	for _, c := range j.lost() {
+		if !held[c] {
+			continue
+		}
+		j.goes(c, goRemote)
+		net, err := j.changesSomething(ctx, main, c)
+		if err != nil {
+			return err
+		}
+		if net {
+			j.lineGoes(c, goRemote)
+		}
+	}
+	j.followAmends()
+	return nil
+}
+
+// named are the lost commits to name: the newest of each line, without one
+// whose replacement is named already.
+func (j *leftoverJudge) named() []LostCommit {
+	lost := j.lost()
+	below := map[string]bool{}
+	for _, c := range lost {
+		if slices.ContainsFunc(j.amended[c], func(n string) bool { return j.isMy[n] && j.why[n] == "" && n != c }) {
+			below[c] = true
+		}
+	}
+	for _, c := range lost {
+		if below[c] {
+			continue
+		}
+		for _, id := range j.line(c) {
+			if id != c {
+				below[id] = true
+			}
+		}
+	}
+	var out []LostCommit
+	for _, c := range lost {
+		if !below[c] {
+			out = append(out, LostCommit{Repo: filepath.ToSlash(j.t.Rel), Commit: c, Subject: j.facts[c].subject})
+		}
+	}
+	return out
+}
+
+// letGo are the leftovers let go, each with its reason, for the removal
+// record.
+func (j *leftoverJudge) letGo() []release.LetGo {
+	var out []release.LetGo
+	for _, c := range j.left {
+		if j.why[c] != "" {
+			out = append(out, release.LetGo{Repo: filepath.ToSlash(j.t.Rel), Commit: c, Subject: j.facts[c].subject, Reason: j.why[c]})
+		}
+	}
+	return out
+}
+
+// leftoverOutcome is what checkLeftovers found in one clone: at most one of
+// keep and err, and the leftovers it let go.
+type leftoverOutcome struct {
+	keep, err string
+	// logs is the digest of the logs it was judged by.
+	logs  string
+	lost  []LostCommit
+	letGo []release.LetGo
+}
+
+// checkLeftovers judges the commits only the logs of t's clone hold. refs are
+// the clone's refs and every worktree's HEAD, each judged on its own by
+// checkHeld. The remotes are asked last, about what nothing in the clone
+// explains, and a person's discard is asked after them.
+func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs []ref, ps proofSet) leftoverOutcome {
+	ctx, cancel := context.WithTimeout(ctx, leftoverTime)
+	defer cancel()
+	failed := func(err error) leftoverOutcome {
+		why := err.Error()
+		if ctx.Err() != nil {
+			why = "the check ran out of time"
+		}
+		return leftoverOutcome{err: "commits only its logs hold couldn't be checked: " + why}
+	}
+	common, err := t.logsDir()
+	if err != nil {
+		return failed(err)
+	}
+	logs, err := readMade(common)
+	if err != nil {
+		return failed(err)
+	}
+	j, err := e.leftovers(ctx, t, o, refs, common, logs)
+	if err != nil {
+		return failed(err)
+	}
+	if j == nil {
+		return leftoverOutcome{logs: logs.digest}
+	}
+	var unread error
+	if len(j.lost()) > 0 && len(ps.remotes) > 0 {
+		if unread, err = j.askRemotes(ctx, refs, ps); err != nil {
+			return failed(err)
+		}
+	}
+	for _, c := range j.lost() {
+		if t.discardedCommit(c) {
+			j.lineGoes(c, goDiscarded)
+		}
+	}
+	j.followAmends()
+	out := leftoverOutcome{letGo: j.letGo(), logs: logs.digest}
+	named := j.named()
+	if len(named) == 0 {
+		return out
+	}
+	out.lost = named
+	var labels []string
+	for _, c := range named {
+		labels = append(labels, c.label())
+	}
+	if unread != nil {
+		out.err = nameSome(labels) + " couldn't be checked against the clone URL: " + unread.Error()
+		return out
+	}
+	dir := t.Dirs.WorkTree
+	if dir == "" {
+		dir = t.Dirs.GitDir
+	}
+	is, it := "is", shortID(named[0].Commit)
+	if len(named) > 1 {
+		is, it = "are", "<commit>"
+	}
+	out.keep = fmt.Sprintf("%s %s on no branch, tag, stash or remote; to save it: git -C %s branch <name> %s, or git -C %s push origin %s:refs/heads/<name>",
+		nameSome(labels), is, dir, it, dir, it)
+	return out
+}
+
+// askRemotes lets go what a proof remote holds of the lost commits. unread is
+// why the answer isn't whole: a remote that couldn't be read may hold what is
+// left.
+func (j *leftoverJudge) askRemotes(ctx context.Context, refs []ref, ps proofSet) (unread, err error) {
+	st, err := j.e.newStore()
+	if err != nil {
+		return nil, fmt.Errorf("scratch store unusable: %w", err)
+	}
+	defer st.remove()
+	var answers []proofAnswer
+	for _, pr := range ps.remotes {
+		res, storeErr := j.e.remoteRefs(ctx, st, pr.url)
+		switch {
+		case storeErr != nil:
+			return nil, fmt.Errorf("scratch store unusable: %w", storeErr)
+		case res.err != nil:
+			unread = errors.New(unreachableText(pr, res.err))
+		default:
+			answers = append(answers, proofAnswer{pr: pr, refs: res.refs, tips: res.tips})
+		}
+	}
+	if len(answers) == 0 {
+		return unread, nil
+	}
+	held := map[string]bool{}
+	var ask []string
+	for _, c := range j.lost() {
+		if liveTip(answers, c) {
+			held[c] = true
+			continue
+		}
+		ask = append(ask, c)
+	}
+	if len(ask) > 0 {
+		got, errs := j.e.heldCommits(ctx, j.t, j.o, answers, ask)
+		if len(errs) > 0 {
+			unread = errors.New(errs[0])
+		}
+		for _, c := range ask {
+			held[c] = held[c] || got[c]
+		}
+	}
+	return unread, j.heldRemotely(ctx, refs, held)
+}
+
+// git builds one of the judge's calls.
+func (j *leftoverJudge) git(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	return j.e.gitCommand(ctx, j.t.Dirs, j.o, args...)
+}
+
+// words runs a call and splits what it prints. With orNone, exit 1 is an
+// empty answer: merge-base found no base.
+func (j *leftoverJudge) words(ctx context.Context, orNone bool, in string, args ...string) ([]string, error) {
+	cmd, err := j.git(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	if in != "" {
+		cmd.Stdin = strings.NewReader(in)
+	}
+	out, err := run(cmd)
+	if err != nil {
+		if orNone && ctx.Err() == nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	return strings.Fields(string(out)), nil
+}
+
+// revs lists the commits of tips that none of not reaches, newest first.
+func (j *leftoverJudge) revs(ctx context.Context, tips, not []string) ([]string, error) {
+	if len(tips) == 0 {
+		return nil, nil
+	}
+	var in strings.Builder
+	for _, id := range tips {
+		in.WriteString(id + "\n")
+	}
+	for _, id := range not {
+		in.WriteString("^" + id + "\n")
+	}
+	return j.words(ctx, false, in.String(), "rev-list", "--topo-order", "--stdin")
+}
+
+// types is the object type of each id the clone holds.
+func (j *leftoverJudge) types(ctx context.Context, ids []string) (map[string]string, error) {
+	cmd, err := j.git(ctx, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdin = strings.NewReader(strings.Join(uniq(ids), "\n") + "\n")
+	out, err := run(cmd)
+	if err != nil {
+		return nil, fmt.Errorf("git cat-file: %w", err)
+	}
+	types := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if id, kind, ok := strings.Cut(line, " "); ok && kind != "missing" {
+			types[id] = kind
+		}
+	}
+	return types, nil
+}
+
+// read reads the facts of commits.
+func (j *leftoverJudge) read(ctx context.Context, commits []string) (map[string]commitFacts, error) {
+	facts := map[string]commitFacts{}
+	if len(commits) == 0 {
+		return facts, nil
+	}
+	cmd, err := j.git(ctx, "log", "--no-walk=unsorted", "--stdin", "--no-color",
+		"--format=%H%x00%T%x00%P%x00%ct%x00%an%x00%ae%x00%at%x00%s")
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdin = strings.NewReader(strings.Join(commits, "\n") + "\n")
+	out, err := run(cmd)
+	if err != nil {
+		return nil, fmt.Errorf("git log: %w", err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.SplitN(line, "\x00", 8)
+		if len(f) != 8 {
+			continue
+		}
+		at, err := strconv.ParseInt(f[3], 10, 64)
+		if err != nil {
+			return nil, errors.New("git log: a commit's time doesn't parse")
+		}
+		facts[f[0]] = commitFacts{tree: f[1], parents: strings.Fields(f[2]), committed: at,
+			author: strings.Join(f[4:], "\x00"), subject: f[7]}
+	}
+	return facts, nil
+}
+
+// diffFlags make a diff depend on nothing the repository's configuration
+// says: no program runs, and a changed submodule is shown.
+var diffFlags = []string{"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+	"--full-index", "--ignore-submodules=none", "--submodule=short"}
+
+// patches is the fingerprint of each commit's own change. A merge has none,
+// and neither has a commit that changes nothing.
+func (j *leftoverJudge) patches(ctx context.Context, commits []string) (map[string]string, error) {
+	if len(commits) == 0 {
+		return map[string]string{}, nil
+	}
+	args := append([]string{"log", "--no-walk=unsorted", "--stdin", "--no-merges", "-p", "--format=commit %H"}, diffFlags...)
+	return j.prints(ctx, strings.Join(commits, "\n")+"\n", args...)
+}
+
+// whole is the fingerprint of everything c changes since it left main, ""
+// when that is nothing or c has no history in common with it.
+func (j *leftoverJudge) whole(ctx context.Context, main, c string) (string, error) {
+	base, err := j.fork(ctx, main, c)
+	if err != nil || base == "" || base == c {
+		return "", err
+	}
+	args := append([]string{"diff-tree", "-r", "-p"}, diffFlags...)
+	prints, err := j.prints(ctx, "", append(args, base, c)...)
+	return prints[""], err
+}
+
+func (j *leftoverJudge) fork(ctx context.Context, main, c string) (string, error) {
+	if main == "" {
+		return "", nil
+	}
+	out, err := j.words(ctx, true, "", "merge-base", main, c)
+	if err != nil || len(out) == 0 {
+		return "", err
+	}
+	return out[0], nil
+}
+
+// changesSomething reports whether c's files differ from those where it left
+// main. It is true when there is no such place.
+func (j *leftoverJudge) changesSomething(ctx context.Context, main, c string) (bool, error) {
+	base, err := j.fork(ctx, main, c)
+	if err != nil || base == "" {
+		return true, err
+	}
+	facts, err := j.read(ctx, []string{base})
+	if err != nil {
+		return false, err
+	}
+	return facts[base].tree != j.facts[c].tree, nil
+}
+
+// prints runs a diff call and fingerprints each commit's change in it, under
+// "" for a diff with no commit line.
+func (j *leftoverJudge) prints(ctx context.Context, in string, args ...string) (map[string]string, error) {
+	cmd, err := j.git(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	if in != "" {
+		cmd.Stdin = strings.NewReader(in)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	prints, readErr := fingerprintDiff(out)
+	if readErr != nil {
+		// Drain what is left so git can end.
+		_, _ = io.Copy(io.Discard, out)
+	}
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("git %s: %s", args[0], firstNonEmpty(lastLine(stderr.String()), err.Error()))
+	}
+	return prints, readErr
+}
+
+// fingerprintDiff hashes each commit's change in git's patch output. Where a
+// hunk sits is left out, so a change moved by a rebase still matches.
+// Everything else counts, white space included, and so do the ids of a file
+// git shows as binary, whose content the patch doesn't have. git patch-id
+// ignores white space, and in older versions what a binary file holds.
+func fingerprintDiff(r io.Reader) (map[string]string, error) {
+	prints := map[string]string{}
+	h, wrote, id, index := sha256.New(), false, "", ""
+	flush := func() {
+		if wrote {
+			prints[id] = hex.EncodeToString(h.Sum(nil))
+		}
+		h.Reset()
+		wrote, index = false, ""
+	}
+	put := func(s string) {
+		_, _ = io.WriteString(h, s)
+		wrote = true
+	}
+	br := bufio.NewReaderSize(r, 1<<16)
+	// A line longer than the buffer comes in pieces; only its first piece
+	// says what kind of line it is.
+	start := true
+	for {
+		piece, err := br.ReadSlice('\n')
+		s := string(piece)
+		switch {
+		case s == "":
+		case !start:
+			put(s)
+		case strings.HasPrefix(s, "commit "):
+			flush()
+			id = strings.TrimSpace(strings.TrimPrefix(s, "commit "))
+		case strings.HasPrefix(s, "index "):
+			index = s
+		case strings.HasPrefix(s, "Binary files "):
+			put(index + s)
+		case strings.HasPrefix(s, "@@ "):
+			put("@@\n")
+		case s == "\n" && !wrote:
+			// The line between a commit and its patch.
+		default:
+			put(s)
+		}
+		start = strings.HasSuffix(s, "\n") || s == ""
+		if err == io.EOF {
+			break
+		}
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
+	}
+	flush()
+	return prints, nil
+}
+
+// ownObjects lists the ids of every object the clone itself stores, loose
+// and packed, and none it borrows from another store.
+func (e *Env) ownObjects(ctx context.Context, t repoTarget, o callOpts, common string) ([]string, error) {
+	dir := filepath.Join(common, "objects")
+	bad := func(err error) ([]string, error) {
+		return nil, fmt.Errorf("this clone has no log of HEAD, and its own objects can't be listed: %w", err)
+	}
+	entries, err := readRealDir(dir)
+	if err != nil {
+		return bad(err)
+	}
+	var ids []string
+	for _, en := range entries {
+		name := en.Name()
+		if len(name) != 2 || strings.Trim(name, "0123456789abcdef") != "" {
+			continue
+		}
+		loose, err := readRealDir(filepath.Join(dir, name))
+		if err != nil {
+			return bad(err)
+		}
+		for _, l := range loose {
+			if id := name + l.Name(); isObjectID(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	packs, err := readRealDir(filepath.Join(dir, "pack"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return ids, nil
+	}
+	if err != nil {
+		return bad(err)
+	}
+	for _, p := range packs {
+		if !strings.HasSuffix(p.Name(), ".idx") {
+			continue
+		}
+		if !p.Type().IsRegular() {
+			return bad(errors.New("a pack's index isn't a regular file"))
+		}
+		f, err := os.Open(filepath.Join(dir, "pack", p.Name()))
+		if err != nil {
+			return bad(err)
+		}
+		cmd, err := e.gitCommand(ctx, t.Dirs, o, "show-index")
+		if err != nil {
+			f.Close()
+			return bad(err)
+		}
+		cmd.Stdin = f
+		out, err := run(cmd)
+		f.Close()
+		if err != nil {
+			return bad(err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if fields := strings.Fields(line); len(fields) >= 2 && isObjectID(fields[1]) {
+				ids = append(ids, fields[1])
+			}
+		}
+	}
+	return ids, nil
+}
+
+// readRealDir lists dir, refusing one that is a link.
+func readRealDir(dir string) ([]fs.DirEntry, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("not a directory")
+	}
+	return os.ReadDir(dir)
+}
+
+// uniq is ids without repeats and without git's "no commit", sorted.
+func uniq(ids []string) []string {
+	out := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == "" || zeroID(id) })
+	sort.Strings(out)
+	return slices.Compact(out)
+}

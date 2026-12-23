@@ -166,7 +166,9 @@ since that HEAD may already be gone with its worktree.
 
 `niwa release log` lists the records, newest first, one line per released
 item: the instance, the item, its commit, the proof, whether it was checked,
-and who released it. A record is kept for 30 days after its removal, and it
+and who released it. The records also name each
+[leftover commit](ephemeral-session-instances.md#leftover-commits) a removal
+let go, one line per commit with the reason. A record is kept for 30 days after its removal, and it
 outlives the instance it names. With an instance argument the log shows that
 instance's records only.
 

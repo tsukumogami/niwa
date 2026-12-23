@@ -42,12 +42,14 @@ type heldDir struct {
 	restorable bool
 }
 
-// instanceRecordPlan is a listed instance whose removal lets a release go: the
-// removal record of those items is written before the first removal.
+// instanceRecordPlan is a listed instance whose removal lets a release or a
+// leftover commit go: the removal record of those items is written before the
+// first removal.
 type instanceRecordPlan struct {
 	dir     string
 	created time.Time
 	rels    []release.Release
+	letGo   []release.LetGo
 }
 
 // rootJudgment is what a whole-workspace destroy found: every refusal of a
@@ -97,8 +99,8 @@ func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst
 	for _, r := range released {
 		j.letGo = append(j.letGo, cleanupReleasedLine("lets go", r))
 	}
-	if len(rels) > 0 {
-		j.records = append(j.records, instanceRecordPlan{dir: inst, created: created, rels: rels})
+	if len(rels) > 0 || len(verdict.LetGo) > 0 {
+		j.records = append(j.records, instanceRecordPlan{dir: inst, created: created, rels: rels, letGo: verdict.LetGo})
 	}
 }
 
@@ -311,7 +313,7 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 // keeps everything.
 func (j *rootJudgment) writeRecords() error {
 	for _, rec := range j.records {
-		if _, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil); err != nil {
+		if _, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil, rec.letGo); err != nil {
 			return withAnswer(&releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalRecordUnwritten,
 				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the workspace was kept with nothing removed: %v", err),
