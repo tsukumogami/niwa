@@ -165,7 +165,8 @@ launch admission.
   one of these windows open at a time. None of this limits the terminal.
 - **R34. The window follows the program.** When the program cancels its request
   or ends while niwa's command holds the window open, the window closes within
-  two seconds, and an answer given after that records nothing. When the library
+  two seconds, and a program cancels by sending that command a stop signal. In
+  either case an answer given after that records nothing. When the library
   holds it, a cancelled request does the same. If the program itself ends
   there, an answer records nothing, the window goes away by itself within the
   two minutes, and the wait before the next is three minutes, not one.
@@ -325,8 +326,9 @@ launch admission.
   form for programs and one for people. An app also learns whether niwa would
   open the window for it now, and if not, why and from when it would. An agent
   above, a recent no, a window already open and a missing dialog program are
-  each told apart. The read starts nothing, opens no window,
-  changes no file and needs no terminal.
+  each told apart. The answer also says whether this niwa lets an app say that
+  a request is its own (R22), so an app needn't compare versions. The read
+  starts nothing, opens no window, changes no file and needs no terminal.
 - **R24. Records name the program.** The records of a launch or an authority
   change by a recognised program name the program and the person, so that they
   can be told apart from those of a person at a terminal. They say that the
@@ -442,7 +444,10 @@ builds: a test checks that the released program contains none of their code.
 - [ ] When the app cancels, or ends, while niwa's command holds the dialog
       open, the dialog is closed and the call has returned within two seconds.
       A yes that comes later records nothing. The same holds when the context
-      of the library's call ends.
+      of the library's call ends. When niwa's command is killed instead, a yes
+      records nothing, and the dialog is gone within two minutes.
+- [ ] The read of an app's own state, admitted or not, says that niwa takes the
+      app's word that a request is its own.
 - [ ] The read of an app's own state says whether a window would open now. With
       an agent above, after a no, with another dialog open and without a dialog
       program it gives four different reasons, and after a no the time from

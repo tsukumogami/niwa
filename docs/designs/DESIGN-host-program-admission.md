@@ -560,7 +560,14 @@ Admitting and starting use two of today's words and add eight:
 `list --json` gives each program's name, path, kind and time, `file` (`present`
 or `missing`), `contents` (`unchanged`, `changed` or `not-checked`), and for an
 app from tsuku `versions`, the ones that count now. `status --json` gives the
-members of `ProgramState` below.
+members of `ProgramState` below, and `accepts`.
+
+**Telling whether niwa knows the flag.** `accepts` lists what an app may pass
+to this niwa; `own-request` means that both commands take `--own-request`. It's
+there whether or not the program is admitted. An older niwa has no `program`
+command, and refuses the flag as a usage error, so an app that gets no
+`own-request` from `status` launches without the flag. No version number has to
+be compared.
 
 **Which files can be admitted.** A file that starts with `#!` is a script, and
 its interpreter line has to be in the table under "Starting a script". Any
@@ -915,6 +922,11 @@ dialog's own limit closes it within the two minutes. The dialog holds the
 window's lock too, so no other window opens before it's gone, and the hold of
 three minutes stays.
 
+An app that wants to end `niwa program ask` sends it a stop signal (`SIGTERM`
+or `SIGINT`), and niwa closes the window. If it kills niwa instead, niwa can't,
+and it goes as when a library's process ends: the answer counts for nothing,
+and the window may stay for up to two minutes. The guide tells apps this.
+
 **What the person is told about permission prompts.** The window's text and the
 terminal's both hold this sentence, from one constant, just before the
 question:
@@ -1044,6 +1056,8 @@ go.
 
 Deliverables:
 - the notice, and the release from which the `dispatch` entry has no effect
+- in that guide, how an app checks `accepts` before it passes `--own-request`,
+  and that it ends `niwa program ask` with a stop signal, not a kill
 - a release note that says which scheduled jobs stop working then, and the two
   steps that keep them going
 - a guide for admitted programs, which tells a script's author what differs
