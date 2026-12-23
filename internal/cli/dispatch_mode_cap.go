@@ -201,13 +201,22 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 // printed. Any other becomes the widest one allowed, with one line saying
 // what it would have been and why, and permissionSourceNone, so the line for
 // the setting it replaces isn't printed too. With no mode from any source the
-// worker would start in the agent's default, and that is compared as one.
+// worker would start in the agent's default, and that is compared as one. It
+// is then passed as "default" spelled out, unless every dispatcher is in
+// bypassPermissions: with no flag, Claude Code takes the default mode its
+// settings name, which can be wider than the dispatcher's.
 // When no limit applies because niwa can't place the caller, one line says so.
 func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, permissionSource) {
 	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
 		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
 	}
-	if c == nil || !takesClaudeModes(flags) || c.permits(mode) {
+	if c == nil || !takesClaudeModes(flags) {
+		return mode, source
+	}
+	if c.permits(mode) {
+		if mode == "" && !c.permits(modeBypass) {
+			return modeDefault, source
+		}
 		return mode, source
 	}
 	capped := c.widest()

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -22,7 +24,11 @@ import (
 // The process reads placeUnkeyedCaller makes. Variables so a test can give it
 // a process tree and a sessions directory of its own.
 var (
-	modeCapProc        = callerplace.ReadProc
+	modeCapProc = callerplace.ReadProc
+	modeCapCwd  = func(pid int) (string, error) {
+		p, err := removal.NewProcessEnv(os.Getenv("PATH"), "/").ReadProcess(context.Background(), pid)
+		return p.Cwd, err
+	}
 	modeCapSessionsDir = func() string {
 		dir, err := callerplace.AccountClaudeDir(callerplace.AccountHome, os.Getenv)
 		if err != nil {
@@ -76,20 +82,19 @@ type callerOrigin struct {
 //
 // With only interactive sessions there, nothing dispatched is above the
 // caller. A background session is unplaced at best: Claude Code starts those
-// from its own daemon, so nothing above one says which session asked for it,
-// and one that a dispatched session started looks like one a person did.
-//
-// The other limit is a process a dispatched session detaches from its tree
-// with a cleared environment, which then starts a chat of its own: nothing
-// left on it says where it came from.
+// from its own daemon, so nothing above one says which session asked for it.
+// So is a Codex chat (placeCodexCaller). A chat niwa can't tie to a dispatch
+// isn't limited.
 func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
 	switch {
 	case caller.Key != "" || os.Getenv(config.CallerKeyEnv) != "":
 		return callerOrigin{unknown: "its caller key matches no session niwa can read"}
 	case os.Getenv(config.DispatchModeEnv) != "":
 		return callerOrigin{unknown: config.DispatchModeEnv + " is set, as it is in a dispatched session"}
+	case caller.Marker == "" && caller.Var == "":
+		return placeCodexCaller(modeCapRoots(root))
 	case caller.Marker == "" || caller.Var == "":
-		return callerOrigin{unknown: "it runs in an agent session whose variables are missing, so niwa can't tell which"}
+		return callerOrigin{unknown: missingVariables}
 	case caller.RecordElsewhere:
 		return callerOrigin{unknown: "its job directory is outside the agent's own records"}
 	}
@@ -119,6 +124,81 @@ func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
 	return callerOrigin{}
 }
 
+const (
+	missingVariables = "it runs in an agent session whose variables are missing, so niwa can't tell which"
+	unreadAncestor   = "niwa can't read every process above the calling session"
+	startedInside    = "it was started from inside another agent session"
+	otherAgentAbove  = "another agent's session is above the calling session"
+
+	// codexThreadEnv names the thread a Codex session gives the commands it
+	// runs. A session mapping records a dispatched one's.
+	codexThreadEnv = "CODEX_THREAD_ID"
+)
+
+// placeCodexCaller says how a calling Codex session started. Codex keeps no
+// record of a running process, so such a chat is unplaced at best, never
+// proven a person's. What ties one to a dispatch is what its own process
+// holds, which the commands it runs can't change: the variables it started
+// with, a caller key among them, and the folder it runs in. The thread it
+// names must be one no mapping and no launch record holds. Anything unread,
+// or another agent's session above it, counts as unknown.
+func placeCodexCaller(roots []string) callerOrigin {
+	spec, ok := dispatchLaunchSpec(agent.AgentCodex)
+	child, err := modeCapProc(os.Getpid())
+	if !ok || err != nil {
+		return callerOrigin{unknown: unreadAncestor}
+	}
+	thread := os.Getenv(codexThreadEnv)
+	marks, _ := agentMarks()
+	found := false
+	for pid, depth := child.PPid, 0; pid > 0 && pid != testhook.AncestryStopPID(); depth++ {
+		info, err := modeCapProc(pid)
+		if err != nil || depth >= callerplace.MaxAncestryDepth || info.EnvUnreadable || info.Start > child.Start {
+			return callerOrigin{unknown: unreadAncestor}
+		}
+		if callerplace.RunsClaude(info) {
+			if !found {
+				return callerOrigin{unknown: missingVariables}
+			}
+			return callerOrigin{unknown: otherAgentAbove}
+		}
+		if runsBinary(info, map[string]bool{spec.Binary: true}) {
+			found = true
+			if info.Withheld {
+				return callerOrigin{unknown: "niwa can't read the variables its Codex process started with"}
+			}
+			cwd, err := modeCapCwd(pid)
+			if err != nil || !filepath.IsAbs(cwd) {
+				return callerOrigin{unknown: "niwa can't read the folder its Codex process runs in"}
+			}
+			if !workspace.ValidSessionID(thread) {
+				return callerOrigin{unknown: missingVariables}
+			}
+			if why := dispatchedTrace(roots, claudeRecord{SessionID: thread, Cwd: cwd}); why != "" {
+				return callerOrigin{unknown: why}
+			}
+		}
+		if found && slices.ContainsFunc(info.EnvNames, func(n string) bool { return marks[n] }) {
+			return callerOrigin{unknown: startedInside}
+		}
+		child, pid = info, info.PPid
+	}
+	if !found {
+		return callerOrigin{unknown: missingVariables}
+	}
+	return callerOrigin{unplaced: "it is a Codex session, and nothing records who started it"}
+}
+
+// runsBinary reports whether info is a process running one of names.
+func runsBinary(info callerplace.ProcInfo, names map[string]bool) bool {
+	for _, name := range []string{info.Argv0, info.Comm, strings.TrimSuffix(info.Exe, " (deleted)")} {
+		if name != "" && names[filepath.Base(name)] {
+			return true
+		}
+	}
+	return false
+}
+
 // claudeAncestors is the session record of every Claude Code process above
 // niwa, the nearest first, or why they can't all be read as sessions that
 // might be a person's.
@@ -127,7 +207,6 @@ func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
 // have no session record. Every background session on the machine shares them,
 // so variables one of them started with say nothing about this session.
 func claudeAncestors() ([]claudeRecord, string) {
-	const unread = "niwa can't read every process above the calling session"
 	dir := modeCapSessionsDir()
 	if dir == "" {
 		return nil, "niwa can't find Claude Code's session records"
@@ -135,7 +214,7 @@ func claudeAncestors() ([]claudeRecord, string) {
 	marks, others := agentMarks()
 	child, err := modeCapProc(os.Getpid())
 	if err != nil {
-		return nil, unread
+		return nil, unreadAncestor
 	}
 	var out []claudeRecord
 	background := false
@@ -144,12 +223,10 @@ func claudeAncestors() ([]claudeRecord, string) {
 	for pid, depth := child.PPid, 0; pid > 0 && pid != testhook.AncestryStopPID(); depth++ {
 		info, err := modeCapProc(pid)
 		if err != nil || depth >= callerplace.MaxAncestryDepth || info.EnvUnreadable || info.Start > child.Start {
-			return nil, unread
+			return nil, unreadAncestor
 		}
-		for _, name := range []string{info.Argv0, info.Comm, strings.TrimSuffix(info.Exe, " (deleted)")} {
-			if name != "" && others[filepath.Base(name)] {
-				return nil, "another agent's session is above the calling session"
-			}
+		if runsBinary(info, others) {
+			return nil, otherAgentAbove
 		}
 		if callerplace.RunsClaude(info) {
 			rec, err := readClaudeRecord(dir, pid)
@@ -174,7 +251,7 @@ func claudeAncestors() ([]claudeRecord, string) {
 		if len(out) > 0 && slices.ContainsFunc(info.EnvNames, func(n string) bool {
 			return marks[n] && !(background && n == claudeJobDirEnv)
 		}) {
-			return nil, "it was started from inside another agent session"
+			return nil, startedInside
 		}
 		child, pid = info, info.PPid
 	}
@@ -288,7 +365,7 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 	for _, root := range roots {
 		mappings, unread, err := workspace.ReadSessionStore(root)
 		if err != nil || len(unread) > 0 {
-			return fmt.Sprintf("a session mapping under %s can't be read, and it may name the calling session", root)
+			return fmt.Sprintf("session mapping %s can't be read, and it may name the calling session", unreadMapping(root, unread))
 		}
 		for _, m := range mappings {
 			if m.Origin != "" && names(m.SessionID, m.Handle) {
@@ -297,11 +374,11 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 		}
 		records, err := workspace.ListLaunchRecords(root)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Sprintf("the launch records under %s can't be read, and one may name the calling session", root)
+			return fmt.Sprintf("the launch records in %s can't be read, and one may name the calling session", workspace.LaunchDir(root))
 		}
 		for _, r := range records {
 			if r.Err != nil {
-				return fmt.Sprintf("launch record %s under %s can't be read, and it may name the calling session", r.Name, root)
+				return fmt.Sprintf("launch record %s can't be read, and it may name the calling session", filepath.Join(workspace.LaunchDir(root), r.Name))
 			}
 			if names(r.Record.SessionID, "") {
 				return "a niwa launch record names it"
@@ -309,4 +386,21 @@ func dispatchedTrace(roots []string, s claudeRecord) string {
 		}
 	}
 	return ""
+}
+
+// unreadMapping is the path of the first session mapping under root that
+// ReadSessionStore couldn't read, whose error names only the file, or the
+// store's own when none is named.
+func unreadMapping(root string, unread []error) string {
+	dir := workspace.SessionsDir(root)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(unread) == 0 {
+		return dir
+	}
+	for _, e := range entries {
+		if strings.Contains(unread[0].Error(), " "+e.Name()+": ") {
+			return filepath.Join(dir, e.Name())
+		}
+	}
+	return dir
 }

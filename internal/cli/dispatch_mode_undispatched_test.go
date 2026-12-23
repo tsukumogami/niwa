@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -371,7 +372,7 @@ func TestDispatchModeCap_UnprovenCallerIsDefault(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(workspace.LaunchDir(w.root), otherDispatchID+".json"), []byte("{"), 0o600); err != nil {
 				w.t.Fatal(err)
 			}
-		}, "launch record " + otherDispatchID},
+		}, filepath.Join(workspace.LaunchDirName, otherDispatchID+".json") + " can't be read"},
 		{"a session mapping in another workspace can't be read", func(w *chatWorld) {
 			dir := filepath.Join(w.secondWorkspace(), ".niwa", "sessions")
 			if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -380,7 +381,7 @@ func TestDispatchModeCap_UnprovenCallerIsDefault(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, outerSession+".json"), []byte("{"), 0o600); err != nil {
 				w.t.Fatal(err)
 			}
-		}, "a session mapping under"},
+		}, filepath.Join(".niwa", "sessions", outerSession+".json") + " can't be read"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -444,6 +445,159 @@ func TestDispatchModeCap_NoTerminal(t *testing.T) {
 		t.Fatalf("a job with no terminal launched a worker in %q\n%s", mode, stderr)
 	}
 	requireAll(t, capLines(stderr)[0], "no controlling terminal", "unattended_person_commands")
+}
+
+// default is what a caller with no terminal is held to, so asking for it by
+// name is no refusal.
+func TestDispatchModeCap_NoTerminalMayAskForDefault(t *testing.T) {
+	resetParentFrom(t)
+	_, f := authorityWorkspace(t, r8aExample, hostModeTOML("bypassPermissions"))
+	plainTerminalEnv(t)
+	noTerminal(t)
+	dispatchPermissionMode = "default"
+	var pass []string
+	captureLaunchPassthrough(f, &pass)
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err != nil {
+		t.Fatalf("--permission-mode default was refused: %v\n%s", err, stderr)
+	}
+	if mode := argvMode(t, pass); mode != "default" || len(capLines(stderr)) != 0 {
+		t.Errorf("the worker launched in %q\n%s", mode, stderr)
+	}
+}
+
+// A background chat opened at the workspace root is given an instance by the
+// SessionStart hook, whose mapping names no origin. It isn't a dispatch, so
+// the chat is unplaced from that instance and from the root, and having no
+// terminal doesn't make it a scheduled job.
+func TestDispatchModeCap_HookProvisionedChatIsUnplaced(t *testing.T) {
+	for _, from := range []string{"its instance", "the root"} {
+		for _, terminal := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/terminal %v", from, terminal), func(t *testing.T) {
+				w := newChatWorld(t)
+				inst := installedInstance(t, w.root, "test-ws-"+chatJob, "")
+				if err := workspace.WriteSessionMapping(w.root, workspace.SessionMapping{
+					SessionID: chatSession, InstanceName: filepath.Base(inst), InstancePath: inst, Created: time.Now(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				w.background(w.root)
+				if from == "its instance" {
+					w.background(inst)
+					chdir(t, inst)
+				}
+				if !terminal {
+					noTerminal(t)
+				}
+				mode, stderr := w.dispatch()
+				if mode != "bypassPermissions" || len(capLines(stderr)) != 0 || len(noLimitLines(stderr)) != 1 {
+					t.Errorf("the worker launched in %q, want the setting's mode and one line\n%s", mode, stderr)
+				}
+			})
+		}
+	}
+}
+
+// codex makes the calling chat a Codex one whose process runs in cwd and
+// started with the variables in env.
+func (w *chatWorld) codex(cwd string, env ...string) {
+	w.t.Helper()
+	plainTerminalEnv(w.t)
+	w.t.Setenv(codexThreadEnv, chatSession)
+	agentAncestor(w.t)
+	if err := os.Remove(filepath.Join(w.records, fmt.Sprintf("%d.json", chatPID))); err != nil {
+		w.t.Fatal(err)
+	}
+	w.change(chatShellPID, func(p *callerplace.ProcInfo) { p.EnvNames = []string{"HOME"} })
+	w.change(chatPID, func(p *callerplace.ProcInfo) {
+		p.Argv0, p.Comm, p.EnvNames = "codex", "codex", append([]string{"HOME"}, env...)
+	})
+	prev := modeCapCwd
+	modeCapCwd = func(pid int) (string, error) {
+		if pid != chatPID {
+			return "", errors.New("no such process")
+		}
+		return cwd, nil
+	}
+	w.t.Cleanup(func() { modeCapCwd = prev })
+}
+
+// A Codex chat with no sign of a dispatch starts Claude and Codex workers as
+// it did before the cap, and one line says no limit applied.
+func TestDispatchModeCap_CodexChatIsUnplaced(t *testing.T) {
+	t.Run("a Claude worker", func(t *testing.T) {
+		w := newChatWorld(t)
+		w.codex(w.root)
+		mode, stderr := w.dispatch()
+		lines := noLimitLines(stderr)
+		if mode != "bypassPermissions" || len(capLines(stderr)) != 0 || len(lines) != 1 {
+			t.Fatalf("the worker launched in %q\n%s", mode, stderr)
+		}
+		requireAll(t, lines[0], "Codex session", "nothing records who started it")
+	})
+	t.Run("a Codex worker", func(t *testing.T) {
+		w := newChatWorld(t)
+		w.codex(w.root)
+		dispatchHarness = "codex"
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		if err != nil || w.fakes.launchCalled != 1 || len(noLimitLines(stderr)) != 1 {
+			t.Fatalf("launched %d, err %v\n%s", w.fakes.launchCalled, err, stderr)
+		}
+	})
+}
+
+// A dispatched Codex session's own process started with a caller key and runs
+// in its instance. Clearing the key for a command, or dispatching from
+// another folder, changes neither, and anything niwa can't read is no proof.
+func TestDispatchModeCap_DispatchedCodexSessionIsDefault(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(w *chatWorld)
+		why   string
+	}{
+		"it cleared its key and moved to the root": {func(w *chatWorld) {
+			w.codex(w.root, config.CallerKeyEnv)
+		}, startedInside},
+		"its key is gone and its process is in its instance": {func(w *chatWorld) {
+			w.codex(w.dispatched(w.root))
+		}, "it runs in an instance niwa dispatch made"},
+		"it was resumed elsewhere with no key": {func(w *chatWorld) {
+			checkMapping(w.t, w.root, chatSession, w.dispatched(w.root), workspace.MappingOriginDispatch, parentDispatchID)
+			w.codex(w.root)
+		}, "a niwa session mapping names it"},
+		"it cleared its thread variable": {func(w *chatWorld) {
+			w.codex(w.root)
+			w.t.Setenv(codexThreadEnv, "")
+		}, missingVariables},
+		"a process above it started with a caller key": {func(w *chatWorld) {
+			w.codex(w.root)
+			w.change(terminalPID, func(p *callerplace.ProcInfo) { p.EnvNames = append(p.EnvNames, config.CallerKeyEnv) })
+		}, startedInside},
+		"a Claude session is above it": {func(w *chatWorld) {
+			w.under("interactive", w.root)
+			w.codex(w.root)
+		}, otherAgentAbove},
+		"a process above it can't be read": {func(w *chatWorld) {
+			w.codex(w.root)
+			delete(w.tree, terminalPID)
+		}, unreadAncestor},
+		"its variables are withheld": {func(w *chatWorld) {
+			w.codex(w.root)
+			w.change(chatPID, func(p *callerplace.ProcInfo) { p.EnvNames, p.Withheld = nil, true })
+		}, "can't read the variables"},
+		"its folder can't be read": {func(w *chatWorld) {
+			w.codex("")
+		}, "can't read the folder"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newChatWorld(t)
+			tc.setup(w)
+			mode, stderr := w.dispatch()
+			if mode != "default" || len(capLines(stderr)) != 1 || len(noLimitLines(stderr)) != 0 {
+				t.Fatalf("the worker launched in %q, want default and one line\n%s", mode, stderr)
+			}
+			requireAll(t, capLines(stderr)[0], tc.why, "counts as default")
+		})
+	}
 }
 
 // The gate reads the mode check reports. A session launched in auto or

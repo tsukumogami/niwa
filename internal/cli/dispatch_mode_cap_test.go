@@ -181,8 +181,14 @@ func TestDispatchModeCap_EveryPair(t *testing.T) {
 				t.Fatal(got.err)
 			}
 			if slices.Contains(allowed, "default") {
-				if got.mode != "" || len(capLines(got.stderr)) != 0 {
-					t.Fatalf("mode %q, want none passed\n%s", got.mode, got.stderr)
+				// Spelled out, since Claude Code's own settings may name a
+				// wider default. A bypassPermissions dispatcher changes nothing.
+				want := "default"
+				if held == "bypassPermissions" {
+					want = ""
+				}
+				if got.mode != want || len(capLines(got.stderr)) != 0 {
+					t.Fatalf("mode %q, want %q\n%s", got.mode, want, got.stderr)
 				}
 				return
 			}
