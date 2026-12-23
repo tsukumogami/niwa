@@ -299,6 +299,8 @@ func TestAStopNobodyCanRuleOutStaysDown(t *testing.T) {
 		done  = "settled aaaaaaaa (done)"
 		crash = "settled aaaaaaaa (crashed): exit 1"
 		rest  = "retire aaaaaaaa: idle-prompt, idle 61m"
+		odd   = "settled aaaaaaaa (vanished)"
+		tidy  = "retire aaaaaaaa: settled, idle 60m"
 	)
 	if sessA[:8] != "aaaaaaaa" {
 		t.Fatalf("the log lines name another job than %s", sessA)
@@ -314,6 +316,12 @@ func TestAStopNobodyCanRuleOutStaysDown(t *testing.T) {
 		"a settle nobody knows":              {"done", []string{claim, "settled aaaaaaaa (vanished)"}, "unknown-settle"},
 		"killed, then retired and done":      {"done", []string{claim, kill, rest, done}, "killed"},
 		"killed, then crashed":               {"failed", []string{claim, kill, crash}, "killed"},
+		"unknown, then retired and done":     {"done", []string{claim, odd, rest, done}, "unknown-settle"},
+		"unknown, then crashed":              {"failed", []string{claim, odd, crash}, "unknown-settle"},
+		"done, then retired and done":        {"done", []string{claim, done, rest, done}, "done"},
+		"done, then crashed":                 {"failed", []string{claim, done, crash}, "done"},
+		"unknown, killed, then crashed":      {"failed", []string{claim, odd, kill, crash}, "killed"},
+		"killed, done, then crashed":         {"failed", []string{claim, kill, done, crash}, "killed"},
 		"no line for the job":                {"failed", []string{"claimed-spare bbbbbbbb (shell)"}, "none"},
 		"crashed, listed stopped":            {"stopped", []string{claim, crash}, "crashed"},
 		"retired then done, listed stopped":  {"stopped", []string{claim, rest, done}, "retired"},
@@ -362,12 +370,24 @@ func TestAStopNobodyCanRuleOutStaysDown(t *testing.T) {
 		r.at(limitResets.Add(48 * time.Hour))
 		r.want("cause-unknown/cant-tell/stop-not-ruled-out")
 	})
-	t.Run("a kill before the last start doesn't count", func(t *testing.T) {
-		r := newStopRig(t)
-		r.log(claim, kill, claim, crash)
-		r.at(limitAt.Add(10 * time.Minute))
-		r.want(beforeReset)
-	})
+	for name, log := range map[string][]string{
+		"a kill before the last start doesn't count":              {claim, kill, claim, crash},
+		"an unknown settle before the last start doesn't count":   {claim, odd, claim, crash},
+		"a done before the last start doesn't count":              {claim, done, claim, crash},
+		"a crash the runner then tidied away is still ruled out":  {claim, crash, tidy},
+		"a retirement the runner tidied away is still ruled out":  {claim, rest, done, tidy},
+		"a done before a start and a retirement after it is over": {claim, done, claim, rest, done},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStopRig(t)
+			r.log(log...)
+			r.at(limitAt.Add(10 * time.Minute))
+			r.want(beforeReset)
+			if l := r.last(); l["settle"] != nil {
+				t.Fatalf("line = %v, want no settle word", l)
+			}
+		})
+	}
 }
 
 // TestAStopNoteOutranksTheLimit reads each thing a stop note can say about a

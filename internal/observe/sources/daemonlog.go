@@ -63,11 +63,26 @@ type DaemonJob struct {
 	// settle said. It is zero when the part of the log read holds none, or
 	// its time doesn't parse.
 	SettledAt time.Time
-	// KilledSinceClaim says the job settled killed at some point since its
-	// last claim or spawn line, or since the start of the part of the log
-	// read when that holds none. A later settle or retire changes Event and
-	// leaves this set, so a kill isn't lost behind it.
-	KilledSinceClaim bool
+	// OpenEnd is an end of the job since its last claim or spawn line, or
+	// since the start of the part of the log read when that holds none, that
+	// could be somebody's stop: DaemonKilled when it settled killed at any
+	// point, else the last of DaemonUnknownSettle and DaemonDone, else empty.
+	// A later settle or retire changes Event and leaves this set, so such an
+	// end isn't lost behind a retirement or a crash.
+	OpenEnd DaemonEvent
+}
+
+// end records that the job ended with event.
+func (j *DaemonJob) end(event DaemonEvent) {
+	j.Event = event
+	switch event {
+	case DaemonKilled:
+		j.OpenEnd = event
+	case DaemonUnknownSettle, DaemonDone:
+		if j.OpenEnd != DaemonKilled {
+			j.OpenEnd = event
+		}
+	}
 }
 
 // daemonLine matches the lines the reader keeps: a job's claim, spawn,
@@ -89,8 +104,8 @@ const retireAfterSettle = "settled"
 // ReadDaemonJobs reads the last DaemonLogBytes of the runner's daemon log
 // at path and returns, for each job in jobs that the log names, the last
 // thing it says about that job, when it last claimed or spawned it, when it
-// last settled it and whether it was killed in between. Lines naming any
-// other job are passed over and nothing of them is kept.
+// last settled it and which end since then could be somebody's stop. Lines
+// naming any other job are passed over and nothing of them is kept.
 //
 // A log that doesn't exist names no job, so the result is empty and the
 // error nil. A log that exists but isn't a regular file the user owns,
@@ -135,7 +150,7 @@ func daemonJobs(tail []byte, jobs map[string]bool) map[string]DaemonJob {
 			// claim's.
 			claimed, _ := time.Parse(time.RFC3339Nano, string(m[1]))
 			job.Event, job.Claimed = DaemonRunning, claimed
-			job.KilledSinceClaim = false
+			job.OpenEnd = DaemonNone
 		case "retire":
 			r := retireReason.FindSubmatch(rest)
 			if r != nil && string(r[1]) == retireAfterSettle {
@@ -143,10 +158,7 @@ func daemonJobs(tail []byte, jobs map[string]bool) map[string]DaemonJob {
 			}
 			job.Event = DaemonRetiring
 		case "settled":
-			job.Event = settled(job.Event, settleReason.FindSubmatch(rest))
-			if job.Event == DaemonKilled {
-				job.KilledSinceClaim = true
-			}
+			job.end(settled(job.Event, settleReason.FindSubmatch(rest)))
 			job.SettledAt, _ = time.Parse(time.RFC3339Nano, string(m[1]))
 		}
 		out[id] = job

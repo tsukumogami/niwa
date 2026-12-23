@@ -237,14 +237,17 @@ func causeOf(r stopReading, stop StopFacts, kept BringBackState) stopCause {
 // doesn't show it stopped, and the daemon log's last word is that its process
 // crashed, that the daemon retired it and then settled it done, or that it
 // was started and never settled. Every other word could be somebody's stop,
-// or is one niwa can't read, and so could a kill since the job last started,
-// whatever the log says after it. That covers a crash too: a kill the daemon
-// settled and a crash settled after it are still somebody's kill.
+// or is one niwa can't read.
 //
-// The read starts part way into a long log. With no start of the job in it, a
-// kill may lie before it, so no kill seen isn't no kill.
+// A retirement or a crash rules out a stop only when the log shows no such end
+// since the job last started: a kill, a settle niwa doesn't know, or done with
+// no retirement before it. One of those with a retirement or a crash after it
+// may still be somebody's stop.
+//
+// The read starts part way into a long log. With no start of the job in it,
+// such an end may lie before it, so none seen isn't none.
 func nobodyStopped(state string, job sources.DaemonJob) bool {
-	if state == stateStopped || job.KilledSinceClaim || job.Claimed.IsZero() {
+	if state == stateStopped || job.OpenEnd != sources.DaemonNone || job.Claimed.IsZero() {
 		return false
 	}
 	switch job.Event {
@@ -268,12 +271,12 @@ func ownStop(note NoteFact, job sources.DaemonJob, kept BringBackState) bool {
 }
 
 // settleWord is the word a line carries for how the runner says the job
-// ended: killed when it was killed since it last started, whatever the log
-// says after that, and none when the log says nothing of it.
+// ended: the end since it last started that could be somebody's stop, whatever
+// the log says after that, and none when the log says nothing of it.
 func settleWord(job sources.DaemonJob) string {
 	switch {
-	case job.KilledSinceClaim:
-		return string(sources.DaemonKilled)
+	case job.OpenEnd != sources.DaemonNone:
+		return string(job.OpenEnd)
 	case job.Event == sources.DaemonNone:
 		return "none"
 	}

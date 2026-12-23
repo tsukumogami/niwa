@@ -102,8 +102,9 @@ func TestBringBackNeverActs(t *testing.T) {
 }
 
 // TestOnlyThreeSettlesRuleOutAStop reads each word the daemon log's last line
-// can give on its own, with no kill remembered beside it: the log reader sets
-// both for a kill, and each has to keep the session down without the other.
+// can give on its own, with no earlier end remembered beside it, and then with
+// one: the log reader sets both for a kill, and each has to keep the session
+// down without the other.
 func TestOnlyThreeSettlesRuleOutAStop(t *testing.T) {
 	for word, want := range map[sources.DaemonEvent]bool{
 		sources.DaemonCrashed: true, sources.DaemonRetired: true, sources.DaemonRunning: true,
@@ -114,8 +115,10 @@ func TestOnlyThreeSettlesRuleOutAStop(t *testing.T) {
 		if got := nobodyStopped("failed", sources.DaemonJob{Event: word, Claimed: claimedAt}); got != want {
 			t.Errorf("settle %q rules out a stop: %v, want %v", word, got, want)
 		}
-		if nobodyStopped("failed", sources.DaemonJob{Event: word, Claimed: claimedAt, KilledSinceClaim: true}) {
-			t.Errorf("settle %q after a kill rules out a stop", word)
+		for _, end := range []sources.DaemonEvent{sources.DaemonKilled, sources.DaemonUnknownSettle, sources.DaemonDone} {
+			if nobodyStopped("failed", sources.DaemonJob{Event: word, Claimed: claimedAt, OpenEnd: end}) {
+				t.Errorf("settle %q after %q rules out a stop", word, end)
+			}
 		}
 		if nobodyStopped("stopped", sources.DaemonJob{Event: word, Claimed: claimedAt}) {
 			t.Errorf("settle %q of a job listed stopped rules out a stop", word)
@@ -193,7 +196,7 @@ func TestOwnStopsNeedEveryPart(t *testing.T) {
 	note := limitAt.Add(time.Hour)
 	reading := stopReading{
 		Reading: Reading{Class: ClassUsageLimit, Sources: Sources{State: stateStopped, TurnEnd: sources.TurnEndRateLimit, ErrorAt: limitAt, LimitResets: limitResets}},
-		Job:     sources.DaemonJob{Event: sources.DaemonKilled, Claimed: claimedAt, SettledAt: note.Add(time.Second), KilledSinceClaim: true},
+		Job:     sources.DaemonJob{Event: sources.DaemonKilled, Claimed: claimedAt, SettledAt: note.Add(time.Second), OpenEnd: sources.DaemonKilled},
 		Now:     note.Add(time.Minute),
 	}
 	facts := StopFacts{StopNote: NoteFact{Kind: NoteRetask, WrittenAt: note, ByObserver: true}, Over: OverNo}
