@@ -1154,14 +1154,16 @@ the code. Running it again adds paths to the ones already recorded.
 
 With `--repo` and `--commit`, niwa looks for the commit first. It takes only one
 that keeps the instance, named by its id or the first four or more characters
-of it, in the repository at that path in the instance. The code is asked for in
-the same way. The commit and the lost commits in its history then stop keeping
-the unit. Nothing is saved: the commit doesn't go to the kept set, and the
-removal deletes it for good.
+of it, in the repository at that path in the instance. The lost commits in its
+history, and the versions an amend replaced, go with it. The terminal shows how
+many there are and the ten newest, with ids and subjects, and asks for the code
+in the same way. Those commits then stop keeping the unit, and no others: one
+that is lost later, as when a branch is deleted, keeps it again. Nothing is
+saved: the commits don't go to the kept set, and the removal deletes them for
+good.
 
 These still keep the unit, whatever is discarded: a commit on a branch that
-isn't pushed, a
-stash, a staged, renamed or conflicted change, a link, a file with a second
+isn't pushed, a stash, a staged, renamed or conflicted change, a link, a file with a second
 hard link, and a patch that changed after the confirmation. So do files the
 kept set has no room for, under the same size limit and free-disk floor as
 named files. A file the keep record names goes to `files/` with the keep

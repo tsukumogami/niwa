@@ -61,9 +61,12 @@ var (
 )
 
 // LostCommit is a leftover commit that keeps: Repo names the repository in
-// evidence, and Subject is the commit's own first line.
+// evidence, and Subject is the commit's own first line. With are the other
+// lost commits a person gives up with this one, newest first: the ones in its
+// history, and the ones an amend replaced with any of them.
 type LostCommit struct {
 	Repo, Commit, Subject string
+	With                  []LostCommit
 }
 
 // label names the commit in evidence: commit <short id> "<subject>".
@@ -604,10 +607,42 @@ func (j *leftoverJudge) named() []LostCommit {
 	var out []LostCommit
 	for _, c := range lost {
 		if !below[c] {
-			out = append(out, LostCommit{Repo: filepath.ToSlash(j.t.Rel), Commit: c, Subject: j.facts[c].subject})
+			lc := j.lostCommit(c)
+			for _, id := range j.goesWith(c) {
+				lc.With = append(lc.With, j.lostCommit(id))
+			}
+			out = append(out, lc)
 		}
 	}
 	return out
+}
+
+func (j *leftoverJudge) lostCommit(c string) LostCommit {
+	return LostCommit{Repo: filepath.ToSlash(j.t.Rel), Commit: c, Subject: j.facts[c].subject}
+}
+
+// goesWith are the lost commits that nothing names once c is given up, newest
+// first and without c: its lost history, and what an amend replaced with one
+// of these.
+func (j *leftoverJudge) goesWith(c string) []string {
+	goes := map[string]bool{}
+	for _, id := range j.line(c) {
+		if j.why[id] == "" {
+			goes[id] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for old, news := range j.amended {
+			if j.isMy[old] && j.why[old] == "" && !goes[old] && slices.ContainsFunc(news, func(n string) bool { return goes[n] }) {
+				goes[old], changed = true, true
+			}
+		}
+	}
+	if len(goes) < 2 {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(j.left), func(id string) bool { return id == c || !goes[id] })
 }
 
 // letGo are the leftovers let go, each with its reason, for the removal
@@ -667,9 +702,11 @@ func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs
 			return failed(err)
 		}
 	}
+	// Only the commits the record names: one that became lost after the
+	// person confirmed, as when a branch is deleted, was never shown to them.
 	for _, c := range j.lost() {
 		if t.discardedCommit(c) {
-			j.lineGoes(c, goDiscarded)
+			j.goes(c, goDiscarded)
 		}
 	}
 	j.followAmends()

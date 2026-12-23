@@ -68,9 +68,11 @@ instance is kept if the patch changes before then.
 --repo and --commit name one commit instead of paths: a commit no branch, tag,
 stash or remote holds, which niwa reap and niwa list name when it keeps the
 instance. --repo is the repository's path in the instance, and --commit the
-commit's id or the start of it. The commit and the lost commits in its history
-then stop keeping the instance. Nothing moves to the kept set: the removal
-deletes the commit for good, and niwa release log lists it for 30 days.
+commit's id or the start of it. The lost commits in its history, and the
+versions an amend replaced, go with it; the prompt says how many there are and
+names the newest. They then stop keeping the instance, and a commit that is
+lost later still keeps it. Nothing moves to the kept set: the removal deletes
+the commits for good, and niwa release log lists them for 30 days.
 
 niwa discard is a person's decision. It refuses from inside any instance of
 the workspace, from an agent session, and from a caller niwa can't place as a
@@ -349,12 +351,7 @@ func discardCommit(ctx context.Context, out io.Writer, root, target, repo, commi
 		return t.refuse("more than one lost commit starts with %s; give more of its id", keptScrub(commit))
 	}
 	c := found[0]
-	unlock, err := confirmDiscard(t, fmt.Sprintf(`niwa: discard from %s (%s):
-  commit %s %q in %s
-No branch, tag, stash or remote holds this commit. It goes when the instance
-is removed, with the lost commits in its history. It is not moved to the kept
-set, and nothing brings it back.
-`, t.name, t.base.Instance, c.Commit, keptScrub(c.Subject), keptScrub(c.Repo)))
+	unlock, err := confirmDiscard(t, discardCommitNotice(t, c))
 	if err != nil {
 		return err
 	}
@@ -366,12 +363,43 @@ set, and nothing brings it back.
 	if have := removal.ReadDiscard(ledger, t.base); have.Record != nil {
 		next = *have.Record
 	}
-	next.Commits = removal.AddDiscardCommit(next.Commits, c.Repo, c.Commit, discardOwner(), now)
+	for _, one := range append([]removal.LostCommit{c}, c.With...) {
+		next.Commits = removal.AddDiscardCommit(next.Commits, one.Repo, one.Commit, discardOwner(), now)
+	}
 	if err := removal.WriteDiscard(ledger, t.base.Instance, next, now); err != nil {
 		return t.refuse("%w", err)
 	}
-	fmt.Fprintf(out, "niwa: recorded commit %s in %s as discarded for %s; it goes when the instance is removed\n", c.Commit, keptScrub(c.Repo), t.name)
+	and, goes := "", "it goes"
+	if n := len(c.With); n > 0 {
+		and, goes = fmt.Sprintf(" and %d more", n), "they go"
+	}
+	fmt.Fprintf(out, "niwa: recorded commit %s%s in %s as discarded for %s; %s when the instance is removed\n", c.Commit, and, keptScrub(c.Repo), t.name, goes)
 	return nil
+}
+
+// discardShows is how many of the commits that go with the one named the
+// prompt lists.
+const discardShows = 10
+
+// discardCommitNotice is what the person reads before typing the code for a
+// commit: the commit, how many other lost commits go with it, and the newest
+// of those.
+func discardCommitNotice(t discardTarget, c removal.LostCommit) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "niwa: discard from %s (%s):\n  commit %s %q in %s\n", t.name, t.base.Instance, c.Commit, keptScrub(c.Subject), keptScrub(c.Repo))
+	if n := len(c.With); n > 0 {
+		fmt.Fprintf(&b, "and %d more lost %s, in its history or replaced by an amend:\n", n, plural(n, "commit", "commits"))
+		for _, w := range c.With[:min(n, discardShows)] {
+			fmt.Fprintf(&b, "  commit %s %q\n", w.Commit[:min(len(w.Commit), 12)], keptScrub(w.Subject))
+		}
+		if n > discardShows {
+			fmt.Fprintf(&b, "  and %d older\n", n-discardShows)
+		}
+	}
+	fmt.Fprintf(&b, `No branch, tag, stash or remote holds %s when the
+instance is removed. Nothing is moved to the kept set, and nothing brings %s back.
+`, plural(1+len(c.With), "this commit. It goes", "these commits. They go"), plural(1+len(c.With), "it", "them"))
+	return b.String()
 }
 
 // checkDiscardArg refuses a path a discard can't name: one the record's

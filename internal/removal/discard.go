@@ -53,7 +53,7 @@ type DiscardRecord struct {
 
 // DiscardCommit is one discarded commit: the repository's path relative to
 // the instance, the commit's full id, who confirmed it and when. It lets go
-// the commit and the lost commits in its history.
+// that commit alone: niwa discard writes one for every commit it showed.
 type DiscardCommit struct {
 	Repo      string    `json:"repo"`
 	Commit    string    `json:"commit"`

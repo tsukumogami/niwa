@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -231,9 +232,12 @@ func TestADiscardedCommitLetsTheUnitGo(t *testing.T) {
 	older, newest, _ := strings.Cut(id, "\n")
 	writeFile(t, filepath.Join(h.instance, ".niwa", "instance.json"), `{"created":"2026-01-02T03:04:05Z"}`)
 	ledger := NewLedgerStore(h.home, h.root)
-	discard := func(repo, commit string) Verdict {
+	discard := func(repo string, commits ...string) Verdict {
 		t.Helper()
-		r := DiscardRecord{Commits: AddDiscardCommit(nil, repo, commit, "t", time.Now())}
+		var r DiscardRecord
+		for _, c := range commits {
+			r.Commits = AddDiscardCommit(r.Commits, repo, c, "t", time.Now())
+		}
 		if err := WriteDiscard(ledger, h.instance, r, time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -249,13 +253,41 @@ func TestADiscardedCommitLetsTheUnitGo(t *testing.T) {
 			t.Errorf("discarding %s: lost %+v; want the newest commit still kept", name, v.Lost)
 		}
 	}
-	v := discard("tools/app", newest)
+	// A record releases what the person was shown and nothing under it.
+	if v := discard("tools/app", newest); len(v.Lost) != 1 || v.Lost[0].Commit != older {
+		t.Errorf("discarding the newest alone: lost %+v; want the older commit still kept", v.Lost)
+	}
+	v := discard("tools/app", newest, older)
 	if len(v.Lost) != 0 || len(v.LetGo) != 2 || v.LetGo[0].Reason != goDiscarded {
 		t.Errorf("lost %+v, let go %+v, checks %+v; want both commits discarded", v.Lost, v.LetGo, v.Checks)
 	}
 	// Without the ledger's word the record is anybody's.
 	if v := Evaluate(context.Background(), h.unit(), h.policy(t)); len(v.Lost) != 1 {
 		t.Errorf("a record nothing vouches for let the commit go: %+v", v)
+	}
+}
+
+// What goes with a lost commit is its lost history and what an amend
+// replaced, and nothing a branch or another line holds.
+func TestALostCommitNamesWhatGoesWithIt(t *testing.T) {
+	h := newHeldFixture(t)
+	h.history(t, `put h.txt h; git commit -qm held; save
+git checkout -q --detach; put a.txt one; git commit -qm first
+put b.txt b; put gone.txt g; git commit -qm draft; git rm -q --cached gone.txt; rm gone.txt; git commit -q --amend -m final
+git checkout -q --detach topic; put c.txt c; git commit -qm apart; git checkout -q topic`)
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	got := map[string][]string{}
+	for _, c := range v.Lost {
+		var with []string
+		for _, w := range c.With {
+			with = append(with, w.Subject)
+		}
+		slices.Sort(with)
+		got[c.Subject] = with
+	}
+	want := map[string][]string{"final": {"draft", "first"}, "apart": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("lost, with what goes along: %q; want %q", got, want)
 	}
 }
 

@@ -73,7 +73,16 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the error output contains "would let go branch feature"
     And the worker's instance directory and session record exist
 
+    # Deleting the branch doesn't let its commit go: the clone's log still has
+    # it. Its change on a remote branch does, one apart from feature, so that
+    # only the release lets feature go.
     When branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
+    And I run "niwa cleanup {instance}" on the worker under a pty
+    Then the exit code is 1
+    And the error output contains "work nobody pushed"
+    And the error output contains "is on no branch, tag, stash or remote"
+    And the worker's instance directory and session record exist
+    When the change of the lost commit "work nobody pushed" in repo "tools/myapp" of the dispatch instance is pushed as branch "saved", with "feature" checked out after
     And I run "niwa cleanup {instance} --json" on the worker at a terminal
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.cleanup/v1"
@@ -138,14 +147,29 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
     Then the exit code is 0
     When I note the commit of branch "feature" of repo "tools/myapp" in the dispatch instance
-    When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
-    And branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
+    When branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
+    And I run "niwa retire {instance}" on the worker under a pty
+    Then the exit code is 0
+    And the output contains "work nobody pushed"
+    And the output contains "is on no branch, tag, stash or remote"
+    And the worker's instance directory and session record exist
+    When the change of the lost commit "work nobody pushed" in repo "tools/myapp" of the dispatch instance is pushed as branch "saved", with "feature" checked out after
+    And branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
     And I run "niwa retire {instance}" on the worker under a pty
     Then the exit code is 0
     And the output contains "pushed but not matched by content: branch feature"
     And the worker's instance directory and session record exist
 
+    # Back at the released commit the release applies again. The commit reset
+    # away is lost work of its own until its change is on the remote.
     When branch "feature" of repo "tools/myapp" in the dispatch instance moves back one commit
+    And I run "niwa retire {instance}" on the worker under a pty
+    Then the exit code is 0
+    And the output contains "later work"
+    And the output contains "is on no branch, tag, stash or remote"
+    And the output does not contain "pushed but not matched by content"
+    And the worker's instance directory and session record exist
+    When the change of the lost commit "later work" in repo "tools/myapp" of the dispatch instance is pushed as branch "saved-later", with "feature" checked out after
     And I run "niwa retire {instance}" on the worker under a pty
     Then the exit code is 0
     And the output contains "and removed it"
@@ -348,7 +372,16 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the error output contains "release-unchecked"
     And the error output contains "not-found"
 
+    # Deleting the branch doesn't let its commit go: the clone's log still has
+    # it. Its change on a remote branch does, one apart from feature, so that
+    # only the release lets feature go.
     When branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
+    And I run "niwa cleanup {instance}" on the worker under a pty
+    Then the exit code is 1
+    And the error output contains "work nobody pushed"
+    And the error output contains "is on no branch, tag, stash or remote"
+    And the worker's instance directory and session record exist
+    When the change of the lost commit "work nobody pushed" in repo "tools/myapp" of the dispatch instance is pushed as branch "saved", with "feature" checked out after
     And I run "niwa cleanup {instance} --json" on the worker at a terminal
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.cleanup/v1"

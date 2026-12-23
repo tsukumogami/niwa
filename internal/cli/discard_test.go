@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -522,6 +523,60 @@ func TestDiscard_AConfirmedCommitGoesWithTheUnit(t *testing.T) {
 	if !slices.Equal(recs[0].LetGo, want) {
 		t.Errorf("let go %+v, want %+v", recs[0].LetGo, want)
 	}
+}
+
+// The prompt says how many lost commits go with the one named and which, and
+// the record holds those and no others: a commit that is lost only after the
+// confirmation still keeps the unit.
+func TestDiscard_ShowsAndRecordsWhatGoesWithACommit(t *testing.T) {
+	f := newDiscardCmdFixture(t)
+	if err := os.RemoveAll(filepath.Join(f.inst, "bench")); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(n int) string {
+		name := fmt.Sprintf("step%02d", n)
+		writeTestFile(t, filepath.Join(f.clone, name+".txt"), name+"\n")
+		passGit(t, f.clone, "add", name+".txt")
+		passGit(t, f.clone, "commit", "-q", "-m", name)
+		return strings.TrimSpace(passGitOut(t, f.clone, "rev-parse", "HEAD"))
+	}
+	passGit(t, f.clone, "checkout", "-q", "--detach", "origin/main")
+	below := commit(0)
+	passGit(t, f.clone, "branch", "below")
+	var ids []string
+	for n := 1; n <= 13; n++ {
+		ids = append(ids, commit(n))
+	}
+	passGit(t, f.clone, "checkout", "-q", "main")
+	newest := ids[len(ids)-1]
+
+	tty := withTerminal("abcd2345\n")
+	out, err := f.discard(t, "test-ws-pass", "--repo", "tools/app", "--commit", newest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "commit " + newest + " and 12 more in tools/app"; !strings.Contains(out, want) {
+		t.Errorf("output %q lacks %q", out, want)
+	}
+	shown := tty.shown.String()
+	for _, want := range []string{newest, "and 12 more lost commits", "commit " + ids[11][:12] + ` "step12"`, "commit " + ids[2][:12] + ` "step03"`, "and 2 older"} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, shown)
+		}
+	}
+	for _, not := range []string{"step02", "step00"} {
+		if strings.Contains(shown, not) {
+			t.Errorf("the prompt names %s:\n%s", not, shown)
+		}
+	}
+	d := f.read()
+	if d.Record == nil || len(d.Record.Commits) != 13 {
+		t.Fatalf("record %+v (%s); want 13 commits", d.Record, d.Reason)
+	}
+
+	// The branch that held the commit below them goes after the confirmation.
+	passGit(t, f.clone, "branch", "-q", "-D", "below")
+	f.kept(t, f.markedPass.run(t), "commit "+below[:12]+` "step00" is on no branch`)
 }
 
 // Only a commit that keeps the instance can be discarded, and the refusal

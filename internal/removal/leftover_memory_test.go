@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+	"time"
 )
 
 // rememberingPass is one pass over the unit with the memory on: a new
@@ -66,7 +68,7 @@ func TestARememberedJudgmentStandsWhileNothingChanges(t *testing.T) {
 			if second.Kind != tc.want || second.compared {
 				t.Errorf("second pass: %s, compared %v; want %s with nothing compared again", second.Kind, second.compared, tc.want)
 			}
-			if !slices.Equal(first.LetGo, second.LetGo) || !slices.Equal(first.Lost, second.Lost) {
+			if !slices.Equal(first.LetGo, second.LetGo) || !reflect.DeepEqual(first.Lost, second.Lost) {
 				t.Errorf("the second pass says %+v %+v; the first %+v %+v", second.LetGo, second.Lost, first.LetGo, first.Lost)
 			}
 		})
@@ -83,6 +85,24 @@ git fetch -q origin`
 // A remembered judgment never outlives the branch or the commit it rests on.
 // The change also makes this clone's own copies leftovers, which would keep
 // the unit whatever was remembered, so nothing let go before may still be.
+// A comparison cut short keeps the unit and leaves nothing behind for the
+// next pass, which compares in full.
+func TestRunningOutOfTimeIsNotRemembered(t *testing.T) {
+	h := newRememberingFixture(t)
+	h.history(t, carriedOn)
+	was := leftoverTime
+	defer func() { leftoverTime = was }()
+	leftoverTime = time.Nanosecond
+	cut := h.rememberingPass(t)
+	if c := keepWith(t, cut.Verdict, "the check ran out of time"); cut.Kind != Keep || c.Class != KeepCouldNotCheck {
+		t.Errorf("cut short: %s, class %v; want kept as could not check", cut.Kind, c.Class)
+	}
+	leftoverTime = was
+	if next := h.rememberingPass(t); next.Kind != Reap || !next.compared {
+		t.Errorf("the next pass: %s, compared %v, %+v; want a full comparison and reap", next.Kind, next.compared, next.Checks)
+	}
+}
+
 func TestARememberedJudgmentGoesWithWhatItRestsOn(t *testing.T) {
 	for name, tc := range map[string]struct{ script, change string }{
 		"somebody else's branch goes": {somebodyElses,
