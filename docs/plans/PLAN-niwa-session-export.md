@@ -112,6 +112,7 @@ there, and detailing a later step carries them in.
 - [ ] Cancelling the context while the fixture's configured verdict command is sleeping makes the call return an error and no verdict, and neither that command nor a process it started is still running afterwards.
 - [ ] In a test that calls the lock with the implementation niwa has for a platform without one, `LockInstance` returns an error matching `ErrLockUnsupported` and no lock; with the lock directory unwritable it returns another error and no lock.
 - [ ] A niwa version stated anywhere in a verdict, the mark of a `[session.over]` answer included, is the same from the outside program built against a given niwa module version as from the niwa binary of that version, shown with a version that is neither empty nor the development default on both sides.
+- [ ] The outside program still builds with `CGO_ENABLED=0`, and the modules its build compiles packages from, now with the lock and the verdict in it, are exactly those on the committed list. niwa's command package is not compiled.
 - [ ] A reason in the verdict is a struct niwa constructs, and the outside program reads its fields by name, so a field added to it later changes nothing the program compiles.
 
 **Check**: On the fixture workspace only, with the outside program and `niwa` built from the checkout: for one instance, run the outside program's verdict and `niwa reap --verdict-only --json <instance>`, each into its own file, and `cmp` the two files, which reports no difference. Then, with the fixture's stand-in agent set to stay running at launch, start `niwa resume` on the stopped session and, while it is still running, run the outside program's lock attempt on that session's instance: it exits non-zero and prints the holder line naming `niwa resume` and the process id of the command just started.
@@ -122,15 +123,15 @@ there, and detailing a later step carries them in.
 
 ### Step 3: a session's authority and the workspace's launch records come back through the library as the commands answer them
 
-The outside program prints a session's authority, equal to `niwa authority check --json` pointed at the same instance's root for the same session and points, with the same `not-instance-root` refusal as the verdict and the lock and `session-id-invalid` for a session id that isn't a lowercase UUID, and the launch records, with no field carrying the caller key and unreadable records listed beside them; all three read commands print what they printed before on the fixture.
+The outside program prints a session's authority, equal to `niwa authority check --json` pointed at the same instance's root for the same session and points, with the same `not-instance-root` refusal as the verdict and the lock and `session-id-invalid` for a session id that isn't a lowercase UUID, and the launch records, with no field carrying the caller key and unreadable records listed beside them. A relative workspace root, and an absolute one that holds no workspace, are refused with `workspace-unknown`; only a workspace that has launched nothing gives an empty list. The authority call's documentation says that a session named from an agent's own session record is weaker evidence than one named by caller key, and that the standing's evidence shows which. All three read commands print what they printed before on the fixture, and the modules the outside program compiles equal the committed list.
 
 ### Step 4: a caller's claim to be a person can only narrow the standing the library works out
 
-Run from inside an agent session and told its caller is a person, the library answers with the session's standing. The placement is `callerplace.PlaceWithSessionRecord`, the one the stop and removal commands use, and a claim the library doesn't recognize narrows to unknown. A standing a claim narrowed carries one evidence value used for nothing else and names no session, and a test over every standing that function can return and every claim, an unrecognized one included, shows the rule that lets a listed command run with no terminal never turns a narrowed one into a person. The code that places the caller drops its build-tagged test hook here, so no tag or environment variable a host sets changes the answer.
+Run from inside an agent session and told its caller is a person, the library answers with the session's standing. The placement is `callerplace.PlaceWithSessionRecord`, the one the stop and removal commands use, and a claim the library doesn't recognize narrows to unknown. A standing a claim narrowed carries one evidence value used for nothing else and names no session, and a test over every standing that function can return and every claim, an unrecognized one included, shows the rule that lets a listed command run with no terminal never turns a narrowed one into a person. The code that places the caller drops its build-tagged test hook here, so no tag or environment variable a host sets changes the answer. With every call now in the outside program, the modules it compiles equal the committed list.
 
 ### Step 5: renaming an exported function fails the compatibility check by name unless the change is declared breaking
 
-With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. When the last release's outside program no longer compiles, that is passed over only if the program, type-checked against that release, uses a name a live line covers; the exported-name comparison still fails on any undeclared break. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own.
+With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. When the last release's outside program no longer compiles, that is passed over only if the program, type-checked against that release, uses a name a live line covers; the exported-name comparison still fails on any undeclared break. A changed value of an exported constant is a break like a removed name. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own.
 
 ### Step 6: the release-notes check refuses draft notes that leave out a declared break
 
@@ -146,13 +147,14 @@ Each of the four conditions (no earlier release, a release that can't be fetched
 
 ### Step 9: niwa's guides say what the promise covers, what it leaves out, and which files stay published formats
 
-A reader of niwa's guides finds the one covered package, what a compatible change is (an added struct field among them), what is outside the promise (`internal/`, `test/`, other languages use the commands), and the session-state file, the session mapping and the lineage entry named as published formats with a version. A contributor finds how to add a field, a function and a format version, how to declare a break, and how to run each check by hand. The page gives the rule for telling a session mapping's version, warns that an older niwa rewriting a later mapping drops the members it doesn't know, and lists the reasons only the library returns. A test compares the packages the page lists as covered with the compatibility check's list, and the formats and definition paths it lists with the definitions index, and fails when either differs. Another searches the outside program, the definitions and the page for home paths, the running account's name and session ids outside the fixtures' fixed list. The page says the workflow wiring comes in a follow-up pull request, not that it is there.
+A reader of niwa's guides finds the one covered package, what a compatible change is (an added struct field among them), what is outside the promise (`internal/`, `test/`, other languages use the commands), and the session-state file, the session mapping and the lineage entry named as published formats with a version. A contributor finds how to add a field, a function and a format version, that a changed constant value is a break, how to choose between a field and the "document only" list for a new document member, how to declare a break, and how to run each check by hand. The page gives the rule for telling a session mapping's version, warns that an older niwa rewriting a later mapping drops the members it doesn't know, and lists the reasons only the library returns. A test compares the package the page names as covered with the one the compatibility check names, and the formats and definition paths it lists with the definitions index, and fails when either differs. Another searches the outside program, the definitions and the page for home paths, the running account's name and session ids outside the fixtures' fixed list. The page says the workflow wiring comes in a follow-up pull request, not that it is there.
 
 ## Implementation Sequence
 
-The steps run in order in one pull request. Steps 2, 4 and 7 each need only
+The steps run in order in one pull request. Steps 2 and 4 each need only
 step 1 and touch different packages; step 3 follows 2, whose instance-path
-rule it uses, step 5 follows 3 and 4, so the promise it enforces covers all
+rule it uses, step 7 follows 2, 3 and 4, since it shows that every library
+call that reads the workspace leaves a later-version file alone, step 5 follows 3 and 4, so the promise it enforces covers all
 six answers, step 6 follows 5, step 8 waits for 4, 5 and 7, and step 9 comes
 last.
 
@@ -237,7 +239,7 @@ the follow-up pull request below.
 | AC54 | 8 | An unreachable last release |
 | AC55 | 8 | The first-release case and its expiry |
 | AC56 | 8, follow-up | No other way to skip a test, then no conditional workflow step |
-| AC57 | 1 | No C compiler, and the committed module list |
+| AC57 | 1, 2, 3, 4 | No C compiler, and the committed module list, complete with the last call |
 | AC58 | 9 | Nothing private in the program, the definitions or the guide |
 
 ## Follow-up Pull Request

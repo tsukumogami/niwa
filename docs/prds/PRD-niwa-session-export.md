@@ -201,7 +201,11 @@ record for each dispatch the workspace holds a readable launch record for, with
 the dispatch's id, the instance it launched in, the agent it launched and the
 session it belongs to. Beside them it returns a list of the records it
 couldn't read, each with the record's name and a reason (R9, R12). One
-unreadable record doesn't fail the call.
+unreadable record doesn't fail the call. The workspace is named by the
+absolute path of its root. A relative path, and an absolute path that holds no
+workspace, are refused with the reason the commands give a workspace they
+don't know, `workspace-unknown`, and never answered with an empty list, which
+means a workspace that has launched nothing.
 
 **R5. Launch records carry no caller key.** A launch record the library returns
 doesn't expose the secret a dispatched session uses to identify itself to niwa
@@ -419,7 +423,10 @@ declared (R26):
 A break is a change after which a program R23's promise holds for can fail to
 compile: an exported name removed or renamed; a parameter or result type
 changed; a field's type changed; a method added to an interface a caller can
-implement; a name present on fewer platforms than before. A new exported name
+implement; a name present on fewer platforms than before. A changed value of
+an exported constant is a break too, though the program still compiles: it was
+built with the old value and compares the library's answers with it. A new
+exported name
 and a new field in an exported struct are not breaks, and neither comparison
 fails on them. Nothing under `test/` is compared.
 
@@ -481,7 +488,10 @@ says:
    output, which stay as documented;
 10. for a niwa contributor, how to add a field to an exported struct, how to
     add an exported function, how to add a version of a published format,
-    how to declare a break, and how to run both checks by hand.
+    that a changed constant value is a break, how to choose between giving a
+    new member of a command's document a field of its own and leaving it to
+    the document alone, how to declare a break, and how to run both checks by
+    hand.
 
 ### Functional: published formats
 
@@ -648,7 +658,10 @@ Sessions, verdict and authority:
   equal those the fixture was dispatched with. With one more launch record
   file holding text that isn't JSON, and one holding `null`, the same records
   come back, the unread list names those two files with a reason each, and
-  the call returns no error. (R4, R9)
+  the call returns no error. Given a relative path to the workspace's root, or
+  an absolute path that holds no workspace, the call returns an error with the
+  reason `workspace-unknown` and no list; given a workspace that has launched
+  nothing, it returns an empty list and no error. (R4, R9)
 - [ ] AC5. A walk over every string and byte value in each returned launch
   record, and over the record written as JSON, finds neither session's caller
   key. (R5)
@@ -818,8 +831,8 @@ The compatibility check:
   exported function removed; a parameter added to one; its result type
   changed; an exported type removed; a struct field removed; a struct field's
   type changed; a method removed; a method added to an exported interface; an
-  exported constant removed; an exported function made to exist on Linux
-  only. (R25)
+  exported constant removed; an exported constant's value changed; an
+  exported function made to exist on Linux only. (R25)
 - [ ] AC30a. Each of these passes the check with nothing declared: a new
   exported function in a covered package; a new field in an exported struct of
   the covered surface, the verdict's reason among the structs tried; a change

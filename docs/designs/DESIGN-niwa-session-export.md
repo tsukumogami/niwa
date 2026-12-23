@@ -382,10 +382,11 @@ that isn't in the new one. A new line is never a break, so a new function, a
 new type and a new field in a struct all pass with nothing declared. A
 changed signature or field type removes the old line, a method added to an
 interface changes that interface's line, and a name dropped from one
-platform is missing from that platform's listing. The covered packages are
-the lines of `compat/covered.txt`, one today. The check refuses an entry under
-`test/`, and it reads the list at the last release tag too: a package
-listed there and missing now counts as a break of every name it had.
+platform is missing from that platform's listing. A changed constant value is
+a break because a program compiles the value in and compares what the library
+returns with it. One package is covered, the module root, and the check names
+it in a constant rather than in a list file. If that package is missing from
+the code under check, every name it had at the last release is a break.
 
 A failure prints `<import path>.<Name>` for each break (with `.Field` or
 `.Method` where that is what broke) and says the change breaks niwa's
@@ -615,7 +616,8 @@ finds the instance and its workspace with `workspace.FindInstance`, and
 requires the instance found to be the path given. A relative path, a
 directory inside an instance, a workspace root and a path where no instance
 is are refused with `*Error` and the reason `not-instance-root`, before any
-read, child process or lock file. That reason is the library's own; the
+file of the workspace is read beyond finding the instance, and before any
+child process or lock file. That reason is the library's own; the
 commands spell an instance three ways (a bare name for `niwa reap`, any
 directory inside it for `niwa authority check -C`, a path for the lock) and
 have no single refusal to borrow. The strictness is there for the lock: its
@@ -629,7 +631,11 @@ commands use, from `$XDG_CONFIG_HOME` or the home directory. A caller
 passes no registry, no path to one and no list of roots. A relative
 `Workspace` in `SessionsOptions`, or a relative root passed to
 `ReadLaunchRecords`, is refused with `workspace-unknown` rather than resolved
-against the current directory. `CallerStanding` returns no error, so it
+against the current directory. `ReadLaunchRecords` refuses an absolute root
+that holds no workspace with the same reason: an empty list there would read
+as a workspace with no launches. It doesn't ask that the root be registered.
+A workspace that has launched nothing, and so has no launch store, gives an
+empty list and no error. `CallerStanding` returns no error, so it
 treats a relative root as no root: it works out the kind and names no
 session.
 
@@ -948,8 +954,8 @@ wrapper.
 - `internal/formatdef`: the reader and validator for the JSON Schema subset.
 - `internal/formatcheck`: the format check's tests that need no history.
 - `compat/check`: the command with the `compatibility`, `formats-frozen`
-  and `release-notes` subcommands, with `compat/covered.txt`,
-  `compat/breaking.txt` and `compat/did-not-run.txt`.
+  and `release-notes` subcommands, with `compat/breaking.txt` and
+  `compat/did-not-run.txt`.
 - `compat/consumer`: the outside program, with `modules.txt`, the list of
   modules its build may compile packages from.
 
@@ -960,8 +966,12 @@ checks a release commit needs.
 
 **Documentation.** `docs/guides/library.md` is the promise's page, with a
 section for niwa's contributors: how to add a field to an exported struct,
-an exported function and a version of a published format, how to declare a
-break, and how to run the checks by hand.
+an exported function and a version of a published format, that changing an
+exported constant's value is a break, how to choose between a field and the
+"document only" list for a new document member, how to declare a break, and
+how to run the checks by hand. The choice has a rule: a member a program needs
+to act on the answer correctly gets a field; one that only describes the
+document may be listed, with its reason beside it.
 
 ### Key Interfaces
 
@@ -1029,6 +1039,11 @@ const (
 )
 type Reason struct{ Check, Answer, Evidence string } // fields may be added
 
+// SessionAuthority answers what a session holds. The session id is the
+// caller's word for which session it asks about. When it comes from
+// CallerStanding, that answer's Evidence says how the session was named: by
+// its caller key, or by the agent's own session record. The record is weaker
+// evidence, since any program under the same account can write one.
 func SessionAuthority(ctx context.Context, instancePath, sessionID string,
     opts AuthorityOptions) (*Authority, error)
 func (a *Authority) WriteJSON(w io.Writer) error
@@ -1256,7 +1271,7 @@ compatible change (an added struct field, a raised Go version and a raised
 dependency among them) and a declared break.
 
 Deliverables:
-- `internal/apisurface/`, `compat/covered.txt`, `compat/breaking.txt`
+- `internal/apisurface/`, `compat/breaking.txt`
 
 ### Phase 5: The remaining published formats
 
