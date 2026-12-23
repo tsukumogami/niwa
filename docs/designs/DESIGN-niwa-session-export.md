@@ -217,14 +217,21 @@ packages that don't import cobra: `internal/sessionlist`,
 `internal/authcheck`, `internal/removalpass`, `internal/instancelock`, and a
 small `internal/enginebase` for what they share: the home-directory seam,
 the registry read (`loadRegistry` and `groupRegistryRoots`, which the
-workspace commands keep using from there), record store paths and session
-identity. `internal/enginebase` imports `internal/config`,
-`internal/filelock` for the canonical path, `internal/clidoc` for the reason
-values, and the leaf packages `internal/scrub` and `internal/buildinfo`,
-which is all those need; it imports neither `internal/workspace` nor an
-engine, so anything that needs
-`internal/workspace`, the loading of a workspace's own configuration
-included, lives in the engine that uses it. The command
+workspace commands keep using from there), the lookup of an agent's launch
+description (`dispatchLaunchSpec`) and the session-id check.
+`internal/enginebase` may import these packages of niwa's and no others:
+`internal/config`, `internal/filelock` for the canonical path,
+`internal/clidoc` for the reason values, `internal/agent` and
+`internal/agentplan` for the launch description, and the leaf packages
+`internal/jobstate`, `internal/scrub` and `internal/buildinfo`. None of them
+reaches `internal/workspace`, and a test holds the list. Anything that needs
+`internal/workspace` or `internal/removal`, the loading of a workspace's own
+configuration included, stays out of it. That covers the record store's
+path: `removal.RecordStoreRoot` takes an `agentplan.SessionRecords` and
+stays in `internal/removal` beside the reader that uses it, and each engine
+calls it there with the home directory from `internal/enginebase`. The
+command package's one-line wrappers over it are the only part that goes
+away. The command
 package and the exported package both call these engines and neither imports
 the other. Each engine returns the document the command prints today and
 owns the function that encodes it. The command prints with that function. An
@@ -276,7 +283,7 @@ for it. A program reads a published file from its definition, the answers a
 caller wants from those files come through the six calls, and the
 reader-before-writer rule runs against niwa's internal parsers. Exporting
 the readers would add three functions, three structs and two error types to
-the promise, and force the strict parsers out of `internal/workspace` to
+the promise, and force the parsers out of `internal/workspace` to
 keep a caller's build light. A reader package can be added later at no cost
 to any caller; taking one back would be a declared break.
 
@@ -408,6 +415,16 @@ name: `<import path>.<Name>: <one sentence for the release notes>`, or
 The check passes over a break a live line covers, prints the live lines it
 used, and still fails on any other.
 
+A declared rename also stops the tagged consumer from compiling, and a
+compiler's error text is no key to a ledger line. So the check asks which
+names the tagged consumer uses: it type-checks that copy against the last
+release's own tree and collects every name of a covered package it refers to,
+fields and methods included. A compile or vet failure is passed over when at
+least one of those names is covered by a live line, and the output says so;
+otherwise it fails the check, whatever the ledger holds. The listing stays
+the comparison that names breaks, so an undeclared break in the same change
+still fails even when the consumer's failure is passed over.
+
 *Release notes.* `go run ./compat/check release-notes --notes <file>` reads
 a file holding the draft notes, and the ledger's live lines against the
 release before the commit being released. It fails when a live line's name
@@ -417,10 +434,7 @@ subcommand, not a shell script, so it is tested with `go test` like the
 rest of the check. Running it ahead of the tag is wiring: a job in
 `prepare-release.yml` that the release job `needs` writes the draft
 release's body to a file and runs the subcommand. That job is part of the
-follow-up pull request. A rise in the `go` line of `go.mod` isn't held to
-the notes: `go.mod` states it, the Go toolchain reports it to a caller whose
-toolchain is older, and the guide asks the person cutting the release to
-mention it.
+follow-up pull request.
 
 #### Alternatives Considered
 
@@ -495,8 +509,14 @@ member is version 1, its index entry states `null`, and it is marked
 `written`; the check takes a mapping's version from the member's absence.
 No command's output or file changes. The first change to what a mapping
 holds publishes version 2, whose files state `niwa.session-mapping/v2` in a
-`schema` member, and that change, not this one, owes the test that the
-release before it reads a file with the extra member. A mapping that does
+`schema` member, and every version after it carries the member too. That
+change, not this one, owes the test that the release before it reads a file
+with the extra member. The top-level `description` of the version 1
+definition gives a reader the rule, since a program may hold nothing but that
+file: no `schema` member means version 1; when `schema` is present, check it
+first, because the file is a later version. The guide says the same, and adds
+that an older niwa rewriting a later mapping drops the members it doesn't
+know, because it decodes the file into the fields it has and encodes those. A mapping that does
 carry a `schema` member is held to the index like any other file, so one
 stating an unpublished version fails by name. For a version marked `read`,
 `formats/<format>/samples/v<N>/` holds committed sample files; session-state
@@ -515,10 +535,13 @@ an enumeration. It fails when a member or enumeration value of a written
 definition appears in no produced file, when a written version was never
 produced, and when a produced file states a version marked `read`. It passes every
 produced file and every sample through the reader niwa's commands read that
-format with (the strict session-state and mapping parsers in
+format with (the session-state parser and the mapping reader in
 `internal/workspace`, the entry parser in `internal/lineage`), requires the
-contents back, and compares each member's value with the file's. Those
-parsers stay where they are; nothing is lifted out for an outside caller. The one
+contents back, and compares each member's value with the file's. The mapping
+reader is a plain JSON decode: it ignores a member it doesn't know and never
+looks at `schema`. It isn't tightened here, since a stricter reader would
+change what commands do with files they take today. Those
+readers stay where they are; nothing is lifted out for an outside caller. The one
 part that needs history is `compat/check formats-frozen`: it compares every
 definition, and every index entry apart from its status, with the bytes at
 the last release tag and fails on a difference or a deletion.
@@ -603,7 +626,12 @@ no workspace argument.
 
 The sessions listing reads niwa's registry itself, through the function the
 commands use, from `$XDG_CONFIG_HOME` or the home directory. A caller
-passes no registry, no path to one and no list of roots.
+passes no registry, no path to one and no list of roots. A relative
+`Workspace` in `SessionsOptions`, or a relative root passed to
+`ReadLaunchRecords`, is refused with `workspace-unknown` rather than resolved
+against the current directory. `CallerStanding` returns no error, so it
+treats a relative root as no root: it works out the kind and names no
+session.
 
 The reads take a `context.Context` and stop when it ends; the command keeps its own
 two-second limit on the authority check by passing a context with that
@@ -625,12 +653,20 @@ binary's path, so no parameter for it exists.
 `<name> (pid <N>)`, the form the commands' lines have. A name is refused
 when it is empty, longer than 64 bytes, holds anything but printable ASCII,
 or begins with `niwa` in any letter case, so a program can't present itself
-as a niwa command.
+as a niwa command. That refusal is an `*Error` with the reason
+`holder-name-invalid`.
 
 `CallerStanding(workspaceRoot, claim)` returns a struct with a kind (person,
 identified agent, unidentified agent, unknown) and, for an identified agent,
-the session. `Claim` is a string type with four constants, `ClaimNone` being
-the zero value. Narrowing is one function, `callerplace.Narrow`, over the
+the session. The placement is `callerplace.PlaceWithSessionRecord`, which
+`niwa stop`, `retire`, `destroy`, `reset`, `cleanup` and `dispatch` use: it is
+`Place`, and where `Place` finds an agent it can't identify that carries no
+caller key, it also reads the agent's own session record. (`niwa release`,
+`mode`, `observe arm` and the authority root binding use plain `Place`; a
+session with no key would go unnamed through it.) `Claim` is a string type
+with four constants, `ClaimNone` being the zero value. A value that is none
+of the four narrows to unknown, so a misspelled claim can't leave a wider
+standing than its caller meant. Narrowing is one function, `callerplace.Narrow`, over the
 worked-out attribution and the claim, in the order person, agent, unknown;
 it returns the worked-out value or something narrower, never wider.
 `ClaimPerson` is the widest claim, so it never changes an answer, and its
@@ -644,11 +680,12 @@ to unknown reused that evidence, or kept evidence a later rule might accept,
 a claim could turn an agent into a person by way of unknown. So `Narrow`
 writes a value of its own whenever it changes the kind: the evidence is the
 constant `callerplace.EvidenceNarrowedByClaim` ("narrowed by the caller's
-claim"), which `Place` never records, and the session is cleared. When the
+claim"), which no placement records, and the session is cleared. When the
 claim doesn't change the kind, the worked-out attribution comes back
 untouched. `unattendedPerson` keeps matching on `EvidenceNoTerminal`
-exactly, and a test holds the pair together: for every attribution `Place`
-can return and every claim, `unattendedPerson(Narrow(place, claim))` with a
+exactly, and a test holds the pair together: for every attribution
+`PlaceWithSessionRecord` can return and every claim, one that is none of the
+constants included, `unattendedPerson(Narrow(place, claim))` with a
 configuration that lists the command is a person only when the claim left
 `place` unchanged and `place` was itself a person or the no-terminal
 unknown. An agent whose caller claims unknown or person never comes back a
@@ -685,7 +722,8 @@ rejected because the requirement is that no tag a caller can set changes the
 answer, and a sentence in a guide isn't a control.
 
 **A claim that names a session**: rejected by requirement. An identified
-agent is only ever worked out from the caller key.
+agent is only ever worked out, from the caller key or, for a session with no
+key, from the agent's own session record.
 
 **A diagnostics writer argument instead of returned warnings**: rejected
 because a writer a caller forgets to pass silently drops warnings, and a
@@ -845,12 +883,18 @@ it holds files, not code.
 **Engines (new internal packages, moved from `internal/cli`).**
 
 - `internal/enginebase`: the home-directory seam, the registry read
-  (`loadRegistry`, `groupRegistryRoots`), record store paths, session
-  identity, instance-name validation, the process and agent-session listing
-  seams, and the error type that carries a refusal's reason value. It
-  imports `internal/config`, `internal/filelock`, `internal/clidoc`,
-  `internal/scrub` and `internal/buildinfo`, none of which imports
-  `internal/workspace`.
+  (`loadRegistry`, `groupRegistryRoots`), the launch-description lookup
+  (`dispatchLaunchSpec`), the session-id check, instance-name validation, and
+  the error type that carries a refusal's reason value. It imports
+  `internal/config`, `internal/filelock`, `internal/clidoc`,
+  `internal/agent`, `internal/agentplan`, `internal/jobstate`,
+  `internal/scrub` and `internal/buildinfo`, none of which reaches
+  `internal/workspace`. Two shared seams can't live here because their types
+  are `internal/removal`'s, which imports `internal/workspace`: the read of
+  whether a session is live (`sessionState`), which moves to
+  `internal/sessionlist`, and the process listing (`listProcessesFunc`),
+  which moves to `internal/removalpass`. `removal.RecordStoreRoot` doesn't
+  move.
 - `internal/instancelock`: the instance lock (`tryInstanceLock`,
   `takeInstanceLock` and the holder line), with `InstanceLockPath` moved
   from `internal/workspace` and a forwarder left behind. `internal/filelock`
@@ -962,12 +1006,27 @@ func RemovalVerdict(ctx context.Context, instancePath string,
     opts VerdictOptions) (*Verdict, error)
 func (v *Verdict) WriteJSON(w io.Writer) error
 type VerdictOptions struct{ Lock *InstanceLock } // nil: read as the command does
+
+// Verdict is the removal answer for one instance. The instance is safe to
+// remove only when RemovalAnswer is AnswerRemoved. Empty Reasons doesn't say
+// so: a read that ended before it judged the instance has none either, and
+// then Reached is false.
 type Verdict struct {
-    Instance string
-    Reasons  []Reason
-    Warnings []string
+    Instance      string
+    Verdict       string // "keep" or "reap"
+    Reached       bool   // false: the read ended before it judged the instance
+    RemovalAnswer string // AnswerRemoved, AnswerHeld or AnswerCouldNotCheck
+    Gone          bool   // not reached: the instance was removed meanwhile
+    OutOfTime     string // not reached: what ran out of time
+    Reasons       []Reason
+    Warnings      []string
     // unexported: the document `niwa reap --verdict-only --json` prints
 }
+const (
+    AnswerRemoved       = "removed"
+    AnswerHeld          = "held"
+    AnswerCouldNotCheck = "could-not-check"
+)
 type Reason struct{ Check, Answer, Evidence string } // fields may be added
 
 func SessionAuthority(ctx context.Context, instancePath, sessionID string,
@@ -988,7 +1047,8 @@ var ErrLockHeld, ErrLockUnsupported error
 
 func CallerStanding(workspaceRoot string, claim Claim) Standing
 type Claim string // ClaimNone, ClaimPerson, ClaimAgent, ClaimUnknown
-// ClaimPerson is the widest claim, so it never changes an answer.
+// ClaimPerson is the widest claim, so it never changes an answer. A value
+// that is none of these counts as ClaimUnknown.
 type Standing struct {
     Kind              StandingKind
     Session, Evidence string
@@ -996,15 +1056,44 @@ type Standing struct {
 }
 
 type Error struct {
-    Reason string // the matching command's reason value, or not-instance-root
+    Reason string // the matching command's reason value, or one listed below
     Err    error
 }
 ```
 
+Five reasons are the library's own, for refusals no command's JSON output has
+a word for. They are listed in the doc comment of `Error` and in the guide,
+and aren't added to the words `internal/clidoc` holds, which are the
+commands':
+
+| Reason | Refused |
+|--------|---------|
+| `not-instance-root` | an instance path that isn't the absolute path of an instance's root |
+| `session-id-invalid` | a session id that isn't a lowercase UUID |
+| `holder-name-invalid` | a holder's name `LockInstance` doesn't accept |
+| `lock-other-instance` | a lock passed to `RemovalVerdict` that was taken on another instance |
+| `lock-released` | a lock passed to `RemovalVerdict` after its release |
+
+Any other error the command gives no reason value for carries `failed`, the
+commands' own word for an error without one.
+
+`Verdict`'s fields for the outcome are never on the "document only" list: the
+verdict, reached, the removal answer, gone and out-of-time members of the
+document each have a field, and the projection test refuses an entry for any
+of them. The command prints an instance it didn't finish judging as a keep,
+not reached, with the removal answer `could-not-check` and no checks. The
+library returns exactly that, with a nil error. It returns an error and no
+verdict where the command prints no document: no unit to judge for the
+instance, or invalid removal settings. A context that ends before the answer
+is an error too, though the pass itself would report an unreached instance.
+The read's own limits, one for its setup and one per instance, apply as they
+do for the command.
+
 `ListSessions` reads the registry through `internal/enginebase`, with the
 function the command uses, so a caller passes none and `Names` comes from the
-registry. A `Workspace` that isn't registered, compared after canonicalizing
-both paths, is refused with the commands' `workspace-unknown`.
+registry. A `Workspace` that is relative, or that isn't registered when both
+paths are compared in canonical form, is refused with the commands'
+`workspace-unknown`.
 
 Text leaves the package through one function in `internal/enginebase`,
 which applies the scrubbing `niwa reap` applies to its own errors
@@ -1015,14 +1104,19 @@ evidence. A result struct may gain a slice or map field later, so the
 documentation tells callers not to compare results with `==`.
 
 Import direction is fixed: `internal/instancelock` imports `filelock` and
-nothing of niwa's above it, `internal/enginebase` imports neither
-`internal/workspace` nor an engine, and the engines import
-`internal/enginebase` and, where they need it, `internal/workspace`.
+nothing of niwa's above it, `internal/enginebase` imports only the packages
+listed under Components, none of which reaches `internal/workspace`,
+`internal/removal` or an engine, and the engines import
+`internal/enginebase` and, where they need them, `internal/workspace` and
+`internal/removal`. `internal/removalpass` may import `internal/sessionlist`,
+for the liveness read, and never the reverse.
 
 `SessionAuthority` takes the instance to check the session against, the
 session id, and the decision points to answer. Its document equals the
 command's when the command's `-C` is the instance's root. A session id that
-isn't a lowercase UUID is refused before it is used in a path. `StandingKind`
+isn't a lowercase UUID is refused, with `session-id-invalid`, before it is
+used in a path; the command refuses it too, in words on standard error with
+no document, so it has no reason value to borrow. `StandingKind`
 is a string type with one constant per kind. The other types not spelled out
 above (`Session`, `Grant`, `PointAnswer`) are plain structs of strings,
 numbers, booleans, times and slices of the same, one field per member of the
@@ -1035,7 +1129,8 @@ set of words, never text from the file. `LockInstance` has four outcomes: a lock
 characters replaced; `ErrLockUnsupported`; any other error. It sits on `filelock.TryFileLock` directly, because the command's own
 helper turns an unsupported platform into a silent success. `RemovalVerdict`
 checks a passed lock for the same canonical instance path and for not being
-released before any read runs, returns an error otherwise, and holds the
+released before any read runs, returns `lock-other-instance` or
+`lock-released` otherwise, and holds the
 lock's mutex for the pass so `Release` can't run in the middle of it.
 
 The index, `formats/index.json`, with one entry shown (`states` is null
@@ -1070,7 +1165,8 @@ command's read reads and runs what it runs: git, the other programs the read
 uses, and the commands the workspace configures for the read. It returns the
 verdict document and the buffered warnings. The call projects the document
 into `Verdict` and keeps it for `WriteJSON`. A refusal comes back as
-`*niwa.Error` carrying the reason value the command's JSON would carry. The
+`*niwa.Error` carrying the reason value the command's JSON would carry, or
+one of the library's own. The
 sessions and authority calls follow the same path through their engines and
 write nothing. Launch records are read with the existing strict reader, one
 file at a time; a file that doesn't parse, or whose schema is later than the
@@ -1083,7 +1179,9 @@ resolves the last release tag. If no release among the commit's ancestors
 holds a consumer, it reports `compat-last-release: did not run:
 no-earlier-release` through the helper and stops. Otherwise it builds the
 tagged consumer against the checkout, produces both feature listings per
-platform, subtracts the ledger's live lines, and fails naming what is left.
+platform, subtracts the ledger's live lines, and fails naming what is left. A
+failed build of the tagged consumer fails the check too, unless that copy
+uses a name a live line covers.
 
 *A release.* The person cutting it drafts the notes as a draft release. The
 `release-notes` subcommand, given the draft's text in a file, compares it
@@ -1188,8 +1286,11 @@ for a check a person attends, so the wiring is a pull request of its own. It
 stays a draft until a person has done that check. It holds:
 
 - a library-checks workflow that fetches full history and tags and runs
-  `compatibility` and `formats-frozen`, with no step or job under a
-  condition;
+  `compatibility`, `formats-frozen` and the tests of `internal/formatcheck`,
+  with no path filter and no step or job under a condition. The format tests
+  run here as well because niwa's test workflow starts only on the paths it
+  lists, and `formats/**` and the text files under `compat/` aren't among
+  them, so a change to a definition alone would run no format test;
 - a job in `prepare-release.yml`, which the release job needs, that writes
   the draft release's body to a file and runs `release-notes` on it;
 - the two checks' entries among those a release commit must have green;
@@ -1200,10 +1301,12 @@ refused ahead of the tag (AC34, whose comparison the first pull request
 builds and tests), the checks running on a pull request that changes only
 the consumer, a definition or a check's files (AC51), the required checks
 (AC52), and the workflow half of the rule against conditional steps (AC56).
-Every other criterion is the first pull request's. Until the follow-up
+Every other criterion is the first pull request's; the plan's table gives
+each one its step. Until the follow-up
 merges, no workflow runs either comparison with the last release or the
 notes check. niwa's existing test jobs do run the checks' own tests and the
-format tests that need no history. Nothing in the first pull request depends
+format tests that need no history, on a change to a path they start for.
+Nothing in the first pull request depends
 on the follow-up.
 
 ## Security Considerations
@@ -1217,7 +1320,8 @@ which build code from the repository's history.
 **Standing.** A host program could try to read as a person when an agent
 runs it. The standing is worked out from the process's environment,
 ancestors, terminal and account, the caller key is matched against session
-mappings by hash as it is today, and the claim goes through one narrowing
+mappings by hash as it is today, an agent with no key is named through its own
+session record as the stop and removal commands name it, and the claim goes through one narrowing
 function that returns the worked-out value or a narrower one. A narrowed
 standing carries its own evidence value and no session, so the rule that lets
 a listed command run with no terminal can't raise it to a person. There is no
