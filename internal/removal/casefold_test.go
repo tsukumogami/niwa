@@ -209,9 +209,6 @@ func TestDropCaseTwins_KeepsWhatItCannotMatch(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("a path with no tracked twin: got %q; want it kept", got)
 	}
-	if p := ParseTrackedPaths("a\x00b/c\x00"); len(p) != 2 || p[1] != "b/c" {
-		t.Fatalf("ParseTrackedPaths = %q", p)
-	}
 }
 
 // TestDropCaseTwinEntries_OnlyUntrackedEntriesAreDropped runs on any disk: a

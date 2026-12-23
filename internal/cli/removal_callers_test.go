@@ -40,7 +40,9 @@ var removalCallers = map[string]removalCaller{
 	"watch_discard.go:discardWhy": {true,
 		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or destroys the instance; the removal rule is asked after the gate and before removeSession too; a review or document session kept before removeSession keeps its session, instance and record; one kept after it (by the rule asked again, or a document's recorded or unreadable decision) keeps its instance and record, its session already stopped and removed"},
 	"destroy.go:runDestroyInstance": {true,
-		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
+		"niwa destroy asks through refuseStillNeeded with step destroy before any prompt; --force overrides a refusal and names it"},
+	"reset.go:runReset": {true,
+		"an unforced niwa reset asks through checkReset with step destroy, as niwa destroy does, since it deletes the same directory; --force doesn't ask"},
 	"destroy.go:runDestroyWorkspace": {true,
 		"niwa destroy --workspace asks through destroyPreflight with step destroy-workspace for every instance before the confirmation"},
 	"cleanup.go:cleanupInstance": {true,
@@ -60,8 +62,6 @@ var removalCallers = map[string]removalCaller{
 		"the rollback after a failed watch launch removes the review instance this same call created"},
 	"watch_documents.go:Stage": {false,
 		"the rollback after a failed document launch removes the instance this same call created"},
-	"reset.go:runReset": {false,
-		"niwa reset is run by a person on a named instance, which it rebuilds in place"},
 	"session_lifecycle_cmd.go:destroyOneWorktree": {false,
 		"niwa session destroy / niwa worktree destroy on a named worktree: a person names the target"},
 	"worktree_destroy_resolve.go:destroySessionWorktrees": {false,
@@ -169,11 +169,12 @@ func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
 
 // isGateCall reports whether fun asks the pre-removal gate: a removalGate's
 // ask, check, askEnded or checkEnded, called on a value or field named gate, or destroy's preflight,
-// which asks it for every instance.
+// which asks it for every instance, called directly or through the check
+// destroy and reset share (refuseStillNeeded, and checkReset over it).
 func isGateCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "destroyPreflight"
+		return f.Name == "destroyPreflight" || f.Name == "refuseStillNeeded" || f.Name == "checkReset"
 	case *ast.SelectorExpr:
 		switch f.Sel.Name {
 		case "ask", "check", "askEnded", "checkEnded":

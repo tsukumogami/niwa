@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -342,12 +343,15 @@ func TestStagedRemains_EveryJudgmentWithoutAPreludeKeepsTheInstance(t *testing.T
 		root := destroyTestSetup(t, []string{"alpha"})
 		inst := filepath.Join(root, "alpha")
 		stage(t, inst)
-		dirty, unchecked, err := checkResetUncommitted(context.Background(), root, inst)
-		if err != nil || len(dirty) != 0 {
-			t.Fatalf("dirty %v, err %v; want a could-not-check, not work", dirty, err)
+		cc := newClaudeCalls(root)
+		defer cc.close()
+		err := checkReset(context.Background(), io.Discard, root, inst, cc)
+		if err == nil || !strings.Contains(err.Error(), "niwa destroy alpha") {
+			t.Fatalf("err %v; want a refusal naming niwa destroy alpha", err)
 		}
-		if len(unchecked) != 1 || !strings.Contains(unchecked[0], "niwa destroy alpha") {
-			t.Errorf("unchecked = %v, want one entry naming niwa destroy alpha", unchecked)
+		var answered interface{ RefusalAnswer() string }
+		if !errors.As(err, &answered) || answered.RefusalAnswer() != clidoc.AnswerCouldNotCheck {
+			t.Errorf("err %v; want a could-not-check, not work", err)
 		}
 	})
 	t.Run("the verdict-only pass", func(t *testing.T) {

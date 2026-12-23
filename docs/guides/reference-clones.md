@@ -32,6 +32,67 @@ reading. Only new clones borrow: a clone that already exists is never turned
 into a borrower, or back into a full clone, by `niwa apply` or any other
 command except `niwa dissociate`.
 
+## When a lost mirror held the only copy of a commit
+
+A mirror keeps commits the remote has dropped, and borrowing clones read them
+from there. If such a mirror is lost, the restore can't bring those commits
+back, and any ref that names one is unreadable from then on. That matters
+beyond the ref itself: `git fetch` fetches nothing at all in a clone while one
+of its refs names a commit it can't read.
+
+When a fetch fails for that reason, `niwa apply` drops a stale remote-tracking
+ref under `refs/remotes/origin/`, prints a line naming the clone, the ref and
+the commit, and fetches again:
+
+```
+app: dropped the stale refs/remotes/origin/topic in /work/myws/tools/app: its commit <id> is gone from the remote and from the host mirror
+```
+
+It drops a ref only on proof: `origin` was asked for the commit by id and
+refused it as `not our ref`, and the clone borrows from a healthy mirror none
+of whose stores, retired ones included, holds the commit. Any other answer
+keeps the ref. So does an object or pack file niwa can't read, in a store or
+in the clone: that means it can't tell, not that the commit is gone. A commit the
+remote still serves is fetched back into the clone instead. Local branches,
+tags, the stash, a checked-out commit and other remotes' refs are never changed.
+
+A ref niwa keeps can leave the clone blocked, most often a local branch that
+sits on the lost commit itself. `niwa apply` still goes on with everything
+else, the other instances of `--cascade` included, and exits non-zero:
+
+```
+these clones get no updates until you fix them, then run niwa apply again
+  app in /work/myws/tools/app was not fetched:
+    refs/heads/old names commit <id>, which can't be read; it isn't a remote-tracking ref of origin, so niwa leaves it to you
+      to clear it, if you don't need that commit: git -C /work/myws/tools/app update-ref refs/heads/old refs/remotes/origin/main
+```
+
+The message is about these clones only. Anything else that went wrong in the
+same run, such as another repo that couldn't be fetched, has its own warning or
+error.
+
+This holds for any clone a kept ref blocks, whether or not a lost mirror is
+the cause: a damaged clone that doesn't borrow is listed the same way.
+
+The command it gives moves a branch to the default branch's last fetched
+commit and leaves your files alone. When the clone has no readable copy of the
+default branch, as when its last fetched commit was lost too, the command names
+the id of the commit that branch is at on the remote, or the remote's `HEAD`
+when it has no such branch, which niwa has fetched into the clone. If niwa
+can't get that either, the command says `COMMIT` where you put one the clone
+can read. For a worktree that is gone, the command makes git forget it instead,
+unlocking it first when it's locked. A branch with unpushed commits of its own
+on top of the lost one doesn't block the fetch, and niwa doesn't mention it
+here. An `origin` ref is listed the same way when niwa can't prove its commit
+gone, with the reason: a store can't be read, or the remote can be reached but
+said something other than `not our ref`, which the message quotes. A remote
+that can't be reached, or that is lost while niwa asks it about a ref, is a
+different case: the ref stays, and it's a warning with exit 0, since the next
+`niwa apply` can ask again by itself. The same goes for refs niwa hasn't asked
+about after five minutes on one clone. niwa tells the two apart by asking the
+remote for its `HEAD` after an answer it doesn't know: only a remote that
+fails that too counts as unreachable.
+
 ## Turning borrowing off
 
 `share_git_history` turns borrowing off for the whole workspace or for one
