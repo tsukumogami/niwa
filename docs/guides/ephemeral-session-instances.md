@@ -181,8 +181,7 @@ and any friendly slug is cosmetic metadata in `label`.
 
 A record that can't be read (its permissions, say) or parsed (cut short, or
 edited by hand into something that isn't valid JSON) doesn't say which instance
-it names, so it may name any instance no other record does. While the workspace
-holds one, niwa judges an instance that a readable record names as it always
+it names, so it may name any instance. While the workspace holds one, niwa judges an instance that a readable record names as it always
 does. An instance no readable record names is kept, and the answer is
 could-not-check. An instance made by `niwa create` has no session record, so
 it's one of these. The message names the file and what to do:
@@ -193,7 +192,7 @@ a damaged record may name it; repair the file, or remove it from <workspace root
 
 | Command | What it does with such an instance |
 |---------|------------------------------------|
-| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and for one whose record is damaged while the reap is judging it. It prints nothing for any other. `--verdict-only` answers `could-not-check` for each, or `held` where another check holds it. |
+| `niwa reap` | Keeps it. It prints a `could not check` line for one `niwa dispatch` made, once that is old enough to be taken, and for one whose record is damaged after the reap has read its session under the instance's lock. It prints nothing for any other. `--verdict-only` answers `could-not-check` for each, or `held` where another check holds it. |
 | `niwa retire`, `niwa cleanup` | Refuse with `state-unknown`. So does a target no readable record names: the damaged one may name it. |
 | `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
 | `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
