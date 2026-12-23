@@ -22,7 +22,8 @@ func longLinkVetFailure(t *testing.T) (error, string) {
 	}
 	home := filepath.Join(base, "home")
 	jobs := filepath.Join(home, ".claude", "jobs")
-	deep := filepath.Join(jobs, "abcdef12", "tmp")
+	// Not under tmp, where cleanup would remove the link itself.
+	deep := filepath.Join(jobs, "abcdef12", "scratch")
 	for i := 0; i < 6; i++ {
 		deep = filepath.Join(deep, strings.Repeat("d", 60))
 	}
@@ -49,7 +50,7 @@ func longLinkVetFailure(t *testing.T) (error, string) {
 		t.Fatalf("the failure is %d bytes; the test needs one past the 400-byte bound", len(err.Error()))
 	}
 	way := removal.VetRemedy(err)
-	if way == "" || !strings.Contains(way, "remove session abcdef12 in Claude Code") {
+	if way == "" || !strings.Contains(way, "`, which removes only the link, not what it points to") {
 		t.Fatalf("the failure named the way out %q", way)
 	}
 	return err, way

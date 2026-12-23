@@ -159,8 +159,8 @@ func (d Launchd) Load(ctx context.Context, spec Spec) error {
 	if err := EnsureLog(spec.Home, spec.Key); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(LaunchdAgentDir(spec.Home), 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", LaunchdAgentDir(spec.Home), err)
+	if err := makeUnitDir(LaunchdAgentDir(spec.Home)); err != nil {
+		return err
 	}
 	for _, f := range r.Files {
 		if err := writeFileAtomic(f.Path, f.Content, f.Mode); err != nil {

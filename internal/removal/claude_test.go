@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/shellword"
 )
 
 // vetFixture is a home directory with ~/.claude/jobs/<id> holding a file
@@ -581,15 +583,19 @@ func TestVetJobDirKeepsOnARealLinkAndPipeInside(t *testing.T) {
 	if ve.Path != out || ve.Reason != "a named pipe at "+out {
 		t.Fatalf("vet named %q (%s); want the pipe at %s", ve.Path, ve.Reason, out)
 	}
-	if ve.Remedy != "" {
-		t.Fatalf("a pipe named the way out %q; only a link names one", ve.Remedy)
+	if want := "Run `rm " + shellword.Quote(out) + "`. Then run this again."; ve.Remedy != want {
+		t.Fatalf("a pipe named the way out %q; want %q", ve.Remedy, want)
 	}
 }
 
-// inDirWayOut is the way out a refused link inside the job directory names.
-const inDirWayOut = "niwa hands a job directory to Claude Code's removal only when each symbolic link in it ends at a regular file inside it. " +
-	"Remove what holds this link (a scratch clone, say) from the job directory and run this again. " +
-	"Otherwise only a person can go on: check where the link points, run niwa destroy --keep-session, then remove session abcdef12 in Claude Code."
+// linkWayOut is the way out the one refused link at link, inside jobDir,
+// names: niwa cleanup under tmp, an rm of the link alone elsewhere.
+func linkWayOut(jobDir, link string) string {
+	if strings.HasPrefix(link, filepath.Join(jobDir, "tmp")+"/") {
+		return "Run `niwa cleanup abcdef12`, which removes it itself, without opening or following it."
+	}
+	return "Run `rm " + shellword.Quote(link) + "`, which removes only the link, not what it points to. Then run this again."
+}
 
 // TestVetJobDirPassesALinkToARegularFileInside: a link that ends, on disk,
 // at a regular file inside the job directory passes the vet, and neither
@@ -632,8 +638,8 @@ func TestVetJobDirPassesALinkToARegularFileInside(t *testing.T) {
 
 // TestVetJobDirRefusesEveryOtherLinkInsideWithTheWayOut: a link inside the
 // job directory that doesn't end at a regular file inside it fails the vet,
-// its target untouched, and the refusal names the way out: remove what
-// holds the link, or check the link before claude rm. An absolute link to
+// its target untouched, and the refusal names the way out: an rm of the link
+// alone, since this one isn't under tmp. An absolute link to
 // a file inside fails too: the os.Root that resolves it takes no absolute
 // target.
 func TestVetJobDirRefusesEveryOtherLinkInsideWithTheWayOut(t *testing.T) {
@@ -678,8 +684,8 @@ func TestVetJobDirRefusesEveryOtherLinkInsideWithTheWayOut(t *testing.T) {
 			if ve.Path != link || !strings.HasPrefix(ve.Reason, "a symbolic link at "+link) {
 				t.Fatalf("vet named %q (%s); want the link at %s", ve.Path, ve.Reason, link)
 			}
-			if ve.Remedy != inDirWayOut || VetRemedy(err) != inDirWayOut {
-				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+			if want := linkWayOut(f.jobDir, link); ve.Remedy != want || VetRemedy(err) != want {
+				t.Fatalf("the link named the way out %q; want %q", ve.Remedy, want)
 			}
 			for _, keep := range []string{filepath.Join(outside, "marker"), sibling} {
 				if b, err := os.ReadFile(keep); err != nil || string(b) != "keep" {
@@ -723,8 +729,8 @@ func TestVetJobDirRefusesALinkThatLeavesThroughAnotherLink(t *testing.T) {
 	if ve.Path != a || !strings.HasPrefix(ve.Reason, "a symbolic link at "+a+", which doesn't end at a file inside the job directory") {
 		t.Fatalf("vet named %q (%s); want the link at %s refused for where it ends", ve.Path, ve.Reason, a)
 	}
-	if ve.Remedy != inDirWayOut {
-		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	if !strings.HasPrefix(ve.Remedy, "2 entries block it: (1) a symbolic link at "+a) || !strings.Contains(ve.Remedy, "(2) a symbolic link at "+filepath.Join(f.jobDir, "b")+" to a directory") {
+		t.Fatalf("the way out %q doesn't list both links", ve.Remedy)
 	}
 	if b, err := os.ReadFile(filepath.Join(f.jobs, "x")); err != nil || string(b) != "beside" {
 		t.Fatalf("the vet disturbed what lies beside the job directory: %q, %v", b, err)
@@ -743,11 +749,8 @@ func TestVetJobDirRefusesALinkToAPipeInside(t *testing.T) {
 		t.Fatal(err)
 	}
 	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
-	if ve.Path != link || ve.Reason != "a symbolic link at "+link+" to a named pipe" {
-		t.Fatalf("vet named %q (%s); want the link at %s to a named pipe", ve.Path, ve.Reason, link)
-	}
-	if ve.Remedy != inDirWayOut {
-		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	if ve.Path != link || ve.Reason != "a symbolic link at "+link+" to a named pipe (and 1 more)" {
+		t.Fatalf("vet named %q (%s); want the link at %s to a named pipe, and the pipe counted", ve.Path, ve.Reason, link)
 	}
 }
 
@@ -778,11 +781,8 @@ func TestVetJobDirRefusesALinkToAFileOnAnotherDevice(t *testing.T) {
 		return uid, dev, ok
 	}
 	ve := vetErr(t, v.run(context.Background(), f.jobs, f.home, f.id, f.id))
-	if ve.Path != link || ve.Reason != "a symbolic link at "+link+" to a file on another filesystem" {
-		t.Fatalf("vet named %q (%s); want the link at %s to another filesystem", ve.Path, ve.Reason, link)
-	}
-	if ve.Remedy != inDirWayOut {
-		t.Fatalf("the link named the way out %q; want %q", ve.Remedy, inDirWayOut)
+	if ve.Path != link || ve.Reason != "a symbolic link at "+link+" to a file on another filesystem (and 1 more)" {
+		t.Fatalf("vet named %q (%s); want the link at %s to another filesystem, and that file counted", ve.Path, ve.Reason, link)
 	}
 }
 
@@ -804,34 +804,29 @@ func TestVetJobDirRefusesARootThatIsntTheCheckedJobDirectory(t *testing.T) {
 	}
 }
 
-// TestVetJobDirsWayOutNeverSendsToClaudeRmFirst: each way out a link
-// refusal names checks where the link points before it names the session's
-// removal in Claude Code, says only a person can go on, names no claude
-// command, and an id that can't name a session isn't printed as one.
+// TestVetJobDirsWayOutNeverSendsToClaudeRmFirst: the way out of a link on the
+// way to the job directory checks where the link points before it names the
+// session's removal in Claude Code, says only a person can go on, names no
+// claude command, and an id that can't name a session isn't printed as one.
 func TestVetJobDirsWayOutNeverSendsToClaudeRmFirst(t *testing.T) {
-	for _, place := range []linkPlace{linkInJobDir, linkOnTheWay} {
-		r := linkRemedy(place, "abcdef12")
-		check, rm := strings.Index(r, "check where"), strings.Index(r, "remove session abcdef12 in Claude Code")
-		if check < 0 || rm < 0 || rm < check {
-			t.Errorf("place %d: the way out %q doesn't check the link before the removal", place, r)
-		}
-		if !strings.Contains(r, "only a person can go on") && !strings.Contains(r, "Only a person can go on") {
-			t.Errorf("place %d: the way out %q doesn't say only a person can go on", place, r)
-		}
-		if strings.Contains(r, "claude rm") {
-			t.Errorf("place %d: the way out %q names claude rm", place, r)
-		}
-		if !strings.Contains(r, "niwa destroy --keep-session") {
-			t.Errorf("place %d: the way out %q doesn't name --keep-session", place, r)
-		}
-		for _, bad := range []string{"", "a/b", ".."} {
-			if r := linkRemedy(place, bad); !strings.Contains(r, "remove the session in Claude Code") {
-				t.Errorf("place %d, id %q: the way out is %q", place, bad, r)
-			}
-		}
+	r := onTheWayRemedy("abcdef12")
+	check, rm := strings.Index(r, "check where"), strings.Index(r, "remove session abcdef12 in Claude Code")
+	if check < 0 || rm < 0 || rm < check {
+		t.Errorf("the way out %q doesn't check the link before the removal", r)
 	}
-	if r := linkRemedy(noLink, "abcdef12"); r != "" {
-		t.Errorf("a refusal that isn't about a link named the way out %q", r)
+	if !strings.Contains(r, "Only a person can go on") {
+		t.Errorf("the way out %q doesn't say only a person can go on", r)
+	}
+	if strings.Contains(r, "claude rm") {
+		t.Errorf("the way out %q names claude rm", r)
+	}
+	if !strings.Contains(r, "niwa destroy --keep-session") {
+		t.Errorf("the way out %q doesn't name --keep-session", r)
+	}
+	for _, bad := range []string{"", "a/b", ".."} {
+		if r := onTheWayRemedy(bad); !strings.Contains(r, "remove the session in Claude Code") {
+			t.Errorf("id %q: the way out is %q", bad, r)
+		}
 	}
 	if r := VetRemedy(errors.New("not a vet failure")); r != "" {
 		t.Errorf("VetRemedy of a plain error is %q", r)

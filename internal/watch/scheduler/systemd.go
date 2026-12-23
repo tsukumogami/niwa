@@ -115,8 +115,8 @@ func (d Systemd) Load(ctx context.Context, spec Spec) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(SystemdUnitDir(spec.Home), 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", SystemdUnitDir(spec.Home), err)
+	if err := makeUnitDir(SystemdUnitDir(spec.Home)); err != nil {
+		return err
 	}
 	for _, f := range r.Files {
 		if err := writeFileAtomic(f.Path, f.Content, f.Mode); err != nil {
@@ -211,14 +211,15 @@ func (d Systemd) run(ctx context.Context, c Command) error {
 	return runChecked(ctx, d.Runner, c)
 }
 
-// runChecked runs c and turns a failure into an error naming it.
+// runChecked runs c and turns a failure into an error naming it, by
+// watch.ShowChars since launchctl's argument is a path.
 func runChecked(ctx context.Context, r Runner, c Command) error {
 	res, err := r.Run(ctx, c)
 	if err != nil {
-		return fmt.Errorf("%s: %s", c.String(), watch.SanitizeErrorLine(err.Error()))
+		return fmt.Errorf("%s: %s", watch.ShowChars(c.String()), watch.SanitizeErrorLine(err.Error()))
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("%s failed: %s", c.String(), commandError(res))
+		return fmt.Errorf("%s failed: %s", watch.ShowChars(c.String()), commandError(res))
 	}
 	return nil
 }

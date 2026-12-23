@@ -2231,9 +2231,10 @@ and a copy of standard input, output or error (`2>&1`) are taken to open,
 and anything else may not. `sh -c 'for x in a b; do
 shift; done; rm -f "$1"' sh a .niwa/x` checks both words. So does any
 command that may change them that the gate doesn't follow: `source` and
-`.`, `eval`, `trap`, an alias, a precommand word such as `builtin` or
-`command`, a command name known only at run time, and zsh's `read` into
-`argv`. A program can't change them, and a function the line defines gets
+`.`, `eval` of text known only at run time, `trap`, an alias, a command
+name known only at run time, and zsh's `read` into `argv`. The words they
+held are still checked after it: `set -- .claude/settings.json; . ./env.sh;
+rm -f "$1"` is refused. A program can't change them, and a function the line defines gets
 parameters of its own for its call, so neither moves them. The gate doesn't
 check a write of a parameter once a loop's body has copied it to another
 variable (`g=$f`) or a command substitution has changed it (`$(basename
@@ -2273,7 +2274,8 @@ before it unknown, and one assigned after it holds its value again. zsh's
 `stat` reads no option after `--`, an operand or a letter it doesn't have,
 or after a `-f` value holding anything but blanks, signs and digits, so
 `stat -f %z` and `stat -c %s` change nothing. Only a fully literal word ends
-the options, since any other may expand to none in zsh. zsh's anonymous functions run
+the options: most others may expand to none in zsh, and the gate doesn't
+tell which. zsh's anonymous functions run
 where they stand, so one that assigns does the same. After `eval`,
 `source`, a `trap`, a nameref, a command whose name is known only at run
 time, a function that runs one of these, or the definition of a function
@@ -2288,7 +2290,15 @@ unknown variable gets no verdict, and a command named by one is unresolved.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`
-is denied, and its new words are bound as a call's are. zsh also sets them
+is denied, and its new words are bound as a call's are. A `set` in literal
+`eval` text, or behind `builtin`, `command`, `noglob`, `nocorrect` or `-`,
+never replaces them: an error, a shell option, an alias or a function can
+keep it from running, and the gate doesn't try to tell when it surely runs.
+A later read is checked against both the words the parameters held before it
+and the ones it gives, so `eval 'set -- .claude/settings.json'; rm -f "$1"`
+is denied, and so is `set -- .claude/settings.json; eval 'set -- x'; rm -f
+"$1"`. A plain `set -- x` on the line lifts the second.
+zsh also sets them
 by assignment: `argv=(.claude/settings.json)` and
 `argv=.claude/settings.json` are read as `set -- .claude/settings.json`,
 `argv+=(x)` puts `x` after them, and `argv[2]=x` and `2=x` set the second.

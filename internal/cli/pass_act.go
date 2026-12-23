@@ -1416,6 +1416,6 @@ var evaluateFunc = removal.Evaluate
 // it is for the next unit.
 func (a *passActor) unitPolicy(instance string) removal.Policy {
 	p := a.policy
-	p.JudgedWorktrees = judgedWorktreePaths(removal.FindWorktrees(a.ctx, instance))
+	p.JudgedWorktrees = judgedWorktreePaths(findWorktreesFunc(a.ctx, instance))
 	return p
 }

@@ -128,7 +128,11 @@ status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
 nothing removed. When Claude Code is to remove the agent's entry, the
 session's job directory is then checked the way niwa destroy checks it, and
-one that fails the check refuses with nothing removed too.
+one that fails the check refuses with nothing removed too, listing every
+entry that blocks and what clears it. A named pipe, a socket or a symbolic
+link under tmp/ in that directory doesn't block when nothing else does:
+cleanup removes it itself right before Claude Code's removal, without opening
+or following it, and puts the links back when the entry is kept.
 
 Only once every check has passed does the removal run: the agent's entry
 through Claude Code's own removal (niwa runs it; the caller never does),
@@ -407,6 +411,10 @@ type cleanupPlan struct {
 	// might be in the instance: its working directory can't be resolved, so
 	// niwa can't place it inside or outside.
 	unplaced string
+	// clearJobDir is set when all the job-directory vet refused is pipes,
+	// sockets and symbolic links cleanup unlinks itself, right before
+	// Claude Code's removal.
+	clearJobDir bool
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
@@ -916,9 +924,15 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// directory it passed. One that fails is reported after every other check,
 	// so each check's own refusal word comes first. claude rm still lists the
 	// session and vets the directory again right before its call.
+	//
+	// Entries cleanup clears itself don't fail the check. They stay until
+	// every check has passed, so the judgment below reads the directory with
+	// them in it: a link a scratch clone holds untracked is still its work.
 	if p.removeEntry {
 		rows := []claudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
-		if vetErr = cleanupVetFunc(ctx, cc, rows); vetErr == nil {
+		vetErr = cleanupVetFunc(ctx, cc, rows)
+		p.clearJobDir = removal.VetClearable(vetErr)
+		if vetErr == nil || p.clearJobDir {
 			jobs, vetErr = vettedJobDirs(cc, rows)
 		}
 	}
@@ -1194,7 +1208,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 // (claude rm didn't run), a claude rm that kept the entry, a worktree that
 // couldn't be put back, or a journal that couldn't be removed. Nothing is
 // removed after any of them. records is the records the refusal lists, read
-// after entry and instance are set. jobLosses is the waived work in the
+// after entry and instance are set.
+//
+// When the plan says so, the pipes, sockets and symbolic links in the
+// session's job directory that its vet refuses are unlinked first. The links
+// are put back whenever the entry is kept. jobLosses is the waived work in the
 // session's job directory: a refusal after claude rm ran lists it, as gone
 // when the entry went and as possibly gone when it didn't.
 func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
@@ -1224,6 +1242,37 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		}
 	}
 
+	// The pipes, sockets and links the check found clearable go right before
+	// claude rm, whose own vet refuses any of them. Unless claude rm removes
+	// the entry, the links go back: one that a scratch clone tracks would
+	// otherwise read as deleted there, which is unpushed work next time.
+	var cleared *removal.ClearedJobDir
+	if p.clearJobDir {
+		var clearErr error
+		cleared, clearErr = cleanupClearJobDir(ctx, c.SessionID, c.ShortID)
+		defer cleared.Close()
+		if clearErr != nil {
+			cause := clearErr.Error()
+			if ve := (*removal.VetError)(nil); errors.As(clearErr, &ve) {
+				cause = cleanupRmCause(clearErr, 0, nil, false)
+			}
+			detail := fmt.Sprintf("cleanup stopped before Claude Code's removal of session %s: %s, so it didn't run", c.ShortID, cause)
+			if put := cleared.PutBack(); put != "" {
+				detail += "; " + put
+			}
+			notBack, journalErr := aside.restore()
+			switch {
+			case len(notBack) > 0:
+				detail += fmt.Sprintf(". Some worktrees couldn't be put back: %s. The journal %s lists them; rename each back by hand, or run niwa cleanup again to put them back", asidePairsText(notBack), asideShow(aside.journal))
+			case journalErr != nil:
+				detail += fmt.Sprintf(". Every worktree is back in place, but the journal %s couldn't be removed. Delete it, then run niwa cleanup again", asideShow(aside.journal))
+			default:
+				detail += fmt.Sprintf(". Nothing else was removed. Run niwa cleanup %s again to retry", c.ShortID)
+			}
+			return refuse(detail)
+		}
+	}
+
 	_, rmErr := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
 	// A worker can leave read-only directories in its job directory (a Go
 	// module cache, a copied plugin cache), and claude rm then can't delete
@@ -1239,6 +1288,12 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 			_, rmErr = removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
 		}
 	}
+	putBack := ""
+	if rmErr != nil {
+		if putBack = cleared.PutBack(); putBack != "" {
+			putBack = ". In its job directory, " + putBack
+		}
+	}
 	notBack, journalErr := aside.restore()
 	if rmErr == nil {
 		entry.Outcome = cleanupRemoved
@@ -1250,13 +1305,14 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		failed := instance
 		if rmErr != nil {
 			failed = entry
-			reason = fmt.Sprintf("Claude Code's removal of session %s kept its entry, and %s", c.ShortID, reason)
+			reason = fmt.Sprintf("Claude Code's removal of session %s kept its entry, and %s", c.ShortID, reason) + putBack
 		}
 		failed.Outcome, failed.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", failed.Name, reason))
 	case journalErr != nil:
 		reason := fmt.Sprintf("every worktree is back in place after Claude Code's removal of session %s, but the journal %s couldn't be removed, so nothing else was removed. Delete it, then run niwa cleanup again", c.ShortID, asideShow(aside.journal))
 		if rmErr != nil {
+			reason += putBack
 			entry.Outcome, entry.Reason = cleanupFailed, reason
 		}
 		return refuse(reason)
@@ -1270,7 +1326,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		} else {
 			reason += ". " + cleanupRmCause(rmErr, made, writableErr, cleanupJobDirThere(ctx, c.SessionID))
 		}
-		reason += fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
+		reason += putBack + fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
 		entry.Outcome, entry.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", entry.Name, reason))
 	}
@@ -1294,6 +1350,20 @@ func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
 	return removal.OwnerWritableJobDir(ctx, cc.jobsRoot, cc.home, id, rmID)
 }
 
+// cleanupClearJobDir unlinks the pipes, sockets and links under tmp/ in
+// session id's job directory (removal.ClearJobDir). The result holds what was
+// unlinked, with an error too; it is nil when nothing could have been.
+func cleanupClearJobDir(ctx context.Context, id, rmID string) (*removal.ClearedJobDir, error) {
+	cc := claudeCallsFrom(ctx)
+	if cc == nil {
+		return nil, errors.New("the jobs root isn't known")
+	}
+	if cc.jobsErr != nil {
+		return nil, cc.jobsErr
+	}
+	return removal.ClearJobDir(ctx, cc.jobsRoot, cc.home, id, rmID, claudeVetTimeout)
+}
+
 // maxCleanupRmCauseBytes bounds the owner-writable pass's error a cleanup
 // refusal quotes.
 const maxCleanupRmCauseBytes = 400
@@ -1311,10 +1381,8 @@ func cleanupRmCause(rmErr error, made int, writableErr error, jobDirThere bool) 
 	var ve *removal.VetError
 	if errors.As(rmErr, &ve) {
 		cause := "niwa's check of its job directory refused it, so the removal didn't run: " + removal.ScrubEvidence(ve.Reason, maxCleanupRmCauseBytes)
-		if ve.Remedy != "" {
-			cause += ". " + strings.TrimSuffix(removal.ScrubEvidence(ve.Remedy, maxCleanupRmCauseBytes), ".")
-		}
-		return cause
+		// The way out isn't bounded: it lists every entry the vet refused.
+		return cause + strings.TrimSuffix(vetRemedy(ve), ".")
 	}
 	var rr *claudeRemovalRefusal
 	if errors.As(rmErr, &rr) {
