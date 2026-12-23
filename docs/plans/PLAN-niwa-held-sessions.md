@@ -6,7 +6,8 @@ split_mode_source: intent
 split_rationale: |
   Incremental Value. After step 1 a session open in another program can no
   longer lose its folder or gain a second conversation through anything niwa
-  does by itself, and the listing says who has it. That is worth having before
+  does by itself, apart from one watch pass (tsukumogami/niwa#1713) and the
+  session-start hook (tsukumogami/niwa#1715), and the listing says who has it. That is worth having before
   the removals a person asks for change (step 2) and before stop tells the
   truth about such a session (step 3). Steps 2 and 3 are each useful without
   the other.
@@ -71,9 +72,9 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 
 ## Steps
 
-### Step 1: a session another program has open survives everything niwa does by itself, and the listing says who has it
+### Step 1: a session another program has open survives the passes niwa runs by itself, and the listing says who has it
 
-**Goal**: A stopped session that another program or a plain terminal has open keeps its folder, its worktrees and its conversation through every niwa pass nobody asked for, and `niwa sessions` shows it as `open-elsewhere`. This crosses Claude Code's process records, the new read, the listing, the removal pass and the wake path, on one held session, one undecided session and a free twin of each. Its wiring starts after tsukumogami/niwa#1653 is merged and a person has done Check A from the design.
+**Goal**: A stopped session that another program or a plain terminal has open keeps its folder, its worktrees and its conversation through every niwa pass nobody asked for, except the unfinished decision in tsukumogami/niwa#1713 and the session-start hook in tsukumogami/niwa#1715, and `niwa sessions` shows it as `open-elsewhere`. This crosses Claude Code's process records, the new read, the listing, the removal pass and the wake path, on one held session, one undecided session and a free twin of each. Its wiring starts after tsukumogami/niwa#1653 is merged and a person has done Check A from the design.
 
 **Acceptance Criteria**:
 
@@ -95,7 +96,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 - [ ] After the holder ends, each of these commands gives the result it gives a session that was never held (AC30).
 - [ ] The benchmark of one read with 50 live and 500 ended records reports a median under 50 ms, a reap over 50 finished sessions makes one read plus one for each removal, a wake pass makes one read plus at most four for each attempt to wake a session, and `niwa sessions` starts no program when every live record can be used (AC31, AC32).
 - [ ] The tests of the read pass on macOS and Linux in CI with no API key set, and the build for other systems answers `unknown` when job entries exist (AC33).
-- [ ] The new guide `docs/guides/held-sessions.md` tells a reader what each of these commands does with such a session and which holders niwa can't see. For someone writing a program, it says that a missing `open_elsewhere` isn't "no", that `holder` can be missing on a `yes`, and which holder is named when there are two. It says that one unusable record can stop every cleanup and wake on the machine, and how to clear it. It also says that `niwa retire` on a held session leaves its mark until step 2.
+- [ ] The new guide `docs/guides/held-sessions.md` tells a reader what each of these commands does with such a session and which holders niwa can't see. For someone writing a program, it says that a missing `open_elsewhere` isn't "no", that `holder` can be missing on a `yes`, and which holder is named when there are two. It says that one unusable record can stop every cleanup and wake on the machine, and how to clear it. It also says that until step 2 `niwa retire` on a held session leaves its mark and runs the on-reap command, so a cleanup after release removes the session unless it had a turn after the mark.
 
 **Check**: Run `make test-functional-critical` with a new `@critical` scenario. It stops two sessions, and a stand-in holder that works outside both instances opens the first. `niwa sessions` prints an `open-elsewhere` line with the stand-in's process id for the first session only. `niwa retask` on the first refuses with `open-elsewhere` and that process id, and the stand-in for Claude Code records no launch. The same retask on the second is delivered. The scenario then stops the second again and deletes both job entries. `niwa reap` removes the second session's folder and leaves the first one's, with `open-elsewhere` as the reason. End the holder, and the next `niwa reap` removes the first folder too. Before the release, a person does Check C from the design on a Mac.
 
@@ -115,7 +116,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 - [ ] After `niwa retire` refuses a held or an undecided session, the hold ends and `niwa reap` runs: the instance is still there, and a free session retired earlier is removed by that reap. The same holds when the holder appears after retire wrote its mark, and no on-reap command runs then (AC17).
 - [ ] With the holder working outside the instance, `niwa destroy --force` and `niwa reset --force` each refuse a held session, its folder remains and the holder's process is still running afterwards. Both go ahead on a free twin (AC18).
 - [ ] On an undecided session the two forced commands go ahead when no process works in the folder. They refuse when one does, and when processes can't be listed (AC19).
-- [ ] On a session answered not held, the two forced commands refuse while a live Claude Code process with another conversation works in the folder, and that process is still running afterwards. Both go ahead once nothing works there. When processes can't be listed and the session is free, destroy warns and goes ahead, and reset refuses as today. Both refuse when a process in the folder has no record and can't be read, and both go ahead when only a registered helper or another program that isn't Claude Code works there. A forced destroy of niwa's own running session with no holder goes ahead as today (AC20).
+- [ ] On a session answered not held, the two forced commands refuse while a live Claude Code process with another conversation works in the folder, and that process is still running afterwards. Both go ahead once nothing works there. When processes can't be listed and the session is free, destroy warns and goes ahead, and reset refuses as today. Both refuse when a background session that isn't mapped to this instance works in the folder, and when a process there has no record and can't be read, and both go ahead when only a registered helper or another program that isn't Claude Code works there. A forced destroy of niwa's own running session with no holder goes ahead as today (AC20).
 - [ ] When a forced command goes ahead on an undecided session, standard error names the session, the cause and the remaining risk before anything is deleted, even when the first delete then fails. A free session prints nothing of the kind (AC34).
 - [ ] Each refusal says in its text whether force gets past it. In JSON, `force_overrides` is true only when the same command with `--force` would then go ahead (AC29).
 - [ ] After the holder ends, each command gives the result it gives a session that was never held (AC30).
@@ -169,7 +170,7 @@ Each result the work is for, and where it's met:
 | The passes and `niwa watch discard` keep the folder and worktrees | R10 | AC14, AC15, AC16 | 1 |
 | Retask and resume start no copy | R14 | AC22, AC23 | 1 |
 | A grant change applies and its notice waits | R15 | AC24 | 1 |
-| Nothing niwa does by itself touches the session | R16 | AC25, AC26 | 1 |
+| Nothing else niwa does by itself touches the session, apart from tsukumogami/niwa#1713 and tsukumogami/niwa#1715 | R16 | AC25, AC26 | 1 |
 | A wait stays unspent, and a decision stays with its parent | R17, R18 | AC27, AC28 | 1 |
 | The read is cheap, and tested on macOS and Linux without an API key | R20, R21, R23 | AC31, AC32, AC33 | 1 |
 | Destroy, reset, cleanup and retire keep the folder | R10, R11 | AC14, AC16, AC17 | 2 |

@@ -180,8 +180,9 @@ People who move between niwa and a desktop program are affected now.
   which session it couldn't decide and why, and that a program working outside the
   folder may still have the session open. The guide says the same. Whatever the
   answer, when niwa can list processes, force doesn't delete a folder where a live
-  Claude Code process works that isn't one of niwa's background sessions, or a process
-  niwa can't identify. When it can't, and the answer is not held, both commands do what they do today, and a
+  Claude Code process works that isn't niwa's own session for that instance, or a process
+  niwa can't identify. When it can't, and the answer is not held, both commands do what
+  they do today, and a
   destroy that goes ahead warns.
 - **R13. Stop.** `niwa stop` on a held session refuses and changes nothing. On a
   stopped but undecided session it succeeds as today and says it can't tell
@@ -211,8 +212,9 @@ People who move between niwa and a desktop program are affected now.
 - **R24. `niwa watch decide`, `niwa watch open` and an unfinished decision.**
   `niwa watch decide` ends every process that uses the review's folder or its koto
   store. On a held or undecided session it refuses, ends nothing and records no
-  decision. It asks again after it has stopped niwa's own session and before it ends
-  each round of processes. `niwa watch open` refuses to attach to a held or undecided
+  decision. It asks again once niwa's own worker has exited, before it ends each round of
+  processes, and before it records anything when no process is left. A holder's process
+  is never ended. `niwa watch open` refuses to attach to a held or undecided
   session, and asks again right before it attaches. When a document session's koto store
   holds a decision that niwa's record doesn't have yet, a `niwa watch` pass leaves the
   live store of a held or undecided session in place. All three are changed separately
@@ -245,7 +247,9 @@ People who move between niwa and a desktop program are affected now.
 
 - **R20. Cost.** One command or pass reads the source once for all its sessions,
   once more for each removal in a reap, at most twice more for any other removal or
-  a trim, and at most four times more for each attempt to wake a session. With 50
+  a trim, and at most four times more for each attempt to wake a session. `niwa watch
+  open` reads once more before it attaches, and `niwa watch decide` once more before
+  each round of processes it ends and before it records. With 50
   live sessions and 500 records of ended processes, the median read takes under 50 ms on niwa's CI machines.
   `niwa sessions` never runs `claude` for the read, and runs no program at all
   unless a live process's record is damaged and names no session.
@@ -271,6 +275,7 @@ decided.
   reason `open-elsewhere`, and the holder's process id, kind, entry point, start
   time and starting program, for a host program's record and for a terminal's.
   With one of those parts unreadable, it leaves that part out and keeps the rest.
+  With two holders it names the one that started first.
   (R1, R2, R3, R6, R8)
 - [ ] **AC2.** AC1's state is the same when the session's job entry has been
   deleted, and when the holder works outside the instance. (R2)
@@ -286,7 +291,9 @@ decided.
 - [ ] **AC6.** A live process's record that names no session makes only instance
   A's session `unknown` when the process works in A, and the sessions of both A
   and B when it works outside both, and when its folder can't be read. Once the
-  process ends, both are `no`. (R5)
+  process ends, both are `no`. A `.json` file whose name isn't a process id makes only
+  the session it names `unknown`, and every Claude Code session when it names none. Once
+  it's gone, they are `no`. (R5)
 - [ ] **AC7.** A record whose process id now belongs to a different process is
   ignored when the record is older than that process. When the record is newer, or
   the system can't say when the process started, the state is `unknown`. (R4, R5)
@@ -333,7 +340,8 @@ decided.
   another conversation works in the folder, and neither ends it. When processes
   can't be listed and the session is free, destroy warns and goes ahead, and reset
   refuses as it does today. Both refuse when niwa can't tell what a process working in
-  the folder is, and both go ahead when only an ordinary program works there. (R12)
+  the folder is, and when a background session niwa didn't make works there. Both go
+  ahead when only an ordinary program works there. (R12)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
   names the session, the cause and the risk, and that output is there even when the
   first delete then fails. On a free session nothing of the kind is printed. The
@@ -386,8 +394,11 @@ decided.
 - [ ] **AC35.** Checked by the separate change R24 names: in both states, `niwa watch
   decide` leaves every process in the folder running and records no decision, `niwa
   watch open` attaches nothing, and a `niwa watch` pass leaves the live store in
-  place when it finds a decision its record doesn't have. When the holder appears after decide has stopped niwa's session, no
-  process is ended. Each acts on a free twin. (R24)
+  place when it finds a decision its record doesn't have. When the holder appears after
+  decide has stopped niwa's session, no process is ended, and when it appears between two
+  rounds, no further one is. A holder that works outside the folder, and appears after the
+  stop, leaves no decision recorded. When it appears after open's first check, nothing is
+  attached. Each acts on a free twin. (R24)
 
 ### Quality
 
@@ -419,7 +430,8 @@ decided.
   nothing in niwa records one today, so it always refuses before it starts anything.
   Whoever makes it work has to ask this read first.
 - **niwa's own running sessions under `niwa destroy --force`.** What force does to
-  them is unchanged.
+  them is unchanged, except that a terminal attached to one and working in its folder now
+  makes force refuse.
 - **Another machine's holder**, and agents other than Claude Code.
 
 ## Known Limitations
