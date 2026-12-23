@@ -221,7 +221,8 @@ func TestApplyPrewarm_SkippedRecordsNothing(t *testing.T) {
 
 // An apply that can't save its state, and one stopped during the pre-warm,
 // leave the record as it was. It no longer matches the file, so the instance
-// is kept until an apply finishes.
+// is kept. The next apply that finishes frees it when the file is exactly as
+// generated, as it is here.
 func TestApplyPrewarm_AFailedOrStoppedApplyRecordsNothing(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		name := "failed"

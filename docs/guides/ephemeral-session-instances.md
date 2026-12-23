@@ -458,15 +458,16 @@ declares is taken from the run itself, never from a file in the instance.
 A setting of anyone else's that is still in the file keeps the instance,
 whether it was written before the pre-warm or while it ran. An edit can be
 recorded when it leaves the same settings (other spacing or key order), or
-when nothing of it is left because the file ended exactly as the workspace
-declares it.
+when nothing of it is left: the pre-warm wrote over it, or it only took out
+an entry the workspace doesn't declare and left exactly the declared ones.
 
 The record is saved with the rest of the apply, so an apply that fails or is
 stopped before that records nothing. The next one that finishes records the
-file if the second case holds. When the record is gone, these keep the
-instance, and `niwa apply` doesn't free it:
+file if the second case holds. When the record is gone, any of these in the
+file keeps the instance, and `niwa apply` doesn't free it:
 
 - a plugin or marketplace the workspace no longer declares;
+- an old ref on a marketplace the workspace now declares without one;
 - a marketplace that is served from a clone inside the instance rather than
   from the workspace's managed copy, since a session could have changed the
   name it gives itself.

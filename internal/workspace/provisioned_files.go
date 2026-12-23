@@ -239,8 +239,8 @@ func readProvisionedFile(path string) (data []byte, st *FileStat, ok bool, err e
 // A setting of anyone else's that is still in the file fails both, whether it
 // was written before the pre-warm or while it ran. What can pass is a write
 // that leaves the same settings (other spacing or key order), and one whose
-// effect is gone: the file ends exactly as generated because the pre-warm
-// wrote over it, or because it only took a leftover out.
+// effect is gone, because the pre-warm wrote over it or because it only took
+// a leftover out and the file ends exactly as generated.
 //
 // Any other changed file (changed by a session, a person or a setup script
 // that ran again) or one replaced by a link loses the record, and the
