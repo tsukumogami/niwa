@@ -3380,10 +3380,8 @@ would settle a point for a session niwa never dispatched.
 
 These are the reference checks. niwa's CI extracts this block from this
 guide and runs it inside a stub gate against real `show` and `decide`
-output and against every failure, whenever the existing Test job runs. That
-job's path filter doesn't start it for a change that touches only docs, so an
-edit to this guide alone isn't checked until a change to code or tests runs
-the job. Copy the block as it is:
+output and against every failure, whenever the existing Test job runs, which a
+pull request that edits only this guide starts too. Copy the block as it is:
 
 ```bash
 # Reference checks for a dispatch's grant. Each function returns and none
