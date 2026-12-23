@@ -617,9 +617,9 @@ goes for a session that was already stopped too.
 
 A `concurrency` refusal means another niwa command was acting on the session
 and nothing was stopped: run the command again once that is over. A
-`state-unknown` refusal whose `detail` says the session is down and its stop
-note couldn't be written means the stop took effect and may not hold: run
-`niwa stop` again.
+`state-unknown` refusal whose `detail` says the session is down, or still
+ending, and its stop note couldn't be written means niwa may still wake the
+session: run `niwa stop` again.
 
 `niwa stop` stops a session whatever it's doing, including one in the middle
 of a turn, one waiting for an answer and one with a terminal attached, which

@@ -19,19 +19,20 @@ import (
 
 // The words a standing stop refuses with. Like retaskNoticeDelivered they
 // aren't among retask's published state words (retaskStateWords): niwa retask
-// itself is never refused with one. The wake pass's hold reasons and the
-// observer's decision reasons spell them the same.
+// itself is never refused with one. They are defined from the observer's
+// decision reasons, which the observer checks for by name before it drops an
+// owed wake. The wake pass maps each to its own hold reason, spelled the same.
 const (
 	// retaskStoppedOnPurpose is a session niwa stop stopped, with nothing
 	// since that releases it.
-	retaskStoppedOnPurpose = "stopped-on-purpose"
+	retaskStoppedOnPurpose = string(observe.WhyStoppedOnPurpose)
 	// retaskReleaseUnknown is a session niwa stop stopped, with something
 	// since that niwa can't tell from a deliberate wake, or whose transcript
 	// or ledger can't be read.
-	retaskReleaseUnknown = "release-unknown"
+	retaskReleaseUnknown = string(observe.WhyReleaseUnknown)
 	// retaskStopNoteUnreadable is a session whose stop note is there and
 	// can't be read, so whether niwa stop wrote it is unknown.
-	retaskStopNoteUnreadable = "stop-note-unreadable"
+	retaskStopNoteUnreadable = string(observe.WhyStopNoteUnreadable)
 )
 
 // standingStopWord reports whether word is one of the three words above.
