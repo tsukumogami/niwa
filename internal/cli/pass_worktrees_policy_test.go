@@ -47,3 +47,26 @@ func TestPass_JudgesEachUnitsWorktreesOnItsOwnPolicy(t *testing.T) {
 		t.Errorf("unit with none judged with %#v (seen %t); want an empty non-nil slice", got, ok)
 	}
 }
+
+// TestVerdictPass_WalksEachUnitForWorktreesOnce checks the verdict-only
+// question names a unit's worktrees to the rule from the walk its scan made,
+// and doesn't walk the whole instance again for them.
+func TestVerdictPass_WalksEachUnitForWorktreesOnce(t *testing.T) {
+	f := newPassFixture(t)
+	var mu sync.Mutex
+	walks := map[string]int{}
+	prev := findWorktreesFunc
+	findWorktreesFunc = func(ctx context.Context, instance string) []removal.Worktree {
+		mu.Lock()
+		walks[instance]++
+		mu.Unlock()
+		return prev(ctx, instance)
+	}
+	t.Cleanup(func() { findWorktreesFunc = prev })
+
+	runVerdictPass(t, f, "")
+
+	if n := walks[f.inst]; n != 1 {
+		t.Errorf("the instance was walked for its worktrees %d times; want 1", n)
+	}
+}

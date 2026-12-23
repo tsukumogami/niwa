@@ -763,6 +763,16 @@ pair of its own: it moves with the worktree holding it. It is scanned for
 unpushed work like any other worktree, before anything is removed, and
 removed before the worktree holding it.
 
+A named pipe, a socket or a symbolic link the check doesn't accept, under
+`tmp/` in the session's job directory, doesn't fail the check when nothing else
+there does. Cleanup unlinks each one itself right before `claude rm`, after the
+worktrees are moved aside, without opening it or following it, and checks the
+directory again until nothing is left to unlink. When one can't be unlinked, or
+the check then finds something cleanup doesn't clear, `claude rm` doesn't run
+and cleanup refuses with `cleanup-incomplete`. Then, and whenever `claude rm`
+keeps the entry, each link goes back as it was. A pipe or a socket doesn't. The
+`detail` names what was cleared, what couldn't be, and what was put back.
+
 When `claude rm` keeps the entry, the worktrees stay aside while cleanup tries
 once more. It vets the session's job directory again, the same vet as before
 the first call, so the directory is the session's own and the one `claude rm`
@@ -2513,7 +2523,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `release-not-authorized` | release add | The release authorizer refused the caller before the forge was asked; nothing was recorded |
 | `release-inside-instance` | release add, release withdraw | release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed |
 | `release-unwritten` | release add, release withdraw | The instance's release file couldn't be written; the releases it held before are as they were |
-| `release-api-url-invalid` | release add | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, `--unchecked` or not |
+| `release-api-url-invalid` | release add | `NIWA_GITHUB_API_URL` is set but isn't an https URL naming a host, free of a user, a password, a query, a fragment and control, format and line-separator characters, so release add won't send the GitHub token there; the forge wasn't asked and nothing was recorded, `--unchecked` or not |
 | `removal-record-unwritten` | destroy, cleanup, worktree destroy | The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch |
 
 From `watch decide`, `busy` means a watcher pass held the workspace's watch

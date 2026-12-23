@@ -413,6 +413,95 @@ hook's teardowns, `niwa worktree destroy` and `niwa apply`'s check that a clone
 registers a worktree still run bare `git`, with the repository's own
 configuration and hooks.
 
+### Leftover remote-tracking refs
+
+A clone that fetched somebody else's branch keeps its copy
+(`refs/remotes/origin/their-branch`) after that branch is merged and deleted
+from the remote. When the merge was a squash, no remote holds those commits
+any more. The removal rule lets such a ref go when the clone's own logs show
+it was only ever fetched. All of these must hold:
+
+- The ref is under a remote niwa checks pushes against, every such remote
+  answered, and nothing failed while reading the repository.
+- The clone keeps reflogs, as your git configuration and the clone's resolve
+  `core.logAllRefUpdates`, in the clone and in each of its worktrees, and its
+  refs are stored as files.
+- The clone is less than 30 days old, by the `git clone` line its log of
+  `HEAD` starts with, no `gc.reflogExpire` or `gc.reflogExpireUnreachable`
+  setting (one for some refs only included) gives anything but `never` or
+  `false`, and the logs of every `HEAD` and local branch have no gap. No line
+  niwa reads is dated before the `git clone` line or in the future. By default git drops no
+  line dated under 30 days ago, which holds only when those dates are honest:
+  a backdated clock or `GIT_COMMITTER_DATE` makes a new line old.
+- That `git clone` line names the remote's own URL. A clone of a local
+  directory has that directory's unpushed branches as its remote-tracking
+  refs, whatever its remote is set to afterwards.
+- The clone's configuration, yours included, has exactly one remote with one
+  URL, and no `url.<base>.insteadOf` or `pushInsteadOf` at all. A log line
+  doesn't say where the remote was at the time.
+- The ref has no log, as a ref that came with the clone has none, or its log
+  is whole and holds only fetches and pulls from that remote, run with no
+  option that takes a value.
+- No commit it has beyond the remote's default branch appears in the log of a
+  `HEAD` or of a local branch.
+
+Any other ref no remote holds keeps the instance, and the evidence says why
+after the ref's name:
+
+```text
+repository check: tools/app: commits the clone URL does not show: refs/remotes/origin/my-branch (this clone pushed it)
+```
+
+"this clone pushed it", "it holds a commit this clone made or checked out",
+"its log shows an update that isn't a fetch from its remote" and "this clone
+was made from another URL than its remote's" may be real work: look at the ref
+before letting it go. The other reasons say niwa couldn't
+tell.
+
+These refs keep the instance even when they are only leftovers:
+
+| The leftover | The reason shown | What lifts it |
+|---|---|---|
+| Any in a clone over 30 days old. `git gc` drops log lines from 30 days on, and a dropped line can leave no trace | "this clone is over 30 days old, so git may have dropped lines from its logs", or that old lines or the log of `HEAD` are missing once lines have gone | Delete the ref |
+| Any in a clone with a reflog expiry set | "git is set to expire this clone's logs on its own schedule" | Delete the ref |
+| A branch somebody checked out in the clone | "it holds a commit this clone made or checked out" | Delete the ref |
+| A ref that came with the clone and was fetched again since | "old lines are missing from its log" | Delete the ref |
+| Any in a clone whose remote's URL was changed since, from https to ssh or after the repository moved | "this clone was made from another URL than its remote's" | Delete the ref |
+| Any while an `insteadOf` or `pushInsteadOf` is set, in your configuration or the clone's, whether or not it matches the remote | "git is set to rewrite remote URLs" | Delete the ref |
+| Any in a clone with a second remote, a second URL or a push URL | "this clone has more than one remote or remote URL" | Delete the ref |
+| One fetched with an option that takes a value, such as `--depth 1`, with `--multiple`, or with short options run together, such as `-pq` | "its log shows an update that isn't a fetch from its remote" | Delete the ref |
+| Any in a clone whose logs hold a line dated before the clone or in the future, as `GIT_COMMITTER_DATE` or a wrong clock can leave | "this clone's logs hold a line with a date that can't be right", or "its log holds" one for the ref's own | Delete the ref |
+
+Once you've looked, `git branch -d -r origin/my-branch` in the clone deletes
+that one ref. `niwa destroy --force` lets everything the instance holds go.
+
+Some work gets past this check. In these cases the commit was on the remote, so
+it's lost only when its branch there was deleted without being merged:
+
+- A commit made in a worktree that has since been removed, pushed by URL and
+  then fetched back, with a git that doesn't log such a push on the ref. Git
+  2.54 doesn't; git 2.56 does, and the ref keeps.
+- A commit pushed from such a worktree while reflogs were turned off, and not
+  fetched since.
+
+In these the commit may never have been on the remote, so the ref niwa lets go
+may be the only copy:
+
+- A commit pushed from a worktree that has since been removed, or fetched,
+  while the remote was somewhere else: a redirect for that one command
+  (`git -c url.<base>.insteadOf=...` or the environment), or a URL, an
+  `insteadOf` or a second remote that was configured and then taken out. The
+  log names only the remote.
+- Work whose log lines were written with an old date, under a backdated clock
+  or `GIT_COMMITTER_DATE`, and that `git gc` has already dropped. A line that's
+  gone can't be seen.
+- A ref written while reflogs were turned off by something other than a push,
+  such as `git update-ref` or a fetch from a local directory.
+- A log line made to look like a fetch, by `git update-ref -m`, by
+  `GIT_REFLOG_ACTION` or by fetching from a directory whose name starts with
+  the remote's name and a space.
+- Logs somebody edited or expired by hand.
+
 ### The liveness rule
 
 A Claude Code session is **live** as long as its job entry at
@@ -1295,20 +1384,39 @@ owned by root and not writable by group or others. Anything else outside,
 at the job directory itself, at the jobs
 root or on any directory on the way to it is always refused. A scratch clone
 of a repository that tracks links is the usual case: one whose links all
-point at its own files passes. `--force` doesn't skip the check. When
-`niwa destroy` or a worker's cleanup refuses on a link, it names the way out.
-For a link inside the job directory: remove what holds it (the scratch clone,
-say) and run the command again, or check where the link points, then run
-`niwa destroy --keep-session` and
-`claude rm <id>` yourself. For a job directory reached through a link: run
+point at its own files passes. `--force` doesn't skip the check. A named pipe,
+a socket, a device and an entry on another filesystem are refused too.
+
+One refusal lists every entry that blocks, up to 100 of them, each with what
+clears it:
+
+- A pipe, a socket or a refused link under the job directory's `tmp/`, where a
+  worker keeps its scratch files: `niwa cleanup <id>`, which unlinks it itself
+  once every other check has passed, with no flag. It never opens the entry or
+  follows a link, so what a link points to isn't touched. A link a scratch
+  clone holds untracked is unpushed work like any other, and needs
+  `--discard-unpushed`. `niwa destroy` and a reap clear nothing. `niwa cleanup`
+  doesn't take a review's session, so `niwa watch discard` names an `rm`
+  instead.
+- The same entries anywhere else in the job directory, and `tmp` itself when it
+  is a link: an `rm` of that entry, which removes a link and not what it points
+  to.
+- A device or a file of an unknown type: look at what it is, then `rm` it.
+- Another filesystem: `umount` it.
+
+A path that doesn't show as it is in a terminal gets no command to paste; the
+characters that don't show are written as code points instead. For a job
+directory reached through a link: run
 `niwa destroy --keep-session`, check where the link points, then run
 `claude rm <id>` yourself. The way out is printed after the failure's text,
 never cut off by the bound on it. A reap makes the same check for a unit
 marked over, and a refusal keeps the unit. A reap of an unmarked unit runs no
 `claude rm`, so it makes no such check.
-`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why, and
+`docs/decisions/DECISION-jobdir-vet-links-2026-12-03.md` records why,
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
-the system-binary shims.
+the system-binary shims, and
+`docs/decisions/DECISION-jobdir-cleanup-clears-2026-12-22.md` records what
+cleanup clears.
 
 **The worktrees inside the instance.** Before the flip, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's

@@ -69,8 +69,8 @@ func TestVariableBeforeAStatThatAssignsIsUnknown(t *testing.T) {
 		`a() { stat -[A] X f; }; a`,
 		`a() { stat -L? X f; }; a`,
 		`a() { stat [-]A X f; }; a`,
-		// A word that isn't all known may expand to none, and the options
-		// after it are read then.
+		// Most words that aren't all literal may expand to none in zsh, and
+		// the options after one are read then. The gate doesn't tell which.
 		`stat -c*(N) -A X f`,
 		`stat -c*(N) -H X f`,
 		`stat src/*(N) -A X f`,
