@@ -690,7 +690,7 @@ func TestQuestionItemsClassifyForgeAndScanLosses(t *testing.T) {
 		{Kind: workspace.LossUnverified, Detail: "branch b: the forge didn't answer"},
 		{Kind: workspace.LossUntracked, Detail: "1 untracked file"},
 	}}}}
-	items := newHandRefusal("inst", scan, removal.Verdict{}).questionItems()
+	items := questionItems(scan, nil)
 	var forge, scanItems, couldNot int
 	for _, c := range items {
 		switch c.Name {

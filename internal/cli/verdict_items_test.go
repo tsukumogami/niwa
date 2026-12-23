@@ -65,17 +65,14 @@ func TestEveryLossKindIsADocumentedVerdictItemKind(t *testing.T) {
 // landing, or one that couldn't be verified) is an item of a forge check in
 // the document the printer writes.
 func TestVerdictsDocumentCarriesForgeItems(t *testing.T) {
-	r := &handRefusal{
-		name: "test-ws-kept",
-		scan: workspace.InstanceScan{Repos: []workspace.RepoScan{{
-			Name: "tools/app",
-			Losses: []workspace.Loss{
-				{Kind: workspace.LossUnlanded, Branch: "merged-pr", Detail: "its pull request merged"},
-				{Kind: workspace.LossUnverified, Branch: "unknown-pr", Detail: "the forge couldn't be asked"},
-			},
-		}}},
-	}
-	u := unitVerdict{Name: "test-ws-kept", Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: r.questionItems()}}
+	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{
+		Name: "tools/app",
+		Losses: []workspace.Loss{
+			{Kind: workspace.LossUnlanded, Branch: "merged-pr", Detail: "its pull request merged"},
+			{Kind: workspace.LossUnverified, Branch: "unknown-pr", Detail: "the forge couldn't be asked"},
+		},
+	}}}
+	u := unitVerdict{Name: "test-ws-kept", Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: questionItems(scan, nil)}}
 	var out bytes.Buffer
 	if err := printVerdictsJSON(&out, []unitVerdict{u}); err != nil {
 		t.Fatal(err)

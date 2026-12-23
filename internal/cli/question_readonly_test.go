@@ -393,8 +393,7 @@ func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 	if res.err != nil {
 		t.Fatalf("the scan failed as a whole: %v", res.err)
 	}
-	items := newHandRefusal(filepath.Base(instanceDir), res.scan, removal.Verdict{}).
-		withWorktrees(res.findings, res.judging.listed).questionItems()
+	items := questionItems(res.scan, res.findings)
 	found := false
 	for _, c := range items {
 		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "scratch") {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -50,15 +49,15 @@ import (
 // (could-not-check). The answer is the items' answer together, held beating
 // could-not-check, and removed when there are none.
 
-// questionItems is the named items an instance's refusal holds beyond the
-// rule's own checks: what the scan found in its repositories and what the
+// questionItems is the named items an instance's scan holds beyond the rule's
+// own checks: what the scan found in its repositories and what the
 // linked-worktree scan found. A loss about a branch's forge state (a pull
 // request that merged or closed without its commits landing, or one niwa
 // couldn't verify) is a forge item; the rest is a scan item.
-func (r *handRefusal) questionItems() []removal.Check {
+func questionItems(found workspace.InstanceScan, worktrees []workspace.RepoScan) []removal.Check {
 	var items []removal.Check
 	scrub := func(s string) string { return removal.ScrubEvidence(s, verdictEvidenceMax) }
-	for _, repo := range r.scan.Repos {
+	for _, repo := range found.Repos {
 		if repo.Skipped != "" {
 			items = append(items, removal.Check{
 				Name:     removal.CheckScan,
@@ -92,7 +91,7 @@ func (r *handRefusal) questionItems() []removal.Check {
 			})
 		}
 	}
-	for _, f := range r.worktrees {
+	for _, f := range worktrees {
 		class := removal.KeepHeld
 		if strings.HasPrefix(f.Skipped, worktreeStatusUnread) || f.Skipped == "" {
 			class = removal.KeepCouldNotCheck
@@ -237,8 +236,7 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 					Class:    removal.KeepCouldNotCheck,
 				})
 			} else if res.judging != nil {
-				scanItems = newHandRefusal(filepath.Base(dir), res.scan, removal.Verdict{}).
-					withWorktrees(res.findings, res.judging.listed).questionItems()
+				scanItems = questionItems(res.scan, res.findings)
 			}
 		})
 	}
