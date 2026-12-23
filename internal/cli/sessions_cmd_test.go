@@ -669,6 +669,9 @@ func TestSessionsReusesTheWorkspaceListingsParts(t *testing.T) {
 	if got := listing["config.Load"]; !slices.Equal(got, []string{engine + "/workspace.go"}) {
 		t.Errorf("the listing calls config.Load in %v, want workspace.go alone", got)
 	}
+	if got := command["config.Load"]; len(got) != 0 {
+		t.Errorf("%v calls config.Load, which is the listing's to call", got)
+	}
 	for _, calls := range []map[string][]string{command, listing} {
 		for _, name := range []string{
 			"config.Discover",

@@ -94,7 +94,7 @@ func TestSharedSeamsHaveOneOwner(t *testing.T) {
 	}
 	// The names they had in the command package, where a second definition
 	// would come back.
-	before := []string{"homeDir", "loadRegistry", "groupRegistryRoots", "dispatchLaunchSpec", "sessionState", "recordStoreRoot"}
+	before := []string{"userHomeDir", "loadRegistry", "groupRegistryRoots", "dispatchLaunchSpec", "sessionState", "recordStoreRoot"}
 	for name, owner := range owners {
 		if got := count(t, owner, name); got != 1 {
 			t.Errorf("%s defines %s %d times, want once", owner, name, got)

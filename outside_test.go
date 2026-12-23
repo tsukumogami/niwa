@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -230,7 +231,7 @@ func TestOutsideProgramSessions(t *testing.T) {
 		// This test's own process stands for the other program.
 		p.w.ResumeOutside(t, p.w.Stopped, os.Getpid())
 		after := row(t, read(t, p.equal(t)), p.w.Stopped)
-		if before.Exists != after.Exists || before.HasInstance != after.HasInstance {
+		if !reflect.DeepEqual(before, after) {
 			t.Errorf("the session read as %+v once resumed and as %+v while stopped", after, before)
 		}
 	})

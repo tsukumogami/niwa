@@ -30,7 +30,7 @@ var documentOnly = map[string]string{
 	"sessions.mode.attribution.kind":     "repeats what ModeSetBy and ModeUnverified say",
 	"sessions.mode.attribution.session":  "which session set the mode",
 	"sessions.mode.attribution.evidence": "how niwa placed whoever set the mode",
-	"sessions.mode.reason":               "the text a person gave with a change of mode",
+	"sessions.mode.reason":               "says the mode wasn't recorded at dispatch, as ModeSetBy does",
 	"sessions.mode.answered.answer":      "what the workspace's own command last said; the mode in force is Mode",
 	"sessions.mode.answered.basis":       "describes the workspace command's answer",
 	"sessions.mode.answered.holder":      "describes the workspace command's answer",
