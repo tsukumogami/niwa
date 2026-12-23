@@ -239,3 +239,59 @@ func TestGitVariantReasonSaysWhatClearsIt(t *testing.T) {
 		}
 	}
 }
+
+// A clone the walk doesn't judge, for its .git entry's letter case, is
+// missing from what the walk found, so the instance's branches and worktrees
+// can't be told: both readings fail with the variant's own reason.
+func TestReadingsFailOnAGitEntryInAnotherCase(t *testing.T) {
+	read := func(t *testing.T, f fixture) map[string]error {
+		t.Helper()
+		env := f.policy(t).Env
+		_, branches := env.ReadBranches(context.Background(), f.instance)
+		_, heads := env.ReadWorktreeHeads(context.Background(), f.instance)
+		return map[string]error{"ReadBranches": branches, "ReadWorktreeHeads": heads}
+	}
+	for _, tc := range []struct {
+		name, label string
+		// make puts the variant in the instance, given its clone.
+		make func(t *testing.T, f fixture)
+	}{
+		{"a clone's directory", "tools/app/.GIT", func(t *testing.T, f fixture) {
+			removaltest.RespellGit(t, f.clone)
+		}},
+		{"a linked worktree's file", "wt/.GIT", func(t *testing.T, f fixture) {
+			wt := filepath.Join(f.instance, "wt")
+			gitRun(t, f.clone, "worktree", "add", "-q", "--detach", wt, "origin/main")
+			removaltest.RespellGit(t, wt)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.make(t, f)
+			for fn, err := range read(t, f) {
+				if err == nil || err.Error() != gitVariantReason(tc.label) {
+					t.Errorf("%s = %v; want the error %q", fn, err, gitVariantReason(tc.label))
+				}
+			}
+		})
+	}
+	// Any other keep the walk makes leaves the readings as they were.
+	t.Run("another keep", func(t *testing.T) {
+		f := newFixture(t)
+		link := filepath.Join(f.instance, "linked", ".git")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(f.clone, ".git"), link); err != nil {
+			t.Fatal(err)
+		}
+		if w := walkUnit(context.Background(), Unit{InstancePath: f.instance}, Policy{}); len(w.keeps) == 0 {
+			t.Fatal("the walk kept on nothing, so this tests nothing")
+		}
+		for fn, err := range read(t, f) {
+			if err != nil {
+				t.Errorf("%s = %v; want no error for a keep that isn't a variant", fn, err)
+			}
+		}
+	})
+}

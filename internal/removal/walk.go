@@ -74,6 +74,9 @@ type found struct {
 	// filesystem, an external git directory, an unreadable git file, a
 	// worktree the walk didn't reach.
 	keeps []Check
+	// gitVariants are the .git entries in another letter case the walk kept
+	// on, by label.
+	gitVariants []string
 	// errs are paths the walk couldn't read, each with its error.
 	errs []Check
 	// skip holds every directory the outside checks leave to the
@@ -317,6 +320,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 		if kind == gitEntryVariant {
 			// Never judged as a repository, whatever it is: see gitentry.go.
 			w.f.keep(label, gitVariantReason(label))
+			w.f.gitVariants = append(w.f.gitVariants, label)
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
