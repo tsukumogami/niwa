@@ -82,8 +82,93 @@ it did.
 
 ## User Journeys
 
-<Phase 3 will name the concrete journeys that exercise the feature.>
+### A tool author reads a workspace from their own program
+
+Someone writing a Go tool that shows a workspace's sessions starts in an empty
+directory outside niwa's repository. They require the released niwa module,
+write a short `main` that lists the workspace's sessions and prints the
+removal verdict for one instance, and run it. No niwa binary runs. They
+compare what it prints with `niwa sessions --json` and with niwa's
+verdict-only removal read on the same machine and the answers match.
+
+### A tool author's program meets a niwa command on the same instance
+
+The same author wants their program to do work on an instance without niwa
+resuming or removing it underneath. Their program asks the library for the
+instance's lock. While `niwa resume` is holding that instance, the attempt is
+refused and the refusal names who holds the lock, so the program can say so
+and wait or stop. When nothing holds it, the program gets the lock and niwa's
+commands wait on the program in turn.
+
+### A program run by an agent asks what its caller may do
+
+An agent session runs a program built on the library. The program tells the
+library that its caller is a person, then asks what the caller may do. The
+library answers with the standing of the agent session it found itself
+running in. The program's claim changed nothing, because a value passed in
+can narrow what the library works out and can't widen it.
+
+### A niwa contributor renames an exported function
+
+A contributor opens a pull request that renames a function in one of the
+exported packages. Knowing niwa's checks build a program from outside the
+repository, they edit that program to match. A check still fails, naming the
+function and the promise it breaks, because it built the outside program as
+it stood at the last release. The contributor either keeps the old name
+working or declares the change as breaking; declared, the check passes and
+the release notes carry the break.
+
+### A niwa contributor changes a published file format
+
+A contributor changes a field niwa writes into the session-state file. If
+they give the file a version number no definition is published for, the
+release check fails and names the format and the unpublished version. If they
+keep the old version number, it fails too, as an incompatible change to a
+published version. It passes once the new version's definition is published
+and its reader takes a file of that version, which is the order a program
+reading the file needs.
 
 ## Scope Boundary
 
-<Phase 3 will record what this feature holds in and pushes out.>
+### In scope
+
+- The first set of niwa packages a Go program outside the repository can
+  import: reading a workspace's sessions and their launch records, the
+  removal verdict for an instance, the authority a session holds, and the
+  instance lock niwa's commands take.
+- The promise that comes with those packages: what a caller compiled against
+  one release can count on at the next, and which unit the promise attaches
+  to.
+- A check in niwa's own pipeline that refuses a change breaking a program
+  compiled against the last release, and the way a change is declared as
+  breaking so the release notes carry it.
+- The files that stay published formats with a version, the session-state
+  file first and the session mapping and the lineage entry among them: where
+  each version's definition is published, and the release check that compares
+  what niwa writes with it.
+- How a calling program supplies what niwa's commands take from their own
+  process today, such as the path of the niwa binary and the stream output
+  goes to.
+- How the library works out the caller's standing, and the rule that a
+  caller's own claim can only narrow it.
+- Documentation of what the promise covers and what it doesn't.
+- Every existing command printing what it printed before.
+
+### Out of scope
+
+- Telling a session another program holds from one that is gone. Through the
+  library such a session reads as gone, exactly as it does through the
+  commands today. What the first export reads is correct for niwa's own
+  sessions; a later feature owns the rest.
+- Registering a session from a host program. The first export reads and
+  locks; it doesn't let a caller create niwa's records.
+- Launching, resuming or retasking a session through the library. Those
+  flows live in niwa's command files and stay there, beyond what the first
+  export needs moved.
+- A promise to programs in other languages beyond the one they already have.
+  They use the commands and their JSON output, which stay as documented.
+- The resume table, workspace configuration and user settings as importable
+  surfaces.
+- Anything across machines. The library answers for the machine it runs on.
+- A promise about Go toolchains older than the one niwa itself builds with.
+
