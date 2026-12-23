@@ -84,7 +84,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 - [ ] A test caller asking the way tsukumogami/niwa#740 describes gets held, not held or can't tell (AC26).
 - [ ] Every refusal and kept line from these commands names the process to quit, or the cause, and says that no option overrides it. A process that doesn't run Claude Code isn't called Claude Code, and the text says to check what it is first. JSON refusals carry `open_elsewhere` and `force_overrides: false` (AC29).
 - [ ] After the holder ends, each of these commands gives the result it gives a session that was never held (AC30).
-- [ ] The benchmark of one read with 50 live and 500 ended records reports a median under 50 ms, a reap over 50 finished sessions makes one read plus one for each removal, a wake pass makes one read plus at most three for each session it wakes, and `niwa sessions` starts no program when every live record can be used (AC31, AC32).
+- [ ] The benchmark of one read with 50 live and 500 ended records reports a median under 50 ms, a reap over 50 finished sessions makes one read plus one for each removal, a wake pass makes one read plus at most four for each attempt to wake a session, and `niwa sessions` starts no program when every live record can be used (AC31, AC32).
 - [ ] The tests of the read pass on macOS and Linux in CI with no API key set, and the build for other systems answers `unknown` when job entries exist (AC33).
 - [ ] The new guide `docs/guides/held-sessions.md` tells a reader what each of these commands does with such a session and which holders niwa can't see.
 
@@ -103,7 +103,7 @@ one. They include `internal/testutil/claudestub` and, in `test/functional`,
 - [ ] Each of the five commands refuses a held and an undecided session, with the holder outside the instance and the listing's rows in either order. The instance, a worktree and a build tree in it, and the job entry remain. The same command on a free twin removes it, or makes its folder anew for reset. Each refusal has the reason word (AC14).
 - [ ] One such session makes `niwa destroy --workspace` refuse the whole workspace, and a second workspace without one is removed (AC14).
 - [ ] When a holder appears after the command's first check and before its first delete, the instance remains (AC16).
-- [ ] After `niwa retire` refuses a held or an undecided session, the hold ends and `niwa reap` runs: the instance is still there, and a free session retired earlier is removed by that reap (AC17).
+- [ ] After `niwa retire` refuses a held or an undecided session, the hold ends and `niwa reap` runs: the instance is still there, and a free session retired earlier is removed by that reap. The same holds when the holder appears after retire wrote its mark, and no on-reap command runs then (AC17).
 - [ ] With the holder working outside the instance, `niwa destroy --force` and `niwa reset --force` each refuse a held session, its folder remains and the holder's process is still running afterwards. Both go ahead on a free twin (AC18).
 - [ ] On an undecided session the two forced commands go ahead when no process works in the folder. They refuse when one does, and when processes can't be listed (AC19).
 - [ ] On a session answered not held, the two forced commands refuse while a live Claude Code process with another conversation works in the folder, and that process is still running afterwards. Both go ahead once nothing works there. When processes can't be listed and the session is free, destroy warns and goes ahead, and reset refuses as today (AC20).

@@ -228,9 +228,9 @@ People who move between niwa and a desktop program are affected now.
 ### Quality
 
 - **R20. Cost.** One command or pass reads the source once for all its sessions,
-  once more for each removal, and at most three times more for each session it
-  wakes. With 50 live sessions and 500 records
-  of ended processes, the median read takes under 50 ms on niwa's CI machines.
+  once more for each removal in a reap, at most twice more for any other removal or
+  a trim, and at most four times more for each attempt to wake a session. With 50
+  live sessions and 500 records of ended processes, the median read takes under 50 ms on niwa's CI machines.
   `niwa sessions` never runs `claude` for the read, and runs no program at all
   unless a live process's record is damaged and names no session.
 - **R21. macOS and Linux.** Both give the three answers by the same rules.
@@ -304,7 +304,8 @@ decided.
   deletes, the instance remains. (R10, R14)
 - [ ] **AC17.** After `niwa retire` refuses the session, in both states, the hold
   ends and `niwa reap` runs. The instance remains, and a free session retired
-  beforehand is removed by that same reap. (R11)
+  beforehand is removed by that same reap. The same holds when the holder appears
+  after retire wrote its mark, and then no on-reap command runs. (R11, R14)
 - [ ] **AC18.** `niwa destroy --force` and `niwa reset --force` on a held session
   refuse, the holder's process is still running afterwards, and the folder
   remains. The same forced command goes ahead on a free twin. (R12, R22)
@@ -371,7 +372,7 @@ decided.
   program when every live record can be used. (R20)
 - [ ] **AC32.** One `niwa reap` over 50 finished sessions makes one read, plus one
   for each removal. A wake pass over 10 sessions with nothing to wake makes one read,
-  and at most three more for each session it wakes. (R20)
+  and at most four more for each attempt to wake one. (R20)
 - [ ] **AC33.** AC1 to AC7 pass on macOS and on Linux in CI, with no API key set. A
   test of the code for other systems gets `unknown` when job entries exist.
   (R21, R23)
