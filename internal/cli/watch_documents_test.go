@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -398,7 +399,7 @@ func TestStageDocument_KeptInstanceIsNotStagedAgain(t *testing.T) {
 	t.Cleanup(func() { dispatchLaunch = prevLaunch })
 	// The rule keeps any instance whose sessions' facts can't be read.
 	prevFacts := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
 	t.Cleanup(func() { unitSessionFactsFunc = prevFacts })

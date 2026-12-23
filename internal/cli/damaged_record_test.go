@@ -142,7 +142,7 @@ func TestDamagedRecord_ReapKeeps(t *testing.T) {
 		writeDispatchMarkerAt(t, inst, time.Now().Add(-2*dispatchBackstopTTL))
 		damage(f.root, otherMappedID)
 
-		targets, spared, err := selectBackstopTargets(f.root, f.jobsDir, time.Now())
+		targets, spared, err := selectBackstopTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
 		if err != nil || len(targets) != 0 {
 			t.Errorf("the sweep would remove %v (%v), want could-not-check", targets, err)
 		}
@@ -172,7 +172,7 @@ func TestDamagedRecord_StopsTheLastReads(t *testing.T) {
 		}
 
 		read := func(sessionID, inst string) (removal.Liveness, string) {
-			return rereadLiveness(f.root, reapTarget{SessionID: sessionID, InstancePath: inst, Agent: "claude"}, t.TempDir(), time.Now())
+			return rereadLiveness(f.root, reapTarget{SessionID: sessionID, InstancePath: inst, Agent: "claude"}, t.TempDir(), time.Now(), idleGraceWarning)
 		}
 		l, why := read(passSessionID, f.inst)
 		if l != removal.LivenessUnreadable {

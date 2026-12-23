@@ -213,7 +213,7 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 	// facts record where there is one, and the job state and transcript
 	// times. The facts don't decide whether the unit is asked: a unit a
 	// session holds is asked all the same, and the rule keeps it after.
-	facts, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now)
+	facts, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now, a.out)
 	if !read {
 		rec.Skipped, rec.Reach = "the pass's time ran out", reachCut
 		return rec

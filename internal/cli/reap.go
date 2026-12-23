@@ -36,7 +36,12 @@ const dispatchBackstopTTL = 30 * time.Minute
 
 // reapStderr is where a reap's on-reap runs write: the command's own output
 // and their warning lines. A variable so a test can read them.
-var reapStderr io.Writer = os.Stderr
+var reapStderr io.Writer = commandStderr{}
+
+// commandStderr writes to standard error as it stands at each write.
+type commandStderr struct{}
+
+func (commandStderr) Write(p []byte) (int, error) { return os.Stderr.Write(p) }
 
 // idleGraceWarning is where the command's reads of the grace period send the
 // below-floor warning. A pointer so a test can replace it with a fresh one.
@@ -346,6 +351,18 @@ const (
 	reapVerdictsNoDocumentExit = 3
 )
 
+// runPass is passRun as niwa's commands run it: what the pass prints goes to
+// the command's own streams, unless scope names others.
+func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope passScope) (passResult, error) {
+	if scope.Out == nil {
+		scope.Out = reapStderr
+	}
+	if scope.Grace == nil {
+		scope.Grace = idleGraceWarning
+	}
+	return passRun(ctx, workspaceRoot, mode, scope)
+}
+
 // runPassFunc is the pass runReapVerdicts runs; a test swaps it to hand back
 // a pass that judged no unit. It reads session facts, so the reader guard in
 // removal_facts_test.go lists it and every caller of it by name.
@@ -589,7 +606,7 @@ func recordedSessionAnswer(reason string) string {
 // This function performs NO destruction and touches no instance directory, so
 // the selection logic is unit-testable against fixture mappings and a fixture
 // jobs tree, independent of the real destroy path.
-func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarget, []sparedInstance, error) {
+func selectReapTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]reapTarget, []sparedInstance, error) {
 	var unreadable []sparedInstance
 
 	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
@@ -643,7 +660,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// reportSparedInstances gives: this is the runtime half of a gap the
 		// capability table declares, and a declared gap nobody can observe
 		// while it is happening is only half declared.
-		verdict, reason := sessionlist.State(mapping.Agent, mapping.SessionID, jobsDir, rec.Path, now, idleGraceWarning)
+		verdict, reason := sessionlist.State(mapping.Agent, mapping.SessionID, jobsDir, rec.Path, now, grace)
 		name := mapping.InstanceName
 		if name == "" {
 			name = filepath.Base(rec.Path)
@@ -662,7 +679,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// continued. The instance goes only once every session mapped to it
 		// is gone; judging one of them alone would take a stopped session's
 		// instance while that session still exists (#534).
-		if v, r := otherMappingsState(named, mapping, jobsDir, rec.Path, now); v != sessionlist.IsGone {
+		if v, r := otherMappingsState(named, mapping, jobsDir, rec.Path, now, grace); v != sessionlist.IsGone {
 			if v == sessionlist.IsUnreadable {
 				unreadable = append(unreadable, sparedInstance{Name: name, Reason: r, Answer: clidoc.AnswerCouldNotCheck})
 			}
@@ -692,7 +709,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		if instanceHasLiveJob(jobsDir, rec.Path) {
 			continue
 		}
-		if why, recorded := instanceHasRecordedSession(rec.Path, now); recorded {
+		if why, recorded := instanceHasRecordedSession(rec.Path, now, grace); recorded {
 			if why != "" {
 				unreadable = append(unreadable, sparedInstance{Name: name, Reason: why, Answer: recordedSessionAnswer(why)})
 			}
@@ -797,13 +814,13 @@ func firstEphemeral(mappings []workspace.SessionMapping) (workspace.SessionMappi
 // unreadable with its reason when none is live and one can't be read, and
 // gone when every one is gone (or there is none). A live session decides it
 // before an unreadable one, since a live one is left alone without a word.
-func otherMappingsState(named []workspace.SessionMapping, judged workspace.SessionMapping, jobsDir, instancePath string, now time.Time) (sessionlist.Verdict, string) {
+func otherMappingsState(named []workspace.SessionMapping, judged workspace.SessionMapping, jobsDir, instancePath string, now time.Time, grace *sessionlist.GraceWarning) (sessionlist.Verdict, string) {
 	verdict, reason := sessionlist.IsGone, ""
 	for _, m := range named {
 		if m.SessionID == judged.SessionID {
 			continue
 		}
-		switch v, r := sessionlist.State(m.Agent, m.SessionID, jobsDir, instancePath, now, idleGraceWarning); v {
+		switch v, r := sessionlist.State(m.Agent, m.SessionID, jobsDir, instancePath, now, grace); v {
 		case sessionlist.IsLive:
 			return sessionlist.IsLive, ""
 		case sessionlist.IsUnreadable:
@@ -826,7 +843,7 @@ func otherMappingsState(named []workspace.SessionMapping, judged workspace.Sessi
 // Nothing is destroyed for these, since there is no instance left. A mapping
 // whose session is live or can't be read is left alone without a word: it
 // names no instance a developer could act on, and the next reap asks again.
-func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([]workspace.SessionMapping, error) {
+func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]workspace.SessionMapping, error) {
 	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
 	if err != nil {
 		return nil, fmt.Errorf("enumerating instances: %w", err)
@@ -864,7 +881,7 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 				continue
 			}
 		}
-		if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, idleGraceWarning); verdict != sessionlist.IsGone {
+		if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, grace); verdict != sessionlist.IsGone {
 			continue
 		}
 		out = append(out, m)
@@ -891,11 +908,11 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 // line saying so. An instance that came back or a session that is live again
 // is left alone without a word, as selection leaves it. The next reap asks
 // again in every case.
-func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *onReapStep) {
+func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMapping, onReap *onReapStep, out io.Writer, grace *sessionlist.GraceWarning) {
 	if m.InstancePath != "" {
 		release, err := takeInstanceLock(m.InstancePath, "reap")
 		if err != nil {
-			reportInstanceLockKept(reapStderr, m.InstancePath, err)
+			reportInstanceLockKept(out, m.InstancePath, err)
 			return
 		}
 		defer release()
@@ -904,7 +921,7 @@ func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			return
 		}
 	}
-	if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), idleGraceWarning); verdict != sessionlist.IsGone {
+	if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), grace); verdict != sessionlist.IsGone {
 		return
 	}
 	current, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)
@@ -919,7 +936,7 @@ func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			name = filepath.Base(m.InstancePath)
 		}
 		// Something found: the record differs from the one the reap read.
-		fmt.Fprintf(reapStderr, "niwa: kept %s: %s: its session record changed while the reap ran; the next reap asks again\n",
+		fmt.Fprintf(out, "niwa: kept %s: %s: its session record changed while the reap ran; the next reap asks again\n",
 			removal.ScrubEvidence(name, 80), keptWord(clidoc.AnswerHeld))
 		return
 	}
@@ -1038,7 +1055,7 @@ type backstopTarget struct {
 // so they are never touched regardless of age or mapping. This function performs
 // no destruction, so it is unit-testable against fixture instances, a fixture
 // jobs tree, and an injectable now.
-func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]backstopTarget, []sparedInstance, error) {
+func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time, grace *sessionlist.GraceWarning) ([]backstopTarget, []sparedInstance, error) {
 	var spared []sparedInstance
 
 	records, err := workspace.EnumerateInstanceRecords(workspaceRoot)
@@ -1111,7 +1128,7 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 		if instanceHasLiveJob(jobsDir, rec.Path) {
 			continue
 		}
-		if reason, recorded := instanceHasRecordedSession(rec.Path, now); recorded {
+		if reason, recorded := instanceHasRecordedSession(rec.Path, now, grace); recorded {
 			// A permanent spare is reported; a temporary one is not, and an
 			// agent answered by activity is temporary -- the sparing ends when
 			// the session goes untouched for the grace period. See
@@ -1169,7 +1186,7 @@ func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
 	defer cancel()
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
-	if removalSettingsInvalid(cfgErr) {
+	if removalSettingsInvalid(reapStderr, cfgErr) {
 		return 0, nil
 	}
 	a := newBackstopActor(ctx, workspaceRoot, jobsDir, now, cfg, cfgErr)
@@ -1183,7 +1200,7 @@ func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 // pass's clock reading, so the rule's Policy.Now is that reading as it is
 // for the mapped units.
 func newBackstopActor(ctx context.Context, workspaceRoot, jobsDir string, now time.Time, cfg *config.WorkspaceConfig, cfgErr error) *passActor {
-	return &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	return &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap", out: reapStderr, grace: idleGraceWarning}
 }
 
 // reapOpportunistically runs the reaper as a best-effort side effect at the

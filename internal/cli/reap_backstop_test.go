@@ -314,7 +314,7 @@ func TestSelectBackstopTargets_Matrix(t *testing.T) {
 	touchInstanceMtime(t, dev, now.Add(-2*dispatchBackstopTTL))
 	writeDispatchMarkerAt(t, hook, now.Add(-2*dispatchBackstopTTL))
 
-	targets, _, err := selectBackstopTargets(root, t.TempDir(), now)
+	targets, _, err := selectBackstopTargets(root, t.TempDir(), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectBackstopTargets error: %v", err)
 	}
@@ -523,7 +523,7 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 			// Only an agent that offers no readable signal at all is spared
 			// forever, and that developer has to be told in words that their
 			// disk is not going to get emptier on its own.
-			_, spared, err := selectBackstopTargets(root, defaultJobsDir(), now)
+			_, spared, err := selectBackstopTargets(root, defaultJobsDir(), now, idleGraceWarning)
 			if err != nil {
 				t.Fatalf("selectBackstopTargets error: %v", err)
 			}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -83,6 +82,12 @@ type passScope struct {
 	// OnVerdict, when set, is handed each verdict of a verdict-only pass as
 	// soon as the unit is judged, in the order of res.Verdicts.
 	OnVerdict func(unitVerdict)
+	// Out takes every line the pass prints, and the warnings of the commands
+	// it runs. It can't be nil.
+	Out io.Writer
+	// Grace takes the warning of a grace period set below its floor, which
+	// one pass prints once. It can't be nil.
+	Grace *sessionlist.GraceWarning
 }
 
 // passUnit is one unit a pass takes in turn. never, when set, says why the
@@ -168,7 +173,7 @@ type passResult struct {
 	Outcomes []unitOutcome
 }
 
-// runPass is the one pass every removal niwa makes on its own runs through.
+// passRun is the one pass every removal niwa makes on its own runs through.
 // It gathers the mapped units whose session is gone, takes them in a fresh
 // random order, and for each, under the instance's lock, re-reads liveness
 // and asks removal.Evaluate for a verdict. Only a unit the rule lets go goes
@@ -201,7 +206,10 @@ type passResult struct {
 // or the on-reap settlement, and the stored mappings, launch records and
 // backstop are left alone: the pass records each verdict in res.Verdicts and
 // returns.
-func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope passScope) (passResult, error) {
+//
+// What a pass prints and warns goes to scope.Out and scope.Grace, never to a
+// stream of the process, so two passes at once each keep their own.
+func passRun(ctx context.Context, workspaceRoot string, mode passMode, scope passScope) (passResult, error) {
 	var res passResult
 	if mode != passActAll && mode != passVerdictOnly {
 		return res, fmt.Errorf("unknown pass mode %d", mode)
@@ -232,7 +240,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// unit holds without them. A configuration that can't be read at all is
 	// handed to the rule, which keeps every unit holding a clone.
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
-	if removalSettingsInvalid(cfgErr) {
+	if removalSettingsInvalid(scope.Out, cfgErr) {
 		res.SettingsInvalid = true
 		return res, nil
 	}
@@ -241,17 +249,17 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	if scope.JobsErr != nil {
 		jobsDir = ""
 		if !verdictOnly {
-			return keepAllOnJobsRoot(workspaceRoot, scope.JobsErr)
+			return keepAllOnJobsRoot(scope.Out, workspaceRoot, scope.JobsErr)
 		}
 	}
 	if !verdictOnly {
 		// A tombstone an interrupted pass left goes back under its
 		// instance's name before selection, so the pass judges it as usual.
 		// The verdict-only mode leaves it where it is.
-		recoverTombstones(workspaceRoot, &res)
+		recoverTombstones(scope.Out, workspaceRoot, &res)
 		// A directory a removal left holding nothing but an empty .niwa/ has
 		// no marker to judge; its last steps are finished here.
-		finishLeftovers(workspaceRoot, &res)
+		finishLeftovers(scope.Out, workspaceRoot, &res)
 	}
 	var targets []passUnit
 	var stored []workspace.SessionMapping
@@ -288,7 +296,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		}
 		targets = units
 	} else {
-		selected, unreadable, err := selectReapTargets(workspaceRoot, jobsDir, now)
+		selected, unreadable, err := selectReapTargets(workspaceRoot, jobsDir, now, scope.Grace)
 		if err != nil {
 			return res, err
 		}
@@ -298,21 +306,21 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			}
 			targets = append(targets, passUnit{reapTarget: t})
 		}
-		stored, err = selectStoredMappingTargets(workspaceRoot, jobsDir, now)
+		stored, err = selectStoredMappingTargets(workspaceRoot, jobsDir, now, scope.Grace)
 		if err != nil {
 			return res, err
 		}
-		reportSparedInstances(os.Stderr, unreadable)
+		reportSparedInstances(scope.Out, unreadable)
 		// The stored mappings go first, on a share of the pass of their own,
 		// so the mapped units can't use all of it pass after pass and leave
 		// them waiting for a later reap that never has time either.
-		settleStoredMappings(ctx, workspaceRoot, jobsDir, stored)
+		settleStoredMappings(ctx, workspaceRoot, jobsDir, stored, scope.Out, scope.Grace)
 	}
 
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap"}
+	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, verdictOnly: verdictOnly, cfg: cfg, cfgErr: cfgErr, lockHolder: "reap", out: scope.Out, grace: scope.Grace}
 	defer a.close()
 	if verdictOnly {
 		a.lockHolder = "reap --verdict-only"
@@ -401,12 +409,12 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	var onReap *onReapStep
 	var steps unitSteps
 	if !verdictOnly {
-		onReap = newOnReapStep(workspaceRoot, reapStderr)
+		onReap = newOnReapStep(workspaceRoot, scope.Out)
 		onReap.deadline = deadline
 		// The workspace's pre-removal command gets the last word on each
 		// target, after the rule. Its spare lines go where the on-reap
 		// command's warnings go.
-		gate := newRemovalGate(workspaceRoot, removeStepReap, reapStderr)
+		gate := newRemovalGate(workspaceRoot, removeStepReap, scope.Out)
 		gate.deadline = deadline
 		steps = unitSteps{gate: gate, onReap: onReap, tellsEnded: true}
 		if gate.active() {
@@ -487,13 +495,13 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			// is a report of something that happened rather than of
 			// something intended: a unit kept on the way says nothing here.
 			if t.Notice.Reason != "" {
-				fmt.Fprintf(os.Stderr, "niwa: reclaimed %s: %s\n",
+				fmt.Fprintf(scope.Out, "niwa: reclaimed %s: %s\n",
 					removal.ScrubEvidence(t.Notice.Name, 80), removal.ScrubEvidence(t.Notice.Reason, 200))
 			}
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportReapKept(reapStderr, k)
+			reportReapKept(scope.Out, k)
 		}
 	}
 	if !verdictOnly {
@@ -520,7 +528,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// match entry.json. It runs on every acting pass, after the units, under
 	// the kept-set lock, whatever time the pass has left; its lock wait is
 	// bounded on its own.
-	expireKeptSet(context.Background(), workspaceRoot, cfg, time.Now(), reapStderr)
+	expireKeptSet(context.Background(), workspaceRoot, cfg, time.Now(), scope.Out)
 
 	// After the mapped units, the deadline decides what starts, not how long
 	// it runs. The stored mappings were settled before the units, on their
@@ -534,7 +542,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// The launch records go only once their transcripts have, which is
 	// independent of whether any instance went above: a record outlives its
 	// instance on purpose.
-	sweepLaunchRecords(workspaceRoot, enginebase.HomeDir(), reapStderr, now)
+	sweepLaunchRecords(workspaceRoot, enginebase.HomeDir(), scope.Out, now)
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -572,11 +580,11 @@ var backstopTargetDeadline = 30 * time.Second
 // candidate gets its own bound instead, so one slow candidate can't hold
 // the rest, and the gate keeps its own budget across them.
 func (a *passActor) backstop(now time.Time, res *passResult) error {
-	targets, spared, err := selectBackstopTargets(a.root, a.jobsDir, now)
+	targets, spared, err := selectBackstopTargets(a.root, a.jobsDir, now, a.grace)
 	if err != nil {
 		return err
 	}
-	reportSparedInstances(os.Stderr, spared)
+	reportSparedInstances(a.out, spared)
 	// A staged review's instance is never a backstop target, however old:
 	// its staged record keeps it until niwa watch discard removes it.
 	// niwa reap prints the keep (reportReviewKeeps).
@@ -602,7 +610,7 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 	a.setup(base, instances)
 	// An unmapped instance has no session ids to hand the command; its path
 	// is the whole question. The gate keeps its own budget.
-	steps := unitSteps{gate: newRemovalGate(a.root, removeStepReapBackstop, reapStderr)}
+	steps := unitSteps{gate: newRemovalGate(a.root, removeStepReapBackstop, a.out)}
 	for _, t := range targets {
 		ctx, cancel := context.WithTimeout(base, backstopTargetDeadline)
 		b := *a
@@ -621,7 +629,7 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportReapKept(reapStderr, k)
+			reportReapKept(a.out, k)
 		}
 	}
 	return nil
@@ -629,13 +637,13 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 
 // removalSettingsInvalid reports whether cfgErr says the workspace's
 // [session.removal] or build_trees settings are invalid, and when they are,
-// prints the line saying the pass removed nothing.
-func removalSettingsInvalid(cfgErr error) bool {
+// prints the line saying the pass removed nothing to out.
+func removalSettingsInvalid(out io.Writer, cfgErr error) bool {
 	var settingsErr *config.RemovalSettingsError
 	if !errors.As(cfgErr, &settingsErr) {
 		return false
 	}
-	fmt.Fprintf(reapStderr, "niwa: removed nothing: the workspace's removal settings are invalid: %s\n",
+	fmt.Fprintf(out, "niwa: removed nothing: the workspace's removal settings are invalid: %s\n",
 		removal.ScrubEvidence(cfgErr.Error(), 400))
 	return true
 }
@@ -651,7 +659,7 @@ func jobsRootReason(err error) string {
 // it prints one kept line for each mapped ephemeral unit, records each in
 // res.Kept, and stops before the stored mappings, the launch records and
 // the backstop, which all read liveness from the same root.
-func keepAllOnJobsRoot(workspaceRoot string, jobsErr error) (passResult, error) {
+func keepAllOnJobsRoot(out io.Writer, workspaceRoot string, jobsErr error) (passResult, error) {
 	var res passResult
 	units, err := selectVerdictUnits(workspaceRoot, "")
 	if err != nil {
@@ -666,7 +674,7 @@ func keepAllOnJobsRoot(workspaceRoot string, jobsErr error) (passResult, error) 
 			Check: removal.Check{Name: removal.CheckLiveness, Class: removal.KeepCouldNotCheck, Evidence: jobsRootReason(jobsErr)},
 		}
 		res.Kept = append(res.Kept, k)
-		reportReapKept(reapStderr, k)
+		reportReapKept(out, k)
 	}
 	return res, nil
 }
@@ -690,8 +698,8 @@ func reapTargetName(t reapTarget) string {
 // again, has to be gone too, as selection required: a mapping written since
 // selection counts. A store that can't be read leaves the liveness
 // unreadable, and so does a record that can't be when none names the instance.
-func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
-	r := removal.ReadLiveness(context.Background(), sessionlist.LivenessEnv(jobsDir, at, idleGraceWarning),
+func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time, grace *sessionlist.GraceWarning) (removal.Liveness, string) {
+	r := removal.ReadLiveness(context.Background(), sessionlist.LivenessEnv(jobsDir, at, grace),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
 	if r.Liveness != removal.LivenessGone {
 		return r.Liveness, r.Reason
@@ -704,7 +712,7 @@ func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.
 		return removal.LivenessUnreadable, why
 	}
 	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
-	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
+	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at, grace); v {
 	case sessionlist.IsLive:
 		return removal.LivenessLive, "another session mapped to the instance is still there"
 	case sessionlist.IsUnreadable:
@@ -962,12 +970,12 @@ const storedShareRanOut = "the share of this reap's time kept for stored session
 // on from pass to pass and every mapping gets a run within a bounded number
 // of passes. A skip changes nothing, the count included, so a mapping that
 // is skipped keeps its place for the next pass.
-func settleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping) {
+func settleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping, out io.Writer, grace *sessionlist.GraceWarning) {
 	if len(stored) == 0 {
 		return
 	}
 	orderStoredMappings(stored)
-	onReap := newOnReapStep(workspaceRoot, reapStderr)
+	onReap := newOnReapStep(workspaceRoot, out)
 	passEnd, _ := ctx.Deadline()
 	onReap.deadline = passEnd
 	if share := time.Now().Add(passDeadline / storedMappingShareDivisor); passEnd.IsZero() || share.Before(passEnd) {
@@ -975,7 +983,7 @@ func settleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, st
 		onReap.deadlineReason = storedShareRanOut
 	}
 	for _, m := range stored {
-		settleStoredMapping(workspaceRoot, jobsDir, m, onReap)
+		settleStoredMapping(workspaceRoot, jobsDir, m, onReap, out, grace)
 	}
 }
 

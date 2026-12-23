@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,7 +127,7 @@ func TestCleanupRule_ReadsTheFactsWithOneClock(t *testing.T) {
 	var gotRoot, gotInst, gotJobs string
 	var gotNow time.Time
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(_ context.Context, root, inst, jobs string, now time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(_ context.Context, root, inst, jobs string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		gotRoot, gotInst, gotJobs, gotNow = root, inst, jobs, now
 		return []removal.SessionFacts{{
 			ID:   rbSessionA,
@@ -429,7 +430,7 @@ func TestCleanupRule_AFactsReadCutShortKeeps(t *testing.T) {
 	f := newRBFixture(t)
 	f.mapDispatched(t, rbSessionA)
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
 	t.Cleanup(func() { unitSessionFactsFunc = prev })
@@ -511,7 +512,7 @@ func TestPass_AFactsReadCutShortLeavesTheUnitUnreached(t *testing.T) {
 	f := newRBFixture(t)
 	f.mapDispatched(t, rbSessionA)
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
 	t.Cleanup(func() { unitSessionFactsFunc = prev })

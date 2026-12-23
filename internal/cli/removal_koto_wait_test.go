@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +69,7 @@ func TestRemovalKotoWaitCantTellKeeps(t *testing.T) {
 // With no waits table nothing is asked and no koto keep is added.
 func TestRemovalKotoWaitUnconfiguredAsksNothing(t *testing.T) {
 	f := modeAnswerPass(t, "auto")
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 || facts[0].KotoWait != (removal.KotoWait{}) {
 		t.Fatalf("facts %+v; want one session with no koto wait", facts)
 	}

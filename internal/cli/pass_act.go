@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -213,6 +214,9 @@ type passActor struct {
 	now         time.Time
 	verdictOnly bool
 	lockHolder  string
+	// out and grace are the pass's own (passScope.Out, passScope.Grace).
+	out   io.Writer
+	grace *sessionlist.GraceWarning
 	// lockHeld is set when the caller holds each unit's instance lock
 	// already (a one-unit reap for a command that took it), so takeUnit
 	// doesn't take it again.
@@ -485,11 +489,11 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never
 	case t.backstop:
-		unit.Liveness, unit.LivenessReason = guardLiveness(a.jobsDir, t.InstancePath, time.Now())
+		unit.Liveness, unit.LivenessReason = guardLiveness(a.jobsDir, t.InstancePath, time.Now(), a.grace)
 	default:
-		unit.Liveness, unit.LivenessReason = rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
+		unit.Liveness, unit.LivenessReason = rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now(), a.grace)
 	}
-	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now, a.out)
 	if !read {
 		// The deadline ended the read: a unit judged on part of its facts
 		// could lose a keep, so it counts as not reached and stays. An
@@ -507,7 +511,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		if unit.Liveness == removal.LivenessLive && observedAgentMapping(t.Agent) {
 			// An act-time re-read under the lock, like the liveness reads
 			// above: it takes the current time, not the pass's clock.
-			l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
+			l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now(), a.grace)
 			switch {
 			case l == removal.LivenessStopped:
 				mark = a.readUnitMark(t, sessions)
@@ -751,7 +755,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 	// The destroy, checked and resolved on the instance's own path: its
 	// root and symlink checks, and the trust keys that need the path to
 	// exist.
-	warnings := newScrubLineWriter(os.Stderr, 400)
+	warnings := newScrubLineWriter(a.out, 400)
 	defer warnings.Flush()
 	plan, err := workspace.PrepareDestroy(a.root, t.InstancePath,
 		workspace.WithDestroyReporter(workspace.NewWarningReporter(warnings)))
@@ -1043,19 +1047,19 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 	}
 	switch {
 	case t.backstop:
-		if l, reason := guardLiveness(a.jobsDir, t.InstancePath, time.Now()); l != removal.LivenessGone {
+		if l, reason := guardLiveness(a.jobsDir, t.InstancePath, time.Now(), a.grace); l != removal.LivenessGone {
 			diffs = append(diffs, "session: "+reason)
 			unreadLive(l, "session: "+reason)
 		}
 	case marked:
-		if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessStopped {
+		if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now(), a.grace); l != removal.LivenessStopped {
 			if reason == "" {
 				reason = "it is no longer read as stopped"
 			}
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
 			unreadLive(l, "session "+t.SessionID+": "+reason)
 		}
-		sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+		sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now, a.out)
 		if !read {
 			diffs = append(diffs, "its sessions' facts could not be read")
 			unread = append(unread, "its sessions' facts could not be read")
@@ -1072,7 +1076,7 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 			}
 		}
 	default:
-		if l, reason := rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
+		if l, reason := rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now(), a.grace); l != removal.LivenessGone {
 			if reason == "" {
 				reason = "it is no longer read as gone"
 			}
@@ -1115,7 +1119,7 @@ func changeKeep(diffs, unread []string) keepWhy {
 // returns why they keep it now, or "" when they don't. The rule let the unit
 // go on the facts it read, so any keep here is a fact set since.
 func (a *passActor) rereadFacts(t passUnit) keepWhy {
-	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now, a.out)
 	if !read {
 		return failedWhy("its sessions' facts could not be read")
 	}
@@ -1290,11 +1294,11 @@ func (a *passActor) unitHelpers(instancePath string) []removal.PidRecord {
 
 // guardLiveness is a backstop unit's liveness: gone unless either of the two
 // rooted-worker guards finds a worker in the instance.
-func guardLiveness(jobsDir, instancePath string, now time.Time) (removal.Liveness, string) {
+func guardLiveness(jobsDir, instancePath string, now time.Time, grace *sessionlist.GraceWarning) (removal.Liveness, string) {
 	if instanceHasLiveJob(jobsDir, instancePath) {
 		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if reason, recorded := instanceHasRecordedSession(instancePath, now); recorded {
+	if reason, recorded := instanceHasRecordedSession(instancePath, now, grace); recorded {
 		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessGone, ""
@@ -1331,7 +1335,7 @@ func backstopMapped(workspaceRoot, instancePath string) bool {
 // planted at a tombstone's name can't have it rename a directory
 // elsewhere. A tombstone whose instance name is taken again is kept where
 // it is and listed.
-func recoverTombstones(workspaceRoot string, res *passResult) {
+func recoverTombstones(out io.Writer, workspaceRoot string, res *passResult) {
 	tombs, err := workspace.ListTombstones(workspaceRoot)
 	if err != nil || len(tombs) == 0 {
 		return
@@ -1346,7 +1350,7 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 		keep := func(reason string) {
 			k := keptUnit{Name: base, Reason: reason, Class: clidoc.AnswerHeld}
 			res.Kept = append(res.Kept, k)
-			reportReapKept(reapStderr, k)
+			reportReapKept(out, k)
 		}
 		if _, ok := workspace.ParseTombstoneName(base); !ok {
 			keep("a leftover tombstone whose name doesn't name an instance; left where it is")
@@ -1371,7 +1375,7 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 			// The rename failed: nothing was found, the step couldn't finish.
 			k := keptUnit{Name: base, Reason: "a tombstone an interrupted pass left could not be renamed back: " + err.Error(), Class: clidoc.AnswerCouldNotCheck}
 			res.Kept = append(res.Kept, k)
-			reportReapKept(reapStderr, k)
+			reportReapKept(out, k)
 		}
 	}
 }
@@ -1382,17 +1386,17 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 // destroy plan every removal ends with. A directory with nothing in it at
 // all is not a leftover and is left alone, and one whose lock is held (a
 // create or a removal running) is skipped until a later pass.
-func finishLeftovers(workspaceRoot string, res *passResult) {
+func finishLeftovers(out io.Writer, workspaceRoot string, res *passResult) {
 	dirs, err := workspace.EnumerateLeftovers(workspaceRoot)
 	if err != nil {
 		return
 	}
 	for _, dir := range dirs {
-		finishLeftover(workspaceRoot, dir, res)
+		finishLeftover(out, workspaceRoot, dir, res)
 	}
 }
 
-func finishLeftover(workspaceRoot, dir string, res *passResult) {
+func finishLeftover(out io.Writer, workspaceRoot, dir string, res *passResult) {
 	name := filepath.Base(dir)
 	release, err := takeInstanceLock(dir, "reap")
 	if err != nil {
@@ -1405,7 +1409,7 @@ func finishLeftover(workspaceRoot, dir string, res *passResult) {
 	keep := func(reason string) {
 		k := keptUnit{Name: name, Reason: reason, Class: clidoc.AnswerCouldNotCheck}
 		res.Kept = append(res.Kept, k)
-		reportReapKept(reapStderr, k)
+		reportReapKept(out, k)
 	}
 	plan, err := workspace.PrepareDestroy(workspaceRoot, dir)
 	if err != nil {

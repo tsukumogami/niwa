@@ -67,7 +67,7 @@ func TestDamagedRecord_TheReapLineNamesTheFile(t *testing.T) {
 		damage(f.root, passSessionID)
 
 		var err error
-		errOut := captureOSStderr(t, func() { _, _, err = runReapCommand(t, f.root) })
+		errOut := captureOSStderr(t, func() { _, _, err = runReapCommand(t, f.root) }) + f.stderr.String()
 		if err != nil {
 			t.Fatalf("reap: %v\n%s", err, errOut)
 		}

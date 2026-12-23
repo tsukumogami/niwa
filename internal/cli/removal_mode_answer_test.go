@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,7 +77,7 @@ func runs(log string) int {
 // interactive keeps the unit for 14 days, and no answer reaches the facts.
 func TestRemovalModeNoCommandUsesNiwasRecord(t *testing.T) {
 	f := modeAnswerPass(t, "interactive")
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 || facts[0].Mode.Answer != nil || facts[0].Mode.Value != "interactive" {
 		t.Fatalf("facts %+v; want niwa's own interactive and no answer", facts)
 	}

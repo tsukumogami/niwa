@@ -145,9 +145,15 @@ type answersLoad struct {
 	ws *config.WorkspaceConfig
 }
 
+// newAnswerGate is the gate of a command: its warnings go to standard error.
 func newAnswerGate(home string, budget time.Duration) *answerGate {
+	return newAnswerGateTo(home, budget, os.Stderr)
+}
+
+// newAnswerGateTo is a gate whose warnings go to warn.
+func newAnswerGateTo(home string, budget time.Duration, warn io.Writer) *answerGate {
 	return &answerGate{home: home, budget: budget, configs: map[string]answersLoad{}, secrets: map[string]*stepSecrets{},
-		warn: func(line string) { fmt.Fprintln(os.Stderr, line) }}
+		warn: func(line string) { fmt.Fprintln(warn, line) }}
 }
 
 // answerNow is the gate's clock for the time its runs spend, a variable so a

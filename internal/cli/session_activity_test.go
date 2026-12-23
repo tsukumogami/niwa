@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -211,7 +212,7 @@ func TestLastPersonTurnGivesTheRemovalKeepItsAnswers(t *testing.T) {
 			if tc.wantPerson.IsZero() == (person.State == "at") || (!tc.wantPerson.IsZero() && !person.At.Equal(tc.wantPerson)) {
 				t.Fatalf("LastPersonTurn = %+v, want a person's turn at %v", person, tc.wantPerson)
 			}
-			facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now)
+			facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now, io.Discard)
 			if !read || len(facts) != 1 {
 				t.Fatalf("facts %+v, read %v; want the one session", facts, read)
 			}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -38,12 +39,12 @@ func onSecondFactsRead(t *testing.T, fn func()) *int {
 	t.Helper()
 	calls := 0
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		calls++
 		if calls == 2 && fn != nil {
 			fn()
 		}
-		facts, ok := prev(ctx, root, inst, jobsDir, now)
+		facts, ok := prev(ctx, root, inst, jobsDir, now, warn)
 		for i := range facts {
 			facts[i].Deleted = false
 		}
@@ -110,12 +111,12 @@ func TestPassAct_AFactsReReadCutShortKeepsTheUnit(t *testing.T) {
 	lockTestHome(t)
 	calls := 0
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		calls++
 		if calls == 2 {
 			return nil, false
 		}
-		return prev(ctx, root, inst, jobsDir, now)
+		return prev(ctx, root, inst, jobsDir, now, warn)
 	}
 	t.Cleanup(func() { unitSessionFactsFunc = prev })
 	keptAtActing(t, f, "its sessions' facts could not be read")
@@ -127,7 +128,7 @@ func TestPassAct_AFactsReadCutShortCountsAsUnreached(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
 	t.Cleanup(func() { unitSessionFactsFunc = prev })

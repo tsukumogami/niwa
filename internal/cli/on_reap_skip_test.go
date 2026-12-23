@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,7 @@ func TestPass_StoredMappingsRunBeforeTheUnitsFillThePass(t *testing.T) {
 	t.Cleanup(func() { passDeadline = prev })
 	prevFacts := unitSessionFactsFunc
 	filled := false
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		<-ctx.Done()
 		filled = true
 		return nil, false
@@ -106,7 +107,7 @@ func TestSettleStoredMappings_SkipsPastTheirShare(t *testing.T) {
 		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+marker+"\"\n")
 	const goneID = "99999999-9999-9999-9999-999999999999"
 	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
-	stored, err := selectStoredMappingTargets(f.root, f.jobsDir, time.Now())
+	stored, err := selectStoredMappingTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestSettleStoredMappings_SkipsPastTheirShare(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	settleStoredMappings(ctx, f.root, f.jobsDir, stored)
+	settleStoredMappings(ctx, f.root, f.jobsDir, stored, reapStderr, idleGraceWarning)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a stored mapping ran past its share of the pass")
 	}

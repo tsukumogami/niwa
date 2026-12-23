@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -223,9 +224,9 @@ func TestRemovalGateEnded_AddsNoReads(t *testing.T) {
 			listings++
 			return prevList(ctx, env)
 		}
-		unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+		unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 			facts++
-			return prevFacts(ctx, root, inst, jobsDir, now)
+			return prevFacts(ctx, root, inst, jobsDir, now, warn)
 		}
 		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 		if err != nil {
@@ -390,7 +391,7 @@ func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 	if want := []string{"pass_marked.go:reapOneUnit"}; strings.Join(named, " ") != strings.Join(want, " ") {
 		t.Errorf("byName set in %v; want retire's reapOneUnit alone", named)
 	}
-	if want := []string{"pass.go:runPass", "pass_marked.go:reapOneUnit"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
+	if want := []string{"pass.go:passRun", "pass_marked.go:reapOneUnit"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
 		t.Errorf("tellsEnded set in %v; want reap's pass and retire's reapOneUnit alone", tellers)
 	}
 }

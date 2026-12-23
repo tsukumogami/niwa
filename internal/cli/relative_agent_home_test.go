@@ -77,7 +77,7 @@ func TestBackstop_RelativeAgentHome_SparesUnmappedWorkerAndReports(t *testing.T)
 			plantRelativeActivityWorker(t, records, inst, now)
 
 			// Control: unset, the instance is a target.
-			targets, _, err := selectBackstopTargets(root, jobsDir, now)
+			targets, _, err := selectBackstopTargets(root, jobsDir, now, idleGraceWarning)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,7 +86,7 @@ func TestBackstop_RelativeAgentHome_SparesUnmappedWorkerAndReports(t *testing.T)
 			}
 
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			targets, spared, err := selectBackstopTargets(root, jobsDir, now)
+			targets, spared, err := selectBackstopTargets(root, jobsDir, now, idleGraceWarning)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -127,7 +127,7 @@ func TestBackstop_RelativeClaudeConfigDir_Spares(t *testing.T) {
 	now := time.Now()
 	inst := makeReapInstance(t, root, dispInstOld)
 	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
-	targets, spared, err := selectBackstopTargets(root, filepath.Join(home, "empty-jobs"), now)
+	targets, spared, err := selectBackstopTargets(root, filepath.Join(home, "empty-jobs"), now, idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +146,11 @@ func TestGuardLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 			_, jobsDir := relHomeFixture(t, cfg)
 			inst := t.TempDir()
 			now := time.Now()
-			if l, _ := guardLiveness(jobsDir, inst, now); l != removal.LivenessGone {
+			if l, _ := guardLiveness(jobsDir, inst, now, idleGraceWarning); l != removal.LivenessGone {
 				t.Fatalf("unset: liveness = %v, want gone", l)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			l, why := guardLiveness(jobsDir, inst, now)
+			l, why := guardLiveness(jobsDir, inst, now, idleGraceWarning)
 			if l != removal.LivenessLive {
 				t.Fatalf("relative: liveness = %v, want live", l)
 			}
@@ -194,11 +194,11 @@ func TestStoppedLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 			target := reapTarget{SessionID: dispatchTestSessionID, InstancePath: inst, Agent: "claude"}
 			now := time.Now()
 
-			if l, why := stoppedLiveness(root, target, jobsDir, now); l != removal.LivenessStopped {
+			if l, why := stoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessStopped {
 				t.Fatalf("unset: liveness = %v (%s), want stopped (the fixture must be one that would be marked)", l, why)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			if l, why := stoppedLiveness(root, target, jobsDir, now); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
+			if l, why := stoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
 				t.Fatalf("relative: liveness = %v (%s), want live with a reason naming %s", l, why, records.HomeEnv)
 			}
 		})

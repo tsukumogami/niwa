@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -64,7 +65,7 @@ type preflightItem struct {
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
 	return preflightKept(preflightRun{
-		root: workspaceRoot, dirs: instanceDirs, step: step, list: list,
+		root: workspaceRoot, dirs: instanceDirs, step: step, list: list, grace: idleGraceWarning,
 		jobsRoot: oneUnitJobsRoot,
 		processes: func() *removal.Listing {
 			return listProcessesFunc(context.Background(), removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot))
@@ -76,8 +77,9 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 // the session listing (nil leaves the session check out, and the gate then
 // never hears that the sessions ended), Claude Code's jobs root, the process
 // listing (taken at most once, and only for a command that is declared and an
-// instance with a mapped session) and, for a caller that sets them, the
-// pass's deadline and the writer the gate's spare lines go to. A caller that
+// instance with a mapped session), where the grace period's warning goes and,
+// for a caller that sets them, the pass's deadline and the writer the gate's
+// spare lines go to. A caller that
 // sets list sets jobsRoot and processes too: the reading calls both.
 type preflightRun struct {
 	root      string
@@ -88,6 +90,7 @@ type preflightRun struct {
 	processes func() *removal.Listing
 	deadline  time.Time
 	out       io.Writer
+	grace     *sessionlist.GraceWarning
 }
 
 // preflightKept is destroyPreflight over a preflightRun.
@@ -129,7 +132,7 @@ func preflightKept(r preflightRun) []destroyKept {
 			// A session item is already a reason of its own, and says the
 			// sessions haven't been read as ended.
 			if r.list != nil && len(items[dir]) == 0 {
-				ended = readSessionsEnded(workspaceRoot, dir, mappings, unreadRecords, r.jobsRoot, processes, time.Now())
+				ended = readSessionsEnded(workspaceRoot, dir, mappings, unreadRecords, r.jobsRoot, processes, time.Now(), r.grace)
 			}
 			if allowed, reason := gate.checkEnded(dir, ids[dir], ended.Ended); !allowed {
 				answer := gateAnswerOf(gate)

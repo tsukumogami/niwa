@@ -158,24 +158,24 @@ func namedReason(reason string) string {
 // A session working again, or another one there, reads live; a store or
 // session that can't be read reads unreadable. When every mapped session is
 // gone the unit is a deleted session's, and its liveness is rereadLiveness's.
-func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
+func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time, grace *sessionlist.GraceWarning) (removal.Liveness, string) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
 		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
 	}
-	return stoppedLivenessOf(workspaceRoot, t, mappings, jobsDir, at)
+	return stoppedLivenessOf(workspaceRoot, t, mappings, jobsDir, at, grace)
 }
 
 // stoppedLivenessOf is stoppedLiveness over mappings, a session store the
 // caller read, so a caller that acts on each mapped session judges exactly
 // the sessions it acts on.
-func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.SessionMapping, jobsDir string, at time.Time) (removal.Liveness, string) {
+func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.SessionMapping, jobsDir string, at time.Time, grace *sessionlist.GraceWarning) (removal.Liveness, string) {
 	if why := unplacedMapping(mappings, t.InstancePath); why != "" {
 		return removal.LivenessUnreadable, why
 	}
 	var stopped []string
 	for _, m := range mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)] {
-		switch v, reason := sessionlist.State(m.Agent, m.SessionID, jobsDir, t.InstancePath, at, idleGraceWarning); v {
+		switch v, reason := sessionlist.State(m.Agent, m.SessionID, jobsDir, t.InstancePath, at, grace); v {
 		case sessionlist.IsGone:
 			continue
 		case sessionlist.IsUnreadable:
@@ -191,12 +191,12 @@ func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.
 		stopped = append(stopped, m.SessionID)
 	}
 	if len(stopped) == 0 {
-		return rereadLiveness(workspaceRoot, t, jobsDir, at)
+		return rereadLiveness(workspaceRoot, t, jobsDir, at, grace)
 	}
 	if removal.InstanceHasJobBesides(jobsDir, t.InstancePath, stopped) {
 		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if reason, recorded := removal.InstanceHasRecordedSessionBesides(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(idleGraceWarning), t.InstancePath, at, stopped); recorded {
+	if reason, recorded := removal.InstanceHasRecordedSessionBesides(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(grace), t.InstancePath, at, stopped); recorded {
 		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessStopped, "its session is stopped"
@@ -488,7 +488,7 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 		return res, fmt.Errorf("no ephemeral session mapping names %s", filepath.Base(instancePath))
 	}
 	now := time.Now()
-	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: step, lockHeld: lockHeld}
+	a := &passActor{ctx: ctx, root: workspaceRoot, jobsDir: jobsDir, now: now, cfg: cfg, cfgErr: cfgErr, lockHolder: step, lockHeld: lockHeld, out: reapStderr, grace: idleGraceWarning}
 	defer a.close()
 	a.setup(ctx, []string{instancePath})
 	gate := newRemovalGate(workspaceRoot, step, reapStderr)

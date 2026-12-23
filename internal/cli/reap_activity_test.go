@@ -176,7 +176,7 @@ func TestActivity_StaleRecordButLockHeld_Spared(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now)
+	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -408,7 +408,7 @@ func TestActivity_UnreadableLock_SparesAndReports(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now)
+	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -542,7 +542,7 @@ func TestActivity_AnotherSessionsRecordDoesNotAnswerForThisOne(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now)
+	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -637,7 +637,7 @@ func TestActivity_BackstopUnreadableProbe_SparesAndReports(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectBackstopTargets(root, defaultJobsDir(), now)
+	targets, spared, err := selectBackstopTargets(root, defaultJobsDir(), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectBackstopTargets: %v", err)
 	}
@@ -902,7 +902,7 @@ func TestActivity_ReclamationOnIdlenessIsAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now)
+	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -946,7 +946,7 @@ func TestPresenceReclamationIsNotAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	targets, _, err := selectReapTargets(root, jobsDir, now)
+	targets, _, err := selectReapTargets(root, jobsDir, now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}

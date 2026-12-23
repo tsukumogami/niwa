@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -34,7 +35,7 @@ type endedReading struct {
 // jobsRoot resolves Claude Code's jobs root. processes takes the process
 // listing, and is nil when the instance's directory is gone and no process
 // can be in it. Neither is called for an instance no session is mapped to.
-func readSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.SessionMapping, unreadRecords []error, jobsRoot func() (string, error), processes func() *removal.Listing, at time.Time) endedReading {
+func readSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.SessionMapping, unreadRecords []error, jobsRoot func() (string, error), processes func() *removal.Listing, at time.Time, grace *sessionlist.GraceWarning) endedReading {
 	if why := unreadRecordsWhy(unreadRecords); why != "" {
 		return endedReading{Why: why}
 	}
@@ -48,7 +49,7 @@ func readSessionsEnded(workspaceRoot, instancePath string, mappings []workspace.
 	}
 	first := mapped[0]
 	t := reapTarget{SessionID: first.SessionID, InstancePath: instancePath, Agent: first.Agent, Mapping: first}
-	liveness, why := stoppedLivenessOf(workspaceRoot, t, mappings, jobsDir, at)
+	liveness, why := stoppedLivenessOf(workspaceRoot, t, mappings, jobsDir, at, grace)
 	ids := make([]string, 0, len(mapped))
 	for _, m := range mapped {
 		ids = append(ids, m.SessionID)

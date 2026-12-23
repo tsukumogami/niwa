@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -36,7 +37,7 @@ import (
 //
 // The pass and the cleanups call it through unitSessionFactsFunc, a seam a
 // test replaces to cut a read short.
-func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 	if ctx.Err() != nil {
 		return nil, false
 	}
@@ -62,7 +63,7 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	// The workspace's mode command, when one is configured, answers for
 	// each session's mode in place of niwa's own record; one gate for the
 	// unit, so the configuration is read once and every ask shares a budget.
-	gate := newAnswerGate(enginebase.HomeDir(), answerActBudget)
+	gate := newAnswerGateTo(enginebase.HomeDir(), answerActBudget, warn)
 	var facts []removal.SessionFacts
 	for _, c := range sessionlist.JoinCandidates(workspace.CanonicalPath(root), mine, sessionlist.CheckedLaunchRecords(root)) {
 		if ctx.Err() != nil {

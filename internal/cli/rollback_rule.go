@@ -103,7 +103,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	}
 
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
-	if removalSettingsInvalid(cfgErr) {
+	if removalSettingsInvalid(reapStderr, cfgErr) {
 		return keep("the workspace's removal settings are invalid")
 	}
 	if cfgErr != nil {
@@ -131,7 +131,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	// sessions are every dispatch mapping naming the instance, not only the
 	// session the caller holds, so every path finds the same sessions.
 	now := time.Now()
-	sessions, read := unitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now)
+	sessions, read := unitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, os.Stderr)
 	if !read {
 		return keep("its sessions' facts could not be read")
 	}

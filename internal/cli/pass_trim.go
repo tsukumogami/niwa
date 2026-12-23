@@ -69,7 +69,7 @@ func (a *passActor) newTrimStep(deadline time.Time) *trimStep {
 	if a.cfg != nil && !a.cfg.Session.Removal.TrimEnabled() {
 		return nil
 	}
-	gate := newRemovalGate(a.root, removeStepTrim, reapStderr)
+	gate := newRemovalGate(a.root, removeStepTrim, a.out)
 	gate.deadline = deadline
 	s := &trimStep{gate: gate}
 	if gate.active() {
@@ -90,11 +90,11 @@ func (a *passActor) trimUnit(name, instance string, v removal.Verdict) int {
 		reason, answer := a.trimTree(instance, tree)
 		if reason == "" {
 			n++
-			fmt.Fprintf(reapStderr, "niwa: trimmed %s in %s\n",
+			fmt.Fprintf(a.out, "niwa: trimmed %s in %s\n",
 				removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80))
 			continue
 		}
-		fmt.Fprintf(reapStderr, "niwa: kept build tree %s in %s: %s: %s\n",
+		fmt.Fprintf(a.out, "niwa: kept build tree %s in %s: %s: %s\n",
 			removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80), keptWord(answer), removal.ScrubEvidence(reason, 300))
 	}
 	return n
@@ -185,11 +185,11 @@ func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
 		return 0
 	}
 	t := reapTarget{SessionID: u.SessionID, InstancePath: u.InstancePath, Agent: u.Mapping.Agent, Mapping: u.Mapping}
-	l, reason := stoppedLiveness(a.root, t, a.jobsDir, time.Now())
+	l, reason := stoppedLiveness(a.root, t, a.jobsDir, time.Now(), a.grace)
 	if l != removal.LivenessStopped {
 		return 0
 	}
-	sessions, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now)
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now, a.out)
 	if !read {
 		return 0
 	}

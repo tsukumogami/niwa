@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,7 @@ func resumedPassUnit(t *testing.T, set bool) (markedPass, time.Time, string) {
 	}
 
 	// The facts the pass reads: no person's turn, the unattributed one.
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 {
 		t.Fatalf("facts %+v, read %v; want the one session", facts, read)
 	}
@@ -172,7 +173,7 @@ func TestAnAmbiguousUnattributedTurnKeepsTheUnit(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+		facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 		if !read || len(facts) != 1 || !facts[0].Activity.IsZero() || !facts[0].UnattributedActivity.IsZero() || !facts[0].UnattributedUnreadable {
 			t.Fatalf("facts %+v, read %v; want no time of either kind and the unattributed turn unreadable", facts, read)
 		}
@@ -217,7 +218,7 @@ func TestUnattributedTurnAfterTheMarkVoidsIt(t *testing.T) {
 					// can void it.
 					writePassTranscript(t, f, body, first)
 
-					facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+					facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 					if !read || len(facts) != 1 || !facts[0].Activity.IsZero() || !facts[0].UnattributedActivity.Equal(turn) {
 						t.Fatalf("facts %+v, read %v; want only the later unattributed turn", facts, read)
 					}

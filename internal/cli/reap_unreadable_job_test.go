@@ -86,7 +86,7 @@ func TestReapKeepsAnInstanceWhoseJobRecordCantBeRead(t *testing.T) {
 			inst := makeReapInstance(t, root, "test-ws-damaged")
 			mapEphemeral(t, root, reapDeadSessionID, inst, true)
 
-			_, spared, err := selectReapTargets(root, jobs, time.Now())
+			_, spared, err := selectReapTargets(root, jobs, time.Now(), idleGraceWarning)
 			if err != nil {
 				t.Fatalf("selectReapTargets: %v", err)
 			}
@@ -140,7 +140,7 @@ func TestReapLeavesAStoredRecordWhoseJobRecordCantBeRead(t *testing.T) {
 			jobs := tc.jobs(t)
 			mapEphemeral(t, root, reapDeadSessionID, filepath.Join(root, "test-ws-gone"), true)
 
-			targets, err := selectStoredMappingTargets(root, jobs, time.Now())
+			targets, err := selectStoredMappingTargets(root, jobs, time.Now(), idleGraceWarning)
 			if err != nil {
 				t.Fatalf("selectStoredMappingTargets: %v", err)
 			}
@@ -160,7 +160,7 @@ func TestReapLeavesAStoredRecordWhoseJobRecordCantBeRead(t *testing.T) {
 	// The same record with no job entry under a root niwa trusts is settled.
 	root := setupHookWorkspace(t, true)
 	mapEphemeral(t, root, reapDeadSessionID, filepath.Join(root, "test-ws-gone"), true)
-	targets, err := selectStoredMappingTargets(root, emptyJobsRoot(t), time.Now())
+	targets, err := selectStoredMappingTargets(root, emptyJobsRoot(t), time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectStoredMappingTargets: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestDestroyByNameRemovesAnInstanceReapKeepsForAMissingJobsRoot(t *testing.T
 		t.Fatalf("the jobs directory should be missing: %v", err)
 	}
 
-	_, spared, err := selectReapTargets(root, jobs, time.Now())
+	_, spared, err := selectReapTargets(root, jobs, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}

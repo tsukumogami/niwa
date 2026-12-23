@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -180,7 +181,7 @@ func TestWatchDiscard_ARuleThatCantBeAskedKeepsTheWholeReview(t *testing.T) {
 		"session facts": {
 			arrange: func(t *testing.T, _ *discardEnv) {
 				prev := unitSessionFactsFunc
-				unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+				unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 					return nil, false
 				}
 				t.Cleanup(func() { unitSessionFactsFunc = prev })

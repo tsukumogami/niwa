@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -464,8 +465,8 @@ func TestPassMarked_ASessionKeepHoldsAMarkedUnit(t *testing.T) {
 func withSessionMode(t *testing.T, mode removal.SessionMode) {
 	t.Helper()
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
-		facts, ok := prev(ctx, root, inst, jobsDir, now)
+	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+		facts, ok := prev(ctx, root, inst, jobsDir, now, warn)
 		for i := range facts {
 			if facts[i].ID == passSessionID {
 				facts[i].Mode = mode

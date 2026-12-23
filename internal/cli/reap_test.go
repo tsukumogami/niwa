@@ -320,7 +320,7 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, spared, err := selectReapTargets(root, jobsDir, time.Now())
+	_, spared, err := selectReapTargets(root, jobsDir, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -524,7 +524,7 @@ func TestSelectReapTargets_DeterministicSelection(t *testing.T) {
 	mapEphemeral(t, root, reapNonEphSessionID, dev, false)
 	writeJobEntry(t, jobsDir, reapLiveSessionID)
 
-	targets, _, err := selectReapTargets(root, jobsDir, now)
+	targets, _, err := selectReapTargets(root, jobsDir, now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets error: %v", err)
 	}

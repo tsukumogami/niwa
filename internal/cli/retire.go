@@ -313,7 +313,7 @@ func retireSession(ctx context.Context, c sessionlist.Candidate, target string, 
 		return refuse(retaskStateUnknown, "the jobs root can't be resolved: %v; no mark was written", err)
 	}
 	t := reapTarget{SessionID: m.SessionID, InstancePath: c.InstancePath, Agent: m.Agent, Mapping: m}
-	switch live, reason := stoppedLiveness(root, t, jobsDir, time.Now()); live {
+	switch live, reason := stoppedLiveness(root, t, jobsDir, time.Now(), idleGraceWarning); live {
 	case removal.LivenessLive:
 		reason = namedReason(reason)
 		stopHint := "niwa stop " + m.SessionID
@@ -439,7 +439,7 @@ func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
 		}
 		return ends
 	}
-	switch live, reason := stoppedLivenessOf(root, t, mappings, jobsDir, time.Now()); live {
+	switch live, reason := stoppedLivenessOf(root, t, mappings, jobsDir, time.Now(), idleGraceWarning); live {
 	case removal.LivenessLive:
 		return notRun(reason)
 	case removal.LivenessUnreadable:

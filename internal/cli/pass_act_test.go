@@ -536,7 +536,7 @@ func TestPassAct_BackstopAgeRead(t *testing.T) {
 	if _, ok := dispatchInstanceAge(link); ok {
 		t.Fatal("an instance whose directory is a link has an age")
 	}
-	targets, _, err := selectBackstopTargets(f.root, f.jobsDir, now)
+	targets, _, err := selectBackstopTargets(f.root, f.jobsDir, now, idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}

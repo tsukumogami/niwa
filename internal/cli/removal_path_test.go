@@ -153,7 +153,7 @@ func TestUnresolvedPath_StopsTheLastReads(t *testing.T) {
 	gone := filepath.Join(f.root, "test-ws-gone")
 
 	write("test-ws-other")
-	if l, why := stoppedLiveness(f.root, tgt, f.jobsDir, time.Now()); l != removal.LivenessStopped {
+	if l, why := stoppedLiveness(f.root, tgt, f.jobsDir, time.Now(), idleGraceWarning); l != removal.LivenessStopped {
 		t.Errorf("an unplaced mapping to another instance: %v (%s), want stopped", l, why)
 	}
 	if backstopMapped(f.root, gone) {
@@ -161,7 +161,7 @@ func TestUnresolvedPath_StopsTheLastReads(t *testing.T) {
 	}
 
 	write("test-ws-pass")
-	if l, why := stoppedLiveness(f.root, tgt, f.jobsDir, time.Now()); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
+	if l, why := stoppedLiveness(f.root, tgt, f.jobsDir, time.Now(), idleGraceWarning); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
 		t.Errorf("stoppedLiveness = %v (%s), want unreadable", l, why)
 	}
 	// The session's own record would keep the instance before its mappings
@@ -169,7 +169,7 @@ func TestUnresolvedPath_StopsTheLastReads(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.home, ".claude", "jobs")); err != nil {
 		t.Fatal(err)
 	}
-	if l, why := rereadLiveness(f.root, tgt, t.TempDir(), time.Now()); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
+	if l, why := rereadLiveness(f.root, tgt, t.TempDir(), time.Now(), idleGraceWarning); l != removal.LivenessUnreadable || !strings.Contains(why, "can't be resolved") {
 		t.Errorf("rereadLiveness = %v (%s), want unreadable", l, why)
 	}
 	write("test-ws-gone")
@@ -190,7 +190,7 @@ func TestBackstop_SparesWhatAnUnresolvedMappingMayName(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	targets, spared, err := selectBackstopTargets(root, t.TempDir(), now)
+	targets, spared, err := selectBackstopTargets(root, t.TempDir(), now, idleGraceWarning)
 	if err != nil || len(targets) != 0 {
 		t.Fatalf("targets = %v, %v, want none", targets, err)
 	}

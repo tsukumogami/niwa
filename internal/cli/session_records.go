@@ -113,8 +113,8 @@ func recordForInstance(r agentplan.SessionRecords, instancePath, sessionID strin
 // instanceHasRecordedSession reports whether any agent niwa can launch has a
 // session record whose working directory is at or under instancePath; see
 // removal.InstanceHasRecordedSession.
-func instanceHasRecordedSession(instancePath string, now time.Time) (reason string, found bool) {
-	return removal.InstanceHasRecordedSession(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(idleGraceWarning), instancePath, now)
+func instanceHasRecordedSession(instancePath string, now time.Time, grace *sessionlist.GraceWarning) (reason string, found bool) {
+	return removal.InstanceHasRecordedSession(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(grace), instancePath, now)
 }
 
 // normalizePath resolves symlinks then cleans path so two spellings of the same

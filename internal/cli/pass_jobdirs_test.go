@@ -282,7 +282,7 @@ func TestPassJobDirs_AMissingJobsRootKeepsAnUnmarkedUnit(t *testing.T) {
 	var err error
 	kept := captureOSStderr(t, func() {
 		res, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: filepath.Join(f.jobsDir, "gone"), Now: time.Now()})
-	})
+	}) + f.stderr.String()
 	if err != nil {
 		t.Fatal(err)
 	}

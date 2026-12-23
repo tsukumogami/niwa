@@ -822,7 +822,7 @@ func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) end
 	if p.onDisk {
 		processes = func() *removal.Listing { return listing }
 	}
-	return readSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now())
+	return readSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now(), idleGraceWarning)
 }
 
 // cleanupInstance runs the last checks and then removes. The checks, in

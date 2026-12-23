@@ -29,7 +29,7 @@ func TestReap_AnInstanceNamedByALiveMappingIsKept(t *testing.T) {
 	writeJobEntry(t, f.jobsDir, stoppedSessionID)
 	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: stoppedSessionID[:8], SessionID: stoppedSessionID}}})
 
-	targets, _, err := selectReapTargets(f.root, f.jobsDir, time.Now())
+	targets, _, err := selectReapTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}

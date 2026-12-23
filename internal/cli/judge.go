@@ -192,6 +192,7 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 		jobsRoot:  func() (string, error) { return a.jobsDir, nil },
 		processes: func() *removal.Listing { return a.policy.Processes },
 		out:       io.Discard,
+		grace:     a.grace,
 	}
 	if d, ok := a.ctx.Deadline(); ok {
 		run.deadline = d

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,8 +75,8 @@ func TestPassUnit_EndedHoldIsAskedAndNotListed(t *testing.T) {
 	f := newOverPass(t, "done", "idle")
 	writeHoldingKeep(t, f.inst, time.Now().Add(-time.Hour), "")
 	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
-		facts, ok := prev(ctx, root, inst, jobsDir, now)
+	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+		facts, ok := prev(ctx, root, inst, jobsDir, now, warn)
 		return append(facts, removal.SessionFacts{ID: "later", Activity: time.Now()}), ok
 	}
 	t.Cleanup(func() { unitSessionFactsFunc = prev })

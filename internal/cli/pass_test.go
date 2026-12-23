@@ -859,7 +859,7 @@ func TestSettleStoredMappingScrubsTheChangedRecordLine(t *testing.T) {
 	// The record on disk is no longer the one selection read.
 	m.DispatchID = "d2d2d2d2-0000-4000-8000-000000000002"
 
-	settleStoredMapping(root, t.TempDir(), m, nil)
+	settleStoredMapping(root, t.TempDir(), m, nil, reapStderr, idleGraceWarning)
 	out := stderr.String()
 	if leaks := scrubLeaks(out, "abc123", "\x1b"); len(leaks) > 0 {
 		t.Fatalf("output %q carries %q", out, leaks)

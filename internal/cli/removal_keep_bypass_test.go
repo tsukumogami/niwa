@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,7 +121,7 @@ func TestBypass_APersonsTurnPastTheReadDoesNotKeep(t *testing.T) {
 
 	// The control: the same turns in a short transcript do keep.
 	writeBypassTranscript(t, f.inst, b.String())
-	if short, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now()); !read || len(short) != 1 || short[0].Activity.IsZero() {
+	if short, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard); !read || len(short) != 1 || short[0].Activity.IsZero() {
 		t.Fatalf("control: facts %+v read %v; want the turn seen in a short transcript", short, read)
 	}
 
@@ -130,7 +131,7 @@ func TestBypass_APersonsTurnPastTheReadDoesNotKeep(t *testing.T) {
 	}
 	writeBypassTranscript(t, f.inst, b.String())
 
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 {
 		t.Fatalf("facts %+v read %v; want one session", facts, read)
 	}
@@ -215,7 +216,7 @@ func TestBypass_CleanupRemovesAnInstanceItsSessionsKeep(t *testing.T) {
 	}
 
 	now := time.Now()
-	facts, ok := unitSessionFacts(context.Background(), f.root, f.inst, f.jobs, now)
+	facts, ok := unitSessionFacts(context.Background(), f.root, f.inst, f.jobs, now, io.Discard)
 	if !ok || len(facts) != 1 || facts[0].Deleted || !facts[0].Wait.Present || facts[0].Mode.Value != "interactive" {
 		t.Fatalf("facts %+v (read %v); want one session the rule keeps for its wait and its mode", facts, ok)
 	}
