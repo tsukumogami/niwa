@@ -120,7 +120,9 @@ People who move between niwa and a desktop program are affected now.
   terminal. A holder counts with or without the session's Claude Code job entry,
   and wherever it works. A terminal attached to a background session that's
   still running isn't a holder: that session is running, and niwa treats it as
-  it does today.
+  it does today. While niwa's own worker runs a session, the answer is not held even when
+  another program has it open too. A removal is the exception: for it, that program is a
+  holder.
 - **R3. The words.** Output uses `open-elsewhere` for held and
   `open-elsewhere-unknown` for can't tell. The list of refusal reasons, and those
   of the reasons a wake, a notice or a watcher action waits, gain these two words,
@@ -138,7 +140,8 @@ People who move between niwa and a desktop program are affected now.
   tied to a process, so it counts as one niwa can't use for as long as it's there:
   it makes undecided the session it names, or every Claude Code session when it names
   none. A staged record or session mapping that niwa can't use makes undecided each
-  instance that nothing else names and that it could name.
+  instance that nothing else names and that it could name. A staged record with no session
+  id makes its own instance undecided, once its session was started.
 - **R6. What niwa says about a holder.** It gives the process id, whether it
   looks like a terminal or a host program, the entry point Claude Code recorded,
   when the process started, and the name of the program that started it. A part
@@ -158,8 +161,8 @@ People who move between niwa and a desktop program are affected now.
 - **R9. Refusals.** A refusal caused by a hold names the holder and what clears
   it. One caused by can't tell says why the read failed and what clears it. Both
   say whether force would get past it. In a command with a JSON form, the
-  document carries the reason word, the holder or the failed read's cause, and
-  whether force overrides the refusal, worked out when the command refuses.
+  document carries the reason word, the session's id, the holder or the failed read's
+  cause, and whether force overrides the refusal, worked out when the command refuses.
   `niwa reap --verdict-only` is the exception: its document keeps its members, and
   its reason starts with the reason word. niwa calls a process Claude Code only when
   it can see that it is.
@@ -175,7 +178,8 @@ People who move between niwa and a desktop program are affected now.
   that lets a later pass remove the session once it's free. If niwa can't take its
   mark back, it says so.
 - **R12. Force.** Force never ends a process niwa didn't start, and never deletes
-  a held session's folder. It says to quit the holder and run the command again.
+  a held session's folder. That includes a session niwa's own worker runs while another
+  program has it open. It says to quit the holder and run the command again.
   For can't tell, force goes ahead only when niwa can list the machine's
   processes and none is working in the folder. Before it deletes anything, it prints
   which session it couldn't decide and why, and that a program working outside the
@@ -234,7 +238,7 @@ People who move between niwa and a desktop program are affected now.
 | `niwa destroy --workspace` | as today | refuses it all | refuses it all | no force |
 | `niwa cleanup` | as today | refuses | refuses | no force; `--discard-unpushed` doesn't override |
 | `niwa reset` | as today | refuses | refuses | held: refuses; can't tell: R12 |
-| `niwa watch discard` | as today | keeps | keeps | no force |
+| `niwa watch discard` | as today | keeps | keeps, except a review whose record has no session id: as today, and says it can't tell | no force |
 | `niwa watch` pass | as today | leaves alone | leaves alone | no force |
 | `niwa watch decide` (changed separately) | as today | refuses, ends no process | refuses, ends no process | no force |
 | `niwa watch open` (changed separately) | as today | refuses to attach | refuses to attach | no force |
@@ -298,12 +302,17 @@ decided.
 - [ ] **AC36.** A staged record that can't be decoded, or has no usable instance path,
   makes `niwa reap` and `niwa destroy` keep an instance only it could name, and changes
   nothing for an instance a mapping or a good record names. A document staging cut short
-  before its session started is still cleared by the next `niwa watch` pass. On an
+  before its session started is still cleared by the next `niwa watch` pass. `niwa watch
+  discard` still removes a review whose record has no session id once no session is listed
+  in its folder, and says it can't tell whether it's open elsewhere. On an
   instance only a damaged session mapping could name, `niwa destroy --force` refuses
   while any process works there, and otherwise says what it can't tell and goes ahead. In
   an instance with one running session, and one held by a process working outside it,
   `niwa destroy --force` and `niwa reset --force` refuse with `open-elsewhere`, and the
-  running session isn't stopped. (R1, R5, R10, R12)
+  running session isn't stopped. In an instance with one free session, and one held by a
+  process working outside it, `niwa cleanup` on the free one refuses with `open-elsewhere`,
+  its document has the held session's id, and the folder and both job entries remain.
+  (R1, R5, R9, R10, R12)
 - [ ] **AC7.** A record whose process id now belongs to a different process is
   ignored when the record is older than that process. When the record is newer, or
   the system can't say when the process started, the state is `unknown`. (R4, R5)
@@ -355,7 +364,15 @@ decided.
   the folder is, and when a background session that isn't this instance's own, or a
   terminal attached to this instance's own session, works there. Both go ahead when only an ordinary program
   works there, and on niwa's own running session with no holder, one `niwa watch` staged
-  for a document included. (R12)
+  for a document included. They still go ahead on that running session when a terminal is
+  attached to it from outside the folder, whether or not the terminal's process has a
+  record. (R2, R12)
+- [ ] **AC37.** While niwa's own worker runs a session, a program working outside the
+  instance has it open too. `niwa sessions` says `no`. `niwa destroy` and `niwa reset`, with
+  and without `--force`, refuse with `open-elsewhere` and name that program's process. The
+  folder remains and both processes are still running. `niwa watch discard` on such a review
+  refuses before it stops anything. When the program appears after the first check of a
+  forced destroy and before its first delete, the folder remains. (R2, R12, R14)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
   names the session, the cause and the risk, and that output is there even when the
   first delete then fails. On a free session nothing of the kind is printed. The
@@ -399,8 +416,8 @@ decided.
 - [ ] **AC29.** Every refusal above says in its text whether force would get past
   it. A held refusal names the holder's process id and says to quit it. An
   undecided one gives the cause. Where the command has a JSON form, the document
-  carries the same facts, and says force overrides only when running the same
-  command with force would then go ahead. The `--verdict-only` document carries the
+  carries the same facts and the session's id, and says force overrides only when running
+  the same command with force would then go ahead. The `--verdict-only` document carries the
   reason word in its reason instead. When a record names a process that doesn't run
   Claude Code, the text says to check what it is before ending it. (R9)
 - [ ] **AC30.** After the holder ends, every command in R10 to R15 and the listing
@@ -444,8 +461,8 @@ decided.
   nothing in niwa records one today, so it always refuses before it starts anything.
   Whoever makes it work has to ask this read first.
 - **niwa's own running sessions under `niwa destroy --force`.** What force does to
-  them is unchanged, except that a terminal attached to one and working in its folder now
-  makes force refuse.
+  them is unchanged, with two exceptions. Force now refuses when a terminal attached to one
+  works in its folder, and when another program has the session open too.
 - **Another machine's holder**, and agents other than Claude Code.
 
 ## Known Limitations
