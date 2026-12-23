@@ -131,6 +131,7 @@ func TestReadDaemonJobsKeepsAnEndThatCouldBeAStop(t *testing.T) {
 		"unknown, then killed":           {[]string{claim, odd, kill}, DaemonJob{DaemonKilled, at(0), at(1), DaemonKilled}},
 		"unknown, then started again":    {[]string{claim, odd, again}, DaemonJob{DaemonRunning, at(4), at(1), DaemonNone}},
 		"retired, then done":             {[]string{claim, retire, last}, DaemonJob{DaemonRetired, at(0), at(3), DaemonNone}},
+		"crashed, then crashed":          {[]string{claim, crash, crash}, DaemonJob{DaemonCrashed, at(0), at(2), DaemonNone}},
 		"crashed, then tidied away":      {[]string{claim, crash, tidied}, DaemonJob{DaemonCrashed, at(0), at(2), DaemonNone}},
 		"an unknown end, then tidied up": {[]string{claim, odd, tidied}, DaemonJob{DaemonUnknownSettle, at(0), at(1), DaemonUnknownSettle}},
 	} {

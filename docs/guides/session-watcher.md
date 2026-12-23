@@ -753,7 +753,9 @@ line holds:
   on a `stop-not-ruled-out` line: the runner's word for how the job ended, as
   its daemon log gives it (`killed`, `done`, `crashed`, `retired`, `retiring`,
   `running`, `unknown-settle`), `none` when the log says nothing of the job,
-  or `unreadable`. `resets` is a usage limit's reset time, and `limit_type`
+  or `unreadable`. It can name an earlier end that niwa couldn't rule out
+  rather than the last one: `killed` for a job that was killed and then
+  crashed. `resets` is a usage limit's reset time, and `limit_type`
   which limit it was: `five_hour`, `seven_day`, or `other` for a type niwa
   doesn't know or an error that names none.
 
@@ -843,7 +845,7 @@ own state word instead of a word listed here.
 | `over-unreadable` | `cant-tell` | whether a stopped or stalled session's unit is marked over couldn't be read: its mark, the ledger beside it, its `.niwa` directory or the instance's creation time couldn't be |
 | `over` | `leave` | a stopped or stalled session's unit is marked over, so its work is done and the removal pass takes it from there |
 | `retask-stopped` | `leave` | a `niwa retask` stopped the session to wake it, and no turn is known to have come since; the command has already said the wake didn't go through, and whoever ran it decides what's next |
-| `stop-not-ruled-out` | `cant-tell` | the session has no live process, and the runner's record of the stop doesn't rule out that somebody made it; the line's `settle` is the runner's word for how the job ended |
+| `stop-not-ruled-out` | `cant-tell` | the session has no live process, and the runner's record of the stop doesn't rule out that somebody made it; the line's `settle` is the runner's word for how the job ended, or for an earlier end niwa couldn't rule out |
 | `handover` | `leave` | the stop handed the session's work to a successor; no line carries it yet |
 | `context-full` | `leave` | the session ran out of context, which a wake can't fix; no line carries it yet |
 | `stalled-on-person` | `leave` | the session ended a turn on an error while a person's answer was owed to it; no line carries it yet |
@@ -954,8 +956,9 @@ part of the daemon log it reads, the last 4 MiB, holds the job's last start,
 and the log's last word is that the process crashed, that the daemon retired it
 and then settled it done, or that it started and never settled. A retirement or
 a crash counts only if the log shows no other end since that start: a kill, a
-settle niwa doesn't know, or done with no retirement before it. A line that
-retires a job already settled changes nothing. Anything else is `cant-tell`
+settle niwa doesn't know, or done with no retirement before it. An earlier
+retirement or crash isn't such an end, so a job that crashed twice still rules
+out a stop. A line that retires a job already settled changes nothing. Anything else is `cant-tell`
 with `stop-not-ruled-out` until the session runs again, whatever the transcript
 ends on, and the line's settle word names the end niwa couldn't rule out.
 

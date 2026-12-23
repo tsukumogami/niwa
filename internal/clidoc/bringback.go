@@ -43,7 +43,7 @@ var stopReasons = []Reason{
 	{"release-unknown", "Somebody stopped the session with niwa stop, and niwa can't tell whether anybody has taken it up again since"},
 	{"stop-note-unreadable", "The session's stop note is there and can't be read"},
 	{"retask-stopped", "A niwa retask stopped the session to wake it, and no turn is known to have come since"},
-	{"stop-not-ruled-out", "The runner's record doesn't rule out that somebody stopped the session; the line's settle is its word for how the job ended"},
+	{"stop-not-ruled-out", "The runner's record doesn't rule out that somebody stopped the session; the line's settle is its word for how the job ended, or for an earlier end niwa couldn't rule out"},
 	{"cause-unknown", "niwa can't tell what stopped the session, or the listing holds more than one row for it"},
 	{"handover", "The cause of the same name; no line carries it yet"},
 	{"context-full", "The cause of the same name; no line carries it yet"},

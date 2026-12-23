@@ -506,6 +506,8 @@ everyone else gets them back at the next niwa command run on the host.
   A retirement or a crash rules out somebody's stop only if the log shows no
   other end since the runner last started the job. An unknown reason, or
   `done` with no retirement before it, counts as such an end, as a kill does.
+  An earlier retirement or crash doesn't, so a job that crashed twice still
+  rules out a stop.
   A `retire: settled` line, which the daemon writes about a job that has
   already settled, changes nothing. The decision line's settle word names the
   end that isn't ruled out, `killed` when there was a kill.

@@ -621,8 +621,9 @@ show the job as `stopped`:
 
 A retirement or a crash rules out somebody's stop only if the log shows no
 other end since the runner last started the job. An unknown reason, or `done`
-with no retirement before it, counts as such an end, as a kill does. A
-`retire: settled` line still changes nothing.
+with no retirement before it, counts as such an end, as a kill does. An
+earlier retirement or crash doesn't, so a job that crashed twice still rules
+out a stop. A `retire: settled` line still changes nothing.
 
 The log reader folds a job's lines to the last event, and a retirement after
 a kill would read as a retirement, so it also keeps the last such end since

@@ -374,6 +374,7 @@ func TestAStopNobodyCanRuleOutStaysDown(t *testing.T) {
 		"a kill before the last start doesn't count":              {claim, kill, claim, crash},
 		"an unknown settle before the last start doesn't count":   {claim, odd, claim, crash},
 		"a done before the last start doesn't count":              {claim, done, claim, crash},
+		"a crash after a crash is still ruled out":                {claim, crash, crash},
 		"a crash the runner then tidied away is still ruled out":  {claim, crash, tidy},
 		"a retirement the runner tidied away is still ruled out":  {claim, rest, done, tidy},
 		"a done before a start and a retirement after it is over": {claim, done, claim, rest, done},
