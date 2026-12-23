@@ -22,12 +22,13 @@ import (
 
 // report is the host's last line on standard output.
 type report struct {
-	Type    string `json:"type"` // always "standin_report"
-	Pid     int    `json:"pid"`  // the child's process id and process group
-	Replies int    `json:"replies"`
-	EndedBy string `json:"ended_by"` // see Child.End
-	Exit    string `json:"exit"`     // see Child.Exit
-	Error   string `json:"error,omitempty"`
+	Type      string        `json:"type"` // always "standin_report"
+	Pid       int           `json:"pid"`  // the child's process id and process group
+	Replies   int           `json:"replies"`
+	Interrupt *interruption `json:"interrupt,omitempty"`
+	EndedBy   string        `json:"ended_by"` // see Child.End
+	Exit      string        `json:"exit"`     // see Child.Exit
+	Error     string        `json:"error,omitempty"`
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -44,13 +45,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		messages = append(messages, s)
 		return nil
 	})
-	timeout := flags.Duration("timeout", 2*time.Minute, "longest wait for each reply")
+	interrupt := flags.Int("interrupt", 0, "interrupt the turn of this message, counting from 1; 0 interrupts none")
+	interruptAfter := flags.Duration("interrupt-after", time.Second, "how long that turn runs before it is interrupted")
+	timeout := flags.Duration("timeout", 2*time.Minute, "longest wait for each turn to end")
 	wait := flags.Duration("wait", 2*time.Second, "wait after closing the child's input, and again after SIGTERM")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() == 0 {
 		flags.Usage()
+		return 2
+	}
+	if *interrupt < 0 || *interrupt > len(messages) {
+		fmt.Fprintf(stderr, "host: --interrupt %d: not one of the %d messages\n", *interrupt, len(messages))
 		return 2
 	}
 
@@ -71,14 +78,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	rep := report{Type: "standin_report", Pid: child.Pid()}
 	var failure error
-	for _, text := range messages {
-		turn, cancel := context.WithTimeout(ctx, *timeout)
-		failure = child.Send(turn, text)
+	for i, text := range messages {
+		uuid := "" // sent only by a run that interrupts, which has two results to tell apart
+		if *interrupt > 0 {
+			uuid = newUUID()
+		}
+		turnCtx, cancel := context.WithTimeout(ctx, *timeout)
+		t, err := child.Send(turnCtx, uuid, text)
+		switch {
+		case err != nil:
+		case i+1 == *interrupt:
+			var in interruption
+			in, err = child.Interrupt(turnCtx, t, *interruptAfter)
+			in.Message = *interrupt
+			rep.Interrupt = &in
+		default:
+			var res event
+			if res, err = child.Wait(turnCtx, t); err == nil {
+				err = res.err()
+			}
+			if err == nil {
+				rep.Replies++
+			}
+		}
 		cancel()
-		if failure != nil {
+		if err != nil {
+			failure = err
 			break
 		}
-		rep.Replies++
 	}
 
 	endedBy, err := child.End(*wait)
