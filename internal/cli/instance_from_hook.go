@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -301,19 +303,41 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		return writeHookMirrorNotices(cmd, workspaceRoot)
 	}
 
+	// Two starts of one session can overlap. The session's lock is held from
+	// this read of its mapping until the mapping is written, so the later start
+	// finds the earlier one's instance instead of provisioning over it.
+	release, err := takeSessionStartLock(workspaceRoot, payload.SessionID)
+	if errors.Is(err, workspace.ErrLockHeld) {
+		return writeHookMirrorNotices(cmd, workspaceRoot, sessionStartBusyNotice)
+	}
+	if err != nil {
+		return fmt.Errorf("niwa: error: locking the start of session %s: %w", payload.SessionID, err)
+	}
+	defer release()
+	mapping, mapErr = workspace.ReadSessionMapping(workspaceRoot, payload.SessionID)
+
 	// An earlier start of this session already gave it an instance, and the
 	// session may have work there. Provisioning again would run over that
 	// folder, so the session is only told where it is. A mapping whose folder
-	// is gone falls through and provisions.
+	// is gone falls through and provisions. One that can't be read may name a
+	// folder that is still there, so of the read's errors only a missing
+	// mapping provisions.
+	if mapErr == nil && mapping.PathUnread != "" {
+		mapErr = errors.New(mapping.PathUnread)
+	}
+	if mapErr != nil && !errors.Is(mapErr, fs.ErrNotExist) {
+		return writeHookMirrorNotices(cmd, workspaceRoot, unreadMappingNotice(workspaceRoot, payload.SessionID, mapErr))
+	}
 	if mapErr == nil && mappedInstancePresent(workspaceRoot, mapping) {
 		return writeMappedInstanceContext(cmd, workspaceRoot, mapping)
 	}
 
 	// The launch floor. The hook never refuses: under it the instance is still
 	// provisioned and the session's context carries a warning. The check runs
-	// only here, on the provisioning path, so a hook that declined or found a
-	// dispatch mapping reads no disk. A failed reading's skip line goes to
-	// stderr, since stdout is the one JSON document.
+	// only here, on the provisioning path, so a hook that declined, or found
+	// the session's instance or a record it can't read, reads no disk. A
+	// failed reading's skip line goes to stderr, since stdout is the one JSON
+	// document.
 	floorVerdict, floorWarning, floorShort := admitHookStart(cmd.ErrOrStderr(), workspaceRoot)
 
 	namePrefix := payload.SessionID[:sessionNamePrefixLen]
@@ -436,19 +460,64 @@ func mappedInstancePresent(workspaceRoot string, m workspace.SessionMapping) boo
 	return err == nil && os.SameFile(parent, root)
 }
 
+// sessionStartBusyNotice is what a start tells the session when another start
+// of it still holds the session's lock.
+const sessionStartBusyNotice = "Another start of this session is still making its niwa instance, so this start made nothing. " +
+	"Don't work at the launch directory: wait for the other start to finish, then restart or resume the session to be told where its instance is."
+
+// takeSessionStartLock takes the lock a SessionStart hook holds while it
+// decides on and makes sessionID's instance, waiting as takeInstanceLockWait
+// does. Its key is a path that never exists, so it is no instance's lock. It
+// is taken before the instance's lock and the session store's, never after.
+func takeSessionStartLock(workspaceRoot, sessionID string) (func(), error) {
+	return takeInstanceLockWait(filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID), "instance from-hook")
+}
+
+// unreadMappingNotice tells a session that its record can't be read, so
+// nothing was made for it.
+func unreadMappingNotice(workspaceRoot, sessionID string, err error) string {
+	return "niwa made no instance for this session, because it can't read the session's record " +
+		filepath.Join(workspace.SessionsDir(workspaceRoot), sessionID+".json") + " (" + removal.ScrubEvidence(err.Error(), 200) + "). " +
+		"The record may name an instance that holds this session's work. Report this and stop: a person should repair the record, " +
+		"or remove it once no session uses the instance it named."
+}
+
+// notReadyMappingNotice tells a session its instance isn't whole, and is ""
+// for a ready one. st and err are what loading the instance's state gave.
+func notReadyMappingNotice(m workspace.SessionMapping, st *workspace.InstanceState, err error) string {
+	lead := "This session's niwa instance at " + m.InstancePath + " "
+	if err != nil {
+		return lead + "has a marker niwa can't read (" + removal.ScrubEvidence(err.Error(), 200) + "), so niwa can't tell whether the instance is whole. " +
+			"Don't work in it: report this and stop."
+	}
+	if st.IsReady() {
+		return ""
+	}
+	what := "is in a state this niwa doesn't know"
+	switch st.EffectiveLifecycle() {
+	case workspace.LifecycleProvisioning:
+		what = "is half-made: the create that began it didn't finish"
+	case workspace.LifecycleRemoving:
+		what = "is half-removed: a removal of it began and didn't finish"
+	}
+	return lead + what + ". Don't work in it: report this and stop. A person should run: " + destroyWay(filepath.Base(m.InstancePath))
+}
+
 // writeMappedInstanceContext tells a session that already has an instance
-// where it is, as its first start did, and gives it its reap key again. It
-// makes nothing and leaves the mapping alone.
+// where it is and gives it its reap key again. An instance that isn't ready is
+// reported instead, with no word to work there. It makes nothing and leaves
+// the mapping alone.
 func writeMappedInstanceContext(cmd *cobra.Command, workspaceRoot string, m workspace.SessionMapping) error {
+	st, stErr := workspace.LoadState(m.InstancePath)
+	if notice := notReadyMappingNotice(m, st, stErr); notice != "" {
+		return writeHookMirrorNotices(cmd, workspaceRoot, notice)
+	}
 	if err := writeReapKeyEnvFile(os.Getenv("CLAUDE_ENV_FILE"), reapKeyFor(m)); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: could not give session %s its reap key: %v\n", m.SessionID, err)
 	}
-	var mcpServers []string
-	if st, err := workspace.LoadState(m.InstancePath); err == nil {
-		mcpServers = st.ApprovedMCPServers
-	}
 	mirrorNotices := mirrorResultNotices(checkRecordedMirrors(cmd.Context(), workspaceRoot))
-	out, err := buildSessionStartInjection(m.InstancePath, nil, nil, mcpServers, mirrorNotices...)
+	// Nothing was provisioned, so there is no key report or fallback notice.
+	out, err := buildSessionStartInjection(m.InstancePath, nil, nil, st.ApprovedMCPServers, mirrorNotices...)
 	if err != nil {
 		return fmt.Errorf("niwa: error: assembling session context: %w", err)
 	}

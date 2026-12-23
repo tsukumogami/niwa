@@ -1,13 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -82,7 +87,7 @@ func TestSessionStart_SecondStartKeepsTheInstance(t *testing.T) {
 }
 
 // The same second start while a create would succeed: the instance is still
-// left alone, and the context is the one the first start gave.
+// left alone, and the context names it again.
 func TestSessionStart_SecondStartMakesNothing(t *testing.T) {
 	root, jobsDir := secondStartWorkspace(t)
 	envFile := filepath.Join(t.TempDir(), "env")
@@ -222,5 +227,203 @@ func TestProvision_FailedCreateRemovesItsClaim(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root, "fb-cli")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the failed create left its claimed folder behind (%v)", err)
+	}
+}
+
+// failIfProvisioned makes any provision a test failure.
+func failIfProvisioned(t *testing.T) {
+	t.Helper()
+	orig := provisionInstanceFunc
+	t.Cleanup(func() { provisionInstanceFunc = orig })
+	provisionInstanceFunc = func(context.Context, string, string, string, string, int) (provisionResult, error) {
+		t.Error("the start provisioned")
+		return provisionResult{}, errors.New("provisioned")
+	}
+}
+
+// startedOnce is secondStartWorkspace after its first start, with that start's
+// mapping.
+func startedOnce(t *testing.T) (root, jobsDir string, m workspace.SessionMapping) {
+	t.Helper()
+	root, jobsDir = secondStartWorkspace(t)
+	if _, stderr, err := startAtRoot(t, root, jobsDir); err != nil {
+		t.Fatalf("first start: %v\n%s", err, stderr)
+	}
+	m, err := workspace.ReadSessionMapping(root, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, jobsDir, m
+}
+
+// A record of the session that can't be read may name an instance with work in
+// it, so the start makes nothing, leaves the record alone and names it.
+func TestSessionStart_UnreadableMappingMakesNothing(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, record string){
+		"cut short": func(t *testing.T, record string) {
+			if err := os.WriteFile(record, []byte(`{"session_id":`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"not a file": func(t *testing.T, record string) {
+			if err := os.Remove(record); err != nil {
+				t.Fatal(err)
+			}
+			mkdir(t, record)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, jobsDir, m := startedOnce(t)
+			guidance := filepath.Join(m.InstancePath, "CLAUDE.md")
+			if err := os.WriteFile(guidance, []byte("edited by hand"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			record := filepath.Join(workspace.SessionsDir(root), testSessionID+".json")
+			damage(t, record)
+			before, err := os.Lstat(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			failIfProvisioned(t)
+			out, stderr, err := startAtRoot(t, root, jobsDir)
+			if err != nil {
+				t.Fatalf("second start: %v\n%s", err, stderr)
+			}
+			if ctx := decodeContext(t, out); !strings.Contains(ctx, record) || strings.Contains(ctx, "cd ") {
+				t.Errorf("the context should name the record and no instance:\n%s", ctx)
+			}
+			if got, err := os.ReadFile(guidance); err != nil || string(got) != "edited by hand" {
+				t.Errorf("CLAUDE.md = %q, %v; want it unchanged", got, err)
+			}
+			if after, err := os.Lstat(record); err != nil || !os.SameFile(before, after) {
+				t.Errorf("the record was replaced (%v)", err)
+			}
+		})
+	}
+}
+
+// A session whose instance isn't ready is told so, and not sent to work there.
+func TestSessionStart_SecondStartReportsAnInstanceThatIsNotReady(t *testing.T) {
+	for state, want := range map[string]string{
+		workspace.LifecycleProvisioning: "half-made",
+		workspace.LifecycleRemoving:     "half-removed",
+		"no marker":                     "can't read",
+	} {
+		t.Run(state, func(t *testing.T) {
+			root, jobsDir, m := startedOnce(t)
+			if state == "no marker" {
+				if err := os.Remove(filepath.Join(m.InstancePath, workspace.StateDir, workspace.StateFile)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				st, err := workspace.LoadState(m.InstancePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				st.Lifecycle = state
+				if err := workspace.SaveState(m.InstancePath, st); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failIfProvisioned(t)
+			out, stderr, err := startAtRoot(t, root, jobsDir)
+			if err != nil {
+				t.Fatalf("second start: %v\n%s", err, stderr)
+			}
+			ctx := decodeContext(t, out)
+			if !strings.Contains(ctx, want) || !strings.Contains(ctx, "Don't work in it") || strings.Contains(ctx, "cd "+m.InstancePath) {
+				t.Errorf("the context should say %q and not send the session there:\n%s", want, ctx)
+			}
+			if named := strings.Contains(ctx, "niwa destroy "+m.InstanceName); named != (state != "no marker") {
+				t.Errorf("the context names niwa destroy = %v:\n%s", named, ctx)
+			}
+		})
+	}
+}
+
+// Two starts of one session overlap: the later one waits for the earlier, then
+// is told of its instance instead of provisioning over it.
+func TestSessionStart_OverlappingStartsProvisionOnce(t *testing.T) {
+	root, jobsDir := secondStartWorkspace(t)
+	refused := make(chan struct{}, 1)
+	origTry := tryInstanceLockFunc
+	t.Cleanup(func() { tryInstanceLockFunc = origTry })
+	tryInstanceLockFunc = func(path, holder string) (func(), error) {
+		release, err := origTry(path, holder)
+		if errors.Is(err, workspace.ErrLockHeld) {
+			select {
+			case refused <- struct{}{}:
+			default:
+			}
+		}
+		return release, err
+	}
+
+	type result struct {
+		out, stderr string
+		err         error
+	}
+	second := make(chan result, 1)
+	var provisions atomic.Int32
+	orig := provisionInstanceFunc
+	t.Cleanup(func() { provisionInstanceFunc = orig })
+	provisionInstanceFunc = func(ctx context.Context, workspaceRoot, cwd, prefix, sep string, workers int) (provisionResult, error) {
+		if provisions.Add(1) == 1 {
+			go func() {
+				// Its own command: runStart's is shared, output and all.
+				var out, stderr bytes.Buffer
+				cmd := &cobra.Command{}
+				cmd.SetOut(&out)
+				cmd.SetErr(&stderr)
+				err := runInstanceHookStart(cmd, instanceHookPayload{
+					HookEventName: hookEventSessionStart,
+					SessionID:     testSessionID,
+					Cwd:           root,
+				}, jobsDir)
+				second <- result{out.String(), stderr.String(), err}
+			}()
+			select {
+			case <-refused:
+			case <-time.After(10 * time.Second):
+				t.Error("the second start didn't wait for the first")
+			}
+		}
+		return orig(ctx, workspaceRoot, cwd, prefix, sep, workers)
+	}
+	_, stderr, err := startAtRoot(t, root, jobsDir)
+	got := <-second
+	if err != nil {
+		t.Fatalf("first start: %v\n%s", err, stderr)
+	}
+	if got.err != nil {
+		t.Fatalf("second start: %v\n%s", got.err, got.stderr)
+	}
+	m, err := workspace.ReadSessionMapping(root, testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := provisions.Load(); n != 1 {
+		t.Errorf("the two starts provisioned %d times, want once", n)
+	}
+	if ctx := decodeContext(t, got.out); !strings.Contains(ctx, "cd "+m.InstancePath) {
+		t.Errorf("the second start isn't told of the instance:\n%s", ctx)
+	}
+}
+
+// A start that can't get the session's lock in time makes nothing and says so.
+func TestSessionStart_BusySessionMakesNothing(t *testing.T) {
+	root, jobsDir := secondStartWorkspace(t)
+	origTry, origWait := tryInstanceLockFunc, instanceLockWait
+	t.Cleanup(func() { tryInstanceLockFunc, instanceLockWait = origTry, origWait })
+	tryInstanceLockFunc = func(string, string) (func(), error) { return nil, workspace.ErrLockHeld }
+	instanceLockWait = 0
+	failIfProvisioned(t)
+	out, stderr, err := startAtRoot(t, root, jobsDir)
+	if err != nil {
+		t.Fatalf("start: %v\n%s", err, stderr)
+	}
+	if ctx := decodeContext(t, out); !strings.Contains(ctx, "Another start of this session") {
+		t.Errorf("the session isn't told why it has no instance:\n%s", ctx)
 	}
 }

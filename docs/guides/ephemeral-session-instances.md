@@ -144,18 +144,32 @@ On passing the guard, the SessionStart branch:
 
 When the create fails, the folder it made is removed, so nothing is left
 behind. A folder that was already there under that name is kept, and the error
-says so.
+says so. Kept doesn't mean untouched: see
+[Half-made and half-removed instances](half-made-and-half-removed.md).
 
 ### A session's second start
 
 A session can start at the workspace root more than once; a resume does. When
 its mapping names a folder that's still there, directly under the workspace
 root, the hook makes nothing: it clones nothing, changes nothing in the folder
-and leaves the mapping as it is. The session gets the same context as on its
-first start, with the instance path, its `CLAUDE.md` and the `cd` instruction.
+and leaves the mapping as it is. The session is told again where its instance
+is, with the instance's `CLAUDE.md` and the `cd` instruction. What the first
+start said about making the instance isn't repeated: the missing keys, the
+fallback notices and the low-disk warning.
+
+When the instance's marker says it's half-made or half-removed, or can't be
+read, the session is told that instead, and not to work there. For the first
+two a person should run `niwa destroy <name>`.
 
 If that folder is gone, or the mapping names a path anywhere else, the hook
-makes an instance as it does on a first start.
+makes an instance as it does on a first start. A mapping that's there but can't
+be read may name an instance with work in it, so the hook makes nothing, leaves
+the record alone and tells the session which file it is (see
+[When a session record is damaged](#when-a-session-record-is-damaged)).
+
+When two starts of one session overlap, the later one waits up to 20 seconds
+for the earlier one, then finds its instance. If the earlier one still isn't
+done, the later one makes nothing and tells the session so.
 
 ### Why the context is injected
 

@@ -244,8 +244,82 @@ func TestCreate_FailureLeavesAPlainFolderPlain(t *testing.T) {
 			if file == "" && len(entries) != 0 || file != "" && (len(entries) != 1 || entries[0].Name() != file) {
 				t.Errorf("the folder holds %v, want only %q", entries, file)
 			}
+			if file != "" {
+				if got := readFileString(t, filepath.Join(dir, file)); got != "mine" {
+					t.Errorf("%s = %q, want it unchanged", file, got)
+				}
+			}
 			if _, listed := listedState(t, h.workspaceRoot, h.instanceName); listed {
 				t.Errorf("the folder is now listed as an instance")
+			}
+		})
+	}
+}
+
+// A .niwa the found folder already had stays: an empty directory, a link to a
+// full one, and the link an instance's own marker is reached through.
+func TestCreate_FailureKeepsAFoundStateDir(t *testing.T) {
+	for _, tc := range []struct{ name, marker string }{
+		{name: "empty"},
+		{name: "link"},
+		{name: "link to a marker", marker: `{"instance_name":"mine"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, dir := newCreateHarness(t)
+			stateDir := filepath.Join(dir, StateDir)
+			write := func(path, body string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "empty" {
+				if err := os.Mkdir(stateDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				target := t.TempDir()
+				write(filepath.Join(target, "mine.txt"), "mine")
+				if tc.marker != "" {
+					write(filepath.Join(target, StateFile), tc.marker)
+				}
+				if err := os.Symlink(target, stateDir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, err := os.Lstat(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failAtStep(t, createStepMarker)
+			if err := h.create(); !errors.Is(err, errCreateBoom) {
+				t.Fatalf("Create err = %v", err)
+			}
+			after, err := os.Lstat(stateDir)
+			if err != nil {
+				t.Fatalf("the .niwa is gone: %v", err)
+			}
+			if !os.SameFile(before, after) {
+				t.Errorf("the .niwa was replaced: now %v, was %v", after.Mode(), before.Mode())
+			}
+			if tc.name == "empty" {
+				if entries, err := os.ReadDir(stateDir); err != nil || len(entries) != 0 {
+					t.Errorf("the .niwa holds %v, %v; want nothing", entries, err)
+				}
+				return
+			}
+			if got := readFileString(t, filepath.Join(stateDir, "mine.txt")); got != "mine" {
+				t.Errorf("the linked file = %q", got)
+			}
+			if tc.marker != "" {
+				if got := readFileString(t, statePath(dir)); got != tc.marker {
+					t.Errorf("the marker = %q, want %q", got, tc.marker)
+				}
+			} else if _, err := os.Lstat(statePath(dir)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the failed create left its marker behind the link (%v)", err)
 			}
 		})
 	}

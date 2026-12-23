@@ -32,6 +32,8 @@ type createFolder struct {
 	// marker is the .niwa/instance.json a found folder already held, nil when
 	// it had none.
 	marker []byte
+	// hadStateDir says a found folder already had a .niwa, a link included.
+	hadStateDir bool
 }
 
 // KeptInstanceError is a create's failure in a folder that was there before
@@ -47,9 +49,12 @@ func (e *KeptInstanceError) Error() string {
 
 func (e *KeptInstanceError) Unwrap() error { return e.Err }
 
-// Notice is the sentence that says the folder was kept.
+// Notice says the folder was kept, and what in it the create may still have
+// changed.
 func (e *KeptInstanceError) Notice() string {
-	return "The folder " + e.Path + " was there before this create, so niwa kept it."
+	return "The folder " + e.Path + " was there before this create, so niwa kept it. " +
+		"Files niwa writes there, such as CLAUDE.md, may have been overwritten, " +
+		"and a repository folder without a .git may have been cleared."
 }
 
 // openCreateFolder makes the directory at path, or takes the one already
@@ -72,7 +77,13 @@ func openCreateFolder(path string, claimed bool) (createFolder, error) {
 		f.owned = true
 		return f, nil
 	}
-	f.marker, err = os.ReadFile(filepath.Join(path, StateDir, StateFile))
+	stateDir := filepath.Join(path, StateDir)
+	if _, err := os.Lstat(stateDir); err == nil {
+		f.hadStateDir = true
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return f, err
+	}
+	f.marker, err = os.ReadFile(filepath.Join(stateDir, StateFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return f, err
 	}
@@ -125,7 +136,11 @@ func (f createFolder) keep(err error) error {
 	if markerErr != nil {
 		err = fmt.Errorf("%w (and its instance marker couldn't be put back: %v)", err, markerErr)
 	}
-	_ = os.Remove(stateDir) // only when empty
+	// Remove takes an empty directory, but also a link to a full one, so only
+	// a .niwa this create made may go.
+	if !f.hadStateDir {
+		_ = os.Remove(stateDir)
+	}
 	return &KeptInstanceError{Path: f.path, Err: err}
 }
 

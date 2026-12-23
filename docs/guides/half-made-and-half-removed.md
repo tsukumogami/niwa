@@ -25,8 +25,10 @@ With `--json` the same instances carry `state` set to `half-made`,
 A create that fails, rather than being killed, cleans up after itself. It
 removes the directory if it made it, or claimed it while it was empty. A
 directory that was there before the create is kept: its own marker goes back as
-it was, and the error says the folder was kept. Files the create had already
-written into it stay.
+it was, and the error says the folder was kept. That doesn't mean nothing in it
+changed. Files the create had already written stay, and those niwa writes, such
+as the root `CLAUDE.md`, may have replaced yours. A repository folder that holds
+files but no `.git` isn't protected either: the clone step can clear it.
 
 ## How a removal goes
 
