@@ -583,7 +583,13 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 
 	// At risk. Say how much and why.
 	v := branchVerdict{}
-	unlanded := countUnlanded(cfg, dir, tip, defaults, mergeTreeOK).text()
+	count := countUnlanded(cfg, dir, tip, defaults, mergeTreeOK)
+	if count.refused != nil {
+		// Not only an inexact count: the merge-tree may have run a program,
+		// and a release doesn't answer that.
+		return branchVerdict{kind: LossScanError, reason: fmt.Sprintf("counting the commits not on %s failed: %v", describeDefaults(defaults), count.refused)}
+	}
+	unlanded := count.text()
 	where := describeDefaults(defaults)
 	if len(homes) > 0 {
 		// On a live remote branch, but nothing vouches for it surviving.
@@ -875,7 +881,8 @@ func pushedNotMatched(branch, upstream string) string {
 // A conflict, an error, or a different tree all mean "not proven landed".
 // A merge-tree the builder refuses to start, as when the configuration
 // check right before it finds a key that names a program, ends the check
-// with that refusal as the error, so the caller can name it.
+// with that refusal as the error, so the caller can name it. So does one the
+// check after it refuses.
 //
 // The answer depends only on the repository's objects, tip and def, so a scan
 // asks it once per working tree, tip and default commit: branches that share
@@ -1050,7 +1057,7 @@ const mergeChunk = 8
 // so the scan never runs more at once than its slots allow. A merge's result
 // depends only on its two commits, so which process made it changes nothing.
 // ok is false when any chunk couldn't answer, and no result is used then. A
-// merge-tree the builder refused to start is the error.
+// merge-tree refused before or after it ran is the error, one that ran first.
 func runMerges(cfg scanConfig, dir string, merges []string) (results []mergeTreeResult, ok bool, err error) {
 	chunks := slices.Collect(slices.Chunk(merges, mergeChunk))
 	parts := make([][]mergeTreeResult, len(chunks))
@@ -1068,11 +1075,22 @@ func runMerges(cfg scanConfig, dir string, merges []string) (results []mergeTree
 		}
 		parts[i] = res
 	})
+	var first error
 	for _, e := range errs {
 		var refused *notStarted
-		if errors.As(e, &refused) {
+		if !errors.As(e, &refused) {
+			continue
+		}
+		if refused.ran {
+			// It says a program may have run, which the others don't.
 			return nil, true, e
 		}
+		if first == nil {
+			first = e
+		}
+	}
+	if first != nil {
+		return nil, true, first
 	}
 	if errors.Join(errs...) != nil {
 		return nil, false, nil
@@ -1223,9 +1241,8 @@ func countUnlanded(cfg scanConfig, dir, tip string, defaults []*remoteInfo, merg
 		chunk := walk[start:min(start+walkChunk, len(walk))]
 		first, answered, refused := firstLanded(cfg, dir, chunk, defaults, &budget)
 		switch {
-		case refused:
-			// A refused merge-tree proves nothing landed: every commit counts.
-			return unlandedCount{n: n}
+		case refused != nil:
+			return unlandedCount{n: n, refused: refused}
 		case first >= 0:
 			return unlandedCount{n: countRange(cfg, dir, chunk[first], tip)}
 		case answered < len(chunk):
@@ -1238,10 +1255,12 @@ func countUnlanded(cfg scanConfig, dir, tip string, defaults []*remoteInfo, merg
 }
 
 // unlandedCount is countUnlanded's answer: n commits, or at least n when the
-// walk's bound cut it short.
+// walk's bound cut it short. refused is the error of a merge-tree refused
+// before or after it ran, which ends the walk.
 type unlandedCount struct {
 	n       int
 	atLeast bool
+	refused error
 }
 
 // text is the count as a finding says it.
@@ -1268,12 +1287,12 @@ const walkChunk = 8
 // firstLanded is the index in chunk of the first commit whose content has
 // landed on some default, -1 when none has. answered is how many of chunk's
 // leading commits it answered before the merges left in budget ran out, all
-// of them when it didn't. refused is set when the builder refused a
-// merge-tree. Each commit's answer is landedByContent's: the same candidates,
+// of them when it didn't. refused is the error of a merge-tree refused before
+// or after it ran. Each commit's answer is landedByContent's: the same candidates,
 // remembered in the same memo, merged by one runMerges for the whole chunk
 // where git has `merge-tree --stdin`, and one commit at a time otherwise or
 // when the batch can't answer.
-func firstLanded(cfg scanConfig, dir string, chunk []string, defaults []*remoteInfo, budget *int) (first, answered int, refused bool) {
+func firstLanded(cfg scanConfig, dir string, chunk []string, defaults []*remoteInfo, budget *int) (first, answered int, refused error) {
 	type ask struct {
 		key   contentKey
 		cands []string
@@ -1323,7 +1342,7 @@ prep:
 		res, ok, err := landedByContentMany(cfg, dir, many)
 		var refusedErr *notStarted
 		if errors.As(err, &refusedErr) {
-			return -1, 0, true
+			return -1, 0, err
 		}
 		if ok {
 			copy(landed, res)
@@ -1335,7 +1354,7 @@ prep:
 			l, err := landedByContentEach(cfg, dir, a.key.tip, a.cands)
 			var refusedErr *notStarted
 			if errors.As(err, &refusedErr) {
-				return -1, 0, true
+				return -1, 0, err
 			}
 			landed[k] = l
 		}
@@ -1347,11 +1366,11 @@ prep:
 	for i := 0; i < answered; i++ {
 		for _, l := range answers[i] {
 			if l {
-				return i, answered, false
+				return i, answered, nil
 			}
 		}
 	}
-	return -1, answered, false
+	return -1, answered, nil
 }
 
 // countNotOn counts the commits reachable from tip and from none of the
@@ -1499,7 +1518,7 @@ func gitOutputFull(cfg scanConfig, dir string, env []string, stdin io.Reader, ar
 	if cfg.recheck != nil && (args[0] == "status" || args[0] == "merge-tree") &&
 		(runErr == nil || cfg.baseContext().Err() == nil) {
 		if err := cfg.recheck(cfg.baseContext(), dir, args[0]); err != nil {
-			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), &notStarted{err: err})
+			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), &notStarted{err: err, ran: true})
 		}
 	}
 	if runErr != nil {
@@ -1511,8 +1530,12 @@ func gitOutputFull(cfg scanConfig, dir string, env []string, stdin io.Reader, ar
 // notStarted is the error of a git call the scan's builder refused to build,
 // so git never ran: a configuration check that now names a program, for one.
 // A call whose repository the check after it (WithRecheck) refuses gets the
-// same error, since its answer can't be used either.
-type notStarted struct{ err error }
+// same error with ran set: git did run, its answer can't be used either, and
+// it may have run a program, so no caller may drop it.
+type notStarted struct {
+	err error
+	ran bool
+}
 
 func (n *notStarted) Error() string { return n.err.Error() }
 func (n *notStarted) Unwrap() error { return n.err }

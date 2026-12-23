@@ -1,13 +1,18 @@
 package workspace
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // landedDeep adds branch: its first commit pushed and squash-merged into
@@ -237,5 +242,80 @@ func TestJudgeEachStaysWithinTheInstanceSlots(t *testing.T) {
 		if len(cfg.slots) != 1+held {
 			t.Errorf("held %d: %d slots taken after judging; want %d", held, len(cfg.slots), 1+held)
 		}
+	}
+}
+
+// The walk that counts a branch's commits runs merge-tree too. When the check
+// after one of those calls says a program may have run, the branch is listed
+// with that, even one a release would let go.
+func TestDurable_CountWalkKeepsAReleasedBranchWhenAProgramMayHaveRun(t *testing.T) {
+	for _, each := range []bool{false, true} {
+		t.Run(fmt.Sprintf("each %t", each), func(t *testing.T) {
+			f := newDurableFixture(t)
+			f.neverLanded("feature", 3)
+			tip, err := exec.Command("git", "-C", f.repo, "rev-parse", "feature").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.settle()
+			if each {
+				withEachOnly(t)
+			}
+			releases := WithReleases(release.NewSet(release.Release{
+				Item:    release.Item{Repo: f.scan().Repos[0].Name, Kind: release.KindBranch, Name: "feature"},
+				Commit:  strings.TrimSpace(string(tip)),
+				Proof:   "https://github.com/o/r/pull/1",
+				Checked: true,
+			}))
+
+			calls, failAt := 0, 0
+			recheck := WithRecheck(func(_ context.Context, _, call string) error {
+				if call != "merge-tree" {
+					return nil
+				}
+				calls++
+				if calls == failAt {
+					return errors.New("a program may have run")
+				}
+				return nil
+			})
+
+			// Nothing found: the release lets the branch go, as it did before.
+			if s := f.scan(releases, recheck); s.HasLoss() || len(s.Repos[0].Released) != 1 {
+				t.Fatalf("with nothing found: %+v; want the branch released", s.Repos)
+			}
+			if calls < 2 {
+				t.Fatalf("the scan made %d merge-tree calls; the walk needs one after the tip's", calls)
+			}
+
+			// The last call is the walk's.
+			calls, failAt = 0, calls
+			requireBranchLoss(t, f.scan(releases, recheck), "feature", LossScanError, "a program may have run")
+		})
+	}
+}
+
+// Merges run in several calls at once. A refusal before one call must not
+// hide the one that says a program may have run in another.
+func TestRunMerges_ReportsTheCallThatMayHaveRunAProgram(t *testing.T) {
+	f := newDurableFixture(t)
+	f.settle()
+	built := 0
+	var cfg scanConfig
+	WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+		built++
+		if built == 1 {
+			return nil, errors.New("refused before it ran")
+		}
+		return plainGitCommand(ctx, dir, env, args...)
+	})(&cfg)
+	WithRecheck(func(context.Context, string, string) error { return errors.New("a program may have run") })(&cfg)
+	merges := make([]string, mergeChunk+1)
+	for i := range merges {
+		merges[i] = "main main\n"
+	}
+	_, _, err := runMerges(cfg, f.repo, merges)
+	if err == nil || !strings.Contains(err.Error(), "a program may have run") {
+		t.Fatalf("got %v; want the refusal that says a program may have run", err)
 	}
 }
