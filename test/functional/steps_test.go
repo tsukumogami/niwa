@@ -1642,21 +1642,19 @@ func theFileInInstanceDoesNotContain(ctx context.Context, relPath, instance, tex
 
 // --- Claude integration steps ---
 
-// claudeIsAvailable checks that the claude CLI can authenticate, and skips
-// the scenario with a reason when it cannot (the scenario is in the
-// exemptions table).
+// claudeIsAvailable skips the scenario with a reason (it is in the exemptions
+// table) under CI, where it never runs, and on a machine with no claude CLI.
+// make test-functional-claude-integration turns either skip into a failure.
 //
-// CI has no interactive Claude session, so it authenticates the CLI through
-// ANTHROPIC_API_KEY and skips when the key is absent. Locally, the scenario
-// relies on whatever auth the claude CLI already holds (a subscription login
-// or OAuth token), so a developer signed in to claude can run these tests
-// without setting an API key.
+// It doesn't check that the CLI can authenticate: a developer signed in to
+// claude needs no API key, and a CLI with neither a login nor a key gives no
+// answer, which fails the scenario's first output check.
 func claudeIsAvailable(ctx context.Context) (context.Context, error) {
+	if runningInCI() {
+		return ctx, skipBecause("the live Claude scenario is hand-run, never in CI")
+	}
 	if _, err := exec.LookPath("claude"); err != nil {
 		return ctx, skipBecause("claude is not on PATH")
-	}
-	if runningInCI() && os.Getenv("ANTHROPIC_API_KEY") == "" {
-		return ctx, skipBecause("ANTHROPIC_API_KEY is not set in CI")
 	}
 	return ctx, nil
 }
@@ -1701,11 +1699,11 @@ func runClaudeP(s *testState, cwd, prompt string) error {
 	}
 	var env []string
 	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
-		// A key is provided (the CI path): run in the sandboxed environment
-		// and authenticate the claude CLI through the key.
+		// A key is provided: run in the sandboxed environment and
+		// authenticate the claude CLI through the key.
 		env = append(s.buildEnv(), "ANTHROPIC_API_KEY="+key)
 	} else {
-		// No key (the local path): use the developer's real environment so
+		// No key: use the developer's real environment so
 		// claude authenticates through their existing login session, which the
 		// sandboxed HOME/XDG_CONFIG_HOME would otherwise hide. Only the claude
 		// invocation runs unsandboxed; niwa state was already materialized

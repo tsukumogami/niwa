@@ -29,6 +29,7 @@ Feature: workspace imports via .claude/rules
     And the file ".claude/rules/workspace-imports.md" in instance "myws" contains "workspace-context.md"
     And the file "CLAUDE.md" in instance "myws" does not contain "@workspace-context.md"
 
+  # Hand-run only: make test-functional-claude-integration. No CI job runs it.
   @claude-integration
   Scenario: claude sees workspace context from workspace root but not from sub-repo
     Given a clean niwa environment

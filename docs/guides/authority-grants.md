@@ -1278,6 +1278,41 @@ once Claude Code has deleted the worker's transcript. From then on those
 sessions are in no subtree and a person removes them. It doesn't change the lineage
 entry, the worker's authority or the cap on what it may be granted.
 
+When an agent session dispatches a worker those commands would refuse it,
+dispatch says so. Once the worker's records are written, it places its
+caller and reads the links the way stop, cleanup and retire do, and warns
+unless the worker is in that session's dispatch subtree. A worker
+dispatched from inside an instance is linked to that instance's dispatch
+whoever ran the command, so the link alone doesn't silence the warning.
+
+A caller niwa can't place is one of the managers above (after `/clear`, or
+with the configuration outside `~/.claude`), or a Claude Code session a
+person started, which niwa never dispatched. Dispatch prints, naming the
+worker's instance:
+
+```text
+niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. A session niwa dispatch starts carries a caller key that links its workers to it: dispatching the calling session again in this workspace (a person or the session that dispatched it can), or starting it with niwa dispatch for a session a person started, lets it stop and clean up the workers it dispatches after that
+```
+
+`--parent-from` doesn't help here: the parent dispatch it hands is recorded
+beside a stripped parent session, and the subtree doesn't follow that link.
+
+A session niwa can place gets the warning too when it dispatches from
+inside an instance that isn't its own or below it, or when `--parent-from`
+recorded a parent the subtree doesn't follow. Dispatching that session
+again would change nothing, so the advice differs:
+
+```text
+niwa dispatch: warning: the worker in tidy-logs-3f2a9c1e is launched, but no link niwa trusts ties it to the calling session, so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); a person can, from a terminal outside any agent session. The calling session can stop and clean up the workers it dispatches from the workspace root or from its own instance, without --parent-from, when niwa can write their launch records
+```
+
+A keyless manager niwa can place gets it as well when its worker's launch
+record couldn't be written, since that record held the only link. A person
+at a terminal gets no warning, since a person can stop the worker. Neither
+does a caller whose only mark is that it has no terminal, since niwa can't
+tell a scheduled job or an app from an agent's detached process. If the
+links can't be read, it says nothing to a session it can place.
+
 A worker such a manager dispatched from the root before `niwa dispatch`
 kept that link has no record of who dispatched it, so no session's subtree
 holds it. niwa doesn't match such a worker to its dispatcher by the process
