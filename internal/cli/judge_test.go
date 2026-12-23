@@ -831,11 +831,11 @@ func TestReapVerdictOnlyNoDocumentFailuresExitThree(t *testing.T) {
 	}
 
 	root := destroyTestSetup(t, []string{"alpha"})
-	prev := runPassFunc
-	runPassFunc = func(context.Context, string, removalpass.PassMode, removalpass.PassScope) (removalpass.PassResult, error) {
+	prev := removalpass.VerdictPassFunc
+	removalpass.VerdictPassFunc = func(context.Context, string, removalpass.PassMode, removalpass.PassScope) (removalpass.PassResult, error) {
 		return removalpass.PassResult{}, nil
 	}
-	t.Cleanup(func() { runPassFunc = prev })
+	t.Cleanup(func() { removalpass.VerdictPassFunc = prev })
 	ece = nil
 	err = runReapVerdicts(reapCmd, root, "alpha")
 	if !errors.As(err, &ece) || ece.Code != reapVerdictsNoDocumentExit || !strings.Contains(ece.Msg, "alpha") {

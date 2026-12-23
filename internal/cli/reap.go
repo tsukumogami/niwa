@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -347,11 +348,6 @@ func runPass(ctx context.Context, workspaceRoot string, mode removalpass.PassMod
 	return removalpass.Run(ctx, workspaceRoot, mode, scope)
 }
 
-// runPassFunc is the pass runReapVerdicts runs; a test swaps it to hand back
-// a pass that judged no unit. It reads session facts, so the reader guard in
-// removal_facts_test.go lists it and every caller of it by name.
-var runPassFunc = runPass
-
 // reapNoDocument is the error of a failure that produced no verdict document.
 // Under --verdict-only it carries reapVerdictsNoDocumentExit, so a program
 // reading the exit code can tell it from a usage error; otherwise it is err
@@ -386,11 +382,9 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 		}
 	}
 	jobsDir, jobsErr := passJobsRoot()
-	// The pass has no shared deadline here: each instance gets a budget of
-	// its own, so every instance is judged or named as cut short however
-	// many there are. The text form prints each verdict as soon as it is
-	// judged, so a person watching sees the pass move.
-	scope := removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance, NoPassDeadline: true}
+	// The text form prints each verdict as soon as it is judged, so a person
+	// watching sees the pass move.
+	scope := removalpass.PassScope{JobsDir: jobsDir, JobsErr: jobsErr, Instance: instance, Out: reapStderr, Grace: idleGraceWarning}
 	streamed := 0
 	if !reapJSON {
 		scope.OnVerdict = func(v removalpass.UnitVerdict) {
@@ -398,29 +392,23 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 			streamed++
 		}
 	}
-	res, err := runPassFunc(context.Background(), workspaceRoot, removalpass.PassVerdictOnly, scope)
-	if err != nil {
-		// No document could be produced: nothing went to stdout.
-		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit, Msg: err.Error()}
-	}
-	if res.SettingsInvalid {
+	verdicts, err := removalpass.Verdicts(context.Background(), workspaceRoot, scope)
+	var invalid *removalpass.SettingsInvalidError
+	if errors.As(err, &invalid) {
 		// The pass printed why on stderr and judged nothing. Nothing goes
 		// to stdout in either form: an empty document would read as a
 		// workspace with no instances. The exit status says it failed.
 		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit}
 	}
-	if instance != "" && len(res.Verdicts) == 0 {
-		// The instance was named and listed, yet the pass found no unit
-		// for it (it went away, or has no readable record). An empty
-		// document would read as a workspace with nothing to judge.
-		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit,
-			Msg: fmt.Sprintf("no unit to judge for instance %q: it has no readable instance record or it was removed since", instance)}
+	if err != nil {
+		// No document could be produced: nothing went to stdout.
+		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit, Msg: err.Error()}
 	}
 	if reapJSON {
-		return removalpass.PrintVerdictsJSON(cmd.OutOrStdout(), res.Verdicts)
+		return removalpass.PrintVerdictsJSON(cmd.OutOrStdout(), verdicts)
 	}
-	if streamed < len(res.Verdicts) {
-		printVerdictsText(cmd.OutOrStdout(), res.Verdicts[streamed:])
+	if streamed < len(verdicts) {
+		printVerdictsText(cmd.OutOrStdout(), verdicts[streamed:])
 	}
 	return nil
 }
@@ -440,19 +428,8 @@ func reapWorkspace(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 // variable so a test can make it fail.
 var passHomeDir = os.UserHomeDir
 
-// passJobsRoot resolves a pass's jobs root once, as Claude Code resolves
-// it: under CLAUDE_CONFIG_DIR when the variable is set, ~/.claude/jobs
-// otherwise. The pass reads liveness and finds each unit's job directory
-// under this one root. A home directory that can't be resolved is an
-// error whatever the variable says, so the pass keeps every unit with the
-// reason named rather than guess where Claude Code keeps its sessions.
-func passJobsRoot() (string, error) {
-	home, err := passHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("the home directory can't be resolved: %v", err)
-	}
-	return removal.ResolveJobsRoot(os.LookupEnv, home)
-}
+// passJobsRoot is removalpass.JobsRoot for the command's home directory.
+func passJobsRoot() (string, error) { return removalpass.JobsRoot(passHomeDir) }
 
 // reapWorkspaceResolved is reapWorkspace with the jobs root resolved for
 // the pass. A root that can't be resolved keeps every unit and removes

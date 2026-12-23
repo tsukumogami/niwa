@@ -76,9 +76,12 @@ type PassScope struct {
 	Instance string
 	// NoPassDeadline drops the shared deadline of a verdict-only pass: each
 	// unit gets VerdictUnitDeadline of its own, however long the pass runs,
-	// so every unit is judged or named as cut short. Only niwa reap
-	// --verdict-only sets it; an acting pass ignores it.
+	// so every unit is judged or named as cut short. Only Verdicts
+	// sets it; an acting pass ignores it.
 	NoPassDeadline bool
+	// LockHeld is set when the caller holds the lock of the one instance a
+	// verdict-only pass judges, so the pass neither reads it nor takes it.
+	LockHeld bool
 	// OnVerdict, when set, is handed each verdict of a verdict-only pass as
 	// soon as the unit is judged, in the order of res.Verdicts.
 	OnVerdict func(UnitVerdict)
@@ -162,6 +165,8 @@ type PassResult struct {
 	// SettingsInvalid is true when the workspace's removal settings are
 	// invalid: the pass printed its removed-nothing line and judged no unit.
 	SettingsInvalid bool
+	// SettingsErr is what is invalid in them, when SettingsInvalid is true.
+	SettingsErr error
 	// Over is what the over question did for each stopped unit, in the
 	// order the pass took them. Only an acting pass with [session.over]
 	// configured asks.
@@ -215,6 +220,9 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 		return res, fmt.Errorf("unknown pass mode %d", mode)
 	}
 	verdictOnly := mode == PassVerdictOnly
+	if verdictOnly {
+		ctx = withCaller(ctx)
+	}
 	unitBudget := PassDeadline / passUnitShareDivisor
 	var setupCtx context.Context
 	if verdictOnly && scope.NoPassDeadline {
@@ -241,7 +249,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 	// handed to the rule, which keeps every unit holding a clone.
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
 	if RemovalSettingsInvalid(scope.Out, cfgErr) {
-		res.SettingsInvalid = true
+		res.SettingsInvalid, res.SettingsErr = true, cfgErr
 		return res, nil
 	}
 
@@ -320,7 +328,7 @@ func Run(ctx context.Context, workspaceRoot string, mode PassMode, scope PassSco
 	// The rule's environment and the process listing are taken once for the
 	// pass, and only when there is a unit to judge, so a pass with nothing to
 	// do makes no scratch directory and lists no processes.
-	a := &PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, verdictOnly: verdictOnly, Cfg: cfg, CfgErr: cfgErr, LockHolder: "reap", Out: scope.Out, Grace: scope.Grace}
+	a := &PassActor{Ctx: ctx, Root: workspaceRoot, JobsDir: jobsDir, Now: now, verdictOnly: verdictOnly, Cfg: cfg, CfgErr: cfgErr, LockHolder: "reap", LockHeld: verdictOnly && scope.LockHeld, Out: scope.Out, Grace: scope.Grace}
 	defer a.Close()
 	if verdictOnly {
 		a.LockHolder = "reap --verdict-only"
