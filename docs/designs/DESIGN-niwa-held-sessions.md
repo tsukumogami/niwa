@@ -481,7 +481,8 @@ Some of these need care.
   no on-reap command. A mark left there would let a later reap remove the session once
   it's free, which nobody asked for at that point. This takes a small new function in
   `internal/removal/mark.go`. Under the instance lock it removes the mark this retire
-  wrote and that mark's ledger entry, or puts back the mark that was there before.
+  wrote and that mark's ledger entry, or puts back the mark that was there before
+  with its earlier ledger entry, and only if the ledger vouched for it.
   `RemoveMarkWrittenSince` can't do it, because it leaves every mark the ledger vouches
   for. If taking the mark back fails, retire says the mark is still there.
 - **`discardStagedRecord`.** It runs for a review whose job entry is gone. It ends the

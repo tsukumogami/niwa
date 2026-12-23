@@ -168,7 +168,8 @@ People who move between niwa and a desktop program are affected now.
   removes other sessions' instances in the same run. `niwa destroy --workspace`
   removes a workspace whole or not at all, so one such session refuses all of it.
 - **R11. No mark survives a refusal.** A refused `niwa retire` leaves no record
-  that lets a later pass remove the session once it's free.
+  that lets a later pass remove the session once it's free. If niwa can't take its
+  mark back, it says so.
 - **R12. Force.** Force never ends a process niwa didn't start, and never deletes
   a held session's folder. It says to quit the holder and run the command again.
   For can't tell, force goes ahead only when niwa can list the machine's
