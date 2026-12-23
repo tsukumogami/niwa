@@ -33,6 +33,8 @@ func TestBackgroundCommandsBounded(t *testing.T) {
 		"waits":         strings.Repeat("A=x & wait; ", n),
 		"evals":         strings.Repeat("eval 'A=x & ls'; ", 1000),
 		"nested evals":  strings.Repeat("eval 'A=x & ls'\n", 200) + "eval \"eval 'eval ls \\& A=x \\&'\"\n",
+		"coprocesses":   numbered(1000, "V%d=x; ") + numbered(1000, "coproc V%d { ls; }; "),
+		"named again":   strings.Repeat("V=x; coproc V { V=y; }; bash -c 'V=x & ls'; ", 500),
 		"nested bodies": numbered(1000, "f%d() { ls & ") + strings.Repeat("}; ", 1000),
 	} {
 		line := cmd + "echo x > notes.txt"

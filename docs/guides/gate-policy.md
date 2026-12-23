@@ -2287,8 +2287,11 @@ the gate checks the line both ways, with what the command changes kept to it
 and with it made in the shell, and `$E` may be `a` or `b`. The line is
 refused if either would be. Of a list joined by `&&` or `||`, bash runs all
 of it in the background and zsh only its last pipeline, so after
-`E=a; E=b && ls &`, `$E` is `a` in bash and `b` in zsh. A named coprocess
-makes the variable of its name unknown.
+`E=a; E=b && ls &`, `$E` is `a` in bash and `b` in zsh. bash puts a
+named coprocess's descriptors in the variable of its name, but a read-only
+variable keeps the value it held, so the gate checks both: after
+`E=a; coproc E { ls; }`, a write through `$E` is checked as one to `a`, and a
+command named by `$E` is unresolved.
 `set --`, `set -` with words, and `set` with a
 first word that isn't an option replace the parameters, on the line, in a
 function body and in `-c` text: `set -- .claude/settings.json; rm -f "$1"`

@@ -326,8 +326,11 @@ type classifier struct {
 	pipeKeeps   bool
 	// bgChanged: a background command in zsh's reading changed a scope of
 	// its own, so run walks the line again with bgHere set, where such a
-	// command changes the shell's (bgShared).
-	bgChanged, bgHere bool
+	// command changes the shell's (bgShared). nameTaken: a named coprocess
+	// took a variable the walk knew, so run walks the line again with
+	// nameKept set.
+	bgChanged, nameTaken bool
+	reading
 }
 
 func newClassifier(opts Options) *classifier {
@@ -2269,9 +2272,16 @@ func (c *classifier) walkStmtBody(s *syntax.Stmt, sc *scope, depth int, via stri
 				c.noteApart(sc, n)
 			}
 		}
-		// bash puts the coprocess's descriptors in a variable of its name.
-		if cmd.Name != nil {
-			sc.unsetVar(cmd.Name.Lit())
+		// bash puts the coprocess's descriptors in a variable of its name,
+		// but leaves a read-only one as it was. An attribute may be given
+		// where the walk doesn't see it, so either may hold for any name:
+		// one walk forgets the value and another keeps it (nameKept).
+		if cmd.Name != nil && !c.nameKept {
+			name := cmd.Name.Lit()
+			if _, ok := sc.lookup(name); ok {
+				c.nameTaken = true
+			}
+			sc.unsetVar(name)
 		}
 	case *syntax.DeclClause:
 		c.walkDecl(cmd, sc, depth, via)
