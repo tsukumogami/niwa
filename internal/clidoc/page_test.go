@@ -32,6 +32,10 @@ const (
 	// config-unreadable is both a refusal word and an unknown reason.
 	wakeUnknownSection = "## Wake unknown reasons"
 	wakeHoldSection    = "## Wake hold reasons"
+	// The stop sections are read apart: a cause is often its own reason, so
+	// some words stand in both.
+	stopCauseSection  = "## Stop causes"
+	stopReasonSection = "## Stop decision reasons"
 )
 
 // pageExitRow matches an exit code table row, whose first cell is the code.
@@ -273,6 +277,28 @@ func TestPageListsEveryWakeHoldReason(t *testing.T) {
 	for _, w := range pkg {
 		if refusal[w] {
 			t.Errorf("wake hold reason %q is also a retask refusal word", w)
+		}
+	}
+}
+
+// The words of a stopped session's decision line are the page's two stop
+// tables, word for word, in order and meaning for meaning.
+func TestPageListsEveryStopWord(t *testing.T) {
+	for section, words := range map[string][]Reason{stopCauseSection: StopCauses(), stopReasonSection: StopReasons()} {
+		lines := pageSection(t, readPage(t), section)
+		var pkg []string
+		for _, r := range words {
+			pkg = append(pkg, r.Word)
+		}
+		compareSets(t, section, pkg, tableWords(lines))
+		if !reflect.DeepEqual(pkg, tableWords(lines)) {
+			t.Errorf("%s: the page's rows aren't in the package's order, or repeat one", section)
+		}
+		onPage := pageRowMeanings(lines)
+		for _, r := range words {
+			if row, ok := onPage[r.Word]; ok && normalizeMeaning(row) != normalizeMeaning(r.Meaning) {
+				t.Errorf("%s: %q means %q in internal/clidoc but %q on %s", section, r.Word, normalizeMeaning(r.Meaning), normalizeMeaning(row), pagePath)
+			}
 		}
 	}
 }
