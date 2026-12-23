@@ -147,8 +147,8 @@ as `num_turns`. If the message had a `uuid`, every result for it, an interrupted
 turn's included, also has `"user_message_uuid":"..."` and
 `"user_message_uuids":["..."]` with that value.
 
-Each line has to be written out at once, not held in
-a buffer, since the host waits for it with the child's input still open:
+Each line has to be written out at once, not held in a buffer, since the host waits
+for it with the child's input still open:
 
 ```json
 {"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000000","claude_code_version":"scripted"}
