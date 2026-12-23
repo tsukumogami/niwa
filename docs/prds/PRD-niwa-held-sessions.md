@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A person can stop a niwa session and open the same conversation in another
   program that hosts Claude Code, or resume it in a plain terminal. niwa keeps
@@ -20,7 +20,7 @@ source_issue: 1641
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
