@@ -166,23 +166,26 @@ func launchRecordParentDispatch(root, self string, a *attribution.Attribution) s
 	return m.DispatchID
 }
 
-// unlinkedWorkerWarning is what dispatch says, with the worker's instance
-// name, when no link niwa stop, cleanup and retire follow ties the worker to
-// its calling session. It has to fit both callers that get it: a manager
-// niwa dispatched before caller keys, which can't dispatch itself again and
-// so is told who can, and a Claude Code session a person started. It names
-// no flag and no variable to set: --parent-from records a link those
-// commands don't follow, and a variable set by hand is the caller's own
-// claim.
-const unlinkedWorkerWarning = "niwa dispatch: warning: the worker in %s is launched, but no link niwa trusts ties it to the calling session, " +
-	"so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); " +
-	"a person can, from a terminal outside any agent session. " +
-	"A session niwa dispatch starts carries a caller key that links its workers to it: " +
-	"dispatching the calling session again (a person or the session that dispatched it can), " +
-	"or starting it with niwa dispatch for a session a person started, " +
-	"lets it stop and clean up the workers it dispatches after that\n"
+// printUnlinkedWorkerWarning prints what dispatch says, with the worker's
+// instance name, when no link niwa stop, cleanup and retire follow ties the
+// worker to its calling session. It has to fit both callers that get it: a
+// manager niwa dispatched before caller keys, which can't dispatch itself
+// again and so is told who can, and a Claude Code session a person started.
+// It names no flag and no variable to set: --parent-from records a link
+// those commands don't follow, and a variable set by hand is the caller's
+// own claim.
+func printUnlinkedWorkerWarning(stderr io.Writer, instance string) {
+	fmt.Fprintf(stderr, "niwa dispatch: warning: the worker in %s is launched, but no link niwa trusts ties it to the calling session, "+
+		"so the calling session can't stop or clean up this worker (niwa stop, cleanup and retire refuse it); "+
+		"a person can, from a terminal outside any agent session. "+
+		"A session niwa dispatch starts carries a caller key that links its workers to it: "+
+		"dispatching the calling session again (a person or the session that dispatched it can), "+
+		"or starting it with niwa dispatch for a session a person started, "+
+		"lets it stop and clean up the workers it dispatches after that\n",
+		removal.ScrubEvidence(instance, verdictNameMax))
+}
 
-// warnUnlinkedWorker says unlinkedWorkerWarning on stderr, naming instance,
+// warnUnlinkedWorker prints the unlinked-worker warning, naming instance,
 // when the caller is an agent session (callerAgent) and the links
 // callerplace.ReadLinks reads, the ones niwa stop, cleanup and retire follow,
 // place dispatch under no dispatcher. It runs once the worker's lineage
@@ -200,5 +203,5 @@ func warnUnlinkedWorker(stderr io.Writer, root, dispatch, instance string, calle
 	if err != nil || links.DispatchHasDispatcher(dispatch) {
 		return
 	}
-	fmt.Fprintf(stderr, unlinkedWorkerWarning, instance)
+	printUnlinkedWorkerWarning(stderr, instance)
 }

@@ -178,9 +178,20 @@ func TestUnlinkedWorkerWarningMatchesTheGuide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf(unlinkedWorkerWarning, unlinkedGuideInstance)
+	var printed strings.Builder
+	printUnlinkedWorkerWarning(&printed, unlinkedGuideInstance)
+	want := printed.String()
 	if !strings.Contains(string(guide), "\n"+want) {
 		t.Errorf("docs/guides/authority-grants.md doesn't quote the warning dispatch prints:\n%s", want)
+	}
+}
+
+// The warning reaches a terminal, so the instance name in it is scrubbed.
+func TestUnlinkedWorkerWarningScrubsTheInstanceName(t *testing.T) {
+	var printed strings.Builder
+	printUnlinkedWorkerWarning(&printed, "tidy\x1b[2K\nlogs")
+	if got := printed.String(); strings.Contains(got, "\x1b") || strings.Count(got, "\n") != 1 {
+		t.Errorf("the warning passes the instance name's control characters on:\n%q", got)
 	}
 }
 
