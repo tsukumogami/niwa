@@ -48,8 +48,12 @@ couldn't run. The refusal names each one and the command that forces.
 --force skips that check and deletes what the instance holds. It first ends
 each session the check would name as running, as niwa stop does, and deletes
 nothing until they have exited: when one can't be ended, or Claude Code's
-sessions can't be listed to find them, it refuses. It also refuses in a session running in the
-instance, which it would end along with itself.
+sessions can't be listed to find them, it refuses. It also refuses in a
+session running in the instance, which it would end along with itself.
+
+With or without --force, reset refuses while a Claude Code process of one of
+the instance's sessions is still running, which can outlast the session's
+stop, or when the running processes can't be listed to check for one.
 
 Before anything else, reset places its caller as niwa destroy does, and
 --force doesn't reach that check. A person at a terminal outside any agent
@@ -120,8 +124,9 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Every claude call reset makes runs from an empty directory under
-	// ~/.niwa/w-<key>/scratch/, as destroy's do.
+	// Every claude listing reset makes runs from an empty directory under
+	// ~/.niwa/w-<key>/scratch/, as destroy's do. The claude stop of a forced
+	// reset doesn't: like niwa stop's, it runs from niwa's own directory.
 	cc := newClaudeCalls(workspaceRoot)
 	defer cc.close()
 	ctx = withClaudeCalls(ctx, cc)

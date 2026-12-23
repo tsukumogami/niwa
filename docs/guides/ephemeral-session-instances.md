@@ -1712,8 +1712,9 @@ Bash gets past it.
   looked for uncommitted changes only, so an instance with unpushed commits
   and a clean work tree, or one with a session at work in it, was deleted.
   Released work (`niwa release add`) is let go as destroy lets it go, with a
-  removal record written before anything is deleted. Two things differ from
-  destroy or from the old check. Reset keeps the session records, so work in a
+  removal record written before anything is deleted. Three things differ from
+  destroy or from the old check. Reset also refuses while a process of one of
+  the instance's sessions is left, as described below. It keeps the session records, so work in a
   session's job directory, which only destroy deletes, doesn't refuse it. And
   a repository whose only change is the commit it records for a submodule that
   isn't checked out no longer refuses: the check doesn't read that pointer, for

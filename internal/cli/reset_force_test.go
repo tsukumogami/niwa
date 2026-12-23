@@ -211,8 +211,10 @@ func TestReset_ThePreRemovalCommandKeepsTheInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "destroy " + filepath.Join(root, "held") + "\n"; !strings.HasPrefix(string(raw), want) {
-		t.Errorf("the command was asked %q, want it to start %q", raw, want)
+	// Once for each reset, though the work is judged again after the refresh.
+	want := "destroy " + filepath.Join(root, "held") + "\ndestroy " + filepath.Join(root, "free") + "\n"
+	if string(raw) != want {
+		t.Errorf("the command was asked %q, want %q", raw, want)
 	}
 }
 
