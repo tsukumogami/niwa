@@ -159,7 +159,8 @@ before the instance is created.
 fails doesn't fail prepare, as it doesn't fail `niwa dispatch`; it's reported on the
 prepared instance. When the program
 dies during the call, what's left is taken by the ordinary removal pass after the
-wait.
+wait, unless a setup script had left a file of its own there: that keeps the folder,
+because niwa can't tell it from a person's work.
 
 **R8. A prepared instance nobody registers is kept for the wait, then taken by
 the ordinary removal pass.** The program removes nothing. Until then the instance
@@ -362,9 +363,10 @@ other's result.
 
 **R39. A program may die at any point.** The design lists what each point leaves
 behind and what takes it. No point leaves something only a person can clean up,
-except a registered session's instance, which is kept on purpose. Until niwa's removal
-pass clears registrations cut short, the trial build has a second exception, which the
-plan states.
+except a registered session's instance, which is kept on purpose, and the folder of a
+prepare that was killed after a setup script left a file of its own there (R7). Until
+niwa's removal pass clears registrations cut short, the trial build has one more
+exception, which the plan states.
 
 **R40. The calls can grow.** Fields and reason words can be added later without
 breaking a program that compiles today, under the library's compatibility
@@ -594,6 +596,9 @@ Commands and quality
 - **Waking a held session.** niwa's session watcher doesn't cover it.
 - **A command that prepares or composes for another program,** and any interface
   for programs that aren't written in Go.
+- **Refusing to resume a session that's open elsewhere.** It's later work, and waits for
+  the read in tsukumogami/niwa#1699. Until then the program checks for itself just before
+  it resumes.
 - **Agents other than Claude Code.**
 - **Restoring a missing instance on a resume.** The hold makes it rare, and
   `niwa resume` still does it for niwa's own sessions.

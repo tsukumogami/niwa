@@ -66,7 +66,7 @@ before it is done.
 **Acceptance Criteria**:
 
 - [ ] Before any code moves, a commit of its own adds the test that records what `niwa dispatch` and `niwa resume` hand the stand-in and write, over the cases the decomposition strategy lists. It also writes down the values allowed to differ between a dispatch and a composed launch. No later commit of this step changes a recorded file.
-- [ ] The moves are only these. To `internal/provision`: `provisionInstance` and what it calls, with the instance's name. To `internal/launchplan`: the environment shape, niwa's own telemetry attributes, the settings document's rendering, the choice of model and permission mode, the approved tool servers, the plugin folders niwa itself delivers and the resume hook. To `internal/launchreg`: the making of the dispatch id and caller key, the pending marker, and the writes of the authority record, lineage entry, launch record and mapping. To `internal/admission`: the typed reading. To `internal/removalpass`: the list of names niwa generates, `provisionedNamesFromConfig`; the comment in `removal_begin.go` that says the marker is never an input to a keep rule is corrected with it. A source test finds one definition of each. In `internal/workspace`, the create takes the niwa path and the pending marker as arguments and reports a failed child with its output apart from its message; its other callers pass what they use today. None of the new packages names a standard stream, ends the process or reads the running executable's path.
+- [ ] The moves are only these. To `internal/provision`: `provisionInstance` and what it calls, with the instance's name. To `internal/launchplan`: the environment shape, niwa's own telemetry attributes, the settings document's rendering, the choice of model and permission mode, the approved tool servers, the plugin folders niwa itself delivers and the resume hook. To `internal/launchreg`: the making of the dispatch id and caller key, the pending marker, and the writes of the authority record, lineage entry, launch record and mapping. To `internal/admission`: the typed reading. To `internal/removalpass`: the list of names niwa generates, `provisionedNamesFromConfig`; the comment in `removal_begin.go` that says the marker is never an input to a keep rule is corrected with it. A source test finds one definition of each. In `internal/workspace`, the create takes the niwa path and the pending marker as arguments and reports a failed child with its output apart from its message; its other callers pass what they use today. None of the new packages names a standard stream, ends the process or reads the running executable's path. `internal/launchreg` never imports `internal/removalpass`, which reads what it writes, and the reader of the `hook-niwa` folder is in `internal/workspace` or a package below it, since an apply, a clone and a new worktree need it there. The source test checks both.
 - [ ] The niwa path that every hook of a prepared instance and its `NIWA_BIN` carry is the link in the design's `hook-niwa` folder, and the link leads to the path the program named. Hooks still look on the PATH first.
 - [ ] Prepare returns an existing folder with a dispatch-shaped name, and the stand-in has recorded nothing but the version question niwa asks it.
 - [ ] For the same request, every argument, variable, settings key and hook that `niwa dispatch` hands the stand-in is in the run started from the launch alone, except those a fixed list in the test names. The model and the mode are compared from the request, the machine and the workspace in turn, and the name from the request. Each later step only shortens the list, apart from what the hook marks add. The settings file enables the approved tool server and disables none.
@@ -77,10 +77,10 @@ before it is done.
 - [ ] A registration refused for a malformed session id succeeds on the same instance with a good one, and so does one that failed at each of its writes. One stopped between two writes keeps its instance through a pass run after the wait. One made after a pass took the instance gives `instance-gone`.
 - [ ] In a workspace whose root holds a grant and a level, the session's authority check answers none and strict, and dispatching from it is refused.
 - [ ] Prepare refuses, before anything is created and each with its own reason: no niwa path, a bad one, a workspace root with a quote or a control character in its path, no configuration, a broken one, low disk with both amounts, no Claude Code on the caller's PATH, any authority asked for, a mode it can't use, and a variable that differs from the process's or, for one that moves a folder, is set on one side only.
-- [ ] For each of the four modes the machine and workspace can settle on, a request naming that mode or a stricter one is accepted and each looser one is refused. On an `auto` machine a request naming none is refused, `plan` and `default` are accepted and the other two refused. On a `dontAsk` machine every request is refused.
+- [ ] For each of the four modes the machine and workspace can settle on, a request naming that mode or a stricter one is accepted and each looser one is refused. On an `auto` machine a request naming none is refused, `plan` and `default` are accepted and the other two refused. On a `dontAsk` machine every request is refused. The error for a mode niwa can't use has the modes the request may name as a field: `plan` and `default` on the first machine, none on the second.
 - [ ] With cloning, the settings write, saving the instance's state and a plugin delivery that fails the create each made to fail, no folder is left and no Claude Code trust entry for it. A setup script that fails leaves the instance, a warning and an entry in `StepFailures`. The error names the step, the program and its exit status. What the child printed is in none of the error's formatted, encoded or logged forms, and only its `Output` method returns it.
 - [ ] A value planted in a variable of the calling process that the caller's variables leave out reaches neither the launch, a file niwa writes nor a message. A value planted in the caller's variables is in the launch's environment, and it and the task are in no file or message, after success and after each refusal. The variable the workspace removes is gone, the shell is the one the program named, and every variable niwa owns that was inherited from another session is dropped.
-- [ ] Across every call, nothing is printed, and the process's environment and working folder are unchanged.
+- [ ] Across every call, nothing is printed, and the process's environment and working folder are unchanged. The create takes a writer and passes it to each place it reaches that writes to standard error by itself today: `internal/workspace/workspace_context.go:473`, `internal/workspace/apply.go:1226` and `internal/config/swaprecover.go:18`. The commands pass standard error, so they print what they print now.
 - [ ] The settings file's mode admits only its owner, and the arguments hold neither the caller key nor the task. An unregistered instance survives a removal pass just inside the wait and is taken by one just past it, and so is what a prepare left that was killed during cloning or after niwa's files were written. A file in that leftover whose name isn't one niwa generates keeps the folder. What a killed dispatch leaves is judged as before. With the hold deleted and the session over, the settings file alone doesn't keep the folder.
 - [ ] The library's guide describes the three calls, their reasons, who ends a hold, and the trial's limits.
 
@@ -88,7 +88,7 @@ before it is done.
 
 **Dependencies**: None
 
-**Files**: `prepare.go`, `register.go`, `compose.go`, `errors.go`, `source_test.go`, `compat/consumer/`, `internal/provision/`, `internal/launchplan/`, `internal/launchreg/`, `internal/admission/`, `internal/workspace/`, `internal/removal/`, `internal/removalpass/`, `internal/cli/`, `docs/guides/library.md`
+**Files**: `prepare.go`, `register.go`, `compose.go`, `errors.go`, `source_test.go`, `compat/consumer/`, `internal/provision/`, `internal/launchplan/`, `internal/launchreg/`, `internal/admission/`, `internal/workspace/`, `internal/config/`, `internal/removal/`, `internal/removalpass/`, `internal/cli/`, `docs/guides/library.md`
 
 ### Step 2: the outside program, restarted, gets the session's launch again and resumes it
 
@@ -105,13 +105,14 @@ before it is done.
 - [ ] The task and the caller's planted value are in no file or message after a resume and after each refusal. A caller's variable that differs from the process's is refused.
 - [ ] A folder that's gone gives `instance-gone`, an unknown session `session-not-registered`, and a holder record whose folder or ids disagree with the call or the other records is refused.
 - [ ] With room below the floor the call succeeds, and no removal pass has run. No Claude Code on the caller's PATH gives prepare's reason.
+- [ ] The sweep of worktrees made by niwa's worktree hook skips a held instance: an unchanged one whose session has been idle for longer than the sweep's wait is still there after a sweep, and the session resumes in it. The same worktree in an instance without the hold is removed as today.
 - [ ] `niwa resume` replays recorded values with the function this step shares, and the recorded dispatch and resume cases are unchanged.
 
 **Check**: Run `go test -count=1 -v -run 'ComposedLaunchResume|DispatchRecorded' ./...` and see the stand-in's two recorded runs, the first creating the session and the second resuming it, and every recorded case equal.
 
 **Dependencies**: Step 1
 
-**Files**: `compose.go`, `errors.go`, `compat/consumer/`, `internal/launchplan/`, `internal/launchreg/`, `internal/cli/resume.go`, `internal/cli/instance_resumed_hook.go`, `internal/removalpass/launch_records.go`, `docs/guides/library.md`
+**Files**: `compose.go`, `errors.go`, `compat/consumer/`, `internal/launchplan/`, `internal/launchreg/`, `internal/cli/resume.go`, `internal/cli/instance_resumed_hook.go`, `internal/cli/reap_worktrees.go`, `internal/removalpass/launch_records.go`, `docs/guides/library.md`
 
 ### Step 3: a start whose hooks didn't run is refused by `ConfirmHooks`, on a first start and on a resume
 
@@ -189,6 +190,7 @@ the limit.
 | the caller's variables for git and scripts | each variable passed has to equal the program's own. One left out still reaches git, setup scripts and niwa's own token read, so a program must hold no credentials there | 8 |
 | the authority text on a first start | the session isn't told until a resume, when niwa's hook tells it. It has none and the strict level all the same | 9 |
 | the print option | nothing | 10 |
+| refusing a resume of a session that's open elsewhere | nothing. The program checks for itself just before it resumes | later work, outside this plan, once tsukumogami/niwa#1699 gives niwa a way to read it |
 | the check of overlapping launches and of every reason | the trial's own steps test their own | 11 |
 
 **What a crash leaves in the trial.** A program that dies during or after prepare
@@ -213,7 +215,9 @@ mkdir -p "$HOME/niwa-trial/bin" && go build -o "$HOME/niwa-trial/bin/niwa" ./cmd
 
 Start the program from a terminal with that folder first on its PATH:
 `PATH="$HOME/niwa-trial/bin:$PATH" <program>`. The program passes that build's path as
-`NiwaPath`.
+`NiwaPath`. A program that takes on the login shell's variables loses the PATH it was
+started with, so after that it puts the trial's folder first again, in its own PATH and
+in the PATH it passes in `Env`. The two have to be equal.
 
 **Use a workspace of its own.** Read against release v0.67.17, nothing the trial writes
 makes the release fail for another session, as long as each file is well formed. A
@@ -250,7 +254,8 @@ held folder alone.**
 3. From a terminal, run `niwa retire <instance>`. It removes the folder and the session
    mapping, and says `removed it`. If it refuses or prints `kept by`, stop, fix what it
    names and run it again: the next step is only for a folder that's gone. Don't delete the mapping by hand first: niwa finds the folder by it.
-4. Check that you have both ids, since an empty one would match every session's files.
+4. Check that you have both ids and the instance's name, since an empty one would match
+   every session's files.
    Under the workspace's root, delete `.niwa-launch/<dispatch>.json`,
    `.niwa-launch/starts/<session>*`, the folder `.niwa-launch/hook-niwa/<instance>`,
    `.niwa-lineage/<dispatch>.json`, `.niwa-lineage-authority/<dispatch>.json` and its
@@ -292,7 +297,7 @@ without one waiting to merge.
 | `internal/cli/destroy_root.go` | 1, and the library's plan |
 | `internal/workspace/` | 1, 3, 7, 8, and the library's plan |
 | `internal/launchplan/` | 1, 2, 3, 4, 7, 9, 10 |
-| `internal/launchreg/` | 1, 2, 5, 9 |
+| `internal/launchreg/` | 1, 2, 4, 5, 9 |
 | `internal/removal/` | 1, 5, and the library's plan |
 | `internal/provision/` | 1, 6, 7, 8 |
 | `source_test.go` | 1, 2, 4, 5, 6, 9, and the library's plan |

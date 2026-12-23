@@ -529,6 +529,13 @@ recorded settings; and the wake watcher's names are left out.
   one as delivered. The hook gives the current text. No session registered this way
   can have such a notice until programs can be admitted.
 
+- *Open elsewhere (later).* It will refuse a session that another process has open, with
+  `open-elsewhere`, or `open-elsewhere-unknown` when niwa can't tell. That's the last
+  check, just before it writes. The error, `*OpenElsewhereError`, has the holding
+  process's id, program and start time as fields. This waits for the read in
+  tsukumogami/niwa#1699 and is in neither the trial nor this plan. Until then the program
+  checks for itself just before it resumes.
+
 It doesn't restore a missing instance, check the disk or run a pass.
 
 **ConfirmHooks** waits for two marks in `<root>/.niwa-launch/starts/`, named by the
@@ -615,7 +622,9 @@ folder and marks too. It also drops a finished holder record whose folder is gon
 which another route or an older niwa can leave.
 
 niwa trims idle build trees in units that stay. It skips a held one, because a
-session between turns looks idle.
+session between turns looks idle. For the same reason the sweep that removes unchanged
+worktrees made by niwa's worktree hook skips a held instance. It doesn't today, and a
+session whose worktree it took couldn't be resumed.
 
 ### The launch-record cleanup
 
@@ -629,7 +638,7 @@ without them are removed as today.
 
 | The program dies | Left behind | Taken by |
 |------------------|-------------|----------|
-| during prepare | an instance with a pending marker, perhaps partial | the ordinary pass, after the wait |
+| during prepare | an instance with a pending marker, perhaps partial | the ordinary pass, after the wait. If a setup script had left a file of its own there, a person |
 | after prepare | a prepared instance | the same |
 | registering, after write 1 | the same, and an unfinished holder record | the next pass after the wait clears the record and takes the folder |
 | registering, after writes 2 to 6 | the same, held, with some records | the same. Clearing removes the records, then the hold, then the holder record |
@@ -754,10 +763,11 @@ New words are in bold; the rest exist in niwa's commands or in the library today
 | `disk-floor` | x | | | | too little room. `*LowDiskError` has both amounts |
 | **`claude-not-found`** | x | | | x | none on the PATH in `Env` |
 | **`environment-mismatch`** | x | | | x | a variable that must equal the process's doesn't. `*VariableError` has its name |
-| **`permission-mode-unsupported`** | x | | | | the launch would use `auto` or `dontAsk` |
+| **`permission-mode-unsupported`** | x | | | | the launch would use `auto` or `dontAsk`. `*PermissionModeError` has the modes the request may name |
 | **`permission-mode-too-loose`** | x | | | | the request names a looser mode than the machine and workspace settle on |
 | **`authority-unsupported`** | x | | | | the request asks for a level or grants |
 | **`program-not-admitted`** | | | | | reserved: no call returns it yet |
+| **`open-elsewhere`**, **`open-elsewhere-unknown`** | | | | | reserved for `ComposeResume`: no call returns them yet |
 | **`request-invalid`** | x | | | x | another field, named in the message |
 | `session-id-invalid` | | x | | x | not a lowercase UUID |
 | `holder-name-invalid` | | x | | | `Program` or `CopyID` |
@@ -787,7 +797,7 @@ callers to have a default case.
 `permission-mode-unsupported` is judged on the mode the launch would use: the
 request's, else the machine's setting, else the workspace's. Its message names
 where the mode came from and which modes the request may name in this workspace, if
-any. `niwa dispatch` passes both modes on today and starts the session, and `niwa
+any. The error's `Allowed` field has the same modes, and is empty when there are none. `niwa dispatch` passes both modes on today and starts the session, and `niwa
 resume` refuses that session later. That stays.
 
 ### Hooks in a prepared instance
@@ -897,6 +907,11 @@ Claude Code, which also runs the start hooks, and need no key.
 the home folder as arguments and reads no process state. The library's source test
 lists the three new packages, and its one-owner test names each moved function.
 
+`launchreg` never imports `removalpass`: the pass reads holder records through
+`launchreg`, so the other direction would be a cycle. The reader of the `hook-niwa`
+folder is in `internal/workspace` or below it, because an apply, a clone and a new
+worktree need it there, and `launchreg` and `provision` import `internal/workspace`.
+
 ### What the documentation tells a program
 
 - **Take the login shell's variables first.** An app opened from the desktop
@@ -918,6 +933,12 @@ lists the three new packages, and its one-owner test names each moved function.
   to the person with control sequences removed. Don't log, store or send it.
 - `PrepareOptions`, `ResumeOptions` and `Launch` hold the person's variables and must
   not be logged or stored.
+- `niwa resume`, `niwa retask`, `niwa wake run`, an armed session watcher and an
+  authority change could each start a second copy of a held session, until they check for
+  a holder. `ComposeResume` doesn't yet notice a session that's open elsewhere either, so
+  the program checks just before it resumes.
+- During the trial, git and setup scripts see the program's own environment, so it must
+  hold no credentials there.
 - Who ends a hold, every reason word by call, and a default case for new ones.
 
 ## Implementation Approach
@@ -972,7 +993,9 @@ host its owner didn't choose.
 
 **The caller's variables.** They can hold tokens. They're in memory only, in the
 options, the prepared instance and `Launch.Env`. `String` and `GoString` on every
-type that holds them print none of it. The launch record's environment is built from
+type that holds them print none of it, and `MarshalJSON` and `LogValue` on the same
+types leave it out of JSON and structured logs. So a program that hands a launch to
+another of its processes passes `Env` itself. The launch record's environment is built from
 what niwa sets, instead of being filtered from the whole, and its base path is empty.
 Errors and warnings name variables and never quote values. What a child process
 prints (git, a setup script, the secret store's command) can hold a value, so it
@@ -1012,7 +1035,9 @@ authority and the strict level. The library also doesn't check who calls it, so 
 bar is no boundary against a session that runs a program using it. The strict level doesn't set the permission
 mode: in a workspace that runs its sessions without permission prompts, a held
 session does too, as a dispatched one does. A program can ask for a stricter mode
-and never for a looser one.
+and never for a looser one. Messages are different: `AcceptMessages` set to true turns on
+taking messages from other sessions without a prompt, even where the machine's setting
+is off, as the dispatch flag does.
 
 **Hooks that don't run** would leave a session without guards. `ConfirmHooks` catches
 that when Claude Code skips them or the start hooks fail. It isn't a defense against the session,
