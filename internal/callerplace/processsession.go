@@ -17,10 +17,11 @@ import (
 // record is there and doesn't say.
 //
 // It asks whether a running process belongs to a session, for a caller that
-// keeps something while one does. readSessionRecord asks who is calling, and
-// so also distrusts where the record lies and refuses one with no procStart;
-// here a record with none is taken at its word, since the process may be the
-// session's.
+// keeps something while one does, so a record whose process can't be compared
+// (no procStart, or a process that has just exited) is taken at its word. The
+// other readers of this file ask something else: readSessionRecord asks who is
+// calling, so it refuses such a record, and the session watcher's
+// (internal/observe/sources) asks for the status of a session it already knows.
 func ProcessSession(sessionsDir string, pid int) (string, error) {
 	path := filepath.Join(sessionsDir, fmt.Sprintf("%d.json", pid))
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
@@ -50,11 +51,7 @@ func ProcessSession(sessionsDir string, pid int) (string, error) {
 	if strings.TrimSpace(r.ProcStart) == "" {
 		return r.SessionID, nil
 	}
-	info, err := ReadProc(pid)
-	if err != nil {
-		return "", fmt.Errorf("process %d couldn't be read (%w)", pid, err)
-	}
-	if !procStartMatches(r.ProcStart, info.Start) {
+	if info, err := ReadProc(pid); err == nil && !procStartMatches(r.ProcStart, info.Start) {
 		return "", nil
 	}
 	return r.SessionID, nil

@@ -31,7 +31,9 @@ import (
 // refreshes the config, so an instance that must be kept is refused with
 // nothing changed. What the refresh gives time for is judged again after it
 // (judgeReset), so the work found here is not returned. The pre-removal
-// command is asked here only: once for each command, as destroy asks it.
+// command is asked here only, since a command that acts must not run twice for
+// one reset: it is the one configured before the refresh, and a refresh that
+// adds or changes it counts from the next removal.
 func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *claudeCalls) error {
 	// A removal that stopped leaves staged remains reset doesn't finish: the
 	// instance is kept, naming the command that does.

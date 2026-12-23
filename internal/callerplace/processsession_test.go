@@ -3,6 +3,7 @@ package callerplace
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,6 +59,18 @@ func TestProcessSession(t *testing.T) {
 				t.Errorf("ProcessSession = %q, %v; want %q, an error: %v", got, err, tc.want, tc.bad)
 			}
 		})
+	}
+	// A process that exits between the listing and this read.
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	dir, left := t.TempDir(), gone.Process.Pid
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", left)), []byte(fmt.Sprintf(`{"sessionId":%q,"procStart":%q}`, sid, start)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ProcessSession(dir, left); got != sid || err != nil {
+		t.Errorf("a process just gone: %q, %v; want its session and no error", got, err)
 	}
 	if got, err := ProcessSession(t.TempDir(), pid); got != "" || err != nil {
 		t.Errorf("no record: %q, %v; want neither", got, err)

@@ -193,7 +193,9 @@ func (s agentSignals) agentBinary(info ProcInfo) string {
 }
 
 // embeddedTools are the search tools Claude Code runs from its own binary,
-// naming the tool in argv[0].
+// naming the tool in argv[0], as the shell functions it writes to its shell
+// snapshots do. A tool missing here counts as Claude Code, so
+// a caller that keeps something while one runs errs toward keeping it.
 var embeddedTools = map[string]bool{"bfs": true, "rg": true, "ugrep": true}
 
 // RunsClaude reports whether info is a process running Claude Code, by the
