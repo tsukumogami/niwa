@@ -94,24 +94,845 @@ From the code as it stands:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Which app is calling
+
+Resolved inline.
+
+niwa has to tell an admitted app from every other program, using only what the
+system says about the calling process. The answer has to survive an app's
+updates, the version folders tsuku makes, and an agent that edits the app's
+file in a repository. The calling process is niwa's parent for the command and
+niwa's own process for the library.
+
+Key assumptions:
+
+- On macOS, moving a new file over an old one updates the new file's change
+  time. A check on a Mac confirms it before that part is built.
+- tsuku keeps the form of its state file. If it changes, apps from tsuku stop
+  being recognised until niwa learns the new form, and the answer says so.
+
+#### Chosen: the file the kernel says it runs from
+
+niwa asks the kernel which file the caller runs from, and compares it with the
+admitted path.
+
+- **Linux.** niwa opens the caller's `/proc/<pid>/exe` once and reads
+  everything from that descriptor. If the file still has a name, it must be
+  the same file as the one at the admitted path. If it was replaced or removed
+  while the app ran, the link still gives the path it was started from, and
+  that has to be the admitted one.
+- **macOS.** niwa asks through the `proc_info` system call, whose answer comes
+  from the kernel's own record of the process. A file that was moved over the
+  old one gives the admitted path. A deleted one gives an error, and the answer
+  is to restart the app.
+
+niwa reads the caller's start time before and after, so a process id that was
+reused in between is never taken for the caller.
+
+**Versions from tsuku.** When the admission is for an app tsuku installed, niwa
+reads tsuku's state file and compares the calling version's record with the one
+it kept. It does so for the admitted version as for any other. If the record is
+missing, differs or can't be read, the app isn't recognised. That's safe to be
+strict about: tsuku replaces the file in one step, so a reader never sees half
+of it. The file is about 3 MB on a busy machine and takes about 30 ms to read
+(measured), so only these apps pay for it.
+
+**Where agents edit.** If the app was inside a git working tree or a niwa
+workspace when it was admitted, or is in one now, the running file must also be
+the one at the path, and its contents must match. The admission keeps the first
+of those as a mark. Without it, an app could be edited while its folder counts
+as such a place and be recognised once it no longer does. On Linux niwa hashes the open descriptor. On macOS it
+can't open the running file, so a file whose change time is later than the
+app's start counts as "can't tell", and the answer is to restart the app.
+
+#### Alternatives Considered
+
+**Exact contents for every app.** Nothing but the admitted build would count.
+Rejected because each update would need a new yes. It's one of the choices put
+to niwa's owner, and the requirements say what changes if it's picked.
+
+**The path in the caller's arguments, or in macOS's `kern.procargs2`.** niwa
+reads the second today when it looks for agents. Rejected because both are
+memory the process can write.
+
+**A version folder's name alone.** Any folder named like the app would count.
+Rejected because tsuku's record costs one file read and says much more.
+
+**The code signature's hash on macOS.** It would settle which file is running
+there. Rejected for now: we haven't confirmed that one process may read
+another's, and restarting the app is a small thing to ask.
+
+### Decision 2: How a script is started and recognised
+
+Delegated to /decision.
+
+An interpreter reads its file while it runs, so a script run by its own path
+runs whatever the file holds at that moment and not what niwa checked. The gate
+doesn't refuse edits to an admitted script, so the check at the start is its
+only protection. A later call then has to show that it runs below that start.
+An argument list can't show it: it's true from the moment niwa is executed,
+before niwa has checked anything.
+
+Key assumptions:
+
+- A niwa that is process 1 of a container is given every orphan there, so the
+  start refuses. This follows from the kernel's rules and wasn't measured.
+- A script that enters another process namespace can't read its own file again.
+- `sh`, `dash`, `bash`, `python3` and `node` cover most personal scripts.
+  Adding one is a row in a table.
+
+#### Chosen: a sealed file in memory, and a mark niwa sets on itself
+
+niwa reads the script once, checks those bytes, and writes them to a file that
+exists only in memory. It then seals the file, after which no process can
+change it, the script included. The interpreter opens it as
+`/proc/<niwa's pid>/fd/<N>`. Nothing is left on disk.
+
+After its checks, niwa puts a mark that stands for the admission in its own
+command name. The kernel lets no other process write that name. A later niwa
+command goes up its ancestors to the first niwa and asks two things: is it the
+same program file as mine, and does its mark belong to an admission on file
+now? "Starting a script" below has both procedures in full.
+
+This works only on Linux.
+
+#### Alternatives Considered
+
+**The contents as an argument.** The least code. Rejected because bash and node
+scripts that run only as the main program do nothing and report success. It
+also has a 128 KiB limit and shows the text to other accounts.
+
+**A private copy, run by path.** It works with every interpreter and keeps the
+file's name. Rejected because the copy can still change while it runs, and it
+needs a protected folder and cleanup.
+
+**The memory file as an inherited descriptor.** Rejected because a bash script
+that uses the same descriptor number and then runs itself again silently does
+nothing, and Python and node programs it starts can't open it.
+
+**Matching the start command's arguments.** Rejected because they're true
+before niwa has checked anything.
+
+**A record of running starts on disk.** Rejected because it needs cleanup after
+a crash and says no more than the mark.
+
+### Decision 3: Where the answer enters, and what the records say
+
+Resolved inline.
+
+One dispatch works out its caller in two places, and only one of them knows
+about the machine-wide switch. Admission has to reach the share, the ceilings,
+the right to pass on, the launch record and `niwa authority change` alike. The
+records then have to name the program without breaking an older niwa on the
+same machine.
+
+Key assumption: an admitted program that calls from inside an instance's folder
+is held to that instance's cap, as a person there is.
+
+#### Chosen: one decision, asked once, and still a person
+
+A new function wraps today's placement and adds admission. Dispatch and
+`authority change` ask it once and use its answer everywhere. Every other
+command keeps calling today's placement, so an admitted program gains nothing
+there.
+
+A recognised program's caller is recorded with the kind `person`, since that's
+whose launch it is. The program's name goes in new optional members of two
+records that older readers pass over: the lineage entry and the authority
+history. The launch record gets no new member. Its evidence phrase says that
+an admitted program was the ground.
+
+#### Alternatives Considered
+
+**A new kind of caller.** Clear to read. Rejected because an older niwa refuses
+launch records, holds, session state, retire marks and releases that carry a
+kind it doesn't know.
+
+**Teaching today's placement about admission.** One small change in one place.
+Rejected because every command that asks "is this a person?" would then say yes
+to the program, removal included.
+
+**Extending the switch's code.** It already lets a caller without a terminal
+through. Rejected because it reaches one of the two paths and can't say which
+program it was.
+
+### Decision 4: Where admissions and the log are kept
+
+Resolved inline.
+
+The admissions are as sensitive as the ceilings: whoever writes them decides
+who counts as the person. An older niwa will run on the same machine, and the
+gate has to know which program files to protect.
+
+#### Chosen: a strict file of its own, and one folder for the rest
+
+Admissions live in `~/.config/niwa/programs.json`. The log, the held-back
+questions and the lock files live in one private folder, `~/.niwa/programs/`.
+The gate refuses an agent session's writes to both. It also reads
+`programs.json` and refuses writes to the apps whose contents aren't checked.
+Where contents are checked, an edit already ends the recognition, so a refusal
+would only stop agents from working on their own repositories.
+
+#### Alternatives Considered
+
+**A table in the machine configuration.** One file fewer. Rejected because an
+older niwa drops what it doesn't know when it rewrites that file, so an
+admission would vanish the next time it changed a setting.
+
+**One file for each program.** Writing would need no lock. Rejected because a
+listing would read a folder and need rules for stray files, with no gain at
+this size.
+
+**The log the switch writes today.** It exists. Rejected because its lines
+name no program and no outcome, and nothing bounds it.
+
+### Decision 5: How a person says yes
+
+Resolved inline.
+
+A person at a terminal can be asked there. A person with only a desktop needs a
+window that the asking program can't answer. Release builds have no cgo, so
+niwa can't draw one through a toolkit.
+
+Key assumption: on macOS the dialog appears when the asking app runs in the
+person's desktop session. The owner of a Mac starts that check.
+
+#### Chosen: the system's own dialog program
+
+niwa runs a dialog program from its fixed system path: `/usr/bin/osascript` on
+macOS, `/usr/bin/zenity` or else `/usr/bin/kdialog` on Linux. The program and
+the folders above it must belong to root and be writable by nobody else. The
+question is a fixed text. What comes from the program is passed as plain text
+with control characters removed. "No" is the default button. Anything but a
+clear yes within two minutes is a no or an error, and the answer then gives the
+terminal command.
+
+#### Alternatives Considered
+
+**The app asks in its own window.** It would look better. Rejected because the
+program would be answering for the person.
+
+**The system's password prompt.** An agent couldn't answer it. Rejected because
+Linux needs a policy file only root can install, macOS needs cgo, and the
+owner asked for simplicity over strength.
+
+**A check that the display belongs to the person's desktop.** It would catch an
+app that shows niwa's question on a display of its own. Rejected because it
+narrows that and doesn't end it, and a program that goes so far runs as the
+person's user and could write the admissions file itself.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+niwa asks one question for each launch and authority change: whose request is
+this? Today the answer is a session, a person at a terminal, or unknown. This
+design adds a program the person admitted, and that answer counts as the
+person's, with the program's name in the records.
+
+An app is recognised by the file the kernel says it runs from. If tsuku
+installed it, tsuku's record for that version must match the one niwa kept, so
+an update needs no new yes. If agents work where it lives, its contents must
+match too. A script is recognised only when niwa starts it by name. niwa runs a
+sealed copy of the checked contents and marks its own process, and calls to
+niwa's command below that process count as the script's.
+
+A person admits a program at a terminal, or an app opens niwa's own window and
+the person answers there. Admissions are kept in one strict file that agent
+sessions can't write. Every use of one leaves a line in a log, written before
+anything is created.
+
+The parts depend on each other in one direction. The store knows nothing of
+callers, the matching knows nothing of launches, and `Decide` is the only thing
+dispatch, `authority change` and the library ask. Agent evidence comes before
+any admission in it, so an admission can add standing to a caller no agent is
+above and can never lift a session's limits.
+
+We accept that an app's proof is weaker than a script's. It shows which program
+is calling, and not who made it call. The stronger choices ask the person again
+at each update or each start. Which of them niwa takes is the owner's choice,
+and the requirements say what each would change. This design is written for the
+first: apps as their installer left them, and scripts unchanged.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+A new package, `internal/hostprogram`, holds everything about admitted
+programs: the store, the log, how a caller is matched, how a script is started,
+the window, and the one decision. `niwa program` and the library's root package
+are thin callers of it. Dispatch and `authority change` ask it who is calling.
+
+### Components
+
+| Component | What it does |
+|---|---|
+| `internal/hostprogram/store.go` | reads and writes `programs.json` |
+| `internal/hostprogram/log.go` | appends to the log, and rotates it |
+| `internal/hostprogram/caller.go` and `caller_{linux,darwin}.go` | the caller's running file, from the kernel |
+| `internal/hostprogram/match.go` | an app against the admissions; whether a path is where agents work |
+| `internal/hostprogram/tsuku.go` | tsuku's records in the form that's compared |
+| `internal/hostprogram/script.go` | interpreter lines, the start, and the match of a call below one |
+| `internal/hostprogram/decide.go` | `Decide`, the one decision |
+| `internal/hostprogram/ask.go` | the question at a terminal and in a window |
+| `internal/cli/program*.go` | the `niwa program` commands |
+| `internal/cli` dispatch and `authority change` | use `Decide` in place of their own placement |
+| `internal/lineage`, `internal/authority` | the optional members that name the program |
+| `internal/gate` | the paths of apps whose contents aren't checked, among the protected ones |
+| the library's root package | an app's own state, and its requests for the window |
+
+### Key Interfaces
+
+**The decision.**
+
+```go
+package hostprogram
+
+type Request struct {
+    Root          string // the workspace root
+    CallerKey     string // a hosted session's key, when the caller gives one
+    Own           bool   // the caller says the request is its own
+    AsksAuthority bool   // it names an authority, a level or a pass-on right
+}
+
+type Decision struct {
+    Place   attribution.Attribution // what dispatch and the records use
+    Program *Program                // set when an admission was used
+    Reason  string                  // why no admission was used, one word
+    Message string                  // for a person
+    Command string                  // what the person must run, when there is one
+}
+
+type Program struct {
+    Name, Path, Kind string // Kind is "app" or "script"
+    Person           string // the account's name in the user database
+}
+
+func Decide(ctx context.Context, r Request) Decision
+```
+
+`Decide` goes in this order and stops at the first that applies:
+
+1. **A caller key.** One that matches a session means that session. The
+   library passes it in the request, because a host's own environment isn't a
+   session's; the command takes it from its environment, as today. A key that
+   matches none is refused when no agent is above the caller. With an agent
+   above, dispatch does what it does today: the launch goes ahead and holds
+   nothing.
+2. **An agent**, by a variable in the environment or a process above. The
+   request has no standing, as today.
+3. **A process above that can't be read.** No admission is used.
+4. **The hosted-session rule.** If the record of hosted sessions says the
+   caller hosts live ones and the request doesn't say it's the program's own,
+   it's refused.
+5. **An admission.** Recognised gives kind `person` with the program set.
+6. **Today's answer:** a person at a terminal, or unknown without one.
+
+Step 5 also runs for a caller that has a terminal, so that an app a person
+opened from one is still named in the records. There, a damaged store changes
+nothing: the caller is a person either way.
+
+**Where dispatch uses it.** The answer is worked out once, before anything is
+created, and passed to the authority cap, the pass-on check, the launch
+record, the lineage entry and the limit on permission modes. A recognised
+program takes the same path as a person at a terminal: the share for a session
+with no parent, both ceilings, no parent session, and no dispatcher whose mode
+could limit the launch's. `niwa dispatch` gains `--own-request`, which sets
+`Own`.
+
+**Reasons.** One word for each, the same in the command and the library:
+
+| Word | When | What the person does |
+|---|---|---|
+| `program-not-admitted` | no admission has this path | admit it |
+| `program-changed` | contents, or tsuku's record, differ from what was admitted | admit it again |
+| `program-restart` | niwa can't tell which file is running | restart the app |
+| `program-start-needed` | an admitted script was run directly | start it with `niwa program start` |
+| `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair |
+| `asker-not-named` | a program that hosts sessions didn't say who asks | the program has to say |
+| `caller-key-unknown` | a key that matches no session | the program has to correct it |
+| `caller-unplaced` | a process above can't be read (today's word) | start it another way |
+
+Admitting and starting add five:
+
+| Word | When |
+|---|---|
+| `program-kind` | a file that can't be admitted; the message says which kind |
+| `program-name-taken` | another admission holds the name |
+| `window-unavailable` | no dialog program, no desktop, a window already open, a recent no, or an error |
+| `platform-unsupported` | niwa can't rely on its own running program here |
+| `program-start-unsafe` | the start already had children, is process 1, was given arguments, or couldn't seal the contents |
+
+**The commands.** All under one noun, `niwa program`:
+
+| Command | Who runs it |
+|---|---|
+| `admit <path> [--name <name>] [-- <argument>...]` | a person at a terminal |
+| `withdraw <name>` | a person at a terminal |
+| `list [--json]` | anyone |
+| `status [--json]` | a program, about itself |
+| `ask [--withdraw] [--json]` | an app, about itself; opens the window |
+| `start <name>` | a scheduled job, or anyone |
+
+`status` and `ask` take no path, so a program can't name another file.
+
+**The library.** Three calls, each a thin wrapper. Their names and shapes are
+settled with the library's owner before they're built:
+
+```go
+type ProgramState struct {
+    Admitted                bool
+    Name, Path, Kind        string
+    Reason, Message, Command string // set when it isn't admitted
+}
+
+func OwnAdmission(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
+func RequestAdmission(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
+func RequestWithdrawal(ctx context.Context, opts ProgramOptions) (*ProgramState, error)
+```
+
+`ProgramOptions` holds the path of the `niwa` program, which the terminal
+command in `Command` needs. The library's launch call will build a `Request`
+and call `Decide`. Its reserved reason, `program-not-admitted`, is the word
+above, and its authority request stops being refused. The library can't
+recognise a call below a script, since its process doesn't run niwa's file. A
+program the script runs gets `program-not-admitted` from it, and the message
+says to use niwa's command.
+
+**The store.** `.config/niwa/programs.json` under the account's home:
+
+```json
+{
+  "schema": "niwa.programs/v1",
+  "programs": [
+    {
+      "name": "bunki",
+      "kind": "app",
+      "path": "/home/me/.tsuku/tools/bunki-1.4.0/resources/bunki-core",
+      "sha256": "...",
+      "admitted_at": "2026-12-23T18:00:00Z",
+      "admitted_by": "me",
+      "admitted_via": "window",
+      "contents_checked": false,
+      "tsuku": {
+        "home": "/home/me/.tsuku",
+        "tool": "bunki",
+        "place": "tools",
+        "inside": "resources/bunki-core",
+        "record": {}
+      }
+    },
+    {
+      "name": "deps",
+      "kind": "script",
+      "path": "/home/me/bin/deps.sh",
+      "sha256": "...",
+      "interpreter": "/usr/bin/bash",
+      "options": [],
+      "arguments": ["--weekly"],
+      "admitted_at": "2026-12-23T18:05:00Z",
+      "admitted_by": "me",
+      "admitted_via": "terminal"
+    }
+  ]
+}
+```
+
+`path` is stored with its links resolved. `sha256` is kept for every program,
+and is compared for scripts and for apps where agents edit. `contents_checked`
+is the mark that an app was in such a place when it was admitted.
+
+A read opens the file without following a link and checks it before parsing:
+a regular file with one name, owned by the account, mode 0600, at most 4 MiB,
+of a known schema, in a folder the account owns. If any check fails, no
+admission is used. An entry with a member this niwa doesn't know, or a value it
+can't accept, isn't used, and the others are.
+
+While the file can't be read, the gate can't protect the apps it names. So a
+repair doesn't bring the old admissions back: a person's next `admit` at a
+terminal renames the unusable file to `programs.json.unusable` and starts a new
+one, and the message says to admit each program again. The window doesn't do
+this. A file of a newer schema isn't set aside; the answer is to update niwa.
+
+A write takes the lock, reads
+again, and replaces the file through a temporary one. It keeps every entry it
+didn't change byte for byte, so a newer niwa's fields survive.
+
+The home comes from the system's user database. If `HOME` or `XDG_CONFIG_HOME`
+would put niwa's configuration elsewhere, no admission is used.
+
+**tsuku's records.** At admission, niwa looks for a folder above the program
+that holds a `state.json`, with the program under `tools/<tool>-<version>/` or
+`apps/<tool>-<version>.app/`, and a record of that tool and version. The
+environment isn't asked. From the record it takes the tool's name, the steps,
+the check after installing and the dependencies. It replaces the version, and
+each dependency's own, wherever it stands as a whole number, and drops
+checksums and sizes. Every other member is kept, so one that tsuku adds later
+counts as a difference. The result is stored as `record`, up to 64 KiB, which
+lets a later admission show what changed.
+
+At a call, a path of that shape for an admitted tool, with the same place
+inside its folder, has its record put in the same form and compared. The state
+file is read with a limit of 32 MiB. A record niwa can't read or doesn't
+understand means the app isn't recognised, whichever version calls. At
+admission, a program in a version folder without a complete record is refused
+with `program-kind`, and the message says to install it again.
+
+A version folder's name is the tool's name, a hyphen and a version that starts
+with a digit. That keeps `node` apart from `node-gyp`. A version named another
+way, such as `nightly`, counts only when it's the admitted one, and the gate
+then protects that exact folder. Matching and the gate use the same function,
+so no version counts that the gate doesn't protect.
+
+**The log.** `.niwa/programs/programs.log` under the account's home, mode 0600.
+One JSON object a line, with schema `niwa.programs.log/v1`: `time`, `event`
+(`launch`, `authority-change`, `start`, `admit`, `withdraw`), `program`,
+`path`, `person`, `asked`, `outcome` (`allowed` or the reason), and for a
+launch its `dispatch_id`. A launch writes its line before anything is created,
+and a second with the same id if it fails later. When a line would take the
+file past 4 MiB, the file becomes `programs.log.1` and a new one starts, so the
+newest 4 MiB are always there and the two never pass 8. If the line can't be
+written, the launch, change, start or admission is refused with `failed`; a
+withdrawal goes ahead and says so.
+
+The same folder, mode 0700, holds the held-back questions (`asked.json`: path
+or tool, admit or withdraw, and when the no was given) and two locks, one for
+the store and one held while a window is open. If `asked.json` can't be read,
+no window opens and the terminal still works.
+
+**Starting a script.** `niwa program start <name>` does this, on Linux:
+
+1. Before starting anything, ask the kernel for this process's children, with
+   `wait4(-1, WNOHANG|__WALL)`. Refuse if there are any, or if niwa is
+   process 1.
+2. Refuse an argument beyond the name, a niwa that isn't a static program (read
+   from its own file's headers; release builds are static, so nothing is loaded
+   into them), and a changed home.
+3. Read the admission. Refuse if it's missing, unusable or not a script, or if
+   the interpreter's file is gone.
+4. Open the script, require a regular file of at most 1 MiB, and read it once.
+   Refuse unless the bytes' SHA-256 is the admitted one.
+5. Create a memory file with `memfd_create`, write those bytes, and seal it
+   against writing, growing, shrinking and further sealing.
+6. Walk the ancestors. With an agent above, or a process that can't be read,
+   the script still runs, and niwa says that its calls won't count as the
+   person's. Every later call walks again, so this decides nothing.
+7. Write the log line, and refuse if it can't be written. A refusal in the
+   steps above writes its own.
+8. Write `niwa/` and the mark to `/proc/self/comm`, read it back, and refuse if
+   it differs. The mark is the first 10 hexadecimal digits of the SHA-256 of
+   the admission's name, path, contents hash, interpreter, options and
+   arguments.
+9. Set close-on-exec on every descriptor above 2.
+10. Run `INTERPRETER OPTIONS /proc/<niwa's pid>/fd/<N> ARGUMENTS` in the
+    account's home, with empty input, and niwa's own output and process group.
+11. Wait with the memory file open. Pass TERM and HUP on. Catch INT and QUIT
+    without passing them on, since a terminal sends them to both.
+12. End with the script's status, or 128 plus the signal's number. Children
+    still running are left alone, and their calls no longer count.
+
+Its environment holds only `HOME`, `USER` and `LOGNAME` from the user database;
+`PATH`, as the running niwa's folder and then `/usr/local/bin:/usr/bin:/bin`;
+`LANG=C.UTF-8`; `NIWA_SCRIPT`, the admitted path; and the caller key and an
+agent's marks when they're there. Dispatch looks for the agent's program on
+PATH, so a script sets PATH itself when that program is in another folder.
+
+These interpreter lines can be admitted:
+
+| Name | Options niwa adds | Options taken from the line |
+|---|---|---|
+| `sh`, `dash`, `bash` | none | one word of the letters e, u, x |
+| `python3`, `python3.N` | `-I` | one word of the letters u, B, E, s, S, I |
+| `node` | `--preserve-symlinks-main` | none |
+
+The line is `#!` and an absolute path, `#!/usr/bin/env NAME`, or
+`#!/usr/bin/env -S NAME` with options. For `env`, niwa looks the name up in the
+absolute folders of the person's PATH at admission, and keeps the file it
+finds. Any other name or option, a variable set in the line, and a script over
+1 MiB are refused with `program-kind`.
+
+**Recognising a call below a script.** `Decide` asks this after it has found no
+agent above and no admitted app calling:
+
+1. Go up from the parent by today's walk, reading each process's file and
+   command name inside its start-time check. A file that can't be read ends the
+   search with no script.
+2. A process is a niwa if its file is the caller's own, by device and inode, or
+   if its file's name is `niwa`. Pass over any other.
+3. The first niwa found decides. It must be the caller's own file, and its
+   command name must be `niwa/` and ten hexadecimal digits.
+4. That mark must be the mark of a script admission on file now.
+
+| Case | Result |
+|---|---|
+| The start had children already | it refuses, and there's never a mark for them to use |
+| niwa is replaced while the script runs | not recognised; the answer says to start the script again |
+| Another niwa command in between | not recognised, since the first niwa has no mark |
+| The admission is withdrawn, or replaced after an edit | not recognised, since no admission has that mark |
+| A second admitted script started by the first | its calls are the second's, and never fall back to the first |
+
+**What the records say.** The lineage entry gains an optional member:
+
+```json
+"program": {"name": "bunki", "path": "/.../bunki-core", "kind": "app", "person": "me"}
+```
+
+The authority history's entry keeps `by.kind` as `person`, takes a new `via`,
+`admitted-program`, and gains the same member inside `by`. `niwa authority
+show` and the notice a session gets about a change say "the program bunki,
+which me admitted" in place of "a person at a terminal". An older niwa keeps
+both members and shows the older wording. The launch record's attribution is
+kind `person` with the evidence `admitted program`. No other launch's records
+change.
+
+**The gate.** `PathEnv` gains, for each admitted app without
+`contents_checked`, its file, and for one from tsuku also the tool's version
+folders under `tools/` and `apps/` and tsuku's `state.json`. Scripts and apps
+with the mark add nothing.
+
+- *What's refused.* A write to any of these, and moving or removing one or a
+  folder above it.
+- *How paths are matched.* By name. The target is compared as written and with
+  its symbolic links resolved, as the gate does for its other paths. A version
+  folder matches by the function above. The gate never lists or walks tsuku's
+  folders, because every check shares a limit of 1.5 seconds. So these folders
+  don't go among the gate's protected trees, which it walks to find hard links.
+- *Hard links.* A target that is another name for the admitted file or for
+  `state.json` is refused. Other versions' files aren't compared, which is a
+  known limit.
+- *How it's lifted.* By no grant and no role. The person makes the change, or
+  withdraws the program first. The message says so.
+- *How the list is read.* Leniently: the gate takes the paths of any entry it
+  can parse, so one from a newer niwa is protected too. If the file can't be
+  parsed, nothing is admitted; the gate's log says the list couldn't be read,
+  and other work isn't blocked.
+- *tsuku's own commands* aren't refused, so an agent can still upgrade tools,
+  admitted apps included.
+
+The files that change are `internal/gate/protect.go`, `internal/cli/gate.go`
+(which fills `PathEnv`), their tests, and the gate guide.
+
+**The window.** The dialog runs with an environment niwa builds: the account's
+home, a fixed PATH, the language, and on Linux the runtime folder
+`/run/user/<uid>` and the display's name. The display's name is taken from the
+caller only when it has the form of a local one. The text says the program's
+name, path and kind, what the yes means, and for tsuku apps that later versions
+count and where they come from. A path of more than 300 characters isn't shown
+in a window; the answer gives the terminal command. kdialog reads text that
+looks like HTML as HTML, so for it the text is escaped first. niwa ends the
+dialog itself after two minutes.
+
+**The machine-wide switch.** Today's code for the `dispatch` entry stays for
+one more minor release and prints the command that admits the caller. A
+constant names the release from which the entry has no effect, and the running
+version is compared with it, so nobody has to remember to remove it. The name
+stays in the accepted list, because one unknown name makes niwa ignore the
+whole list. `destroy`, `reset` and `watch decide` stay as they are.
+
+### Data Flow
+
+**An app launches a session.** The app runs `niwa dispatch`. niwa reads the
+process above it, finds no key and no agent, reads `programs.json`, and gets
+the app's running file from the kernel. The path matches. `Decide` answers
+person, with the program. Dispatch checks the ceilings, writes the log line,
+and creates the instance. The lineage entry names the program.
+
+**A person admits the app.** The app calls `status`, gets
+`program-not-admitted`, and shows its own explanation with a button. The button
+calls `ask`. niwa checks that no agent is above and no recent no is on file,
+takes the window's lock and shows the dialog. A yes writes the log line and the
+admission.
+
+**A scheduled job runs a script.** Its line runs `niwa program start deps`. niwa
+checks the script, seals its contents in memory, logs the start, marks itself
+and runs the interpreter. The script runs `niwa dispatch`. That niwa finds no
+agent above, finds the marked niwa, and matches the mark to the admission for
+`deps`. The launch goes on as for an app.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+Each phase is one pull request with its own tests, and nothing before phase 4
+changes what a caller gets.
+
+### Phase 1: The store and the log
+
+The two files, their checks, locks and rotation, with no caller yet.
+
+Deliverables:
+- `internal/hostprogram/store.go`, `log.go`, and the held-back questions
+- tests for every check that makes the store or one admission unusable
+
+### Phase 2: Recognising an app
+
+Depends on phase 1.
+
+Deliverables:
+- `caller_linux.go`, `caller_darwin.go`, `match.go`, `tsuku.go`
+- tests that start small programs, replace them while they run, and compare
+  tsuku records taken from real installs
+- a check a person runs on a Mac: a moved, replaced and deleted running file
+
+### Phase 3: The commands and the gate
+
+Depends on phase 2. The gate's paths come in the same release as the first
+command that can admit, so no admission is ever unprotected.
+
+Deliverables:
+- `niwa program admit`, `withdraw`, `list` and `status`, at a terminal
+- the gate's protected paths, and their lines in the gate guide
+
+### Phase 4: Launches and authority changes
+
+Depends on phase 3.
+
+Deliverables:
+- `decide.go`, used by dispatch and `niwa authority change`; `--own-request`
+- the optional members in the lineage entry and the authority history, and the
+  wording that reads them
+- a test that an older reader accepts the records, and one that a launch with
+  no program writes the same bytes as before
+- a `@critical` functional scenario: admit, launch, withdraw, launch again
+
+### Phase 5: Scripts
+
+Depends on phase 4.
+
+Deliverables:
+- `script.go` and `niwa program start`; `admit` accepts a script
+- tests for a script changed before and during its start, and for each case a
+  call below one is refused
+
+### Phase 6: The window
+
+Depends on phase 3; can go beside phases 4 and 5.
+
+Deliverables:
+- `ask.go` and `niwa program ask`
+- tests against a stand-in dialog program; no test opens a real window
+- a check a person starts on each system, with a real window
+
+### Phase 7: The switch and the guide
+
+Depends on phases 4 and 5, so every caller the switch serves has somewhere to
+go.
+
+Deliverables:
+- the notice, and the release from which the `dispatch` entry has no effect
+- a guide for admitted programs, which tells a script's author what differs
+  under niwa: `$0` isn't the script's own path, a lock on it no longer stops a
+  second run, files found through `NIWA_SCRIPT` aren't checked, and PATH holds
+  only niwa's folder and the system's
+- the switch's own text in the other guides,
+  the permission-mode limit's included, which today names only the switch as a
+  scheduled job's way out
+
+### Phase 8: The library
+
+Depends on phase 6 and on the library's launch call.
+
+Deliverables:
+- the three calls, and `Decide` behind the library's launch and authority
+  change
+- one table of cases run through both the command and the library
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**What admission is for.** It decides whose launch this is. It keeps out
+programs nobody admitted, and agents working inside their sessions. It isn't a
+boundary against every process of the same user. The guide on authority has one
+list of what a caller's placement leaves open, under "What placement leaves
+open", and what admission adds goes in that list and nowhere else.
+
+**What an app's admission proves.** That the calling process runs the file at
+the path a person admitted. An app tsuku installed is recognised only while
+tsuku's record for its version matches what niwa kept. It doesn't prove
+the app is in control of what it asks for. A process outside an agent's session
+can run an admitted app and act through it, and only a sandbox around the agent
+stops that. A script's admission promises more, because niwa starts the script.
+
+**An agent asks for itself.** Agent evidence is read before any admission, in
+the environment and in every process above. An agent that runs an admitted app
+gets what it had. A process above that can't be read ends in no admission.
+
+**An agent asks through a host.** A program that hosts sessions passes the
+session's key, and the request is then that session's. When niwa knows of
+hosted sessions and the program doesn't say who asks, niwa refuses. A host that
+says a session's request is its own can't be caught; the person agreed to trust
+that program, and the question they answered says so.
+
+**An agent changes the admissions.** The gate refuses writes to the admissions
+file and the log's folder, and no grant or role lifts that. The admissions file's
+full path belongs on the list of files a sandbox denies the agent, because a
+write to it would make a person of any program. A read accepts only a file that
+the account owns, with one name and closed permissions. A process outside every
+session can still write it, as it can write anything else the account owns.
+
+**An agent changes the program.** A script's contents, and an app's where agents
+work, must match, so an edit ends the recognition and the gate lets it happen.
+For every other app the gate refuses the write. A program put there by a route the gate
+doesn't see is recognised until a person withdraws it, which is the price of
+updates that need no new yes. The log keeps each launch's program and path.
+
+**A session without its hooks.** The gate runs in a session's hooks. Without
+them, nothing refuses a write to an app's file or to the admissions. What still
+holds: agent evidence, both ceilings, the checks on the admissions file, the
+comparison with tsuku's record, and the contents of scripts and of apps where
+agents work. An admitted program's
+launch goes through the same confirmation that the start hooks ran as any other
+launch, and admission adds no second one.
+
+**A false yes.** The text is niwa's own. What comes from the program is shown
+as plain text, with control characters removed and its length limited. "No" is
+the default, one window can be open, and a no holds back the next for a day.
+niwa doesn't open a window with an agent above. A program that controls the
+desktop could still press the button.
+
+**The dialog program.** niwa runs it from a fixed path that only root can
+write, with an environment niwa builds, and reads only its exit and a short
+fixed answer.
+
+**Files niwa reads.** `programs.json` and tsuku's state file are read with size
+limits, and neither is ever run. niwa trusts what tsuku recorded.
+Nothing is downloaded, and no network is used.
+
+**What's exposed.** The log and the records hold program names, paths and the
+account's name, in files only the account can read. They hold no script text,
+no environment values and no keys. An admission's fixed arguments are stored
+and shown in `list`, so the guide says never to put a secret in them.
+
+**After a launch.** Withdrawing ends what a program can do next, and not the
+sessions it already launched. Those keep what they hold until a person changes
+it. Resuming a session gives it what its record holds, whoever resumes it, as
+today.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- An app and a scheduled job can launch with the person's standing, without a
+  terminal and without opening that standing to every program on the machine.
+- The records say which program made a launch or a change.
+- The command and the library can't drift apart, because both ask `Decide`.
+- An older niwa keeps reading every record.
+
+### Negative
+
+- niwa gains a store, a log, a window and a command group to look after.
+- An app's admission rests on its path, so whoever can replace the file outside
+  the gate takes its place.
+- A script has to be started through niwa, so existing jobs need an edit. Some
+  scripts need one too, because their own path and PATH aren't what they were.
+- Scripts work only on Linux, and start sessions only through niwa's command.
+- Editing an admitted script takes a new yes.
+- An app from tsuku stops being recognised if tsuku changes the form of its
+  records, until niwa is updated.
+- A damaged admissions file means admitting every program again.
+- The gate doesn't compare hard links with the files of an app's other versions
+  from tsuku.
+- Reading a running program on macOS uses a system call Go has no wrapper for.
+
+### Mitigations
+
+- The new code sits in one package with one entry point.
+- `status` and every refusal say what to do next, in words a person can follow.
+- The switch keeps working for one more minor release, and its notice prints
+  the command that replaces it.
+- A failure of the macOS call ends in no admission, never in a wrong one.
