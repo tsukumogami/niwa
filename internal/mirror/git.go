@@ -364,13 +364,20 @@ func gitExecNetwork(ctx context.Context, call string, env, config []string, stdi
 // settings are applied over all of that, and a call that sends git nothing
 // gets the null device as standard input.
 func gitRun(ctx context.Context, netCall string, env, config []string, stdin string, args ...string) (string, error) {
+	out, _, err := gitRunStreams(ctx, netCall, env, config, stdin, args...)
+	return out, err
+}
+
+// gitRunStreams is gitRun, which also returns what git printed on stderr when
+// it succeeded: some commands report a file they couldn't read only there.
+func gitRunStreams(ctx context.Context, netCall string, env, config []string, stdin string, args ...string) (string, string, error) {
 	network := netCall != ""
 	hooks, ok := emptyHooksFrom(ctx)
 	if !ok {
-		return "", errors.New("refusing to run git: no empty-hooks directory was set up for it")
+		return "", "", errors.New("refusing to run git: no empty-hooks directory was set up for it")
 	}
 	if err := checkEmptyHooks(hooks); err != nil {
-		return "", fmt.Errorf("refusing to run git: %w", err)
+		return "", "", fmt.Errorf("refusing to run git: %w", err)
 	}
 	pairs := make([]string, 0, len(gitBaseConfig)+1+len(localReadConfig)+len(config))
 	pairs = append(pairs, gitBaseConfig...)
@@ -438,11 +445,11 @@ func gitRun(ctx context.Context, netCall string, env, config []string, stdin str
 	exited()
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("git %s: %w: %s", sub, err, msg)
+			return "", "", fmt.Errorf("git %s: %w: %s", sub, err, msg)
 		}
-		return "", fmt.Errorf("git %s: %w", sub, err)
+		return "", "", fmt.Errorf("git %s: %w", sub, err)
 	}
-	return stdout.String(), nil
+	return stdout.String(), stderr.String(), nil
 }
 
 // configEntry is one key of a store's config, "section.name" or
