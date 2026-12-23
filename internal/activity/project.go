@@ -12,6 +12,9 @@ import (
 // syntax in one pass and picks out only the top-level members whose name could
 // match one of entry's fields; the decoder then judges those members alone.
 //
+// The syntax check is written by hand because json.Valid followed by a walk over
+// the members took about three times the CPU on real transcripts.
+//
 // The answer has to be the one json.Unmarshal gives for the whole line, so the
 // projector never judges a hard case itself:
 //
