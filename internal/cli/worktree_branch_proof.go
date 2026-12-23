@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/remoteurl"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -142,7 +144,7 @@ func newWorktreeBranchProver(ctx context.Context, instanceRoot, repo string) (*w
 	if !ok {
 		return p, func() {}
 	}
-	cfg, err := loadWorkspaceConfig(root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(root)
 	if err != nil {
 		cfg = nil
 	}
@@ -153,7 +155,7 @@ func newWorktreeBranchProver(ctx context.Context, instanceRoot, repo string) (*w
 		}
 	}
 	p.cloneURL, _ = cloneURLsFromConfig(cfg)(repo)
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	p.root = root
 	if created, err := removal.InstanceCreated(instanceRoot); err == nil {
 		p.created = created

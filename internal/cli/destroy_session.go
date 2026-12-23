@@ -16,8 +16,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -87,8 +89,8 @@ type runningSession struct {
 // candidate is r as the stop niwa stop runs takes it. The agent is the one
 // whose listing the row came from: a session running under a new id has no
 // mapping of its own to name it.
-func (r runningSession) candidate(workspaceRoot, instanceDir string) sessionCandidate {
-	return sessionCandidate{
+func (r runningSession) candidate(workspaceRoot, instanceDir string) sessionlist.Candidate {
+	return sessionlist.Candidate{
 		SessionID:     r.Row.SessionID,
 		ShortID:       r.Row.ID,
 		SessionName:   r.Mapping.SessionName,
@@ -251,7 +253,7 @@ func newClaudeCalls(root string) *claudeCalls {
 // root, both already resolved for the pass, which closes the environment
 // itself.
 func passClaudeCalls(env *removal.Env, jobsRoot string) *claudeCalls {
-	cc := &claudeCalls{env: env, home: userHomeDir(), jobsRoot: jobsRoot}
+	cc := &claudeCalls{env: env, home: enginebase.HomeDir(), jobsRoot: jobsRoot}
 	cc.envOnce.Do(func() {})
 	return cc
 }

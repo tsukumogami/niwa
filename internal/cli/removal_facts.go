@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -60,9 +62,9 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	// The workspace's mode command, when one is configured, answers for
 	// each session's mode in place of niwa's own record; one gate for the
 	// unit, so the configuration is read once and every ask shares a budget.
-	gate := newAnswerGate(userHomeDir(), answerActBudget)
+	gate := newAnswerGate(enginebase.HomeDir(), answerActBudget)
 	var facts []removal.SessionFacts
-	for _, c := range joinSessionCandidates(workspace.CanonicalPath(root), mine, checkedLaunchRecords(root)) {
+	for _, c := range sessionlist.JoinCandidates(workspace.CanonicalPath(root), mine, sessionlist.CheckedLaunchRecords(root)) {
 		if ctx.Err() != nil {
 			return nil, false
 		}
@@ -71,8 +73,8 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		}
 		// The person's last turn is the read the wake pass's quiet period
 		// and wake limit use, so the two can't disagree on who typed.
-		act := activityDoc(lastPersonTurn(c, now))
-		own := sessionModeFact(c.WorkspaceRoot, c)
+		act := sessionlist.ActivityDoc(sessionlist.LastPersonTurn(c, now))
+		own := sessionlist.ModeFact(c.WorkspaceRoot, c)
 		mode := removalMode(own)
 		deleted := sessionDeleted(jobsDir, c)
 		var koto removal.KotoWait
@@ -87,7 +89,7 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 			ID:                   c.SessionID,
 			Deleted:              deleted,
 			Mode:                 mode,
-			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
+			Wait:                 removalWait(sessionlist.Hold(c.WorkspaceRoot, c.SessionID)),
 			Activity:             removalActivity(act),
 			UnattributedActivity: removalUnattributed(act),
 			// Only an ambiguous claim keeps: the turn it hides read as a
@@ -107,7 +109,7 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 // record decides as it did before; one whose configuration can't be read is
 // can't tell, which keeps. The ask shares the unit's answer gate, so a gate
 // already spent reads as can't tell too.
-func removalKotoWait(gate *answerGate, c sessionCandidate, now time.Time) removal.KotoWait {
+func removalKotoWait(gate *answerGate, c sessionlist.Candidate, now time.Time) removal.KotoWait {
 	if l := gate.load(c.WorkspaceRoot); l.err == nil && !l.cfg.Waits.Configured() {
 		return removal.KotoWait{}
 	}

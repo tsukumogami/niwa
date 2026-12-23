@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 )
 
@@ -20,13 +21,13 @@ import (
 // Every repository and wrapper here is under a temporary directory.
 
 // forcedScanFixture is workspace alpha with a clone and a linked worktree,
-// userHomeDir pointing at a temporary directory for the removal records.
+// enginebase.HomeDir pointing at a temporary directory for the removal records.
 func forcedScanFixture(t *testing.T) (root, home, clone string) {
 	t.Helper()
 	home = canonicalTempDir(t)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 
 	root = destroyTestSetup(t, []string{"alpha"})
 	clone, _ = workspaceWorktreeInstance(t, root, "alpha", "wt")

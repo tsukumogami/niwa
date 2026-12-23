@@ -13,6 +13,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -86,7 +89,7 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resetParentFrom(t)
 			f := newStopFixture(t)
-			home := userHomeDir()
+			home := enginebase.HomeDir()
 			root, _ := authorityWorkspace(t, "", "")
 			f.root = root
 			withoutAgentVariables(t)
@@ -98,8 +101,8 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				configDir = canonicalTempDir(t)
 				t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 			}
-			spec, _ := dispatchLaunchSpec(agent.AgentClaude)
-			f.jobs = recordStoreRoot(spec.Records, home, os.Getenv)
+			spec, _ := enginebase.DispatchLaunchSpec(agent.AgentClaude)
+			f.jobs = removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 
 			if !tc.personStarted && !tc.terminal && !tc.noTerminal {
 				seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, callerplace.KeyHash(tc.key))
@@ -176,7 +179,7 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 			// runs.
 			place := callerplace.PlaceWithSessionRecord(root)
 			refusal := lineageCallerRefusal("stop", "stops", "nothing was stopped",
-				sessionCandidate{WorkspaceRoot: root, SessionID: dispatchTestSessionID}, dispatchTestShortID, place)
+				sessionlist.Candidate{WorkspaceRoot: root, SessionID: dispatchTestSessionID}, dispatchTestShortID, place)
 			if refused := refusal != nil; !tc.terminal && !tc.noTerminal && refused != tc.warns {
 				t.Errorf("stop's check of the caller, placed as %+v, gives %v, want refused %v", place, refusal, !refused)
 			}

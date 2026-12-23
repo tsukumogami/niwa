@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -220,7 +221,7 @@ func (g *answerGate) load(root string) answersLoad {
 		g.configs[root] = l
 		return l
 	}
-	cfg, err := loadWorkspaceConfig(root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(root)
 	switch {
 	case err == nil:
 		l.cfg, l.ws = cfg.Session.Answers, cfg

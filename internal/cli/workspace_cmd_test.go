@@ -17,6 +17,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -138,11 +139,11 @@ func TestGroupRegistryRootsBindsEveryNameToOneRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	probeRegistry(t, probeEntry("alpha", root)+probeEntry("beta", root)+probeEntry("gamma", link)+probeEntry("other", other))
-	gc, err := loadRegistry()
+	gc, err := enginebase.LoadRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	groups := groupRegistryRoots(gc)
+	groups := enginebase.GroupRegistryRoots(gc)
 	if len(groups) != 2 {
 		t.Fatalf("groups = %+v, want two roots", groups)
 	}
@@ -645,29 +646,24 @@ func TestWorkspaceCommandsOnlyLook(t *testing.T) {
 			t.Errorf("workspace_cmd.go calls %s", name)
 		}
 	}
-	for _, name := range []string{"config.Parse", "probeWorkspaceRoot", "groupRegistryRoots", "workspace.CanonicalPath"} {
+	for _, name := range []string{"config.Parse", "sessionlist.ProbeWorkspaceRoot", "enginebase.GroupRegistryRoots", "workspace.CanonicalPath"} {
 		if !called[name] {
 			t.Errorf("workspace_cmd.go doesn't call %s", name)
 		}
 	}
 
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	defs := 0
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
+	for _, dir := range []string{".", "../sessionlist"} {
+		for _, file := range sourceFiles(t, dir) {
+			src, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defs += strings.Count(strings.ToLower(string(src)), "func probeworkspaceroot(")
 		}
-		src, err := os.ReadFile(e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defs += strings.Count(string(src), "func probeWorkspaceRoot(")
 	}
 	if defs != 1 {
-		t.Errorf("probeWorkspaceRoot has %d definitions, want 1", defs)
+		t.Errorf("ProbeWorkspaceRoot has %d definitions, want 1", defs)
 	}
 }
 

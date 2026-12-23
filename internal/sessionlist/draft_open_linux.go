@@ -1,6 +1,6 @@
 //go:build linux
 
-package cli
+package sessionlist
 
 import (
 	"errors"
@@ -18,7 +18,7 @@ func openDraftBeneath(dirfd int, rel string) (int, error) {
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS,
 	})
 	if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) {
-		return openDraftWalk(dirfd, rel)
+		return OpenDraftWalk(dirfd, rel)
 	}
 	return fd, err
 }

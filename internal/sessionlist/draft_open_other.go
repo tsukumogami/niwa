@@ -1,9 +1,9 @@
 //go:build !linux
 
-package cli
+package sessionlist
 
 // openDraftBeneath opens rel beneath dirfd with no link followed at any
 // component, one component at a time.
 func openDraftBeneath(dirfd int, rel string) (int, error) {
-	return openDraftWalk(dirfd, rel)
+	return OpenDraftWalk(dirfd, rel)
 }

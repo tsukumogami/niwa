@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -39,7 +40,7 @@ const gateLogFile = "gate.log"
 // defaultGateLogPath is ~/.niwa/gate.log under the home niwa's other state
 // uses, or "" when there is no home.
 func defaultGateLogPath() string {
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	if home == "" || !filepath.IsAbs(home) {
 		return ""
 	}
@@ -844,7 +845,7 @@ func parallelConfigDirs() []string {
 // a test can leave both unknown without changing where records are read.
 var gatePathHomes = func() (home, account string) {
 	account, _ = callerplace.AccountHome()
-	return userHomeDir(), account
+	return enginebase.HomeDir(), account
 }
 
 // pathEnv is what the protected-path resolver needs about this host.

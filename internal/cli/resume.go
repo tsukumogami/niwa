@@ -26,9 +26,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -246,7 +249,7 @@ func resolveWorkerTarget(cmd *cobra.Command, verb, arg string) (workerTarget, er
 	if class.WorkspaceRoot == "" {
 		// The text is the one these commands always printed; under --json
 		// the reason is not-in-workspace, the word stop and cleanup give.
-		return workerTarget{}, workspaceRefuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace", verb)
+		return workerTarget{}, enginebase.Refuse(clidoc.ReasonNotInWorkspace, "not inside a niwa workspace; run %s from within a workspace", verb)
 	}
 	root := class.WorkspaceRoot
 
@@ -336,7 +339,7 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 			DocDetail: fmt.Sprintf("launch record %s: it names an agent niwa doesn't know", rec.DispatchID),
 		}
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	switch verb {
 	case verbRetask:
 		if !ok || spec.RetaskDelivery == agentplan.RetaskNone || len(spec.ResumeLaunchArgs) == 0 {
@@ -466,7 +469,7 @@ func checkWorkerInstance(verb, arg, instancePath, instanceName, sessionID, jobID
 	if err != nil {
 		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskInstanceOccupied, "%v", err)
 	}
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	if home == "" {
 		return false, sessiontranscript.Found{}, workerRefuse(verb, arg, retaskStateUnknown, "the home directory can't be resolved, so the session's transcript can't be checked")
 	}
@@ -535,7 +538,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// Claude Code finds a session from the directory its transcript belongs
 	// to: the instance root, or the worktree its transcript was moved to.
 	launchDir := transcript.Dir
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 
 	rows, err := listClaudeSessionsFunc(cmd.Context())
 	if err != nil {
@@ -842,7 +845,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// report the previous session record's handle, which the relaunch made
 	// stale.
 	shortID := ""
-	recordsRoot := recordStoreRoot(spec.Records, home, os.Getenv)
+	recordsRoot := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if id, handle, err := dispatchCapture(spec.Records, recordsRoot, launchDir, resumeCaptureTimeout, nil, 0); err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: could not confirm the resumed session's id, so it stays mapped as %s: %v\n", rec.SessionID, err)
 	} else {
@@ -944,10 +947,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// the hold ends only when the session or a person lifts it. It is read
 	// under the id the resumed session ended up with, where a re-key moved
 	// it, or under the recorded id when that move failed.
-	hold := sessionHold(root, sessionID)
+	hold := sessionlist.Hold(root, sessionID)
 	holdID := sessionID
 	if hold == nil && recordedID != sessionID {
-		hold = sessionHold(root, recordedID)
+		hold = sessionlist.Hold(root, recordedID)
 		holdID = recordedID
 	}
 	// The checkpoint is saved where the ledger is. A state move that failed
@@ -963,7 +966,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 			Schema: clidoc.KindResume,
 			// Built from the record's fields and the capture alone, never
 			// from the recorded environment or settings document.
-			Session: sessionIdentity(sessionCandidate{
+			Session: sessionlist.Identity(sessionlist.Candidate{
 				DispatchID:    rec.DispatchID,
 				SessionID:     sessionID,
 				ShortID:       shortID,
@@ -1078,13 +1081,13 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 		header := fmt.Sprintf("%d launch records match it:", len(matches))
 		var b strings.Builder
 		b.WriteString(header)
-		checked := make([]sessionCandidate, 0, len(matches))
+		checked := make([]sessionlist.Candidate, 0, len(matches))
 		for _, m := range matches {
 			fmt.Fprintf(&b, "\n  dispatch %s: instance %s, session %s", m.DispatchID, m.InstanceName, m.SessionID)
 			if m.SessionName != "" {
 				fmt.Fprintf(&b, ", session name %s", m.SessionName)
 			}
-			checked = append(checked, sessionCandidate{
+			checked = append(checked, sessionlist.Candidate{
 				SessionID:    m.SessionID,
 				DispatchID:   m.DispatchID,
 				SessionName:  m.SessionName,
@@ -1227,7 +1230,7 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return recordFieldError("session id", fmt.Errorf("session id %q is not a session id", rec.SessionID))
 	}
-	if !validInstanceName(rec.InstanceName) || !isDispatchInstanceName(rec.InstanceName) {
+	if !enginebase.ValidInstanceName(rec.InstanceName) || !isDispatchInstanceName(rec.InstanceName) {
 		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
 	}
 	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {

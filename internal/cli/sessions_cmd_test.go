@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"go/ast"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -19,6 +21,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -44,19 +49,19 @@ func sessionsHome(t *testing.T) string {
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
 	for _, ag := range agent.All() {
-		if spec, ok := dispatchLaunchSpec(ag); ok && spec.Records.HomeEnv != "" {
+		if spec, ok := enginebase.DispatchLaunchSpec(ag); ok && spec.Records.HomeEnv != "" {
 			t.Setenv(spec.Records.HomeEnv, "")
 		}
 	}
-	prev := userHomeDir
-	t.Cleanup(func() { userHomeDir = prev })
-	userHomeDir = func() string { return home }
+	prev := enginebase.HomeDir
+	t.Cleanup(func() { enginebase.HomeDir = prev })
+	enginebase.HomeDir = func() string { return home }
 
-	spec, ok := dispatchLaunchSpec(agent.AgentClaude)
+	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
 		t.Fatal("no launch spec for the Claude agent")
 	}
-	jobs := recordStoreRoot(spec.Records, home, os.Getenv)
+	jobs := removal.RecordStoreRoot(spec.Records, home, os.Getenv)
 	if jobs == "" {
 		t.Fatal("no job store under the temporary home")
 	}
@@ -89,7 +94,7 @@ func sessionsMapping(t *testing.T, root string, m workspace.SessionMapping) {
 // sessionsList runs niwa sessions --json, fails the test unless it exits 0
 // with one document on one line that starts with its schema, and returns the
 // document, its rows as generic maps and what went to standard error.
-func sessionsList(t *testing.T) (sessionListDoc, []map[string]any, string) {
+func sessionsList(t *testing.T) (sessionlist.Document, []map[string]any, string) {
 	t.Helper()
 	out, errOut, err := runSessionsCommand(t, "--json")
 	if err != nil {
@@ -101,7 +106,7 @@ func sessionsList(t *testing.T) (sessionListDoc, []map[string]any, string) {
 	if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") {
 		t.Fatalf("want one line ending in a newline, got %q", out)
 	}
-	var doc sessionListDoc
+	var doc sessionlist.Document
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -116,9 +121,9 @@ func sessionsList(t *testing.T) (sessionListDoc, []map[string]any, string) {
 
 // sessionsRow returns the row whose session id is id, failing the test unless
 // exactly one row carries it.
-func sessionsRow(t *testing.T, doc sessionListDoc, id string) sessionListRow {
+func sessionsRow(t *testing.T, doc sessionlist.Document, id string) sessionlist.Row {
 	t.Helper()
-	var found []sessionListRow
+	var found []sessionlist.Row
 	for _, r := range doc.Sessions {
 		if r.Session.SessionID == id {
 			found = append(found, r)
@@ -165,7 +170,7 @@ func TestSessionsListsEachSessionOnce(t *testing.T) {
 	if !sort.SliceIsSorted(doc.Workspaces, func(i, j int) bool { return doc.Workspaces[i].Root < doc.Workspaces[j].Root }) {
 		t.Errorf("workspaces aren't ordered by root: %+v", doc.Workspaces)
 	}
-	byRoot := map[string]sessionListWorkspace{}
+	byRoot := map[string]sessionlist.Workspace{}
 	for _, w := range doc.Workspaces {
 		byRoot[w.Root] = w
 	}
@@ -395,7 +400,7 @@ func TestSessionsChecksTheDerivedInstancePath(t *testing.T) {
 	}
 }
 
-// exists is yes, no or unknown from sessionState. A Claude session is no only
+// exists is yes, no or unknown from sessionlist.State. A Claude session is no only
 // when its jobs directory positively lists no entry for it; a jobs directory
 // that is missing or can't be read, or an entry that can't be read, is
 // unknown.
@@ -427,19 +432,19 @@ func TestSessionsReadsWhetherEachSessionExists(t *testing.T) {
 
 	writeJobs()
 	check("jobs readable", map[string]string{
-		tgtAlpha.sessionID: sessionExistsYes,
-		tgtBeta.sessionID:  sessionExistsNo,
-		tgtDelta.sessionID: sessionExistsUnknown,
-		codexID:            sessionExistsUnknown,
+		tgtAlpha.sessionID: sessionlist.SessionExistsYes,
+		tgtBeta.sessionID:  sessionlist.SessionExistsNo,
+		tgtDelta.sessionID: sessionlist.SessionExistsUnknown,
+		codexID:            sessionlist.SessionExistsUnknown,
 	})
 
 	if err := os.RemoveAll(jobs); err != nil {
 		t.Fatal(err)
 	}
 	check("jobs missing", map[string]string{
-		tgtAlpha.sessionID: sessionExistsUnknown,
-		tgtBeta.sessionID:  sessionExistsUnknown,
-		tgtDelta.sessionID: sessionExistsUnknown,
+		tgtAlpha.sessionID: sessionlist.SessionExistsUnknown,
+		tgtBeta.sessionID:  sessionlist.SessionExistsUnknown,
+		tgtDelta.sessionID: sessionlist.SessionExistsUnknown,
 	})
 
 	if os.Geteuid() == 0 {
@@ -451,9 +456,9 @@ func TestSessionsReadsWhetherEachSessionExists(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(jobs, 0o700) })
 	check("jobs unreadable", map[string]string{
-		tgtAlpha.sessionID: sessionExistsUnknown,
-		tgtBeta.sessionID:  sessionExistsUnknown,
-		tgtDelta.sessionID: sessionExistsUnknown,
+		tgtAlpha.sessionID: sessionlist.SessionExistsUnknown,
+		tgtBeta.sessionID:  sessionlist.SessionExistsUnknown,
+		tgtDelta.sessionID: sessionlist.SessionExistsUnknown,
 	})
 }
 
@@ -642,74 +647,133 @@ func TestSessionsOnlyLooks(t *testing.T) {
 	}
 }
 
-// The command reuses the workspace listing's registry read, grouping and
-// probe, which each keep one definition, and calls nothing that writes, locks
-// or restores a refresh.
+// The command prints what the listing's one entry point returns, with the
+// listing's own encoder. The listing uses the registry read, grouping and
+// probe the workspace commands use, which each keep one definition, and calls
+// nothing that writes, locks or restores a refresh.
 func TestSessionsReusesTheWorkspaceListingsParts(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "sessions_cmd.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	called := map[string]bool{}
-	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		switch fn := call.Fun.(type) {
-		case *ast.SelectorExpr:
-			if pkg, ok := fn.X.(*ast.Ident); ok {
-				called[pkg.Name+"."+fn.Sel.Name] = true
-			}
-		case *ast.Ident:
-			called[fn.Name] = true
-		}
-		return true
-	})
-	for _, name := range []string{"loadRegistry", "groupRegistryRoots", "probeWorkspaceRoot", "sessionState", "sessionIdentity", "workspace.CheckLaunchStore"} {
-		if !called[name] {
+	const engine, base = "../sessionlist", "../enginebase"
+	command := callsIn(t, "sessions_cmd.go")
+	for _, name := range []string{"sessionlist.List", "sessionlist.Encode"} {
+		if len(command[name]) == 0 {
 			t.Errorf("sessions_cmd.go doesn't call %s", name)
 		}
 	}
-	for _, name := range []string{
-		"config.Discover",
-		"config.Load",
-		"workspace.ClassifyCwd",
-		"workspace.DiscoverInstance",
-		"workspace.LockSessionStore",
-		"workspace.WriteSessionMapping",
-		"os.WriteFile",
-		"os.Rename",
-		"os.Remove",
-		"os.RemoveAll",
-		"os.MkdirAll",
-	} {
-		if called[name] {
-			t.Errorf("sessions_cmd.go calls %s", name)
+	listing := callsIn(t, sourceFiles(t, engine)...)
+	for _, name := range []string{"enginebase.LoadRegistry", "enginebase.GroupRegistryRoots", "ProbeWorkspaceRoot", "State", "Identity", "workspace.CheckLaunchStore"} {
+		if len(listing[name]) == 0 {
+			t.Errorf("the listing doesn't call %s", name)
+		}
+	}
+	// The one read of a workspace's configuration, for its mode command.
+	if got := listing["config.Load"]; !slices.Equal(got, []string{engine + "/workspace.go"}) {
+		t.Errorf("the listing calls config.Load in %v, want workspace.go alone", got)
+	}
+	if got := command["config.Load"]; len(got) != 0 {
+		t.Errorf("%v calls config.Load, which is the listing's to call", got)
+	}
+	for _, calls := range []map[string][]string{command, listing} {
+		for _, name := range []string{
+			"config.Discover",
+			"workspace.ClassifyCwd",
+			"workspace.DiscoverInstance",
+			"workspace.LockSessionStore",
+			"workspace.WriteSessionMapping",
+			"os.WriteFile",
+			"os.Rename",
+			"os.Remove",
+			"os.RemoveAll",
+			"os.MkdirAll",
+		} {
+			for _, file := range calls[name] {
+				t.Errorf("%s calls %s", file, name)
+			}
 		}
 	}
 
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defs := map[string]int{}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, fn := range []string{"func loadRegistry(", "func groupRegistryRoots(", "func probeWorkspaceRoot("} {
-			defs[fn] += strings.Count(string(src), fn)
+	defs := map[string]int{"func LoadRegistry(": 0, "func GroupRegistryRoots(": 0, "func ProbeWorkspaceRoot(": 0}
+	for _, dir := range []string{".", engine, base} {
+		for _, file := range sourceFiles(t, dir) {
+			src, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for fn := range defs {
+				defs[fn] += strings.Count(strings.ToLower(string(src)), strings.ToLower(fn))
+			}
 		}
 	}
 	for fn, n := range defs {
 		if n != 1 {
 			t.Errorf("%s has %d definitions, want 1", fn, n)
+		}
+	}
+}
+
+// sourceFiles is dir's Go files but its tests.
+func sourceFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go") {
+			files = append(files, filepath.Join(dir, e.Name()))
+		}
+	}
+	return files
+}
+
+// callsIn is each function the files call, as the source names it, with the
+// files that call it.
+func callsIn(t *testing.T, files ...string) map[string][]string {
+	t.Helper()
+	called := map[string][]string{}
+	for _, name := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			fn := ""
+			switch f := call.Fun.(type) {
+			case *ast.SelectorExpr:
+				if pkg, ok := f.X.(*ast.Ident); ok {
+					fn = pkg.Name + "." + f.Sel.Name
+				}
+			case *ast.Ident:
+				fn = f.Name
+			}
+			if fn != "" && !slices.Contains(called[fn], name) {
+				called[fn] = append(called[fn], name)
+			}
+			return true
+		})
+	}
+	return called
+}
+
+// What the listing's entry point returns is what the command prints.
+func TestSessionsPrintsWhatTheEntryPointReturns(t *testing.T) {
+	const marker = "/marker/of-the-entry-point"
+	keep := sessionlist.List
+	t.Cleanup(func() { sessionlist.List = keep })
+	sessionlist.List = func(_ context.Context, opts sessionlist.Options) (sessionlist.Document, error) {
+		if opts.Workspace != "" {
+			t.Errorf("the command asks for the workspace %q alone", opts.Workspace)
+		}
+		return sessionlist.Document{Workspaces: []sessionlist.Workspace{{Root: marker, State: clidoc.RowOK}}}, nil
+	}
+	for _, args := range [][]string{{"--json"}, nil} {
+		out, _, err := runSessionsCommand(t, args...)
+		if err != nil || !strings.Contains(out, marker) {
+			t.Errorf("niwa sessions %v returned %v and printed\n%s\nwant the marker %s in it", args, err, out, marker)
 		}
 	}
 }
@@ -770,7 +834,7 @@ func TestSessionsPrintsATable(t *testing.T) {
 		t.Errorf("workspace row = %q", lines[1])
 	}
 	f := strings.Fields(lines[4])
-	if len(f) != 7 || f[0] != tgtAlpha.handle || f[1] != "-" || f[2] != tgtAlpha.instanceName || f[3] != sessionExistsYes || f[4] != "yes" || f[6] != tgtAlpha.sessionName {
+	if len(f) != 7 || f[0] != tgtAlpha.handle || f[1] != "-" || f[2] != tgtAlpha.instanceName || f[3] != sessionlist.SessionExistsYes || f[4] != "yes" || f[6] != tgtAlpha.sessionName {
 		t.Errorf("session row = %q", lines[4])
 	}
 }

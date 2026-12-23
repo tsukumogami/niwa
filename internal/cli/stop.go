@@ -16,7 +16,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -111,7 +113,7 @@ var stopPlace = func(root string) attribution.Attribution { return callerplace.P
 
 // stopCallerRefusal is the refusal for a caller, placed as place, that may
 // not stop c, or nil when it may (lineageCallerRefusal).
-func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attribution) error {
+func stopCallerRefusal(c sessionlist.Candidate, target string, place attribution.Attribution) error {
 	return lineageCallerRefusal(verbStop, "stops", "nothing was stopped", c, target, place)
 }
 
@@ -153,14 +155,14 @@ func personRuns(run string) string {
 // act on nothing. acts says what verb does to a session ("stops"), undone
 // what a refusal left as it was ("nothing was stopped"). Each refusal names
 // who can run niwa <verb> <target> instead, and never a claude command.
-func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
+func lineageCallerRefusal(verb, acts, undone string, c sessionlist.Candidate, target string, place attribution.Attribution) error {
 	return lineageRefusal(verb, verb+" "+target, acts, undone, c, target, place)
 }
 
 // lineageRefusal is lineageCallerRefusal for a command a person runs as
 // niwa <run>, when that is more than the verb and the target (niwa sessions
 // <target> --last-message).
-func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
+func lineageRefusal(verb, run, acts, undone string, c sessionlist.Candidate, target string, place attribution.Attribution) error {
 	refuse := func(state, format string, args ...any) error {
 		return workerRefuse(verb, target, state, format, args...)
 	}
@@ -276,9 +278,9 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	}
 	refreshActivityCheckpoint(ctx, c, os.Stderr)
 
-	session := sessionIdentity(c)
+	session := sessionlist.Identity(c)
 	// A stop answers nothing, so a hold is reported and left where it is.
-	hold := sessionHold(c.WorkspaceRoot, c.SessionID)
+	hold := sessionlist.Hold(c.WorkspaceRoot, c.SessionID)
 	session.HeldForPerson = hold
 	if jsonOut {
 		return clidoc.Encode(out, stopDoc{
@@ -312,7 +314,7 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 // included. Before the stop it writes the session's stop note (noteStop),
 // which reads the transcript's unanswered calls, so a later retask can tell
 // the calls this stop cut from a prompt a person was asked.
-func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOutcome, error) {
+func stopSession(ctx context.Context, c sessionlist.Candidate, target string) (stopOutcome, error) {
 	spec, err := stoppableSession(c, target)
 	if err != nil {
 		return stopOutcome{}, err
@@ -333,7 +335,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 
 // stoppableSession checks what stopSession needs of c before it takes the
 // lock or reads anything, and returns its agent's launch declaration.
-func stoppableSession(c sessionCandidate, target string) (agentplan.LaunchSpec, error) {
+func stoppableSession(c sessionlist.Candidate, target string) (agentplan.LaunchSpec, error) {
 	refuse := func(state, format string, args ...any) (agentplan.LaunchSpec, error) {
 		return agentplan.LaunchSpec{}, workerRefuse(verbStop, target, state, format, args...)
 	}
@@ -346,7 +348,7 @@ func stoppableSession(c sessionCandidate, target string) (agentplan.LaunchSpec, 
 	if err != nil {
 		return refuse(retaskAgentUnsupported, "the session's agent isn't one niwa knows")
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok || spec.RetaskDelivery != agentplan.RetaskFlaglessWake {
 		return refuse(retaskAgentUnsupported, "the %s agent declares no way to stop a listed session in place, so stop can't act on it", ag)
 	}
@@ -371,7 +373,7 @@ func stoppableSession(c sessionCandidate, target string) (agentplan.LaunchSpec, 
 // that already holds the instance's lock: niwa stop once it took it, and a
 // forced niwa reset, which holds it from its start. c has passed
 // stoppableSession, which returned spec.
-func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.LaunchSpec, target string) (stopOutcome, error) {
+func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentplan.LaunchSpec, target string) (stopOutcome, error) {
 	refuse := func(state, format string, args ...any) (stopOutcome, error) {
 		return stopOutcome{}, workerRefuse(verbStop, target, state, format, args...)
 	}
@@ -387,9 +389,9 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 	if err != nil {
 		return refuse(retaskStateUnknown, "could not list Claude Code's sessions (%v)", err)
 	}
-	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	jobsDir := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
 	if jobsDir == "" {
-		return refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv))
+		return refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(spec.Records, enginebase.HomeDir(), os.Getenv))
 	}
 	js, jsErr := readJobStateChecked(jobsDir, c.SessionID)
 	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
@@ -488,7 +490,7 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 	// The stop note, before the stop: which calls niwa's own stop cuts, and
 	// what the session was doing, so a later retask can tell them from a
 	// prompt a person was asked.
-	transcript := sessionTranscriptPath(userHomeDir(), c.InstancePath, c.SessionID, "")
+	transcript := sessionlist.TranscriptPath(enginebase.HomeDir(), c.InstancePath, c.SessionID, "")
 	if err := noteStop(c.WorkspaceRoot, transcript, c.SessionID, prior); err != nil {
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
 	}
@@ -499,40 +501,4 @@ func stopSessionLocked(ctx context.Context, c sessionCandidate, spec agentplan.L
 		return stopOutcome{}, err
 	}
 	return stopOutcome{PriorState: prior, StopIssued: true}, nil
-}
-
-// sessionIdentity is the session object of the documents that name one
-// session (stop, cleanup, retask, resume and each entry of sessions): each
-// identity field c holds that passes clidoc.Clean and its format check, and
-// nothing else. The agent is the one the records name, an empty name read as
-// the default agent.
-func sessionIdentity(c sessionCandidate) clidoc.Session {
-	var s clidoc.Session
-	if v, ok := clidoc.Clean(c.DispatchID); ok && clidoc.ValidDispatchID(v) {
-		s.DispatchID = v
-	}
-	if v, ok := clidoc.Clean(c.SessionID); ok && workspace.ValidSessionID(v) {
-		s.SessionID = v
-	}
-	if v, ok := clidoc.Clean(c.ShortID); ok && clidoc.ValidShortID(v) {
-		s.ShortID = v
-	}
-	if v, ok := clidoc.Clean(c.SessionName); ok && clidoc.ValidSessionName(v) {
-		s.SessionName = v
-	}
-	if v, ok := clidoc.Clean(c.InstanceName); ok && validInstanceName(v) {
-		s.InstanceName = v
-	}
-	if v, ok := clidoc.Clean(c.InstancePath); ok && filepath.IsAbs(v) {
-		s.InstancePath = v
-	}
-	if v, ok := clidoc.Clean(c.WorkspaceRoot); ok && filepath.IsAbs(v) {
-		s.WorkspaceRoot = v
-	}
-	if ag, err := agent.ParseAgent(c.Agent); err == nil {
-		if v, ok := clidoc.Clean(string(ag)); ok {
-			s.Agent = v
-		}
-	}
-	return s
 }

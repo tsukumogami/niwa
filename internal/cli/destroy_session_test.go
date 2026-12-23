@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -230,7 +231,7 @@ func TestRemoveOwningSessions_OnReap(t *testing.T) {
 			}
 			appendOnReapConfig(t, root, fmt.Sprintf("command = %q\ntimeout = \"1s\"", command))
 			if tc.breakConfig {
-				if err := os.WriteFile(workspaceConfigPath(root), []byte("[workspace\n"), 0o644); err != nil {
+				if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte("[workspace\n"), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

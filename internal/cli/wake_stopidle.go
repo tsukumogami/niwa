@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
@@ -51,7 +52,7 @@ func wakeStopIdleRefusal(v workerView, snap workerSnapshot) *retaskHookRefusal {
 	if v.Staged != nil {
 		return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: "the session is a niwa watch review; the wake pass never stops a review"}
 	}
-	_, on, allowed, block := wakeStopIdleAllowed(userHomeDir())
+	_, on, allowed, block := wakeStopIdleAllowed(enginebase.HomeDir())
 	switch {
 	case !on:
 		// With the switch off nothing is stopped, as before the stop of an

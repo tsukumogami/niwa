@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -156,7 +157,7 @@ func lockCheck(holder string) removal.Check {
 // true when another process holds it; err means the lock couldn't be read,
 // which keeps the unit the same way.
 func readInstanceLock(instancePath string) (held bool, holder string, err error) {
-	held, holder, err = workspace.ProbeFileLock(workspace.InstanceLockPath(userHomeDir(), instancePath))
+	held, holder, err = workspace.ProbeFileLock(workspace.InstanceLockPath(enginebase.HomeDir(), instancePath))
 	if errors.Is(err, workspace.ErrLockUnsupported) {
 		return false, "", nil
 	}

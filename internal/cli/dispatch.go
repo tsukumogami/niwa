@@ -15,15 +15,16 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/firstread"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/promptcapture"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testfault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -210,16 +211,6 @@ const (
 // (DESIGN Decision 9).
 var lookAgentBinary = func(name string) (string, error) {
 	return exec.LookPath(name)
-}
-
-// dispatchLaunchSpec resolves an agent's launch description. It is a package
-// variable so a test can substitute a description for an agent niwa does not
-// ship, which is the only way to tell "the dispatch reads the resolved agent's
-// spec" apart from "the dispatch reads a spec". Asserting against the one real
-// agent's spec proves the second and not the first, and the difference between
-// them is the whole feature.
-var dispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
-	return agentplan.For(ag).LaunchSpec()
 }
 
 // dispatchCapture is the capture seam. Production wires it to captureSessionID;
@@ -513,7 +504,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return fmt.Errorf("niwa: error: %w", err)
 	}
-	spec, hasSpec := dispatchLaunchSpec(dispatchedAgent)
+	spec, hasSpec := enginebase.DispatchLaunchSpec(dispatchedAgent)
 	if launchDecl.State != agentplan.StateImplemented || !hasSpec {
 		return fmt.Errorf("niwa: error: niwa dispatch cannot launch a background worker for the %q agent. %s %s, or open a session yourself and run the task there",
 			dispatchedAgent, launchDecl.Reason, launchableAgentsHint())
@@ -588,7 +579,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// instance rolled back from under it. So it refuses here, before anything
 	// is created or launched.
 	if spec.Runner.ModeFor(dispatchDetach) != agentplan.LaunchForeground {
-		if why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv); why != "" {
+		if why := removal.StoreRootUnresolved(spec.Records, enginebase.HomeDir(), os.Getenv); why != "" {
 			if removal.HomeOverrideRefused(spec.Records, os.Getenv) {
 				why += fmt.Sprintf("; set %s to an absolute path or unset it", spec.Records.HomeEnv)
 			}
@@ -1520,7 +1511,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		success = true
 	}
 
-	recordsRoot := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	recordsRoot := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
 	// The poll's deadline depends on what it is waiting for. Detached, the
 	// worker started moments ago and the record is about to appear, so the full
 	// timeout is the point. Foreground, the launch already waited for the turn
@@ -1697,7 +1688,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// here can fail the dispatch: the session is launched and mapped, and a
 	// watcher that didn't start costs only its record, said in one stderr
 	// line.
-	watchDispatchedSession(cmd.ErrOrStderr(), userHomeDir(), spec,
+	watchDispatchedSession(cmd.ErrOrStderr(), enginebase.HomeDir(), spec,
 		observerMarker(sessionID, dispatchID, workspaceRoot, instancePath, time.Now()))
 
 	// (12a) Say what this worker accepts from other sessions, and only now.
@@ -1741,7 +1732,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// with --detach, so no attach follows the document.
 	out := cmd.OutOrStdout()
 	if dispatchJSON {
-		if err := writeDispatchDoc(out, sessionCandidate{
+		if err := writeDispatchDoc(out, sessionlist.Candidate{
 			DispatchID:    dispatchID,
 			SessionID:     sessionID,
 			ShortID:       handle,
@@ -2122,23 +2113,6 @@ func launchableAgentsHint() string {
 	}
 	return "Retry with --" + harnessFlagName + " set to one of " + strings.Join(names, ", ") +
 		", or set NIWA_DISPATCH_HARNESS to one of them for the whole shell"
-}
-
-// userHomeDir returns the developer's home directory, or "" when it cannot be
-// resolved. Every caller here treats "" as "no session records", which is the
-// same fail-safe the jobs-directory resolution has always taken: without a home
-// there is no evidence either way, and a reader with no evidence must not
-// answer.
-// It is a package variable so a test can point every record-store lookup at a
-// fixture home, which is what keeps the reaper's guards from reading -- and
-// being slowed by -- whatever the developer running the suite happens to have
-// on disk.
-var userHomeDir = func() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return home
 }
 
 // writeDispatchMarker writes the pending-marker file containing an RFC3339

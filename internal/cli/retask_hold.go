@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -18,10 +19,6 @@ import (
 // settles, since the session can set a hold between the two. A hold record
 // that is there but can't be read refuses the same way, because waking a
 // session that asked not to be woken is the one thing a retask can't undo.
-
-// readHoldFunc reads a session's hold; a seam so a test can make the read
-// fail.
-var readHoldFunc = workspace.ReadHold
 
 // holdClear is the sentence that names both ways to lift a hold: the session's
 // own, and a person's from outside any session.
@@ -115,7 +112,7 @@ func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 // checkHoldUnder is checkHold for the hold recorded under holdID.
 func (r *retaskRun) checkHoldUnder(holdID string, after bool) (retaskResult, error) {
 	v := r.v
-	hold, err := readHoldFunc(v.Root, holdID)
+	hold, err := sessionlist.ReadHoldFunc(v.Root, holdID)
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		return r.res, nil
 	}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // wayOutHintMax is how many characters of [session.admission] way_out a
@@ -92,7 +93,7 @@ func scrubWayOutHint(hint string) string {
 // workspaceWayOutHint reads the hint from the workspace config. A config that
 // doesn't load sets none.
 func workspaceWayOutHint(workspaceRoot string) string {
-	if cfg, err := loadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
+	if cfg, err := sessionlist.LoadWorkspaceConfig(workspaceRoot); err == nil && cfg != nil {
 		return cfg.Session.Admission.WayOut
 	}
 	return ""

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -119,7 +120,7 @@ func underInstances(ctx context.Context, workspaceRoot string, targets []string)
 	if inst, ok := pathInInstance(cwd, targets); ok {
 		return guardUnder, "the working directory is inside instance " + filepath.Base(inst)
 	}
-	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	listing := listProcessesFunc(ctx, env)
 	if listing == nil {
 		return guardUnknown, "the process listing can't be read"

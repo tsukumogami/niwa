@@ -16,10 +16,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -363,7 +363,7 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 		return err
 	}
 	for _, c := range cands {
-		f := sessionWakeFact(home, c.SessionID)
+		f := sessionlist.WakeFact(home, c.SessionID)
 		if f == nil {
 			continue
 		}
@@ -1266,28 +1266,6 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
-}
-
-// sessionWakeFact is the wake object a listing row shows for a dispatched
-// session: nil when it has no wake record, state unknown when the record
-// can't be read. The read takes no lock: a record is replaced whole by a
-// rename, so it is the old one or the new one.
-func sessionWakeFact(home, sessionID string) *clidoc.WakeFact {
-	if home == "" {
-		return &clidoc.WakeFact{State: clidoc.WakeStateUnknown}
-	}
-	r, err := wake.ReadRecord(home, sessionID)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return nil
-	case err != nil:
-		return &clidoc.WakeFact{State: clidoc.WakeStateUnknown}
-	}
-	f := &clidoc.WakeFact{State: r.State, Reason: r.Reason, WaitID: r.WaitID}
-	if t := r.Since(); t != nil {
-		f.Since = t.UTC().Format(time.RFC3339)
-	}
-	return f
 }
 
 // logWake appends e to the wake log; a line that can't be written is said on

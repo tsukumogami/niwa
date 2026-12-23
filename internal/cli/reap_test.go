@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -298,7 +299,7 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 	jobsDir := emptyJobsRoot(t)
 	unreadable := []agent.Agent{}
 	for _, ag := range agent.All() {
-		if v, _ := sessionState(string(ag), reapDeadSessionID, jobsDir, "", time.Now()); v == sessionIsUnreadable {
+		if v, _ := sessionlist.State(string(ag), reapDeadSessionID, jobsDir, "", time.Now(), idleGraceWarning); v == sessionlist.IsUnreadable {
 			unreadable = append(unreadable, ag)
 		}
 	}
@@ -345,8 +346,8 @@ func TestReap_SparedInstancesAreReported(t *testing.T) {
 // permanently -- an instance leak rather than data loss, which is the right
 // direction -- but silently it would be a leak with no symptom at all.
 func TestReap_MalformedAgentIsSparedAndNamed(t *testing.T) {
-	verdict, reason := sessionState("Claude", reapDeadSessionID, "", "", time.Now())
-	if verdict != sessionIsUnreadable {
+	verdict, reason := sessionlist.State("Claude", reapDeadSessionID, "", "", time.Now(), idleGraceWarning)
+	if verdict != sessionlist.IsUnreadable {
 		t.Fatal("a mapping recording an unparseable agent was judged readable")
 	}
 	if !strings.Contains(reason, "Claude") {

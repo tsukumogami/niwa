@@ -14,8 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -116,7 +118,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	if class.WorkspaceRoot == "" {
 		return goneJudgement{}, keep("the workspace root can't be found for this instance")
 	}
-	cfg, cfgErr := loadWorkspaceConfig(class.WorkspaceRoot)
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(class.WorkspaceRoot)
 	if cfgErr != nil && !errors.Is(cfgErr, fs.ErrNotExist) {
 		return goneJudgement{}, keep("the workspace configuration can't be read: " + cfgErr.Error())
 	}
@@ -124,7 +126,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		cfg = nil
 	}
 
-	env := newRemovalEnv(class.WorkspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(class.WorkspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -139,7 +141,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	var releases release.Set
 	if c, err := removal.InstanceCreated(instanceRoot); err == nil {
 		created = c
-		releases = release.Load(userHomeDir(), class.WorkspaceRoot, filepath.Base(instanceRoot), created)
+		releases = release.Load(enginebase.HomeDir(), class.WorkspaceRoot, filepath.Base(instanceRoot), created)
 	}
 	absent, released, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalPolicy(cfg, env))
 	if why != "" {

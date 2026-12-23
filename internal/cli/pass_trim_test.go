@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -167,7 +168,7 @@ func TestPassTrim_TrimsNothingWithTrimOff(t *testing.T) {
 
 func TestPassTrim_TrimsNothingWhileApplyHoldsItsLock(t *testing.T) {
 	f, target := newTrimFixture(t)
-	release, err := workspace.TryFileLock(workspace.ApplyLockPath(userHomeDir(), f.root), instanceLockHolder("apply"))
+	release, err := workspace.TryFileLock(workspace.ApplyLockPath(enginebase.HomeDir(), f.root), instanceLockHolder("apply"))
 	if err != nil {
 		t.Fatalf("holding the apply lock: %v", err)
 	}

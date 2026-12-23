@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -83,7 +84,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 	// walk keeps, gets no further git call and is listed as loss naming
 	// the key or the walk's reason, and every submodule and nested
 	// repository is read with its own status.
-	scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	scanEnv := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer scanEnv.Close()
 	// A forced destroy runs the whole scan under one deadline: a git
 	// call that hangs (a held lock, a stuck filesystem, a remote that
@@ -100,7 +101,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 	var releases release.Set
 	if c, err := removal.InstanceCreated(instanceDir); err == nil {
 		j.created = c
-		releases = release.Load(userHomeDir(), workspaceRoot, filepath.Base(instanceDir), j.created)
+		releases = release.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(instanceDir), j.created)
 	}
 	res := runDestroyScan(scanCtx, scanEnv, workspaceRoot, instanceDir, worktrees, releases, force)
 	judging := res.judging

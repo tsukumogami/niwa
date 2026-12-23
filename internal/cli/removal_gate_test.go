@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -28,7 +29,7 @@ import (
 // workspace config under root. body is the table's lines.
 func appendBeforeRemoveConfig(t *testing.T, root, body string) {
 	t.Helper()
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +43,7 @@ func appendBeforeRemoveConfig(t *testing.T, root, body string) {
 // table with one holding command, by rewriting the file from its base.
 func setBeforeRemoveCommand(t *testing.T, root, base, command string) {
 	t.Helper()
-	if err := os.WriteFile(workspaceConfigPath(root), []byte(base), 0o644); err != nil {
+	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte(base), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", command))
@@ -74,7 +75,7 @@ func keptLines(out string) []string {
 // repeated reaps; once the command exits 0, the next reap removes it.
 func TestRemovalGate_RefusalSparesAndExitZeroRemoves(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	base, err := os.ReadFile(workspaceConfigPath(root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +374,7 @@ func TestRemovalGate_SpentBudgetKeepsWithoutRunning(t *testing.T) {
 // exists but doesn't parse keeps every path and says why.
 func TestRemovalGate_UnreadableConfigKeeps(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	if err := os.WriteFile(workspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
+	if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	gate := newRemovalGate(root, removeStepReap, &strings.Builder{})
@@ -444,7 +445,7 @@ func stubShellLogging(t *testing.T) string {
 // no session ids. Once the command exits 0, the backstop removes it.
 func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	base, err := os.ReadFile(workspaceConfigPath(root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +499,7 @@ func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 	root := setupDispatchWorkspace(t)
 	onReapCmd, onReapLog := onReapLogCommand(t)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", onReapCmd))
-	base, err := os.ReadFile(workspaceConfigPath(root))
+	base, err := os.ReadFile(sessionlist.WorkspaceConfigPath(root))
 	if err != nil {
 		t.Fatal(err)
 	}

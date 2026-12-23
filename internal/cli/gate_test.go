@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -57,10 +58,10 @@ func gateTestEnv(t *testing.T) string {
 	t.Setenv("NIWA_BIN", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
-	prevHome, prevRecords := userHomeDir, callerRecordsHome
-	userHomeDir = func() string { return home }
+	prevHome, prevRecords := enginebase.HomeDir, callerRecordsHome
+	enginebase.HomeDir = func() string { return home }
 	callerRecordsHome = func() string { return home }
-	t.Cleanup(func() { userHomeDir, callerRecordsHome = prevHome, prevRecords })
+	t.Cleanup(func() { enginebase.HomeDir, callerRecordsHome = prevHome, prevRecords })
 	return home
 }
 

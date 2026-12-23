@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,7 +47,7 @@ func readTurn(rows []claudeSessionRow, jobsDir, sessionID string) (turnRead, err
 	if row, ok := findSessionRow(rows, sessionID); ok {
 		r.Listed, r.PID, r.Status = true, row.PID, row.Status
 	}
-	js, data, err := readJobStateFileChecked(jobsDir, sessionID)
+	js, data, err := sessionlist.ReadJobStateFileChecked(jobsDir, sessionID)
 	if err != nil {
 		return r, err
 	}

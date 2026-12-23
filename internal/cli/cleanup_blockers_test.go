@@ -12,7 +12,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -278,7 +280,7 @@ func TestCleanupNamesAWayOutOfEveryFailedCheck(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", "relative")
 		}, "set CLAUDE_CONFIG_DIR to the absolute path of the agent's directory, then run niwa cleanup again"},
 		{"the home directory can't be resolved", func(t *testing.T, f *cleanupFixture) {
-			userHomeDir = func() string { return "" }
+			enginebase.HomeDir = func() string { return "" }
 		}, "set HOME, then run niwa cleanup again"},
 		{"the job directory's check couldn't finish", func(t *testing.T, f *cleanupFixture) {
 			f.vetErr = &jobsRootUnlistedError{err: errors.New("the jobs root can't be listed")}
@@ -324,7 +326,7 @@ func TestCleanupNamesAWayOutOfEveryFailedCheck(t *testing.T) {
 // instance to a person, and the refusal says so.
 func TestCleanupNamesAWayOutWithNoLivenessDeclared(t *testing.T) {
 	b := newCleanupBlockers("target", "ws+one")
-	c := sessionCandidate{SessionID: tgtAlpha.sessionID, InstanceName: "ws+one"}
+	c := sessionlist.Candidate{SessionID: tgtAlpha.sessionID, InstanceName: "ws+one"}
 	spec := agentplan.LaunchSpec{}
 	spec.Records.Liveness = agentplan.LivenessNone
 	cleanupReadEntry(context.Background(), c, spec, cleanupSharing{}, &cleanupPlan{}, b)

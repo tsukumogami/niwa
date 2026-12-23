@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -17,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -34,75 +34,13 @@ import (
 // not job-state.
 const dispatchBackstopTTL = 30 * time.Minute
 
-// defaultReapIdleGrace bounds how long a session an agent will never delete may
-// sit untouched before the instance provisioned for it is reclaimed.
-//
-// It is not a TTL on an instance and it is unrelated to dispatchBackstopTTL
-// above, which bounds an in-flight dispatch -- seconds to tens of seconds of
-// clone and capture. This bounds a person: how long after last working in a
-// session they might reasonably come back to it. A day is chosen to cover
-// stopping for the night, because the cost of guessing short is real. Resuming
-// a session in practice means working in the instance it ran in, so reclaiming
-// that instance is what ends practical resumability, and there is no undo.
-//
-// It applies only to an agent declaring LivenessRecordActivity. An agent whose
-// records disappear when a session is deleted has an exact signal and needs no
-// grace period, and one that offers neither is spared rather than timed.
-const defaultReapIdleGrace = 24 * time.Hour
-
 // reapStderr is where a reap's on-reap runs write: the command's own output
 // and their warning lines. A variable so a test can read them.
 var reapStderr io.Writer = os.Stderr
 
-// reapIdleGraceFloor is the shortest idle grace NIWA_REAP_IDLE_GRACE can set.
-// It is the default itself: the variable can lengthen the window but never
-// shorten it, because the session being judged can set its own environment and
-// a shorter grace would let it hasten another session's removal. Only tests
-// lower it, to watch the rule act without waiting a day.
-var reapIdleGraceFloor = defaultReapIdleGrace
-
-// idleGraceWarnOut is where the below-floor warning goes. A variable so a
-// test can read it.
-var idleGraceWarnOut io.Writer = os.Stderr
-
-// idleGraceFloorWarning prints the below-floor warning once per process, since
-// a reap reads the grace once for each instance it judges. A pointer so a test
-// can replace it with a fresh one; a sync.Once can't be reset.
-var idleGraceFloorWarning = &sync.Once{}
-
-// idleGraceGivenMax caps how much of the given NIWA_REAP_IDLE_GRACE value the
-// below-floor warning prints. A value that parses as a duration is short.
-const idleGraceGivenMax = 64
-
-// reapIdleGrace resolves the grace period, honoring NIWA_REAP_IDLE_GRACE.
-//
-// The override exists because the default is a judgment about how people work
-// rather than a fact about an agent. A value that will not parse, or is not
-// positive, is ignored in favor of the default: a typo here would otherwise
-// silently shorten the window before instances are destroyed, which is the one
-// direction a misreading must never go. For the same reason a positive value
-// below reapIdleGraceFloor is raised to the floor, with one warning line per
-// process so whoever set it sees it wasn't used.
-func reapIdleGrace() time.Duration {
-	env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE"))
-	if env == "" {
-		return defaultReapIdleGrace
-	}
-	d, err := time.ParseDuration(env)
-	if err != nil || d <= 0 {
-		return defaultReapIdleGrace
-	}
-	if floor := reapIdleGraceFloor; d < floor {
-		idleGraceFloorWarning.Do(func() {
-			// The given value came from the environment, which the session
-			// being judged can set, so it is scrubbed before it is printed.
-			fmt.Fprintf(idleGraceWarnOut, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n",
-				removal.ScrubEvidence(env, idleGraceGivenMax), floor, floor)
-		})
-		return floor
-	}
-	return d
-}
+// idleGraceWarning is where the command's reads of the grace period send the
+// below-floor warning. A pointer so a test can replace it with a fresh one.
+var idleGraceWarning = &sessionlist.GraceWarning{Out: os.Stderr}
 
 func init() {
 	rootCmd.AddCommand(reapCmd)
@@ -636,43 +574,6 @@ func recordedSessionAnswer(reason string) string {
 	return clidoc.AnswerCouldNotCheck
 }
 
-// sessionVerdict is what the sweep concluded about the session behind a
-// mapping. Three answers, and the third is not a shade of the second: an
-// instance whose session is gone is reclaimed, and one whose session cannot be
-// read is left alone.
-// It is removal.SessionVerdict, the verdict the removal rule's liveness
-// reading gives.
-type sessionVerdict = removal.SessionVerdict
-
-const (
-	// sessionIsLive means the session is still there -- running, between
-	// turns, or waiting to be come back to.
-	sessionIsLive = removal.SessionLive
-
-	// sessionIsGone means the session has been proven finished with.
-	sessionIsGone = removal.SessionGone
-
-	// sessionIsUnreadable means no conclusion was reached.
-	sessionIsUnreadable = removal.SessionUnreadable
-)
-
-// sessionState decides which of the three a mapping is in, by asking the
-// launching agent's own declaration what proves a session is still there.
-//
-// The rule is the declaration's, not this function's, and that is the whole
-// shape: a second agent arrives answered by whichever kind it declares, and an
-// agent declaring a kind this build does not know is unreadable rather than
-// silently reclaimed. Three shapes never get as far as a kind at all -- a
-// mapping written by something this build does not recognize, an agent niwa
-// launches no worker for and so keeps no records of, and an agent that declares
-// no readable signal -- and all three mean the same thing here.
-//
-// The decision is removal.SessionState, which the removal rule's liveness
-// reading makes; this resolves its environment the way the sweep always has.
-func sessionState(recorded, sessionID, jobsDir, instancePath string, now time.Time) (sessionVerdict, string) {
-	return removal.SessionState(livenessEnv(jobsDir, now), recorded, sessionID, instancePath)
-}
-
 // selectReapTargets joins the workspace's instances against their session
 // mappings and returns the targets eligible for reclamation. An instance is
 // eligible only when it is marked ephemeral AND its session is dead by
@@ -742,16 +643,16 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// reportSparedInstances gives: this is the runtime half of a gap the
 		// capability table declares, and a declared gap nobody can observe
 		// while it is happening is only half declared.
-		verdict, reason := sessionState(mapping.Agent, mapping.SessionID, jobsDir, rec.Path, now)
+		verdict, reason := sessionlist.State(mapping.Agent, mapping.SessionID, jobsDir, rec.Path, now, idleGraceWarning)
 		name := mapping.InstanceName
 		if name == "" {
 			name = filepath.Base(rec.Path)
 		}
 		switch verdict {
-		case sessionIsUnreadable:
+		case sessionlist.IsUnreadable:
 			unreadable = append(unreadable, sparedInstance{Name: name, Reason: reason, Answer: clidoc.AnswerCouldNotCheck})
 			continue
-		case sessionIsLive:
+		case sessionlist.IsLive:
 			// Still there -- running, between turns, or waiting to be come
 			// back to. Only a session proven finished with is reclaimed.
 			continue
@@ -761,8 +662,8 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// continued. The instance goes only once every session mapped to it
 		// is gone; judging one of them alone would take a stopped session's
 		// instance while that session still exists (#534).
-		if v, r := otherMappingsState(named, mapping, jobsDir, rec.Path, now); v != sessionIsGone {
-			if v == sessionIsUnreadable {
+		if v, r := otherMappingsState(named, mapping, jobsDir, rec.Path, now); v != sessionlist.IsGone {
+			if v == sessionlist.IsUnreadable {
 				unreadable = append(unreadable, sparedInstance{Name: name, Reason: r, Answer: clidoc.AnswerCouldNotCheck})
 			}
 			continue
@@ -896,18 +797,18 @@ func firstEphemeral(mappings []workspace.SessionMapping) (workspace.SessionMappi
 // unreadable with its reason when none is live and one can't be read, and
 // gone when every one is gone (or there is none). A live session decides it
 // before an unreadable one, since a live one is left alone without a word.
-func otherMappingsState(named []workspace.SessionMapping, judged workspace.SessionMapping, jobsDir, instancePath string, now time.Time) (sessionVerdict, string) {
-	verdict, reason := sessionIsGone, ""
+func otherMappingsState(named []workspace.SessionMapping, judged workspace.SessionMapping, jobsDir, instancePath string, now time.Time) (sessionlist.Verdict, string) {
+	verdict, reason := sessionlist.IsGone, ""
 	for _, m := range named {
 		if m.SessionID == judged.SessionID {
 			continue
 		}
-		switch v, r := sessionState(m.Agent, m.SessionID, jobsDir, instancePath, now); v {
-		case sessionIsLive:
-			return sessionIsLive, ""
-		case sessionIsUnreadable:
-			if verdict != sessionIsUnreadable {
-				verdict, reason = sessionIsUnreadable, r
+		switch v, r := sessionlist.State(m.Agent, m.SessionID, jobsDir, instancePath, now, idleGraceWarning); v {
+		case sessionlist.IsLive:
+			return sessionlist.IsLive, ""
+		case sessionlist.IsUnreadable:
+			if verdict != sessionlist.IsUnreadable {
+				verdict, reason = sessionlist.IsUnreadable, r
 			}
 		}
 	}
@@ -963,7 +864,7 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 				continue
 			}
 		}
-		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict != sessionIsGone {
+		if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, now, idleGraceWarning); verdict != sessionlist.IsGone {
 			continue
 		}
 		out = append(out, m)
@@ -1003,7 +904,7 @@ func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 			return
 		}
 	}
-	if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now()); verdict != sessionIsGone {
+	if verdict, _ := sessionlist.State(m.Agent, m.SessionID, jobsDir, m.InstancePath, time.Now(), idleGraceWarning); verdict != sessionlist.IsGone {
 		return
 	}
 	current, err := workspace.ReadSessionMapping(workspaceRoot, m.SessionID)
@@ -1267,7 +1168,7 @@ func dispatchInstanceAge(instancePath string) (time.Time, bool) {
 func reapBackstop(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
 	defer cancel()
-	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
 	if removalSettingsInvalid(cfgErr) {
 		return 0, nil
 	}

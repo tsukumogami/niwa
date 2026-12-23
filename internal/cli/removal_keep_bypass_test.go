@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -24,7 +25,7 @@ const bypassSession = "0c000000-0000-4000-8000-00000000000c"
 // ago, with a job entry so it doesn't read as deleted.
 func holdEveryFact(t *testing.T, root, inst string) {
 	t.Helper()
-	jobsDir := filepath.Join(userHomeDir(), ".claude", "jobs")
+	jobsDir := filepath.Join(enginebase.HomeDir(), ".claude", "jobs")
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
 		SessionID: bypassSession, InstanceName: filepath.Base(inst), InstancePath: inst,
 		Ephemeral: true, Origin: workspace.MappingOriginDispatch, DispatchMode: "interactive",
@@ -50,7 +51,7 @@ func holdEveryFact(t *testing.T, root, inst string) {
 
 func writeBypassTranscript(t *testing.T, inst, content string) {
 	t.Helper()
-	p := sessionattach.TranscriptPath(userHomeDir(), inst, bypassSession)
+	p := sessionattach.TranscriptPath(enginebase.HomeDir(), inst, bypassSession)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}

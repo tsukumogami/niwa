@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -235,7 +237,7 @@ func TestReapLaunchRecords(t *testing.T) {
 		}
 		// A transcript under home's .claude is not where Claude Code writes
 		// with the variable set, so it doesn't keep the record.
-		stale := sessionattach.TranscriptPathIn(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
+		stale := claudeconfig.TranscriptPath(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
 		if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -318,9 +320,9 @@ func TestReapLaunchRecords(t *testing.T) {
 
 func TestReapWorkspace_SweepsLaunchRecords(t *testing.T) {
 	root, home, rec := launchRecordFixture(t, time.Now().Add(-2*launchRecordGrace))
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	prevStderr := reapStderr
 	reapStderr = &bytes.Buffer{}
 	t.Cleanup(func() { reapStderr = prevStderr })

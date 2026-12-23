@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -45,9 +46,9 @@ func newOverFixture(t *testing.T) overFixture {
 	f.inst = f.makeInstance(t, "test-ws-over")
 	f.ledger = removal.NewLedgerStore(f.home, f.root)
 	t.Setenv("HOME", f.home)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return f.home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return f.home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	prevWait := overKillWait
 	overKillWait = 300 * time.Millisecond
 	t.Cleanup(func() { overKillWait = prevWait })
@@ -532,9 +533,9 @@ func TestSelectStoppedUnits(t *testing.T) {
 func TestPass_ReapRemovesTheInstancesLedger(t *testing.T) {
 	f := newPassFixture(t)
 	home := canonicalTempDir(t)
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	ledger := removal.NewLedgerStore(home, f.root)
 	st, err := workspace.LoadState(f.inst)
 	if err != nil {

@@ -14,6 +14,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -130,7 +133,7 @@ func runReviewFollowup(cmd *cobra.Command, m reviewMatch, target, text string, j
 	if jsonOut {
 		return clidoc.Encode(out, retaskDoc{
 			Schema:       clidoc.KindRetask,
-			Session:      sessionIdentity(c),
+			Session:      sessionlist.Identity(c),
 			StoppedFirst: res.Stopped,
 			OpenAsk:      res.OpenAsk,
 			Declined:     res.Declined,
@@ -184,7 +187,7 @@ func reviewFollowupCore(ctx context.Context, stderr io.Writer, m reviewMatch, ta
 				// The wait was ended and the turn not sent. The person sends
 				// the text again; nothing queues it.
 				note = "The review's koto wait was ended before the refusal; the follow-up wasn't sent and isn't queued."
-				if text := reviewNeedNoteText(fu.rec); text != "" {
+				if text := sessionlist.ReviewNeedNoteText(fu.rec); text != "" {
 					note += " " + text
 				}
 			case !fu.wrote:
@@ -360,7 +363,7 @@ func reviewTarget(v workerView) (watch.StagedRecord, bool) {
 		return watch.StagedRecord{}, false
 	}
 	inst := filepath.Clean(v.InstancePath)
-	for _, rec := range stagedReviewRecords(v.Root) {
+	for _, rec := range sessionlist.StagedReviewRecords(v.Root) {
 		if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) && filepath.Clean(rec.InstancePath) == inst {
 			return rec, true
 		}
@@ -427,7 +430,7 @@ func (r *retaskRun) reviewGuard() (retaskResult, error) {
 	if v.InstancePath == "" || !filepath.IsAbs(v.InstancePath) {
 		return r.refuse(retaskInvalidRecord, "the review's instance path isn't one niwa derived")
 	}
-	jobsDir := recordStoreRoot(v.Spec.Records, userHomeDir(), os.Getenv)
+	jobsDir := removal.RecordStoreRoot(v.Spec.Records, enginebase.HomeDir(), os.Getenv)
 	if jobsDir == "" {
 		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read, so the review's saved options can't be checked")
 	}

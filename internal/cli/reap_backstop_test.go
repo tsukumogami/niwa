@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -472,9 +475,9 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 			// Every record store resolves under a fixture home, so this reads
 			// nothing the developer running the suite happens to have on disk.
 			home := t.TempDir()
-			prevHome := userHomeDir
-			userHomeDir = func() string { return home }
-			t.Cleanup(func() { userHomeDir = prevHome })
+			prevHome := enginebase.HomeDir
+			enginebase.HomeDir = func() string { return home }
+			t.Cleanup(func() { enginebase.HomeDir = prevHome })
 
 			inst := makeReapInstance(t, root, dispInstOld)
 			writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
@@ -554,7 +557,7 @@ func TestBackstop_LiveWorkerOfEveryAgent_Spared(t *testing.T) {
 // rather than restating one agent's layout.
 func writeSessionRecordFor(t *testing.T, r agentplan.SessionRecords, home, cwd string) {
 	t.Helper()
-	root := recordStoreRoot(r, home, func(string) string { return "" })
+	root := removal.RecordStoreRoot(r, home, func(string) string { return "" })
 	if root == "" {
 		t.Fatal("the session records resolve to no root under the fixture home")
 	}
@@ -713,7 +716,7 @@ const (
 // under root. body is the table's lines.
 func appendOnReapConfig(t *testing.T, root, body string) {
 	t.Helper()
-	path := workspaceConfigPath(root)
+	path := sessionlist.WorkspaceConfigPath(root)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -791,7 +794,7 @@ func TestOnReap_FixedEnvironment(t *testing.T) {
 	cwdOut := filepath.Join(t.TempDir(), "cwd.txt")
 	appendOnReapConfig(t, root, fmt.Sprintf(`command = "env > '%s'; pwd -P > '%s'"
 env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, out, cwdOut))
-	if f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+	if f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		fmt.Fprintf(f, "\n[session.dispatch_env]\npassthrough = [\"PASS_ONLY_MARK\"]\n")
 		f.Close()
 	}
@@ -1408,7 +1411,7 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 	t.Run("no configuration file", func(t *testing.T) {
 		root := setupHookWorkspace(t, true)
 		stderr := captureReapStderr(t)
-		if err := os.Remove(workspaceConfigPath(root)); err != nil {
+		if err := os.Remove(sessionlist.WorkspaceConfigPath(root)); err != nil {
 			t.Fatal(err)
 		}
 		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
@@ -1425,7 +1428,7 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 	t.Run("unparsable configuration file", func(t *testing.T) {
 		root := setupHookWorkspace(t, true)
 		stderr := captureReapStderr(t)
-		if err := os.WriteFile(workspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
+		if err := os.WriteFile(sessionlist.WorkspaceConfigPath(root), []byte("[workspace\nname = "), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})

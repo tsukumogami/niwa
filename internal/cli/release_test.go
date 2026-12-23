@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -672,13 +673,13 @@ func newReleaseGuardFixture(t *testing.T) releaseGuardFixture {
 	t.Helper()
 	f := releaseGuardFixture{passFixture: newPassFixture(t)}
 	f.home = lockTestHome(t)
-	prevHome, prevForge := userHomeDir, releaseForge
+	prevHome, prevForge := enginebase.HomeDir, releaseForge
 	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, listProcessesFunc, guardInstances
 	t.Cleanup(func() {
-		userHomeDir, releaseForge = prevHome, prevForge
+		enginebase.HomeDir, releaseForge = prevHome, prevForge
 		guardGetwd, guardParentPID, listProcessesFunc, guardInstances = prevCwd, prevPPID, prevProcs, prevEnum
 	})
-	userHomeDir = func() string { return f.home }
+	enginebase.HomeDir = func() string { return f.home }
 	releaseForge = func(func() string) release.Forge {
 		t.Error("a guarded release command built a forge")
 		return newStubReleaseForge()

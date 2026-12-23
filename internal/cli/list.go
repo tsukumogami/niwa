@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -150,7 +151,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	// The unit records the removal pass leaves, each matched against the
 	// instance's ledger on the machine, so a record niwa didn't write is
 	// never read as a state.
-	ledger := removal.NewLedgerStore(userHomeDir(), class.WorkspaceRoot)
+	ledger := removal.NewLedgerStore(enginebase.HomeDir(), class.WorkspaceRoot)
 
 	if listJSON {
 		// Always emit a JSON array (never null) so consumers can iterate
@@ -357,7 +358,7 @@ func sessionResumeNote(m workspace.SessionMapping) string {
 	if err != nil {
 		return ""
 	}
-	if spec, ok := dispatchLaunchSpec(ag); ok && spec.NiwaReaches {
+	if spec, ok := enginebase.DispatchLaunchSpec(ag); ok && spec.NiwaReaches {
 		return listPersonNote
 	}
 	return ""
@@ -375,7 +376,7 @@ func sessionResumeCommand(m workspace.SessionMapping) string {
 	if err != nil {
 		return ""
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok {
 		return ""
 	}

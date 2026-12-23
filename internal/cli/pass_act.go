@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
@@ -89,7 +90,7 @@ var worktreeRemover worktree.WorktreeRemover = removal.NoFollowRemover
 // writeRemovalRecordFunc writes a removal record in niwa's host store and
 // returns its name. A variable so a test can make the write fail.
 var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error) {
-	return release.WriteRemoval(userHomeDir(), root, r)
+	return release.WriteRemoval(enginebase.HomeDir(), root, r)
 }
 
 // removalRecordUnwritten is the word every removal path reports when it
@@ -126,7 +127,7 @@ func writeRemovalRecord(root string, r release.Removal, path string) (string, er
 		return "", err
 	}
 	if testhook.RemovalAfterRecord(path) {
-		if derr := release.DropRemoval(userHomeDir(), root, name); derr != nil {
+		if derr := release.DropRemoval(enginebase.HomeDir(), root, name); derr != nil {
 			return "", fmt.Errorf("the test build forced the write to fail, and the record couldn't be taken back: %v", derr)
 		}
 		return "", errors.New("the test build forced the write to fail")
@@ -157,7 +158,7 @@ func takeBackRemovalRecord(w io.Writer, root, name string) {
 	if name == "" {
 		return
 	}
-	if err := release.DropRemoval(userHomeDir(), root, name); err != nil {
+	if err := release.DropRemoval(enginebase.HomeDir(), root, name); err != nil {
 		fmt.Fprintf(w, "niwa: warning: the removal record %s couldn't be taken back: %s\n", removal.ScrubEvidence(name, 200), removal.ScrubEvidence(err.Error(), 400))
 	}
 }
@@ -259,7 +260,7 @@ type passSessions struct {
 func (a *passActor) setup(ctx context.Context, instances []string) {
 	a.attributed = append(a.attributed, instances...)
 	if a.env == nil {
-		a.env = newRemovalEnv(a.root, userHomeDir(), os.Getenv("PATH"))
+		a.env = newRemovalEnv(a.root, enginebase.HomeDir(), os.Getenv("PATH"))
 		if a.verdictOnly {
 			// The question writes nothing into an instance: the scan's
 			// merge-tree runs on a scratch copy of the objects.
@@ -464,7 +465,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	var created time.Time
 	if c, err := removal.InstanceCreated(t.InstancePath); err == nil {
 		created = c
-		unit.Releases = release.Load(userHomeDir(), a.root, filepath.Base(t.InstancePath), created)
+		unit.Releases = release.Load(enginebase.HomeDir(), a.root, filepath.Base(t.InstancePath), created)
 	}
 	// A review instance's pull-request clone is judged against the heads
 	// niwa watch recorded for it; a record that can't be read keeps.
@@ -835,7 +836,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 		if removalRecordStays(walked, v.Released) {
 			return reason + "; its removal record stays, since a released detached HEAD may already be gone with its worktree"
 		}
-		if err := release.DropRemoval(userHomeDir(), a.root, recordName); err != nil {
+		if err := release.DropRemoval(enginebase.HomeDir(), a.root, recordName); err != nil {
 			reason += "; its removal record couldn't be taken back: " + err.Error()
 		}
 		return reason
@@ -928,7 +929,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 
 	// The instance's ledger vouches for records that are gone with it. The
 	// destroy removed it already; this covers a removal made another way.
-	_ = removal.NewLedgerStore(userHomeDir(), a.root).Remove(filepath.Base(t.InstancePath))
+	_ = removal.NewLedgerStore(enginebase.HomeDir(), a.root).Remove(filepath.Base(t.InstancePath))
 
 	out.reaped = true
 	out.outcome.Released = v.Released
@@ -1284,7 +1285,7 @@ func (a *passActor) newProcesses(instanceForms []string, at string, helpers []re
 // written by niwa helper. A record that can't be read or matched is absent,
 // so its process keeps the unit.
 func (a *passActor) unitHelpers(instancePath string) []removal.PidRecord {
-	return removal.ReadPidRecords(removal.NewLedgerStore(userHomeDir(), a.root), instancePath)
+	return removal.ReadPidRecords(removal.NewLedgerStore(enginebase.HomeDir(), a.root), instancePath)
 }
 
 // guardLiveness is a backstop unit's liveness: gone unless either of the two

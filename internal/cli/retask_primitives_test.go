@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -157,9 +158,9 @@ func TestJobState_KindsShapeNeverBreaksLiveness(t *testing.T) {
 
 func withJobStateOwner(t *testing.T, uid func() int) {
 	t.Helper()
-	orig := jobStateOwnerUID
-	jobStateOwnerUID = uid
-	t.Cleanup(func() { jobStateOwnerUID = orig })
+	orig := sessionlist.JobStateOwnerUID
+	sessionlist.JobStateOwnerUID = uid
+	t.Cleanup(func() { sessionlist.JobStateOwnerUID = orig })
 }
 
 func TestReadJobStateChecked(t *testing.T) {
@@ -397,7 +398,7 @@ func TestJobActivityProjection(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var js jobState
+			var js sessionlist.JobState
 			if err := json.Unmarshal([]byte(`{"state":"working","tempo":"idle","inFlight":`+tc.body+`}`), &js); err != nil {
 				t.Fatal(err)
 			}

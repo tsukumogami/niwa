@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
@@ -304,11 +305,11 @@ func runWithAgentStubs(m *testing.M) int {
 // launchedAgentBinaries reads the binary names from the launch specs dispatch
 // itself uses, so an agent that gains a launch spec is stubbed without anyone
 // remembering to add it here. TestMain runs before any test can swap the
-// dispatchLaunchSpec seam, so this sees the production table.
+// enginebase.DispatchLaunchSpec seam, so this sees the production table.
 func launchedAgentBinaries() []string {
 	var names []string
 	for _, ag := range agent.All() {
-		if spec, ok := dispatchLaunchSpec(ag); ok {
+		if spec, ok := enginebase.DispatchLaunchSpec(ag); ok {
 			names = append(names, spec.Binary)
 		}
 	}

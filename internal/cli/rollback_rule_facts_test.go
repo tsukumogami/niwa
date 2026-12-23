@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -182,7 +183,7 @@ func TestCleanupRule_ReadsADiscardForTheCallersSession(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now()
-		err := removal.WriteDiscard(removal.NewLedgerStore(userHomeDir(), f.root), f.inst, removal.DiscardRecord{
+		err := removal.WriteDiscard(removal.NewLedgerStore(enginebase.HomeDir(), f.root), f.inst, removal.DiscardRecord{
 			Paths: []removal.DiscardPath{{Path: "job:notes.md", Owner: "dana", WrittenAt: now.UTC(), SessionID: id}},
 		}, now)
 		if err != nil {

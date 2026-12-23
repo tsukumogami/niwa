@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -54,7 +55,7 @@ func assertDestroyKept(t *testing.T, root string, fake *fakeClaudeSessions, err 
 // waivedRecords is every waived item in the workspace's removal records.
 func waivedRecords(t *testing.T, root string) []release.Waived {
 	t.Helper()
-	recs, err := release.Removals(userHomeDir(), root, time.Now(), "")
+	recs, err := release.Removals(enginebase.HomeDir(), root, time.Now(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

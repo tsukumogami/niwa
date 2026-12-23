@@ -19,9 +19,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -594,7 +596,7 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 		return releaseRefuse(instance, releaseItemUnknown, "instance %s records no creation time, so a release can't be bound to it", instance)
 	}
 
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	env := newRemovalEnv(root, home, os.Getenv("PATH"))
 	defer env.Close()
 	commit, err := releaseItemCommit(ctx, env, dir, instance, item)
@@ -605,7 +607,7 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 	// The repository on the forge is the one the workspace configuration
 	// names, read from the root and never from the clone's own remote,
 	// which the instance's agent can rewrite.
-	cfg, err := loadWorkspaceConfig(root)
+	cfg, err := sessionlist.LoadWorkspaceConfig(root)
 	if err != nil {
 		return releaseRefuse(instance, releaseUnchecked, "the workspace configuration can't be read, so the repository's forge isn't known: %v", err)
 	}
@@ -773,7 +775,7 @@ func releaseList(cmd *cobra.Command, args []string, jsonOut bool) error {
 		return err
 	}
 	instance := filepath.Base(dir)
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	// An instance with no creation time can hold no release: Load binds
 	// every release file to it.
 	created, _ := removal.InstanceCreated(dir)
@@ -903,7 +905,7 @@ func releaseWithdrawCommand(cmd *cobra.Command, args []string, jsonOut bool) err
 	if err != nil {
 		return err
 	}
-	if err := releaseWithdraw(userHomeDir(), root, dir, item); err != nil {
+	if err := releaseWithdraw(enginebase.HomeDir(), root, dir, item); err != nil {
 		return err
 	}
 	if jsonOut {
@@ -968,7 +970,7 @@ func releaseLog(cmd *cobra.Command, args []string, jsonOut bool) error {
 	if len(args) == 1 {
 		instance = args[0]
 	}
-	recs, err := release.Removals(userHomeDir(), root, time.Now(), instance)
+	recs, err := release.Removals(enginebase.HomeDir(), root, time.Now(), instance)
 	if err != nil {
 		return fmt.Errorf("niwa: error: reading the removal records: %w", err)
 	}

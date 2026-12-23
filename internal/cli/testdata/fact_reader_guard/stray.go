@@ -6,12 +6,12 @@ package stray
 type destroyer struct{}
 
 func destroyLike(root string, c any) {
-	_ = sessionModeFact(root, c)
-	_ = sessionHold(root, "id")
+	_ = sessionlist.ModeFact(root, c)
+	_ = sessionlist.Hold(root, "id")
 }
 
 func (destroyer) resetLike(c any) {
-	_ = sessionActivity(c, nil)
+	_ = sessionlist.Activity(c, nil)
 	_ = buildSessionFacts(c)
 }
 

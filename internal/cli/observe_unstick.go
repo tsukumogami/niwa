@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -147,7 +149,7 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		// The workspace's mode command, when one is configured, is asked
 		// before niwa's own mode row: its answer is the session's mode, and
 		// one it couldn't give refuses the act.
-		g := newActAnswerGate(userHomeDir(), req.Finish)
+		g := newActAnswerGate(enginebase.HomeDir(), req.Finish)
 		facts := observeFactsNow(m)
 		mode, err := actMode(g, m, req, time.Now())
 		answers = append(answers, mode.Answers...)
@@ -294,7 +296,7 @@ func pendingWakeStale(s workerSnapshot, req observe.UnstickRequest) error {
 		stale.Detail = "the session is no longer stopped"
 		return stale
 	}
-	id, err := sources.ReadLastTurnID(sessionTranscriptPath(userHomeDir(), s.View.InstancePath, s.View.SessionID, ""))
+	id, err := sources.ReadLastTurnID(sessionlist.TranscriptPath(enginebase.HomeDir(), s.View.InstancePath, s.View.SessionID, ""))
 	if err != nil || id != req.TurnID {
 		stale.Detail = "the session's transcript no longer ends on the turn the stop recorded"
 		return stale

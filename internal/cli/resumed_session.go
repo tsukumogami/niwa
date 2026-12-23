@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -29,7 +30,7 @@ import (
 // that fails ties to nothing.
 func resumedOriginal(sessionID string) (original, cwd string, ok bool) {
 	for _, ag := range agent.All() {
-		spec, ok := dispatchLaunchSpec(ag)
+		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
 			continue
 		}
@@ -129,7 +130,7 @@ func resumedRunningID(original, instancePath, root string) string {
 	}
 	running := ""
 	for _, ag := range agent.All() {
-		spec, ok := dispatchLaunchSpec(ag)
+		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
 			continue
 		}
