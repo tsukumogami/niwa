@@ -70,6 +70,15 @@ git checkout -q main; put README theirs; git commit -qm edit; git push -q origin
 	const amendedApart = `put README mine; git commit -qm one; save; put README better; put b.txt more; git commit -q --amend --no-edit
 git rebase -q origin/topic >/dev/null 2>&1 || true
 `
+	const pushed = `put p.txt p; git commit -qm p; save; `
+	// mergedByHand pushes topic and s, merges s into topic with extra added in
+	// the merge, and pulls somebody else's commit with a rebase that keeps
+	// merges.
+	mergedByHand := func(extra string) string {
+		return `put a.txt a; git commit -qm one; git push -q -u origin topic; git checkout -q -b s main; put b.txt b; git commit -qm two; git push -q origin s; git checkout -q topic; put c.txt c; git commit -qm three
+git merge -q --no-commit s >/dev/null 2>&1; ` + extra + `git commit -q --no-edit
+(others; git checkout -q topic; put z z; git commit -qm z; git push -q origin topic); git pull -q --rebase=merges; save`
+	}
 	cases := []struct {
 		name, script string
 		lost         []string
@@ -103,6 +112,9 @@ put README again; git commit -q --amend --no-edit; save`},
 put README both; git rebase --continue >/dev/null 2>&1; save`},
 		{name: "a rebase on a detached HEAD", script: conflict + `git checkout -q --detach; git branch -q -D topic; git rebase -q main >/dev/null 2>&1 || true
 put README both; git rebase --continue >/dev/null 2>&1; git push -q origin HEAD:refs/heads/topic; git checkout -q main`},
+		{name: "a merge with nothing added, rebased with its merges", script: mergedByHand("")},
+		{name: "a revert that was itself reverted, squashed", script: `put a.txt a; git commit -qm one; git revert --no-edit HEAD >/dev/null; git revert --no-edit HEAD >/dev/null; put b.txt b; git commit -qm two; git reset -q --soft main; git commit -qm both; save`},
+		{name: "the default branch merged in before a squash merge", script: `two; advance m.txt; git merge -q --no-edit main; put c.txt c; git commit -qm three; squash; drop`},
 
 		// Work nothing carries on.
 		{name: "with a subject that reads like a move", script: `git checkout -q --detach; put a.txt one; git commit -qm "refuse a push that is no fast-forward"; git checkout -q topic`, lost: []string{"refuse a push that is no fast-forward"}},
@@ -128,6 +140,34 @@ git checkout -q main; put m.txt m; git commit -qm m; git push -q origin main; gi
 		{name: "made after the merge", script: `two; squash; git push -q origin main; git checkout -q topic; put c.txt c; git commit -qm mine; git checkout -q main; git branch -q -D topic`, lost: []string{"mine"}},
 		{name: "undone, then left", script: `git checkout -q --detach; put a.txt one; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q topic`, lost: []string{"mine"}},
 		{name: "made in the same second as a held one", script: `put a.txt one; git commit -qm step; git checkout -q --detach HEAD~1; put b.txt b; git commit -qm step; git checkout -q topic; save`, lost: []string{"step"}},
+		// Work its own line undid. The pushed commit has the files the line
+		// ends with, and nothing of the work.
+		{name: "tried, reverted and reset on a pushed branch", script: pushed + `put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git reset -q --hard origin/topic`, lost: []string{"mine"}},
+		{name: "tried and reverted on two pushed commits", script: pushed + `put q.txt q; git commit -qm q; save; put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git reset -q --hard origin/topic`, lost: []string{"mine"}},
+		{name: "tried and reverted, then squashed with more", script: `put p.txt p; git commit -qm p; put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; put b.txt b; git commit -qm b; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "a branch merged with our side kept", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
+		{name: "a branch merged with our side kept, message amended", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git commit -q --amend -m again; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
+		{name: "a branch merged with our side kept, then more", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; put c.txt c; git commit -qm c; c=$(git rev-parse HEAD)
+git reset -q --hard origin/topic; git branch -q -D s; git cherry-pick "$c" >/dev/null; save`, lost: []string{"mine"}},
+		{name: "a conflict settled for our side", script: `put README p; git commit -qm p; save; git checkout -q -b s main; put README a; git commit -qm mine; git checkout -q topic
+git merge -q s >/dev/null 2>&1 || true; git checkout -q --ours README; git add README; git commit -q --no-edit; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
+		{name: "tried and reverted, the default branch renamed", script: `git remote set-head origin -a >/dev/null; git push -q origin main:trunk; git --git-dir="${REMOTE#file://}" symbolic-ref HEAD refs/heads/trunk; git push -q origin :main; git fetch -q --prune
+git checkout -q --detach; put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q main`, lost: []string{"mine"}},
+		{name: "tried and reverted past an old default branch", script: `(others; put m m; git commit -qm m; git push -q origin main); git fetch -q "$REMOTE" main; git checkout -q --detach FETCH_HEAD
+put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q main`, lost: []string{"mine"}},
+		// A rebase makes a merge anew, without what was added in it.
+		{name: "added in a merge, then rebased with its merges", script: mergedByHand(`put fix.txt fix; `), lost: []string{"Merge branch 's' into topic"}},
+		// A commit made while a rebase was stopped has the author, time and
+		// subject of the one it skipped.
+		{name: "skipped in a rebase that a new commit was made in", script: `export GIT_AUTHOR_DATE="1700000000 +0000"
+put README mine; git commit -qm wip; put b.txt b; git commit -qm two
+git checkout -q main; put README theirs; put b.txt x; git commit -qm edit; git push -q origin main; git checkout -q topic
+git rebase -q main >/dev/null 2>&1 || true; git rebase --skip >/dev/null 2>&1 || true
+git checkout -q HEAD -- .; put c.txt c; git commit -qm wip; put c.txt cc; git commit -q --amend --no-edit; put b.txt both; git rebase --continue >/dev/null 2>&1; save`, lost: []string{"wip"}},
+		{name: "amended, then a rebase of another branch given up", script: `put README mine; git commit -qm one; save; git checkout -q -b mine; put README better; put b.txt more; git commit -q --amend --no-edit
+git checkout -q topic; put z.txt z; git commit -qm later; save; git checkout -q main; put z.txt other; git commit -qm edit; git push -q origin main; git checkout -q mine
+git rebase -q main topic >/dev/null 2>&1 || true; git push -q origin HEAD:refs/heads/kept; git rebase --quit; git checkout -q -f topic; git branch -q -D mine`, lost: []string{"one"}},
+		{name: "on a branch git update-ref made", script: `put a.txt a; c=$(git commit-tree -p main -m mine $(git write-tree)); git reset -q --hard; git update-ref refs/heads/n $c; git branch -q -f n main`, lost: []string{"mine"}},
 		{name: "left in a worktree that moved on", script: `git worktree add -q --detach ../app-wt; cd ../app-wt; put a.txt one; git commit -qm mine; git checkout -q --detach HEAD~1`, lost: []string{"mine"}},
 		{name: "differing from a held one only in white space", script: `printf 'if x:\n    y\n' >a.py; git add a.py; git commit -qm mine; git reset -q --hard main
 printf 'if x:\ny\n' >a.py; git add a.py; git commit -qm other; save`, lost: []string{"mine"}},
@@ -174,6 +214,45 @@ func TestLetGoCommitsCarryTheirReason(t *testing.T) {
 	v := Evaluate(context.Background(), h.unit(), h.policy(t))
 	if len(v.LetGo) != 1 || v.LetGo[0].Commit != id || v.LetGo[0].Repo != "tools/app" || v.LetGo[0].Reason != goReplaced {
 		t.Errorf("let go %+v; want %s as amended", v.LetGo, id)
+	}
+}
+
+func TestEachRuleGivesItsReason(t *testing.T) {
+	const conflict = `put README mine; git commit -qm one; git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main; git checkout -q topic; git rebase -q main >/dev/null 2>&1 || true
+put README both; git rebase --continue >/dev/null 2>&1; save`
+	for reason, script := range map[string]string{
+		goSameFiles:  `two; git reset -q --soft main; git commit -qm both; save`,
+		goSameChange: `put a.txt one; git commit -qm one; git checkout -q -b pick main; put z.txt z; git commit -qm z; git cherry-pick topic >/dev/null; git push -q origin pick; git branch -q -D topic`,
+		goWholeOne:   `two; advance m.txt; squash; drop`,
+		goWholeLine:  `put a.txt one; git commit -qm one; put a.txt two; git commit -qm two; advance m.txt; git reset -q --hard main; put a.txt half; git commit -qm half; put a.txt two; git commit -qm rest; save`,
+		goRebased:    conflict,
+		goRemote:     `put a.txt one; git commit -qm one; git push -q origin topic; git checkout -q main; git branch -q -D topic; git update-ref -d refs/remotes/origin/topic`,
+	} {
+		t.Run(reason, func(t *testing.T) {
+			h := newHeldFixture(t)
+			h.history(t, script)
+			v := Evaluate(context.Background(), h.unit(), h.policy(t))
+			if v.Kind != Reap || len(v.LetGo) == 0 {
+				t.Fatalf("verdict %s %+v, let go %+v; want reap with some let go", v.Kind, v.Checks, v.LetGo)
+			}
+			for _, l := range v.LetGo {
+				if l.Reason != reason {
+					t.Errorf("%q let go because %q; want %q", l.Subject, l.Reason, reason)
+				}
+			}
+		})
+	}
+}
+
+func TestTooManyLeftoversKeep(t *testing.T) {
+	h := newHeldFixture(t)
+	h.history(t, `two; git reset -q --hard main`)
+	was := maxLeftovers
+	maxLeftovers = 1
+	defer func() { maxLeftovers = was }()
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if c := keepWith(t, v, "more than 1 commits only its logs hold"); c.Class != KeepCouldNotCheck {
+		t.Errorf("class %v; want could not check", c.Class)
 	}
 }
 
@@ -371,7 +450,20 @@ git checkout -q --detach topic; put c.txt c; git commit -qm apart; git checkout 
 }
 
 func TestACommitMadeAndLeftSinceTheRuleIsADifference(t *testing.T) {
-	h := newHeldFixture(t)
+	t.Run("with logs", func(t *testing.T) { commitSinceTheRule(t, newHeldFixture(t)) })
+	// With no log to gain a line, the clone's objects say it.
+	t.Run("with no logs", func(t *testing.T) {
+		h := newHeldFixture(t)
+		gitRun(t, h.clone, "config", "core.logAllRefUpdates", "false")
+		if err := os.RemoveAll(filepath.Join(h.clone, ".git", "logs")); err != nil {
+			t.Fatal(err)
+		}
+		commitSinceTheRule(t, h)
+	})
+}
+
+func commitSinceTheRule(t *testing.T, h heldFixture) {
+	t.Helper()
 	p := h.policy(t)
 	v := Evaluate(context.Background(), h.unit(), p)
 	if v.Kind != Reap {

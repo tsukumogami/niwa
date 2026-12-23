@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -63,6 +64,11 @@ type rollbackUnit struct {
 // The rule runs under its own deadline, not the caller's context: a rollback
 // that runs because its command was interrupted still gets a verdict rather
 // than a keep from a walk the cancellation stopped.
+//
+// A caller told false destroys the instance next, so the leftover commits the
+// rule lets go are recorded here first, and a record that can't be written
+// keeps the instance. The record stays when the destroy then fails, since
+// part of the instance may be gone.
 func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	name := u.name()
 	verdict, unasked := judgeByRule(workspaceRoot, u)
@@ -71,12 +77,33 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 		return true
 	}
 	if verdict.Kind == removal.Reap {
+		if _, err := recordLeftoversLetGo(workspaceRoot, u.InstancePath, verdict.LetGo); err != nil {
+			reportKeptUnit(w, keptUnit{Name: name, Reason: err.Error()})
+			return true
+		}
 		return false
 	}
 	for _, k := range keptUnitLines(name, verdict) {
 		reportKeptUnit(w, k)
 	}
 	return true
+}
+
+// recordLeftoversLetGo writes the removal record of the leftover commits a
+// removal of the instance lets go, and returns its name for
+// takeBackRemovalRecord. With none it writes nothing and returns "". The
+// caller removes nothing on an error.
+func recordLeftoversLetGo(workspaceRoot, instancePath string, letGo []release.LetGo) (string, error) {
+	if len(letGo) == 0 {
+		return "", nil
+	}
+	// An instance with no creation time that can be read is recorded without.
+	created, _ := removal.InstanceCreated(instancePath)
+	name, err := writeInstanceRemovalRecord(workspaceRoot, instancePath, created, nil, nil, letGo)
+	if err != nil {
+		return "", fmt.Errorf(removalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
+	}
+	return name, nil
 }
 
 // name is the unit's name for the kept line.

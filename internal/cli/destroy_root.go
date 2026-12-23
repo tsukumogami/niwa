@@ -42,9 +42,10 @@ type heldDir struct {
 	restorable bool
 }
 
-// instanceRecordPlan is a listed instance whose removal lets a release or a
-// leftover commit go: the removal record of those items is written before the
-// first removal.
+// instanceRecordPlan is a listed instance or an unlisted directory whose
+// removal lets a release or a leftover commit go: the removal record of those
+// items is written before the first removal. dir has the name it is known by,
+// never a holding name.
 type instanceRecordPlan struct {
 	dir     string
 	created time.Time
@@ -163,6 +164,10 @@ func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldD
 	refusal := newHandRefusal(h.name, scan, verdict).asUnlisted()
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
+		return
+	}
+	if len(verdict.LetGo) > 0 {
+		j.records = append(j.records, instanceRecordPlan{dir: filepath.Join(j.root, h.name), letGo: verdict.LetGo})
 	}
 }
 
@@ -308,8 +313,8 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 	}
 }
 
-// writeRecords writes the removal record of each instance whose removal lets
-// a released item go, before the first removal. A record that can't be written
+// writeRecords writes the removal record of each instance or directory whose
+// removal lets something go, before the first removal. A record that can't be written
 // keeps everything.
 func (j *rootJudgment) writeRecords() error {
 	for _, rec := range j.records {

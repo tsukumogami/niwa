@@ -30,19 +30,23 @@ import (
 // commit. So each leftover is judged. It is let go only when
 //
 //   - a held commit outside its own history has exactly its files, or a held
-//     commit or branch makes the same whole change; its history goes with it;
+//     commit or branch makes the same whole change; its history goes with it,
+//     but for what that history did and undid again;
 //   - a held commit makes the same single change;
 //   - the log says it was amended, squashed, fixed up or reworded, and what
 //     replaced it is held or was itself let go;
 //   - a rebase that wasn't aborted made a commit with its author, time and
 //     subject, which no other commit it moved has, and the one it made is held
-//     or was itself let go.
+//     or was itself let go. A merge goes this way only when it adds nothing
+//     its parents don't have, as git makes a merge anew without that.
 //
 // Anything else is lost work and keeps, and so does a case the logs leave in
 // doubt. What gets past the rules: an amend that dropped a file, something
-// written in one commit and taken out in a later one when the end result is
-// held, a commit changed while a rebase conflict was resolved, a stash that
-// was dropped, and a commit whose only log went with git worktree remove.
+// written in one commit and taken out in a later one that also does something
+// else, when the end result is held, a commit changed while a rebase conflict
+// was resolved or settled by a rebase's own options, a stash that was dropped,
+// a commit made with git commit-tree that was only checked out or reset onto,
+// and a commit whose only log went with git worktree remove.
 //
 // A pass remembers what these rules said (leftover_memory.go). A change to
 // any of them, readMade's reading of the logs included, needs a new
@@ -71,7 +75,7 @@ var (
 // LostCommit is a leftover commit that keeps: Repo names the repository in
 // evidence, and Subject is the commit's own first line. With are the other
 // lost commits a person gives up with this one, newest first: the ones in its
-// history, and the ones an amend replaced with any of them.
+// history, and the ones an amend or a rebase replaced with any of them.
 type LostCommit struct {
 	Repo, Commit, Subject string
 	With                  []LostCommit
@@ -116,6 +120,16 @@ type leftoverJudge struct {
 	present map[string]bool
 	// why is the reason each commit is let go.
 	why map[string]string
+	// past is the leftovers' history, themselves included, down to where it
+	// meets the default branch, and treeCount how many commits of it have each
+	// tree (readPast).
+	past      map[string]pastCommit
+	treeCount map[string]int
+}
+
+type pastCommit struct {
+	tree    string
+	parents []string
 }
 
 // madeLogs is what the logs say was made in a clone.
@@ -144,13 +158,20 @@ type rebaseRun struct {
 //
 // A detached HEAD's rebase writes no line when it ends, so a run ends at the
 // next line that only moves HEAD. One that was given up looks the same, which
-// does no harm: only a commit the rebase made can stand for an old one.
+// does no harm: only a commit the rebase made can stand for an old one. But a
+// run with no last line that began on a branch may have been of another
+// branch, as git rebase <onto> <branch> is, and the log doesn't say which. It
+// doesn't count.
+//
+// Only what the rebase itself committed counts as made by it. A plain commit
+// made while it was stopped can be new work with the author, time and subject
+// of a commit it skipped.
 func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 	var runs []rebaseRun
 	var run *rebaseRun
 	on, startedOn := "", ""
-	end := func() {
-		if run != nil && len(run.made) > 0 {
+	end := func(finished bool) {
+		if run != nil && len(run.made) > 0 && (finished || detachedAt(startedOn)) {
 			runs = append(runs, *run)
 		}
 		run = nil
@@ -159,7 +180,7 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 		action, rest := logAction(line.message)
 		switch {
 		case strings.HasSuffix(action, "(start)"):
-			end()
+			end(false)
 			run, startedOn = &rebaseRun{from: line.old, onto: line.new}, on
 		case strings.HasSuffix(action, "(abort)"):
 			run = nil
@@ -176,23 +197,37 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 					run = nil
 				}
 			}
-			end()
+			end(true)
 			if named {
 				on = branch
 			}
 		case onlyMoves(line):
-			end()
+			end(false)
 			if action == "checkout" {
 				if i := strings.LastIndex(rest, " to "); i >= 0 {
 					on = rest[i+len(" to "):]
 				}
 			}
-		case run != nil:
+		case run != nil && (byRebase(action) || strings.HasSuffix(action, "(amend)") && slices.Contains(run.made, line.old)):
 			run.made = append(run.made, line.new)
 		}
 	}
-	end()
+	end(false)
 	return runs
+}
+
+// byRebase reports whether a log line's action is a rebase's own step, one
+// git pull ran included.
+func byRebase(action string) bool {
+	word, _, _ := strings.Cut(action, " ")
+	return strings.TrimSuffix(word, ":") == "rebase" || word == "pull" && strings.HasSuffix(action, ")")
+}
+
+// detachedAt reports whether on, what a checkout's log line says HEAD moved
+// to, is surely no local branch: a whole commit id, HEAD or a commit before
+// it, or a branch of origin.
+func detachedAt(on string) bool {
+	return isObjectID(on) || on == "HEAD" || strings.HasPrefix(on, "HEAD~") || strings.HasPrefix(on, "HEAD^") || strings.HasPrefix(on, "origin/")
 }
 
 // logAction splits a log line's message into what git did and the rest,
@@ -222,7 +257,7 @@ func readMade(common string) (madeLogs, error) {
 	}
 	logs := &logReader{common: common}
 	sum := sha256.New()
-	add := func(p string) (bool, error) {
+	add := func(p string, worktree bool) (bool, error) {
 		lines, err := logs.read(p)
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
@@ -232,8 +267,13 @@ func readMade(common string) (madeLogs, error) {
 			return false, fmt.Errorf("the log %s can't be read: %w", filepath.ToSlash(rel), err)
 		}
 		fmt.Fprintf(sum, "%s\x00", rel)
-		for _, line := range lines {
+		for i, line := range lines {
 			fmt.Fprintf(sum, "%s %s %s\n", line.old, line.new, line.message)
+			if worktree && i == 0 && zeroID(line.old) && line.message == "" {
+				// git worktree add starts a worktree's log this way. In any
+				// other log, only git update-ref writes such a line.
+				continue
+			}
 			action, _ := logAction(line.message)
 			if replacesCommit(action) && !zeroID(line.old) {
 				m.amended[line.old] = append(m.amended[line.old], line.new)
@@ -252,7 +292,7 @@ func readMade(common string) (madeLogs, error) {
 		return len(lines) > 0, nil
 	}
 	for _, dir := range append([]string{common}, admins...) {
-		found, err := add(filepath.Join(dir, "logs", "HEAD"))
+		found, err := add(filepath.Join(dir, "logs", "HEAD"), dir != common)
 		if err != nil {
 			return m, err
 		}
@@ -268,7 +308,7 @@ func readMade(common string) (madeLogs, error) {
 		case d.IsDir():
 			return nil
 		}
-		_, err = add(p)
+		_, err = add(p, false)
 		return err
 	})
 	if err != nil {
@@ -288,6 +328,28 @@ func readMade(common string) (madeLogs, error) {
 	return m, nil
 }
 
+// readLogs is readMade for the rule and for its re-read. With no log of HEAD
+// nothing says what was made here, so every commit the clone itself stores is
+// asked about, and what it stores counts in the digest: a commit made since
+// adds no line to any log. What it borrows from a shared store isn't its own.
+func (e *Env) readLogs(ctx context.Context, dirs repoDirs, o callOpts, common string) (madeLogs, error) {
+	logs, err := readMade(common)
+	if err != nil || !logs.noHeadLog {
+		return logs, err
+	}
+	own, err := e.ownObjects(ctx, dirs, o, common)
+	if err != nil {
+		return logs, err
+	}
+	own = uniq(own)
+	for _, id := range own {
+		logs.made[id] = true
+	}
+	sum := sha256.Sum256([]byte(logs.digest + "\n" + strings.Join(own, "\n")))
+	logs.digest = hex.EncodeToString(sum[:])
+	return logs, nil
+}
+
 // replacesCommit reports whether a log line's action puts a new commit in
 // the place of the old one.
 func replacesCommit(action string) bool {
@@ -304,10 +366,6 @@ func replacesCommit(action string) bool {
 // say anything, so only a pull or a merge is asked whether it was a
 // fast-forward, and only when nothing but its own words stands before that.
 func onlyMoves(line logLine) bool {
-	if zeroID(line.old) && line.message == "" {
-		// git worktree add starts a worktree's log this way.
-		return true
-	}
 	for _, p := range []string{"checkout:", "reset:", "clone:", "branch:", "Branch:", "fetch"} {
 		if strings.HasPrefix(line.message, p) {
 			return true
@@ -340,18 +398,6 @@ func (t repoTarget) logsDir() (string, error) {
 // of them reaches is held here. It returns the judge, whose lost commits are
 // still to be asked of the remotes; nil when the clone has no leftover at all.
 func (e *Env) leftovers(ctx context.Context, t repoTarget, o callOpts, refs []ref, common string, logs madeLogs) (*leftoverJudge, error) {
-	if logs.noHeadLog {
-		// Nothing says what was made here, so every commit the clone itself
-		// stores is asked about. What it borrows from a shared store isn't
-		// its own.
-		own, err := e.ownObjects(ctx, t, o, common)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range own {
-			logs.made[id] = true
-		}
-	}
 	if len(logs.made) == 0 {
 		return nil, nil
 	}
@@ -485,12 +531,32 @@ func (j *leftoverJudge) replacements(ctx context.Context, rebases []rebaseRun) e
 			alike[f.author]++
 		}
 		for _, c := range line {
-			if key := j.facts[c].author; alike[key] == 1 {
-				j.rebased[c] = append(j.rebased[c], by[key]...)
+			key := j.facts[c].author
+			if alike[key] != 1 {
+				continue
 			}
+			if len(j.facts[c].parents) > 1 {
+				// The merge a rebase makes in this one's place has nothing of
+				// what was added in it by hand.
+				plain, err := j.plainMerge(ctx, c)
+				if err != nil {
+					return err
+				}
+				if !plain {
+					continue
+				}
+			}
+			j.rebased[c] = append(j.rebased[c], by[key]...)
 		}
 	}
 	return nil
+}
+
+// plainMerge reports whether everything in merge c is in one of its parents:
+// git's combined diff shows only what differs from all of them.
+func (j *leftoverJudge) plainMerge(ctx context.Context, c string) (bool, error) {
+	out, err := j.words(ctx, false, "", append(append([]string{"diff-tree", "--cc", "--no-commit-id"}, diffFlags...), c)...)
+	return len(out) == 0, err
 }
 
 // replacedBy are the commits that stand for old by the logs' word.
@@ -503,15 +569,9 @@ func (j *leftoverJudge) replacedBy(old string) []string {
 // explains.
 func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string, types map[string]string) error {
 	main := defaultRef(refs, types)
-	base := ""
-	if main != "" {
-		out, err := j.words(ctx, true, "", append([]string{"merge-base", "--octopus", main}, j.left...)...)
-		if err != nil {
-			return err
-		}
-		if len(out) > 0 {
-			base = out[0]
-		}
+	base, err := j.readPast(ctx, main)
+	if err != nil {
+		return err
 	}
 	var not []string
 	if base != "" {
@@ -542,14 +602,7 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 		for _, id := range mine {
 			own[id] = true
 		}
-		if !slices.ContainsFunc(same, func(id string) bool { return !own[id] }) {
-			continue
-		}
-		net, err := j.changesSomething(ctx, main, c)
-		if err != nil {
-			return err
-		}
-		if net {
+		if slices.ContainsFunc(same, func(id string) bool { return !own[id] }) {
 			j.lineGoes(c, goSameFiles)
 		}
 	}
@@ -663,13 +716,104 @@ func (j *leftoverJudge) goes(c, reason string) {
 	}
 }
 
-// lineGoes lets c go with every leftover in its history: the whole line's
-// result is what is held. What an older commit of the line had and a later
-// one took out again goes unnoticed, as it would in a squash merge.
+// lineGoes lets c go with the leftovers in its history: the whole line's
+// result is what is held. A commit with exactly the files of an earlier one
+// undid all that lies between, as a revert does, or a merge that took nothing
+// from one side. What was undone isn't in the result, so it stays to be judged
+// on its own, but for the commits that themselves only put earlier files back.
+// What a later commit took out while it did something else goes unnoticed, as
+// it would in a squash merge.
 func (j *leftoverJudge) lineGoes(c, reason string) {
-	for _, id := range j.line(c) {
+	seen, trees := map[string]bool{}, map[string]bool{}
+	todo := []string{c}
+	for len(todo) > 0 {
+		id := todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		trees[j.past[id].tree] = true
+		if !j.isMy[id] {
+			continue
+		}
 		j.goes(id, reason)
+		if back := j.sameFilesBefore(id); back != "" {
+			todo = append(todo, back)
+		} else {
+			todo = append(todo, j.facts[id].parents...)
+		}
 	}
+	for _, id := range j.line(c) {
+		if !seen[id] && trees[j.facts[id].tree] {
+			j.goes(id, reason)
+		}
+	}
+}
+
+// sameFilesBefore is the nearest commit in c's history with exactly c's
+// files, "" when there is none.
+func (j *leftoverJudge) sameFilesBefore(c string) string {
+	tree := j.past[c].tree
+	if j.treeCount[tree] < 2 {
+		return ""
+	}
+	seen, todo := map[string]bool{c: true}, slices.Clone(j.past[c].parents)
+	for len(todo) > 0 {
+		id := todo[0]
+		todo = todo[1:]
+		p, ok := j.past[id]
+		if !ok || seen[id] {
+			continue
+		}
+		if p.tree == tree {
+			return id
+		}
+		seen[id] = true
+		todo = append(todo, p.parents...)
+	}
+	return ""
+}
+
+// readPast reads the leftovers' history into past, down to and including the
+// commit where all of it meets main, which it returns. With no such commit it
+// returns "" and reads all of the history.
+func (j *leftoverJudge) readPast(ctx context.Context, main string) (base string, err error) {
+	if main != "" {
+		out, err := j.words(ctx, true, "", append([]string{"merge-base", "--octopus", main}, j.left...)...)
+		if err != nil {
+			return "", err
+		}
+		if len(out) > 0 {
+			base = out[0]
+		}
+	}
+	cmd, err := j.git(ctx, "log", "--no-color", "--format=%H %T %P", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	in := strings.Join(j.left, "\n") + "\n"
+	if base != "" {
+		in += base + "^!\n"
+	}
+	cmd.Stdin = strings.NewReader(in)
+	out, err := run(cmd)
+	if err != nil {
+		return "", fmt.Errorf("git log: %w", err)
+	}
+	j.past, j.treeCount = map[string]pastCommit{}, map[string]int{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if f := strings.Fields(line); len(f) >= 2 {
+			j.past[f[0]] = pastCommit{tree: f[1], parents: f[2:]}
+			j.treeCount[f[1]]++
+		}
+	}
+	for _, c := range j.left {
+		if _, ok := j.past[c]; !ok {
+			return "", errors.New("the history of a commit only its logs hold can't be read")
+		}
+	}
+	return base, nil
 }
 
 // line is c and the leftovers in its history, none when c isn't one.
@@ -725,25 +869,20 @@ func (j *leftoverJudge) lost() []string {
 }
 
 // heldRemotely takes the remotes' answer on the lost commits. One whose
-// content the default branch has takes its line with it, unless it changes
-// nothing over the default branch: a commit and its revert leave nothing to
-// find there, and the first of them is still work.
+// content the default branch has takes its line with it, as lineGoes says.
 func (j *leftoverJudge) heldRemotely(ctx context.Context, refs []ref, held map[string]bool) error {
 	types := map[string]string{}
 	for _, rf := range refs {
 		types[rf.OID] = "commit"
 	}
-	main := defaultRef(refs, types)
-	for _, c := range j.lost() {
-		if !held[c] {
-			continue
-		}
-		j.goes(c, goRemote)
-		net, err := j.changesSomething(ctx, main, c)
-		if err != nil {
+	if j.past == nil {
+		// The clone's own judgment was remembered.
+		if _, err := j.readPast(ctx, defaultRef(refs, types)); err != nil {
 			return err
 		}
-		if net {
+	}
+	for _, c := range j.lost() {
+		if held[c] {
 			j.lineGoes(c, goRemote)
 		}
 	}
@@ -866,7 +1005,7 @@ func (e *Env) checkLeftovers(ctx context.Context, t repoTarget, o callOpts, refs
 	if err != nil {
 		return failed(err)
 	}
-	logs, err := readMade(common)
+	logs, err := e.readLogs(ctx, t.Dirs, o, common)
 	if err != nil {
 		return failed(err)
 	}
@@ -1096,20 +1235,6 @@ func (j *leftoverJudge) fork(ctx context.Context, main, c string) (string, error
 	return out[0], nil
 }
 
-// changesSomething reports whether c's files differ from those where it left
-// main. It is true when there is no such place.
-func (j *leftoverJudge) changesSomething(ctx context.Context, main, c string) (bool, error) {
-	base, err := j.fork(ctx, main, c)
-	if err != nil || base == "" {
-		return true, err
-	}
-	facts, err := j.read(ctx, []string{base})
-	if err != nil {
-		return false, err
-	}
-	return facts[base].tree != j.facts[c].tree, nil
-}
-
 // prints runs a diff call and fingerprints each commit's change in it, under
 // "" for a diff with no commit line.
 func (j *leftoverJudge) prints(ctx context.Context, in string, args ...string) (map[string]string, error) {
@@ -1198,7 +1323,7 @@ func fingerprintDiff(r io.Reader) (map[string]string, error) {
 
 // ownObjects lists the ids of every object the clone itself stores, loose
 // and packed, and none it borrows from another store.
-func (e *Env) ownObjects(ctx context.Context, t repoTarget, o callOpts, common string) ([]string, error) {
+func (e *Env) ownObjects(ctx context.Context, dirs repoDirs, o callOpts, common string) ([]string, error) {
 	dir := filepath.Join(common, "objects")
 	bad := func(err error) ([]string, error) {
 		return nil, fmt.Errorf("this clone has no log of HEAD, and its own objects can't be listed: %w", err)
@@ -1241,7 +1366,7 @@ func (e *Env) ownObjects(ctx context.Context, t repoTarget, o callOpts, common s
 		if err != nil {
 			return bad(err)
 		}
-		cmd, err := e.gitCommand(ctx, t.Dirs, o, "show-index")
+		cmd, err := e.gitCommand(ctx, dirs, o, "show-index")
 		if err != nil {
 			f.Close()
 			return bad(err)

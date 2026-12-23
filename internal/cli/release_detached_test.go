@@ -323,26 +323,31 @@ func TestWorktreeDestroyGone_KeepsWhenTheRecordCantBeWritten(t *testing.T) {
 
 // A reap that keeps a unit after its worktree walk began leaves the
 // removal record in place when a released item is a detached HEAD, which
-// the walk may have removed with its worktree. A released branch lives in
+// the walk may have removed with its worktree, or when it lists a leftover
+// commit, whose log may have gone the same way. A released branch lives in
 // the clone, so its record is taken back, and nothing is kept before the
 // walk.
 func TestRemovalRecordStaysOnceTheWalkMayHaveTakenADetachedHead(t *testing.T) {
 	branch := release.Release{Item: release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feat"}, Commit: "aaa"}
 	detached := release.Release{Item: release.Item{Repo: "tools/app", Kind: release.KindDetached, Name: "app-wt"}, Commit: "bbb"}
+	leftover := []release.LetGo{{Repo: "tools/app", Commit: "ccc"}}
 	cases := []struct {
 		name     string
 		walked   bool
 		released []release.Release
+		letGo    []release.LetGo
 		want     bool
 	}{
-		{"before the walk, detached", false, []release.Release{detached}, false},
-		{"after the walk, branch only", true, []release.Release{branch}, false},
-		{"after the walk, detached", true, []release.Release{detached}, true},
-		{"after the walk, branch and detached", true, []release.Release{branch, detached}, true},
-		{"after the walk, none", true, nil, false},
+		{"before the walk, detached", false, []release.Release{detached}, nil, false},
+		{"before the walk, leftover", false, nil, leftover, false},
+		{"after the walk, branch only", true, []release.Release{branch}, nil, false},
+		{"after the walk, detached", true, []release.Release{detached}, nil, true},
+		{"after the walk, branch and detached", true, []release.Release{branch, detached}, nil, true},
+		{"after the walk, leftover", true, nil, leftover, true},
+		{"after the walk, none", true, nil, nil, false},
 	}
 	for _, c := range cases {
-		if got := removalRecordStays(c.walked, c.released); got != c.want {
+		if got := removalRecordStays(c.walked, c.released, c.letGo); got != c.want {
 			t.Errorf("%s: removalRecordStays = %v, want %v", c.name, got, c.want)
 		}
 	}

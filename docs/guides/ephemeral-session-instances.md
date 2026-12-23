@@ -579,18 +579,31 @@ and `HEAD`s hold, and lets it go when one of these is true:
 - A held commit makes the same change. The change is compared line by line,
   white space included, wherever in the file it sits.
 - All it changes since it left the default branch is in one held commit, as
-  after a squash merge, or in one held branch.
+  after a squash merge, or in one held branch. As with the same files, the
+  commits before it on its line go with it. What the line did and then undid
+  doesn't: a commit that was reverted, or a branch merged with nothing taken
+  from it, isn't in the result, so it's judged on its own.
 - The log says it was amended, squashed, fixed up or reworded, and what
   replaced it is held or was itself let go.
 - A rebase made a commit with its author, time and subject, and that commit is
   held or was itself let go. A rebase that was aborted doesn't count, and
-  neither does a commit it skipped, or one of two it moved that have the same
-  author, time and subject.
+  neither does a commit it skipped, one of two it moved that have the same
+  author, time and subject, or a merge something was added in by hand.
 - A remote niwa checks pushes against holds it, or its content.
 - A person discarded it with [`niwa discard`](#niwa-discard). Only `niwa reap`
   and `niwa retire` go by that.
 
-When the logs leave it in doubt, the commit keeps the instance.
+When the logs leave it in doubt, the commit keeps the instance. So an instance
+can stay although its work is pushed. That happens after commits are squashed
+with `git reset --soft` or a fixup and the result is amended with more, after a
+conflict in a rebase is committed with `git commit` instead of `git rebase
+--continue`, after a rebase that isn't finished or ran on a detached `HEAD`
+whose start the log doesn't show, after a cherry-pick with a conflict, and when
+the only pushed branch that has a commit is past the first 64 the remote lists.
+`niwa discard` or a push lets it go.
+
+A branch let go on a [release](release-by-proof.md) still counts as holding a
+commit, so releasing an amended branch doesn't bring its older versions back.
 
 A rewritten copy of a commit counts once the clone has it. One pushed from
 another clone lets the commit go after a `git fetch`, unless the remote's
@@ -600,7 +613,9 @@ Only commits made in the clone count. Checking out or fetching somebody else's
 branch and leaving it again keeps nothing here.
 
 A removal writes each commit it lets go into its removal record with the
-reason, before it deletes anything. `niwa release log` lists them for 30 days.
+reason, before it deletes anything, and keeps the instance when it can't write
+the record. A dispatch or a review that niwa takes back after a failure does the
+same. A forced removal doesn't look for these commits and records none. `niwa release log` lists them for 30 days.
 The record holds the id and the subject, not the content.
 
 When niwa can't finish the comparison, it keeps the instance and says
@@ -611,24 +626,33 @@ longer than 12 seconds. A log's age alone never keeps an instance.
 
 A clone or worktree with no log of `HEAD`, as when `core.logAllRefUpdates` is
 off, doesn't say what was made in it. niwa then judges every commit the clone
-stores itself, and none that it borrows from another object store.
+stores itself, and none that it borrows from another object store. The last look
+before a removal then compares what the clone stores.
 
 A pass remembers what it found, in `~/.niwa/w-<key>/ledger/<instance>.leftovers`,
 so a unit that stays isn't compared again every time. That answer counts only
 while the clone's logs, every ref, every `HEAD` and every stash are what they
 were; after any change, the whole clone is judged again. What a remote holds
-and what a person discarded are never remembered. The last look before a
-removal reads git again and doesn't use the remembered answer.
+and what a person discarded are never remembered. The last look `niwa reap` and
+`niwa retire` take before a removal reads git again and doesn't use the
+remembered answer. `niwa destroy --workspace` judges before it asks for its
+confirmation and doesn't look again after it.
 
 Some lost work gets past this check:
 
 - An amend that drops a file or a change. niwa trusts an amend, so what the
   new commit left out goes with the old one.
 - Something written in one commit and taken out in a later one of the same
-  line, when the line's end result is held. The whole line goes with it.
+  line that also changes something else, when the line's end result is held. The
+  same goes for a merge that takes only part of a side.
 - A stash that was dropped. Only the stashes still listed are looked at.
-- A change dropped or altered while resolving a conflict in a rebase. The
-  rebased commit keeps the author, time and subject of the first one.
+- A change dropped or altered while resolving a conflict in a rebase, or by a
+  rebase option that settles conflicts, such as `-X ours`. The rebased commit
+  keeps the author, time and subject of the first one.
+- A commit made with `git commit-tree` that was only checked out or reset onto.
+  The log can't tell it from a commit that was fetched.
+- A commit whose copy is on a local branch that is itself let go because it
+  changes nothing overall, as a commit and its revert do.
 - A commit made in a worktree that `git worktree remove` has since taken away.
   The worktree's log of `HEAD` went with it.
 - A commit whose log lines git has already dropped, as `git gc` does from 30
@@ -1172,7 +1196,7 @@ the code. Running it again adds paths to the ones already recorded.
 With `--repo` and `--commit`, niwa looks for the commit first. It takes only one
 that keeps the instance, named by its id or the first four or more characters
 of it, in the repository at that path in the instance. The lost commits in its
-history, and the versions an amend replaced, go with it. The terminal shows how
+history, and the versions an amend or a rebase replaced, go with it. The terminal shows how
 many there are and the ten newest, with ids and subjects, and asks for the code
 in the same way. Those commits then stop keeping the unit, and no others: one
 that is lost later, as when a branch is deleted, keeps it again. Nothing is

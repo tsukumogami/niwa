@@ -28,8 +28,8 @@ import (
 // removal the pass reads every repository the walk found again (a fresh
 // configuration check, git status, the index flags and a prunable
 // worktree's staged entries), compares that with what the rule read, and
-// records a snapshot of each repository's refs, HEADs and stashes and a hash
-// of every record under .niwa. The records are compared too, with the hash
+// records a snapshot of each repository's refs, HEADs, stashes and git logs and
+// a hash of every record under .niwa. The records are compared too, with the hash
 // the pass took before the rule judged the unit (ReadRecords), so a keep
 // record written while the gate ran keeps the unit. After the flip it takes
 // the same snapshot again, with the marker's own change to instance.json
@@ -355,8 +355,8 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 	st.stashes = stashes
 	if r.logs != "" {
 		// A commit made and left since the rule's read moves no ref and no
-		// HEAD: only a log has it.
-		m, err := readMade(dirs.GitDir)
+		// HEAD: only a log has it, or in a clone with none, its objects.
+		m, err := e.readLogs(ctx, dirs, opts, dirs.GitDir)
 		if err != nil {
 			return nil, err
 		}

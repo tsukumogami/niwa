@@ -70,7 +70,7 @@ instance is kept if the patch changes before then.
 stash or remote holds, which niwa reap and niwa list name when it keeps the
 instance. --repo is the repository's path in the instance, and --commit the
 commit's id or the start of it. The lost commits in its history, and the
-versions an amend replaced, go with it; the prompt says how many there are and
+versions an amend or a rebase replaced, go with it; the prompt says how many there are and
 names the newest. They then stop keeping the instance, and a commit that is
 lost later still keeps it. Nothing moves to the kept set: the removal deletes
 the commits for good, and niwa release log lists them for 30 days.

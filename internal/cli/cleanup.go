@@ -1021,7 +1021,9 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	} else if len(jobs) > 0 {
 		// The instance is gone and the session isn't: its job directory is
 		// all that claude rm would delete.
-		refusal := newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, judgeJobDirsAlone(ctx, env, root, dir, jobs)).
+		verdict := judgeJobDirsAlone(ctx, env, root, dir, jobs)
+		letGo = verdict.LetGo
+		refusal := newHandRefusal(filepath.Base(dir), workspace.InstanceScan{}, verdict).
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
 			if p.discard {
