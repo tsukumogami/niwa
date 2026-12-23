@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A program that starts and holds its own Claude Code sessions, such as a
   desktop app that streams a conversation and answers its permission prompts,
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-niwa-composed-launch.md
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
