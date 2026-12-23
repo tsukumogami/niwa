@@ -133,6 +133,11 @@ differ from the launch record, a current permission policy stricter than the
 recorded mode, another session rooted in the instance, and another niwa
 command acting on the instance. Every refusal names one stable state word.
 
+A stopped worker that another program has open is refused as open-elsewhere:
+Claude Code would answer the wake by starting a copy beside it. Close the
+session in that program, then retask again. When retask had already stopped
+the worker's job before it saw this, the refusal says so.
+
 --interrupt is for a worker whose turn is stuck, a tool call that never
 returns for example: retask stops the turn instead of refusing the worker as
 busy, then settles, wakes and checks it exactly as it does an idle worker.
@@ -284,6 +289,7 @@ const (
 	retaskPolicyTightened  = "policy-tightened"
 	retaskOptionsDrift     = "options-drift"
 	retaskStraySession     = "stray-session"
+	retaskOpenElsewhere    = "open-elsewhere"
 	retaskConcurrency      = "concurrency"
 	retaskAgentUnsupported = "agent-unsupported"
 	retaskBuildForks       = "build-forks"
@@ -325,6 +331,7 @@ var retaskStateWords = []string{
 	retaskPolicyTightened,
 	retaskOptionsDrift,
 	retaskStraySession,
+	retaskOpenElsewhere,
 	retaskConcurrency,
 	retaskAgentUnsupported,
 	retaskBuildForks,
@@ -1211,6 +1218,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		switch st := r.waitStopped(v.running(), v.ShortID); st {
 		case waitSettled:
 		case waitGone:
+			if rows, err := listClaudeSessionsFunc(ctx); err == nil {
+				if res, err := r.refuseOpenElsewhere(rows); err != nil {
+					return res, err
+				}
+			}
 			return r.refuse(retaskJobEntryGone, "Claude Code stopped listing session %s after the stop, so there is no job entry to wake; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
 		default:
 			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after Claude Code's stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
@@ -1603,6 +1615,12 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return snap, res, err
 	}
 
+	// Before the checks that read one row for the session, since Claude Code
+	// lists one open elsewhere twice and either row can come first.
+	if res, err := r.refuseOpenElsewhere(rows); err != nil {
+		return snap, res, err
+	}
+
 	// The job state stays under the id the job started under; the listing
 	// shows the session under the id it runs under now.
 	js, jsErr := readJobStateChecked(r.jobsDir, v.SessionID)
@@ -1813,8 +1831,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 // listing goes through the seam on every poll, so a test that swaps the seam
 // is read at each one.
 func (r *retaskRun) waitStopped(sessionID, short string) waitResult {
-	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
-	return waitSessionStopped(r.ctx, list, sessionID, short, retaskSettleBound, retaskSettlePoll)
+	return waitSessionStopped(r.ctx, listJobRow(sessionID, short), sessionID, short, retaskSettleBound, retaskSettlePoll)
 }
 
 // waitJobSettled polls the job state until its state reads done or stopped,
@@ -1849,6 +1866,9 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	rows, err := listClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		return fail(retaskStateUnknown, "could not list Claude Code's sessions before the wake (%v)%s", err, r.stoppedSuffix())
+	}
+	if res, err := r.refuseOpenElsewhere(rows); err != nil {
+		return nil, res, err
 	}
 	row, ok := findSessionRow(rows, v.running())
 	if !ok {

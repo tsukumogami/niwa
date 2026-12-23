@@ -592,7 +592,7 @@ func TestRetaskStateWordsAreStable(t *testing.T) {
 		"unknown-target", "ambiguous-target", "invalid-record", "instance-gone",
 		"instance-occupied", "transcript-gone", "transcript-dir-gone", "hooks-missing", "dir-not-trusted", "job-entry-gone", "state-unknown",
 		"held-for-person", "hold-unreadable", "busy", "policy-tightened", "options-drift",
-		"stray-session", "concurrency", "agent-unsupported", "build-forks",
+		"stray-session", "open-elsewhere", "concurrency", "agent-unsupported", "build-forks",
 		"stop-failed", "settle-timeout", "copy-started", "copy-left",
 		"wake-unconfirmed", "woke-with-drift",
 	}
@@ -704,6 +704,13 @@ func TestRetaskStateWords(t *testing.T) {
 			name: "stray-session", state: retaskStraySession, contains: []string{"22222222"},
 			before: func(t *testing.T, rf *retaskFixture) {
 				addStray(t, rf, filepath.Join(rf.instancePath(), "tools", "app"))
+			},
+		},
+		{
+			name: "open-elsewhere", state: retaskOpenElsewhere, contains: []string{"another program", "closing the session in that program"},
+			mod: stoppedWorker,
+			before: func(t *testing.T, rf *retaskFixture) {
+				openElsewhere(t, resumeTestSessionID, rf.instancePath(), true)
 			},
 		},
 		{
