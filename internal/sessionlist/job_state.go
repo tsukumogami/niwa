@@ -15,7 +15,7 @@ import (
 //
 // Everything here is Claude Code's own harness surface rather than a
 // general-purpose reader, and its consumers are the paths that are Claude
-// Code's by declaration, all but the last in internal/cli:
+// Code's by declaration:
 //   - the SessionStart guard (instance_from_hook.go) keys on Template == "bg"
 //     to confirm a dispatched background worker. Ephemeral-session provisioning
 //     rides that hook, and the capability is declared unavailable for every

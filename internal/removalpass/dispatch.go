@@ -23,7 +23,8 @@ var DispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // closing the SIGKILL-before-marker orphan window that a marker-file-only gate
 // left open.
 //
-// This predicate relies on two invariants, both pinned by tests below:
+// This predicate relies on two invariants, both pinned by tests in
+// internal/cli, which makes the names:
 //
 //	(a) slugs are dash-free (sanitizeInstanceSlug collapses every dash to "_"),
 //	    so the "-" immediately before the 8 hex is the ONLY dash after the "+";

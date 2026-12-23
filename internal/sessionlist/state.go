@@ -15,8 +15,8 @@ import (
 // DefaultReapIdleGrace bounds how long a session an agent will never delete may
 // sit untouched before the instance provisioned for it is reclaimed.
 //
-// It is not a TTL on an instance, and it is unrelated to the command package's
-// dispatchBackstopTTL, which bounds an in-flight dispatch -- seconds to tens of
+// It is not a TTL on an instance, and it is unrelated to
+// removalpass.DispatchBackstopTTL, which bounds an in-flight dispatch -- seconds to tens of
 // seconds of clone and capture. This bounds a person: how long after last
 // working in a session they might reasonably come back to it. A day is chosen to cover
 // stopping for the night, because the cost of guessing short is real. Resuming

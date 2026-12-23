@@ -61,7 +61,10 @@ type PreflightRun struct {
 	ctx       context.Context // as RemovalGate's
 }
 
-// PreflightKept is destroyPreflight over a PreflightRun.
+// PreflightKept finds the instances of r that something still needs: a
+// session that runs in one, a record or a path that can't be read and might be
+// one's, or the workspace's before_remove command. It prints only warnings.
+// The command package's destroyPreflight calls it and says more.
 func PreflightKept(r PreflightRun) []DestroyKept {
 	items := make(map[string][]PreflightItem, len(r.Dirs))
 	workspaceRoot, instanceDirs := r.Root, r.Dirs

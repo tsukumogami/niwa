@@ -15,7 +15,7 @@ import (
 // worker's parent, read from its dispatch lineage, and the sessions above
 // the parent, each read through its Claude Code job entry. Nothing here runs
 // a command or reads koto; that's the workspace's question-owner command
-// (answers.go).
+// (removalpass.AnswerGate).
 
 // maxAncestorLevels is how far above a worker's parent the walk reads before
 // it gives up and reads as a walk that couldn't finish.

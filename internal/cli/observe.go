@@ -491,7 +491,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// host.
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
-		// The workspace's answering commands (answers.go), asked only
+		// The workspace's answering commands (removalpass.AnswerGate), asked only
 		// about a session the table would get moving.
 		Answers: answers.decide,
 		Mode:    answers.mode,
@@ -503,7 +503,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		PassBegin:      answers.begin,
 		PassEnd:        answers.end,
 		// The orphan path's facts for an idle worker (observe_orphan.go)
-		// and the workspace's question-owner command (answers.go). They
+		// and the workspace's question-owner command (removalpass.AnswerGate). They
 		// only read: the orphan path records what it would send and sends
 		// nothing.
 		Parent:    orphan.parent,

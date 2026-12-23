@@ -132,6 +132,9 @@ still answers, and an instance another holder has locked gives
 `AnswerCouldNotCheck`. In a workspace with a `[session.over]` command, a call
 without a lock takes the lock itself while it judges, which can be minutes. A
 `LockInstance` or a second verdict of your own program finds it held until then.
+In any other workspace the call only looks at the lock, and a `LockInstance` made
+at that instant can be refused, its `Holder` empty or left by a process that has
+ended. Take the lock first and pass it to the verdict to avoid both.
 
 You can share one `*InstanceLock` between goroutines. Verdicts asked under it
 run one after another, and `Release` waits for the one that is running. A

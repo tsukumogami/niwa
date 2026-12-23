@@ -170,7 +170,7 @@ func holdsSession(rows []removalpass.ClaudeSessionRow, s removalpass.ClaudeSessi
 //     no command and keeps the mapping.
 //
 // A failed or timed-out on-reap run keeps the mapping, and the next reap that
-// finds the session gone runs the command again (see on_reap.go).
+// finds the session gone runs the command again (see removalpass.OnReapStep).
 //
 // Every failure is reported and swallowed, the same contract as destroy's
 // plugin-record and trust cleanup: by the time this runs the user has asked

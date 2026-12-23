@@ -75,9 +75,10 @@ type Reason struct {
 // whose time runs out, is no error; its Reached is false.
 //
 // Several goroutines may call it at once, for one instance too. Without a
-// lock in opts, a call in a workspace with a [session.over] command takes the
-// instance's lock while it judges, so a LockInstance or another such call can
-// find it held by this process.
+// lock in opts, a call reads the instance's lock, which a LockInstance made at
+// that instant finds held, with no holder to name. In a workspace with a
+// [session.over] command it takes the lock while it judges, so a LockInstance
+// or another such call can find it held by this process.
 func RemovalVerdict(ctx context.Context, instancePath string, opts VerdictOptions) (*Verdict, error) {
 	found, err := workspace.InstanceRoot(instancePath)
 	if err != nil {
