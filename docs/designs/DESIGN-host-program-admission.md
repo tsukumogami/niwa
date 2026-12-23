@@ -449,7 +449,8 @@ func Decide(ctx context.Context, r Request) Decision
    library's takes it from the request, because a host's own environment isn't
    a session's. A key that matches none is refused when no agent is above the
    caller. With an agent above, dispatch does what it does today: the launch
-   goes ahead and holds nothing.
+   goes ahead and holds nothing. "Where a key is looked up" below says who the
+   refusal reaches.
 2. **An agent**, by a variable in the environment or a process above. The
    request has no standing, as today.
 3. **A process above that can't be read.** No admission is used.
@@ -476,6 +477,20 @@ replaces the two calls dispatch makes to its own placement: one for the right
 to pass on, and one for the launch record. In `authority change` it replaces
 the single call.
 
+**Where a key is looked up.** Only in the workspace the request is for, as
+today. The refusal of a key that matches no session there, with no agent above,
+is new: today such a launch goes ahead and holds nothing. It reaches two
+callers whose key was once right, and the message has a line for each:
+
+- *A program that passes on a session's request for another workspace.* The key
+  is real, and this workspace doesn't know it. The message says that a
+  session's request can only be made in that session's own workspace.
+- *A person whose terminal still holds an ended session's key.* The message
+  says to open a new terminal.
+
+Refusing is better than going ahead with nothing, because in both cases the
+caller expects a standing the launch wouldn't have.
+
 **Where dispatch uses it.** The answer is worked out once, before anything is
 created, and passed to the authority cap, the pass-on check, the launch
 record, the lineage entry and the limit on permission modes. A recognised
@@ -494,7 +509,7 @@ could limit the launch's. `niwa dispatch` gains `--own-request`, which sets
 | `program-restart` | niwa can't tell which file is running | restart the app |
 | `programs-unusable` | the admissions file, one admission in it, or the home isn't what it should be | the message says what to repair |
 | `asker-not-named` | a program that hosts sessions didn't say who asks | the program has to say |
-| `caller-key-unknown` | a key that matches no session | the program has to correct it |
+| `caller-key-unknown` | a key that matches no session in this workspace | a person opens a new terminal; a program asks in the session's own workspace, or corrects the key |
 | `caller-unplaced` | a process above can't be read (today's word) | start it another way |
 
 niwa sees only an interpreter when a script is run directly, so it can't tell
@@ -597,7 +612,8 @@ says to use niwa's command.
         "tool": "bunki",
         "place": "tools",
         "inside": "resources/bunki-core",
-        "record": {}
+        "record": {},
+        "checksums": {}
       }
     },
     {
@@ -621,7 +637,7 @@ and is compared for scripts and for apps where agents edit. `contents_checked`
 is the mark that an app was in such a place when it was admitted.
 
 A read opens the file without following a link and checks it before parsing:
-a regular file with one name, owned by the account, mode 0600, at most 4 MiB,
+a regular file with one name, owned by the account, mode 0600, at most 1 MiB,
 of a known schema, in a folder the account owns. If any check fails, no
 admission is used. An entry with a member this niwa doesn't know, or a value it
 can't accept, isn't used, and the others are.
@@ -632,9 +648,13 @@ terminal renames the unusable file to `programs.json.unusable` and starts a new
 one, and the message says to admit each program again. The window doesn't do
 this. A file of a newer schema isn't set aside; the answer is to update niwa.
 
-A write takes the lock, reads
-again, and replaces the file through a temporary one. It keeps every entry it
-didn't change byte for byte, so a newer niwa's fields survive.
+A write takes the lock, reads again, and replaces the file through a temporary
+one. It keeps every entry it didn't change byte for byte, so a newer niwa's
+fields survive. Before replacing anything it puts the new content through the
+checks a read makes, size included. If a read wouldn't accept it, the write is
+refused with `failed`, the old file stays, and the message says to withdraw a
+program first. A tsuku record is about 2 KB as a rule (measured), so 100
+admissions take about a fifth of the limit.
 
 The home comes from the system's user database. If `HOME` or `XDG_CONFIG_HOME`
 would put niwa's configuration elsewhere, no admission is used.
@@ -646,8 +666,11 @@ environment isn't asked. From the record it takes the tool's name, the steps,
 the check after installing and the dependencies. It replaces the version, and
 each dependency's own, wherever it stands as a whole number, and drops
 checksums and sizes. Every other member is kept, so one that tsuku adds later
-counts as a difference. The result is stored as `record`, up to 64 KiB, which
-lets a later admission show what changed.
+counts as a difference. The result is stored as `record`, up to 64 KiB, and a
+larger one is refused with `program-kind`. It lets a later admission show what
+changed. The admitted version's own checksums and sizes are kept beside it, as
+`checksums`. They're compared only when that same version calls, and a
+difference there is `program-changed` too.
 
 At a call, a path of that shape for an admitted tool, with the same place
 inside its folder, has its record put in the same form and compared. The state
@@ -794,9 +817,11 @@ with the mark add nothing.
 - *How it's lifted.* By no grant and no role. The person makes the change, or
   withdraws the program first. The message says so.
 - *How the list is read.* Leniently: the gate takes the paths of any entry it
-  can parse, so one from a newer niwa is protected too. If the file can't be
-  parsed, nothing is admitted; the gate's log says the list couldn't be read,
-  and other work isn't blocked.
+  can parse, so one from a newer niwa is protected too. It reads at most 1 MiB,
+  and a test times that read at the full size, because it comes before every
+  tool call: at most 100 ms on the continuous integration machine. If the file
+  can't be parsed, nothing is admitted; the gate's log says the list couldn't
+  be read, and other work isn't blocked.
 - *tsuku's own commands* aren't refused, so an agent can still upgrade tools,
   admitted apps included.
 
@@ -883,13 +908,14 @@ command that can admit, so no admission is ever unprotected.
 Deliverables:
 - `niwa program admit`, `withdraw`, `list` and `status`, at a terminal
 - their reason words and `--json` answers in `internal/clidoc` and its guide
-- the gate's protected paths, and their lines in the gate guide
+- the gate's protected paths, their lines in the gate guide, and the timing
+  test at the largest file
 - the admissions file's path on the documented list of places to deny agents,
   with the test that it's there
 
 ### Phase 4: Launches and authority changes
 
-Depends on phase 3.
+Depends on phase 3, and on the limit on permission modes being merged.
 
 Deliverables:
 - `Decide` used by dispatch and `niwa authority change`; `--own-request`
@@ -1054,6 +1080,8 @@ today.
 - An app from tsuku stops being recognised if tsuku changes the form of its
   records, until niwa is updated.
 - A damaged admissions file means admitting every program again.
+- A launch with a key this workspace doesn't know, and no agent above, is
+  refused where it goes ahead with nothing today.
 - The gate doesn't compare hard links with the files of an app's other versions
   from tsuku.
 - Reading a running program on macOS uses a system call Go has no wrapper for.

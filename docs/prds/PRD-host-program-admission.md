@@ -200,7 +200,8 @@ launch admission.
   after installing, the dependencies with their steps, and each download's
   address. Before comparing, niwa puts a fixed word for the version's own
   number, and for each dependency's, wherever it stands in those, and leaves
-  out checksums and sizes. Times and tsuku's own name for the recipe's source
+  out checksums and sizes. When the calling version is the admitted one, those
+  must match too. Times and tsuku's own name for the recipe's source
   aren't compared. A version still counts after tsuku removes the admitted one.
   If anything differs, the version isn't recognised until a person admits it.
   If the records can't be read or understood, no version is recognised, and the
@@ -282,7 +283,10 @@ launch admission.
   new session is its child, bounded by what it holds. A key that matches no
   session is refused with its own reason, and no instance is made. Below an
   agent, a launch with such a key goes ahead with no standing, as it does
-  today.
+  today. A key is looked up only in the workspace the request is for. The
+  refusal tells a person whose terminal still holds an ended session's key to
+  open a new one, and a program that asks for another workspace's session to
+  ask in that session's own.
 - **R22. A program that hosts sessions must say.** When niwa knows that the
   calling program hosts live sessions, a request that neither carries a
   session's key nor says it's the program's own is refused with its own
@@ -340,6 +344,8 @@ launch admission.
   which it was. A person's next admission at a terminal sets a file that can't
   be used aside and starts a new one, so each program is admitted again. A file
   of a newer version is left as it is, and the answer says to update niwa.
+  niwa never writes an admissions file it wouldn't accept itself: an admission
+  that would make it too large is refused, and the ones on file stay in force.
 - **R29. A changed home isn't followed.** When the caller's `HOME` or
   `XDG_CONFIG_HOME` puts niwa's configuration anywhere other than where it
   would be with `HOME` set to the account's home and `XDG_CONFIG_HOME` unset,
@@ -361,7 +367,8 @@ launch admission.
 - **R32. It's quick.** With 100 admissions on file, an app's launch is at most
   50 ms slower than with none. For an app tsuku installed it's at most 150 ms,
   because niwa reads tsuku's records. An app whose contents are checked also
-  takes the time it takes to read its file.
+  takes the time it takes to read its file. Reading the admissions adds at most
+  100 ms to one of the gate's checks, at the largest size the file can have.
 
 ## Acceptance Criteria
 
@@ -465,7 +472,8 @@ builds: a test checks that the released program contains none of their code.
 - [ ] A recorded version whose name doesn't start with a digit isn't recognised
       until a person admits it, and then is. The gate denies a write to it.
 - [ ] The admitted version isn't recognised once tsuku's records no longer hold
-      it, or hold it with a record that differs from the one niwa kept.
+      it, or hold it with a record that differs from the one niwa kept, its
+      checksums included.
       Admitting a program in a version folder without a complete record is
       refused.
 - [ ] By hand, before release: a real tsuku upgrade of an admitted app, run by
@@ -526,7 +534,9 @@ builds: a test checks that the released program contains none of their code.
       authority the session lacks.
 - [ ] With a key that matches no session and no agent above, the request is
       refused with its own reason, and no instance is made. Below a stand-in
-      agent, a launch with that key makes a session with no authority.
+      agent, a launch with that key makes a session with no authority. A
+      session's real key used for another workspace is refused too. The text
+      has the step for a person's terminal and the one for a program.
 - [ ] With a stand-in record that the caller hosts live sessions, a request
       that says nothing about who asks is refused with its own reason. The same
       request marked as the program's own goes ahead.
@@ -582,6 +592,12 @@ builds: a test checks that the released program contains none of their code.
       parsed sets that file aside, and only the new program is then admitted.
       With a file of a newer version it's refused, and the file is unchanged.
 - [ ] An admission with an unknown field isn't used, and the others are.
+- [ ] An admission that would take the file past its size limit is refused, the
+      file is unchanged, and the programs already admitted are still
+      recognised. A withdrawal then works.
+- [ ] With the admissions file at its largest size, the gate's read of it takes
+      at most 100 ms in the median of 20, on the continuous integration
+      machine.
 - [ ] With `HOME` or `XDG_CONFIG_HOME` pointing elsewhere, no admission is
       used.
 - [ ] The last release before this one gives a session a recognised program
