@@ -1,0 +1,55 @@
+package shellops
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// TestPassedWordsStayBounded checks that following words from function to
+// function costs a few walks of each body, not a walk per path: each line
+// has far more paths through its functions than the budget has steps.
+//
+//   - chain: 30 functions, each handing its word to the next four times by a
+//     quoted name, through a variable, so each call after the first is read
+//     both with and without what the one before it leaves unknown.
+//   - loops: 30 functions, each looping over its words three times to hand
+//     them to the next.
+//   - items: 60 loops at the top of the line, each handing its items to a
+//     function that hands them on.
+func TestPassedWordsStayBounded(t *testing.T) {
+	var chain, loops, items strings.Builder
+	chain.WriteString(`f0() { local q=$1; rm "$q"; }; `)
+	loops.WriteString(`f0() { rm "$1"; }; `)
+	for i := 1; i <= 30; i++ {
+		call := fmt.Sprintf(`"f%d" "$p"; `, i-1)
+		fmt.Fprintf(&chain, `f%d() { local p=$1; %s}; `, i, strings.Repeat(call, 4))
+		loop := fmt.Sprintf(`for p; do f%d "$p"; done; `, i-1)
+		fmt.Fprintf(&loops, `f%d() { %s}; `, i, strings.Repeat(loop, 3))
+	}
+	items.WriteString(`g() { rm "$1"; }; f() { local p=$1; g "$p"; }; `)
+	for i := range 60 {
+		fmt.Fprintf(&items, `for p in a%d b%d .niwa/x; do f "$p"; done; `, i, i)
+	}
+	for _, tc := range []struct{ name, line string }{
+		{"chain", chain.String() + "f30 a; f30 .niwa/x"},
+		{"loops", loops.String() + "f30 .niwa/x"},
+		{"items", items.String()},
+	} {
+		r, cpu, alloc := classifyCost(t, tc.line, Options{Cwd: "/w"})
+		t.Logf("%s: %v CPU, %d KB allocated, %d writes", tc.name, cpu, alloc>>10, len(r.Writes))
+		if cpu > classifyCPUBound {
+			t.Errorf("%s: took %v of CPU, want at most %v", tc.name, cpu, classifyCPUBound)
+		}
+		if r.Unresolved() {
+			t.Errorf("%s: unresolved, want it read inside the budget: %q", tc.name, summary(r))
+		}
+		found := false
+		for _, w := range r.Writes {
+			found = found || w.Path == ".niwa/x"
+		}
+		if !found {
+			t.Errorf("%s: .niwa/x isn't among the writes", tc.name)
+		}
+	}
+}
