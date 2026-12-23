@@ -282,14 +282,12 @@ func TestRunDestroy_FromInsideWritesLandingPath(t *testing.T) {
 
 // TestRunDestroy_PerInstanceScansForUnpushedWorkAndRefusesNonTTY confirms
 // that runDestroyInstance now runs the comprehensive non-pushed-work scan
-// (ScanInstance, not reset's narrower uncommitted-changes check) when --force
-// is absent. With stdin not a TTY (always true in unit tests), the
+// (ScanInstance) when --force is absent. With stdin not a TTY (always true in unit tests), the
 // typed-confirmation path can't fire, so the command must refuse with the
 // non-TTY error rather than proceeding silently.
 //
 // Setup uses a real git repo with an unpushed commit so the scan finds
-// LossUnpushedCommits — a state reset's uncommitted-changes check
-// misses.
+// LossUnpushedCommits.
 func TestRunDestroy_PerInstanceScansForUnpushedWorkAndRefusesNonTTY(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha"})
 	chdirTo(t, root)
@@ -320,8 +318,7 @@ func TestRunDestroy_PerInstanceScansForUnpushedWorkAndRefusesNonTTY(t *testing.T
 	if strings.Contains(err.Error(), "--force") {
 		t.Errorf("a refusal with no terminal names the waiver; got: %v", err)
 	}
-	// The refusal itself lists what the broader scan counted — proves it ran
-	// rather than reset's narrower check.
+	// The refusal itself lists what the scan counted, which proves it ran.
 	if !strings.Contains(err.Error(), "destroy counted:") {
 		t.Errorf("refusal should list what the scan counted; got: %v (stderr %q)", err, stderr.String())
 	}

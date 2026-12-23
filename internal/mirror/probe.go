@@ -29,7 +29,8 @@ type LostRef struct {
 	// the borrower nor the mirror holds.
 	MissingCommit string `json:"missing_commit"`
 	// RemoteTracking is true for a ref under refs/remotes/: a stale copy of
-	// a remote branch the user's git fetch --prune clears, not their work.
+	// a remote branch, not the user's work. niwa apply's sync drops one of
+	// origin's that stops a fetch.
 	RemoteTracking bool `json:"remote_tracking"`
 	// OwnCommits, for a local branch only, are the commits read on the way
 	// from the tip to MissingCommit: the branch's unpushed work, intact in

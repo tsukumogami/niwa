@@ -1153,7 +1153,7 @@ What each placement may do:
   is recorded in the account home's `.niwa/unattended.log` with the command
   and the target, the instance or the workspace root. `niwa reset` removes
   the instance before it makes it again, so it takes the same rule before
-  its lock and its uncommitted check, and `--force` doesn't reach it: an
+  its lock and its removal check, and `--force` doesn't reach it: an
   agent resets only an instance whose every session is in its subtree, and
   a scheduled job resets only when the key lists `reset`.
 

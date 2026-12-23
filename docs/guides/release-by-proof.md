@@ -137,11 +137,11 @@ refused with `release-item-unknown`.
 
 ## What a removal does with a release
 
-The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, a
-forced `niwa worktree destroy` of a worktree whose directory is already gone,
-and `niwa worktree destroy` without `--force` all read the instance's
-releases. An item a release covers keeps nothing; it is listed as released,
-never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
+The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance, an
+unforced `niwa reset`, a forced `niwa worktree destroy` of a worktree whose
+directory is already gone, and `niwa worktree destroy` without `--force` all
+read the instance's releases. An item a release covers keeps nothing; it is
+listed as released, never as a loss. `niwa destroy --workspace` doesn't read releases yet, so it
 judges each instance as if it had none.
 
 `niwa worktree destroy` without `--force`, the hook teardown, the failed-create

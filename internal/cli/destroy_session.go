@@ -84,6 +84,21 @@ type runningSession struct {
 	Mapping workspace.SessionMapping
 }
 
+// candidate is r as the stop niwa stop runs takes it. The agent is the one
+// whose listing the row came from: a session running under a new id has no
+// mapping of its own to name it.
+func (r runningSession) candidate(workspaceRoot, instanceDir string) sessionCandidate {
+	return sessionCandidate{
+		SessionID:     r.Row.SessionID,
+		ShortID:       r.Row.ID,
+		SessionName:   r.Mapping.SessionName,
+		InstanceName:  filepath.Base(instanceDir),
+		InstancePath:  instanceDir,
+		WorkspaceRoot: workspaceRoot,
+		Agent:         string(agent.AgentClaude),
+	}
+}
+
 // runningSessionsIn returns the sessions in rows that are running in the
 // instance: each of mapped, the mappings that name the instance, whose session
 // is running wherever it works, then every other running session rooted at the
