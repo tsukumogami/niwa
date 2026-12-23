@@ -220,11 +220,11 @@ func TestApply_KeepsAStaleRefWhenTheConnectionIsLostPartWay(t *testing.T) {
 	if err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never); err != nil {
 		t.Errorf("Apply = %v, want a lost connection to stay a warning", err)
 	}
-	if got, err := os.ReadFile(calls); err != nil || strings.Count(string(got), "call") != 3 {
-		t.Fatalf("the remote was called %q (%v), want the fetch, ls-remote and one question by id", got, err)
+	if got, err := os.ReadFile(calls); err != nil || strings.Count(string(got), "call") != 4 {
+		t.Fatalf("the remote was called %q (%v), want the fetch, ls-remote, one question by id and ls-remote again", got, err)
 	}
 	for _, want := range []string{"warning: could not fetch app", "refs/remotes/origin/topic names commit " + f.topic,
-		"the remote didn't say whether it still has the commit", "niwa left the ref in place"} {
+		"the remote couldn't be reached to ask", "niwa left the ref in place"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
@@ -242,6 +242,112 @@ func TestApply_KeepsAStaleRefWhenTheConnectionIsLostPartWay(t *testing.T) {
 	}
 	if got := gitLine(t, clone, "rev-parse", "refs/remotes/origin/main"); got != main {
 		t.Errorf("origin/main = %s, want %s", got, main)
+	}
+}
+
+// A remote that can be reached but refuses the commit in words niwa has never
+// seen proves nothing, and asking again won't help: the ref stays and the
+// command fails, quoting the remote, so the clone can't go quiet.
+func TestApply_FailsWhenAReachableRemoteAnswersInUnknownWords(t *testing.T) {
+	f := newStaleRefFixture(t)
+	f.dropTopic(t)
+	clone, _ := f.lostClone(t)
+
+	// Calls alternate between a question by id and ls-remote, after the fetch
+	// that finds the clone stuck. The questions by id, from the third call on,
+	// get an error packet no git server sends.
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	script := filepath.Join(dir, "upload-pack")
+	body := "#!/bin/sh\necho call >> '" + calls + "'\nn=$(wc -l < '" + calls + "')\n" +
+		"if [ \"$n\" -ge 3 ] && [ $((n % 2)) -eq 1 ]; then\n" +
+		"  msg='ERR no such thing here'\n  printf '%04x%s' $((${#msg} + 4)) \"$msg\"\n  exit 1\nfi\n" +
+		"exec git-upload-pack \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mirrorGit(t, clone, "config", "remote.origin.uploadpack", script)
+
+	a := f.sb.applier(f.c.home)
+	err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never)
+	var blocked *FetchBlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("Apply = %v, want a FetchBlockedError", err)
+	}
+	for _, want := range []string{"refs/remotes/origin/topic names commit " + f.topic, "doesn't prove the commit is gone",
+		"no such thing here", "if you don't need that commit"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q:\n%v", want, err)
+		}
+	}
+	if !hasRef(clone, "refs/remotes/origin/topic") {
+		t.Error("the ref is gone")
+	}
+}
+
+// A commit the remote still serves comes back for every ref on it: a local
+// branch on the same commit as the stale ref reads as fine, nothing is
+// dropped or moved, and the clone is fetched. The same holds for a branch no
+// ref of origin shares its commit with.
+func TestApply_ALocalBranchOnAServedCommitReadsAgain(t *testing.T) {
+	for name, shared := range map[string]bool{"beside the stale ref": true, "alone": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newStaleRefFixture(t)
+			clone := f.clones()[1]
+			mirrorGit(t, clone, "branch", "--no-track", "at", f.topic)
+			f.dropTopic(t)
+			f.lostClone(t)
+			// The remote has the commit again, under another name.
+			mirrorGit(t, f.src, "push", "--quiet", "origin", "topic:refs/heads/again")
+			if !shared {
+				mirrorGit(t, clone, "update-ref", "--no-deref", "-d", "refs/remotes/origin/topic")
+			}
+			main := f.advanceMain(t)
+
+			var out bytes.Buffer
+			a := f.sb.applier(f.c.home)
+			a.Reporter = NewReporterWithTTY(&out, false)
+			if err := a.Apply(context.Background(), f.c.cfg, f.configDir(), f.never); err != nil {
+				t.Fatalf("Apply = %v, want the branch to read as fine\n%s", err, out.String())
+			}
+			if strings.Contains(out.String(), "could not fetch") || strings.Contains(out.String(), "dropped the stale") {
+				t.Errorf("output reports a problem:\n%s", out.String())
+			}
+			if got := gitLine(t, clone, "rev-parse", "refs/heads/at"); got != f.topic {
+				t.Errorf("at = %s, want it left at %s", got, f.topic)
+			}
+			if got := gitLine(t, clone, "cat-file", "-t", f.topic); got != "commit" {
+				t.Errorf("the commit reads as %q, want a commit", got)
+			}
+			if got := gitLine(t, clone, "rev-parse", "refs/remotes/origin/main"); got != main {
+				t.Errorf("origin/main = %s, want %s", got, main)
+			}
+		})
+	}
+}
+
+// The HEAD of a worktree whose directory is gone is cleared from the clone:
+// no command can run in the directory.
+func TestUnreadableRefs_AWorktreeWhoseDirectoryIsGone(t *testing.T) {
+	f := newStaleRefFixture(t)
+	clone := f.clones()[1]
+	wt := filepath.Join(t.TempDir(), "gone")
+	mirrorGit(t, clone, "worktree", "add", "--quiet", "--detach", wt, f.topic)
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	f.dropTopic(t)
+	f.lostClone(t)
+	refs, err := unreadableRefs(context.Background(), clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(refs, func(r unreadableRef) bool { return r.Ref == "HEAD" })
+	if i < 0 {
+		t.Fatalf("unreadable refs = %+v, want the worktree's HEAD among them", refs)
+	}
+	if got, want := refs[i].remedy(""), "git -C "+clone+" worktree prune"; !strings.HasPrefix(got, want) {
+		t.Errorf("remedy = %q, want it to start with %q", got, want)
 	}
 }
 
@@ -341,23 +447,23 @@ func TestAskRemote(t *testing.T) {
 	clone, _ := f.lostClone(t)
 	ctx := context.Background()
 
-	if got := askRemote(ctx, clone, f.topic); got != remoteRefuses {
+	if got, _ := askRemote(ctx, clone, f.topic); got != remoteRefuses {
 		t.Errorf("a commit the remote pruned: %v, want remoteRefuses", got)
 	}
 	done, cancel := context.WithCancel(ctx)
 	cancel()
-	if got := askRemote(done, clone, f.topic); got != remoteUnsure {
-		t.Errorf("a cancelled question: %v, want remoteUnsure", got)
+	if got, _ := askRemote(done, clone, f.topic); got != remoteUnreachable {
+		t.Errorf("a cancelled question: %v, want remoteUnreachable", got)
 	}
 	// A server that speaks only the old protocol takes no request by id.
 	mirrorGit(t, clone, "config", "protocol.version", "0")
-	if got := askRemote(ctx, clone, f.topic); got != remoteWontSay {
-		t.Errorf("a remote that takes no request by id: %v, want remoteWontSay", got)
+	if got, words := askRemote(ctx, clone, f.topic); got != remoteUnclear || !strings.Contains(words, "unadvertised object") {
+		t.Errorf("a remote that takes no request by id: %v, %q; want remoteUnclear and git's words", got, words)
 	}
 	mirrorGit(t, clone, "config", "--unset", "protocol.version")
 	mirrorGit(t, clone, "remote", "set-url", "origin", "file://"+f.remote+".nowhere")
-	if got := askRemote(ctx, clone, f.topic); got != remoteUnsure {
-		t.Errorf("an unreachable remote: %v, want remoteUnsure", got)
+	if got, _ := askRemote(ctx, clone, f.topic); got != remoteUnreachable {
+		t.Errorf("an unreachable remote: %v, want remoteUnreachable", got)
 	}
 }
 

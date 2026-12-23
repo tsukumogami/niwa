@@ -9,10 +9,11 @@ import (
 	"strings"
 )
 
-// GoneFrom reports which of ids no store on the host holds for repoID, as
-// evidence that a commit clone borrowed from the mirror is lost. Every store
-// counts, retired ones too: one of those can still hold a commit the linked
-// one was never given.
+// GoneFrom reports which of ids neither clone nor any store of the
+// workspace's mirror of repoID holds, as evidence that a commit clone
+// borrowed from the mirror is lost. Every store counts, retired ones too: one
+// of those can still hold a commit the linked one was never given. Other
+// workspaces' mirrors, and other clones, aren't read.
 //
 // It returns an error, and no answer, whenever it can't be certain: clone
 // doesn't borrow from this mirror, the mirror isn't healthy, or something in a

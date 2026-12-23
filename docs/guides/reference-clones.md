@@ -71,10 +71,13 @@ The command it gives moves a branch to the default branch's last fetched
 commit and leaves your files alone. A branch with unpushed commits of its own
 on top of the lost one doesn't block the fetch, and niwa doesn't mention it
 here. An `origin` ref is listed the same way when niwa can't prove its commit
-gone, with the reason: a store can't be read, or the remote takes no request
-for a commit by its id. A remote that can't be reached, or that is lost while
-niwa asks it about a ref, is a different case: the ref stays, and it's a
-warning with exit 0, since the next `niwa apply` can ask again by itself.
+gone, with the reason: a store can't be read, or the remote can be reached but
+said something other than `not our ref`, which the message quotes. A remote
+that can't be reached, or that is lost while niwa asks it about a ref, is a
+different case: the ref stays, and it's a warning with exit 0, since the next
+`niwa apply` can ask again by itself. niwa tells the two apart by asking the
+remote for its `HEAD` after an answer it doesn't know: only a remote that
+fails that too counts as unreachable.
 
 ## Turning borrowing off
 

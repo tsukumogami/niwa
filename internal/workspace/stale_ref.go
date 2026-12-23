@@ -31,11 +31,14 @@ type unreadableRef struct {
 	Commit string
 	// Dir is the worktree of a detached HEAD, and the clone otherwise.
 	Dir string
+	// PruneFrom is set for the HEAD of a worktree git calls prunable, most
+	// often because its directory is gone: the clone to prune it from.
+	PruneFrom string
 	// Why says why niwa left the ref in place. Empty for one it dropped.
 	Why string
-	// Retry marks a ref left only because nobody answered this time: the
-	// connection was lost, or time ran out. The next apply asks again, so it's
-	// a warning and never a clone that needs a person.
+	// Retry marks a ref left only because the remote couldn't be reached, or
+	// time ran out. The next apply asks again, so it's a warning and never a
+	// clone that needs a person.
 	Retry bool
 }
 
@@ -55,50 +58,71 @@ type goneFromMirror func(ctx context.Context, clone string, ids []string) (map[s
 // A ref is dropped only on two positive answers: origin refuses its commit by
 // id with "not our ref", and gone finds it in no store of the host mirror.
 // Every other outcome keeps the ref. A commit the remote still serves is
-// fetched into the clone, which makes its ref readable again. Local branches,
-// tags, the stash, HEAD and other remotes' refs are never changed.
+// fetched into the clone, whatever ref names it, which makes the ref readable
+// again. Local branches, tags, the stash, HEAD and other remotes' refs are
+// never changed.
 func clearStaleRefs(ctx context.Context, repoDir string, gone goneFromMirror) (dropped, left []unreadableRef, cleared bool) {
 	refs, err := unreadableRefs(ctx, repoDir)
 	if err != nil || len(refs) == 0 {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(ctx, staleRefLimit)
+	limited, cancel := context.WithTimeout(ctx, staleRefLimit)
 	defer cancel()
-	if _, err := boundedGit(ctx, "-C", repoDir, "ls-remote", "--quiet", "origin", "HEAD"); err != nil {
+	if !remoteReachable(limited, repoDir) {
 		return nil, nil, false
 	}
 
-	answers := map[string]remoteAnswer{}
+	// Every question comes before any verdict: a commit fetched for one ref
+	// can make another ref readable too.
+	type reply struct {
+		answer remoteAnswer
+		words  string
+	}
+	replies := map[string]reply{}
+	var ids []string
 	for _, r := range refs {
-		if !strings.HasPrefix(r.Ref, originRefs) {
+		if _, asked := replies[r.Commit]; !asked {
+			answer, words := askRemote(limited, repoDir, r.Commit)
+			replies[r.Commit] = reply{answer, words}
+			ids = append(ids, r.Commit)
+		}
+	}
+	missing, err := missingObjects(ctx, repoDir, ids)
+	if err != nil {
+		return nil, nil, false
+	}
+
+	for _, r := range refs {
+		if !missing[r.Commit] {
+			continue
+		}
+		reply := replies[r.Commit]
+		switch {
+		case reply.answer == remoteUnreachable:
+			r.Why, r.Retry = "the remote couldn't be reached to ask whether it still has the commit", true
+		case !strings.HasPrefix(r.Ref, originRefs):
 			r.Why = "it isn't a remote-tracking ref of origin, so niwa leaves it to you"
-			left = append(left, r)
-			continue
+		case reply.answer != remoteRefuses:
+			r.Why = "the remote's answer doesn't prove the commit is gone: " + reply.words
+		default:
+			// A question cut short by the time limit isn't an answer.
+			if r.Why = dropRef(limited, repoDir, r, gone); r.Why != "" {
+				r.Retry = limited.Err() != nil
+			}
 		}
-		if _, asked := answers[r.Commit]; !asked {
-			answers[r.Commit] = askRemote(ctx, repoDir, r.Commit)
-		}
-		switch answers[r.Commit] {
-		case remoteServes:
-			continue
-		case remoteUnsure:
-			r.Why, r.Retry = "the remote didn't say whether it still has the commit", true
+		if r.Why == "" {
+			dropped = append(dropped, r)
+		} else {
 			left = append(left, r)
-			continue
-		case remoteWontSay:
-			r.Why = "the remote doesn't answer for a commit by its id, so niwa can't prove the commit is gone"
-			left = append(left, r)
-			continue
 		}
-		if why := dropRef(ctx, repoDir, r, gone); why != "" {
-			// A question cut short by the time limit isn't an answer either.
-			r.Why, r.Retry = why, ctx.Err() != nil
-			left = append(left, r)
-			continue
-		}
-		dropped = append(dropped, r)
 	}
 	return dropped, left, len(left) == 0
+}
+
+// remoteReachable reports whether origin answers at all.
+func remoteReachable(ctx context.Context, repoDir string) bool {
+	_, err := boundedGit(ctx, "-C", repoDir, "ls-remote", "--quiet", "origin", "HEAD")
+	return err == nil
 }
 
 // dropRef deletes r, whose commit the remote refused, once gone says the host
@@ -125,10 +149,10 @@ func dropRef(ctx context.Context, repoDir string, r unreadableRef, gone goneFrom
 type remoteAnswer int
 
 const (
-	remoteUnsure  remoteAnswer = iota // no answer, or one that proves nothing
-	remoteServes                      // the commit was fetched
-	remoteRefuses                     // "not our ref": the remote doesn't have it
-	remoteWontSay                     // it takes no request by id, now or later
+	remoteUnreachable remoteAnswer = iota // no answer: it can't be reached, or time ran out
+	remoteServes                          // the commit was fetched
+	remoteRefuses                         // "not our ref": the remote doesn't have it
+	remoteUnclear                         // it can be reached, and said anything else
 )
 
 // askRemote asks origin for commit by id. The fetch's exit status doesn't
@@ -136,27 +160,43 @@ const (
 // commit arrived. Only the server's own refusal of this very commit counts as
 // a no, and only a commit the clone can now read counts as a yes. No ref and
 // no FETCH_HEAD is written.
-func askRemote(ctx context.Context, repoDir, commit string) remoteAnswer {
-	out, err := boundedGit(ctx, "-C", repoDir, "fetch", "--no-auto-maintenance", "--no-tags", "--no-prune", "--no-write-fetch-head",
-		"--no-recurse-submodules", "--refmap=", "origin", commit)
-	if missing, merr := missingObjects(ctx, repoDir, []string{commit}); merr != nil {
-		return remoteUnsure
-	} else if !missing[commit] {
-		return remoteServes
+//
+// Any other outcome is a lost connection or an answer niwa doesn't know, and
+// git's words don't tell those apart reliably. So niwa asks origin something
+// it can always answer: if that fails, the remote is unreachable. If it
+// works, the commit is asked for once more, in case the connection only
+// dropped for a moment, and a second odd answer is remoteUnclear, returned
+// with what git said.
+func askRemote(ctx context.Context, repoDir, commit string) (answer remoteAnswer, words string) {
+	for range 2 {
+		out, _ := boundedGit(ctx, "-C", repoDir, "fetch", "--no-auto-maintenance", "--no-tags", "--no-prune", "--no-write-fetch-head",
+			"--no-recurse-submodules", "--refmap=", "origin", commit)
+		if missing, err := missingObjects(ctx, repoDir, []string{commit}); err == nil && !missing[commit] {
+			return remoteServes, ""
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasSuffix(strings.TrimSpace(line), "upload-pack: not our ref "+commit) {
+				return remoteRefuses, ""
+			}
+		}
+		if !remoteReachable(ctx, repoDir) {
+			return remoteUnreachable, ""
+		}
+		words = gitComplaint(out)
 	}
-	if err == nil {
-		return remoteUnsure
-	}
+	return remoteUnclear, words
+}
+
+// gitComplaint is the first error line of what git printed, made safe to
+// show, or words saying there was none.
+func gitComplaint(out string) string {
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasSuffix(line, "upload-pack: not our ref "+commit) {
-			return remoteRefuses
-		}
-		if strings.HasSuffix(line, "Server does not allow request for unadvertised object "+commit) {
-			return remoteWontSay
+		if strings.HasPrefix(line, "fatal: ") || strings.HasPrefix(line, "error: ") {
+			return mirror.CleanText(line)
 		}
 	}
-	return remoteUnsure
+	return "git printed no error"
 }
 
 // unreadableRefs lists the refs of repoDir, and the detached HEADs of its
@@ -185,6 +225,8 @@ func unreadableRefs(ctx context.Context, repoDir string) ([]unreadableRef, error
 			head = v
 		} else if line == "detached" {
 			all = append(all, unreadableRef{Commit: head, Ref: "HEAD", Dir: dir})
+		} else if n := len(all) - 1; strings.HasPrefix(line, "prunable") && n >= 0 && all[n].Ref == "HEAD" && all[n].Dir == dir {
+			all[n].PruneFrom = repoDir
 		}
 	}
 
@@ -273,8 +315,13 @@ func (e *FetchBlockedError) Error() string {
 	for _, c := range e.clones {
 		fmt.Fprintf(&b, "\n  %s in %s was not fetched:", c.Repo, c.Dir)
 		for _, r := range c.Refs {
-			fmt.Fprintf(&b, "\n    %s names commit %s, which can't be read; %s\n      to clear it: %s",
-				r.Ref, r.Commit, r.Why, r.remedy(c.DefaultBranch))
+			clear := "to clear it"
+			if strings.HasPrefix(r.Ref, originRefs) {
+				// Kept for want of proof: the commit may still turn up.
+				clear = "to clear it, if you don't need that commit"
+			}
+			fmt.Fprintf(&b, "\n    %s names commit %s, which can't be read; %s\n      %s: %s",
+				r.Ref, r.Commit, r.Why, clear, r.remedy(c.DefaultBranch))
 		}
 	}
 	return b.String()
@@ -290,6 +337,8 @@ func (r unreadableRef) remedy(defaultBranch string) string {
 	}
 	git := "git -C " + shellQuotePath(r.Dir)
 	switch {
+	case r.PruneFrom != "":
+		return "git -C " + shellQuotePath(r.PruneFrom) + " worktree prune, which forgets the worktree at " + shellQuotePath(r.Dir)
 	case r.Ref == "HEAD":
 		return git + " update-ref --no-deref HEAD " + originRefs + defaultBranch
 	case strings.HasPrefix(r.Ref, "refs/heads/"):
