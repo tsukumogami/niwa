@@ -70,7 +70,8 @@ Every error is a `*niwa.Error`. Its `Reason` is the reason value
 | `failed` | anything else, an ended context included |
 
 A workspace that is registered but can't be read isn't an error. It is in
-`Workspaces` with a `State` that says what is wrong.
+`Workspaces` with a `State` that says what is wrong. One whose path holds
+control characters is left out, as the command leaves it out.
 
 The library never writes to your program's standard output or standard error
 and never ends the process. A warning the command prints to standard error
@@ -122,7 +123,8 @@ each file to its definition.
 
 A check that can't do its work says so in one line,
 `<check>: did not run: <reason>`, and the reason is `no-earlier-release`,
-`release-unfetchable`, `tool-missing` or `no-pty`. With `CI` set that is a
+`release-unfetchable`, `tool-missing` or `no-pty`. No check gives the last two
+yet. With `CI` set that is a
 failure, unless `compat/did-not-run.txt` declares the check with that reason.
 Until a release holds `compat/consumer`, the compatibility check prints
 `compat-last-release: did not run: no-earlier-release`, which is declared.

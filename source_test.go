@@ -50,6 +50,10 @@ func processWide(f *ast.File) []string {
 			if n.Path.Value == `"os"` && n.Name != nil {
 				found = append(found, "os under another name")
 			}
+			// Its default logger prints to standard error.
+			if n.Path.Value == `"log"` {
+				found = append(found, "log")
+			}
 		case *ast.BasicLit:
 			if s, err := strconv.Unquote(n.Value); n.Kind == token.STRING && err == nil && strings.Contains(s, "NIWA_BIN") {
 				found = append(found, "NIWA_BIN")
@@ -74,11 +78,11 @@ func TestTheLibraryLeavesTheProcessAlone(t *testing.T) {
 			}
 		}
 	}
-	const planted = "package p\n\nimport \"os\"\n\nfunc f() {\n\tprint(os.Stdout, os.Stderr, os.Getenv(\"NIWA_BIN\"))\n\tos.Executable()\n\tos.Exit(1)\n}\n"
+	const planted = "package p\n\nimport (\n\t\"log\"\n\t\"os\"\n)\n\nfunc f() {\n\tprint(os.Stdout, os.Stderr, os.Getenv(\"NIWA_BIN\"))\n\tos.Executable()\n\tos.Exit(1)\n\tlog.Print()\n}\n"
 	f, err := parser.ParseFile(token.NewFileSet(), "planted.go", planted, 0)
 	must(t, err)
-	if got := processWide(f); len(got) != 5 {
-		t.Errorf("in a file that names all five, the test finds %v", got)
+	if got := processWide(f); len(got) != 6 {
+		t.Errorf("in a file that names all six, the test finds %v", got)
 	}
 }
 

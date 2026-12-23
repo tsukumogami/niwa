@@ -123,9 +123,7 @@ const lsofScript = `#!/bin/sh
 printf 'p%d\000R%d\000\nfcwd\000n/\000\n' $$ $PPID
 `
 
-// writePrograms puts the fixture's claude and lsof in its bin directory. The
-// listing names both sessions of Root and shows only the running one with a
-// process.
+// writePrograms puts the fixture's claude and lsof in its bin directory.
 func (w *Workspace) writePrograms(t testing.TB) {
 	t.Helper()
 	write(t, filepath.Join(w.bin(), "claude"), claudeScript, 0o755)
@@ -134,14 +132,12 @@ func (w *Workspace) writePrograms(t testing.TB) {
 
 func (w *Workspace) bin() string { return filepath.Join(filepath.Dir(w.Home), "bin") }
 
-// writeListing writes what the fixture's claude lists.
+// writeListing writes what the fixture's claude lists: every session, with a
+// process for the running one only.
 func (w *Workspace) writeListing(t testing.TB) {
 	t.Helper()
 	rows := []map[string]any{}
 	for _, s := range []Session{w.Running, w.Stopped, w.OtherSession} {
-		if s.ID == "" {
-			continue
-		}
 		row := map[string]any{"id": s.ID[:8], "sessionId": s.ID, "cwd": s.Dir}
 		if s.ID == w.Running.ID {
 			row["pid"], row["status"] = noPID, "busy"

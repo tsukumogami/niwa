@@ -18,7 +18,7 @@ var DispatchLaunchSpec = func(ag agent.Agent) (agentplan.LaunchSpec, bool) {
 }
 
 // HomeDir returns the developer's home directory, or "" when it cannot be
-// resolved. Every caller here treats "" as "no session records", which is the
+// resolved. Every caller treats "" as "no session records", which is the
 // same fail-safe the jobs-directory resolution has always taken: without a home
 // there is no evidence either way, and a reader with no evidence must not
 // answer.

@@ -15,7 +15,7 @@ import (
 //
 // Everything here is Claude Code's own harness surface rather than a
 // general-purpose reader, and its consumers are the paths that are Claude
-// Code's by declaration:
+// Code's by declaration, all but the last in internal/cli:
 //   - the SessionStart guard (instance_from_hook.go) keys on Template == "bg"
 //     to confirm a dispatched background worker. Ephemeral-session provisioning
 //     rides that hook, and the capability is declared unavailable for every
@@ -30,13 +30,13 @@ import (
 //
 // The dispatch capture path no longer reads this file. Correlating a launched
 // worker to its instance is one behavior for whichever agent was launched, so
-// it moved to session_records.go, which is driven by the agent's own
-// declaration of where its records sit and what shape they are.
+// it moved to internal/cli's session_records.go, which is driven by the
+// agent's own declaration of where its records sit and what shape they are.
 //
-// The reaper's liveness rule (sessionLive) keys on the job ENTRY existing, not
-// on any field inside it, so no field here feeds liveness (DESIGN Decision 6).
-// Which agents that rule applies to is decided before it is called, from the
-// agent recorded on the session mapping.
+// The reaper's liveness rule (sessionLive in internal/cli) keys on the job
+// ENTRY existing, not on any field inside it, so no field here feeds liveness
+// (DESIGN Decision 6). Which agents that rule applies to is decided before it
+// is called, from the agent recorded on the session mapping.
 //
 // The type, its lenient read and the liveness rule live in internal/jobstate
 // and internal/removal, where the removal rule's liveness reading uses them;
@@ -48,18 +48,19 @@ type JobState = jobstate.State
 
 // ObservedAgent is the agent the session watcher reads liveness for. Dispatch
 // hands the watcher only sessions it launched through Claude Code's launch
-// description (watchDispatchedSession), so every watched session is that
-// agent's, read through the same liveness rule the reaper uses.
+// description (watchDispatchedSession in internal/cli), so every watched
+// session is that agent's, read through the same liveness rule the reaper
+// uses.
 const ObservedAgent = string(agent.AgentClaude)
 
 // JobEntryGone reports whether jobsDir positively lists no job entry for
-// sessionID, for the worktree sweep's job-keyed rule (reap_worktrees.go). It
-// looks where readJobState looks, at each directory whose name is a prefix of
-// the id, and an entry recorded for another session is not this one's. Unlike
-// sessionLive it tells "gone" from "can't tell": a jobs directory that is
-// unset, missing or can't be read, and an entry whose state can't be read,
-// are never gone, since the worktree would be removed on exactly the evidence
-// that couldn't be checked.
+// sessionID, for the worktree sweep's job-keyed rule (reap_worktrees.go in
+// internal/cli). It looks where that package's readJobState looks, at each
+// directory whose name is a prefix of the id, and an entry recorded for
+// another session is not this one's. Unlike sessionLive it tells "gone" from
+// "can't tell": a jobs directory that is unset, missing or can't be read, and
+// an entry whose state can't be read, are never gone, since the worktree would
+// be removed on exactly the evidence that couldn't be checked.
 func JobEntryGone(jobsDir, sessionID string) bool {
 	if jobsDir == "" {
 		return false
@@ -91,8 +92,9 @@ func DecodeJobState(path string) (JobState, bool) {
 // read. A package variable so tests can check the ownership refusal.
 var JobStateOwnerUID = os.Getuid
 
-// ReadJobStateFileChecked is readJobStateChecked returning the raw file as
-// well, for readers of fields JobState doesn't carry.
+// ReadJobStateFileChecked reads sessionID's job entry under jobsDir and
+// refuses a file its owner or its form makes unsafe to trust. It returns the
+// raw file too, for readers of fields JobState doesn't carry.
 func ReadJobStateFileChecked(jobsDir, sessionID string) (JobState, []byte, error) {
 	entry, err := jobstate.ReadChecked(jobsDir, sessionID, JobStateOwnerUID())
 	if err != nil {

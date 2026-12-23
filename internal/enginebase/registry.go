@@ -12,9 +12,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/filelock"
 )
 
-// Refusal is a refusal from workspace list or workspace check: its
-// reason word, niwa-written detail, and for not-workspace-root the root of
-// the workspace the folder is inside.
+// Refusal is an engine's refusal: its reason word, niwa-written detail, and
+// for not-workspace-root, which workspace check gives, the root of the
+// workspace the folder is inside.
 type Refusal struct {
 	Reason string
 	Detail string
@@ -23,13 +23,15 @@ type Refusal struct {
 
 func (e *Refusal) Error() string { return "niwa: error: " + e.Detail }
 
-// RefusalReason is the word emitRefusalIfJSON puts in the document.
+// RefusalReason is the word the command package puts in the refusal document
+// (emitRefusalIfJSON).
 func (e *Refusal) RefusalReason() string { return e.Reason }
 
 // RefusalRoot is the document's root member; empty for every reason but
 // not-workspace-root.
 func (e *Refusal) RefusalRoot() string { return e.Root }
 
+// Refuse is a *Refusal with the reason word and the formatted detail.
 func Refuse(reason, format string, args ...any) error {
 	return &Refusal{Reason: reason, Detail: fmt.Sprintf(format, args...)}
 }

@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
-	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/scrub"
 )
 
@@ -37,7 +36,3 @@ func Message(err error) string {
 	}
 	return Text(err.Error())
 }
-
-// ValidSessionID reports whether id has the form of a session id, a lowercase
-// UUID, so no id can name a path outside the store it is looked up in.
-func ValidSessionID(id string) bool { return jobstate.ValidSessionID(id) }

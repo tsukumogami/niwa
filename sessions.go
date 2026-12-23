@@ -66,8 +66,9 @@ type Session struct {
 	SessionRole  string // pr-reviewer for a review niwa watch started, else none
 
 	// Held is true while the session is set aside until a person answers.
-	// The three fields after it describe the hold; HoldUnreadable is true
-	// when its record can't be read, and the other two are then empty.
+	// The three fields after it describe the hold. HoldUnreadable is true
+	// when the record of holds can't be read: niwa can't say then that the
+	// session isn't held, so Held is true and the other two are empty.
 	Held           bool
 	HoldReason     string
 	HeldAt         time.Time
