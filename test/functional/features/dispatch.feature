@@ -117,7 +117,7 @@ Feature: niwa dispatch: provision, rollback, and reaper reclamation
     Then the dispatch was refused at authority resolution with '--permission-mode "bypassPermissions" isn't within the dispatcher's own permission mode, and a worker's never goes past it: dispatch '
     When I dispatch with "" from inside the first dispatch instance
     Then the exit code is 0
-    And the error output contains "the worker launches with --permission-mode auto, not in bypassPermissions from [global].dispatch_permission_mode"
+    And the error output contains "the worker launches with --permission-mode auto, not in bypassPermissions from [global] dispatch_permission_mode"
     And the launched claude was invoked with "--permission-mode auto"
     And the launched claude was not invoked with "bypassPermissions"
 

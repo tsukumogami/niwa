@@ -26,7 +26,10 @@ const (
 	outerChatPID    = 500_000_005 // a claude process further up, when there is one
 	chatSession     = "c1c1c1c1-2222-4222-8222-c1c1c1c1c1c1"
 	outerSession    = "d2d2d2d2-3333-4333-8333-d2d2d2d2d2d2"
+	ptyHostPID      = 500_000_006 // the process Claude Code hosts a background session in
+	daemonPID       = 500_000_007 // its daemon, the parent of every such host
 	chatJob         = "abcd1234"
+	outerJob        = "beef5678"
 	otherDispatchID = "22222222-3333-4444-8555-666666666666"
 )
 
@@ -99,7 +102,16 @@ func (w *chatWorld) change(pid int, edit func(*callerplace.ProcInfo)) {
 func (w *chatWorld) under(kind, cwd string) {
 	w.change(terminalPID, func(p *callerplace.ProcInfo) { p.PPid = outerChatPID })
 	w.tree[outerChatPID] = callerplace.ProcInfo{PPid: loginPID, Start: 20, Argv0: "claude", Comm: "claude"}
-	w.record(outerChatPID, outerSession, kind, cwd, "")
+	w.record(outerChatPID, outerSession, kind, cwd, outerJob)
+}
+
+// background makes the calling chat a background session, in the processes
+// Claude Code runs one in: a host and its daemon, neither with a record.
+func (w *chatWorld) background(cwd string) {
+	w.record(chatPID, chatSession, "bg", cwd, chatJob)
+	w.change(chatPID, func(p *callerplace.ProcInfo) { p.PPid = ptyHostPID })
+	w.tree[ptyHostPID] = callerplace.ProcInfo{PPid: daemonPID, Start: 30, Argv0: "claude", Comm: "claude"}
+	w.tree[daemonPID] = callerplace.ProcInfo{PPid: loginPID, Start: 25, Argv0: "claude", Comm: "claude"}
 }
 
 // dispatched installs an instance a dispatch made, recorded in auto.
@@ -164,6 +176,106 @@ func TestDispatchModeCap_UndispatchedChatIsNotCapped(t *testing.T) {
 	}
 }
 
+// noLimitLines is the lines dispatch printed for a chat it can't place.
+func noLimitLines(stderr string) []string {
+	var out []string
+	for _, l := range strings.Split(stderr, "\n") {
+		if strings.HasPrefix(l, "niwa dispatch: no limit was applied") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// A background chat with no sign of a dispatch gets what it got before the
+// cap, from the setting and from the flag, and one line says no limit applied.
+func TestDispatchModeCap_UnplacedChatIsNotCapped(t *testing.T) {
+	for name, setup := range map[string]func(w *chatWorld){
+		"a background session": func(w *chatWorld) { w.background(w.root) },
+		"a resumed one, which has its own job directory set": func(w *chatWorld) {
+			w.background(w.root)
+			for _, pid := range []int{chatPID, ptyHostPID} {
+				w.change(pid, func(p *callerplace.ProcInfo) { p.EnvNames = append(p.EnvNames, "CLAUDE_JOB_DIR") })
+			}
+		},
+		"one whose daemon an agent session happened to start": func(w *chatWorld) {
+			w.background(w.root)
+			w.change(daemonPID, func(p *callerplace.ProcInfo) { p.EnvNames = append(p.EnvNames, "CLAUDECODE") })
+		},
+		"one beside another session's dispatch": func(w *chatWorld) {
+			w.background(w.root)
+			checkMapping(w.t, w.root, callerSessionID, w.dispatched(w.root), workspace.MappingOriginDispatch, parentDispatchID)
+		},
+		"an interactive chat under a background session": func(w *chatWorld) {
+			w.under("bg", w.root)
+		},
+	} {
+		for _, flag := range []string{"", "acceptEdits"} {
+			t.Run(name+"/"+flag, func(t *testing.T) {
+				w := newChatWorld(t)
+				setup(w)
+				want := "bypassPermissions"
+				if flag != "" {
+					dispatchPermissionMode, want = flag, flag
+				}
+				mode, stderr := w.dispatch()
+				if mode != want || len(capLines(stderr)) != 0 {
+					t.Errorf("the worker launched in %q, want %q as before the cap\n%s", mode, want, stderr)
+				}
+				lines := noLimitLines(stderr)
+				if len(lines) != 1 {
+					t.Fatalf("%d lines say no limit applied, want one\n%s", len(lines), stderr)
+				}
+				requireAll(t, lines[0], "background session", "nothing records which session started it")
+			})
+		}
+	}
+}
+
+// A dispatched session, recorded in auto, can't pass for an unplaced chat:
+// not by clearing or changing its variables, not from another folder, and not
+// with a new session id. What names it is its own process's session record.
+func TestDispatchModeCap_DispatchedSessionCantLoseItsLimit(t *testing.T) {
+	vars := map[string]func(t *testing.T){
+		"variables kept":                   func(t *testing.T) {},
+		"session variable cleared":         func(t *testing.T) { t.Setenv("CLAUDE_CODE_SESSION_ID", "") },
+		"session variable changed":         func(t *testing.T) { t.Setenv("CLAUDE_CODE_SESSION_ID", outerSession) },
+		"markers cleared, session kept":    func(t *testing.T) { t.Setenv("CLAUDECODE", ""); t.Setenv("CLAUDE_CODE_ENTRYPOINT", "") },
+		"every variable cleared":           plainTerminalEnv,
+		"another session's caller key set": func(t *testing.T) { t.Setenv(config.CallerKeyEnv, strings.Repeat("a", 64)) },
+	}
+	folders := map[string]func(w *chatWorld) string{
+		"the workspace root":   func(w *chatWorld) string { return w.root },
+		"another instance":     func(w *chatWorld) string { return installedInstance(w.t, w.root, "test-ws-mine", "") },
+		"outside its instance": func(w *chatWorld) string { return filepath.Join(w.root, ".niwa") },
+	}
+	sessions := map[string]string{"same id": chatSession, "new id": chatJob + "-1111-4111-8111-e1e1e1e1e1e1"}
+	for vname, clear := range vars {
+		for fname, folder := range folders {
+			for sname, mapped := range sessions {
+				t.Run(vname+"/"+fname+"/"+sname, func(t *testing.T) {
+					w := newChatWorld(t)
+					inst := w.dispatched(w.root)
+					checkMapping(t, w.root, mapped, inst, workspace.MappingOriginDispatch, parentDispatchID)
+					// Its recorded folder has moved out of the instance too, so
+					// only the mapping and the launch record tie it to one.
+					w.background(w.root)
+					agentAncestor(t)
+					clear(t)
+					chdir(t, folder(w))
+					mode, stderr := w.dispatch()
+					if mode != "auto" && mode != "default" && mode != "plan" {
+						t.Errorf("the worker launched in %q\n%s", mode, stderr)
+					}
+					if len(noLimitLines(stderr)) != 0 || len(capLines(stderr)) == 0 {
+						t.Errorf("want the limit named, not lifted\n%s", stderr)
+					}
+				})
+			}
+		}
+	}
+}
+
 // Anything that might be a dispatched session, or a chat one started, counts
 // as default. Each case changes one thing about the chat above.
 func TestDispatchModeCap_UnprovenCallerIsDefault(t *testing.T) {
@@ -202,9 +314,22 @@ func TestDispatchModeCap_UnprovenCallerIsDefault(t *testing.T) {
 		{"a dispatched session is above it", func(w *chatWorld) {
 			w.under("interactive", w.dispatched(w.root))
 		}, "it runs in an instance niwa dispatch made"},
-		{"a background session is above it", func(w *chatWorld) {
-			w.under("bg", w.root)
-		}, "background session"},
+		{"a dispatched background session is above it", func(w *chatWorld) {
+			w.under("bg", w.dispatched(w.root))
+		}, "it runs in an instance niwa dispatch made"},
+		{"it is a background session running in a dispatched instance", func(w *chatWorld) {
+			w.background(w.dispatched(w.root))
+		}, "it runs in an instance niwa dispatch made"},
+		{"it is a background session started with an agent session's variables", func(w *chatWorld) {
+			w.background(w.root)
+			w.change(chatPID, func(p *callerplace.ProcInfo) { p.EnvNames = append(p.EnvNames, "CLAUDE_CODE_SESSION_ID") })
+		}, "it was started from inside another agent session"},
+		{"a dispatched session is above a background session's host", func(w *chatWorld) {
+			w.background(w.root)
+			w.change(daemonPID, func(p *callerplace.ProcInfo) { p.PPid = outerChatPID })
+			w.tree[outerChatPID] = callerplace.ProcInfo{PPid: loginPID, Start: 20, Argv0: "claude", Comm: "claude"}
+			w.record(outerChatPID, outerSession, "interactive", w.dispatched(w.root), "")
+		}, "it runs in an instance niwa dispatch made"},
 		{"the terminal it runs in was opened by an agent session that is gone", func(w *chatWorld) {
 			w.change(terminalPID, func(p *callerplace.ProcInfo) { p.EnvNames = append(p.EnvNames, "CLAUDECODE") })
 		}, "it was started from inside another agent session"},
@@ -233,10 +358,12 @@ func TestDispatchModeCap_UnprovenCallerIsDefault(t *testing.T) {
 		{"it names another session in its variable", func(w *chatWorld) { w.t.Setenv("CLAUDE_CODE_SESSION_ID", outerSession) }, "name different sessions"},
 		{"its environment says it was dispatched", func(w *chatWorld) { w.t.Setenv(config.DispatchModeEnv, "auto") }, config.DispatchModeEnv + " is set"},
 
-		// What can't be told apart from a chat a dispatched session started.
-		{"it is a background session nobody dispatched", func(w *chatWorld) {
-			w.record(chatPID, chatSession, "bg", w.root, chatJob)
-		}, "background session"},
+		{"its record is of a kind that isn't a chat", func(w *chatWorld) {
+			w.record(chatPID, chatSession, "print", w.root, chatJob)
+		}, "doesn't record as a chat"},
+		{"it is a background session with no job id", func(w *chatWorld) {
+			w.record(chatPID, chatSession, "bg", w.root, "")
+		}, "doesn't record as a chat"},
 
 		// A store that can't be read may name it.
 		{"a launch record can't be read", func(w *chatWorld) {
@@ -337,9 +464,9 @@ func TestLaunchPermission_AutoAndDontAskReachTheGate(t *testing.T) {
 	}
 }
 
-// The deny itself: a release this session doesn't hold asks a person while the launch record
-// holds a prompting mode, and is denied once it holds auto or dontAsk, even
-// though the session now runs in default.
+// The deny itself: a release this session doesn't hold asks a person while
+// the launch record holds a prompting mode, and is denied once it holds auto
+// or dontAsk, even though the session now runs in default.
 func TestGateHook_AskIsDeniedAfterAnAutoLaunch(t *testing.T) {
 	gateTestEnv(t)
 	w, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)

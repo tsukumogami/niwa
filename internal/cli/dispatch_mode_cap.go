@@ -114,7 +114,12 @@ func (d dispatcherMode) describe() string {
 
 // modeCap is every dispatcher a dispatch's permission mode is held to. The
 // zero value, or nil, is a dispatch with none, which nothing here changes.
-type modeCap struct{ dispatchers []dispatcherMode }
+type modeCap struct {
+	dispatchers []dispatcherMode
+	// unplaced is why niwa can't say who started the calling session, when
+	// nothing about it points to a dispatch. It limits nothing.
+	unplaced string
+}
 
 // permits reports whether every dispatcher's mode has mode within it.
 func (c *modeCap) permits(mode string) bool {
@@ -197,7 +202,11 @@ func (c *modeCap) refuseWider(explicit string, ag agent.Agent, flags agentplan.L
 // what it would have been and why, and permissionSourceNone, so the line for
 // the setting it replaces isn't printed too. With no mode from any source the
 // worker would start in the agent's default, and that is compared as one.
+// When no limit applies because niwa can't place the caller, one line says so.
 func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, flags agentplan.LaunchFlags, cfgPath string) (string, permissionSource) {
+	if c != nil && c.unplaced != "" && len(c.dispatchers) == 0 {
+		fmt.Fprintf(warn, "niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: %s\n", c.unplaced)
+	}
 	if c == nil || !takesClaudeModes(flags) || c.permits(mode) {
 		return mode, source
 	}
@@ -225,8 +234,8 @@ func (c *modeCap) narrow(warn io.Writer, mode string, source permissionSource, f
 // dispatcherModes finds the modes this dispatch is held to, from the same
 // dispatchers cap names: the dispatch of the instance it runs in or anchors
 // to, and the calling session's own. No cap is no dispatcher, and so is an
-// agent session with proof that no dispatch started it (undispatchedCaller).
-// Every other caller niwa can't verify has an unknown mode.
+// agent session that shows no sign of one (placeUnkeyedCaller). Every other
+// caller niwa can't verify has an unknown mode.
 func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.DispatcherCap, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *modeCap {
 	if cap == nil {
 		return nil
@@ -251,8 +260,10 @@ func dispatcherModes(grants grantResolver, caller callerSession, cap *authority.
 			wayOut:  dispatchUnattendedRoute,
 		})
 	default:
-		if why := undispatchedCaller(grants.root, caller); why != "" {
-			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: why})
+		origin := placeUnkeyedCaller(grants.root, caller)
+		c.unplaced = origin.unplaced
+		if origin.unknown != "" {
+			c.dispatchers = append(c.dispatchers, dispatcherMode{unknown: origin.unknown})
 		}
 	}
 	return c
