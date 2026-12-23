@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Every niwa package sits under internal/, and the four answers a program
   outside niwa wants (sessions and launch records, the removal verdict, a
@@ -10,14 +10,43 @@ problem: |
   with what an earlier release shipped. The first export has to move those
   answers behind importable packages without a second implementation, and add
   two checks niwa's pipeline has no shape for today.
+decision: |
+  niwa exports two packages and promises compatibility for exactly those
+  import paths while the module stays at version 0: the module root, with
+  six calls (sessions listing, launch records, removal verdict, session
+  authority, instance lock, caller standing), and formats, with readers and
+  JSON Schema definitions for the session-state file, the session mapping
+  and the lineage entry. The engines behind the commands move from
+  internal/cli into cobra-free internal packages that both the commands and
+  the exported calls use, so the two can't drift. A compatibility check
+  builds the outside program as it stood at the last release against the
+  change and compares a per-platform listing of exported names, with a
+  ledger for declared breaks that the release notes must carry; a format
+  check validates what niwa writes against the published definition of its
+  version. A check that can't run says so through one helper and fails in
+  CI unless that case is declared.
+rationale: |
+  Naming two packages keeps the promise small enough to hold at version 0
+  and lets internal packages keep changing; exporting the lower packages or
+  promising the whole module would freeze code no caller asked for. Moving
+  the engines rather than wrapping the commands gives one implementation,
+  which is what makes "same answers as the command" checkable. Building the
+  last release's consumer catches a rename even when the pull request edits
+  the consumer to match, and the name listing catches what a build can't
+  see, while leaving added fields and functions free. Schema files are
+  readable by programs in any language and can be frozen byte for byte once
+  released. Explicit arguments, with the lock and the standing reading the
+  process themselves, mean a host can narrow what the library works out but
+  can't widen it.
 upstream: docs/prds/PRD-niwa-session-export.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: niwa-session-export
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
