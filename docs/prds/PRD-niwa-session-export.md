@@ -14,7 +14,8 @@ goals: |
   their compiled program is refused unless declared, every release checks the
   published file formats against their definitions, and the commands behave as
   they did.
-upstream: docs/briefs/BRIEF-niwa-session-export.md
+absorbed:
+  - docs/briefs/BRIEF-niwa-session-export.md
 ---
 
 # PRD: niwa-session-export
@@ -22,6 +23,43 @@ upstream: docs/briefs/BRIEF-niwa-session-export.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-niwa-session-export](docs/briefs/BRIEF-niwa-session-export.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a Go program that isn't niwa can't get what niwa's
+commands know without paying for it: running the binary costs a process per
+question and can't hold the instance lock, and reading niwa's files means
+copying niwa's reading rules, since every package is internal, with no check
+that tells the copy when it broke. niwa promises nothing about its Go code and
+compares nothing it writes with what it said it writes. This document's Problem
+Statement states that in full, with the two format breaks that were handled by
+hand.
+
+The outcome asked for is that a program's author requires niwa's module and,
+with no niwa binary run, gets the answers the matching commands give, plus the
+lock the commands take; that the library works out the caller's standing
+itself, so a value passed in only narrows it; that the author upgrades niwa
+without reading its diff, because a breaking change is refused unless declared
+and the published file formats are checked against their definitions at every
+release, reader before writer; and that a person who only uses the commands
+notices nothing. That's this document's Goals.
+
+The journeys (a tool author reading a workspace from their own program, the
+same program meeting a niwa command on one instance, a program an agent runs
+claiming its caller is a person, a contributor renaming an exported function,
+and a contributor changing a published file format) are User Stories 1 to 5,
+with the documentation a caller reads added as the sixth.
+
+The boundary held the feature to reading and locking: the first packages a
+program outside the repository can import, the promise and its check, the
+published formats and their check, what a caller supplies, the caller's
+standing, the documentation, and every command printing what it printed. Held
+sessions, registering a session from a host program, launching or resuming
+through the library, programs in other languages, the resume table,
+configuration and settings, other machines and older toolchains were out. The
+Requirements and Out of Scope carry that line.
 
 ## Problem Statement
 
@@ -901,8 +939,8 @@ compatible" a question nobody has to judge.
 **The check proves the reader in the same release, not an earlier one.** The
 alternative was to require the reader in a release before the writer, as niwa
 did once by hand. That protects a machine running two niwa releases, and it
-would make every format change take two releases by rule. The brief's
-acceptance case passes within one change, so the check holds that order and
+would make every format change take two releases by rule. The contributor's
+case in User Story 5 passes within one change, so the check holds that order and
 the release notes keep carrying the upgrade order when two releases share a
 machine.
 
