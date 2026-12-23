@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -371,6 +372,38 @@ func TestObserverUnstickLeavesAStoppedSessionDown(t *testing.T) {
 	})
 }
 
+// The watcher runs with the shared check: a configuration without it reads
+// every stopped session as free to act on.
+func TestTheObserverIsGivenTheStopCheck(t *testing.T) {
+	rf := newRetaskFixture(t, stoppedWorker)
+	standingNote(t, rf)
+	cfg := observerConfig(rf.home, "", io.Discard)
+	if cfg.StopStanding == nil {
+		t.Fatal("the watcher has no check of a niwa stop")
+	}
+	if got := cfg.StopStanding(unstickMarker(rf), time.Now()); got != observe.WhyStoppedOnPurpose {
+		t.Errorf("StopStanding = %q, want %s", got, observe.WhyStoppedOnPurpose)
+	}
+}
+
+// The observer's marker names the id a session was dispatched under. One its
+// agent resumed under a new id has its turns there, so a person's turn under
+// the new id releases the stop, and a stop with none still stands.
+func TestObserverStopStandingFollowsANewID(t *testing.T) {
+	rf := newRetaskFixture(t, resumedRetaskSetup(t))
+	at := time.Now().UTC().Add(-time.Minute)
+	rf.writeStopNote(t, workspace.StopNote{SessionID: resumeTestSessionID, PriorClass: stopPriorIdle, By: workspace.StopNoteByNiwaStop, WrittenAt: at})
+	p := sessionattach.TranscriptPath(rf.home, rf.instancePath(), retaskResumedSID)
+	writeTestFile(t, p, labelledTurn(at.Add(-time.Hour), "human"))
+	if got := observerStopStanding(unstickMarker(rf), time.Now()); got != observe.WhyStoppedOnPurpose {
+		t.Errorf("with no turn since the stop: %q, want %s", got, observe.WhyStoppedOnPurpose)
+	}
+	appendFile(t, p, labelledTurn(at.Add(time.Second), "human"))
+	if got := observerStopStanding(unstickMarker(rf), time.Now()); got != "" {
+		t.Errorf("after a person's turn under the new id: %q, want none", got)
+	}
+}
+
 // niwa watch defers a continuation of a review somebody stopped and opened
 // again without a turn. A note there before the core runs stops nothing; one
 // that lands during the head fetch, which follows the core's own stop, still
@@ -424,6 +457,33 @@ func TestAuthorityChangeLeavesItsNoticePendingOnAStop(t *testing.T) {
 	}
 	if noticed(t, rf) != 1 {
 		t.Error("niwa retask's wake didn't carry the notice")
+	}
+}
+
+// A pending notice says a stop is why, in both forms, by the core's own word.
+func TestAPendingNoticeNamesTheStop(t *testing.T) {
+	for _, word := range []string{retaskStoppedOnPurpose, retaskReleaseUnknown, retaskStopNoteUnreadable} {
+		t.Run(word, func(t *testing.T) {
+			f := newChangeFixture(t)
+			f.setWake(t, workerRefuse(verbRetask, modeTestSession, word, "niwa stop stopped it"))
+			out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+			if code := exitCode(t, err); code != clidoc.ExitNoticePending {
+				t.Fatalf("exit %d (%v), want %d", code, err, clidoc.ExitNoticePending)
+			}
+			if out != "added close-issue\nnotice pending: "+word+"\n" {
+				t.Errorf("output = %q", out)
+			}
+			if msg := err.Error(); !strings.Contains(msg, "("+word+"): niwa stop stopped it") {
+				t.Errorf("message = %q", msg)
+			}
+
+			f = newChangeFixture(t)
+			f.setWake(t, workerRefuse(verbRetask, modeTestSession, word, "niwa stop stopped it"))
+			out, _, _ = runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root, "--json")
+			if !strings.Contains(out, `"notice":{"state":"pending","reason":"`+word+`"}`) {
+				t.Errorf("document = %s", out)
+			}
+		})
 	}
 }
 

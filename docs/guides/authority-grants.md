@@ -1872,10 +1872,13 @@ naming its roles, the authorities it holds now, its level and each change.
 couldn't be told now, and the change stands all the same. The word is the
 retask state word that kept it from being told: `busy` for a worker in the
 middle of a turn, `held-for-person` for one holding for a person, or any
-other word `niwa retask` refuses with. Nothing is stopped that a retask
-wouldn't stop, and `niwa authority check` answers from the new authority at
-once. Under `--json` the document's `notice` carries `state` `pending` and the
-word as `reason`.
+other word `niwa retask` refuses with. A session `niwa stop` stopped stays
+down, and the word is `stopped-on-purpose`, or `release-unknown` or
+`stop-note-unreadable` when niwa can't tell whether the stop still stands
+([what a niwa stop holds](session-watcher.md#what-a-niwa-stop-holds)).
+Nothing is stopped that a retask wouldn't stop, and `niwa authority check`
+answers from the new authority at once. Under `--json` the document's `notice`
+carries `state` `pending` and the word as `reason`.
 
 A change whose notice is pending exits 9, not 0, so a program can tell a
 change that stands but wasn't told from one that was (0) and from a refusal

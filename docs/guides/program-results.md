@@ -1906,10 +1906,14 @@ standard output (no refusal follows it). The session's next wake, by `niwa
 retask`, a `niwa watch` or observer wake, `niwa resume` or a later change,
 carries the notice. The `reason` is one of the
 retask words above (`busy`, `held-for-person`, `job-entry-gone` and the
-rest). A session not dispatched refuses with `not-dispatched`, an unknown
-target with `unknown-target`, and a missing `--session` or `--add`, an
-unknown authority name, a `--reason` over 200 characters or holding a control
-or format character, and a flag error with `usage`.
+rest), or, for a session `niwa stop` stopped or may have stopped, which the
+change leaves down, `stopped-on-purpose`, `release-unknown` or
+`stop-note-unreadable` ([what a niwa stop
+holds](session-watcher.md#what-a-niwa-stop-holds)). A session not dispatched
+refuses with `not-dispatched`, an unknown target with `unknown-target`, and a
+missing `--session` or `--add`, an unknown authority name, a `--reason` over
+200 characters or holding a control or format character, and a flag error with
+`usage`.
 
 ### niwa.kept.clear/v1
 
@@ -2725,8 +2729,8 @@ refusals that no later pass clears on its own, each held and alerted. A
 directory, so its turn is saved for its next start. The words in the table
 never appear in a `niwa.refusal/v1` document. `niwa wake status` shows the
 same word, and for `switch-off`, `running`, `running-overdue`, `kept-up`,
-`kept-up-overdue`, `quiet-period`, `stopped-on-purpose`, `release-unknown`, `wake-limit`,
-`unit-over`, `head-moved`, `pull-closed`, `not-armed`, `own-task`,
+`kept-up-overdue`, `quiet-period`, `stopped-on-purpose`, `release-unknown`,
+`wake-limit`, `unit-over`, `head-moved`, `pull-closed`, `not-armed`, `own-task`,
 `stops-blocked`, `turn-unconfirmed`, `attached`, `attached-overdue`,
 `attach-unknown`, `attach-unknown-overdue` and those four what releases the hold or
 what the owner can do; for a spent `outcome-lost` record, that `niwa retask`

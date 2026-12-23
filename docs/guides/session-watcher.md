@@ -1623,13 +1623,13 @@ never calls koto itself.
 
 ## What a niwa stop holds
 
-A session stopped with `niwa stop` stays down as
-far as niwa is concerned. The watcher (a dialog it would act on, or a wake it
-owes), the wake pass and a `niwa watch` continuation all make the same check
-of the stop, under the session's instance lock, before they stop anything and
-again right before they send a wake. `niwa authority change` makes it too:
-it leaves the session down, and its notice waits for the next wake. A restart
-of the watcher, a reboot or a new session id changes nothing.
+A session stopped with `niwa stop` stays down as far as niwa is concerned. The
+watcher (a dialog it would act on, or a wake it owes), the wake pass and a
+`niwa watch` continuation all make the same check of the stop, under the
+session's instance lock, before they stop anything and again right before they
+send a wake. `niwa authority change` makes it too: it leaves the session down,
+and its notice waits for the next wake. A restart of the watcher, a reboot or
+a new session id changes nothing.
 
 These release the stop, when they come after it:
 
@@ -1658,18 +1658,18 @@ turn yet, and leaves it down once it ends.
 **When niwa stop fails.** The stop holds only when the command succeeds. While
 another niwa command is acting on the session, `niwa stop` fails at once with
 `concurrency` and has stopped nothing: run it again once that is over. It
-fails with `state-unknown` when it can't write the stop note. Before the stop,
-nothing was stopped; after it, the session is down and the message says to run
-`niwa stop` again. Running it on a session that is already down is how to have
-that session left down.
+fails with `state-unknown` when it can't write the stop note. If the message
+says to run `niwa stop` again, the session is down but niwa may still wake it;
+otherwise the write failed before the stop, and nothing was stopped. Running
+it on a session that is already down is how to have that session left down.
 
 **The stop note.** `niwa stop` writes the session's stop note with
 `by: "niwa stop"`: before the stop, again once the process has gone, so a turn
 the session took while it was ending is older than the note, and for a session
 that is already down. That's what marks a stop as somebody's. A stop note
 retask writes for its own stop names its caller instead
-(`cli`, `watch`, `observe`, `authority-change` or `wake`), and one with no
-`by`, as an older niwa wrote, isn't somebody's stop either.
+(`cli`, `watch`, `observe`, `authority-change`, `wake` or `review-followup`),
+and one with no `by`, as an older niwa wrote, isn't somebody's stop either.
 
 ## Waking a session whose wait came true
 

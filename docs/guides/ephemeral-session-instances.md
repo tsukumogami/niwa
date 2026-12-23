@@ -2856,9 +2856,9 @@ holding a question it asked in its last turn: Claude Code keeps such a
 question in the job state (`needsAsk`), and the prompt goes to the worker as
 its answer. Retask then prints an `open ask:` line, and `--json` reports
 `open_ask: true`, without the question's text. A worker that reads busy with
-no live process is woken the same way when retask itself stopped it earlier
-(it left a stop note), with or without `--interrupt`; without a stop note it is
-still refused. Under the instance's lock, it:
+no live process is woken the same way when it has a stop note, left by an
+earlier retask's own stop or by `niwa stop`, with or without `--interrupt`;
+without a stop note it is still refused. Under the instance's lock, it:
 
 1. checks the Claude Code build with `claude --version` (2.1.314 or later);
 2. reads the worker's row in `claude agents --json --all`, its job state and
@@ -3139,11 +3139,12 @@ To `niwa retask` the stop note is label evidence only, and it never refuses on
 it. The callers that wake a session by themselves do refuse on one `niwa stop`
 wrote ([what a niwa stop holds](session-watcher.md#what-a-niwa-stop-holds)).
 `niwa stop` and retask write it, under the instance's lock and before
-`claude stop`, and `niwa stop` writes it again once the process has gone, as `.niwa-launch/stop-notes/<session id>.json` under the
-workspace root (mode 0600, in directories of mode 0700). It names the tool
-calls the transcript left unanswered at that moment and what the worker was
-doing (`busy`, `idle`, `awaiting-input` or `attached`, or `stopped`, with no
-call named, for a session `niwa stop` found already down). Retask's note names
+`claude stop`, as `.niwa-launch/stop-notes/<session id>.json` under the
+workspace root (mode 0600, in directories of mode 0700). `niwa stop` writes it
+again once the process has gone. It names the tool calls the transcript left
+unanswered at that moment and what the worker was doing (`busy`, `idle`,
+`awaiting-input` or `attached`, or `stopped`, with no call named, for a
+session `niwa stop` found already down). Retask's note names
 only the calls its first read saw. A note counts only for its own session and
 only for the calls it names, so a stale one names calls that are no longer
 pending and changes nothing. A note retask can't write refuses the stop with

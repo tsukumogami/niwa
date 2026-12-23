@@ -34,7 +34,16 @@ const (
 	retaskStopNoteUnreadable = "stop-note-unreadable"
 )
 
-// standingStop is what stopStanding found: Word is empty when no stop stands,
+// standingStopWord reports whether word is one of the three words above.
+func standingStopWord(word string) bool {
+	switch word {
+	case retaskStoppedOnPurpose, retaskReleaseUnknown, retaskStopNoteUnreadable:
+		return true
+	}
+	return false
+}
+
+// standingStop is what stopStanding found:Word is empty when no stop stands,
 // and otherwise one of the three words above, with Detail saying why.
 type standingStop struct {
 	Word   string

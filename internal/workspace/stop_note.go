@@ -39,9 +39,9 @@ type StopNote struct {
 	PriorClass string    `json:"prior_class"`
 	WrittenAt  time.Time `json:"written_at"`
 	// By names who wrote the note: StopNoteByNiwaStop for niwa stop, or the
-	// retask caller kind (cli, watch, observe, authority-change or wake) for
-	// a note retask wrote before its own stop. A note an older niwa wrote has
-	// none, and isn't read as a person's stop.
+	// retask caller kind (cli, watch, observe, authority-change, wake or
+	// review-followup) for a note retask wrote before its own stop. A note an
+	// older niwa wrote has none, and isn't read as a person's stop.
 	By string `json:"by,omitempty"`
 }
 
