@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,6 +181,24 @@ func (w *Workspace) Env() []string {
 		"PATH=" + w.bin() + ":/usr/bin:/bin",
 		"TMPDIR=" + os.TempDir(),
 		"LANG=C",
+	}
+}
+
+// Use makes Env the whole environment of the test's own process until t ends,
+// for a test that calls niwa's code itself: no sign-in, token or agent of
+// whoever runs the test is in reach.
+func (w *Workspace) Use(t testing.TB) {
+	t.Helper()
+	env := w.Env()
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		// Setenv puts the variable back when the test ends.
+		t.Setenv(name, "")
+		must(t, os.Unsetenv(name))
+	}
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		t.Setenv(name, value)
 	}
 }
 
