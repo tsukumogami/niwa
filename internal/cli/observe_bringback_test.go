@@ -80,6 +80,43 @@ func TestObserverStopNote(t *testing.T) {
 	}
 }
 
+// TestAStopDuringTheRetaskCheckIsNotMissed lands a niwa stop, or a note that
+// can't be read, after a retask's note was found to count and before the
+// check for a standing stop. The later one wins: a live session stalled on
+// its limit is decided on its error line when all it has is a retask's note.
+func TestAStopDuringTheRetaskCheckIsNotMissed(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	at := now.Add(-time.Hour)
+	for _, tc := range []struct {
+		name string
+		land func(t *testing.T, s stopNoteSession)
+		want observe.NoteKind
+	}{
+		{"nothing lands", func(*testing.T, stopNoteSession) {}, observe.NoteRetask},
+		{"a niwa stop", func(t *testing.T, s stopNoteSession) {
+			s.note(t, workspace.StopNoteByNiwaStop, now)
+		}, observe.NoteStanding},
+		{"a note that can't be read", func(t *testing.T, s stopNoteSession) {
+			writeTestFile(t, filepath.Join(workspace.StopNoteDir(s.root), stopNoteSID+".json"), "{")
+		}, observe.NoteUnreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStopNoteSession(t)
+			s.turns(t, at.Add(-time.Minute))
+			s.note(t, retaskCallerCLI, at)
+			v := s.snapshot().View
+			retask := retaskNote(v)
+			if retask.Kind != observe.NoteRetask {
+				t.Fatalf("retaskNote = %+v, want a retask's note", retask)
+			}
+			tc.land(t, s)
+			if got := noteFact(retask, stopStanding(v, now).Word).Kind; got != tc.want {
+				t.Errorf("the note reads %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestObserverStopFactsFollowANewID finds the note of a session Claude Code
 // runs under another id than the marker names, and the turns it had there.
 func TestObserverStopFactsFollowANewID(t *testing.T) {

@@ -47,11 +47,16 @@ func observerView(m observe.Marker) workerView {
 // session has run since, so the note says nothing about how it ended. A note
 // that names nobody, as an older niwa wrote, says nothing either.
 //
-// stopStanding reads after the retask check, so a niwa stop that lands during
-// that check isn't missed when the note turns out not to count. When it does
-// count, the answer is NoteRetask without a second read, which leaves the
-// session alone too.
+// stopStanding reads last, whatever the retask check found, and what it finds
+// wins: a niwa stop that lands during that check replaces the retask's note.
 func observerStopNote(v workerView, now time.Time) observe.NoteFact {
+	retask := retaskNote(v) // before stopStanding, never after it
+	return noteFact(retask, stopStanding(v, now).Word)
+}
+
+// retaskNote is v's stop note as a NoteRetask, when a retask wrote it and no
+// turn is known to have come since, and a NoteNone otherwise.
+func retaskNote(v workerView) observe.NoteFact {
 	note, err := workspace.ReadStopNote(v.Root, v.SessionID)
 	if err == nil && note.By != "" && !note.StoppedOnPurpose() {
 		if ran, known := ranSince(v, note.WrittenAt); !ran {
@@ -63,9 +68,15 @@ func observerStopNote(v workerView, now time.Time) observe.NoteFact {
 			}
 		}
 	}
-	switch stopStanding(v, now).Word {
+	return observe.NoteFact{Kind: observe.NoteNone}
+}
+
+// noteFact is what a stop note says, given what retaskNote made of it and
+// stopStanding's word, read after it. retask counts only when no stop stands.
+func noteFact(retask observe.NoteFact, standing string) observe.NoteFact {
+	switch standing {
 	case "":
-		return observe.NoteFact{Kind: observe.NoteNone}
+		return retask
 	case retaskStoppedOnPurpose:
 		return observe.NoteFact{Kind: observe.NoteStanding}
 	case retaskReleaseUnknown:
