@@ -130,8 +130,8 @@ A verdict says what was true when it was read. Hold the lock from before you
 ask until you have acted, or the answer can go stale. Without a lock the call
 still answers, and an instance another holder has locked gives
 `AnswerCouldNotCheck`. In a workspace with a `[session.over]` command, a call
-without a lock takes the lock itself for a moment. A `LockInstance` or a second
-verdict of your own program at that moment finds it held.
+without a lock takes the lock itself while it judges, which can be minutes. A
+`LockInstance` or a second verdict of your own program finds it held until then.
 
 You can share one `*InstanceLock` between goroutines. Verdicts asked under it
 run one after another, and `Release` waits for the one that is running. A
