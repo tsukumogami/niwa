@@ -190,7 +190,9 @@ document the command prints, and the equality is stated in two parts:
   the command's document with every other workspace's entry and sessions
   removed. It equals the command's whole document only when the registry
   binds that root and no other. A root the registry doesn't bind is refused
-  with the reason the commands give a workspace they don't know (R9).
+  with the reason the commands give a workspace they don't know (R9), and so
+  is a relative path, which is never resolved against the program's working
+  directory.
 
 The documentation of the call that writes the document states both parts.
 
@@ -212,6 +214,17 @@ as the JSON document that command prints, and the two documents are equal.
 The verdict and each of its reasons are struct values a later release may add
 fields to (R25).
 
+The read can end without a judgment: the instance was removed while the read
+ran, or the time the read gives one instance ran out. The command's document
+then says so and holds no checks. The library's answer states the same facts
+as fields a program reads: the verdict (keep or reap), whether the read
+finished judging the instance, the removal answer (removed, held or could not
+check), and, when it didn't finish, whether the instance is gone or what ran
+out of time. An answer with no reasons is therefore never by itself a sign
+that nothing holds the instance: only a removal answer of removed says that.
+Where the command prints no document, because it has no unit to judge or the
+removal settings are invalid, the library returns an error and no verdict.
+
 **R7. What the verdict does.** Asking the verdict through the library does what
 the command's verdict-only read does and nothing more. That includes the
 programs the read runs (git and the others it uses today, and the commands the
@@ -232,10 +245,22 @@ unread, the library gives the same outcome: the reason value in the command's
 JSON output is the reason value the library returns, as an error or as part of
 its answer. That covers a registry that can't be read or parsed, a registered
 root that no longer holds a workspace, a session id the workspace doesn't
-hold, and a record that can't be parsed. One refusal is the library's own, because the commands
-name an instance differently: a path that isn't an instance's root (a
-directory inside an instance, or a path where no instance is) gets a reason
-value only the library uses. A
+hold, and a record that can't be parsed.
+
+Some refusals have a reason value only the library uses, because no command's
+JSON output has one for them:
+
+- `not-instance-root`: a path that isn't an instance's root (a relative path,
+  a directory inside an instance, a workspace root, or a path where no
+  instance is), since the commands name an instance differently;
+- `session-id-invalid`: a session id that isn't a lowercase UUID, which the
+  authority command refuses in words, with no document;
+- `holder-name-invalid`: a holder's name the lock call doesn't accept (R15);
+- `lock-other-instance` and `lock-released`: a lock passed to the verdict
+  call that was taken on another instance, or was already released (R18).
+
+Any other error for which the command gives no reason value carries `failed`,
+the word niwa's commands use for an error with none of its own. A
 record the command skips and reports, the library skips and reports; it fails
 the whole call only where the command fails. A workspace with no sessions
 gives an empty listing and no error. No library call panics on a file's
@@ -275,7 +300,9 @@ holds an instance's lock through the library, a niwa command that takes that
 lock treats it as it treats a lock another niwa command holds, and names the
 program as the holder. A second program's attempt through the library is
 refused the same way. The holding program supplies the name it is shown under;
-the library records it with the program's process id.
+the library records it with the program's process id. A name that is empty,
+longer than 64 bytes, holds anything but printable ASCII or begins with `niwa`
+in any letter case is refused, so a program can't pass for a niwa command.
 
 **R16. Release.** The lock is released when the program releases it and when
 the program's process ends, whichever comes first.
@@ -294,9 +321,11 @@ another holder has the lock.
 ### Functional: caller standing
 
 **R19. The library places its caller itself.** The library has a call that
-answers the standing of the process it runs in, worked out the way niwa's
-commands work it out and from the same sources: the process's own environment,
-its ancestors, its terminal and the account it runs as. The answer is one of
+answers the standing of the process it runs in, worked out the way the
+commands that stop or remove a session work it out (`niwa stop`,
+`niwa retire`, `niwa destroy`) and from the same sources: the process's own
+environment, its ancestors, its terminal and the account it runs as, with the
+agent's own session records under that account. The answer is one of
 four standings: a person; an agent session niwa can identify, named; an agent
 session niwa can't identify; unknown. Two of niwa's commands can, when the
 account's own configuration lists them, let a caller with no terminal act as
@@ -306,7 +335,8 @@ unknown.
 
 **R20. A caller's claim only narrows.** The standing call accepts an optional
 claim from its caller. A claim names a kind only (person, agent or unknown),
-never a session. The kinds are ordered person, then agent, then unknown, from
+never a session. A claim the library doesn't recognize counts as a claim of
+unknown, the narrowest. The kinds are ordered person, then agent, then unknown, from
 widest to narrowest, and the call answers as follows:
 
 - with no claim, or a claim no narrower than what the library worked out, the
@@ -405,7 +435,11 @@ methods; naming a field or method covers that one only. A declaration covers
 the names it lists and no others: the check passes for a declared name and
 still fails for any other break, in the same change or a later one. A further
 break to a name already declared since the last release needs no second
-declaration. The check's output lists the declared breaks it passed over, and
+declaration. A declared break can also stop the last release's copy of the
+outside program from building. The check passes over that failure only when
+the copy uses a name a declaration in force covers, and the comparison of
+exported names still fails on every other break. The check's output lists the
+declared breaks it passed over, and
 the check fails on a declaration that names nothing broken. A declaration
 stops applying once a release holds it. Breaking the same name again after
 that release needs a new declaration, with its own sentence, and declarations
@@ -429,7 +463,10 @@ says:
    caller finds declared breaks;
 3. the three files that are published formats with a version, by name (the
    session-state file, the session mapping and the lineage entry), with the
-   path of each one's definitions;
+   path of each one's definitions and the rule for telling a session
+   mapping's version: no `schema` member means version 1, a `schema` member is
+   checked first, and every version after 1 carries it. It also says that an
+   older niwa rewriting a later mapping drops the members it doesn't know;
 4. that every other file niwa writes is not a published format, whatever
    schema string it carries, and may change at any release;
 5. what asking the removal verdict runs and takes (R7);
@@ -458,9 +495,16 @@ session-state file and the lineage entry state theirs in a member. The session
 mapping carries no version member today, and this feature doesn't add one: a
 mapping file with no version member is the format's first version, the
 definitions say so, and niwa keeps writing it as it does. The first change to
-what niwa writes in a mapping takes a second version, which states its version
-in a member; the change that introduces it owes the proof that the release
-before it still reads such a file.
+what niwa writes in a mapping takes a second version. That version, and every
+version after it, states itself in a member named `schema`; the change that
+introduces it owes the proof that the release before it still reads such a
+file.
+
+The rule for a program that reads a mapping stands in the documentation (R28)
+and in the first version's definition itself: no `schema` member means
+version 1; when `schema` is present, check it before reading anything else in
+the file. niwa's own mapping reader isn't strict: it ignores members it
+doesn't know and doesn't look at `schema`. This feature leaves it so.
 
 **R31. A definition per version.** For each version of each published format,
 the repository holds a definition in a form a check reads, at a documented
@@ -596,8 +640,9 @@ Sessions, verdict and authority:
   library's document equals the command's with the second workspace's entry
   and sessions removed, and differs from the command's whole output. With the
   second workspace taken out of the registry, the two are equal. Asked for a
-  root the registry doesn't bind, the library returns the reason the commands
-  give an unknown workspace. (R3)
+  root the registry doesn't bind, or for a relative path to the fixture
+  workspace, the library returns the reason the commands give an unknown
+  workspace. (R3)
 - [ ] AC4. The library returns exactly one launch record per dispatch in the
   fixture workspace, and each record's dispatch id, instance, agent and session
   equal those the fixture was dispatched with. With one more launch record
@@ -610,6 +655,15 @@ Sessions, verdict and authority:
 - [ ] AC6. For the instance niwa keeps and for the instance niwa would remove,
   the verdict document the library writes and `niwa reap --verdict-only
   --json`'s output for that instance are equal documents. (R6)
+- [ ] AC6a. For an instance removed after the read listed it, and for one
+  whose time ran out before its judgment finished, the library returns a
+  verdict and no error. The verdict's fields say keep, not reached, and a
+  removal answer of could not check, with no reasons; the first also says the
+  instance is gone, and the second names what ran out of time. Each document
+  the library writes equals the command's. For the instance niwa would
+  remove, the fields say reap, reached and removed; for the one it keeps,
+  keep, reached and held. An instance the command has no unit to judge for
+  gives an error and no verdict. (R6)
 - [ ] AC7. With the programs on `PATH` replaced by recording wrappers, the
   programs started (with their arguments) and the files created, changed or
   removed under the workspace and the home directory while the library answers
@@ -626,8 +680,9 @@ Sessions, verdict and authority:
 - [ ] AC8a. The verdict call, the authority call and the lock call each take
   the instance as the absolute path of its root, and each refuses a relative
   path, a directory inside an instance, a workspace root and a path where no
-  instance is, with the same reason value, before any file is read, any program is started or any lock
-  file is created. (R6, R8, R13)
+  instance is, with the same reason value, before any file of the workspace is
+  read beyond finding the instance, any program is started or any lock file
+  is created. (R6, R8, R13)
 - [ ] AC9. For each of these, the reason value the library returns equals the
   reason value in the matching command's `--json` output, and nothing panics:
   a registry file that can't be read and one that doesn't parse, for the
@@ -682,6 +737,12 @@ The lock:
   --json` prints for an instance whose lock another holder has. Asking with a lock for the other
   instance, and with a lock already released, each gives an error and no
   verdict. (R18)
+- [ ] AC18a. The lock call refuses an empty holder's name, one of 65 bytes,
+  one holding a control character or a letter outside ASCII, and one
+  beginning with `niwa`, with the reason `holder-name-invalid` and no lock
+  taken. The two refusals in AC18 carry `lock-other-instance` and
+  `lock-released`. The authority call given a session id that isn't a
+  lowercase UUID returns `session-id-invalid`. (R9, R15, R18)
 
 Standing:
 
@@ -690,19 +751,23 @@ Standing:
 - [ ] AC20. Run from inside an agent session niwa dispatched, with a claim of
   person, the program gets that session's standing, naming that session, and
   not a person's. With no claim it gets the same answer. (R19, R20)
-- [ ] AC21. Run with an agent's environment variable set and no caller key,
-  the program gets an agent session niwa can't identify, with and without a
-  claim of person. (R19, R20)
+- [ ] AC21. Run with an agent's environment variable set, no caller key and
+  no agent session record that names a session niwa dispatched, the program
+  gets an agent session niwa can't identify, with and without a claim of
+  person. (R19, R20)
 - [ ] AC22. Run with a controlling terminal and a claim of agent, the program
   gets an agent session niwa can't identify. With a claim of unknown, it gets
   unknown. Run from inside a dispatched session, a claim of agent gives that
   session, named, and a claim of unknown gives unknown. Run with no terminal
-  and no agent above it, a claim of agent gives unknown. (R20)
+  and no agent above it, a claim of agent gives unknown. In each of these
+  places a claim the library doesn't recognize gives what a claim of unknown
+  gives. (R20)
 - [ ] AC22a. Run as a child of an agent's process with a controlling terminal,
   with every agent environment variable and the caller key removed from the
   program's own environment, the program's standing is not a person. (R19)
-- [ ] AC22b. A test takes every standing the library can work out and every
-  claim, and passes each narrowed answer to the rule that lets a listed
+- [ ] AC22b. A test takes every standing the function the library places its
+  caller with can return, a session identified by the agent's own session
+  record among them, and every claim, an unrecognized one included, and passes each narrowed answer to the rule that lets a listed
   command run with no terminal, with the account's configuration listing the
   command. A standing a claim narrowed never comes back as a person, and it
   carries the fixed narrowed evidence value and no session. In particular an
@@ -771,7 +836,9 @@ The compatibility check:
   declares one fails, naming the other. A declaration that names nothing
   broken fails the check. A declaration naming a type passes the removal of
   that type and of its fields and methods; one naming a field passes that
-  field's removal and not another's. (R26)
+  field's removal and not another's. When the last release's copy of the
+  program fails to build and the declarations in force cover only names that
+  copy doesn't use, the check fails. (R26)
 - [ ] AC33. Once a release holds the declared break, a pull request that
   breaks the same name again, as it now stands, fails the check: the earlier
   declaration no longer covers it, and a new declaration for that name, with
@@ -798,7 +865,9 @@ Published formats:
 - [ ] AC37. A session mapping written by this release holds the members, and
   only the members, the last release before this feature writes for the same
   session, and no version member. The repository holds its definition as the
-  mapping's first version, marked as written. (R30, R36)
+  mapping's first version, marked as written, and that definition's own text
+  says that no `schema` member means version 1, that a `schema` member is to
+  be checked first and that every later version carries it. (R30, R36)
 - [ ] AC38. For each of the three formats and each published version, niwa's
   reader gives the contents of a file niwa wrote, and every member the
   definition lists has, in what the reader returns, the value it has in the
@@ -942,8 +1011,6 @@ The build:
   the mapping and the lineage entry.** Both change what commands write or do,
   and neither is needed until a second version of those formats exists (R30,
   R35).
-- **Holding release notes to a rise in the Go version.** `go.mod` states it,
-  and the guide asks the person cutting a release to mention it (R28).
 - **Building for platforms niwa publishes no binary for.** R1 names the
   platforms.
 - **Behavior.** The compatibility check catches a change to what a caller can
@@ -963,12 +1030,17 @@ The build:
   can still list, read and lock, none of which checks standing.
 - **The verdict isn't a pure read.** It runs other programs, may reach the
   network, and may take the instance lock while it reads, exactly as the
-  command does. The library sets no time limit of its own on it: a caller
-  that wants one cancels the read (R7).
+  command does. It has the time limits the command's read has, one for its
+  setup and one for the instance, and the library adds none: a caller that
+  wants a shorter one cancels the read (R7).
 - **The session mapping has no version member.** Its first version is told
-  by the member's absence (R30). A program built against this release can't
-  tell a later mapping from a damaged one until a second version exists and
-  states itself.
+  by the absence of `schema` (R30). Every later version carries it, so a
+  program that checks for it first can tell a later mapping. niwa's own
+  reader doesn't check: this release's commands and library read a later
+  mapping as they read the first version, ignoring members they don't know.
+- **An older niwa drops what it doesn't know from a mapping.** A command of an
+  older release that rewrites a later mapping writes back only the members it
+  knows, so the later ones, `schema` among them, are lost.
 - **The sessions listing follows the registry.** It lists what niwa's
   registry binds for the account and environment the program runs in (R3). A
   workspace on disk that the registry doesn't bind isn't listed, as it isn't
@@ -1061,9 +1133,8 @@ machine.
 **A rise in the Go version isn't a break.** niwa follows Go's patch releases
 closely, and treating each rise as a declared break would bury the real ones.
 The promise is stated relative to the version `go.mod` names. The same goes
-for the modules niwa requires. An earlier draft also held the release notes
-to stating a rise; that was dropped, because `go.mod` already states it and
-the Go toolchain tells a caller whose toolchain is too old.
+for the modules niwa requires. `go.mod` states both, and the Go toolchain
+tells a caller whose toolchain is too old.
 
 **The sessions call lists the registry, as the command does.** The command's
 document covers every registered workspace and carries each one's registered
