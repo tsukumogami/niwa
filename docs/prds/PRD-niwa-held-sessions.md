@@ -51,7 +51,9 @@ grows as other programs start listing niwa's sessions through its library.
 
 - A session is **held** while a live process other than niwa's own background
   worker has its conversation open. That process is the **holder**.
-- niwa's answer about a session is **not held**, **held** or **can't tell**.
+- niwa's answer about a session is **not held**, **held** or **can't tell**. In
+  data these are the states `no`, `yes` and `unknown`. An **undecided** session is
+  one niwa can't tell about.
 - "Held" is this document's word. niwa already prints it with other meanings, so
   its output uses `open-elsewhere` (R3).
 
@@ -98,15 +100,19 @@ grows as other programs start listing niwa's sessions through its library.
   still running isn't a holder: that session is running, and niwa treats it as
   it does today.
 - **R3. The words.** Output uses `open-elsewhere` for held and
-  `open-elsewhere-unknown` for can't tell. No existing word in niwa's output
-  changes meaning, and no existing closed set of values gains one.
+  `open-elsewhere-unknown` for can't tell. The list of refusal reasons, and those
+  of the reasons a wake, a notice or a watcher action waits, gain these two words,
+  as they have for earlier reasons. No other closed set of values gains one, and
+  no existing word changes meaning.
 - **R4. A failed read is can't tell.** An answer of not held needs a read that
   worked. A missing source counts as "nothing is running" only when nothing
   suggests Claude Code has run background sessions there.
-- **R5. A bad record is contained.** One unreadable record affects only the
-  sessions it could belong to. When niwa can't narrow that down, it affects
-  every Claude Code session until the process it belongs to ends. A record left
-  by a process that has ended affects none.
+- **R5. A bad record is contained.** A live process's record that niwa can't use
+  makes undecided only the session it names. When it names none, it makes
+  undecided the sessions of the instance its process works in. When that process
+  works outside every instance, or niwa can't tell where it works, every Claude
+  Code session is undecided until the process ends. A record left by a process
+  that has ended affects none.
 - **R6. What niwa says about a holder.** It gives the process id, whether it
   looks like a terminal or a host program, the entry point Claude Code recorded,
   when the process started, and the name of the program that started it. A part
@@ -120,58 +126,66 @@ grows as other programs start listing niwa's sessions through its library.
 
 - **R8. The listing.** `niwa sessions` shows a held session as open elsewhere
   with the holder's details, and a session niwa can't decide as can't tell with
-  the reason. The JSON form and the Go library carry the same facts as new
-  members. A session that isn't held adds nothing to the text listing.
+  why the read failed. The JSON form and the Go library carry the same facts as
+  new members, for all three states. The text listing adds nothing for a session
+  whose answer is not held.
 - **R9. Refusals.** A refusal caused by a hold names the holder and what clears
-  it. Its data carries the reason word, the holder, and whether force overrides
-  it. A refusal caused by can't tell carries the reason the read failed.
+  it. One caused by can't tell says why the read failed and what clears it. Both
+  say whether force would get past it. In a command with a JSON form, the
+  document carries the reason word, the holder or the failed read's cause, and
+  whether force overrides the refusal, worked out when the command refuses.
 
 ### Commands and passes
 
 - **R10. Removals keep the folder.** The removals in the table below leave a held
   or undecided session's instance alone, with every worktree in it, its build
-  trees and its job entry. They still remove other sessions' instances in the
-  same run.
+  trees and any job entry it has. R12 gives the one exception. A pass still
+  removes other sessions' instances in the same run. `niwa destroy --workspace`
+  removes a workspace whole or not at all, so one such session refuses all of it.
 - **R11. No mark survives a refusal.** A refused `niwa retire` leaves no record
   that lets a later pass remove the session once it's free.
 - **R12. Force.** Force never ends a process niwa didn't start, and never deletes
   a held session's folder. It says to quit the holder and run the command again.
   For can't tell, force goes ahead only when niwa can list the machine's
-  processes and none is working in the folder.
+  processes and none is working in the folder. Whatever the answer, force doesn't
+  delete a folder where a live Claude Code process works that isn't one of
+  niwa's background sessions.
 - **R13. Stop.** `niwa stop` on a held session refuses and changes nothing. On a
-  session that is stopped as far as niwa knows but can't be decided, it succeeds
-  as today and says it can't tell whether the session is open elsewhere.
+  stopped but undecided session it succeeds as today and says it can't tell
+  whether the session is open elsewhere. A running session is stopped as today.
 - **R14. No copy.** `niwa retask` and `niwa resume` refuse a held or undecided
   session and start nothing. niwa asks again after its last other check and
   before the launch, including between its own stop of a session and the wake
-  that follows.
+  that follows. A removal asks again right before it deletes.
 - **R15. Grant changes.** A change to a held or undecided session's grant applies
   at once. Its notice is reported pending with the reason word, no session is
   started, and the notice goes out with the session's next wake or resume.
 - **R16. Nothing unasked.** The session watcher, the wake pass, a `niwa watch`
-  pass, the sweep of hook-made worktrees and the bring-back of stopped sessions
-  never start, stop, wake, discard or report as gone a held or undecided
-  session.
+  pass, the sweep of hook-made worktrees and the bring-back proposed in
+  tsukumogami/niwa#740 never start, stop, wake, discard or report as gone a held
+  or undecided session. The bring-back isn't built, so this feature's part is to
+  give it the three answers.
 - **R17. Waits stay unspent.** A wait that comes true while its session is held
   or undecided isn't spent. The first wake pass after release handles it under
   the ordinary rules.
-- **R18. A held parent.** A watcher decision addressed to a parent session that is
-  held stays with that parent. It isn't sent elsewhere, and the record says the
-  parent is open elsewhere.
+- **R18. A held parent.** A watcher decision addressed to a held or undecided
+  parent session stays with that parent, and is still there after release. It
+  isn't sent elsewhere, and the record says the parent is open elsewhere, or
+  that niwa can't tell.
 - **R19. After release.** Once the holder's process ends, the next command or pass
   answers not held, with nothing to clear by hand.
 
 | Command or pass | Not held | Held | Can't tell | With force |
 |---|---|---|---|---|
 | `niwa sessions` | as today | shown, with the holder | shown, with the reason | no force |
-| `niwa stop` | as today | refuses | succeeds, says it can't tell | no force |
+| `niwa stop` | as today | refuses | stopped session: succeeds, says it can't tell | no force |
 | `niwa retask` | as today | refuses | refuses | no force; `--interrupt` doesn't override |
 | `niwa resume` | as today | refuses | refuses | no force |
 | Grant change | as today | applies, notice pending | applies, notice pending | no force |
 | `niwa reap`, `--verdict-only`, and the pass before a launch | as today | keeps | keeps | no force |
 | `niwa retire` | as today | refuses, no mark | refuses, no mark | no force; its "not over" override doesn't help |
 | `niwa destroy` | as today | refuses | refuses | held: refuses; can't tell: R12 |
-| `niwa destroy --workspace` | as today | refuses | refuses | no force |
+| `niwa destroy --workspace` | as today | refuses it all | refuses it all | no force |
 | `niwa cleanup` | as today | refuses | refuses | no force; `--discard-unpushed` doesn't override |
 | `niwa reset` | as today | refuses | refuses | held: refuses; can't tell: R12 |
 | `niwa watch discard` | as today | keeps | keeps | no force |
@@ -179,14 +193,15 @@ grows as other programs start listing niwa's sessions through its library.
 | Sweep of hook-made worktrees | as today | keeps | keeps | no force |
 | Session watcher | as today | leaves alone, says why | can't tell, leaves alone | no force |
 | Wake pass | as today | holds the wake, wait unspent | holds the wake, wait unspent | no force |
-| Bring-back of stopped sessions | as its own documents say | not brought back | not brought back, unreadable | no force |
+| A watcher decision for this session as parent | as today | stays with it | stays with it | no force |
+| Bring-back (tsukumogami/niwa#740) | answered not held | answered held | answered unreadable | no force |
 
 ### Quality
 
 - **R20. Cost.** One command or pass reads the source once for all its sessions,
   and once more before each change it makes. With 50 live sessions and 500 records
-  of ended processes, one read takes under 50 ms on a developer machine.
-  `niwa sessions` starts no process to do it.
+  of ended processes, the median read takes under 50 ms on niwa's CI machines.
+  `niwa sessions` starts no process for the read.
 - **R21. macOS and Linux.** Both give the three answers by the same rules.
   Elsewhere the answer is can't tell when Claude Code has run background
   sessions there.
@@ -198,86 +213,126 @@ grows as other programs start listing niwa's sessions through its library.
 
 ## Acceptance Criteria
 
-Each criterion runs against stand-ins for Claude Code and for a holder.
+Each criterion runs against stand-ins for Claude Code and for a holder. "Both
+states" means once with a held session and once with an undecided one, whose live
+record names it but doesn't say what kind of process it is, so its free twin stays
+decided.
 
 ### The answer
 
 - [ ] **AC1.** With a live holder, `niwa sessions --json` reports state `yes`,
-  reason `open-elsewhere` and the holder's process id, for a host program's
-  record and for a terminal's. (R1, R2, R3, R6, R8)
-- [ ] **AC2.** The same holds when the session's job entry has been deleted, and
-  when the holder works outside the instance. (R2)
+  reason `open-elsewhere`, and the holder's process id, kind, entry point, start
+  time and starting program, for a host program's record and for a terminal's.
+  With one of those parts unreadable, it leaves that part out and keeps the rest.
+  (R1, R2, R3, R6, R8)
+- [ ] **AC2.** AC1's state is the same when the session's job entry has been
+  deleted, and when the holder works outside the instance. (R2)
 - [ ] **AC3.** A running background session with a terminal attached reports `no`.
   (R2)
-- [ ] **AC4.** The answer is can't tell when the records folder is unreadable, when
-  it is missing beside existing Claude Code job entries, and when a live
-  process's record for the session lacks what tells a holder from a background
-  worker. (R4)
+- [ ] **AC4.** The state is `unknown`, with the cause, when the records folder is
+  unreadable, when it is missing beside existing Claude Code job entries, and
+  when a live process's record for the session lacks what tells a holder from a
+  background worker. (R4)
 - [ ] **AC5.** On a machine with neither job entries nor a records folder, the
-  answer is `no`, and `niwa reap` removes a finished session. (R4)
-- [ ] **AC6.** With one unreadable live record whose process works in instance A,
-  A's session is can't tell and B's is `no`. When that process's folder can't be
-  read either, both are can't tell. Once the process ends, both are `no`. (R5)
+  state is `no`, and `niwa reap` removes a finished session. (R4)
+- [ ] **AC6.** A live process's record that names no session makes only instance
+  A's session `unknown` when the process works in A, and the sessions of both A
+  and B when it works outside both, and when its folder can't be read. Once the
+  process ends, both are `no`. (R5)
 - [ ] **AC7.** A record whose process id now belongs to a different process is
   ignored. (R5)
-- [ ] **AC8.** The holder's command-line arguments appear nowhere in the output of
-  AC1 or in any refusal below. (R6)
-- [ ] **AC9.** The recorded output of every existing command, for sessions nobody
-  holds, differs only by new JSON members. (R3, R8)
-- [ ] **AC10.** The JSON answer names its source, and a reader that ignores unknown
-  members still parses the document when a second source is added in a test.
-  (R7)
-- [ ] **AC11.** The Go library returns the same state, reason and holder as the
-  JSON form. (R8)
+- [ ] **AC8.** A marker in the holder's command line, and one in its record outside
+  the fields R6 names, appear nowhere in the listing or in any refusal. (R6)
+- [ ] **AC9.** The text listing shows a held session as `open-elsewhere` with the
+  holder's process id and kind, and an undecided one as `open-elsewhere-unknown`
+  with the cause. (R8)
+- [ ] **AC10.** For sessions nobody holds, the recorded text output of every
+  existing command is unchanged and its JSON differs only by new members. The
+  word lists for `exists`, the wake state and the removal answer are unchanged.
+  (R3, R8)
+- [ ] **AC11.** A test adds a second source that reports a hold with no process.
+  The listing then names that source, and every member present before keeps its
+  name, type and meaning. (R7)
+- [ ] **AC12.** The Go library returns the same state, reason, cause, source and
+  holder as the JSON form. (R8)
+- [ ] **AC13.** A Codex session has no such answer, and an unreadable records
+  folder changes nothing about it. (R1)
+
+### Removals
+
+- [ ] **AC14.** Each removal in the pairs table below keeps the session in both
+  states, with the holder working outside the instance and the session's two rows
+  listed in either order, and gives the reason `open-elsewhere` or
+  `open-elsewhere-unknown`. The instance, a worktree and a build tree in it, and
+  the job entry remain. The twin differs only in having no holder, and gets the
+  result in the table. (R10, R22)
+- [ ] **AC15.** AC14 holds for `niwa reap` and the pass before a launch when the
+  session's job entry has been deleted. (R2, R10)
+- [ ] **AC16.** When the holder appears after a removal's first check and before it
+  deletes, the instance remains. (R10, R14)
+- [ ] **AC17.** After `niwa retire` refuses the session, in both states, the hold
+  ends and `niwa reap` runs. The instance remains, and a free session retired
+  beforehand is removed by that same reap. (R11)
+- [ ] **AC18.** `niwa destroy --force` and `niwa reset --force` on a held session
+  refuse, the holder's process is still running afterwards, and the folder
+  remains. The same forced command goes ahead on a free twin. (R12, R22)
+- [ ] **AC19.** On an undecided session, those two commands go ahead when no
+  process works in the folder, and refuse when one does or when processes can't
+  be listed. (R12)
+- [ ] **AC20.** Those two commands refuse when a live Claude Code process with
+  another conversation works in the folder, and neither ends it. (R12)
+
+| Command | What the free twin gets |
+|---|---|
+| `niwa reap`, and the pass before a launch | removed by the same run |
+| `niwa reap --verdict-only` | the verdict that it would be removed |
+| `niwa retire`, `niwa destroy`, `niwa cleanup`, `niwa watch discard` | removed by the same command |
+| `niwa destroy --workspace` | a second, free workspace is removed |
+| `niwa reset` | its folder is made anew |
+| A `niwa watch` pass that discards a decided review | discarded by the same pass |
+| Sweep of hook-made worktrees, conversation idle over 24 hours | its worktree is removed by the same sweep |
 
 ### Commands and passes
 
-- [ ] **AC12.** For each removal in the table, held and can't tell are each tested
-  in a pair: the session's instance, a worktree in it, a build tree in it and its
-  job entry remain, and the free twin's instance is gone. For `reap` and the
-  pass before a launch, the twin is removed by the same run. (R10, R22)
-- [ ] **AC13.** The sweep keeps a hook-made worktree of a held session whose
-  transcript is more than 24 hours old, and removes a free twin's. (R10, R16,
-  R22)
-- [ ] **AC14.** After `niwa retire` refuses a held session, the holder ends and
-  `niwa reap` runs: the instance remains. (R11)
-- [ ] **AC15.** `niwa destroy --force` and `niwa reset --force` on a held session
-  refuse, the holder's process is still running afterwards, and the folder
-  remains. (R12)
-- [ ] **AC16.** On an undecided session, the same two commands go ahead when no
-  process works in the folder, and refuse when one does or when processes can't
-  be listed. (R12)
-- [ ] **AC17.** `niwa stop` on a held session exits with a refusal, doesn't say
+- [ ] **AC21.** `niwa stop` on a held session exits with a refusal, doesn't say
   "already stopped", and records no stop. On an undecided stopped session it
   exits 0 and says it can't tell. (R13)
-- [ ] **AC18.** `niwa retask`, with and without `--interrupt`, and `niwa resume`
-  refuse held and undecided sessions, and the stand-in records no launch. (R14)
-- [ ] **AC19.** AC18 holds whichever of the session's two rows Claude Code lists
-  first. (R14)
-- [ ] **AC20.** When a holder appears between retask's stop and its wake, retask
-  refuses and the stand-in records no wake. (R14)
-- [ ] **AC21.** A grant change on a held session is in force at once, reports its
-  notice pending with `open-elsewhere`, and starts nothing. After release, the
+- [ ] **AC22.** `niwa retask`, with and without `--interrupt`, and `niwa resume`
+  refuse in both states and with either row listed first, and the stand-in
+  records no launch. (R14)
+- [ ] **AC23.** When a holder appears between retask's stop and its wake, or after
+  the first check of a resume or of a wake pass, nothing is launched. (R14, R16)
+- [ ] **AC24.** A grant change, in both states, is in force at once, reports its
+  notice pending with the reason word, and starts nothing. After release, the
   next retask delivers the notice. (R15, R19)
-- [ ] **AC22.** One pass of each unasked actor in R16 over a held session and an
-  undecided one makes no change to either, and the watcher's record doesn't call
-  either gone. (R16)
-- [ ] **AC23.** A wait that comes true during a hold is unspent after a wake pass,
+- [ ] **AC25.** One wake pass and one watcher pass each act on a free twin, and
+  start, stop, wake and discard nothing for the session in either state. No
+  record says the session is gone. (R16)
+- [ ] **AC26.** The read answers held, not held and can't tell to a caller that asks
+  the way tsukumogami/niwa#740 describes. (R16)
+- [ ] **AC27.** A wait that comes true in either state is unspent after a wake pass,
   even when the conversation has newer turns than niwa's stop. After release the
   next pass wakes the session once. (R17, R19)
-- [ ] **AC24.** The watcher's record for a worker whose parent is held says the
-  parent is open elsewhere, and nothing is sent to anyone else. (R18)
-- [ ] **AC25.** Every refusal above carries, as data, its reason word and whether
-  force overrides it. That value is true only for an undecided session with
-  `niwa destroy` or `niwa reset`. A held refusal also carries the holder. (R9)
+- [ ] **AC28.** A watcher decision for a worker whose parent is held or undecided is
+  sent to nobody else, the record gives the parent's reason word, and the
+  decision is still addressed to the parent after release. (R18)
+- [ ] **AC29.** Every refusal above says in its text whether force would get past
+  it. A held refusal names the holder's process id and says to quit it. An
+  undecided one gives the cause. Where the command has a JSON form, the document
+  carries the same facts, and says force overrides only when running the same
+  command with force would then go ahead. (R9)
+- [ ] **AC30.** After the holder ends, every command in R10 to R15 and the listing
+  gives the same result as for a session that was never held. (R19)
 
 ### Quality
 
-- [ ] **AC26.** A benchmark of one read with 50 live and 500 ended records is under
-  50 ms, and a test shows `niwa sessions` starts no process. (R20)
-- [ ] **AC27.** One `niwa reap` over 50 finished sessions makes one read plus one
+- [ ] **AC31.** A benchmark of one read with 50 live and 500 ended records has a
+  median under 50 ms, and a test shows the read behind `niwa sessions` starts no
+  process. (R20)
+- [ ] **AC32.** One `niwa reap` over 50 finished sessions makes one read, plus one
   for each removal. (R20)
-- [ ] **AC28.** AC1 to AC7 pass on macOS and on Linux in CI, with no API key set.
+- [ ] **AC33.** AC1 to AC7 pass on macOS and on Linux in CI, with no API key set. A
+  test of the code for other systems gets `unknown` when job entries exist.
   (R21, R23)
 
 ## Out of Scope
@@ -290,9 +345,7 @@ Each criterion runs against stand-ins for Claude Code and for a holder.
 - **Ending a holder's process.** See the decision on force below.
 - **`niwa worktree destroy` and the hook events that remove a worktree.** Both act
   on one named worktree, at the request of a person or of the session itself, and
-  neither looks at whether a session is running today. Being stricter for a held
-  session than for a running one would stop a held session clearing up after
-  itself.
+  neither looks at whether a session is running today.
 - **niwa's own running sessions under `niwa destroy --force`.** What force does to
   them is unchanged.
 - **Another machine's holder**, and agents other than Claude Code.
@@ -303,8 +356,9 @@ Each criterion runs against stand-ins for Claude Code and for a holder.
   but has let its process exit reads as free. Whether Claude Desktop does that
   hasn't been measured.
 - A holder that starts a new conversation in the same window no longer holds the
-  first one. The checks niwa already has for a process working in the folder
-  still keep the instance.
+  first one. The instance stays protected while the program works in it, by
+  niwa's existing process checks and by R12, but niwa may wake the first
+  conversation.
 - A holder that keeps its records in a different Claude Code configuration folder
   can't be seen, except by those same checks.
 - A few milliseconds pass between the last read and the change it guards. A hold
@@ -336,3 +390,10 @@ Each criterion runs against stand-ins for Claude Code and for a holder.
 - **A viewer counts if it runs a process with the conversation open.** niwa can't
   see whether anyone will type, and treating a viewer as a holder only delays
   work.
+- **`niwa worktree destroy` is left out, which narrows the brief.** The brief
+  counts every way niwa can remove a worktree. This one is also how a held session
+  clears up its own worktrees, and refusing it for a held session while allowing
+  it for a running one would be odd.
+- **A removal mark made before the hold keeps its meaning.** After release the
+  ordinary rules decide whether it still counts. A hold protects a session while
+  it lasts and doesn't undo what a person decided earlier.
