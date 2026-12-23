@@ -25,8 +25,11 @@ import (
 // a process tree and a sessions directory of its own.
 var (
 	modeCapProc = callerplace.ReadProc
-	modeCapCwd  = func(pid int) (string, error) {
-		p, err := removal.NewProcessEnv(os.Getenv("PATH"), "/").ReadProcess(context.Background(), pid)
+	// The programs come from the system's own directories, never from the
+	// caller's PATH: macOS answers through lsof, and the caller could name one
+	// of its own.
+	modeCapCwd = func(root string, pid int) (string, error) {
+		p, err := removal.NewProcessEnv("/usr/sbin:/usr/bin:/sbin:/bin", root).ReadProcess(context.Background(), pid)
 		return p.Cwd, err
 	}
 	modeCapSessionsDir = func() string {
@@ -92,7 +95,7 @@ func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
 	case os.Getenv(config.DispatchModeEnv) != "":
 		return callerOrigin{unknown: config.DispatchModeEnv + " is set, as it is in a dispatched session"}
 	case caller.Marker == "" && caller.Var == "":
-		return placeCodexCaller(modeCapRoots(root))
+		return placeCodexCaller(root)
 	case caller.Marker == "" || caller.Var == "":
 		return callerOrigin{unknown: missingVariables}
 	case caller.RecordElsewhere:
@@ -112,7 +115,10 @@ func placeUnkeyedCaller(root string, caller callerSession) callerOrigin {
 	if len(sessions) == 0 || sessions[0].SessionID != nearest {
 		return callerOrigin{unknown: "Claude Code's session records changed while niwa read them"}
 	}
-	roots := modeCapRoots(root)
+	roots, why := modeCapRoots(root)
+	if why != "" {
+		return callerOrigin{unknown: why}
+	}
 	for _, s := range sessions {
 		if why := dispatchedTrace(roots, s); why != "" {
 			return callerOrigin{unknown: why}
@@ -142,7 +148,15 @@ const (
 // with, a caller key among them, and the folder it runs in. The thread it
 // names must be one no mapping and no launch record holds. Anything unread,
 // or another agent's session above it, counts as unknown.
-func placeCodexCaller(roots []string) callerOrigin {
+//
+// Codex is known by its program's name, so a process that sets out to pass for
+// one can, as one can pass for a person's: see "What placement leaves open"
+// in docs/guides/authority-grants.md.
+func placeCodexCaller(root string) callerOrigin {
+	roots, why := modeCapRoots(root)
+	if why != "" {
+		return callerOrigin{unknown: why}
+	}
 	spec, ok := dispatchLaunchSpec(agent.AgentCodex)
 	child, err := modeCapProc(os.Getpid())
 	if !ok || err != nil {
@@ -167,7 +181,7 @@ func placeCodexCaller(roots []string) callerOrigin {
 			if info.Withheld {
 				return callerOrigin{unknown: "niwa can't read the variables its Codex process started with"}
 			}
-			cwd, err := modeCapCwd(pid)
+			cwd, err := modeCapCwd(root, pid)
 			if err != nil || !filepath.IsAbs(cwd) {
 				return callerOrigin{unknown: "niwa can't read the folder its Codex process runs in"}
 			}
@@ -322,24 +336,26 @@ func readClaudeRecord(dir string, pid int) (claudeRecord, error) {
 // modeCapRoots is every workspace whose stores could name a dispatched
 // session: the dispatch's own, and those the account's machine config
 // registers. The config is read under the account's home, never where the
-// caller's variables point; one that can't be read adds none, and the
-// session's own workspace is still found from its directory.
-func modeCapRoots(root string) []string {
-	roots := []string{root}
+// caller's variables point. When it can't be read, a workspace it registers
+// could hold the caller's record, and why says so. A missing one registers
+// none.
+func modeCapRoots(root string) (roots []string, why string) {
+	roots = []string{root}
 	home, err := dispatchAccountHome()
 	if err != nil || !filepath.IsAbs(home) {
-		return roots
+		return nil, "niwa can't find the account's home directory, so it can't tell which workspaces to look in"
 	}
-	gc, err := config.LoadGlobalConfigFrom(filepath.Join(home, ".config", "niwa", "config.toml"))
+	path := filepath.Join(home, ".config", "niwa", "config.toml")
+	gc, err := config.LoadGlobalConfigFrom(path)
 	if err != nil || gc == nil {
-		return roots
+		return nil, fmt.Sprintf("niwa can't read %s, which names the workspaces to look in", path)
 	}
 	for _, e := range gc.Registry {
 		if filepath.IsAbs(e.Root) && !slices.Contains(roots, e.Root) {
 			roots = append(roots, e.Root)
 		}
 	}
-	return roots
+	return roots, ""
 }
 
 // dispatchedTrace says what ties s to a dispatch, or what stopped niwa

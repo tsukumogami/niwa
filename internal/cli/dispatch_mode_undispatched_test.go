@@ -513,7 +513,7 @@ func (w *chatWorld) codex(cwd string, env ...string) {
 		p.Argv0, p.Comm, p.EnvNames = "codex", "codex", append([]string{"HOME"}, env...)
 	})
 	prev := modeCapCwd
-	modeCapCwd = func(pid int) (string, error) {
+	modeCapCwd = func(_ string, pid int) (string, error) {
 		if pid != chatPID {
 			return "", errors.New("no such process")
 		}
@@ -596,6 +596,89 @@ func TestDispatchModeCap_DispatchedCodexSessionIsDefault(t *testing.T) {
 				t.Fatalf("the worker launched in %q, want default and one line\n%s", mode, stderr)
 			}
 			requireAll(t, capLines(stderr)[0], tc.why, "counts as default")
+		})
+	}
+}
+
+// The folder read is the real one on every platform: macOS takes it from lsof,
+// which it must find whatever the caller's PATH holds.
+func TestModeCapCwd_ReadsARunningProcess(t *testing.T) {
+	want, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	chdir(t, want)
+	t.Setenv("PATH", t.TempDir())
+	if got, err := modeCapCwd(root, os.Getpid()); err != nil || got != want {
+		t.Errorf("read %q, %v, want %q", got, err, want)
+	}
+}
+
+// The account's config names the workspaces whose records could name the
+// caller. With it unreadable, niwa hasn't looked everywhere.
+func TestDispatchModeCap_UnreadableAccountConfigIsDefault(t *testing.T) {
+	for name, setup := range map[string]func(w *chatWorld){
+		"a Claude chat": func(w *chatWorld) {},
+		"a Codex chat":  func(w *chatWorld) { w.codex(w.root) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newChatWorld(t)
+			setup(w)
+			w.secondWorkspace()
+			path := filepath.Join(w.home, ".config", "niwa", "config.toml")
+			if err := os.WriteFile(path, []byte("[registry"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			mode, stderr := w.dispatch()
+			if mode != "default" || len(capLines(stderr)) != 1 {
+				t.Fatalf("the worker launched in %q, want default and one line\n%s", mode, stderr)
+			}
+			requireAll(t, capLines(stderr)[0], "can't read "+path)
+		})
+	}
+}
+
+// With no mode from any source, a caller nothing ties to a dispatch still has
+// none passed, so its worker takes the default mode the person's own Claude
+// Code settings name. Only a caller held to a mode has default spelled out.
+func TestDispatchModeCap_NoModeStaysUnsetWithoutADispatcher(t *testing.T) {
+	t.Run("a person at a terminal", func(t *testing.T) {
+		resetParentFrom(t)
+		_, f := authorityWorkspace(t, r8aExample, "")
+		plainTerminalEnv(t)
+		var pass []string
+		captureLaunchPassthrough(f, &pass)
+		_, stderr, err := runDispatchCmd(t, "do a thing")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, stderr)
+		}
+		if mode := argvMode(t, pass); mode != "" || len(capLines(stderr)) != 0 || len(noLimitLines(stderr)) != 0 {
+			t.Errorf("the worker launched in %q, want no mode passed and no line\n%s", mode, stderr)
+		}
+	})
+	for name, tc := range map[string]struct {
+		setup   func(w *chatWorld)
+		mode    string
+		noLimit int
+	}{
+		"an interactive chat a person opened": {func(w *chatWorld) {}, "", 0},
+		"a background chat":                   {func(w *chatWorld) { w.background(w.root) }, "", 1},
+		"a Codex chat":                        {func(w *chatWorld) { w.codex(w.root) }, "", 1},
+		"a chat in a dispatched instance":     {func(w *chatWorld) { w.record(chatPID, chatSession, "interactive", w.dispatched(w.root), "") }, "default", 0},
+		"a caller with no terminal": {func(w *chatWorld) {
+			plainTerminalEnv(w.t)
+			noTerminal(w.t)
+		}, "default", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newChatWorld(t)
+			setHostConfig(t, "")
+			tc.setup(w)
+			mode, stderr := w.dispatch()
+			if mode != tc.mode || len(capLines(stderr)) != 0 || len(noLimitLines(stderr)) != tc.noLimit {
+				t.Errorf("the worker launched in %q, want %q and %d lines\n%s", mode, tc.mode, tc.noLimit, stderr)
+			}
 		})
 	}
 }

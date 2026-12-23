@@ -1928,3 +1928,21 @@ func TestRetaskCoreWatchCaller(t *testing.T) {
 		}
 	})
 }
+
+// A session recorded in auto or dontAsk isn't one retask can compare with
+// current policy, so it is refused before the worker is touched.
+func TestRetask_RefusesAModeItCantOrder(t *testing.T) {
+	for _, recorded := range []string{"auto", "dontAsk"} {
+		t.Run(recorded, func(t *testing.T) {
+			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+				s.Record.PermissionMode = recorded
+				rf.setHostMode(t, "bypassPermissions")
+			})
+			_, err := resolveRetaskTarget(rf.root, resumeTestInstance)
+			assertRefusal(t, err, resumeTestInstance, retaskInvalidRecord)
+			if got, err := workspace.ReadLaunchRecord(rf.root, resumeTestDispatchID); err != nil || got.PermissionMode != recorded {
+				t.Errorf("the record reads %q (%v), want %s", got.PermissionMode, err, recorded)
+			}
+		})
+	}
+}

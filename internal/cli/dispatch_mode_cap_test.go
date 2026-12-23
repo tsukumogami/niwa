@@ -436,9 +436,25 @@ func TestDispatchModeCap_DispatchLeavesItsDispatchersRecord(t *testing.T) {
 	}
 }
 
+// Listing the command for unattended callers lifts only the limit a missing
+// terminal sets, so with an instance's dispatch above it the advice is the
+// usual one, which lifts both.
+func TestModeCapWhy_UnattendedCallerUnderAnInstance(t *testing.T) {
+	unattended := dispatcherMode{unknown: "it has no controlling terminal", wayOut: dispatchUnattendedRoute}
+	alone := (&modeCap{dispatchers: []dispatcherMode{unattended}}).why("")
+	requireAll(t, alone, "unattended_person_commands")
+	both := (&modeCap{dispatchers: []dispatcherMode{unattended, {dispatchID: parentDispatchID, mode: "auto"}}}).why("")
+	requireAll(t, both, parentDispatchID+" runs in auto", "run this dispatch from a terminal outside any agent session")
+	if strings.Contains(both, "unattended_person_commands") {
+		t.Errorf("the advice lifts one limit of two: %s", both)
+	}
+}
+
 // resume and retask take the mode from the record and current policy, and
 // only ever tighten it, so running one on itself can't raise a session's
-// mode, whatever the machine setting says by then.
+// mode, whatever the machine setting says by then. A recorded auto or dontAsk
+// isn't one they can order: TestResume_RefusesAModeItCantOrder and
+// TestRetask_RefusesAModeItCantOrder.
 func TestStricterPermissionMode_NeverRaisesARecordedMode(t *testing.T) {
 	order := claudeLaunchSpec().PermissionModes
 	for _, recorded := range append([]string{""}, order...) {

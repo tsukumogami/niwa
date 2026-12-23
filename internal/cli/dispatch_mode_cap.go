@@ -85,7 +85,8 @@ type dispatcherMode struct {
 	// unknown is why niwa has no mode for it, "" when it has one. It then
 	// counts as default.
 	unknown string
-	// wayOut replaces the usual advice when set.
+	// wayOut replaces the usual advice when set, unless there is another
+	// dispatcher, whose limit it wouldn't lift.
 	wayOut string
 }
 
@@ -155,7 +156,7 @@ func (c *modeCap) why(wanted string) string {
 	for _, d := range c.dispatchers {
 		modes = append(modes, d.describe())
 		unknown = unknown || d.unknown != ""
-		if d.wayOut != "" {
+		if d.wayOut != "" && len(c.dispatchers) == 1 {
 			wayOut = d.wayOut
 		}
 	}

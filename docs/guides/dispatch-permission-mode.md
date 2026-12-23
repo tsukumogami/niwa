@@ -144,7 +144,9 @@ and what a person can do about it. The causes include:
 - a chat running in an instance `niwa dispatch` made;
 - a dispatched Codex session, which has no Claude Code permission mode;
 - a session mapping or launch record niwa can't read in any workspace on this
-  machine, since it may be the caller's. The message gives the file's path.
+  machine, since it may be the caller's. The message gives the file's path;
+- an account machine config niwa can't read, since it names the workspaces to
+  look in.
 
 The usual way out is to run the dispatch from a terminal outside any agent
 session, or to dispatch the calling session's work again so its mode is
@@ -169,7 +171,13 @@ calling](authority-grants.md#who-is-calling) before you set it.
 
 A person at a terminal outside any agent session has none, and neither does an
 interactive chat a person opened there with no dispatched session above it.
-Those dispatches follow [Precedence](#precedence) alone.
+Those dispatches follow [Precedence](#precedence) alone, and with no mode from
+any source niwa passes none. Two cases still have one:
+
+- a dispatch run from inside a dispatched instance, or tied to one with
+  `--parent-from`, is held to that instance's mode, whoever runs it;
+- a chat that another agent session started, or that runs under a different
+  agent, counts as `default`.
 
 ### What the limit doesn't reach
 
@@ -181,7 +189,9 @@ Those dispatches follow [Precedence](#precedence) alone.
   niwa dispatch: no limit was applied to the worker's permission mode, because niwa can't tell who started the calling session: it is a background session, or runs under one, and nothing records which session started it
   ```
 
-  Issue #1681 stays open for these chats.
+  Issue #1681 stays open for these chats. The limit isn't a boundary against a
+  process of yours that sets out to pass for you either: see [What placement
+  leaves open](authority-grants.md#what-placement-leaves-open).
 - **A mode switched inside a session.** niwa compares the mode the dispatcher
   was last launched with, which `niwa resume` can lower. It doesn't see a mode
   a person switches to afterwards.
@@ -189,7 +199,10 @@ Those dispatches follow [Precedence](#precedence) alone.
   `niwa dispatch` only. Whoever wakes a session, `niwa resume` relaunches it in
   its recorded mode, or in the one current settings give when that's stricter,
   and `niwa retask` keeps the recorded mode, or refuses when current settings
-  are stricter. `niwa watch` sessions run under their own containment setting.
+  are stricter. Neither can compare `auto` or `dontAsk` with current settings,
+  so both refuse a session recorded in one, a worker narrowed to it included:
+  dispatch its work again instead. `niwa watch` sessions run under their own
+  containment setting.
 
 ## Codex
 
@@ -325,10 +338,9 @@ reach](#what-the-limit-doesnt-reach).
 
 ## Upgrading
 
-A niwa older than this limit let a session start a worker in any mode. When you
-upgrade:
+A niwa older than this limit let a session start a worker in any mode.
 
-- For each long-running session that dispatches, run
+- Before you upgrade, for each long-running session that dispatches, run
   `niwa authority check --session <full session id> -C <instance folder>`.
   `niwa sessions --json` lists both, as `session_id` and `instance_path`. If it
   prints `permission mode: unknown from unrecorded` or `none from
@@ -337,6 +349,10 @@ upgrade:
   session launched in `auto` or `dontAsk`; the new one reads that mode from the
   same record. To get a wider mode, dispatch the session's work again with that
   mode, or dispatch the worker yourself from a terminal at the workspace root.
+- With no mode from any source, a worker started by a dispatched session, or by
+  a caller niwa can't rule out as one, such as one with no terminal, now starts
+  in `default` rather than in the mode your own Claude Code settings name,
+  `plan` included. A dispatcher in `bypassPermissions` changes nothing.
 - Scheduled jobs and other callers with no controlling terminal get workers in
   `default` when the setting is wider. See [Scheduled jobs](#scheduled-jobs).
 - A session dispatched in `auto` or `dontAsk` now has that mode on record. If a
