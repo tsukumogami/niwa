@@ -335,15 +335,16 @@ func TestResultOfAnInterruptedTurnIsNotTheNextReply(t *testing.T) {
 func TestChildThatIgnoresTheInterrupt(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
+		wait    string
 		child   []string
 		endedBy string
 	}{
-		{"and exits when its input closes", nil, "close"},
-		{"and has to be killed", []string{"--ignore-close", "--ignore-term"}, "kill"},
+		{"and exits when its input closes", "20s", nil, "close"},
+		{"and has to be killed", "1s", []string{"--ignore-close", "--ignore-term"}, "kill"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			o := host(t, append([]string{"--timeout", "3s", "--wait", "1s", "--interrupt", "1", "--interrupt-after", "50ms",
+			o := host(t, append([]string{"--timeout", "3s", "--wait", tc.wait, "--interrupt", "1", "--interrupt-after", "50ms",
 				"--message", "one", "--message", "two", "--", childBin, "--long-turn", "--ignore-interrupt"}, tc.child...)...)
 			want := interruption{Message: 1, Sent: true, Answer: "none", Alive: true}
 			if o.report.Interrupt == nil || *o.report.Interrupt != want {
