@@ -665,16 +665,19 @@ Some lost work gets past this check:
 - Something written in one commit and taken out in a later one of the same
   line, when the line's end result is held and the later commit doesn't show
   that it took the work back. niwa sees that it did when its message has git's
-  words `This reverts commit <id>`, or when all it does is put back what
-  earlier commits changed. A commit that takes work out while doing something
-  else, and doesn't say so, isn't seen, and the removed work's content is gone
-  with the instance. The same goes for a merge that takes only part of a side.
+  words `This reverts commit <id>`, or when all it does is put back the whole
+  change of one or more earlier commits. A commit that takes out only part of
+  one, or takes work out while doing something else, and doesn't say so, isn't
+  seen, and the removed work's content is gone with the instance. The same goes for a merge that takes only part of a side.
   A merge that takes nothing from a side is seen.
 - A stash that was dropped. Only the stashes still listed are looked at.
 - A change dropped or altered while resolving a conflict in a rebase, or by a
   rebase option that settles conflicts, such as `-X ours`. The rebased commit
   keeps the author, time and subject of the first one. The same goes for an
   amended commit whose older version was put in the rebase's list by hand.
+- An amend made after `git checkout --detach <branch>`, when that same branch
+  was then rebased by name from there and deleted. Git logs that checkout as if
+  the branch itself was checked out.
 - A commit made with `git commit-tree` that was only checked out or reset onto.
   The log can't tell it from a commit that was fetched.
 - A commit whose copy is on another branch that later took the change back, when

@@ -35,11 +35,12 @@ import (
 // its sides changed took that side back, whatever else was put in it by hand. A
 // read that fails or doesn't parse keeps everything.
 //
-// Nothing else counts, so one take-back goes unseen: a commit that takes
-// something out while it does something else, and doesn't say so. In an ordinary
-// line that looks the same as a commit that rewrites an earlier one's lines, so
-// taking it for one would keep most squash merges. What it took out then goes
-// with the line, and the removal record has its id and subject.
+// Nothing else counts, so one kind goes unseen: a commit that takes out part of
+// an earlier one, or takes work out while it does something else, and doesn't
+// say so. In an ordinary line that looks the same as a commit that rewrites an
+// earlier one's lines, so taking it for one would keep most squash merges. What
+// it took out then goes with the line, and the removal record has its id and
+// subject.
 
 // takeBack is what is read of one leftover to find what it took back.
 type takeBack struct {

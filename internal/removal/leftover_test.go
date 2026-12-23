@@ -201,6 +201,10 @@ git rebase -q main topic >/dev/null 2>&1 || true; git push -q origin HEAD:refs/h
 put README both; git rebase --continue >/dev/null 2>&1; git push -q origin HEAD:refs/heads/topic; git checkout -q main`, lost: []string{"one"}},
 		{name: "amended on a detached HEAD, then a rebase of a branch given up", script: `put a.txt a; git commit -qm one; put README mine; git commit -qm two; save; git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main
 git checkout -q --detach topic~1; put extra.txt x; git commit -q --amend --no-edit; git rebase -q main topic >/dev/null 2>&1 || true; git rebase --quit; git checkout -q -f topic`, lost: []string{"one"}},
+		{name: "made in a rebase that was given up, then the branch rebased by name", script: `export GIT_AUTHOR_DATE="1700000000 +0000"
+put a.txt a; git commit -qm one; put b.txt b; git commit -qm two; save; git checkout -q main; git checkout -q topic
+GIT_SEQUENCE_EDITOR='sed -i 1s/pick/edit/' git rebase -q -i main >/dev/null 2>&1; put extra.txt x; git commit -qm two; git rebase --quit
+git rebase -q --force-rebase main topic; save; git checkout -q main; git branch -q -D topic`, lost: []string{"two"}},
 		{name: "on a branch git update-ref made", script: `put a.txt a; c=$(git commit-tree -p main -m mine $(git write-tree)); git reset -q --hard; git update-ref refs/heads/n $c; git branch -q -f n main`, lost: []string{"mine"}},
 		{name: "left in a worktree that moved on", script: `git worktree add -q --detach ../app-wt; cd ../app-wt; put a.txt one; git commit -qm mine; git checkout -q --detach HEAD~1`, lost: []string{"mine"}},
 		{name: "differing from a held one only in white space", script: `printf 'if x:\n    y\n' >a.py; git add a.py; git commit -qm mine; git reset -q --hard main

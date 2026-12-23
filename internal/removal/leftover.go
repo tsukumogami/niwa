@@ -175,9 +175,12 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 		action, rest := logAction(line.message)
 		switch {
 		case strings.HasSuffix(action, "(start)"):
-			run, startedOn = &rebaseRun{from: line.old, onto: line.new}, on
+			// HEAD is detached until the rebase ends, and stays so when it is
+			// given up, which writes no line.
+			run, startedOn, on = &rebaseRun{from: line.old, onto: line.new}, on, ""
 		case strings.HasSuffix(action, "(abort)"):
 			run = nil
+			on, _ = strings.CutPrefix(rest, "returning to refs/heads/")
 		case strings.HasSuffix(action, "(reset)"):
 			// With --rebase-merges, a step back to a commit already there.
 		case strings.HasSuffix(action, "(finish)"):
