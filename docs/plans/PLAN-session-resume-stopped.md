@@ -38,8 +38,8 @@ on a session's last turn: the reasons `idle-rate-limit-line`,
 fields `errorKind`, `limitType`, `limitResets` and `rebooted`. That work
 is in its own pull request and has to land before step 1 starts. The
 second is the handoff record. The third is the read of whether another
-program holds a session. Step 5 builds the act path with the holder read
-as an empty seam, so a build of all six steps records everything and
+program holds a session. Step 1 adds the holder read as an empty seam and step 5 builds the act
+path behind it, so a build of all six steps records everything and
 brings nothing back until that read is supplied.
 
 ## Decomposition Strategy
@@ -67,11 +67,11 @@ step: `limitResets`, `limitType` and `errorKind` in a session's
 `sources`. None is rebuilt; this step doesn't touch the transcript
 reader.
 
-**Goal**: A dispatched auto session that the fake runner stops with a usage-limit error line shows up in `niwa observe log` with cause `usage-limit`, the reset time, the limit type, and the decision the table gives at each clock time. The step adds `StopFacts` and its wiring to the stop note, over mark and wake record readers, `causeOf`, `decideBringBack`, the bring-back fields on `UnstickState`, and the pass step. No bring-back is wired, so nothing is woken.
+**Goal**: A dispatched auto session that the fake runner stops with a usage-limit error line shows up in `niwa observe log` with cause `usage-limit`, the reset time, the limit type, and the decision the table gives at each clock time. The step adds `StopFacts` and its wiring to the stop note, over mark and wake record readers, `causeOf`, `decideBringBack`, the bring-back fields on `UnstickState`, the `Config.Holder` seam (empty in the shipped build, with a test stand-in), and the pass step. No bring-back is wired, so nothing is woken.
 
 **Acceptance Criteria**:
 
-- [ ] With the fake runner's clock before the reset time, the session's log has a decision line with cause `usage-limit`, decision `leave`, reason `before-reset`, the reset time and the limit type.
+- [ ] With the observer's clock before the reset time, the session's log has a decision line with cause `usage-limit`, decision `leave`, reason `before-reset`, the reset time and the limit type.
 - [ ] A pass at the reset time plus 1 minute still gives `leave` `before-reset`; the first pass at or past the reset time plus 2 minutes writes one more line, `cant-tell` `holder-unreadable`, since no holder read is wired; with the test's holder stand-in answering not held, that line is `would-act` `usage-limit` instead. Further passes with nothing changed write no line.
 - [ ] A line with the reset time only under the quota limits, one with it only under the error's parameters, and one with both equal give the same decisions at the same times; one with the two differing waits for the later. This criterion checks the classing work's `limitResets` end to end and adds no reader of its own.
 - [ ] A session with no `limitResets`, one at or before the error line's own time, one more than 8 days after it, or one more than 8 days after the pass's clock is `cant-tell` `reset-unknown`. One exactly 8 days after the line's time is read. A session first seen 10 minutes after its reset time is due at once.
@@ -79,7 +79,7 @@ reader.
 - [ ] A session whose unit is marked over with `niwa retire` is `leave` `over`; with a mark the ledger doesn't vouch for it is decided as not over; with an unparseable mark it is `cant-tell` `over-unreadable`. The mark and the ledger are unchanged afterwards.
 - [ ] After all of the above, the fake runner's log holds no stop, wake or resume call.
 
-**Check**: Run `make test-functional` and see the new scenario in `test/functional/features/` pass, then `go test ./internal/observe/...`. The scenario dispatches an auto session, has the fake runner stop it with a usage-limit line, runs passes at the clock times above, and reads `niwa observe log` and the fake runner's call log.
+**Check**: Run `make test-functional` and see the new scenario in `test/functional/features/` pass, then `go test ./internal/observe/...`. The scenario dispatches an auto session, has the fake runner stop it with a usage-limit line whose reset time is ahead of now and then one whose reset time is past, and reads `niwa observe log` (`before-reset`, then `cant-tell` `holder-unreadable`) and the fake runner's call log. The plus 1 and plus 2 minute boundaries, the 8-day bounds and the holder stand-in are tested in `internal/observe` with the pass's own clock (`Config.Now`), since the compiled binary takes neither a clock nor a stand-in.
 
 **Dependencies**: None
 
@@ -93,7 +93,7 @@ reader.
 
 **Acceptance Criteria**:
 
-- [ ] A session stopped with `niwa stop` is `leave` `stopped-on-purpose` on every pass. A note naming a retask caller, with no turn since, is `leave` `retask-stopped`. A `niwa stop` note older than the session's last turn, and a note with no `by`, each leave the cause to the class. An unreadable note is `cant-tell` `cause-unknown`.
+- [ ] A session stopped with `niwa stop` is `leave` `stopped-on-purpose` on every pass. A note naming a retask caller, with no turn since, is `leave` `retask-stopped`. A `niwa stop` note older than the session's last turn, and a note with no `by`, each leave the cause to the class. An unreadable note is `cant-tell` `cause-unknown`. A note naming the `observe` caller, for an act the store records, keeps the stall's cause and is decided by it; with no such act in the store it is `retask-stopped`.
 - [ ] A `server_error` or `connection_failed` stop is `leave` `backing-off` until 5 minutes after first seen, then due; 15 minutes after one counted attempt and 45 after two. An `authentication_failed`, `invalid_request`, `unknown` or unrecognised kind, and a refused request, are `leave` `needs-person` on every pass. An undecodable kind is `cant-tell` `cause-unknown`.
 - [ ] A killed session is `leave` `too-soon` on the first pass and due on the second. A session retired on a dialog stays `waiting-on-person`. An idle-retired session with a queued count of 0 is `leave` `no-work`, with 1 it is due, and with the field removed it is `cant-tell` `queue-unreadable`.
 - [ ] A session stopped with the runner's own stop command and no note is `cant-tell` `cause-unknown`, as is a stopped session classed can't tell.
@@ -101,7 +101,8 @@ reader.
 - [ ] Interactive mode, a wait record and person activity 10 minutes old give `leave` `interactive`, `held` and `person-active`; each unreadable fact gives its `cant-tell` word, the first in the table's order naming the reason.
 - [ ] A session alive and idle after a usage-limit line (reason `idle-rate-limit-line`) is decided as in step 1, a second error line with a later reset time moves the wait and writes one line, and a turn that then ends normally ends the decision lines. One alive and idle after a server-error line (reason `idle-request-error-line`) backs off as above, and one after an authentication failure is `needs-person`.
 - [ ] A session that died at a host restart (reason `stopped-by-reboot`) is `host-restarted` and due at the first pass when it was last seen working, `idle-retired` when last seen with its turn ended, and `waiting-on-person` when last seen on a dialog. A session stopped with `niwa stop` before the restart stays `stopped-on-purpose`.
-- [ ] A session left for 10 passes with an unchanged decision has one decision line, and a change of reason adds exactly one. `niwa observe summary` reports the same stop, can't-tell and correction counts before and after.
+- [ ] From seeded store and host records, in `internal/observe`: 3 counted attempts for a cause is `leave` `attempts-used`; three undelivered tries in a row is `gave-up`; one undelivered try 10 minutes ago is `retry-wait`; 6 delivered wakes in 24 hours is `daily-limit`; 12 host acts in an hour is `host-limit`; a holder stand-in answering held is `held-elsewhere`; an unreadable attempt history is its `cant-tell` word. Each is checked with the row above it passing, so a table in the wrong order fails.
+- [ ] A session left for 10 passes with an unchanged decision has one decision line, and a change of reason adds exactly one. `niwa observe summary` reports the same stop, can't-tell and correction counts after those 10 passes as before them.
 - [ ] The guide lists every cause, decision and reason word added, and the word test fails when guide and code disagree.
 
 **Check**: Run `make test-functional` and see every scenario above pass, then `go test ./internal/observe/... ./internal/clidoc/...`. In each scenario the fake runner's call log holds no stop, wake or resume.
@@ -120,11 +121,11 @@ Already on main: `niwa resume`'s re-key of niwa's records to a new id, `resumedR
 
 ### Step 5: on a host armed for bring-backs, a session comes back with its recorded options
 
-Already on main: `Config.Unstick` and its wiring, retask's core with the `observe` caller and its check between stop and wake, the wake pass's read of work in flight, the instance lock and the `concurrency` refusal, the three limits and the host file, the arm marker, its daily re-check and `disarmed` line. This step adds `Config.BringBack` wired to retask's core and `resumeCore`, the armed-acts list on the marker with `niwa observe arm` printing what it arms, `Config.Holder` as a seam left empty in the shipped build, the 30-minute wait after an undelivered try and the give-up after three, and the outcome lines. Tests, with a holder stand-in answering not held, show a killed session woken in place and one with no job entry resumed, each with launch options equal field by field; a stalled session stopped and woken at its time and not before, and not stopped at all while a background shell keeps it busy; a marker from before this step arming dialogs only; a held instance lock ending the act `cant-tell` `concurrency` with nothing stopped; every refusal word recorded as the reason with the session still stopped; and, with the stand-in removed, nothing stopped, woken or resumed.
+Already on main: `Config.Unstick` and its wiring, retask's core with the `observe` caller and its check between stop and wake, the wake pass's read of work in flight, the instance lock and the `concurrency` refusal, the three limits and the host file, the arm marker, its daily re-check and `disarmed` line. From step 1: the `Config.Holder` seam. This step adds `Config.BringBack` wired to retask's core and `resumeCore`, `Recheck` (the facts read again and the table run again before the first change and, for a stall, again between stop and wake), the call to the in-flight read before a stalled session is stopped, the armed-acts list on the marker with `niwa observe arm` printing what it arms, the 30-minute wait after an undelivered try and the give-up after three, and the outcome lines. Tests, with a holder stand-in answering not held, show a killed session woken in place and one with no job entry resumed, each with launch options equal field by field; a stalled session stopped and woken at its time and not before, and not stopped at all while a background shell keeps it busy; a marker from before this step arming dialogs only; a held instance lock ending the act `cant-tell` `concurrency` with nothing stopped; a person's turn or an over mark that appears after the `act` decision stopping nothing, and one that appears between the stop and the wake sending no wake; every refusal word recorded as the reason with the session still stopped; and, with the stand-in removed, nothing stopped, woken or resumed.
 
 ### Step 6: niwa observe at-login installs and removes the login item
 
-Already on main: `internal/watch/scheduler` with its systemd, launch agent and crontab drivers, its records, proof step and removal, and the restart check every niwa command runs. This step adds a job kind to the scheduler's `Spec` for a oneshot at login, `niwa observe ensure` (the restart check and nothing else), and `niwa observe at-login on|off|status`, which refuses a caller inside an agent session. Tests show one login item installed and removed through the host's driver, a watch schedule and the login item each removed without touching the other, and `niwa watch schedule status` listing watch jobs only. A real restart is checked by hand in a disposable virtual machine and recorded in the pull request.
+Already on main: `internal/watch/scheduler` with its systemd, launch agent and crontab drivers, its records, proof step and removal, and the restart check every niwa command runs. This step adds a job kind to the scheduler's `Spec` for a oneshot at login with its unit shapes, the host-keyed record, a guide section, `niwa observe ensure` (the restart check and nothing else), and `niwa observe at-login on|off|status`, which refuses a caller inside an agent session. Tests show one login item installed and removed through the host's driver, a watch schedule and the login item each removed without touching the other, and `niwa watch schedule status` listing watch jobs only. A real restart is checked by hand in a disposable virtual machine and recorded in the pull request.
 
 ## Implementation Sequence
 
