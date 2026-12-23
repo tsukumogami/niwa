@@ -15,6 +15,7 @@ package authority
 //     cap is not nil, inside what the dispatcher holds now;
 //   - an authority given through a dispatcher's pass-on right (source
 //     pass-on:dispatcher) is kept only while cap passes it on (cap.PassOn),
+//     whether or not the dispatcher also holds it,
 //     and one given onward from such an authority (source pass-on:lineage)
 //     only while cap holds it. With a nil cap neither is ever held.
 //

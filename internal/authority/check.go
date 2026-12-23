@@ -275,7 +275,7 @@ type CheckDoc struct {
 	Parent     *CheckParent    `json:"parent,omitempty"`
 	Grant      []checkGrantDoc `json:"grant"`
 	// PassOn is a bound session's live passable set (SetPassOn): what it
-	// may pass on to the sessions it dispatches without holding it. It is
+	// may pass on to the sessions it dispatches, held or not. It is
 	// written only when the record carries a pass_on member or the set is
 	// not empty, so a session with no right reads as before.
 	PassOn      *[]string `json:"pass_on,omitempty"`
@@ -743,7 +743,7 @@ func sinceLineText(since string, atOrBefore bool) string {
 }
 
 // SetPassOn records a bound answer's live passable set: the authorities the
-// session may pass on to the sessions it dispatches without holding them, as
+// session may pass on to the sessions it dispatches, held or not, as
 // the resolver reads them from the workspace-root copy, never the record's
 // stored pass_on member. The set is written as pass_on when the record
 // carries a pass_on member or the set is not empty, and each point whose
@@ -936,9 +936,11 @@ type DispatcherCap struct {
 	// mapping names it.
 	DispatchID string
 	Held       []Authority
-	// PassOn are the authorities the dispatcher may pass on to a child
-	// without holding them (its pass-on right, live), none of them in Held.
-	// A child given one records it with the source pass-on:dispatcher.
+	// PassOn are the authorities the dispatcher may pass on to a child (its
+	// pass-on right, live). One may be in Held too, when the dispatcher also
+	// holds it: Held then decides the source a new grant is recorded with,
+	// and PassOn still confirms a child's pass-on:dispatcher entry. A child
+	// given one that isn't in Held records it with that source.
 	PassOn []Authority
 	// Derived is the part of Held the dispatcher holds only through pass-on
 	// sources of its own. A child given one records it with the source
@@ -1261,8 +1263,9 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 
 // CombineShares is what a child of two dispatchers may hold, by what each
 // allows rather than set by set: an authority is allowed when each has it in
-// Held or PassOn; it is held when both hold it and passed on otherwise; and
-// it is derived when it is held and either holds it only as Derived.
+// Held or PassOn; it is held when both hold it; it is passed on when either
+// may pass it on, held or not; and it is derived when it is held and either
+// holds it only as Derived.
 //
 // A plain intersection of Held, as before the pass-on right, would drop
 // PassOn whenever a dispatch combines two caps, as a dispatch from inside an
@@ -1288,9 +1291,10 @@ func CombineShares(a, b DispatcherCap) (held, passOn, derived []Authority) {
 			if aDer[x] || bDer[x] {
 				derived = append(derived, x)
 			}
-			continue
 		}
-		passOn = append(passOn, x)
+		if aPass[x] || bPass[x] {
+			passOn = append(passOn, x)
+		}
 	}
 	return held, passOn, derived
 }

@@ -698,9 +698,10 @@ only while the level above does. The one-hop limit is on the right, not on
 the authority. A worker given the authority
 in place by its carrier holds it the same way.
 
-The carrier holds nothing it passes on. Its own `niwa authority check`
-answers a point covered by a passed authority with decider `person`, as for
-any authority a session doesn't hold, so a carrier of `merge-pr` can't merge.
+The right alone gives the carrier nothing to use. Its own `niwa authority
+check` answers a point covered by an authority it only passes on with decider
+`person`, as for any authority a session doesn't hold, so a carrier of
+`merge-pr` that doesn't hold it too can't merge.
 
 The right is read only from the workspace-root copy of the carrier's record,
 under `.niwa-lineage-authority/`, the copy the change command reads and the
@@ -714,7 +715,10 @@ Each passed authority is re-read live, as every grant is (see [When a role
 or the ceiling changes](#when-a-role-or-the-ceiling-changes)): a worker
 holds a `pass-on:dispatcher` entry only while its carrier still may pass the
 authority on, and a grandchild holds a `pass-on:lineage` entry only while
-the worker above it holds it. Taking the right away is a change too:
+the worker above it holds it. The entry follows the right alone: when the
+carrier later comes to hold the authority itself, the worker keeps its
+grant, and when the right is taken away the worker loses it, even while the
+carrier still holds the authority. Taking the right away is a change too:
 
 ```sh
 niwa authority change --session <carrier> --remove-pass-on merge-pr
