@@ -86,6 +86,7 @@ func registerLineageTreeSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the mapping of "([^"]*)" records no dispatch id$`, theMappingOfRecordsNoDispatchID)
 	ctx.Step(`^the dispatch instance directory is removed by hand$`, theDispatchInstanceDirectoryIsRemovedByHand)
 	ctx.Step(`^I reset the dispatch instance from the workspace root$`, iResetTheDispatchInstance)
+	ctx.Step(`^I reset the dispatch instance from the workspace root with "([^"]*)"$`, iResetTheDispatchInstanceWith)
 	ctx.Step(`^I run niwa reap (\d+) more times from the workspace root$`, iRunNiwaReapMoreTimes)
 	ctx.Step(`^the workspace root has no lineage store$`, theWorkspaceRootHasNoLineageStore)
 	ctx.Step(`^the lineage store is gone$`, theLineageStoreIsGone)
@@ -518,6 +519,10 @@ func theDispatchInstanceDirectoryIsRemovedByHand(ctx context.Context) (context.C
 }
 
 func iResetTheDispatchInstance(ctx context.Context) (context.Context, error) {
+	return iResetTheDispatchInstanceWith(ctx, "--force")
+}
+
+func iResetTheDispatchInstanceWith(ctx context.Context, flags string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
@@ -525,7 +530,7 @@ func iResetTheDispatchInstance(ctx context.Context) (context.Context, error) {
 	if s.lastDispatchInstancePath == "" {
 		return ctx, fmt.Errorf("no dispatch instance recorded")
 	}
-	return ctx, runNiwa(s, s.workspaceRoot, "niwa reset --force "+filepath.Base(s.lastDispatchInstancePath))
+	return ctx, runNiwa(s, s.workspaceRoot, strings.TrimSpace("niwa reset "+flags)+" "+filepath.Base(s.lastDispatchInstancePath))
 }
 
 func iRunNiwaReapMoreTimes(ctx context.Context, n int) (context.Context, error) {

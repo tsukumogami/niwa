@@ -23,10 +23,12 @@ import (
 type destroyWorktrees struct {
 	instance string
 	force    bool
-	env      *removal.Env
-	found    []removal.Worktree
-	listed   map[string][]string
-	leave    map[string]bool
+	// verb is the command a refusal names; destroy's when unset.
+	verb   instanceVerb
+	env    *removal.Env
+	found  []removal.Worktree
+	listed map[string][]string
+	leave  map[string]bool
 	// removedAny is set once a worktree has been removed: from then on a
 	// stopped removal can't be backed out.
 	removedAny bool
@@ -123,7 +125,7 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 	for i := len(d.found) - 1; i >= 0; i-- {
 		w := d.found[i]
 		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, reason), configAnswer(key))
+			return nil, withAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().past, w.Rel, reason), configAnswer(key))
 		}
 		nested := d.nestedRemoved(w)
 		var paths []string
@@ -133,7 +135,7 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 		if err := removal.CheckWorktreeHolding(d.instance, w.WorkTree, w.AdminDir, paths); err != nil {
 			if removal.WalkChanged(err) {
 				// The walk's open or read failed: nothing was found.
-				return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, err), clidoc.AnswerCouldNotCheck)
+				return nil, withAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().past, w.Rel, err), clidoc.AnswerCouldNotCheck)
 			}
 			d.leave[w.Rel] = true
 			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
@@ -229,16 +231,16 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 	}
 	for _, w := range d.toRemove() {
 		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return withAnswer(destroyWorktreeStop(w, reason), configAnswer(key))
+			return withAnswer(d.stop(w, reason), configAnswer(key))
 		}
 		entries, err := d.status(ctx, w)
 		if err != nil {
 			// A status that can't be read: a check that couldn't run.
-			return withAnswer(destroyWorktreeStop(w, err.Error()), clidoc.AnswerCouldNotCheck)
+			return withAnswer(d.stop(w, err.Error()), clidoc.AnswerCouldNotCheck)
 		}
 		if fresh := unlisted(d.listed[w.Rel], entries); len(fresh) > 0 {
 			// A change the scan didn't list is something found.
-			return withAnswer(destroyWorktreeStop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
+			return withAnswer(d.stop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
 		}
 	}
 	return nil
@@ -266,7 +268,7 @@ func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 			if removal.WorktreeBegun(w.AdminDir) {
 				d.removedAny = true
 			}
-			return withAnswer(destroyWorktreeStop(w, err.Error()), removeStepAnswer(err))
+			return withAnswer(d.stop(w, err.Error()), removeStepAnswer(err))
 		}
 		d.removedAny = true
 	}
@@ -316,10 +318,17 @@ func removeStepAnswer(err error) string {
 	return clidoc.AnswerCouldNotCheck
 }
 
-// destroyWorktreeStop is the error that stops a destroy before worktree w
-// goes.
-func destroyWorktreeStop(w removal.Worktree, why string) error {
-	return fmt.Errorf("destroy stopped before worktree %s was removed: %s; the instance and its sessions were kept", w.Rel, why)
+// wording is the command a refusal names: verb, or destroy when it is unset.
+func (d *destroyWorktrees) wording() instanceVerb {
+	if d.verb == (instanceVerb{}) {
+		return verbDestroy
+	}
+	return d.verb
+}
+
+// stop is the error that stops the command before worktree w goes.
+func (d *destroyWorktrees) stop(w removal.Worktree, why string) error {
+	return fmt.Errorf("%s stopped before worktree %s was removed: %s; the instance and its sessions were kept", d.wording().cmd, w.Rel, why)
 }
 
 // unlisted is every entry of now that listed doesn't hold.

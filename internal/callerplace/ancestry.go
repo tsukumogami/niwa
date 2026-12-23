@@ -192,6 +192,22 @@ func (s agentSignals) agentBinary(info ProcInfo) string {
 	return ""
 }
 
+// embeddedTools are the search tools Claude Code runs from its own binary,
+// naming the tool in argv[0], as the shell functions it writes to its shell
+// snapshots do. A tool missing here counts as Claude Code, so
+// a caller that keeps something while one runs errs toward keeping it.
+var embeddedTools = map[string]bool{"bfs": true, "rg": true, "ugrep": true}
+
+// RunsClaude reports whether info is a process running Claude Code, by the
+// signs the walk knows its binary by. A search tool run from that binary
+// isn't one.
+func RunsClaude(info ProcInfo) bool {
+	if embeddedTools[filepath.Base(info.Argv0)] {
+		return false
+	}
+	return agentSignals{binaries: map[string]bool{"claude": true}, installDirs: agentInstallDirs}.agentBinary(info) == "claude"
+}
+
 // walkAncestry reads self, then each ancestor up to the first process with
 // no parent. self itself isn't classified: its own environment is the
 // caller's to change, and the caller reads it directly.
