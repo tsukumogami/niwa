@@ -59,9 +59,11 @@ Sessions started from the app or by the scheduled job can hold what the person
 could have given them by hand, and no more: the machine's and the workspace's
 limits still apply.
 
-They can trust that the decision was theirs. An agent can't make it, neither
-can the program that would benefit, and an agent that runs the program from
-inside its own session gains nothing by it. A program they never chose is
+The decision stays theirs. An agent working in its session can't make it,
+neither can the program that would benefit, and an agent that runs the program
+from inside that session gains nothing by it. (An agent that has left its
+session and runs as the person is a different problem, listed below as out of
+scope.) A program they never chose is
 treated as it is today, and it's told what the person would have to do.
 
 When they look back, they can see which program started each session and who
