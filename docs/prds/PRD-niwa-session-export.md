@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A Go program that builds on niwa's sessions can't import niwa's code, because
   every package is internal. It runs the binary and parses output, which can't
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-niwa-session-export](docs/briefs/BRIEF-niwa-session-export.md); carried in Absorbed Brief.
 
@@ -155,7 +155,7 @@ Four terms are used throughout.
   R19 are reached through, and never includes anything under niwa's `test/`
   directory.
 - **A published format** is a file niwa writes that a program outside niwa may
-  read, with a version and a definition niwa commits to. There are three (R27).
+  read, with a version and a definition niwa commits to. There are three (R29).
 - **The last release** is the newest niwa release the commit under check
   descends from.
 
