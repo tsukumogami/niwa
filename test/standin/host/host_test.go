@@ -370,6 +370,13 @@ func TestInterruptThatStopsNothing(t *testing.T) {
 		{"the turn ends before it is sent", "1m", []string{childBin},
 			interruption{Message: 1, Answer: "none", Alive: true, Result: "success"},
 			"ended before the interrupt was sent"},
+		{"the turn ends before it is sent and the child exits", "1m", []string{"/bin/sh", "-c",
+			`read -r line; echo '{"type":"result","subtype":"error_max_turns","is_error":true}'; sleep 0.1`},
+			interruption{Message: 1, Answer: "none", Result: "error_max_turns"},
+			"ended before the interrupt was sent"},
+		{"the child never starts on the turn", "0s", []string{childBin, "--silent"},
+			interruption{Message: 1, Answer: "none", Alive: true},
+			"the interrupt was not sent: no reply"},
 		{"the turn ends by itself and the interrupt is refused", "0s", []string{"/bin/sh", "-c", start +
 			`id=$(echo "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
 			echo '{"type":"control_response","response":{"subtype":"error","request_id":"'"$id"'","error":"not now"}}'
@@ -386,7 +393,7 @@ func TestInterruptThatStopsNothing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			o := host(t, append([]string{"--interrupt", "1", "--interrupt-after", tc.after,
+			o := host(t, append([]string{"--timeout", "3s", "--interrupt", "1", "--interrupt-after", tc.after,
 				"--message", "one", "--message", "two", "--"}, tc.child...)...)
 			if o.report.Interrupt == nil || *o.report.Interrupt != tc.want {
 				t.Errorf("interrupt = %+v, want %+v", o.report.Interrupt, tc.want)

@@ -167,8 +167,9 @@ func (c *Child) note(ev event) {
 }
 
 // owns reports whether res is this turn's result. A result that names the
-// messages it answers has to name this one. One that names none is this
-// turn's, because no other turn is open.
+// messages it answers has to name this one. One that names none is taken for
+// this turn's, since no other turn is open: a second result of an earlier turn
+// is caught only if it names its message or comes before the next is sent.
 func (t *turn) owns(res event) bool {
 	named := res.UserMessageUUIDs
 	if len(named) == 0 && res.UserMessageUUID != "" {
@@ -279,8 +280,8 @@ type interruption struct {
 	TerminalReason string `json:"terminal_reason,omitempty"`
 }
 
-// exitGrace is how long a child has to exit after an interrupted turn before
-// it counts as alive. One on its way out prints its result first.
+// exitGrace is how long a child has to exit once its turn is over, or given up
+// on, before it counts as alive. One on its way out prints its result first.
 const exitGrace = 500 * time.Millisecond
 
 // Interrupt lets the turn run for the given time once the child has started on
@@ -289,7 +290,16 @@ const exitGrace = 500 * time.Millisecond
 func (c *Child) Interrupt(ctx context.Context, t *turn, after time.Duration) (interruption, error) {
 	in := interruption{Answer: "none"}
 	err := c.interrupt(ctx, t, after, &in)
-	in.Alive = c.Exit() == ""
+	select {
+	case <-c.exited:
+	case <-time.After(exitGrace):
+		in.Alive = true
+	}
+	if in.Sent {
+		c.mu.Lock()
+		in.Answer = c.asked.answer
+		c.mu.Unlock()
+	}
 	if err == nil && !in.Alive {
 		err = errors.New("the child exited after the interrupt")
 	}
@@ -310,11 +320,6 @@ func (c *Child) interrupt(ctx context.Context, t *turn, after time.Duration, in 
 			return fmt.Errorf("send the interrupt: %w", err)
 		}
 		in.Sent = true
-		defer func() {
-			c.mu.Lock()
-			in.Answer = req.answer
-			c.mu.Unlock()
-		}()
 	}
 
 	res, err := c.Wait(ctx, t)
@@ -327,10 +332,6 @@ func (c *Child) interrupt(ctx context.Context, t *turn, after time.Duration, in 
 	in.Result, in.TerminalReason = res.Subtype, res.TerminalReason
 	if !in.Sent {
 		return errors.New("the turn ended before the interrupt was sent")
-	}
-	select {
-	case <-c.exited:
-	case <-time.After(exitGrace):
 	}
 	if in.Stopped = res.interrupted(); !in.Stopped {
 		return fmt.Errorf("the turn did not stop: it ended by itself (%s)", res.Subtype)

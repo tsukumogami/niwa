@@ -6,8 +6,8 @@ standard output.
 
 - `host` starts one child, passes it messages, can interrupt one of them, ends the
   child and reports how it ended.
-- `child` is a scripted child. It needs no login and answers every message the
-  same way.
+- `child` is a scripted child. It needs no login, and unless a flag says otherwise
+  it answers every message the same way.
 
 Both are `package main`, so nothing here can be imported, and they aren't part
 of a niwa release. They register nothing with niwa and write no niwa record.
@@ -33,10 +33,10 @@ as the real-mode test does.
 
 Each `--message` is one turn: the host sends it and waits up to `--timeout` for
 the turn's `result` line before it sends the next. Only one turn is ever open, so
-the first result read during a turn is that turn's, and one read between turns is
-dropped. The child gets the host's working directory, environment and standard
-error. Its output lines are passed through as they are, and the host adds one line
-at the end:
+the first result read during a turn is taken for that turn's (`--interrupt` checks
+more, below), and one read between turns is dropped. The child gets the host's
+working directory, environment and standard error. Its output lines are passed
+through as they are, and the host adds one line at the end:
 
 ```json
 {"type":"standin_report","pid":4242,"replies":1,"ended_by":"close","exit":"exit status 0"}
@@ -49,7 +49,8 @@ at the end:
 - `ended_by`: the last step taken to empty the process group (below).
 - `exit`: how the child itself ended, such as `exit status 0` or `signal: killed`.
 - `error`: present when a message got no reply, the turn ended in an error, the
-  interrupt didn't stop its turn, or a process was left. The host then exits 1.
+  interrupt didn't stop its turn, the child exited after it, or a process was left.
+  The host then exits 1.
 
 There is no report when the child's command can't be started, which exits 1, or
 when the host's own arguments are wrong, which exits 2. Both say why on standard
@@ -62,7 +63,13 @@ sends the next message to the same child:
 
 ```bash
 /tmp/host --interrupt 1 --message "one" --message "two" -- /tmp/child --long-turn
+env -u CLAUDECODE /tmp/host --wait 20s --interrupt 1 --message "count to 500, one number a line" --message "reply with OK" -- claude -p --input-format stream-json --output-format stream-json --verbose
 ```
+
+The last line is billed. The first message has to keep the turn going for longer
+than `--interrupt-after`. The interrupt worked if `stopped` and `alive` are true,
+`replies` is 1 and there is no `error`: the second message got its reply from the
+same child.
 
 The host waits for the child to start on the turn: the first line it prints after
 the message, leaving out `system` lines other than `init`, which can come from
@@ -80,20 +87,24 @@ and ends the child without sending the next message. The report says what happen
 "interrupt":{"message":1,"sent":true,"answer":"success","stopped":true,"alive":true,"result":"error_during_execution","terminal_reason":"aborted_streaming"}
 ```
 
-- `sent`: the interrupt was written. False when the turn ended first.
+- `sent`: the interrupt was written. False when the turn ended first, the child
+  exited or showed no sign of starting within `--timeout`, or the write failed.
 - `answer`: the child's answer to the request, `success` or `error: ` and a reason,
   or `none`.
 - `stopped`: the turn ended with a result that says it was cut short: its
   `terminal_reason` is `aborted_streaming` or `aborted_tools`, or it has none and its
   subtype is `error_during_execution`. A turn that ran to its own end isn't stopped.
+  A turn that failed for a reason of its own can have that subtype too, so without a
+  `terminal_reason` read this together with `answer`.
 - `alive`: the child was still running half a second after the turn's result, or
-  when the host gave up on the turn.
+  after the host gave up on the turn.
 - `result`, `terminal_reason`: the result's subtype and reason, when there was one.
 
 With this flag each message also carries a `uuid`. A result that lists messages in
 `user_message_uuids`, or names one in `user_message_uuid`, is taken only for a
-message it names, so a late result of the interrupted turn can't pass for the next
-reply. A result's own `uuid` is a different id and isn't compared.
+message it names, so a late second result of the interrupted turn isn't taken for the
+next reply. One that names no message and comes after the next message was sent can't
+be told apart. A result's own `uuid` is a different id and isn't compared.
 
 None of this has been checked against a real Claude Code. The request, its answer
 and the result's fields are read from the source of the public
