@@ -120,8 +120,9 @@ the release as not applying. Release the new commit again if it is merged too.
 `niwa release add`, and `niwa release list` when the instance has releases, read
 the branches or worktrees of the whole instance. A path niwa can't read, or a
 `.git` entry in another letter case such as `.GIT`, stops them, even in a
-repository the release doesn't name. The message names the path. Rename such an entry to `.git`, or remove it if it isn't
-a repository, and run the command again.
+repository the release doesn't name. The message names the path. Rename such an
+entry to `.git`, or remove it if it isn't a repository, and run the command
+again.
 
 A detached release lets go only the worktree it names. Another worktree whose
 HEAD is detached at the same commit is judged on its own, and keeps the
