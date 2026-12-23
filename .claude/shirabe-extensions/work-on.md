@@ -41,8 +41,8 @@ and `default` carry the same command list: change both.
 
 ### Default verification command (when a changed file matches no entry; all must pass)
 
-The Linux steps of the Test job in `.github/workflows/test.yml`. Its credentialed steps (vault and
-Claude integration), the tsuku network install and the macOS leg are left out on purpose.
+The Linux steps of the Test job in `.github/workflows/test.yml`. Its credentialed
+vault step, the tsuku network install and the macOS leg are left out on purpose.
 
 - `go mod tidy -diff` (unlike CI: reports an untidy module without rewriting `go.mod` or `go.sum`)
 - `F=$(git ls-files --cached --others --exclude-standard "*.go") && [ -n "$F" ] && out=$(printf "%s\n" "$F" | xargs gofmt -l) && [ -z "$out" ]`
@@ -63,9 +63,9 @@ Claude integration), the tsuku network install and the macOS leg are left out on
   It runs on macOS as well as Linux, and CI runs it on both. The JSON file gives it a
   one-hour deadline, and it and `go test -race` a 1024-process bound.
   Unlike CI, three tags are skipped, for two different reasons. `@codex-live` and
-  `@claude-integration` stay out for good: with a Codex login or `ANTHROPIC_API_KEY` they make
-  real, billed model calls (CI runs the Claude ones only in a separate step when its API-key
-  secret is set, and never runs the Codex ones). `@codex-discovery` is out only because it fails
+  `@claude-integration` stay out for good: with a Codex login, or a Claude login or
+  `ANTHROPIC_API_KEY`, they make real, billed model calls (CI runs neither; the Claude one is
+  hand-run with `make test-functional-claude-integration`). `@codex-discovery` is out only because it fails
   wherever Codex is installed: remove it from the list when tsukumogami/niwa#304 is fixed. The
   hermetic `@codex-posture` still runs here, though CI's runners, having no Codex, skip it; its
   resume scenario skips, saying so, when the Codex on PATH is older than codex-cli 0.147.0.)

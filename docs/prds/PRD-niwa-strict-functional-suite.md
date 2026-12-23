@@ -297,9 +297,10 @@ tags include it.
 - Fixing the `@codex-discovery` scenario itself or the delivery behaviour it
   tests; that stays tracked in tsukumogami/niwa#304, and the scenario is
   exempt here like the other live-agent scenarios.
-- Installing Codex or Claude in CI so the live-agent scenarios run there; the
-  existing Claude integration step, which runs `@claude-integration` when its
-  API-key secret is set, is left as it is.
+- Installing Codex or Claude in CI so the live-agent scenarios run there. The
+  Claude integration step this work left in place was removed later: no CI job
+  runs `@claude-integration`, which is hand-run with
+  `make test-functional-claude-integration` (amended 2026-12-23).
 - Isolating niwa's unit tests from the developer's session environment.
 - The race between concurrent unnamed instance creations.
 - Branch protection and required-check settings.
@@ -344,7 +345,7 @@ tags include it.
 - godog's strict mode also fails a step that matches more than one
   definition. Any step that is ambiguous today becomes a failure and has to
   be disambiguated as part of this change.
-- The Claude integration step's condition reads an API-key variable that is
-  defined only in that step's own environment, so it may not fire as
-  intended. That is noted, not fixed, here: the exemption record still names
-  the scenario on the main functional run either way.
+- The Claude integration step's condition read an API-key variable defined only
+  in that step's own environment, so runs skipped it. It was removed rather
+  than repaired, and the exemption record still names the scenario on the main
+  functional run (amended 2026-12-23).

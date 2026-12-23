@@ -312,28 +312,6 @@ jobs:
           INFISICAL_CLIENT_SECRET: ${{ secrets.INFISICAL_CLIENT_SECRET }}
           INFISICAL_TEST_PROJECT_ID: ${{ secrets.INFISICAL_TEST_PROJECT_ID }}
 
-      # A pull request from a fork can't have the ANTHROPIC_API_KEY secret, so
-      # the two Claude steps below skip on one, and this step says so in the
-      # job. Every other run takes both steps whether or not the key is set.
-      - name: Say why the Claude steps skip on a fork's pull request
-        if: matrix.os == 'ubuntu-latest' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-        run: echo "::notice title=Claude integration tests skipped::This pull request comes from a fork, which can't have the ANTHROPIC_API_KEY secret, so the Claude integration scenario did not run."
-
-      - name: Install Claude CLI
-        if: matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: npm install -g @anthropic-ai/claude-code
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-
-      # NIWA_TEST_REQUIRE_CLAUDE makes the exempt Claude scenario fail the
-      # run when it skips here, so a missing claude CLI or key can't pass.
-      - name: Claude integration tests
-        if: matrix.os == 'ubuntu-latest' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        run: make test-functional-claude-integration
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          NIWA_TEST_REQUIRE_CLAUDE: "1"
-
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Verify shell-init output
         if: matrix.os == 'ubuntu-latest'

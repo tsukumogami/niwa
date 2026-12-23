@@ -299,8 +299,8 @@ work-on verification command pick up the opt-out and the new rules.
   - `exemption`: `{Feature, Scenario, Reason, RequiredEnv string}`.
     `Feature` is the path as godog reports it in `Scenario.Uri`, `Scenario`
     is the scenario name, and `RequiredEnv`, when non-empty, names an
-    environment variable that a CI job sets to say this scenario must run
-    there. `exemptions` holds the five live-agent scenarios; the
+    environment variable that a command meant to run the scenario sets to
+    say it must run. `exemptions` holds the five live-agent scenarios; the
     `@claude-integration` entry has `RequiredEnv` set to
     `NIWA_TEST_REQUIRE_CLAUDE`.
   - `expectedSkip`: `{Feature, Scenario, GOOS, Reason string}`.
@@ -366,11 +366,11 @@ work-on verification command pick up the opt-out and the new rules.
 - **Callers.**
   - `Makefile`: the `test` recipe and the unit line of `test-authority` set
     `NIWA_TEST_SKIP_FUNCTIONAL=1` on that command only and echo the not-run
-    line.
+    line. `test-functional-claude-integration`, which is run by hand and by
+    no CI job, sets `NIWA_TEST_REQUIRE_CLAUDE=1`.
   - `.github/workflows/test.yml`: the Linux `go test -race ./...` step and
     the macOS unit shard step set it in their own step `env`, never in
-    job or workflow `env`, and echo the line. The Claude integration step
-    sets `NIWA_TEST_REQUIRE_CLAUDE=1`.
+    job or workflow `env`, and echo the line.
   - The stale checks rely on the Linux `test` job's
     `make test-functional` step, which runs with no path or tag filter. That
     stays as it is.
@@ -389,7 +389,7 @@ so they're easy to grep:
 
 ```text
 exempt: features/codex-agent.feature: "a live Codex session writes a file on its first attempt": skipped: needs the codex CLI, a Codex login and unprivileged user namespaces; runs in: none
-exempt: features/workspace-imports.feature: "claude sees workspace context from workspace root but not from sub-repo": not selected: needs the claude CLI and ANTHROPIC_API_KEY; runs in: Claude integration step
+exempt: features/workspace-imports.feature: "claude sees workspace context from workspace root but not from sub-repo": not selected: needs the claude CLI and a Claude login or API key; runs in: none
 skipped: features/session-job-dir-vet.feature: "<scenario name>": no hdiutil on this host (expected on linux)
 ```
 
@@ -467,7 +467,8 @@ Deliverables:
   skip rule pass by default
 - A test that pins `exemptions` to exactly five entries
 - `TestFeatures` sets `Strict: true`, wires the record and fails on its
-  problems; the Claude integration step sets `NIWA_TEST_REQUIRE_CLAUDE=1`
+  problems; the hand-run `make test-functional-claude-integration` sets
+  `NIWA_TEST_REQUIRE_CLAUDE=1`
 - Any step pattern that Strict reports as ambiguous is made unambiguous
 - `expectedSkips` filled from the Linux job and a macOS shard run of the
   pull request (the first CI run lists every undeclared skip by name and
@@ -498,17 +499,18 @@ variable went missing fails instead of skipping. The guide states that rule.
 
 **Printed reasons never carry secrets.** The run record writes scenario
 names and reasons to the CI log, which is public. The Codex gate sits next
-to the developer's Codex credential, and the Claude gate checks whether
-`ANTHROPIC_API_KEY` is set. Every skip goes through `skipBecause` with a
+to the developer's Codex credential. Every skip goes through `skipBecause` with a
 string literal that says what's missing; the Codex model probe stops putting
 its response into the reason; the record keeps reason text only for skip and
 pending steps and never stores a failed step's error. The gates still return
 before the Codex credential is copied into the sandbox.
 
-**An exempt scenario can't pass quietly where it's meant to run.** The
-Claude integration step sets `NIWA_TEST_REQUIRE_CLAUDE=1`, and the
-`@claude-integration` exemption names that variable, so a missing `claude`
-binary or API key in that step fails the run instead of recording a skip.
+**An exempt scenario can't pass quietly where it's meant to run.** No CI job
+runs the `@claude-integration` scenario. The hand-run
+`make test-functional-claude-integration` sets `NIWA_TEST_REQUIRE_CLAUDE=1`,
+and the exemption names that variable, so a missing `claude` binary fails that
+run instead of recording a skip. A `claude` with no login and no API key gives
+no answer, which fails the scenario itself.
 
 **The record can't fail open on a godog change.** The CI skip rule depends on
 godog's step hook seeing skip statuses. A canary test runs a skipping, a
