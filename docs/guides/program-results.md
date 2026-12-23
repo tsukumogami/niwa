@@ -1230,7 +1230,7 @@ Each over object:
 | `answer` | For `asked`, the command's answer: `over`, `not_over` or `unknown`, the values of the `answer` in `niwa list --json`'s unit object. `no_command` for `no-command`. Left out for the other states |
 | `exit` | The over command's exit status; left out when it had none (it was killed, timed out or couldn't start) or wasn't asked |
 | `reason` | The last non-empty line of the over command's standard output, scrubbed. Show it to a person; never parse it |
-| `note` | niwa's word on an `unknown` answer (a timeout, a signal, a start failure, a mark that couldn't be built), why a unit wasn't asked, or what keeps a working unit live |
+| `note` | niwa's word on an `unknown` answer (a timeout, a signal, a start failure), why an `over` answer wrote no mark, why a unit wasn't asked, or what keeps a working unit live |
 | `mark` | For an `over` answer, the mark the next reap would write; for `marked`, the unit's own mark; `null` otherwise. Its fields are the ones niwa writes into `.niwa/retired.json`: `schema` (`niwa.retire/v1`), `instance_name`, `instance_created`, `marked_at`, `marked_by` (`niwa` and `writer`) and `basis` (`sessions`, and `branches`, each `repo`, `name` and `head`) |
 
 The preview asks the over command, under the unit's instance lock and with
@@ -1321,7 +1321,7 @@ to a person; never parse it. A field niwa doesn't know is left out.
 | `answer` | The over command's last answer: `over`, `not_over`, `unknown`, or `no_command` when the workspace has no `[session.over]` command |
 | `exit` | The over command's exit status; left out when it had none |
 | `reason` | The over command's own reason line |
-| `note` | niwa's note on an unknown answer |
+| `note` | niwa's note on an unknown answer, or why an over answer wrote no mark |
 | `asked_at` | When the over command was last asked |
 | `skipped` | Why the last pass didn't ask the over question |
 | `retired` | `true` when a valid mark retires the unit |

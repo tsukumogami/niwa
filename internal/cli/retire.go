@@ -356,6 +356,12 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 
 	env := newRemovalEnv(root, home, os.Getenv("PATH"))
 	branches, err := env.ReadBranches(ctx, c.InstancePath)
+	var variant *removal.GitVariantError
+	if errors.As(err, &variant) {
+		// Said here in full, not in the shared reason: a reap pass prints
+		// that one too, and its reader has no retire to run again.
+		return refuse(clidoc.ReasonFailed, "it holds a git entry not spelled .git: %s; no mark was written. Rename it to .git, or remove it if it isn't a repository, then run niwa retire again: renaming alone doesn't retire the instance, and once renamed the clone is checked like any other", removal.ScrubEvidence(variant.Path, unitEvidenceMax))
+	}
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "the instance's branches can't be read, so no mark was written: %v", err)
 	}

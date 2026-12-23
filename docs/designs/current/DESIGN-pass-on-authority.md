@@ -225,18 +225,20 @@ the root copy only (`workspace.ReadAuthorityCopy`), and caps it by the current
 effective ceiling and by `held` of `id`'s own dispatchers, or by the root share
 when `id` has none. It returns nothing on any read error, a malformed member,
 or once `id`'s instance is gone. `childShare(id)` returns a `DispatcherCap`
-with three sets: `Held`, what `id` holds as today; `PassOn`, `passable(id)`
-minus `Held`; and `Derived`, the part of `Held` that `id` holds only through a
-`pass-on:` source of its own.
+with three sets: `Held`, what `id` holds as today; `PassOn`, `passable(id)`,
+including an authority `id` also holds; and `Derived`, the part of `Held` that
+`id` holds only through a `pass-on:` source of its own. `PassOn` was first
+built as `passable(id)` minus `Held`, which took a child's passed entry away
+as soon as its carrier came to hold the authority itself.
 
 A child can have more than one dispatcher (its parent link and a handed or
 keyed caller). `dispatchersCap` combines their shares by what each allows,
 not set by set: an authority is allowed when every dispatcher has it in
 `Held` or `PassOn`; it goes in the combined `Held` when every dispatcher holds
-it, and in the combined `PassOn` otherwise; it goes in the combined `Derived`
-when any dispatcher holds it only as `Derived`. So dispatcher A holding
-`merge-pr` and dispatcher B passing it on together allow it, as a passed
-authority.
+it, and in the combined `PassOn` when any dispatcher may pass it on; it goes in
+the combined `Derived` when any dispatcher holds it only as `Derived`. So
+dispatcher A holding `merge-pr` and dispatcher B passing it on together allow
+it, as a passed authority.
 
 Two source names mark what a child got through a right, so that every path
 that can't see the carrier leaves it out:
@@ -507,8 +509,9 @@ niwa authority change    │                │      held: unchanged path
   on a read error, a malformed member, or once `id`'s instance is gone (a
   retired carrier), and is used for a child's `pass-on:` source only when the
   child's root-copy parent link and its lineage entry both name `id`.
-  `childShare` returns `Held` (as `held` does today), `PassOn` (`passable`
-  minus `Held`) and `Derived` (`DerivedAuthorities` of the resolved grant).
+  `childShare` returns `Held` (as `held` does today), `PassOn` (`passable`,
+  whether or not `id` holds it) and `Derived` (`DerivedAuthorities` of the
+  resolved grant).
   `dispatchersCap` calls `childShare` instead of `held`, and `intersectCaps`
   combines shares by what each dispatcher allows (Decision 2).
   `changerShare` and `dispatcherShare` build grant-addition bounds from

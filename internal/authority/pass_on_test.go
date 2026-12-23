@@ -173,3 +173,30 @@ func TestCombineShares(t *testing.T) {
 		t.Errorf("CombineShares = held %v, passOn %v, derived %v; want [close-issue], [merge-pr], [close-issue]", held, passOn, derived)
 	}
 }
+
+// Two dispatchers' shares keep a right to pass on beside a holding: a child
+// whose grant came through the right loses it only when the right or one
+// dispatcher's allowance goes, never because a dispatcher came to hold the
+// authority too.
+func TestCombineSharesKeepsARightBesideAHolding(t *testing.T) {
+	merge := []Authority{MergePR}
+	for _, tc := range []struct {
+		name         string
+		a, b         DispatcherCap
+		held, passOn []Authority
+	}{
+		{"both hold it, one may pass it on", DispatcherCap{Held: merge, PassOn: merge}, DispatcherCap{Held: merge}, merge, merge},
+		{"both hold it, neither may pass it on", DispatcherCap{Held: merge}, DispatcherCap{Held: merge}, merge, nil},
+		{"one holds it, the other only passes it on", DispatcherCap{Held: merge}, DispatcherCap{PassOn: merge}, []Authority{}, merge},
+		{"one holds it and may pass it on, the other has neither", DispatcherCap{Held: merge, PassOn: merge}, DispatcherCap{}, []Authority{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, pair := range [][2]DispatcherCap{{tc.a, tc.b}, {tc.b, tc.a}} {
+				held, passOn, _ := CombineShares(pair[0], pair[1])
+				if !reflect.DeepEqual(held, tc.held) || !reflect.DeepEqual(passOn, tc.passOn) {
+					t.Errorf("CombineShares = held %v, passes on %v; want %v and %v", held, passOn, tc.held, tc.passOn)
+				}
+			}
+		})
+	}
+}

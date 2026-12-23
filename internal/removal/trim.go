@@ -22,7 +22,8 @@ import (
 // workspace declares in build_trees. Evaluate offers one for the trim only
 // when it is idle: no process in the pass's listing has its working
 // directory in it or a file in it open, no repository is inside it (a .git
-// directory or file, or a git directory recognized by its structure), and
+// directory or file in any letter case, or a git directory recognized by its
+// structure), and
 // nothing in it, the tree itself included, was written within the policy's
 // TrimAfter of the pass's clock. A tree that fails any of these stays, with
 // the reason in Verdict.TrimKept.
@@ -177,7 +178,7 @@ func scanTree(ctx context.Context, instance, rel string) (time.Time, string) {
 		if info.ModTime().After(newest) {
 			newest = info.ModTime()
 		}
-		if d.Name() == ".git" && path != abs {
+		if isGitEntry(d.Name()) && path != abs {
 			stop = "a repository at " + label
 			return fs.SkipAll
 		}
