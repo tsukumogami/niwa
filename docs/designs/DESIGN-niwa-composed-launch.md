@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   niwa works out a session's launch and makes it inside one command function.
   The dispatch id, the authority record, the environment, the settings and the
@@ -17,9 +17,9 @@ decision: |
   library call.
 rationale: |
   Each call has one job, so a program that dies between two of them leaves something
-  niwa can name and clean up. Using the existing hold and the existing records keeps
-  older niwa versions in the same workspace safe. Asking for the variables again costs
-  the program one argument and means no token is ever on disk. Moving the code, rather
+  niwa can name and clean up. The existing hold keeps older niwa versions in the same
+  workspace from removing the instance. Asking for the variables again costs the
+  program one argument and means niwa stores none of them. Moving the code, rather
   than copying it, costs conflicts with work in the same files and buys one set of
   rules.
 upstream: docs/prds/PRD-niwa-composed-launch.md
@@ -29,7 +29,7 @@ upstream: docs/prds/PRD-niwa-composed-launch.md
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
@@ -408,9 +408,12 @@ safe to overlap.
 4. Creates the instance under the instance lock, with a name of the shape a dispatch
    gives, which the removal rules and the launch record both require. The pending
    marker and the hook order (Decision 6) are written inside the create, before any
-   hook is. When the create fails, it removes the folder it made. A setup script
-   that fails doesn't fail the call, as in a dispatch: the instance is kept, with a
-   warning.
+   hook is. When the create fails, the call leaves no folder. Today's create removes
+   its own folder on most failures, but keeps it when saving its state fails or when a
+   delivery outside the folder does, such as a plugin's. `PrepareInstance` then removes
+   the folder by the removal rule and withdraws the trust entry niwa wrote for it. A
+   setup script that fails, or niwa's own plugin failing to install, doesn't fail the
+   call, as in a dispatch: the instance is kept, with a warning.
 
 Until it's registered, the program sees an ordinary folder that no listing names.
 
@@ -422,7 +425,7 @@ dispatched one does, unless the request names one. A request can name a mode as
 strict or stricter, in the order `plan`, `default`, `acceptEdits`,
 `bypassPermissions`; a looser one is refused with `permission-mode-too-loose`. A
 machine setting of `auto` or `dontAsk` has no place in that order. On an `auto` machine
-a request can name `plan` or `default`, which let less through. On a `dontAsk` machine
+a request can name `plan` or `default`, which run less without asking. On a `dontAsk` machine
 it can name nothing: that mode denies what the others would ask about, and the program
 could be the one to answer. Such a person changes the machine's setting to use a
 program that holds sessions.

@@ -358,7 +358,9 @@ other's result.
 
 **R39. A program may die at any point.** The design lists what each point leaves
 behind and what takes it. No point leaves something only a person can clean up,
-except a registered session's instance, which is kept on purpose.
+except a registered session's instance, which is kept on purpose. Until niwa's removal
+pass clears registrations cut short, the trial build has a second exception, which the
+plan states.
 
 **R40. The calls can grow.** Fields and reason words can be added later without
 breaking a program that compiles today, under the library's compatibility
@@ -395,7 +397,7 @@ caller's variables don't.
 Preparing
 
 - [ ] Prepare on the fixture workspace returns a folder that exists, and the
-  stand-in has recorded no run. (R1)
+  stand-in has recorded nothing but being asked its version. (R1)
 - [ ] For each value in R2, a launch is composed from a request that sets it, one
   that leaves it out with the machine setting present, and one with only the
   workspace setting present. Each equals what a `niwa dispatch` given the same
@@ -411,8 +413,9 @@ Preparing
 - [ ] With the room reported below the floor, prepare is refused with the
   low-disk reason, carries both amounts, and the workspace has no new folder.
   (R6)
-- [ ] With cloning, the plugin install and the settings write each made to fail, no
-  new folder is left in the workspace. (R7)
+- [ ] With cloning, the settings write, saving the instance's state and a plugin
+  delivery that fails the create each made to fail, no new folder is left in the
+  workspace, and no trust entry for it. (R7)
 - [ ] A prepared, unregistered instance survives a removal pass just inside the
   wait and is taken by one just past it. The same holds for a prepare killed
   part of the way. (R7, R8)
