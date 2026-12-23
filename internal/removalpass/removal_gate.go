@@ -1,6 +1,7 @@
 package removalpass
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -76,6 +78,9 @@ type RemovalGate struct {
 	// deadline, when set, is the end of the pass the gate asks within; no
 	// run gets time past it, whatever is left of the gate's own budget.
 	Deadline time.Time
+	// ctx is the pass's, for the caller's context it may carry (callerOf).
+	// Its own end stops no run. nil in a pass that carries none.
+	ctx context.Context
 }
 
 func NewRemovalGate(workspaceRoot, step string, out io.Writer) *RemovalGate {
@@ -155,7 +160,7 @@ func (g *RemovalGate) CheckEnded(path string, sessionIDs []string, ended bool) (
 	if len(g.cfg.Secrets) > 0 && !g.secrets.done {
 		// Resolving happens once per pass and comes out of the gate's budget,
 		// never out of the command's own timeout.
-		g.secrets.get(g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
+		g.secrets.get(callerOf(g.ctx), g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
 			fmt.Fprintln(g.out, line)
 		})
 		remaining = g.Budget - RemovalGateNow().Sub(g.started)
@@ -200,6 +205,7 @@ func (g *RemovalGate) exec(command string, timeout time.Duration, path string, s
 	output := &TailBuffer{Max: maxRemovalGateOutputBytes}
 	redact := secretsRedactor(g.secrets.secrets)
 	run := runConfiguredCommand(configuredCommand{
+		Caller:  callerOf(g.ctx),
 		Dir:     g.workspaceRoot,
 		Command: command,
 		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, ConfiguredCommandPATH(g.workspaceRoot)), g.secrets.secrets, g.cfg.Secrets),
@@ -291,7 +297,7 @@ func removalGateEnv(declared []string, path, step string, sessionIDs []string, e
 	}
 	add(config.BeforeRemoveSessionsEndedEnv, endedValue)
 	for _, name := range declared {
-		if v, ok := os.LookupEnv(name); ok {
+		if v, ok := enginebase.LookupChildEnv(name); ok {
 			add(name, v)
 		}
 	}

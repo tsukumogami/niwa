@@ -2,12 +2,12 @@ package removalpass
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
@@ -18,6 +18,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -134,6 +135,8 @@ type AnswerGate struct {
 	// skipped are the sessions whose asks the budget couldn't fit, in the
 	// order they were skipped.
 	Skipped []string
+	// ctx is as RemovalGate's.
+	ctx context.Context
 }
 
 // answersLoad is one workspace's [session.answers], or why it couldn't be
@@ -510,6 +513,7 @@ func (g *AnswerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question s
 	stderr := &TailBuffer{Max: maxAnswerStderr}
 	start := AnswerNow()
 	r := runConfiguredCommand(configuredCommand{
+		Caller:  callerOf(g.ctx),
 		Dir:     m.WorkspaceRoot,
 		Command: strings.TrimSpace(c.Command),
 		Env:     withSecrets(answerEnv(c, question, m), secrets, c.Secrets),
@@ -650,7 +654,7 @@ func answerEnv(c config.SessionAnswerCommand, question string, m observe.Marker)
 	add("NIWA_SESSION_ID", m.SessionID)
 	add("NIWA_DISPATCH_ID", m.DispatchID)
 	for _, name := range c.Env {
-		if v, ok := os.LookupEnv(name); ok {
+		if v, ok := enginebase.LookupChildEnv(name); ok {
 			add(name, v)
 		}
 	}
@@ -733,7 +737,7 @@ func (g *AnswerGate) answerSecrets(root, question string, c config.SessionAnswer
 	}
 	if !s.done {
 		start := AnswerNow()
-		s.get(root, g.Load(root).Ws, c.Secrets, g.Remaining(), "answers "+question, g.Warn)
+		s.get(callerOf(g.ctx), root, g.Load(root).Ws, c.Secrets, g.Remaining(), "answers "+question, g.Warn)
 		g.Spend(AnswerNow().Sub(start))
 	}
 	return s.secrets

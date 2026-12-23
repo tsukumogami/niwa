@@ -189,14 +189,15 @@ func (s *OverSeam) question(ctx context.Context, instancePath string, sessionIDs
 	if ctx.Err() != nil {
 		return overResult{Exit: -1, Note: "the pass's time ran out before the over command could ask"}
 	}
-	return s.exec(strings.TrimSpace(s.Cfg.Command), timeout, instancePath, sessionIDs)
+	return s.exec(callerOf(ctx), strings.TrimSpace(s.Cfg.Command), timeout, instancePath, sessionIDs)
 }
 
 // exec runs command under sh -c from the workspace root, in its own process
-// group, with stdin at /dev/null and the fixed environment. On the deadline
-// the group gets SIGTERM, then SIGKILL OverKillWait later. Once the run is
-// over, anything left in the group is killed.
-func (s *OverSeam) exec(command string, timeout time.Duration, instancePath string, sessionIDs []string) overResult {
+// group, with stdin at /dev/null and the fixed environment. On the deadline,
+// and when the caller's context ends, the group gets SIGTERM, then SIGKILL
+// OverKillWait later. Once the run is over, anything left in the group is
+// killed.
+func (s *OverSeam) exec(caller context.Context, command string, timeout time.Duration, instancePath string, sessionIDs []string) overResult {
 	r := overResult{Exit: -1, AskedAt: time.Now()}
 	out := &TailBuffer{Max: maxRemovalGateOutputBytes}
 	cmd := exec.Command(OnReapShell, "-c", command)
@@ -217,9 +218,7 @@ func (s *OverSeam) exec(command string, timeout time.Duration, instancePath stri
 	defer timer.Stop()
 	var err error
 	timedOut := false
-	select {
-	case err = <-done:
-	case <-timer.C:
+	stop := func() {
 		timedOut = true
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		select {
@@ -228,6 +227,13 @@ func (s *OverSeam) exec(command string, timeout time.Duration, instancePath stri
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 			err = <-done
 		}
+	}
+	select {
+	case err = <-done:
+	case <-timer.C:
+		stop()
+	case <-caller.Done():
+		stop()
 	}
 	// Whatever the command left running in its group goes with it.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
@@ -286,7 +292,7 @@ func overEnv(declared []string, path string, sessionIDs []string) []string {
 	add("NIWA_REMOVE_PATH", path)
 	add("NIWA_SESSION_IDS", strings.Join(ValidSessionIDs(sessionIDs), " "))
 	for _, name := range declared {
-		if v, ok := os.LookupEnv(name); ok {
+		if v, ok := enginebase.LookupChildEnv(name); ok {
 			add(name, v)
 		}
 	}

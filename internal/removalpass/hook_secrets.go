@@ -12,8 +12,8 @@ import (
 
 // ResolveHookSecrets is the resolution a removal command's secrets list goes
 // through. Tests replace it to point the resolver at stand-in providers.
-var ResolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
-	return workspace.ResolveHookSecrets(context.Background(), req)
+var ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	return workspace.ResolveHookSecrets(ctx, req)
 }
 
 // hookSecretsRequest is the request for names in the workspace at
@@ -60,7 +60,7 @@ type stepSecrets struct {
 // get resolves names once and returns the result. what names the table for
 // the warning line ("on-reap", "before_remove"); warn prints that line, once,
 // when a name didn't resolve. The line names keys and why, never a value.
-func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, names []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
+func (s *stepSecrets) get(ctx context.Context, workspaceRoot string, cfg *config.WorkspaceConfig, names []string, left time.Duration, what string, warn func(string)) *workspace.HookSecrets {
 	if len(names) == 0 || cfg == nil {
 		return nil
 	}
@@ -73,7 +73,7 @@ func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, nam
 		return nil
 	}
 	s.done = true
-	s.secrets = ResolveHookSecrets(hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
+	s.secrets = ResolveHookSecrets(ctx, hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
 	if s.secrets != nil && len(s.secrets.Missing) > 0 {
 		line := fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets", what, strings.Join(s.secrets.Missing, ", "))
 		if s.secrets.Problem != "" {

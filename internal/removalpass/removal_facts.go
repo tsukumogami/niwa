@@ -65,6 +65,7 @@ func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	// unit, so the configuration is read once and every ask shares a budget.
 	// It has no own-facts read: each ask below brings the facts just read.
 	gate := NewAnswerGate(enginebase.HomeDir(), AnswerActBudget, warn, nil)
+	gate.ctx = ctx
 	var facts []removal.SessionFacts
 	for _, c := range sessionlist.JoinCandidates(workspace.CanonicalPath(root), mine, sessionlist.CheckedLaunchRecords(root)) {
 		if ctx.Err() != nil {

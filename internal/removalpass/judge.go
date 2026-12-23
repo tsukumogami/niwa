@@ -191,6 +191,7 @@ func (a *PassActor) askQuestion(t PassUnit, unit removal.Unit) removal.Verdict {
 		Processes: func() *removal.Listing { return a.Policy.Processes },
 		out:       io.Discard,
 		Grace:     a.Grace,
+		ctx:       a.Ctx,
 	}
 	if d, ok := a.Ctx.Deadline(); ok {
 		run.deadline = d

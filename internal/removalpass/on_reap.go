@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
@@ -265,7 +266,7 @@ func (s *OnReapStep) Run(r RemovedSession) onReapOutcome {
 		if !s.Deadline.IsZero() {
 			left = min(left, time.Until(s.Deadline))
 		}
-		s.secrets.get(s.WorkspaceRoot, s.wsCfg, s.cfg.Secrets, left, "on-reap", func(line string) {
+		s.secrets.get(context.Background(), s.WorkspaceRoot, s.wsCfg, s.cfg.Secrets, left, "on-reap", func(line string) {
 			fmt.Fprintln(s.Out, line)
 		})
 	}
@@ -401,7 +402,7 @@ func onReapEnv(declared []string, r RemovedSession, commandPATH string) []string
 	add("NIWA_SESSION_ID", r.SessionID)
 	add("NIWA_INSTANCE_PATH", r.InstancePath)
 	for _, name := range declared {
-		if v, ok := os.LookupEnv(name); ok {
+		if v, ok := enginebase.LookupChildEnv(name); ok {
 			add(name, v)
 		}
 	}

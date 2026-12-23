@@ -58,6 +58,7 @@ type PreflightRun struct {
 	deadline  time.Time
 	out       io.Writer
 	Grace     *sessionlist.GraceWarning
+	ctx       context.Context // as RemovalGate's
 }
 
 // PreflightKept is destroyPreflight over a PreflightRun.
@@ -86,7 +87,7 @@ func PreflightKept(r PreflightRun) []DestroyKept {
 		out = io.Discard
 	}
 	gate := NewRemovalGate(workspaceRoot, r.Step, out)
-	gate.Deadline = r.deadline
+	gate.Deadline, gate.ctx = r.deadline, r.ctx
 	if gate.Active() {
 		ids := map[string][]string{}
 		for path, sids := range SessionIDsByInstance(workspaceRoot) {

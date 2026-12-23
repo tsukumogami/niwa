@@ -21,9 +21,11 @@ import (
 //
 // The command runs under sh -c from Dir, in its own process group, with the
 // whole environment Env and nothing else. Stdin, when nil, is /dev/null. On
-// timeout the whole group is killed, and WaitDelay stops the wait from
-// hanging on a pipe a grandchild still holds.
+// timeout, or when the caller's context ends, the whole group is killed, and
+// WaitDelay stops the wait from hanging on a pipe a grandchild still holds.
 type configuredCommand struct {
+	// Caller is the context of whoever asked for the pass (callerOf).
+	Caller  context.Context
 	Dir     string
 	Command string
 	Env     []string
@@ -31,6 +33,28 @@ type configuredCommand struct {
 	Stdin   io.Reader
 	Stdout  io.Writer
 	Stderr  io.Writer
+}
+
+type callerKey struct{}
+
+// withCaller is ctx, marked as the context of whoever asked for the pass.
+//
+// The commands a workspace configures run to their own time limits, not to a
+// unit's budget: a unit's context never ends one. The caller's does, so a
+// program that gives up on an answer leaves nothing running behind it.
+func withCaller(ctx context.Context) context.Context {
+	return context.WithValue(ctx, callerKey{}, ctx)
+}
+
+// callerOf is the context withCaller marked, or one that never ends in a pass
+// that marked none.
+func callerOf(ctx context.Context) context.Context {
+	if ctx != nil {
+		if c, ok := ctx.Value(callerKey{}).(context.Context); ok {
+			return c
+		}
+	}
+	return context.Background()
 }
 
 // configuredCommandRun is how a run ended. Err is cmd.Run's error, nil for an
@@ -53,7 +77,7 @@ var KillConfiguredCommand = func(shellPid int) error {
 
 // runConfiguredCommand runs c once and reports how it ended.
 func runConfiguredCommand(c configuredCommand) configuredCommandRun {
-	ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
+	ctx, cancel := context.WithTimeout(c.Caller, c.Timeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, OnReapShell, "-c", c.Command)

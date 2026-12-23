@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 )
@@ -149,6 +150,10 @@ func (defaultCommander) Run(ctx context.Context, name string, args []string, env
 	// (or equivalent) as the user set it. Extras go to this child only:
 	// niwa's own environment is never modified.
 	cmd.Env = childEnv(os.Environ(), env)
+	if _, set := os.LookupEnv(enginebase.ResponseFileEnv); set {
+		// Only a program that uses niwa as a library still has it here.
+		cmd.Env = append(enginebase.ChildEnviron(), env...)
+	}
 	cmd.Stdin = devNull
 	stdout := &cappedBuffer{limit: maxStdoutBytes}
 	stderr := &cappedBuffer{limit: maxStderrBytes, keepStatusLine: true}

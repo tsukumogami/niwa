@@ -69,12 +69,12 @@ func useHookStubVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	prev := removalpass.ResolveHookSecrets
-	removalpass.ResolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		req.Registry = reg
 		req.GlobalConfigDir = ""
 		req.ConfigSourceURL = ""
 		req.SkipCredentialSync = true
-		return workspace.ResolveHookSecrets(context.Background(), req)
+		return workspace.ResolveHookSecrets(ctx, req)
 	}
 	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -252,9 +252,9 @@ func TestRemovalGate_SecretsBoundIsHalfTheBudget(t *testing.T) {
 secrets = ["STORE_ACCESS_KEY"]`)
 	var asked time.Duration
 	prev := removalpass.ResolveHookSecrets
-	removalpass.ResolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+	removalpass.ResolveHookSecrets = func(ctx context.Context, req workspace.HookSecretsRequest) *workspace.HookSecrets {
 		asked = req.Timeout
-		return prev(workspace.HookSecretsRequest{Names: req.Names, Config: req.Config, Timeout: req.Timeout})
+		return prev(ctx, workspace.HookSecretsRequest{Names: req.Names, Config: req.Config, Timeout: req.Timeout})
 	}
 	t.Cleanup(func() { removalpass.ResolveHookSecrets = prev })
 
