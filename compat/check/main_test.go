@@ -1,0 +1,190 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/checkrun"
+)
+
+// The clone the tests check is a small library with no dependencies, so the
+// check runs as it does on niwa without building niwa.
+var clone = map[string]string{
+	"go.mod":                 "module example.com/lib\n\ngo 1.26\n",
+	"lib.go":                 "package lib\n\nfunc Answer() int { return 1 }\n",
+	checkrun.ListFile:        lastRelease + " no-earlier-release\n",
+	consumerDir + "/go.mod":  "module example.com/outside\n\ngo 1.25\n\nrequire example.com/lib v0.0.0\n",
+	consumerDir + "/main.go": "package main\n\nimport \"example.com/lib\"\n\nfunc main() { println(lib.Answer()) }\n",
+}
+
+const didNotRun = "compat-last-release: did not run: "
+
+// newClone commits the clone's files, with changes in place of its own, and
+// tags the commit after it v1.0.0's: a release that came before.
+func newClone(t *testing.T, changes map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	run(t, root, "init", "-q")
+	run(t, root, "commit", "-q", "--allow-empty", "-m", "a release with no outside program")
+	run(t, root, "tag", "v1.0.0")
+	for _, files := range []map[string]string{clone, changes} {
+		for name, body := range files {
+			write(t, root, name, body)
+		}
+	}
+	run(t, root, "add", "-A")
+	run(t, root, "commit", "-q", "-m", "an outside program")
+	return root
+}
+
+func write(t *testing.T, root, name, body string) {
+	t.Helper()
+	path := filepath.Join(root, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func run(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{
+		"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+	}, args...)...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", args[0], err, out)
+	}
+}
+
+func check(t *testing.T, root string) (string, error) {
+	t.Helper()
+	var out strings.Builder
+	err := compatibility(t.Context(), &out, root)
+	return out.String(), err
+}
+
+func TestTheFirstReleaseIsReportedAndDeclared(t *testing.T) {
+	root := newClone(t, nil)
+	undeclared := newClone(t, map[string]string{checkrun.ListFile: "formats-frozen no-earlier-release\n"})
+	for _, c := range []struct {
+		name, root, ci string
+		fails          bool
+	}{
+		{"declared in CI", root, "true", false},
+		{"undeclared in CI", undeclared, "true", true},
+		{"undeclared outside CI", undeclared, "", false},
+	} {
+		t.Setenv("CI", c.ci)
+		out, err := check(t, c.root)
+		if (err != nil) != c.fails {
+			t.Errorf("%s: the check returned %v", c.name, err)
+		}
+		if !strings.HasSuffix(out, "\n"+didNotRun+"no-earlier-release\n") {
+			t.Errorf("%s: the check printed\n%s", c.name, out)
+		}
+		for _, p := range platforms {
+			if !strings.Contains(out, p) {
+				t.Errorf("%s: the check doesn't say it built for %s:\n%s", c.name, p, out)
+			}
+		}
+	}
+}
+
+func TestTheOutsideProgramHasToBuild(t *testing.T) {
+	for name, c := range map[string]struct {
+		changes map[string]string
+		want    string
+	}{
+		"a name the library doesn't have": {
+			map[string]string{"lib.go": "package lib\n\nfunc Other() int { return 1 }\n"},
+			"doesn't pass go build for linux/amd64",
+		},
+		"a name one platform doesn't have": {
+			map[string]string{"lib.go": "//go:build linux\n\npackage lib\n\nfunc Answer() int { return 1 }\n", "other.go": "package lib\n"},
+			"doesn't pass go build for darwin/amd64",
+		},
+		"what vet refuses": {
+			map[string]string{consumerDir + "/main.go": "package main\n\nimport (\n\t\"fmt\"\n\n\t\"example.com/lib\"\n)\n\nfunc main() { fmt.Printf(\"%s\\n\", lib.Answer()) }\n"},
+			"doesn't pass go vet for linux/amd64",
+		},
+		"a replace directive": {
+			map[string]string{consumerDir + "/go.mod": clone[consumerDir+"/go.mod"] + "\nreplace example.com/lib => ../..\n"},
+			"has a replace directive",
+		},
+		"a module that isn't there": {
+			map[string]string{consumerDir + "/go.mod": "module example.com/outside\n\ngo 1.25\n", consumerDir + "/main.go": "package main\n\nimport _ \"example.com/lib/gone\"\n\nfunc main() {}\n"},
+			"couldn't be resolved",
+		},
+	} {
+		if out, err := check(t, newClone(t, c.changes)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: the check returned %v and printed\n%s\nwant an error that says %q", name, err, out, c.want)
+		}
+	}
+}
+
+// What git doesn't track, and what is in a nested module, isn't in what the
+// outside program gets.
+func TestOnlyTheReleasedFilesAreServed(t *testing.T) {
+	root := newClone(t, map[string]string{
+		"lib.go":           "package lib\n",
+		"nested/go.mod":    "module example.com/lib/nested\n\ngo 1.26\n",
+		"nested/nested.go": "package nested\n",
+	})
+	write(t, root, "untracked.go", "package lib\n\nfunc Answer() int { return 1 }\n")
+	if _, err := check(t, root); err == nil || !strings.Contains(err.Error(), "undefined: lib.Answer") {
+		t.Errorf("with the function in a file git doesn't track, the check returned %v", err)
+	}
+	write(t, root, consumerDir+"/main.go", "package main\n\nimport _ \"example.com/lib/nested\"\n\nfunc main() {}\n")
+	if _, err := check(t, root); err == nil || !strings.Contains(err.Error(), "couldn't be resolved") {
+		t.Errorf("with a package of a nested module imported, the check returned %v", err)
+	}
+}
+
+func TestEarlierRelease(t *testing.T) {
+	for name, c := range map[string]struct {
+		git [][]string
+		tag string
+		why checkrun.Condition
+	}{
+		"no release holds the program": {nil, "", checkrun.NoEarlierRelease},
+		"no release tag":               {[][]string{{"tag", "-d", "v1.0.0"}, {"tag", "v1"}, {"tag", "v1.0.1-rc.1"}}, "", checkrun.ReleaseUnfetchable},
+		"the commit is a release":      {[][]string{{"tag", "v1.1.0"}}, "", checkrun.NoEarlierRelease},
+		"the last release holds it": {[][]string{{"tag", "v1.9.0"}, {"commit", "--allow-empty", "-m", "next"}, {"tag", "v1.10.0"},
+			{"commit", "--allow-empty", "-m", "next"}}, "v1.10.0", ""},
+		"a release on another branch holds it": {[][]string{{"tag", "v1.1.0"}, {"checkout", "-q", "v1.0.0"}, {"commit", "--allow-empty", "-m", "next"}},
+			"", checkrun.NoEarlierRelease},
+	} {
+		root := newClone(t, nil)
+		for _, args := range c.git {
+			run(t, root, args...)
+		}
+		tag, why, err := earlierRelease(t.Context(), root)
+		if err != nil || tag != c.tag || why != c.why {
+			t.Errorf("%s: earlierRelease gave %q, %q and %v, want %q and %q", name, tag, why, err, c.tag, c.why)
+		}
+	}
+	shallow := t.TempDir()
+	run(t, shallow, "clone", "-q", "--depth", "1", "file://"+newClone(t, nil), "clone")
+	shallow = filepath.Join(shallow, "clone")
+	run(t, shallow, "tag", "v1.0.0")
+	if tag, why, err := earlierRelease(t.Context(), shallow); err != nil || tag != "" || why != checkrun.ReleaseUnfetchable {
+		t.Errorf("in a shallow clone, earlierRelease gave %q, %q and %v", tag, why, err)
+	}
+}
+
+// Once a release holds the outside program, the check fails rather than
+// leave out the comparison it can't make yet.
+func TestAReleaseToCompareWithFails(t *testing.T) {
+	root := newClone(t, nil)
+	run(t, root, "tag", "v1.1.0")
+	run(t, root, "commit", "-q", "--allow-empty", "-m", "next")
+	if out, err := check(t, root); err == nil || strings.Contains(out, "did not run") {
+		t.Errorf("the check returned %v and printed\n%s", err, out)
+	}
+}

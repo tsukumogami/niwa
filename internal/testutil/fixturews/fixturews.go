@@ -76,13 +76,16 @@ type Workspace struct {
 	OtherSession Session
 }
 
-// New builds the fixture under a temporary directory of t's.
+// New builds the fixture under a temporary directory that is removed when t
+// ends. The directory isn't t.TempDir, whose long name holds the test's: the
+// scrubbing of printed text takes a long run of mixed case for a credential.
 func New(t testing.TB) *Workspace {
 	t.Helper()
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	base, err := os.MkdirTemp("", "fixture-")
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(base)) })
+	base, err = filepath.EvalSymlinks(base)
+	must(t, err)
 	w := &Workspace{
 		Home:  filepath.Join(base, "home"),
 		Root:  filepath.Join(base, "fixture"),
