@@ -48,7 +48,7 @@ test-functional-critical: build-test
 # PATH and either that CLI's own login or ANTHROPIC_API_KEY.
 # NIWA_TEST_REQUIRE_CLAUDE makes a scenario that didn't run fail the target.
 test-functional-claude-integration: build-test
-	$(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test NIWA_TEST_TAGS=@claude-integration NIWA_TEST_REQUIRE_CLAUDE=1 go test -v -timeout $(FUNCTIONAL_TIMEOUT) ./test/functional/... $(LOCK_HELD)
+	$(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test NIWA_TEST_TAGS=@claude-integration NIWA_TEST_REQUIRE_CLAUDE=1 go test -v -count=1 -timeout $(FUNCTIONAL_TIMEOUT) ./test/functional/... $(LOCK_HELD)
 
 # Run the mirror-repair features: a deleted host mirror restored by an
 # ordinary command, with borrowers niwa create makes in the test build,

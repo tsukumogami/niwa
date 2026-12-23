@@ -104,7 +104,7 @@ system (R7 to R9). And it must stop passing quietly: without its binary
   gates and callers it must, nothing else.
 - **No product code.** Nothing under `cmd/` or `internal/` changes.
 - **Existing callers keep working.** The `:`-joined path lists, the Claude
-  integration job's tag filter and the unit runs that include the package
+  integration target's tag filter and the unit runs that include the package
   must keep passing with at most an environment variable added.
 - **CI stays as cheap as it is.** No new job, no agent install, no billed
   call.

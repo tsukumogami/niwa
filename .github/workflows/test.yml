@@ -254,7 +254,7 @@ jobs:
           fi
           echo "OK: HEAD unchanged and the working tree is as the suite found it"
 
-      # Everything from here down is Linux-only: the Claude and tsuku
+      # Everything from here down is Linux-only: the vault and tsuku
       # integration steps consume shared credentials and rate limits that
       # gain nothing from a second platform, and the shell-init check inspects
       # Go string output that does not vary by OS.

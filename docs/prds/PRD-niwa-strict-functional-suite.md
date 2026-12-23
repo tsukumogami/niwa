@@ -345,7 +345,6 @@ tags include it.
 - godog's strict mode also fails a step that matches more than one
   definition. Any step that is ambiguous today becomes a failure and has to
   be disambiguated as part of this change.
-- The Claude integration step's condition read an API-key variable defined only
-  in that step's own environment, so runs skipped it. It was removed rather
-  than repaired, and the exemption record still names the scenario on the main
-  functional run (amended 2026-12-23).
+- The Claude integration step ran only when its API key was set, and every run
+  checked had skipped it. It was removed, and the exemption record still names
+  the scenario on the main functional run (amended 2026-12-23).
