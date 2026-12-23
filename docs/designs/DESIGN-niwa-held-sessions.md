@@ -329,14 +329,23 @@ func (s *Snapshot) Of(ids []string, instance string) Answer
 func (s *Snapshot) NotOurs(pid int, ids []string) bool
 ```
 
-`ids` is the session's mapped id and, when it differs, the id it runs under now.
+`ids` starts with the session's own id. Most sessions have it in a session mapping. A
+session `niwa watch` staged for a document has none, and its id is only in its staged
+record. So the ids of an instance are those of every mapping that names it and of every
+staged record whose `InstancePath` is that instance, and every caller takes this one set,
+from a function in `internal/removalpass` beside `ReadReviewKeeps`, which reads the same
+records. An instance named by a staged record with no session id is can't tell. When a
+staged record can't be read, so is every instance that no mapping names and whose name is
+one a dispatch or a `niwa watch` pass gives. Both have the cause `staged-record-unusable`.
+
+Each of those ids is joined by the id its session runs under now, when that differs.
 Today's lookup of the second, `ResumedRunningID`, can't be used for this: it returns
 the first id when a read fails, when two records disagree and when the tie to the
 instance fails, and it ignores `CLAUDE_CONFIG_DIR`. The new read takes
 `resumeSessionId` from the session's own job entry under `Config.JobsDir` and asks
 about both ids. When that entry can't be read, or two entries name different second
 ids for the session, the answer is `unknown` (`job-entry-unreadable`). A job entry
-that is gone isn't a failed read: only the mapped id is asked about.
+that is gone isn't a failed read: only the first id is asked about.
 
 `WorkingDir` comes from the one-process reader `internal/removal` has
 (`Env.ReadProcess`), and `InstanceOf` from the list of instances.
@@ -363,7 +372,7 @@ that names no session.
 ```
 
 `cause` appears with `unknown` and is one of `records-missing`,
-`records-unreadable`, `record-unusable`, `job-entry-unreadable` and
+`records-unreadable`, `record-unusable`, `job-entry-unreadable`, `staged-record-unusable` and
 `system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
 person knows where to look. That number may belong to an unrelated process by now, so
 the text calls it a Claude Code process only when `callerplace.RunsClaude` says it is
@@ -508,6 +517,7 @@ Some of these need care.
   need care in decide. A live worker makes the answer "not held" even when another
   program has the session too, so decide waits for the worker to exit before it asks
   again, and refuses if it doesn't. It also ends no process for which `NotOurs` is true.
+  If one stays in the folder, decide refuses, names it and records no decision.
   All three ask through `sessionOpenElsewhere`, so once the first phase replaces what that
   function reads, they get this design's answer from the same function. Today it answers
   no for an empty session id. Where niwa hasn't recorded the id, they treat it as can't
@@ -556,8 +566,9 @@ Some of these need care.
 - **`niwa discard`** removes nothing itself. It writes a record that a later reap
   reads, and that reap asks.
 - **What doesn't ask, and why.** The cleanup of dispatch leftovers
-  (`SelectBackstopTargets`) takes instances no session mapping names, so there is no
-  session to ask about, and it keeps its own checks. Destroying a workspace that has no
+  (`SelectBackstopTargets`) takes instances no session mapping names. When a staged record
+  names one, or can't be read, the pass's read decides as for any other. Otherwise there is
+  no session to ask about, and it keeps its own checks. Destroying a workspace that has no
   instance has no session either. Settling a mapping whose folder is already gone deletes
   no folder. When `niwa resume` can't finish restoring a destroyed instance, it removes only
   what it had just restored. `niwa worktree attach` would resume a conversation, but nothing in niwa
@@ -582,19 +593,17 @@ that `cleanup` and `reset` already use.
   `could-not-check`, as reset's `claudeProcessIn` does today.
 - What belongs to niwa doesn't count. `kind` being `bg` isn't enough, because a person can
   start a background session in that folder too. A process is niwa's own worker when its
-  live `bg` record names a session mapped to this instance, or the second id that
-  session's job entry gives. Any other `bg` record refuses. A Claude
+  live `bg` record names one of this instance's `ids`. Any other `bg` record refuses. A Claude
   Code process with no record that is the worker's parent or descends from it is that
-  worker's too. This applies to the check before anything is stopped. The check reset makes
-  after its stop, `claudeProcessIn`, still counts a worker that hasn't exited. A helper registered with `niwa helper`, or any other program that isn't
-  Claude Code, doesn't block a forced removal of a session that reads not held. A terminal
+  worker's too. One check stays stricter: `claudeProcessIn`, which reset runs after its
+  stop, still counts a worker that hasn't exited. A helper registered with `niwa helper`,
+  or any other program that isn't Claude Code, doesn't block a forced removal of a session that reads not held. A terminal
   running `claude attach` in the folder does count, even one a person opened through niwa:
   niwa can't tell whose it is. The refusal says to close that terminal and run the
   command again.
 - Can't tell: they also refuse when any process works in the folder, a helper included,
   or the listing fails. Otherwise they go ahead. For reset this takes the place of
-  `sessionProcess`,
-  which would refuse on the very record that made the session undecided.
+  `sessionProcess`, which would refuse on the very record that made the session undecided.
 - Before the first delete of an undecided session, they print this on standard error,
   one block a session, so a JSON document on standard output stays whole:
 
@@ -659,7 +668,7 @@ nothing has the session open when its folder is deleted.
    `niwa dispatch "Reply with the word hello, then stop." --name hold-check --detach`.
 2. Wait a minute, then run this. It prints the full session id, the instance name
    and the instance folder. Copy all three. If it prints more than three lines, an older
-   run is still there: start again with another name.
+   run is still there: stop and destroy it by the values printed, then run the line again.
 
    ```
    niwa sessions --json | jq -r '.sessions[].session | select((.session_name // "") | test("hold.check")) | .session_id, .instance_name, .instance_path'
@@ -806,7 +815,8 @@ Nobody would notice it there, so it isn't a phase of its own.
 starts from a branch that has it.
 
 **tsukumogami/niwa#1713.** Its paths ask through the same function. No phase waits
-for it. If it merges first, Phase 1 also gives its calls the third answer, can't tell.
+for it. If it merges first, Phase 1 also gives its calls the third answer, can't tell, and
+adds the `NotOurs` test to decide's kills. Until then decide has only its repeated asks.
 
 **tsukumogami/niwa#1715.** No phase waits for it. Until it merges, starting a hook-made
 session again can still cost it its folder.

@@ -213,8 +213,8 @@ People who move between niwa and a desktop program are affected now.
   `niwa watch decide` ends every process that uses the review's folder or its koto
   store. On a held or undecided session it refuses, ends nothing and records no
   decision. It asks again once niwa's own worker has exited, before it ends each round of
-  processes, and before it records anything when no process is left. A holder's process
-  is never ended. `niwa watch open` refuses to attach to a held or undecided
+  processes, and before it records anything when no process is left. It never ends a
+  process it can see is a holder. `niwa watch open` refuses to attach to a held or undecided
   session, and asks again right before it attaches. When a document session's koto store
   holds a decision that niwa's record doesn't have yet, a `niwa watch` pass leaves the
   live store of a held or undecided session in place. All three are changed separately
@@ -284,7 +284,8 @@ decided.
 - [ ] **AC4.** The state is `unknown`, with the cause, when the records folder is
   unreadable, when it is missing beside existing Claude Code job entries, and
   when a live process's record for the session lacks what tells a holder from a
-  background worker, when the session's own job entry can't be read, and when a
+  background worker, when the session's own job entry can't be read, when the staged
+  record that would name the session can't be, and when a
   `.json` file in the records folder has a name that isn't a process id. (R4, R5)
 - [ ] **AC5.** With Claude Code's job folder there and empty, and no records folder,
   the state is `no`, and `niwa reap` removes a finished session. (R4)
@@ -332,7 +333,8 @@ decided.
   after retire wrote its mark, and then no on-reap command runs. (R11, R14)
 - [ ] **AC18.** `niwa destroy --force` and `niwa reset --force` on a held session
   refuse, the holder's process is still running afterwards, and the folder
-  remains. The same forced command goes ahead on a free twin. (R12, R22)
+  remains. The same forced command goes ahead on a free twin. This holds for a session
+  `niwa watch` staged for a document too, which only its staged record names. (R12, R22)
 - [ ] **AC19.** On an undecided session, those two commands go ahead when no
   process works in the folder, and refuse when one does or when processes can't
   be listed. (R12)
@@ -340,8 +342,10 @@ decided.
   another conversation works in the folder, and neither ends it. When processes
   can't be listed and the session is free, destroy warns and goes ahead, and reset
   refuses as it does today. Both refuse when niwa can't tell what a process working in
-  the folder is, and when a background session niwa didn't make works there. Both go
-  ahead when only an ordinary program works there. (R12)
+  the folder is, and when a background session that isn't this instance's own, or a
+  terminal attached to one, works there. Both go ahead when only an ordinary program
+  works there, and on niwa's own running session with no holder, one `niwa watch` staged
+  for a document included. (R12)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
   names the session, the cause and the risk, and that output is there even when the
   first delete then fails. On a free session nothing of the kind is printed. The
@@ -397,7 +401,7 @@ decided.
   place when it finds a decision its record doesn't have. When the holder appears after
   decide has stopped niwa's session, no process is ended, and when it appears between two
   rounds, no further one is. A holder that works outside the folder, and appears after the
-  stop, leaves no decision recorded. When it appears after open's first check, nothing is
+  stop, leaves no decision recorded, and neither does a worker that doesn't exit. When it appears after open's first check, nothing is
   attached. Each acts on a free twin. (R24)
 
 ### Quality
@@ -453,6 +457,8 @@ decided.
 - If a release keeps its records somewhere else and leaves the old folder behind, niwa
   finds nothing wrong there and reads held sessions as free. The hand checks in the
   design are repeated for a new Claude Code release for this reason.
+- `niwa sessions` doesn't list the sessions `niwa watch` stages for documents. A hold on
+  one shows only when a command refuses or a pass keeps it.
 - An instance a dispatch left with no session record has no session to ask about. niwa's
   cleanup of such leftovers keeps its own checks, which find a program working inside the
   folder and not one working elsewhere.
