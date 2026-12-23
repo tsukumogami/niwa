@@ -75,6 +75,11 @@
     "recipe": {
       "run": ["tsuku", "validate", ".tsuku-recipes/niwa.toml"]
     },
+    "install-script": {
+      "run": ["go", "test", "-count=1", "./internal/installscript/"],
+      "network": true,
+      "unattended": true
+    },
     "unexamined-paths": {
       "run": ["false"],
       "unattended": false
@@ -94,7 +99,11 @@
       "commands": ["recipe"]
     },
     {
-      "paths": [".github/**", "install.sh", "scripts/**", ".goreleaser.yaml", "test/live/**"],
+      "paths": ["install.sh"],
+      "commands": ["install-script"]
+    },
+    {
+      "paths": [".github/**", "scripts/**", ".goreleaser.yaml", "test/live/**"],
       "commands": ["unexamined-paths"]
     }
   ],

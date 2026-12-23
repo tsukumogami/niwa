@@ -25,7 +25,11 @@ default, since halting every map edit would make the map painful to maintain. Th
   - `B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR "$B" -- :/docs/ | grep -vE "(^|/)(evals|tests)/fixtures/" | xargs -r shirabe validate --visibility=public` (fails when `origin/main` is missing; see below)
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
 - `.tsuku-recipes/**` -> `tsuku validate .tsuku-recipes/niwa.toml` (not in PR CI: CI's recipe step installs niwa from main over the network, so it never reads the changed recipe; this checks structure only, so a download or checksum change passes it)
-- `.github/**`, `install.sh`, `scripts/**`, `.goreleaser.yaml`, `test/live/**` -> no local check
+- `install.sh` -> `go test -count=1 ./internal/installscript/` (runs the script with a stand-in
+  curl in each shell it finds here: a full install, by name and piped, and a wrong checksum
+  refused. `-count=1` because Go's test cache doesn't see the script a shell opens. It
+  downloads no real release)
+- `.github/**`, `scripts/**`, `.goreleaser.yaml`, `test/live/**` -> no local check
   exists, so the run stops for a person to check them: no command here checks what these files
   do (`test/live/**` is behind the `live` build tag and needs a real `claude` session) and most
   are not read by PR CI either. The JSON file says this with a command marked
