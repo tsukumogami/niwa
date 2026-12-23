@@ -18,6 +18,14 @@
       "run": ["go", "test", "-race", "-timeout", "30m", "./..."],
       "network": true,
       "unattended": true,
+      "local_only": true,
+      "hosted": [
+        {
+          "workflow": ".github/workflows/test.yml",
+          "job": "Test (ubuntu-latest)",
+          "runs": "go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./..."
+        }
+      ],
       "max_procs": 1024
     },
     "functional": {
@@ -25,6 +33,14 @@
       "timeout_secs": 3600,
       "network": true,
       "unattended": true,
+      "local_only": true,
+      "hosted": [
+        {
+          "workflow": ".github/workflows/test.yml",
+          "job": "Test (ubuntu-latest)",
+          "runs": "make test-functional"
+        }
+      ],
       "max_procs": 1024
     },
     "shell-init": {
@@ -40,7 +56,15 @@
     "docs-cli-scan": {
       "run": ["go", "test", "-count=1", "-timeout", "30m", "./internal/cli/"],
       "network": true,
-      "unattended": true
+      "unattended": true,
+      "local_only": true,
+      "hosted": [
+        {
+          "workflow": ".github/workflows/test.yml",
+          "job": "Test (ubuntu-latest)",
+          "runs": "go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./..."
+        }
+      ]
     },
     "docs-validate-changed": {
       "run": ["sh", "-c", "B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR \"$B\" -- :/docs/ | grep -vE \"(^|/)(evals|tests)/fixtures/\" | xargs -r shirabe validate --visibility=public"]

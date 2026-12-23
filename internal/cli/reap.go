@@ -188,8 +188,9 @@ other reap holding it.
 
 The same care applies to a dispatch instance with no mapping at all, which reap
 otherwise reclaims on age: it goes through the same checks, so one holding
-work, one marked to be kept (.niwa/dispatch-retain) or one an agent's
-records say a worker is still writing in is left alone.
+work, one a damaged session record may name, one marked to be kept
+(.niwa/dispatch-retain) or one an agent's records say a worker is still
+writing in is left alone.
 
 reap also removes worktrees niwa's WorktreeCreate hook made that are
 unchanged since they were created and whose Claude Code session has ended:
@@ -821,6 +822,51 @@ func unplacedMapping(mappings []workspace.SessionMapping, instancePath string) s
 	return ""
 }
 
+// unreadMayName is why instancePath can't be called unmapped while a session
+// record in the workspace can't be read or parsed: which instance such a
+// record names can't be told, so it may be this one. It is "" when every
+// record was read, and when a readable one names the instance, which is then
+// judged by the sessions it is known to have. mappings and unread are one
+// ReadSessionStore reading, and instancePath is spelled under the root.
+func unreadMayName(mappings []workspace.SessionMapping, unread []error, instancePath string) string {
+	if len(unread) == 0 {
+		return ""
+	}
+	path := filepath.Clean(instancePath)
+	for _, m := range mappings {
+		if m.InstancePath != "" && filepath.Clean(m.InstancePath) == path {
+			return ""
+		}
+	}
+	return "a damaged record may name it; " + repairRecordStep(unread)
+}
+
+// repairRecordStep is what a person does about the session records in unread,
+// then the first of them, why it can't be read and how many more there are.
+// Removing the file is safe only once no session uses the instance it named:
+// without the record that instance reads as one no session owns, and the next
+// command may remove it. Some callers cut the reason at 200 characters, so the
+// step comes first and is short enough to leave the file's name whole
+// (TestDamagedRecord_TheReapLineNamesTheFile).
+func repairRecordStep(unread []error) string {
+	more := ""
+	if n := len(unread) - 1; n > 0 {
+		more = fmt.Sprintf("; %d more like it", n)
+	}
+	return "repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: " +
+		unread[0].Error() + more
+}
+
+// unownedWhy is why instancePath can't be called unmapped: a mapping that
+// can't be placed (unplacedMapping), or a record that can't be read
+// (unreadMayName). It is "" when neither may name it.
+func unownedWhy(mappings []workspace.SessionMapping, unread []error, instancePath string) string {
+	if why := unplacedMapping(mappings, instancePath); why != "" {
+		return why
+	}
+	return unreadMayName(mappings, unread, instancePath)
+}
+
 // mappingsByInstance groups mappings by the cleaned instance path each names,
 // keeping every mapping in the store's order. A mapping that names no
 // instance is left out.
@@ -1050,10 +1096,14 @@ type backstopTarget struct {
 //     so a dispatch instance is recognizable the instant it exists. That closes
 //     the SIGKILL-before-marker window a marker-file-only gate left open (an
 //     instance unmapped AND unmarked -> formerly an unreclaimable orphan).
-//   - it has NO session mapping (joined against ListSessionMappings by instance
-//     path; absent means unmapped, the SIGKILL-orphan shape the backstop exists
-//     for). A MAPPED dispatch instance is a successful dispatch owned by the
-//     primary sweep and is never touched here.
+//   - it has NO session mapping (joined by instance path against the mappings
+//     ReadSessionStore could read; absent means unmapped, the SIGKILL-orphan
+//     shape the backstop exists for). A MAPPED dispatch instance is a successful
+//     dispatch owned by the primary sweep and is never touched here.
+//   - no session record may name it whose path can't be placed
+//     (unplacedMapping) or that can't be read (unreadMayName). The second is
+//     asked last, of an instance every other condition lets go. Either way the
+//     instance is reported, not taken.
 //   - its age exceeds dispatchBackstopTTL. Age is read from the pending-marker's
 //     embedded RFC3339 timestamp when the marker exists and parses (precise);
 //     otherwise it FALLS BACK to the instance directory's mtime (the
@@ -1095,7 +1145,7 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
 	}
@@ -1168,6 +1218,14 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 			if reason != "" {
 				spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: reason, Answer: recordedSessionAnswer(reason)})
 			}
+			continue
+		}
+
+		// Nor one a record that can't be read may name. It is asked last, so
+		// only an instance the backstop would take is reported: a damaged
+		// record may name any instance.
+		if why := unreadMayName(mappings, unread, rec.Path); why != "" {
+			spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 			continue
 		}
 

@@ -44,6 +44,7 @@ func TestProcessSession(t *testing.T) {
 	}{
 		{"this process", fmt.Sprintf(`{"sessionId":%q,"procStart":%q}`, sid, start), sid, false},
 		{"no procStart", fmt.Sprintf(`{"sessionId":%q}`, sid), sid, false},
+		{"a procStart in an unknown form", fmt.Sprintf(`{"sessionId":%q,"procStart":"2026-12-22T10:00:00Z"}`, sid), sid, false},
 		{"an earlier process", fmt.Sprintf(`{"sessionId":%q,"procStart":%q}`, sid, earlier), "", false},
 		{"no session id", `{}`, "", true},
 		{"cut short", `{"sessionId":"1`, "", true},

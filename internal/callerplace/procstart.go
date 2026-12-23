@@ -41,6 +41,18 @@ func procStartMatches(text string, start uint64) bool {
 	return d >= -time.Second && d <= time.Second
 }
 
+// procStartKnown reports whether text is in a form procStartMatches compares
+// on this platform. When it is, not matching means another process's start,
+// except where this machine's boot time couldn't be read (procStartWall).
+func procStartKnown(text string) bool {
+	text = strings.TrimSpace(text)
+	if _, err := strconv.ParseUint(text, 10, 64); err == nil {
+		return procStartDecimal
+	}
+	_, err := time.Parse(procStartLayout, strings.Join(strings.Fields(text), " "))
+	return err == nil
+}
+
 // stubProcStart is the start StubSessionRecord gives its claude process.
 const stubProcStart uint64 = 1_797_000_000_000_000
 

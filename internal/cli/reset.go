@@ -43,13 +43,19 @@ destroy would refuse, with the instance left as it was: a session running in
 the instance, the workspace's [session.before_remove] command exiting
 non-zero for it, uncommitted changes, commits no remote has, stashes and the
 other items the removal rule keeps an instance for, and any check that
-couldn't run. The refusal names each one and the command that forces.
+couldn't run. The refusal names each one and the command that forces, which
+it leaves out when the session records can't say whose the instance is.
 
 --force skips that check and deletes what the instance holds. It first ends
 each session the check would name as running, as niwa stop does, and deletes
 nothing until they have exited: when one can't be ended, or Claude Code's
 sessions can't be listed to find them, it refuses. It also refuses in a
 session running in the instance, which it would end along with itself.
+
+With or without --force, reset refuses when the session records can't be
+read, or when no record niwa can read names the instance and a damaged one,
+which can't be read or parsed, may: its session can't be told, so it can't be
+ended. For a damaged record the refusal names the file and what to do about it.
 
 With or without --force, reset refuses while a Claude Code process of one of
 the instance's sessions is still running, which can outlast the session's
@@ -137,8 +143,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if err := checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc); err != nil {
-			return resetRefused(instanceDir, err)
+			return resetRefused(workspaceRoot, instanceDir, err)
 		}
+	} else if err := forcedResetRecords(workspaceRoot, instanceDir); err != nil {
+		return err
 	}
 
 	// Load state before destroying to capture the instance name.
@@ -208,20 +216,20 @@ func runReset(cmd *cobra.Command, args []string) error {
 	} else {
 		worktrees, work, err := judgeReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir)
 		if err != nil {
-			return resetRefused(instanceDir, err)
+			return resetRefused(workspaceRoot, instanceDir, err)
 		}
 		defer worktrees.close()
 		restoreMarker, err := beginRemoval(instanceDir, func() error {
 			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
 		})
 		if err != nil {
-			return resetRefused(instanceDir, err)
+			return resetRefused(workspaceRoot, instanceDir, err)
 		}
 		if len(work.releasedRels) > 0 {
 			record, err = writeInstanceRemovalRecord(workspaceRoot, instanceDir, work.created, work.releasedRels, nil)
 			if err != nil {
 				restoreMarker()
-				return resetRefused(instanceDir, &releaseRefusal{
+				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{
 					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
 					Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
 				})

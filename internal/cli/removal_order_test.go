@@ -789,3 +789,88 @@ func TestRemovalCleanup_AStopNamesTheFailedStepAndIsListedHalfRemoved(t *testing
 	}
 	assertPath(t, f.inst, false)
 }
+
+// A reset refused while the session records can't be read doesn't offer
+// --force: a forced reset reads them first and refuses for the same reason.
+func TestResetRefused_NoForceLineWhileTheRecordsCantBeRead(t *testing.T) {
+	root := t.TempDir()
+	inst := filepath.Join(root, "ws+a")
+	refusal := errors.New("nothing was reset")
+	if got := resetRefused(root, inst, refusal).Error(); !strings.Contains(got, "--force") {
+		t.Fatalf("with every record readable the refusal doesn't name --force: %s", got)
+	}
+
+	// A file where the folder of records goes can't be listed, for root either.
+	if err := os.MkdirAll(filepath.Join(root, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".niwa", "sessions"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := forcedResetRecords(root, inst); err == nil {
+		t.Fatal("a forced reset went on with the session records unread")
+	}
+	if got := resetRefused(root, inst, refusal).Error(); strings.Contains(got, "--force") {
+		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
+	}
+}
+
+// Nor does one refused while a session record names an instance niwa can't
+// place: endResetSessions refuses a forced reset for that too.
+func TestResetRefused_NoForceLineWhileARecordCantBePlaced(t *testing.T) {
+	root := t.TempDir()
+	inst := filepath.Join(root, "ws+a")
+	// Two links that name each other resolve to nothing.
+	a, b := filepath.Join(root, "loop-a"), filepath.Join(root, "loop-b")
+	if err := os.Symlink(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(b, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+		SessionID: "11111111-2222-4333-8444-555555555555", InstancePath: filepath.Join(a, "ws+a"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := resetRefused(root, inst, errors.New("nothing was reset")).Error(); strings.Contains(got, "--force") {
+		t.Errorf("the refusal offers a forced reset that would refuse too: %s", got)
+	}
+}
+
+// The workspace's command can hold an instance a damaged record may name. The
+// refusal then gives both reasons and offers no forced reset, which would
+// refuse too; with every record readable it names --force once.
+func TestReset_HeldByTheCommandOffersForceOnlyWhereItWorks(t *testing.T) {
+	root := resetPair(t)
+	mapNamedSession(t, root, ownerSID, filepath.Join(root, "held"), "one")
+	installListingFake(t, &listingFake{})
+	declareLoggingGate(t, root, "held")
+
+	refuse := func() string {
+		t.Helper()
+		err, stderr := runResetCheckNamed(t, "held")
+		if err == nil || errors.Is(err, errResetSeam) {
+			t.Fatalf("reset went ahead though the command holds the instance (%v)\n%s", err, stderr)
+		}
+		assertInstancesExist(t, root, "held")
+		out := err.Error() + "\n" + stderr
+		if !strings.Contains(out, "kept by test") {
+			t.Errorf("the refusal doesn't give the command's reason:\n%s", out)
+		}
+		return out
+	}
+	if out := refuse(); strings.Count(out, "niwa reset --force held") != 1 || strings.Contains(out, "or use --force") {
+		t.Errorf("the refusal doesn't name --force once:\n%s", out)
+	}
+
+	record := filepath.Join(workspace.SessionsDir(root), ownerSID+".json")
+	if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := refuse()
+	assertNamesDamage(t, "the refusal", out, ownerSID)
+	if strings.Contains(out, "--force") {
+		t.Errorf("the refusal offers a forced reset that would refuse too:\n%s", out)
+	}
+}
