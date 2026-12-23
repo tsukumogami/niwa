@@ -87,8 +87,8 @@ sessions directly. The people using those programs may never open a terminal.
   else on the machine do so.
 - The person's decision stays the person's: no agent session and no program
   makes it, and none gains by running a program the person chose.
-- Anyone reading the records can say which program started a session, and for
-  whom, including the launches that were refused.
+- Anyone reading the records can say which program a session was started as,
+  and for whom, including the launches that were refused.
 - The decision can be taken back, and the next launch shows it.
 
 ## User Stories
@@ -280,7 +280,9 @@ launch admission.
 - **R21. On behalf of a session.** When a request carries a session's own
   caller key, it's that session's, whether or not the program is admitted. The
   new session is its child, bounded by what it holds. A key that matches no
-  session is refused with its own reason, and no instance is made.
+  session is refused with its own reason, and no instance is made. Below an
+  agent, a launch with such a key goes ahead with no standing, as it does
+  today.
 - **R22. A program that hosts sessions must say.** When niwa knows that the
   calling program hosts live sessions, a request that neither carries a
   session's key nor says it's the program's own is refused with its own
@@ -295,7 +297,8 @@ launch admission.
   changes no file and needs no terminal.
 - **R24. Records name the program.** The records of a launch or an authority
   change by a recognised program name the program and the person, so that they
-  can be told apart from those of a person at a terminal.
+  can be told apart from those of a person at a terminal. They say that the
+  request was made as that program, which is what niwa saw, and claim no more.
 - **R25. The log.** These leave one line each: a launch or authority change
   that rests on an admission, one by a recognised program that is refused, one
   that asks for authority and is refused for want of an admission, a start of a
@@ -307,7 +310,9 @@ launch admission.
   written, a launch, an authority change, a script's start and an admission are
   refused. A withdrawal goes ahead, and says that it wasn't logged. The log
   keeps at least its newest 4 MiB of lines, within 8 MiB. Its path is
-  documented, and niwa's gate refuses an agent session's write to it.
+  documented, and niwa's gate refuses an agent session's write to it. What a
+  caller supplies is cut to a fixed length in a line, so refused requests can't
+  fill the log quickly.
 - **R26. One rule.** niwa's command and its library give the same answer and
   the same reason for the same caller and the same request, apart from a call
   below a script (R13). What's built here
@@ -354,7 +359,9 @@ launch admission.
   as they do now. A recognised program's launch uses its admission, whether or
   not the entry is set.
 - **R32. It's quick.** With 100 admissions on file, an app's launch is at most
-  50 ms slower than with none.
+  50 ms slower than with none. For an app tsuku installed it's at most 150 ms,
+  because niwa reads tsuku's records. An app whose contents are checked also
+  takes the time it takes to read its file.
 
 ## Acceptance Criteria
 
@@ -517,8 +524,9 @@ builds: a test checks that the released program contains none of their code.
 - [ ] With a session's caller key, an admitted program's launch and an
       unadmitted one's are each that session's child and are refused an
       authority the session lacks.
-- [ ] With a key that matches no session, the request is refused with its own
-      reason, and no instance is made.
+- [ ] With a key that matches no session and no agent above, the request is
+      refused with its own reason, and no instance is made. Below a stand-in
+      agent, a launch with that key makes a session with no authority.
 - [ ] With a stand-in record that the caller hosts live sessions, a request
       that says nothing about who asks is refused with its own reason. The same
       request marked as the program's own goes ahead.
@@ -586,10 +594,11 @@ builds: a test checks that the released program contains none of their code.
       name. With the release number set to the first minor release after, both
       still hold. Set to the second, the entry has no effect, and the list's
       other entries still work.
-- [ ] With 100 admissions on file, the app's own the last of them, and tsuku's
-      records at 5 MB, the median time niwa takes to decide who is asking, over
-      20 launches, is at most 50 ms above the median with none, on the
-      continuous integration machine.
+- [ ] With 100 admissions on file, the app's own the last of them, the median
+      time niwa takes to decide who is asking, over 20 launches, is at most
+      50 ms above the median with none, on the continuous integration machine.
+      For an app tsuku installed, with its records at 5 MB, it's at most 150 ms
+      above.
 
 ## Out of Scope
 
@@ -621,10 +630,10 @@ builds: a test checks that the released program contains none of their code.
 
 ## Known Limitations
 
-- Admitting an app keeps out programs nobody admitted, and agents working
-  inside their sessions. It doesn't prove the app is in control of what it
-  asks for. A process outside an agent's session can run an admitted app and
-  act through it, and only a sandbox around the agent stops that.
+- Admission protects against three things: an agent inside its session, a
+  script that was edited, and a program nobody admitted that calls niwa as
+  itself. It isn't proof of who is calling. An app's admission doesn't stop a process outside an agent's session that
+  sets out to pass as the app; only a sandbox around the agent does.
 - Scripts get a stronger promise, because niwa starts them itself. But a
   script that runs commands from files others can write lends them the
   person's standing.
