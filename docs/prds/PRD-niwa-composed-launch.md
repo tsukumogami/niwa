@@ -94,8 +94,9 @@ These terms are used throughout.
 
 - **The program** is a Go program built on niwa's library that starts Claude Code
   sessions itself.
-- **Prepare, register, compose and compose for a resume** are the four calls. The
-  order for a new session is prepare, register, compose, start.
+- **Prepare, register, compose, compose for a resume and confirm** are the five
+  calls. The order for a new session is prepare, register, compose, start, confirm,
+  first message. A later start is compose for a resume, start, confirm.
 - **The caller's variables** are the environment the program supplies: the
   variables of the person's login shell. They can hold tokens.
 - **A launch** is what compose returns: everything needed to start the session.
@@ -277,8 +278,11 @@ now.
 current one.** The order is `plan`, `default`, `acceptEdits`,
 `bypassPermissions`, strictest first. When the mode a launch would use is one
 niwa can't place in that order (`auto` and `dontAsk`), prepare refuses with a
-reason of its own, so a session that starts can also come back. A mode the
-program names wins over the machine's setting, and the refusal says so. When the
+reason of its own, so a session that starts can also come back. A program may name
+a mode as strict as the one the machine and the workspace settle on, or stricter,
+and that mode is used. A looser one is refused by prepare with a reason of its
+own, before anything is created. Each refusal says which modes the request may
+name. When the
 machine's setting becomes one of those two later, a resume uses the recorded mode
 and says so in a warning.
 
@@ -297,6 +301,16 @@ says what happens when the program is wrong about whether the session started.
 gone, are refused** with two different reasons. Compose for a resume doesn't
 restore an instance.
 
+**R44. A held session never runs without niwa's hooks.** The launch asks for them
+explicitly once Claude Code has a way to, and doesn't rely on its default. After
+each start and before anything is sent, the confirm call tells the program whether
+niwa's own start hooks ran in that start, from each place niwa puts hooks. When that
+can't be confirmed in a short time, it fails with a reason of its own, and the
+program ends the session and shows it. This holds for every resume as for the first
+start, since Claude Code may have been updated in between. An earlier start's hooks
+never count. A session that forges the sign, and a program that doesn't ask, are
+outside this.
+
 ### Functional: secrets
 
 **R32. None of the caller's variables reach niwa's files, a log line, a warning
@@ -309,8 +323,9 @@ variable and never quotes its value. The task isn't recorded either.
 library's other calls use. The library documents every word each call can return.
 At least these can be told apart: no niwa path, a bad niwa path, no
 configuration, a bad configuration, low disk, no Claude Code, authority not
-supported yet, a permission mode that can't be resumed, disagreeing variables, an instance that's gone, a session id in use, an
-unregistered session, and a request that isn't valid. A word for a program that
+supported yet, a permission mode that can't be resumed, one looser than the
+workspace allows, disagreeing variables, an instance that's gone, a session id in use, an
+unregistered session, hooks that weren't confirmed, and a request that isn't valid. A word for a program that
 isn't admitted is reserved and documented, and nothing returns it yet.
 
 **R34. A refusal doesn't print.** No call writes to standard output or standard
@@ -350,7 +365,7 @@ promise.
 ### The trial build
 
 **R42. A trial build lets a program start one real session early.** It has
-prepare, register, compose and compose for a resume, with no authority. It
+prepare, register, compose, compose for a resume and confirm, with no authority. It
 stays a trial. It lives on a branch, is tried only on throwaway sessions, never
 goes into a niwa release, and is never pointed at real work, because
 `niwa retask` and `niwa resume` could start a second copy of a session it
@@ -476,19 +491,34 @@ Later starts
   is the stricter in R28's order. (R28)
 - [ ] With the machine's setting at `auto` or `dontAsk`, prepare is refused with
   the mode's reason when the request names no mode, and succeeds when it names
-  one of the four. A session registered before the setting changed resumes in
+  one the workspace allows. A session registered before the setting changed resumes in
   its recorded mode with a warning. (R28)
+- [ ] For each of the four modes the machine and workspace can settle on, prepare
+  accepts a request naming it or a stricter one, and refuses each looser one with
+  the too-loose reason before anything is created. (R28)
 - [ ] With the room below the floor, compose for a resume succeeds and no removal
   pass has run. (R29)
 - [ ] A session registered a day ago, never started, and with several removal
   passes since, composes as a first start with the task given again. A launch
   record of the same age with no transcript and no hold is removed by the same
   passes. (R30)
-- [ ] A task given for a session not said to be unstarted is refused. (R30)
+- [ ] A task given for a session not said to be unstarted is refused. So is a
+  session said to be unstarted that has a conversation, and one not said to be
+  unstarted that has none, with two different reasons. (R30)
 - [ ] Compose for a resume with no Claude Code on the caller's PATH gives the same
   reason prepare does. (R25)
 - [ ] An unregistered session id, and a registered one whose folder is gone, give
   two different reasons. (R31)
+
+- [ ] With the stand-in running its start hooks, confirm succeeds on a first start and
+  on a resume. With it running none, only those from the instance's settings, or only
+  those from the launch's settings, confirm fails with the hooks reason within its
+  time limit, on both. (R44)
+- [ ] With the marks of an earlier start in place and hooks no longer run, confirm for
+  a new start fails. (R44)
+- [ ] An inherited variable that turns hooks off is not in the launch's environment, and
+  a warning names it. The start hook's entry in a dispatched session's settings is
+  unchanged. (R44)
 
 Secrets and refusals
 
