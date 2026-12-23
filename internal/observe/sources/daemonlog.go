@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"time"
 )
 
 // DaemonEvent is what the runner's daemon log last says about one job.
@@ -51,9 +52,19 @@ const (
 	daemonLineMax = 4 << 10
 )
 
+// DaemonJob is what the daemon log says about one job: the last thing it says,
+// and when it last gave the job a process.
+type DaemonJob struct {
+	Event DaemonEvent
+	// Claimed is the time on the job's last claim or spawn line. It is zero
+	// when the part of the log read holds none, or its time doesn't parse.
+	Claimed time.Time
+}
+
 // daemonLine matches the lines the reader keeps: a job's claim, spawn,
-// retire or settle, with the job's id and the rest of the line.
-var daemonLine = regexp.MustCompile(`^\[[^\]]*\] \[bg\] bg (claimed-spare|spawned|retire|settled) ([0-9a-f]{8})(.*)$`)
+// retire or settle, with the line's time, the job's id and the rest of the
+// line.
+var daemonLine = regexp.MustCompile(`^\[([^\]]*)\] \[bg\] bg (claimed-spare|spawned|retire|settled) ([0-9a-f]{8})(.*)$`)
 
 // settleReason and retireReason read the rest of a settle or retire line.
 var (
@@ -66,9 +77,9 @@ var (
 // leaves what the settle said standing.
 const retireAfterSettle = "settled"
 
-// ReadDaemonEvents reads the last DaemonLogBytes of the runner's daemon log
+// ReadDaemonJobs reads the last DaemonLogBytes of the runner's daemon log
 // at path and returns, for each job in jobs that the log names, the last
-// thing it says about that job. Lines naming any other job are passed over
+// thing it says about that job and when it last claimed or spawned it. Lines naming any other job are passed over
 // and nothing of them is kept.
 //
 // A log that doesn't exist names no job, so the result is empty and the
@@ -81,44 +92,49 @@ const retireAfterSettle = "settled"
 // settle after a retire makes it retired; a retire makes it retiring, unless
 // the retire's reason says the job had already settled, which leaves the
 // settle standing.
-func ReadDaemonEvents(path string, jobs map[string]bool) (map[string]DaemonEvent, error) {
+func ReadDaemonJobs(path string, jobs map[string]bool) (map[string]DaemonJob, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errors.New("the daemon log path is not absolute and clean")
 	}
 	tail, err := readTail(path, DaemonLogBytes, "the daemon log")
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]DaemonEvent{}, nil
+		return map[string]DaemonJob{}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return daemonEvents(tail, jobs), nil
+	return daemonJobs(tail, jobs), nil
 }
 
-// daemonEvents folds a tail's lines: see ReadDaemonEvents.
-func daemonEvents(tail []byte, jobs map[string]bool) map[string]DaemonEvent {
-	out := map[string]DaemonEvent{}
+// daemonJobs folds a tail's lines: see ReadDaemonJobs.
+func daemonJobs(tail []byte, jobs map[string]bool) map[string]DaemonJob {
+	out := map[string]DaemonJob{}
 	for _, line := range bytes.Split(tail, []byte("\n")) {
 		if len(line) > daemonLineMax {
 			continue
 		}
 		m := daemonLine.FindSubmatch(line)
-		if m == nil || !jobs[string(m[2])] {
+		if m == nil || !jobs[string(m[3])] {
 			continue
 		}
-		id, rest := string(m[2]), m[3]
-		switch string(m[1]) {
+		id, rest := string(m[3]), m[4]
+		job := out[id]
+		switch string(m[2]) {
 		case "claimed-spare", "spawned":
-			out[id] = DaemonRunning
+			// A time that doesn't parse leaves the zero time, not an earlier
+			// claim's.
+			claimed, _ := time.Parse(time.RFC3339Nano, string(m[1]))
+			job.Event, job.Claimed = DaemonRunning, claimed
 		case "retire":
 			r := retireReason.FindSubmatch(rest)
 			if r != nil && string(r[1]) == retireAfterSettle {
 				continue
 			}
-			out[id] = DaemonRetiring
+			job.Event = DaemonRetiring
 		case "settled":
-			out[id] = settled(out[id], settleReason.FindSubmatch(rest))
+			job.Event = settled(job.Event, settleReason.FindSubmatch(rest))
 		}
+		out[id] = job
 	}
 	return out
 }
