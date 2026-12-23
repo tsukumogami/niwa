@@ -634,7 +634,11 @@ no window opens and the terminal still works.
 Its environment holds only `HOME`, `USER` and `LOGNAME` from the user database;
 `PATH`, as the running niwa's folder and then `/usr/local/bin:/usr/bin:/bin`;
 `LANG=C.UTF-8`; `NIWA_SCRIPT`, the admitted path; and the caller key and an
-agent's marks when they're there. Dispatch looks for the agent's program on
+agent's marks when they're there. niwa builds it from nothing, so nothing else
+from the caller reaches the script. The interpreter is the only program niwa
+runs while it checks or starts a script; if a later version runs another, it
+gets the same environment. A test sets other variables in the caller and
+compares the script's whole environment with this list. Dispatch looks for the agent's program on
 PATH, so a script sets PATH itself when that program is in another folder.
 
 These interpreter lines can be admitted:
