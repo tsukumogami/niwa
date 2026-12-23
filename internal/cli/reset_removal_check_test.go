@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 )
 
 // An unforced niwa reset runs the check an unforced niwa destroy runs. Every
@@ -88,6 +90,14 @@ func TestReset_WithoutForceRefusesWhatDestroyRefuses(t *testing.T) {
 			},
 			passed: "a running session in the instance",
 			want:   []string{"Claude session 11111111 (fix-thing) is still running"},
+		},
+		{
+			name: "a clone whose .git is stored as .GIT",
+			hold: func(t *testing.T, root string) {
+				removaltest.RespellGit(t, filepath.Join(root, "held", "app"))
+			},
+			passed: "a clone niwa can't read as a repository",
+			want:   []string{"git entry not spelled .git: app/.GIT"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
