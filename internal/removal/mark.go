@@ -343,15 +343,16 @@ func ClearMarkDisagreement(ledger LedgerStore, instancePath string) error {
 // repository goes through the configuration check before the ref listing,
 // as on every git call the removal makes. A linked worktree shares its
 // repository's branches and isn't listed again. A path the walk couldn't
-// read, or a repository whose configuration check or listing fails, is an
-// error: the branches can't be told then.
+// read, a .git entry in another letter case (a *GitVariantError), or a
+// repository whose configuration check or listing fails, is an error: the
+// branches can't be told then.
 func (e *Env) ReadBranches(ctx context.Context, instance string) ([]BasisBranch, error) {
 	if e == nil {
 		return nil, errors.New("git can't be run for this pass")
 	}
 	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{})
-	if len(f.errs) > 0 {
-		return nil, errors.New(f.errs[0].Evidence)
+	if err := f.unlisted(); err != nil {
+		return nil, err
 	}
 	var out []BasisBranch
 	for _, r := range f.repos {
@@ -404,15 +405,16 @@ type WorktreeHead struct {
 // through the configuration check before its worktree listing, and a
 // linked worktree's repository is listed once, through its clone. A
 // worktree outside the instance, or on an unborn branch, isn't listed. A
-// path the walk couldn't read, or a repository whose check or listing
-// fails, is an error.
+// path the walk couldn't read, a .git entry in another letter case (a
+// *GitVariantError), or a repository whose check or listing fails, is an
+// error.
 func (e *Env) ReadWorktreeHeads(ctx context.Context, instance string) ([]WorktreeHead, error) {
 	if e == nil {
 		return nil, errors.New("git can't be run for this pass")
 	}
 	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{})
-	if len(f.errs) > 0 {
-		return nil, errors.New(f.errs[0].Evidence)
+	if err := f.unlisted(); err != nil {
+		return nil, err
 	}
 	var out []WorktreeHead
 	for _, r := range f.repos {
