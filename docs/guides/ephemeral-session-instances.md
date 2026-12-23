@@ -3531,9 +3531,9 @@ exit code the bucket refused it, because the session was migrated, superseded
 or rebound, so a flush doesn't help.
 
 When koto refuses for another reason, the log line has the koto command and the
-error it gave, with the home directory shown as `~`. The text of a storage
-error is left out, because it can name an endpoint or a credential; the line
-says so.
+error it gave, with the home directory shown as `~`. That's only for a refusal,
+exit 2. The error of any other exit, a storage failure's included, is left out,
+because it can name an endpoint or a credential; the line says so.
 
 The correction stands aside once koto has changed the dispatcher itself. The
 launch record only says who dispatched the session, so it settles only what
@@ -3595,7 +3595,7 @@ grep -h '"session_id":"<session id>"' ~/.niwa/koto-dispatcher.log.1 ~/.niwa/koto
 | `source` | `startup`, `resume`, `clear` or `compact`; left out when the hook was given anything else |
 | `dispatcher` | the dispatcher the launch record names |
 | `stands` | which dispatcher koto's record names now: `right`, the launch record's; `wrong`, another one or none; `unknown`, niwa couldn't tell |
-| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing was written, and `left` says what may still need it), or `unknown` (koto ran out of time or was stopped by a signal, so it may have written it) |
+| `result` | what the correction came to: `written`, `not-written`, `unchanged` (nothing was written, and `left` says what may still need it), or `unknown` (the correction ran out of time or was stopped by a signal, so koto may have written it) |
 | `left` | what is still open, in a list; left out when nothing is |
 | `command` | the koto command the line rests on, without its flags: `koto session origin anchor-<session id>` or `koto session anchor correct`; left out when koto isn't on `PATH` |
 | `exit_code` | that command's exit code; left out when it couldn't be started or didn't exit by itself |

@@ -478,8 +478,9 @@ func joinNotices(notices ...string) string {
 // dispatcher, so a correction to any other one is not niwa's to undo.
 //
 // It never fails the hook: every way it can't finish, koto missing included,
-// comes back as an outcome saying the correction wasn't written. A correction
-// koto says it wrote comes back as an outcome too, unless it only set the
+// comes back as an outcome saying the correction wasn't written, or that niwa
+// can't tell when koto ran out of time or was killed while writing it. A
+// correction koto says it wrote comes back as an outcome too, unless it only set the
 // prefix of a dispatcher that was already right and koto's local backend
 // dropped that prefix. koto still appends an entry then, and reports
 // changed_by correction from there on, but the dispatcher is the same. nil

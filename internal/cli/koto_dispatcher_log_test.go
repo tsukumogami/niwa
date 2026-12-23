@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,11 +44,41 @@ func oneKotoLogLine(t *testing.T, path string) map[string]any {
 	return lines[0]
 }
 
+// kotoHookContext makes an instance under root, runs the session-start hook
+// there for the test session, and returns the additionalContext it printed.
+func kotoHookContext(t *testing.T, root string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, workspace.StateDir, workspace.WorkspaceConfigFile), []byte("[workspace]\nname = \"w\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst := filepath.Join(root, "w+-0123abcd")
+	if err := os.MkdirAll(inst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	payload := instanceHookPayload{HookEventName: hookEventSessionStart, SessionID: kotoTestSessionID, Cwd: inst, Source: "startup"}
+	if err := writeInstanceContext(&out, inst, payload); err != nil {
+		t.Fatal(err)
+	}
+	var inj sessionStartInjection
+	if err := json.Unmarshal([]byte(out.String()), &inj); err != nil {
+		t.Fatal(err)
+	}
+	return inj.HookSpecificOutput.AdditionalContext
+}
+
 // TestKotoDispatcherOutcomes: an outcome says which dispatcher stands, what
 // the correction came to, what is left, and which koto command that rests on,
 // so a session whose questions may go missing can be told from one that's
 // fine. A correction that was needed and failed reads wrong; one that only
-// compared the prefix of the right dispatcher reads right.
+// compared the prefix of the right dispatcher reads right. None of them
+// reaches the agent's context.
 func TestKotoDispatcherOutcomes(t *testing.T) {
 	const correct = "koto session anchor correct"
 	const origin = "koto session origin anchor-" + kotoTestSessionID
@@ -112,16 +143,19 @@ func TestKotoDispatcherOutcomes(t *testing.T) {
 			stands: "unknown", result: "not-written", command: origin, exit: exit(3)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			root := writeKotoTestRecord(t, kotoTestEnv(c.prefix))
-			koto, ran := c.koto, 0
-			stubKoto(t, true, func(args []string) ([]byte, int, error) {
-				if args[1] == c.failCommand {
-					if ran++; ran >= c.failFrom {
-						return c.fail()
+			fresh := func() {
+				koto, ran := c.koto, 0
+				stubKoto(t, true, func(args []string) ([]byte, int, error) {
+					if args[1] == c.failCommand {
+						if ran++; ran >= c.failFrom {
+							return c.fail()
+						}
 					}
-				}
-				return koto.run(args)
-			})
+					return koto.run(args)
+				})
+			}
+			fresh()
+			root := writeKotoTestRecord(t, kotoTestEnv(c.prefix))
 			o := correctKotoDispatcher(context.Background(), root, kotoTestSessionID, root)
 			if o == nil {
 				t.Fatal("no outcome")
@@ -134,6 +168,18 @@ func TestKotoDispatcherOutcomes(t *testing.T) {
 			}
 			if o.message == "" || strings.Contains(o.message, "bucket unreachable") {
 				t.Errorf("message %q; want one without koto's storage error", o.message)
+			}
+
+			// The same through the session-start hook, against a koto that
+			// starts over: the outcome is logged, and the agent isn't told.
+			log := kotoLogHome(t)
+			fresh()
+			text := kotoHookContext(t, root)
+			if line := oneKotoLogLine(t, log); line["stands"] != c.stands || line["result"] != c.result {
+				t.Errorf("log line %v, want stands %q and result %q", line, c.stands, c.result)
+			}
+			if !strings.Contains(text, "This directory is a niwa instance root.") || strings.Contains(text, "koto") {
+				t.Errorf("want the layout and nothing about koto in the agent's context, got:\n%s", text)
 			}
 		})
 	}
