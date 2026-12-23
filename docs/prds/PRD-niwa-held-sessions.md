@@ -12,8 +12,9 @@ goals: |
   niwa sees that a stopped session is open elsewhere, says so, and leaves the
   session and its folder alone until it's free again. When it can't tell, it
   says that and removes nothing. Sessions nobody holds behave as they do today.
-upstream: docs/briefs/BRIEF-niwa-held-sessions.md
 source_issue: 1641
+absorbed:
+  - docs/briefs/BRIEF-niwa-held-sessions.md
 ---
 
 # PRD: Held Sessions
@@ -21,6 +22,29 @@ source_issue: 1641
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-niwa-held-sessions](docs/briefs/BRIEF-niwa-held-sessions.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+This document absorbed the feature's brief, which framed why the work matters
+before any requirement was written.
+
+**The problem.** A person can carry on a stopped niwa session in another program,
+and niwa still sees a stopped session it may clean up, wake or hand a task. Its
+removal passes run unasked, so a launch elsewhere in the workspace can take the
+folder from under them. A wrong guess of "nobody has it" deletes work.
+
+**The outcome.** A person can work in the other program for an hour or a week
+without thinking about niwa. Anyone who looks in niwa sees that another program
+has the session, and a refusal names what's in the way and how to get past it.
+When niwa can't tell, it says so and leaves everything in place. Once the session
+is closed there, it can be handed a task, resumed or cleaned up as if it had never
+left.
+
+**The boundary.** On one machine, macOS or Linux: what niwa shows, every way it
+removes, starts, stops, wakes or messages such a session, what force does, and the
+return to ordinary use. Out of Scope below lists the rest.
 
 ## Problem Statement
 
@@ -391,7 +415,7 @@ decided.
   see whether anyone will type, and treating a viewer as a holder only delays
   work.
 - **`niwa worktree destroy` is left out, which narrows the brief.** The brief
-  counts every way niwa can remove a worktree. This one is also how a held session
+  counted every way niwa can remove a worktree. This one is also how a held session
   clears up its own worktrees, and refusing it for a held session while allowing
   it for a running one would be odd.
 - **A removal mark made before the hold keeps its meaning.** After release the
