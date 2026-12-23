@@ -143,7 +143,7 @@ niwa without reading its diff.
 
 ## Requirements
 
-Four terms are used throughout.
+Five terms are used throughout.
 
 - **The library** is the set of niwa packages a program in another Go module
   can import once this feature ships.
@@ -154,6 +154,12 @@ Four terms are used throughout.
   always includes every call and type the answers in R3, R4, R6, R8, R13 and
   R19 are reached through, and never includes anything under niwa's `test/`
   directory.
+- **An instance** is named to the library one way in every call that takes
+  one (R6, R8, R13, R18): by the absolute path of the instance's root
+  directory. The library finds the workspace from it. A path that isn't an
+  instance's root, a directory inside an instance included, is refused before
+  anything is read or locked, so the three calls can't disagree about which
+  instance a caller meant.
 - **A published format** is a file niwa writes that a program outside niwa may
   read, with a version and a definition niwa commits to. There are three (R29).
 - **The last release** is the newest niwa release the commit under check
@@ -170,10 +176,23 @@ niwa publishes a binary for.
 **R2. No niwa binary.** No call in the library runs or looks for a niwa
 binary. The library never treats the path of the program it runs in as niwa's.
 
-**R3. Sessions.** Given a workspace, the library lists its sessions. The
-library can write that listing as the JSON document `niwa sessions --json`
-prints, and for the same workspace on the same machine the two documents are
-equal.
+**R3. Sessions.** The library lists what `niwa sessions --json` lists: every
+workspace niwa's registry binds, each with the names registered for it, and
+each one's sessions. The library reads the registry itself, from the place
+the command reads it for the same account and environment; a caller passes no
+registry and no path to one. The library can write the listing as the JSON
+document the command prints, and the equality is stated in two parts:
+
+- asked for everything, the document the library writes equals the document
+  `niwa sessions --json` prints when run by the same account in the same
+  environment;
+- asked for one workspace, by its root, the document the library writes is
+  the command's document with every other workspace's entry and sessions
+  removed. It equals the command's whole document only when the registry
+  binds that root and no other. A root the registry doesn't bind is refused
+  with the reason the commands give a workspace they don't know (R9).
+
+The documentation of the call that writes the document states both parts.
 
 **R4. Launch records.** Given a workspace, the library returns one launch
 record for each dispatch the workspace holds a readable launch record for, with
@@ -197,19 +216,26 @@ fields to (R25).
 the command's verdict-only read does and nothing more. That includes the
 programs the read runs (git and the others it uses today, and the commands the
 workspace's own configuration names for the read) and any lock it takes while
-it reads. The documentation lists them (R28).
+it reads. The documentation lists them (R28). A caller can cancel the read,
+and cancelling it stops the programs the read started; the call then returns
+an error and no verdict.
 
-**R8. A session's authority.** Given a workspace and a session id, the library
-answers the authority that session holds. The library can write its answer as
-the JSON document `niwa authority check --json` prints for that session, and
-the two documents are equal.
+**R8. A session's authority.** Given an instance and a session id, the library
+answers the authority that session holds in that instance. The library can
+write its answer as the JSON document `niwa authority check --json` prints
+for that session when the command is pointed at the instance's root
+directory, and the two documents are equal.
 
 **R9. Absent and unreadable things.** For the calls in R3, R6 and R8, where
 the matching command refuses its input or reports something as absent or
 unread, the library gives the same outcome: the reason value in the command's
 JSON output is the reason value the library returns, as an error or as part of
-its answer. That covers a directory that isn't a workspace, an instance or
-session id the workspace doesn't hold, and a record that can't be parsed. A
+its answer. That covers a registry that can't be read or parsed, a registered
+root that no longer holds a workspace, a session id the workspace doesn't
+hold, and a record that can't be parsed. One refusal is the library's own, because the commands
+name an instance differently: a path that isn't an instance's root (a
+directory inside an instance, or a path where no instance is) gets a reason
+value only the library uses. A
 record the command skips and reports, the library skips and reports; it fails
 the whole call only where the command fails. A workspace with no sessions
 gives an empty listing and no error. No library call panics on a file's
@@ -272,7 +298,11 @@ answers the standing of the process it runs in, worked out the way niwa's
 commands work it out and from the same sources: the process's own environment,
 its ancestors, its terminal and the account it runs as. The answer is one of
 four standings: a person; an agent session niwa can identify, named; an agent
-session niwa can't identify; unknown.
+session niwa can't identify; unknown. Two of niwa's commands can, when the
+account's own configuration lists them, let a caller with no terminal act as
+a person. That rule names commands and never applies to the library: the
+standing call doesn't read it, and a program with no terminal reads as
+unknown.
 
 **R20. A caller's claim only narrows.** The standing call accepts an optional
 claim from its caller. A claim names a kind only (person, agent or unknown),
@@ -286,6 +316,17 @@ widest to narrowest, and the call answers as follows:
 - with a claim of agent where the library worked out an agent session, named
   or not, or unknown, the answer is what the library worked out;
 - with a claim of unknown, the answer is unknown.
+
+A claim of person therefore never changes an answer; it exists so a caller
+can say what it believes and still get the library's reading.
+
+A standing a claim narrowed says so: it carries one fixed evidence value,
+used for nothing else, in place of the evidence the library worked out, and
+names no session. No rule in niwa widens a standing that carries that value.
+In particular the rule that lets a listed command run with no terminal (R19)
+acts only on the evidence niwa records for a caller with no terminal and
+nothing else, so a standing narrowed to unknown can't be raised to a person
+by it, whatever the library worked out first.
 
 No argument, option or exported variable makes the library use a wider
 standing than the one it worked out, and none replaces a source R19 reads. Any
@@ -305,8 +346,8 @@ writes nothing to the standard output or standard error of the program it runs
 in and never ends the process. Where a library call needs something a niwa
 command takes from its own process, such as a stream to write to or the path
 of a niwa binary, the caller passes it as an explicit argument or the call
-doesn't exist in the first export. The exceptions are R13 and R19, where
-reading the account and the process is the point.
+doesn't exist in the first export. The exceptions are R3's registry read, R13
+and R19, where reading the account and the process is the point.
 
 ### Functional: the compatibility promise and its check
 
@@ -319,14 +360,15 @@ covered struct it constructs, and doesn't hold for one that constructs a
 covered struct without field names, compares two covered structs with `==`,
 or converts between a covered struct and a type of its own. The promise is to a caller whose toolchain
 is at or above the version niwa's `go.mod` names at the release it requires. A
-rise in that version isn't a break under the promise, and the release notes
-name the new version.
+rise in that version isn't a break under the promise, and neither is a change
+to the versions of the modules niwa itself requires; `go.mod` is where a
+caller reads both.
 
 **R24. The outside program.** niwa's repository holds a program that uses the
 library the way an outside caller does: it has its own Go module, imports
 nothing another module couldn't import, calls every answer in R3, R4, R6,
 R8, R13 and R19, and uses covered structs only in the ways R23's promise
-holds for. niwa's checks build it. It doesn't live under `test/standin/`.
+holds for. niwa's checks build it. It doesn't live under `test/`.
 
 **R25. The compatibility check.** A check compares the code under check with
 the last release in two ways, and fails when either finds a break that isn't
@@ -334,7 +376,11 @@ declared (R26):
 
 - it builds the outside program as it stood at the last release against the
   code under check, so an edit to the outside program in the change under
-  check has no effect on that build;
+  check has no effect on that build. The check changes no source file of that
+  copy. In the copy's module file it sets the niwa version required to the
+  code under check and lets the Go version and the versions of other modules
+  follow niwa's own, so a routine rise in niwa's Go version or in one of its
+  dependencies isn't reported as a break;
 - it compares every exported name of the covered surface at the last release
   with the code under check, for each platform in R1. Exported names are
   package-level functions, types, constants and variables, methods, and struct
@@ -352,18 +398,23 @@ name, and says the compatibility promise is what the change breaks.
 
 **R26. Declaring a break.** A break is declared by naming the exported names
 it breaks, in a way that stays visible after the change merges: to the check
-on later changes, and to the release. A declaration covers the names it lists
-and no others: the check passes for a declared name and still fails for any
-other break, in the same change or a later one. A further break to a name
-already declared since the last release needs no second declaration. The
-check's output lists the declared breaks it passed over. A declaration stops applying once a release
-holds the change it was made for.
+on later changes, and to the release. A declaration names one package-level
+function, type, constant or variable, or one field or method of a type, and
+gives a sentence for the release notes. Naming a type covers its fields and
+methods; naming a field or method covers that one only. A declaration covers
+the names it lists and no others: the check passes for a declared name and
+still fails for any other break, in the same change or a later one. A further
+break to a name already declared since the last release needs no second
+declaration. The check's output lists the declared breaks it passed over, and
+the check fails on a declaration that names nothing broken. A declaration
+stops applying once a release holds it. Breaking the same name again after
+that release needs a new declaration, with its own sentence, and declarations
+a release already holds may be removed at any time without effect.
 
 **R27. Release notes carry it.** A release whose range holds a declared break
 can't be tagged until its release notes list each declared name, written as
-declared, under a heading that reads "Breaking changes". The same holds for a rise in
-the Go version `go.mod` names: the notes state the new version. The check that
-holds both runs before the tag exists.
+declared, under a heading that reads "Breaking changes". The check that holds
+this runs before the tag exists.
 
 ### Functional: documentation
 
@@ -390,7 +441,10 @@ says:
    niwa that writes the workspace it reads, and what the library answers
    otherwise (R12);
 9. that a program in another language uses the commands and their `--json`
-   output, which stay as documented.
+   output, which stay as documented;
+10. for a niwa contributor, how to add a field to an exported struct, how to
+    add an exported function, how to add a version of a published format,
+    how to declare a break, and how to run both checks by hand.
 
 ### Functional: published formats
 
@@ -399,13 +453,14 @@ session-state file, the session mapping and the lineage entry. A file not on
 that list isn't one.
 
 **R30. Every published format has a version.** Each file niwa writes in a
-published format states its version in a way a reader and the release check can
-read from the file. The session mapping, which carries none today, gains one
-under this requirement without making mapping files written by earlier niwa
-releases unreadable, and without making a file written by this release
-unreadable to the niwa release before it. A mapping file with no version, as
-earlier releases wrote it, is the format's first version: it has a definition,
-marked as only read, and the reader gives its contents.
+published format has a version the release check can tell from the file. The
+session-state file and the lineage entry state theirs in a member. The session
+mapping carries no version member today, and this feature doesn't add one: a
+mapping file with no version member is the format's first version, the
+definitions say so, and niwa keeps writing it as it does. The first change to
+what niwa writes in a mapping takes a second version, which states its version
+in a member; the change that introduces it owes the proof that the release
+before it still reads such a file.
 
 **R31. A definition per version.** For each version of each published format,
 the repository holds a definition in a form a check reads, at a documented
@@ -416,14 +471,16 @@ as a version niwa writes or as one niwa only reads. A definition that shipped
 in a release doesn't change afterward, apart from that mark: a change to what
 niwa writes goes in a new version.
 
-**R32. The library reads published formats.** For each published format the
-library has a reader that takes a file and gives one of three outcomes: the
-file's contents, with every member its version's definition lists available to
-the caller; a later version than the reader knows, with the version the file
-states; or unreadable, with the reason. For a file of a version the reader knows, a
-member the definition doesn't list is ignored and the outcome is still the
-contents; a missing required member, a member of the wrong type, or a value
-outside a closed set makes the file unreadable.
+**R32. niwa's readers take published formats.** The reader meant here is the
+one niwa's commands and the library's calls read each published format with.
+It isn't part of the covered surface: a program outside niwa reads a published
+format from its definition, in any language, and reaches what the files hold
+through the answers in R3, R6 and R8. For a file of a version a definition is
+published for, that reader takes the file and gives its contents, with every
+member the definition lists; it doesn't fail on a file the definition allows.
+Where a format states its version in a member, the reader tells a version
+later than it knows from a file it can't read, as it does for the
+session-state file today.
 
 **R33. The format check.** A check has niwa write each published format with
 the code niwa's commands write it with, and compares each file with the
@@ -442,31 +499,30 @@ definition of the version the file states. It fails:
 - when a definition is marked as written and the check produced no file of
   that version, or the check produced a file of a version marked as only read.
 
-**R34. Reader before writer.** The format check also fails unless the library's
-reader (R32) gives the contents outcome for a file of every version a
+**R34. Reader before writer.** The format check also fails unless niwa's
+reader (R32) gives the contents of a file of every version a
 definition is published for, the newest and the oldest included, with each
 member's value equal to the value in the file. So a version
 niwa starts writing is one its reader already takes, in the same release at
 the latest, and a reader doesn't drop a version a definition still stands for.
 
-**R35. A later version is left alone.** When niwa meets a file in a published
-format whose version is later than any it knows, neither the library nor a
-niwa command changes, moves or removes the file. A niwa command that would
-have written the file refuses that write with a message naming the format and
-the later version, and from there behaves, for all three formats, as it
-behaves today on a later-version session-state file: same exit status, same
-treatment of the rest of its work.
+**R35. A later version is left alone.** When a library call meets a
+session-state file whose version is later than any it knows, it doesn't
+change, move or remove the file, and the commands keep the rule they have for
+that file today. This feature changes nothing about what a command does on
+meeting a session mapping or a lineage entry it can't take: extending the
+session-state rule to them would change what commands do, and no second
+version of either exists to need it. The change that publishes one brings the
+rule with it.
 
 ### Functional: the commands
 
 **R36. Commands unchanged.** `niwa sessions --json`, `niwa authority check`
 and the verdict-only removal read print what they printed before this feature,
 and exit with the same status, for the same workspace. No other command's
-output, exit status or effect changes, with three exceptions, each required
-above: a command that takes the instance lock names an outside program when
-one holds it (R15); the session mapping file states a version (R30); and a
-command that meets a later-version file in a published format leaves it alone
-and says so (R35), where today that holds for the session-state file only.
+output, exit status or effect changes, with one exception, required above: a
+command that takes the instance lock names an outside program when one holds
+it (R15). No file niwa writes changes.
 
 **R37. One implementation.** Each answer in R3, R6 and R8 is computed by the
 same code whether a niwa command asks or a program asks through the library.
@@ -485,8 +541,7 @@ reports one of three outcomes: passed, failed or did not run. The conditions
 under which one may not run are these and no others: no earlier release holds
 the outside program or the definitions (R40); the last release can't be
 fetched; a program the check needs (git, the Go toolchain) is missing; no
-pseudo-terminal can be opened for a standing test; the platform has no
-instance lock. When one applies, the check prints a line with its name, the
+pseudo-terminal can be opened for a standing test. When one applies, the check prints a line with its name, the
 words "did not run" and the condition. In niwa's CI and on a release commit,
 did not run counts as a failure unless the case, which is one check paired
 with one condition, is declared by name in a list committed to the repository.
@@ -513,7 +568,10 @@ session id other than the fixed ids of the test fixtures.
 "The fixture workspace" below is a workspace holding one running and one
 stopped dispatched session, each in its own instance, one of which niwa keeps
 and one of which niwa would remove, with a command configured for the
-verdict-only read to run. "Equal documents" means equal as JSON once values
+verdict-only read to run. The registry the tests run under binds the fixture
+workspace under two names and binds a second workspace beside it, so a
+listing of one workspace and a listing of the registry differ. "Equal
+documents" means equal as JSON once values
 that differ between two runs of one build (times, process ids, temporary
 paths) are replaced by placeholders.
 
@@ -522,16 +580,24 @@ Sessions, verdict and authority:
 - [ ] AC1. A Go module in an empty directory outside niwa's repository builds
   the outside program against the library with the toolchain version niwa's
   `go.mod` names, for each of `linux/amd64`, `linux/arm64`, `darwin/amd64` and
-  `darwin/arm64`. Before the first release that holds the library, niwa's
-  checks do this against the checkout through a Go workspace file kept outside
-  the program's module; from that release on, the module requires the release
-  by version with no `replace` directive. (R1)
+  `darwin/arm64`. niwa's checks do this against the checkout by serving it to
+  the program as a module version, the way a release is served, so the
+  program's module requires niwa by version with no `replace` directive and
+  no Go workspace file, before the first release that holds the library and
+  after it. (R1)
 - [ ] AC2. Against the fixture workspace, the outside program makes every
   call in R3, R4, R6, R8, R13 and R19 with no niwa binary on `PATH`, and each
   returns without error. In a second run with a recording program named `niwa`
   first on `PATH`, the recording shows it was never started. (R2)
-- [ ] AC3. The sessions document the library writes for the fixture workspace
-  and `niwa sessions --json`'s output for it are equal documents. (R3)
+- [ ] AC3. Under the tests' registry, the sessions document the library
+  writes when asked for everything and `niwa sessions --json`'s output are
+  equal documents: both workspaces are listed, and the fixture workspace's
+  entry carries both of its names. Asked for the fixture workspace alone, the
+  library's document equals the command's with the second workspace's entry
+  and sessions removed, and differs from the command's whole output. With the
+  second workspace taken out of the registry, the two are equal. Asked for a
+  root the registry doesn't bind, the library returns the reason the commands
+  give an unknown workspace. (R3)
 - [ ] AC4. The library returns exactly one launch record per dispatch in the
   fixture workspace, and each record's dispatch id, instance, agent and session
   equal those the fixture was dispatched with. With one more launch record
@@ -550,15 +616,24 @@ Sessions, verdict and authority:
   a verdict equal those recorded while `niwa reap --verdict-only --json`
   answers it for the same instance. The record shows the configured command
   ran in both, and that command's own attempt to take the instance lock while
-  it ran had the same outcome in both. (R7)
+  it ran had the same outcome in both. Cancelling the library's read while
+  the configured command sleeps returns an error and no verdict, and neither
+  that command nor a process it started is running afterwards. (R7)
 - [ ] AC8. For the running session and for the stopped one, the authority
-  document the library writes and `niwa authority check --json`'s output for
+  document the library writes, given the session's instance by its root path,
+  and the output of `niwa authority check --json` pointed at that root for
   that session are equal documents. (R8)
+- [ ] AC8a. The verdict call, the authority call and the lock call each take
+  the instance as the absolute path of its root, and each refuses a relative
+  path, a directory inside an instance, a workspace root and a path where no
+  instance is, with the same reason value, before any file is read, any program is started or any lock
+  file is created. (R6, R8, R13)
 - [ ] AC9. For each of these, the reason value the library returns equals the
   reason value in the matching command's `--json` output, and nothing panics:
-  a directory that isn't a workspace, for all three calls; a session id the
-  workspace doesn't hold, for authority; an instance the workspace doesn't
-  hold, for the verdict; a session mapping file, a session-state file, a
+  a registry file that can't be read and one that doesn't parse, for the
+  sessions call; a registered root that no longer holds a workspace, for the
+  sessions call, where the value is the state its entry carries; a session id
+  the workspace doesn't hold, for authority; a session mapping file, a session-state file, a
   lineage entry and an authority record each holding, in turn, text that
   isn't JSON, `null`, and a truncated document. Where the command skips the
   bad record and answers, the library's document still equals the command's.
@@ -575,9 +650,9 @@ Sessions, verdict and authority:
 - [ ] AC12. Given a launch record whose schema version is one higher than this
   release writes, reading launch records returns the other records, and the
   unread list names that record with a reason saying it is from a later niwa.
-  Given a session-state file and a session mapping one version higher than
-  the newest published, the library's sessions document equals what this
-  build's `niwa sessions --json` prints for the same workspace. (R12)
+  Given a session-state file one version higher than the newest published,
+  the library's sessions document equals what this build's
+  `niwa sessions --json` prints for the same workspace. (R12)
 
 The lock:
 
@@ -598,8 +673,7 @@ The lock:
   and the holder's name. (R13)
 - [ ] AC17. A test calls the library's lock call with the implementation niwa
   builds for a platform that has no instance lock in place, and gets the
-  not-supported outcome; the outside program also compiles for
-  `windows/amd64`. A test that makes the lock directory unwritable gets the
+  not-supported outcome. A test that makes the lock directory unwritable gets the
   failed outcome with an error from the library's lock call. Neither gets
   taken. (R17)
 - [ ] AC18. While the outside program holds an instance's lock, asking the
@@ -627,12 +701,22 @@ Standing:
 - [ ] AC22a. Run as a child of an agent's process with a controlling terminal,
   with every agent environment variable and the caller key removed from the
   program's own environment, the program's standing is not a person. (R19)
+- [ ] AC22b. A test takes every standing the library can work out and every
+  claim, and passes each narrowed answer to the rule that lets a listed
+  command run with no terminal, with the account's configuration listing the
+  command. A standing a claim narrowed never comes back as a person, and it
+  carries the fixed narrowed evidence value and no session. In particular an
+  agent session, named or not, whose caller claims unknown or person never
+  gets a person's standing. (R20)
 - [ ] AC23. Run with no terminal and no agent above it, the program gets
-  unknown, with and without a claim of person. (R19, R20)
+  unknown, with and without a claim of person, and gets it with the account's
+  configuration listing a command to run with no terminal. (R19, R20)
 - [ ] AC24. The outside program built with the `niwa_functional` build tag
   niwa's functional tests use, and run with `NIWA_TEST_CALLER_TERMINAL=1` and
   `NIWA_TEST_ANCESTRY_STOP_PID` set to its parent's process id, gets the same
-  answers in AC20 and AC23 as without them. A test over the source of the
+  answers in AC20 and AC23 as without them. Built with the same tag and run
+  with the variables that make the functional build's removal read run a
+  named command, the program's verdict call doesn't run that command. A test over the source of the
   code that places the caller fails when a file in it carries a build
   constraint other than operating system or architecture. (R21)
 - [ ] AC25. A test over the covered surface's exported names fails when the
@@ -656,7 +740,7 @@ What a caller supplies:
 The compatibility check:
 
 - [ ] AC28. The outside program's directory holds its own `go.mod`, isn't
-  under `test/standin/`, and none of its imports contains `/internal/`. A test
+  under `test/`, and none of its imports contains `/internal/`. A test
   fails when any one of the six answers R24 lists isn't called by the program,
   and fails when the program constructs a covered struct without field names.
   (R24)
@@ -675,7 +759,8 @@ The compatibility check:
   exported function in a covered package; a new field in an exported struct of
   the covered surface, the verdict's reason among the structs tried; a change
   inside a function body; any change to a file under `test/`, the addition of
-  a `package main` there included. (R23, R25)
+  a `package main` there included; a rise in the Go version niwa's `go.mod`
+  names; a raised version of a module niwa requires. (R23, R25)
 - [ ] AC31. The pull request in AC29 with the renamed function declared as
   breaking passes the check, and the check's output lists the declared name.
   (R26)
@@ -683,43 +768,48 @@ The compatibility check:
   pull request that changes nothing in the library passes the check, and a pull
   request that renames a second exported function without declaring it fails,
   naming the second function. One pull request that breaks two names and
-  declares one fails, naming the other. (R26)
+  declares one fails, naming the other. A declaration that names nothing
+  broken fails the check. A declaration naming a type passes the removal of
+  that type and of its fields and methods; one naming a field passes that
+  field's removal and not another's. (R26)
 - [ ] AC33. Once a release holds the declared break, a pull request that
   breaks the same name again, as it now stands, fails the check: the earlier
-  declaration no longer covers it. (R26)
+  declaration no longer covers it, and a new declaration for that name, with
+  its own sentence, passes. Removing the declarations a release holds changes
+  no result. (R26)
 - [ ] AC34. A release whose range holds that declared break and whose notes
   don't list the declared name under a "Breaking changes" heading is refused
   before the tag is created; with the name listed it goes ahead. (R27)
-- [ ] AC35. A release whose range raises the Go version in `go.mod`, and whose
-  notes don't state the new version, is refused before the tag is created;
-  with the version stated it goes ahead, and the compatibility check doesn't
-  count the rise as a break. (R23, R27)
+- [ ] AC35. With a last release that holds the outside program, a change that
+  raises the Go version in niwa's `go.mod` above the one that release's copy
+  of the program names, and a change that raises a dependency's version,
+  each pass the compatibility check with nothing declared, and the program's
+  source files in the copy the check built are byte for byte the release's.
+  (R23, R25)
 
 Published formats:
 
-- [ ] AC36. Each of the session-state file, the session mapping and the lineage
-  entry, as written by this release, states a version, and the repository holds
-  a definition for every version of each that this release writes or reads.
-  (R29, R30, R31)
-- [ ] AC37. A session mapping written by the last release before this feature
-  is read by this release, and a mapping written by this release is read by
-  that earlier release, with every field the earlier release knew intact. The
-  library's reader gives the contents outcome for the earlier release's file,
-  and the repository holds a definition for it marked as only read. (R30)
-- [ ] AC38. For each of the three formats and each published version, the
-  library's reader gives the contents outcome for a file niwa wrote, and every
-  member the definition lists has, in what the reader returns, the value it
-  has in the file. The reader gives the later-version outcome with the stated
-  version for a file one version higher than the newest published, and the
-  unreadable outcome with a reason for a file holding text that isn't JSON,
-  for a file missing a required member, for one with a member of the wrong
-  type, and for one with a value outside a closed set. A file with one member
-  the definition doesn't list gives the contents outcome. (R32)
+- [ ] AC36. The repository holds a definition for every version of the
+  session-state file, the session mapping and the lineage entry that this
+  release writes or reads, and the release check tells the version of each
+  file niwa writes: from the version member of a session-state file and a
+  lineage entry, and, for a session mapping, from its having none. (R29, R30,
+  R31)
+- [ ] AC37. A session mapping written by this release holds the members, and
+  only the members, the last release before this feature writes for the same
+  session, and no version member. The repository holds its definition as the
+  mapping's first version, marked as written. (R30, R36)
+- [ ] AC38. For each of the three formats and each published version, niwa's
+  reader gives the contents of a file niwa wrote, and every member the
+  definition lists has, in what the reader returns, the value it has in the
+  file. For a session-state file one version higher than the newest
+  published, the reader says the file is from a later version and names it.
+  (R32)
 - [ ] AC39. A change that makes niwa write the session-state file with a field
   changed and a version number no definition is published for fails the format
   check, and the output names the session-state format and the unpublished
-  version. The same holds for the session mapping and for the lineage entry.
-  (R33)
+  version. The same holds for the lineage entry, and for a session mapping
+  made to state a version in a member. (R33)
 - [ ] AC40. The same change with the old version number kept fails the format
   check as an incompatible change, naming the format, the version and the
   field, for each of the three formats. So does a change that adds a member
@@ -732,25 +822,26 @@ Published formats:
   shipped in the last release fails the same way, whether or not the reader
   still takes that version. (R31, R33)
 - [ ] AC42. With a new version number, that version's definition published and
-  marked as written, and the library's reader giving the contents outcome for
-  a file of that version, the check passes. With the definition published and
-  the reader giving any other outcome for the new version, it fails. (R33, R34)
+  marked as written, and niwa's reader giving the contents of a file of that
+  version, the check passes. With the definition published and the reader
+  refusing the new version or dropping a member of it, it fails. (R33, R34)
 - [ ] AC43. The check fails when a definition is marked as written and no file
   of that version was produced: removing the case that makes niwa write the
   newer session-state version makes the check fail, not pass. It also fails
   when niwa produces a file of a version marked as only read, and when an
   optional member a written definition lists appears in no file the check
   produced. (R33)
-- [ ] AC44. A change that makes the library's reader stop giving the contents
-  outcome for the oldest published session-state version fails the format
-  check, naming the format and that version. So does a reader that gives the
-  contents outcome with one member's value dropped. (R34)
-- [ ] AC45. For each of the three formats, given a file whose version is one
-  higher than the newest published: the file's bytes and path are unchanged
-  after the library reads it and after a niwa command that writes that file
-  runs, and that command's message names the format and the later version.
-  The command's exit status equals the one the same command gives today for a
-  later-version session-state file. (R35)
+- [ ] AC44. A change that makes niwa's reader stop giving the contents of the
+  oldest published session-state version fails the format check, naming the
+  format and that version. So does a reader that gives the contents with one
+  member's value dropped. (R34)
+- [ ] AC45. Given a session-state file whose version is one higher than the
+  newest published, the file's bytes and path are unchanged after each
+  library call that reads the workspace, and a niwa command that writes that
+  file prints and exits as the last release before this feature does. Given a
+  session mapping or a lineage entry this release can't take, each command's
+  output, exit status and effect are those of that earlier release. (R35,
+  R36)
 
 Commands:
 
@@ -759,7 +850,7 @@ Commands:
   feature print documents equal to those of the last release before it, and
   exit with the same status. (R36)
 - [ ] AC47. niwa's existing test suites pass with no change to an expected
-  command output or effect other than the three exceptions R36 lists. (R36)
+  command output or effect other than the one exception R36 lists. (R36)
 - [ ] AC48. For each of the sessions listing, the verdict and the authority
   answer, a test substitutes the library's function for that answer with one
   returning a marker value, through a seam that exists only in niwa's internal
@@ -768,7 +859,7 @@ Commands:
 
 Documentation:
 
-- [ ] AC49. A page under `docs/guides/` holds a statement for each of the nine
+- [ ] AC49. A page under `docs/guides/` holds a statement for each of the ten
   numbered items in R28, and names the session-state file, the session mapping
   and the lineage entry as the published formats with the path of each one's
   definitions. (R28, R29)
@@ -785,11 +876,13 @@ Where the checks run, and checks that don't:
 - [ ] AC52. The list of checks a release requires on its commit includes the
   compatibility check and the format check, and niwa's existing test that every
   required check is a real job that can run passes. (R38)
-- [ ] AC53. For each condition R39 lists, and for every check and test that
-  condition can stop from running, a test brings the condition about and finds a printed line with the check's name,
-  the words "did not run" and the condition; with CI's environment set and the
-  case not declared, the check exits non-zero; without CI's environment it
-  exits zero with the same line. (R39)
+- [ ] AC53. For each condition R39 lists, a test brings the condition about
+  for one check or test it can stop and finds a printed line with that
+  check's name, the words "did not run" and the condition; with CI's
+  environment set and the case not declared, the check exits non-zero, or the
+  test fails; without CI's environment it exits zero, or the test is marked
+  skipped, with the same line. A check never prints "did not run" for work it
+  did: the line names the part that didn't run. (R39)
 - [ ] AC54. Run with the last release unreachable, the compatibility check
   reports did not run and fails in CI; it doesn't report a pass. (R39)
 - [ ] AC55. On a commit that descends from no release holding the outside
@@ -798,8 +891,9 @@ Where the checks run, and checks that don't:
   the case is declared. On a commit that descends from such a release, a run
   made unable to find the earlier copy fails, with the declaration unchanged.
   (R40)
-- [ ] AC56. A test over the workflow files fails when a step or job that runs
-  a check this feature adds carries a condition. (R39)
+- [ ] AC56. In the workflow that runs the checks this feature adds, no step
+  or job that runs one carries a condition, and no test this feature adds
+  skips except through the one helper that prints the did-not-run line. (R39)
 
 The build:
 
@@ -840,6 +934,18 @@ The build:
   as the existing guide states them.
 - **A new way for a program with no terminal to count as a person.** Such a
   program reads as unknown (R19), as it does when it runs a niwa command.
+- **Go readers for the published formats.** A published format is promised
+  through its definition, which a program in any language can read. No Go
+  function that parses one is in the covered surface; one can be added later
+  without breaking a caller.
+- **A version member for the session mapping, and a later-version rule for
+  the mapping and the lineage entry.** Both change what commands write or do,
+  and neither is needed until a second version of those formats exists (R30,
+  R35).
+- **Holding release notes to a rise in the Go version.** `go.mod` states it,
+  and the guide asks the person cutting a release to mention it (R28).
+- **Building for platforms niwa publishes no binary for.** R1 names the
+  platforms.
 - **Behavior.** The compatibility check catches a change to what a caller can
   compile against. A function that keeps its type and changes what it returns
   is caught only where the tests behind R3, R6 and R8 see it.
@@ -857,8 +963,16 @@ The build:
   can still list, read and lock, none of which checks standing.
 - **The verdict isn't a pure read.** It runs other programs, may reach the
   network, and may take the instance lock while it reads, exactly as the
-  command does. A caller that wants a bound on its time has to impose one from
-  outside.
+  command does. The library sets no time limit of its own on it: a caller
+  that wants one cancels the read (R7).
+- **The session mapping has no version member.** Its first version is told
+  by the member's absence (R30). A program built against this release can't
+  tell a later mapping from a damaged one until a second version exists and
+  states itself.
+- **The sessions listing follows the registry.** It lists what niwa's
+  registry binds for the account and environment the program runs in (R3). A
+  workspace on disk that the registry doesn't bind isn't listed, as it isn't
+  by the command.
 - **Reader and writer may ship together.** R34 holds the order inside one
   release. A machine running two niwa releases at once, one older than the
   reader, is protected only by upgrading in the order the release notes give,
@@ -946,8 +1060,38 @@ machine.
 
 **A rise in the Go version isn't a break.** niwa follows Go's patch releases
 closely, and treating each rise as a declared break would bury the real ones.
-The promise is stated relative to the version `go.mod` names, and the release
-notes state a rise.
+The promise is stated relative to the version `go.mod` names. The same goes
+for the modules niwa requires. An earlier draft also held the release notes
+to stating a rise; that was dropped, because `go.mod` already states it and
+the Go toolchain tells a caller whose toolchain is too old.
+
+**The sessions call lists the registry, as the command does.** The command's
+document covers every registered workspace and carries each one's registered
+names, so a call that took one workspace root and read nothing else couldn't
+write the command's document. The library reads the registry itself and can
+narrow the listing to one root; the equality with the command is stated for
+each case (R3). The alternative, a caller-supplied list of roots and names,
+would let two programs on one machine disagree about what the registry holds.
+
+**An instance is the path of its root.** The commands name an instance three
+ways: by a name inside the current workspace, by any directory inside it, and
+by its path. One program calling three library functions shouldn't have to
+keep three spellings in step, and the lock file is derived from the path, so
+a looser spelling there would lock a different file. The library takes the
+root path everywhere and refuses anything else; a stricter input can be
+loosened later without breaking a caller, and the reverse can't.
+
+**No importable format readers.** An earlier draft exported a Go reader per
+published format. No acceptance criterion needs one: the definitions are what
+a program in any language reads, and the reader-before-writer rule is about
+niwa's own reader, the one its commands and the library's answers use.
+Leaving the readers out keeps the promise to one package.
+
+**The mapping's first version is the file as niwa writes it.** Publishing the
+session mapping needs a version, not a new member. Adding the member now
+would change a file every command writes, for a version nothing yet differs
+from, and it would sit against R36. The member arrives with the first real
+change (R30).
 
 **Both checks run on pull requests and on the release commit.** A check only
 at release time would fail the person cutting the release instead of the
@@ -973,3 +1117,10 @@ one order and no such case.
 narrows, so a host program with no terminal can't say it is a person. Adding
 a route for it is a change to who may act, which belongs to a later feature;
 the first export checks standing on nothing it does.
+
+**A narrowed standing is marked, not disguised.** A claim that narrows a
+person to unknown could have produced the same value niwa records for a
+caller with no terminal, and one rule in niwa raises exactly that value to a
+person for commands the account lists. The narrowed standing carries its own
+evidence value instead, so nothing downstream can mistake it for a standing
+niwa worked out (R20).
