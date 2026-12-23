@@ -259,11 +259,14 @@ else gets them back at the next niwa command run on the host.
   request, a dead process, retirement by the runner, a stop on purpose,
   and a stopped session it can't tell about. The second is stalled: alive
   and idle, with a last turn that ended on the runner's usage-limit error
-  or on a failed request. The observer reads how the last turn ended for
-  an idle session with a live process as it does for one with none, and
-  records a stalled session under a class of its own for each of the two
-  errors, never as a turn that ended normally. A stall counts as a stop
-  under its class in `niwa observe summary`.
+  or on a failed request. This feature needs the observer's record to
+  class a stalled session under a class of its own for each of the two
+  errors, never as a turn that ended normally, and to count a stall as a
+  stop under that class in `niwa observe summary`. That classing is
+  separate work, which records only and acts on nothing; this feature
+  reads the class from the record and builds none of the classing. On a
+  niwa without it, a stalled session reads as a turn that ended normally
+  and gets no decision.
 
   A session the current pass classes as standing on a dialog belongs to
   the dialog work and gets no decision here; a stopped session that last
@@ -388,7 +391,10 @@ else gets them back at the next niwa command run on the host.
   the cause its class gives. The observer keeps the boot time it last saw
   and each session's last live class and its time in the store (R3). A
   boot time that can't be read skips this check, and the cause comes from
-  the class.
+  the class. Where the observer's record already classes a stop as a
+  death at a host restart, which the same separate work as in R4 adds,
+  this feature takes the restart from that class and doesn't read the
+  boot time a second time.
 - **R11.** A bring-back counts against the observer's own limits and no
   other: 3 attempts for a cause, 6 delivered wakes a session in 24 hours,
   and 12 acts a host in an hour. The last two are the dialog work's
@@ -872,6 +878,11 @@ Record:
   created nothing, so there is no stopped session to bring back, and the
   session that sits idle is the caller, which ended its turn normally.
   That is the case in the item above.
+- Classing a session that is alive and idle after a usage limit or a
+  failed request, and classing a death at a host restart, in the
+  observer's record. Separate work adds both, recording only; this
+  feature names the classes it needs (R4, R10) and decides what to do
+  about them.
 - How niwa reads that another program holds a session. This feature
   states the rule and reads the answer (R23); the read is a separate
   design.
@@ -1011,6 +1022,8 @@ every act outcome.
 
 ## Known Limitations
 
+- A stalled session gets a decision only on a niwa whose observer
+  classes it (R4).
 - Nothing is brought back on any host until the holder read (R23) exists.
   Everything before it, including every cause and wait in the record,
   works without it.
