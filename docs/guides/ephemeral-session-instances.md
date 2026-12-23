@@ -582,6 +582,10 @@ and `HEAD`s hold, and lets it go when one of these is true:
 - A remote niwa checks pushes against holds it, or its content.
 - A person discarded it with [`niwa discard`](#niwa-discard).
 
+A rewritten copy of a commit counts once the clone has it. One pushed from
+another clone lets the commit go after a `git fetch`, unless the remote's
+default branch already has its content.
+
 Only commits made in the clone count. Checking out or fetching somebody else's
 branch and leaving it again keeps nothing here.
 

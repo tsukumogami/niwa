@@ -369,8 +369,9 @@ func branchIsDeleted(ctx context.Context, branch, repo, keep string) (context.Co
 }
 
 // lostChangeIsPushed finds the commit with the given subject in the log of
-// HEAD, makes its change again on the remote's main and pushes that as branch,
-// so the remote has the change and none of the commits it was made on.
+// HEAD, makes its change again on main and pushes that as branch to the
+// repository the proof remote serves. The remote then has the change and none
+// of the commits it was made on, and the clone gains no local branch.
 func lostChangeIsPushed(ctx context.Context, subject, repo, branch, after string) (context.Context, error) {
 	dir, err := instanceRepo(ctx, repo)
 	if err != nil {
@@ -384,10 +385,20 @@ func lostChangeIsPushed(ctx context.Context, subject, repo, branch, after string
 	if id == "" {
 		return ctx, fmt.Errorf("the log of HEAD has no commit %q", subject)
 	}
+	g, err := gitServerFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	served, err := g.repoDir("acme/myapp.git")
+	if err != nil {
+		return ctx, err
+	}
 	for _, args := range [][]string{
 		{"checkout", "-q", "--detach", "origin/main"},
 		{"cherry-pick", id},
-		{"push", "-q", "origin", "HEAD:refs/heads/" + branch},
+		{"push", "-q", served, "HEAD:refs/heads/" + branch},
+		// A push by path moves no tracking branch; a push to proof would.
+		{"update-ref", "refs/remotes/proof/" + branch, "HEAD"},
 		{"checkout", "-q", after},
 	} {
 		if _, err := proofGit(dir, args...); err != nil {
