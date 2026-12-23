@@ -69,9 +69,15 @@ None looks through the folder for a session.
 
 The code this touches is moving. The branch for tsukumogami/niwa#1653 has moved
 the session listing to `internal/sessionlist` and exports it with a compatibility
-promise. Its next step moves the removal pass to `internal/removalpass`. Its
-documents say that a held session reads as gone, and a test there compares a whole
-row before and after a takeover.
+promise, and has moved the removal pass to `internal/removalpass`. Its documents say
+that a held session reads as gone, and a test there compares a whole row before and
+after a takeover.
+
+The fix for tsukumogami/niwa#1696, not merged yet, makes retask, resume and `niwa watch
+discard` leave such a session alone when the listing shows it, with the word
+`open-elsewhere`. They ask one function, `sessionOpenElsewhere` in
+`internal/cli/open_elsewhere.go`, which reads the listing's rows. It needs
+`claude` to run, can't say which process has the session, and has no "can't tell".
 
 ## Decision Drivers
 
@@ -138,8 +144,8 @@ It sits beside `internal/jobstate` and imports only the standard library,
 `internal/callerplace`. The moved code gains what today's lacks: an error that means
 "no such process" and nothing else, one that means "not supported on this system",
 and a comparison that can say it couldn't compare. `callerplace` keeps its exported names as
-aliases, so its callers don't change. Both packages join the library list in
-`source_test.go`, and neither reaches a package `internal/observe` is barred from.
+aliases, so its callers don't change. Both packages join the library list in the
+export branch's `source_test.go`, and neither reaches a package `internal/observe` is barred from.
 
 #### Alternatives Considered
 
@@ -201,13 +207,12 @@ process that has ended is not opened, unless its number is in use again.
 
 Resolved inline.
 
-This one also goes to niwa's owner as a question, with the choice below as the
-recommendation.
-
 #### Chosen: never end it; tell the person to quit the program
 
 `--force` doesn't get past a hold. For can't tell it does, when niwa can list the
-machine's processes and none works in the folder.
+machine's processes and none works in the folder. Before it deletes, the command
+prints what it couldn't tell. A person who forces a removal accepts the risk that's
+left, and has to be told what it is.
 
 #### Alternatives Considered
 
@@ -323,10 +328,14 @@ func (s *Snapshot) NotBackground(pid int) bool // a live record that isn't bg, o
 `ids` is the session's mapped id and, when it differs, the id it runs under now.
 Today's lookup of the second, `resumedRunningID`, returns the first on any failed
 read. It gets a form that returns the error, and when a job entry is there and can't
-be read the caller answers `unknown` (`job-entry-unreadable`). `internal/cli` supplies
-`WorkingDir`, from the one-process reader `internal/removal` has, and `InstanceOf`,
-from the list of instances. The listing, the library and the watcher get both from
-there, since `internal/observe` can't import them.
+be read the caller answers `unknown` (`job-entry-unreadable`).
+
+`WorkingDir` comes from the one-process reader `internal/removal` has
+(`Env.ReadProcess`), and `InstanceOf` from the list of instances.
+`internal/sessionlist` builds both for the listing and the library, since it already
+imports `internal/removal` and `internal/workspace` and the library can't import
+`internal/cli`. The commands take them from there. `internal/observe` may import
+neither, so `internal/cli` hands the watcher the finished read.
 `Kind` is `terminal` for the entry point `cli` and `program` for any other. It is
 left out when the record has none. `WorkingDir` is called only for a bad record
 that names no session.
@@ -377,6 +386,17 @@ session a1b2c3d4 is open in another program (pid 4242, sdk-ts, started by Claude
 Quit that program and run this again. --force doesn't override this.
 ```
 
+A command with no `--force`, such as retask, leaves the last sentence out and says
+instead that nothing overrides it. The fix for tsukumogami/niwa#1696 words its
+refusal without a process id, since the listing can't be trusted for one. This text
+replaces it, and its golden file changes with it.
+
+The removal pass builds its refusals in `internal/removalpass`, whose
+`RefusalAnswerer` carries only an answer and checks. It gains the hold, so that
+`internal/cli` can put the two members in the document. The `--verdict-only` document
+gets no new member: its reason starts with the reason word, as other kept units'
+reasons do in words of their own.
+
 A removal's answer stays in today's words: `held` for a held session,
 `could-not-check` for an undecided one, with their exit codes.
 
@@ -423,7 +443,7 @@ the rest is `no`.
 | `niwa watch` pass: discards | the top of `discardDecidedDraft` and of `discardStagedRecord` | before the destroy |
 | Sweep of hook-made worktrees | before the idle test | before each removal |
 | stop | `stopSessionLocked`, before its short id test and "already stopped" | no launch or delete to guard |
-| retask, and all that wake through it | `classify` | `finalReread` |
+| retask, and all that wake through it | `classify`, and after the stop when the job entry is gone | `finalReread` |
 | resume | before the listing's checks | before the launch |
 | Grant change | through retask; the notice is `pending` with the reason word | as retask |
 | Wake pass | first of the holds, once a pass | retask's second read, and in `preDeliver` right before the claim is written |
@@ -431,6 +451,13 @@ the rest is `no`.
 
 Some of these need care.
 
+- **Retask, resume and watch discard** keep the calls the fix for
+  tsukumogami/niwa#1696 made. `sessionOpenElsewhere` stops reading rows and returns
+  this design's answer, from a fresh read at each call and for both ids, so there is
+  one check and not two. `listJobRow` beside it stays, because the listing still
+  shows two rows. Two answers change. A live `bg` process means not held, whatever
+  its short id. A live process that isn't `bg` means held, even when its row is the
+  only one.
 - **Destroy and reset.** Force turns `refuseStillNeeded` into a warning, and
   `endResetSessions` stops what the listing calls running, which could be the holder.
   So the check comes before both, and force doesn't skip it.
@@ -466,6 +493,15 @@ that `cleanup` and `reset` already use.
 - Can't tell: they also refuse when any process works in the folder, or the listing
   fails. Otherwise they go ahead. For reset this takes the place of `sessionProcess`,
   which would refuse on the very record that made the session undecided.
+- Before the first delete of an undecided session, they print this on standard error,
+  one block a session, so a JSON document on standard output stays whole:
+
+  ```
+  niwa: can't tell whether session e5f6a7b8 is open in another program: the record of
+  Claude Code process 4243 can't be used. Nothing works in its folder, so --force
+  deletes it. A program working somewhere else could still have this session open.
+  ```
+
 - Not held, and the listing fails: they go ahead as today, with a warning.
 
 **Cost.** A trial of these steps over 50 live and 500 ended records took 1.6 ms
@@ -479,9 +515,8 @@ tell where it works. Nothing else in the read runs a program.
 
 tsukumogami/niwa#1653 promises that a held session reads as gone. With this feature
 `exists` keeps its meaning, and the hold is told beside it. These change with the
-first step: the requirement "Held sessions read as gone" and its criterion, the
-library guide's statement on takeovers, and `outside_test.go`, which compares a
-whole row before and after a takeover and must expect `open_elsewhere` to differ.
+first step: the requirement "Held sessions read as gone" and its criterion,
+and `outside_test.go`, which compares a whole row before and after a takeover and must expect `open_elsewhere` to differ.
 
 ### Facts Nobody Has Measured
 
@@ -576,46 +611,64 @@ not yet changed behaves as it does today.
 ### Phase 1: a held session survives what niwa does by itself, and the listing shows it
 
 The read, the listing and library members, the notice of a grant change (which goes
-through retask), and every path nobody asks for: the pass
-before a launch and `niwa reap`, the trim, the hook-made worktree sweep, the
-`niwa watch` pass, the wake pass and the watcher. Retask is here too, because the
-wake pass, the watcher and the watch pass all wake through it.
+through retask), and every path nobody asks for: the pass before a launch and
+`niwa reap`, the trim, the hook-made worktree sweep, the `niwa watch` pass, the wake
+pass and the watcher. Retask is here too, because the wake pass, the watcher and the
+watch pass all wake through it. Resume and `niwa watch discard` come with it, because
+they share its function, and leaving them on the listing would keep two reads.
 
 Deliverables:
 
 - `internal/procinfo`, `internal/sessionhold`, the test stand-ins
 - `internal/clidoc`, `internal/sessionlist`, `sessions.go`
-- the unasked paths, retask and `authority_change.go` in `internal/cli`, and
-  `internal/removal`,
-  `internal/observe`
+- `open_elsewhere.go`, `retask.go`, `resume.go`, `watch_discard.go`,
+  `authority_change.go` and the unasked paths in `internal/cli`
+- `internal/removalpass`, `internal/removal`, `internal/observe`
 - a new guide, `docs/guides/held-sessions.md`
+
+The new fact on `Unit` and every builder that sets it land in one change. Read before
+the builders set it, its zero value would keep every unit.
 
 ### Phase 2: removals a person asks for
 
-Destroy, `--workspace`, reset, cleanup, retire and watch discard, with the rule for
-force. It depends on Phase 1's read and refusal members.
+Destroy, `--workspace`, reset, cleanup and retire, with the rule for force. It depends
+on Phase 1's read and refusal members.
 
 Deliverables:
 
-- the removal commands in `internal/cli`, or in `internal/removalpass` once that
-  branch's second step has landed
+- the removal commands in `internal/cli`, and the parts they share in
+  `internal/removalpass`
 
-### Phase 3: stop and resume
+### Phase 3: stop
 
-The remaining answers a person gets. It depends on Phase 1 and not on Phase 2.
+`niwa stop` no longer says a held session is already stopped. It depends on Phase 1
+and not on Phase 2.
 
 Deliverables:
 
-- `internal/cli/stop.go`, `resume.go`
+- `internal/cli/stop.go`
 
-### What Waits for the Export Branch
+### What Waits for Other Work
 
-Every phase edits files that tsukumogami/niwa#1653 moves or changes, so each waits
-for it to merge. Phase 1 is tied by `internal/sessionlist/rows.go`, `sessions.go`,
-`sessions_test.go` and `outside_test.go`, which exist only there, and by its edits to
-`pass.go`, `pass_act.go`, `reap.go` and `retask.go`. If it is slow to merge, Phase 1
-without the listing can go to main first, since nothing in the read depends on the
-branch. The bring-back's `Config.Holder` waits for tsukumogami/niwa#740 to be built,
+**tsukumogami/niwa#1653.** Every phase edits files that it moves or changes, so the
+wiring in each waits for it to merge.
+
+- Phase 1: `internal/sessionlist/rows.go`, `sessions.go`, `sessions_test.go`,
+  `outside_test.go` and `source_test.go`, which exist only there; `pass.go`,
+  `pass_act.go`, `pass_trim.go`, `removal_facts.go`, `destroy_preflight.go` and
+  `resumed_session.go` in `internal/removalpass`; and its edits to the wake, watch,
+  retask, resume, sweep and grant files in `internal/cli`.
+- Phase 2: its edits to the destroy, reset, cleanup and retire files.
+- Phase 3: its edits to `stop.go`.
+
+What can go to main first is the read itself: `internal/procinfo` with the aliases in
+`internal/callerplace`, `internal/sessionhold`, and the test stand-in for a holder.
+Nobody would notice it there, so it isn't a phase of its own.
+
+**tsukumogami/niwa#1696.** Phase 1 replaces what feeds its function, so it waits for
+that fix too.
+
+**tsukumogami/niwa#740.** The bring-back's `Config.Holder` waits for that to be built,
 and is that work's to wire.
 
 ## Security Considerations
@@ -674,7 +727,8 @@ commands away but not another program.
 
 **Force when niwa can't tell.** A holder that works outside the folder isn't found by
 the process listing, so a forced removal of an undecided session can delete a folder
-that holder needs. This is part of the question put to niwa's owner.
+that holder needs. That risk is accepted for a command a person forces. The command
+says so before it deletes, and the guide explains it.
 
 **Being locked out.** A stuck or forged record can keep a session's folder for as long
 as its process lives. The refusal names the process, for held and for a record that

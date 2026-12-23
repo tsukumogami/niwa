@@ -171,7 +171,10 @@ grows as other programs start listing niwa's sessions through its library.
 - **R12. Force.** Force never ends a process niwa didn't start, and never deletes
   a held session's folder. It says to quit the holder and run the command again.
   For can't tell, force goes ahead only when niwa can list the machine's
-  processes and none is working in the folder. Whatever the answer, force doesn't
+  processes and none is working in the folder. Before it deletes anything, it prints
+  which session it couldn't decide and why, and that a program working outside the
+  folder may still have the session open. The guide says the same. Whatever the
+  answer, force doesn't
   delete a folder where a live Claude Code process works that isn't one of
   niwa's background sessions.
 - **R13. Stop.** `niwa stop` on a held session refuses and changes nothing. On a
@@ -307,6 +310,10 @@ decided.
   be listed. (R12)
 - [ ] **AC20.** Those two commands refuse when a live Claude Code process with
   another conversation works in the folder, and neither ends it. (R12)
+- [ ] **AC34.** When either command goes ahead on an undecided session, its output
+  names the session, the cause and the risk, and that output is there even when the
+  first delete then fails. On a free session nothing of the kind is printed. The
+  guide describes the message and the risk. (R12)
 
 | Command | What the free twin gets |
 |---|---|
@@ -406,7 +413,9 @@ decided.
   without breaking anything a program reads.
 - **Force does override can't tell.** Otherwise a machine with a Claude Code niwa
   can't read would have folders that only deleting by hand could clear. The
-  process check keeps force from deleting under anything niwa can see.
+  process check keeps force from deleting under anything niwa can see. It can't see
+  a holder that works outside the folder, so the command says what it couldn't tell
+  before it deletes.
 - **Can't tell blocks a wake as well as a removal.** A wrong wake makes a copy of a
   conversation, which is harder to notice than a refusal.
 - **`niwa stop` succeeds on can't tell.** Stop promises that niwa's own process
