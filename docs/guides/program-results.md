@@ -1705,7 +1705,7 @@ Each entry of `reviews`:
 | `outcome` | `discarded` or `kept` |
 | `step` | Only for a kept review: the step that kept it (below) |
 | `answer` | Only for a kept review: `held` when something was found that keeps it, `could-not-check` when a check or a step couldn't finish |
-| `reason` | Only for a kept review: why, as display text |
+| `reason` | Only for a kept review: why, as display text. It begins `open-elsewhere: ` when another program has the review's session open, except that while the review's own job still runs it can instead say Claude Code lists the session under another id |
 | `left` | Only for a kept review: what wasn't removed, of `session`, `instance`, `mapping` and `record` |
 
 The steps run in this order, and a review stops at the first one that keeps
@@ -2431,6 +2431,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `settings-drift` | retask | A follow-up named a `niwa watch` review whose instance settings differ from the settings digest its staged record holds, or whose settings the review's gate refused when it re-applied them |
 | `wait-clear-failed` | retask | A follow-up named a `niwa watch` review whose koto wait couldn't be ended, or couldn't be read, before its turn; nothing was sent, and the text isn't queued |
 | `stray-session` | retask | Another session is rooted in the instance |
+| `open-elsewhere` | retask, resume | Another program has the session open; closing it in that program frees it |
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change, kept clear | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |

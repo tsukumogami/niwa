@@ -242,6 +242,13 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			name: "open-elsewhere", word: retaskOpenElsewhere,
+			mod: func(_ *testing.T, rf *retaskFixture, s *retaskSetup) { stoppedWorker(rf, s) },
+			before: func(t *testing.T, rf *retaskFixture) {
+				openElsewhere(t, resumeTestSessionID, rf.instancePath(), true)
+			},
+		},
+		{
 			name: "concurrency", word: retaskConcurrency,
 			before: func(t *testing.T, rf *retaskFixture) {
 				holdRealInstanceLock(t, rf.home, rf.instancePath(), "test-holder")

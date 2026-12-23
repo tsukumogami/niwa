@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -252,6 +253,53 @@ func TestAStopWithoutAWakeOwesOneAndALaterPassFinishesIt(t *testing.T) {
 	st := h.state(t)
 	if st.PendingWake != nil || st.Attempts != 1 || len(st.Wakes) != 1 {
 		t.Fatalf("after the wake the state = %+v", st)
+	}
+}
+
+// A wake the session is owed stays owed while another program has the session
+// open: the refusal neither spends nor drops it, and a later pass sends it
+// once the program closed the session.
+func TestAnOwedWakeIsKeptWhileTheSessionIsOpenElsewhere(t *testing.T) {
+	stoppedAt := armAt.Add(90 * time.Second)
+	var closed atomic.Bool
+	h := newActHarness(t, func(req UnstickRequest) UnstickResult {
+		switch {
+		case !req.Finish:
+			return UnstickResult{State: "state-unknown", Stopped: true, StoppedAt: stoppedAt, TurnID: "turn-1"}
+		case !closed.Load():
+			return UnstickResult{State: "open-elsewhere"}
+		}
+		return UnstickResult{State: OutcomeDelivered, Sent: true}
+	}, nil)
+	pass(t, h.w)
+	h.waitAct(t)
+	h.stop()
+
+	pass(t, h.w)
+	h.waitAct(t)
+	closed.Store(true)
+	pass(t, h.w)
+	h.waitAct(t)
+	st := h.state(t)
+	if st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" || !st.PendingWake.StoppedAt.Equal(stoppedAt) || len(st.Wakes) != 0 {
+		t.Fatalf("after the refusal the state = %+v, want the same wake owed and none counted", st)
+	}
+	var refused int
+	for _, l := range decisionLines(t, h.home, sessA) {
+		if l["reason"] == "open-elsewhere" && l["decision"] == string(DecisionCantTell) {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Fatalf("%d cant-tell lines carry open-elsewhere, want 1: %v", refused, decisionLines(t, h.home, sessA))
+	}
+
+	pass(t, h.w)
+	if st := h.state(t); st.PendingWake != nil || len(st.Wakes) != 1 {
+		t.Fatalf("once the session was closed the state = %+v, want the wake sent", st)
+	}
+	if reqs := h.f.requests(); len(reqs) != 3 || !reqs[1].Finish || !reqs[2].Finish {
+		t.Fatalf("requests = %+v, want the act and two tries at the wake it owed", reqs)
 	}
 }
 
