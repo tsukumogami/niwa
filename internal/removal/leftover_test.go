@@ -71,6 +71,12 @@ git checkout -q main; put README theirs; git commit -qm edit; git push -q origin
 git rebase -q origin/topic >/dev/null 2>&1 || true
 `
 	const pushed = `put p.txt p; git commit -qm p; save; `
+	// sideReverted merges a branch of two commits, works on, takes the merge
+	// back with undo and squashes the result.
+	sideReverted := func(undo string) string {
+		return pushed + `git checkout -q -b s main; put a.txt a; git commit -qm one; put b.txt b; git commit -qm two; git checkout -q topic; put c.txt c; git commit -qm c; git merge -q --no-edit s; put x.txt x; git commit -qm x
+` + undo + ` >/dev/null; git branch -q -D s; git reset -q --soft origin/topic; git commit -qm all; save`
+	}
 	// mergedByHand pushes topic and s, merges s into topic with extra added in
 	// the merge, and pulls somebody else's commit with a rebase that keeps
 	// merges.
@@ -110,11 +116,14 @@ git update-ref -d refs/remotes/origin/topic`},
 put README again; git commit -q --amend --no-edit; save`},
 		{name: "a rebase of a branch named from another", script: conflict + `git checkout -q main; git rebase -q main topic >/dev/null 2>&1 || true
 put README both; git rebase --continue >/dev/null 2>&1; save`},
-		{name: "a rebase on a detached HEAD", script: conflict + `git checkout -q --detach; git branch -q -D topic; git rebase -q main >/dev/null 2>&1 || true
-put README both; git rebase --continue >/dev/null 2>&1; git push -q origin HEAD:refs/heads/topic; git checkout -q main`},
 		{name: "a merge with nothing added, rebased with its merges", script: mergedByHand("")},
 		{name: "a revert that was itself reverted, squashed", script: `put a.txt a; git commit -qm one; git revert --no-edit HEAD >/dev/null; git revert --no-edit HEAD >/dev/null; put b.txt b; git commit -qm two; git reset -q --soft main; git commit -qm both; save`},
 		{name: "a revert reverted after other work, squashed", script: `put a.txt a; git commit -qm one; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; put c.txt c; git commit -qm c; git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft main; git commit -qm all; save`},
+		{name: "a revert's work picked again, squashed", script: `put a.txt a; git commit -qm one; c=$(git rev-parse HEAD); put b.txt b; git commit -qm b; git revert --no-edit "$c" >/dev/null; put c.txt c; git commit -qm c; git cherry-pick "$c" >/dev/null; git reset -q --soft main; git commit -qm all; save`},
+		{name: "a line changed again before a squash merge", script: `put a.txt a; git commit -qm one; put a.txt b; git commit -qm two; put b.txt b; git commit -qm three; put a.txt c; git commit -qm four; squash; drop`},
+		{name: "a side branch merged with a conflict, squashed", script: `put README mine; put o.txt o; git commit -qm one; git checkout -q -b s main; put README side; put s.txt s; git commit -qm side; git checkout -q topic
+git merge -q s >/dev/null 2>&1 || true; put README both; git commit -q --no-edit; git branch -q -D s; put b.txt b; git commit -qm b; squash; drop`},
+		{name: "a line added and one of its lines taken out", script: `printf 'a\nb\nc\n' >a.txt; git add a.txt; git commit -qm one; put b.txt b; git commit -qm b; printf 'a\nc\n' >a.txt; git commit -qam "less of it"; squash; drop`},
 		{name: "the default branch merged in before a squash merge", script: `two; advance m.txt; git merge -q --no-edit main; put c.txt c; git commit -qm three; squash; drop`},
 
 		// Work nothing carries on.
@@ -149,6 +158,16 @@ git checkout -q main; put m.txt m; git commit -qm m; git push -q origin main; gi
 		{name: "reverted after other work, then squashed", script: `put a.txt a; git commit -qm mine; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
 		{name: "reverted twice over, then squashed", script: `put a.txt a; git commit -qm mine; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; put c.txt c; git commit -qm c; git revert --no-edit HEAD~1 >/dev/null; put d.txt d; git commit -qm d
 git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "reverted after a line near it changed, then squashed", script: `seq 1 20 >f; git add f; git commit -qm base; save; sed 's/^10$/10\nwork/' f >f.n; mv f.n f; git commit -qam mine
+sed 's/^13$/thirteen/' f >f.n; mv f.n f; git commit -qam near; git revert --no-edit HEAD~1 >/dev/null; git reset -q --soft origin/topic; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "a merge of two commits reverted after other work", script: sideReverted(`git revert --no-edit -m 1 HEAD~1`), lost: []string{"Merge branch 's' into topic"}},
+		{name: "a merge of two commits reverted, message and all", script: sideReverted(`git revert -n -m 1 HEAD~1; git commit -qm undo`), lost: []string{"Merge branch 's' into topic"}},
+		{name: "a merge of two edits of one line reverted", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm one; put a.txt b; git commit -qm two; git checkout -q topic; git merge -q --no-ff --no-edit s; put x.txt x; git commit -qm x
+git revert -n -m 1 HEAD~1; git commit -qm undo; git branch -q -D s; git reset -q --soft origin/topic; git commit -qm all; save`, lost: []string{"Merge branch 's' into topic"}},
+		{name: "two reverted at once after other work", script: `put a.txt a; git commit -qm one; put b.txt b; git commit -qm two; put c.txt c; git commit -qm c; git revert -n HEAD~1 HEAD~2; git commit -qm undo; git reset -q --soft main; git commit -qm all; save`, lost: []string{"two"}},
+		{name: "a revert with more amended in, its message kept", script: `put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; put b.txt b; git commit -q --amend --no-edit; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "a file git shows as binary, reverted after other work", script: `printf 'a\000b' >x.bin; git add x.bin; git commit -qm mine; put b.txt b; git commit -qm b; git revert -n HEAD~1; git commit -qm undo; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "reverted after other work, then rebased", script: `put a.txt a; git commit -qm mine; put b.txt b; git commit -qm b; git revert --no-edit HEAD~1 >/dev/null; advance m.txt; git rebase -q main; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
 		{name: "a branch merged with our side kept", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
 		{name: "a branch merged with our side kept, message amended", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; git commit -q --amend -m again; git reset -q --hard origin/topic; git branch -q -D s`, lost: []string{"mine"}},
 		{name: "a branch merged with our side kept, then more", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; put c.txt c; git commit -qm c; c=$(git rev-parse HEAD)
@@ -159,6 +178,12 @@ git merge -q s >/dev/null 2>&1 || true; git checkout -q --ours README; git add R
 git checkout -q --detach; put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q main`, lost: []string{"mine"}},
 		{name: "tried and reverted past an old default branch", script: `(others; put m m; git commit -qm m; git push -q origin main); git fetch -q "$REMOTE" main; git checkout -q --detach FETCH_HEAD
 put a.txt a; git commit -qm mine; git revert --no-edit HEAD >/dev/null; git checkout -q main`, lost: []string{"mine"}},
+		{name: "a merge that took nothing from one side, a fix amended in", script: pushed + `git checkout -q -b s main; put a.txt a; git commit -qm mine; git checkout -q topic; git merge -q -s ours --no-edit s; put e.txt e; git commit -q --amend --no-edit
+git branch -q -D s; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "a conflict settled for our side with a fix in the merge", script: `put README p; git commit -qm p; save; git checkout -q -b s main; put README a; git commit -qm mine; git checkout -q topic
+git merge -q s >/dev/null 2>&1 || true; git checkout -q --ours README; put e.txt e; git add README; git commit -q --no-edit; git branch -q -D s; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
+		{name: "a conflict settled for their side with a fix in the merge", script: `put README mine; git commit -qm mine; git checkout -q -b s main; put README a; git commit -qm a; git checkout -q topic
+git merge -q s >/dev/null 2>&1 || true; git checkout -q --theirs README; put e.txt e; git add README; git commit -q --no-edit; git branch -q -D s; git reset -q --soft main; git commit -qm all; save`, lost: []string{"mine"}},
 		// A rebase makes a merge anew, without what was added in it.
 		{name: "added in a merge, then rebased with its merges", script: mergedByHand(`put fix.txt fix; `), lost: []string{"Merge branch 's' into topic"}},
 		// A commit made while a rebase was stopped has the author, time and
@@ -171,6 +196,11 @@ git checkout -q HEAD -- .; put c.txt c; git commit -qm wip; put c.txt cc; git co
 		{name: "amended, then a rebase of another branch given up", script: `put README mine; git commit -qm one; save; git checkout -q -b mine; put README better; put b.txt more; git commit -q --amend --no-edit
 git checkout -q topic; put z.txt z; git commit -qm later; save; git checkout -q main; put z.txt other; git commit -qm edit; git push -q origin main; git checkout -q mine
 git rebase -q main topic >/dev/null 2>&1 || true; git push -q origin HEAD:refs/heads/kept; git rebase --quit; git checkout -q -f topic; git branch -q -D mine`, lost: []string{"one"}},
+		// Without its finish line the log doesn't say what a rebase moved.
+		{name: "a rebase on a detached HEAD", script: conflict + `git checkout -q --detach; git branch -q -D topic; git rebase -q main >/dev/null 2>&1 || true
+put README both; git rebase --continue >/dev/null 2>&1; git push -q origin HEAD:refs/heads/topic; git checkout -q main`, lost: []string{"one"}},
+		{name: "amended on a detached HEAD, then a rebase of a branch given up", script: `put a.txt a; git commit -qm one; put README mine; git commit -qm two; save; git checkout -q main; put README theirs; git commit -qm edit; git push -q origin main
+git checkout -q --detach topic~1; put extra.txt x; git commit -q --amend --no-edit; git rebase -q main topic >/dev/null 2>&1 || true; git rebase --quit; git checkout -q -f topic`, lost: []string{"one"}},
 		{name: "on a branch git update-ref made", script: `put a.txt a; c=$(git commit-tree -p main -m mine $(git write-tree)); git reset -q --hard; git update-ref refs/heads/n $c; git branch -q -f n main`, lost: []string{"mine"}},
 		{name: "left in a worktree that moved on", script: `git worktree add -q --detach ../app-wt; cd ../app-wt; put a.txt one; git commit -qm mine; git checkout -q --detach HEAD~1`, lost: []string{"mine"}},
 		{name: "differing from a held one only in white space", script: `printf 'if x:\n    y\n' >a.py; git add a.py; git commit -qm mine; git reset -q --hard main
@@ -464,6 +494,24 @@ func TestACommitMadeAndLeftSinceTheRuleIsADifference(t *testing.T) {
 		}
 		commitSinceTheRule(t, h)
 	})
+}
+
+// A HEAD that moved where no log, status or ref says so.
+func TestAHeadMovedSinceTheRuleIsADifference(t *testing.T) {
+	h := newHeldFixture(t)
+	gitRun(t, h.clone, "commit", "-q", "--allow-empty", "-m", "same files")
+	gitRun(t, h.clone, "push", "-q", "origin", "main")
+	gitRun(t, h.clone, "checkout", "-q", "--detach")
+	p := h.policy(t)
+	v := Evaluate(context.Background(), h.unit(), p)
+	if v.Kind != Reap {
+		t.Fatalf("verdict %s %+v", v.Kind, v.Checks)
+	}
+	gitRun(t, h.clone, "-c", "core.logAllRefUpdates=false", "update-ref", "--no-deref", "HEAD", "HEAD~1")
+	d := p.Env.TakeSnapshot(context.Background(), v, h.instance, h.instance, nil).RuleDifferences(v)
+	if !slices.ContainsFunc(d, func(s string) bool { return strings.HasPrefix(s, "HEAD at ") }) {
+		t.Errorf("differences %q; want the HEAD that moved", d)
+	}
 }
 
 func commitSinceTheRule(t *testing.T, h heldFixture) {

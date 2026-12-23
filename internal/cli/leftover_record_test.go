@@ -38,7 +38,7 @@ func pushedAmendLeftover(t *testing.T, clone string) string {
 	t.Helper()
 	commitUnpushed(t, clone)
 	old := amendLeftover(t, clone)
-	passGit(t, clone, "push", "-q", "origin", "main")
+	passGit(t, clone, "push", "-q", "origin", "HEAD:main")
 	return old
 }
 

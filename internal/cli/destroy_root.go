@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -65,6 +66,17 @@ type rootJudgment struct {
 	letGo []string
 	// records holds the removal records to write, one per instance.
 	records []instanceRecordPlan
+	// clean holds what was judged safe to remove, for lookAgain.
+	clean []judgedDir
+}
+
+// judgedDir is an instance or directory with nothing to keep: the rule's
+// judgment of it, to make again, and the leftover commits it let go.
+type judgedDir struct {
+	name     string
+	unlisted bool
+	judge    func(context.Context, *removal.Env) removal.Verdict
+	letGo    []release.LetGo
 }
 
 // newRootJudgment starts the judgment of the root at root.
@@ -90,13 +102,17 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 // instance's sessions that will be passed to claude rm.
 func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst string, scan workspace.InstanceScan,
 	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []doomedJobDir) {
-	verdict := handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+	judge := func(ctx context.Context, env *removal.Env) removal.Verdict {
+		return handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+	}
+	verdict := judge(ctx, env)
 	released, rels := handReleased(scan, verdict)
 	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.listed)
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
 		return
 	}
+	j.clean = append(j.clean, judgedDir{name: filepath.Base(inst), judge: judge, letGo: verdict.LetGo})
 	for _, r := range released {
 		j.letGo = append(j.letGo, cleanupReleasedLine("lets go", r))
 	}
@@ -160,12 +176,16 @@ func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldD
 	if err != nil {
 		scan.Repos = append(scan.Repos, workspace.RepoScan{Name: h.name, Skipped: fmt.Sprintf("the scan couldn't finish: %s", removal.ScrubEvidence(err.Error(), 200))})
 	}
-	verdict := handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+	judge := func(ctx context.Context, env *removal.Env) removal.Verdict {
+		return handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+	}
+	verdict := judge(ctx, env)
 	refusal := newHandRefusal(h.name, scan, verdict).asUnlisted()
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
 		return
 	}
+	j.clean = append(j.clean, judgedDir{name: h.name, unlisted: true, judge: judge, letGo: verdict.LetGo})
 	if len(verdict.LetGo) > 0 {
 		j.records = append(j.records, instanceRecordPlan{dir: filepath.Join(j.root, h.name), letGo: verdict.LetGo})
 	}
@@ -311,6 +331,35 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 		}
 		return guard()
 	}
+}
+
+// lookAgain judges everything the judgment let go once more, and refuses all of
+// the destroy when any of it now keeps, or leaves a commit behind that the
+// removal record wouldn't list. The judgment came before the prompt, which can
+// be open for long while work goes on. It takes an environment of its own, since
+// the first one remembers what the remotes held.
+func (j *rootJudgment) lookAgain(ctx context.Context) error {
+	if len(j.clean) == 0 {
+		return nil
+	}
+	env := newRemovalEnv(j.root, userHomeDir(), os.Getenv("PATH"))
+	defer env.Close()
+	for _, d := range j.clean {
+		v := d.judge(ctx, env)
+		refusal := newHandRefusal(d.name, workspace.InstanceScan{InstanceName: d.name}, v)
+		refusal.unlisted = d.unlisted
+		if !refusal.empty() {
+			j.keep(ctx, env, refusal)
+			continue
+		}
+		for _, c := range v.LetGo {
+			if !slices.ContainsFunc(d.letGo, func(l release.LetGo) bool { return l.Commit == c.Commit }) {
+				return withAnswer(fmt.Errorf("nothing was destroyed: a commit was left behind in %s while destroy ran; run niwa destroy --workspace again",
+					removal.ScrubEvidence(d.name, 80)), clidoc.AnswerHeld)
+			}
+		}
+	}
+	return j.refusal()
 }
 
 // writeRecords writes the removal record of each instance or directory whose

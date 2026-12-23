@@ -1125,14 +1125,13 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// removal, so no released work goes unrecorded: a write that fails
 	// keeps everything, the agent's entry included, and refuses with its
 	// own word. The record is taken back when nothing in the instance was
-	// removed after all: claude rm stopped cleanup, or no worktree was due
+	// removed after all: cleanup stopped before claude rm, or no worktree was due
 	// to go and the directory's removal failed before it began. Otherwise
 	// it stays, since released work may already be gone. It stays too once
-	// claude rm has run over a job directory that held waived work: even one
-	// that kept the entry may have deleted some of the directory.
+	// claude rm was run, even one that kept the entry (rollback_rule.go).
 	var record string
 	takeBack := func() {
-		if len(jobLosses) == 0 || entry.Outcome == cleanupNotAttempted {
+		if !p.removeEntry || entry.Outcome == cleanupNotAttempted {
 			takeBackRemovalRecord(errOut, root, record)
 		}
 	}

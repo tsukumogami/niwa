@@ -580,9 +580,9 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// unrecorded; a write that fails keeps the instance, its worktrees and
 	// its sessions. The record is taken back only when nothing was removed
 	// after all: no worktree was due to go and the directory's removal
-	// failed before it began, and no waived work was in a session's job
-	// directory, which claude rm deletes first. Otherwise it stays, since
-	// the work may already be gone.
+	// failed before it began, and no claude rm, which comes first, was due
+	// (rollback_rule.go). Otherwise it stays, since the work may already be
+	// gone.
 	var record string
 	if len(releasedRels) > 0 || len(waived) > 0 || len(judged.letGo) > 0 {
 		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived, judged.letGo)
@@ -600,7 +600,9 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 
 	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
 		if !worktrees.removedAny {
-			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+			if len(waived) == 0 && !removalRecordStays(true, false, releasedRels, judged.letGo) {
+				takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+			}
 			restoreMarker()
 		}
 		return answerOr(err, clidoc.AnswerCouldNotCheck)
@@ -615,7 +617,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	testhook.RemovalBeforeDelete(instanceDir)
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir, workspace.WithDestroyReporter(reporter)); err != nil {
 		var started *workspace.RemovalStartedError
-		if !worktreesDue && len(jobWaived(waived)) == 0 && !errors.As(err, &started) {
+		rmDue := !destroyKeepSession && len(sessions) > 0
+		if !worktreesDue && !rmDue && !errors.As(err, &started) {
 			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 		}
 		return withAnswer(err, clidoc.AnswerCouldNotCheck)
@@ -847,6 +850,9 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	if err := destroyRemoveSchedule(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
 		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
+	}
+	if err := judgment.writeRecords(); err != nil {
+		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
@@ -1135,6 +1141,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		if err := destroySessionsUnchanged(ctx, workspaceRoot, instances, listSessions, sessions); err != nil {
 			return err
 		}
+	}
+	// The prompt may have been open for long, so everything is judged again.
+	if err := judgment.lookAgain(ctx); err != nil {
+		return err
 	}
 	// The removal record of the released items is written after the last read
 	// and before the first removal, so no released work goes unrecorded; a

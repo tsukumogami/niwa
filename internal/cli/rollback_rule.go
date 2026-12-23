@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // rollbackUnit is what a caller outside the pass tells the removal rule
@@ -104,6 +105,43 @@ func recordLeftoversLetGo(workspaceRoot, instancePath string, letGo []release.Le
 		return "", fmt.Errorf(removalRecordUnwritten+": the removal record of the commits let go couldn't be written: %w", err)
 	}
 	return name, nil
+}
+
+// A removal record is taken back only while everything it lists is still
+// there. Once a removal step that could have deleted any of it has started, the
+// record stays, whether or not the step succeeded: a record of something still
+// there costs a line in the log, and a missing one hides a loss.
+//
+// A claude rm is such a step for everything a record can list. It deletes the
+// session's job directory, and a worktree Claude Code made for the session,
+// with its log and its branch, and it can fail after it deleted some of that.
+
+// claudeRmNeverRan reports whether err, of removeClaudeSessionFunc, is niwa's
+// own refusal to start claude rm. After any other error it may have run.
+func claudeRmNeverRan(err error) bool {
+	var vet *removal.VetError
+	var refused *claudeRemovalRefusal
+	return errors.As(err, &vet) || errors.As(err, &refused)
+}
+
+// branchesStillThere reports whether every one of released is a branch that is
+// still at the commit it was released at. A delete that failed or was cut short
+// can have deleted the branch all the same. Anything else, a read that fails
+// among it, is false.
+func branchesStillThere(instanceRoot string, released []release.Release) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, r := range released {
+		if r.Item.Kind != release.KindBranch {
+			return false
+		}
+		out, err := worktree.StdGitInvoker{}.CommandContext(ctx, "-C", filepath.Join(instanceRoot, filepath.FromSlash(r.Item.Repo)),
+			"rev-parse", "--verify", "--quiet", "refs/heads/"+r.Item.Name).Output()
+		if err != nil || strings.TrimSpace(string(out)) != r.Commit {
+			return false
+		}
+	}
+	return true
 }
 
 // name is the unit's name for the kept line.

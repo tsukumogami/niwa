@@ -821,8 +821,8 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		state, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, sessionDestroyForce, worktree.StdGitInvoker{}, remover)
 	}
 	if err != nil || (gone && state.BranchDeleteError != "") {
-		// Nothing a release let go was deleted, so its record goes too.
-		takeBackGoneRecord(cmd.ErrOrStderr(), judged)
+		// The record goes too, unless the branch went all the same.
+		takeBackGoneRecord(cmd.ErrOrStderr(), instanceRoot, judged)
 	}
 	if err != nil {
 		// A live attach holds the worktree and --force was not passed: surface

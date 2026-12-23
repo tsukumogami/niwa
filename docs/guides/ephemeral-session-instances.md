@@ -585,10 +585,11 @@ and `HEAD`s hold, and lets it go when one of these is true:
   from it, isn't in the result, so it's judged on its own.
 - The log says it was amended, squashed, fixed up or reworded, and what
   replaced it is held or was itself let go.
-- A rebase made a commit with its author, time and subject, and that commit is
-  held or was itself let go. A rebase that was aborted doesn't count, and
-  neither does a commit it skipped, one of two it moved that have the same
-  author, time and subject, or a merge something was added in by hand.
+- A rebase of a branch made a commit with its author, time and subject, and
+  that commit is held or was itself let go. A rebase that didn't finish doesn't
+  count, and neither does one of a detached `HEAD`, a commit it skipped, one of
+  two it moved that have the same author, time and subject, or a merge something
+  was added in by hand.
 - A remote niwa checks pushes against holds it, or its content.
 - A person discarded it with [`niwa discard`](#niwa-discard). Only `niwa reap`
   and `niwa retire` go by that.
@@ -597,9 +598,10 @@ When the logs leave it in doubt, the commit keeps the instance. So an instance
 can stay although its work is pushed. That happens after commits are squashed
 with `git reset --soft` or a fixup and the result is amended with more, after a
 conflict in a rebase is committed with `git commit` instead of `git rebase
---continue`, after a rebase that isn't finished or ran on a detached `HEAD`
-whose start the log doesn't show, after a cherry-pick with a conflict, and when
-the only pushed branch that has a commit is past the first 64 the remote lists.
+--continue`, after a rebase that isn't finished or ran on a detached `HEAD`,
+after a cherry-pick with a conflict, when all that one side of a merge changed
+was rewritten by hand in the merge, and when the only pushed branch that has a
+commit is past the first 64 the remote lists.
 `niwa discard` or a push lets it go.
 
 A branch let go on a [release](release-by-proof.md) still counts as holding a
@@ -615,8 +617,26 @@ branch and leaving it again keeps nothing here.
 A removal writes each commit it lets go into its removal record with the
 reason, before it deletes anything, and keeps the instance when it can't write
 the record. A dispatch or a review that niwa takes back after a failure does the
-same. A forced removal doesn't look for these commits and records none. `niwa release log` lists them for 30 days.
-The record holds the id and the subject, not the content.
+same. `niwa destroy --force` looks too, and records what it lets go and what it
+overrides. `niwa reset --force` doesn't look and records nothing, and neither
+does `niwa watch` when it removes the instance of a draft its decider discarded.
+`niwa release log` lists the commits for 30 days.
+
+A record stays once anything it lists may be gone. So a removal that stopped
+part way can leave a record of commits that are still there.
+
+**The record holds a commit's id and subject, not its content.** Once the
+instance is gone, so is the content, unless something else holds the commit:
+
+- Another clone that had fetched it. There, `git branch <name> <id>` brings it
+  back, even when no branch of that clone shows it, until git's garbage
+  collection drops it.
+- The remote, when the commit was pushed once. `git fetch <remote> <id>` gets it
+  if the server still has it and hands out commits by id. GitHub also keeps the
+  commits of a pull request under `refs/pull/<number>/head` after its branch is
+  deleted.
+
+A commit that was never pushed or fetched anywhere can't be brought back.
 
 When niwa can't finish the comparison, it keeps the instance and says
 `commits only its logs hold couldn't be checked`, with the reason. That covers
@@ -635,25 +655,32 @@ while the clone's logs, every ref, every `HEAD` and every stash are what they
 were; after any change, the whole clone is judged again. What a remote holds
 and what a person discarded are never remembered. The last look `niwa reap` and
 `niwa retire` take before a removal reads git again and doesn't use the
-remembered answer. `niwa destroy --workspace` judges before it asks for its
-confirmation and doesn't look again after it.
+remembered answer. `niwa destroy --workspace` judges everything again after its
+confirmation, since the prompt can stay open while work goes on.
 
 Some lost work gets past this check:
 
 - An amend that drops a file or a change. niwa trusts an amend, so what the
   new commit left out goes with the old one.
 - Something written in one commit and taken out in a later one of the same
-  line that isn't its plain revert, when the line's end result is held: an edit,
-  or a revert that had conflicts. The same goes for a merge that takes only part
-  of a side.
+  line, when the line's end result is held and the later commit doesn't show
+  that it took the work back. niwa sees that it did when its message has git's
+  words `This reverts commit <id>`, or when all it does is put back what
+  earlier commits changed. A commit that takes work out while doing something
+  else, and doesn't say so, isn't seen, and the removed work's content is gone
+  with the instance. The same goes for a merge that takes only part of a side.
+  A merge that takes nothing from a side is seen.
 - A stash that was dropped. Only the stashes still listed are looked at.
 - A change dropped or altered while resolving a conflict in a rebase, or by a
   rebase option that settles conflicts, such as `-X ours`. The rebased commit
-  keeps the author, time and subject of the first one.
+  keeps the author, time and subject of the first one. The same goes for an
+  amended commit whose older version was put in the rebase's list by hand.
 - A commit made with `git commit-tree` that was only checked out or reset onto.
   The log can't tell it from a commit that was fetched.
-- A commit whose copy is on a local branch that is itself let go because it
-  changes nothing overall, as a commit and its revert do.
+- A commit whose copy is on another branch that later took the change back, when
+  that branch is itself let go or was deleted on the remote.
+- A commit let go because a remote holds it, when somebody deletes it there
+  before the removal ends, a moment later.
 - A commit made in a worktree that `git worktree remove` has since taken away.
   The worktree's log of `HEAD` went with it.
 - A commit whose log lines git has already dropped, as `git gc` does from 30

@@ -100,9 +100,13 @@ const removalRecordUnwritten = clidoc.ReasonRemovalRecordUnwritten
 // removalRecordStays reports whether a reap that keeps a unit after its
 // worktree walk began must leave its removal record in place: a released
 // detached HEAD lives in its worktree, which the walk may have removed, and
-// so may the only log that named a leftover commit. A released branch lives
-// in the clone, which the walk never touches.
-func removalRecordStays(walked bool, released []release.Release, letGo []release.LetGo) bool {
+// so may the only log that named a leftover commit. A released branch
+// lives in the clone, which the walk never touches. rmRan is set once a claude
+// rm ran, after which every record stays (rollback_rule.go).
+func removalRecordStays(walked, rmRan bool, released []release.Release, letGo []release.LetGo) bool {
+	if rmRan {
+		return true
+	}
 	if !walked {
 		return false
 	}
@@ -781,7 +785,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 			if why := a.lastMarkedSessionCheck(t, chosen); why.Reason != "" {
 				return why
 			}
-			return a.recheckJobDirs(unit, dirs, chosen)
+			return a.recheckJobDirs(unit, dirs, chosen, v.LetGo)
 		}
 	}
 	var postFlip keepWhy
@@ -815,10 +819,11 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 	// with its repositories in place takes the record back, unless the
 	// walk has begun and what goes includes a detached HEAD or a leftover
 	// commit: its worktree, and with it the HEAD or the log that named the
-	// commit, may already be gone, so the record stays. A released branch lives in the
+	// commit, may already be gone, so the record stays. So does every record
+	// once a claude rm ran. A released branch lives in the
 	// clone and is never removed by the walk.
 	recordName := ""
-	walked := false
+	walked, rmRan := false, false
 	if len(v.Released) > 0 || len(v.LetGo) > 0 {
 		name, err := writeRemovalRecord(a.root, release.Removal{
 			Instance:      filepath.Base(t.InstancePath),
@@ -838,8 +843,8 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 		if recordName == "" {
 			return reason
 		}
-		if removalRecordStays(walked, v.Released, v.LetGo) {
-			return reason + "; its removal record stays, since what it lists may already be gone with its worktree"
+		if removalRecordStays(walked, rmRan, v.Released, v.LetGo) {
+			return reason + "; its removal record stays, since what it lists may already be gone"
 		}
 		if err := release.DropRemoval(userHomeDir(), a.root, recordName); err != nil {
 			reason += "; its removal record couldn't be taken back: " + err.Error()
@@ -904,8 +909,8 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v r
 	// takeBack).
 	sessionsGone := 0
 	if marked {
-		gone, d := a.removeMarkedSessions(chosen)
-		sessionsGone = gone
+		gone, ran, d := a.removeMarkedSessions(chosen)
+		sessionsGone, rmRan = gone, ran
 		if d != nil {
 			// With a worktree or a session already removed, the removal
 			// has begun and the marker stays removing.

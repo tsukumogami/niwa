@@ -1031,7 +1031,7 @@ func releaseLogDocument(recs []release.Removal) releaseLogDoc {
 // every record, newest removal first.
 func writeReleaseLog(w io.Writer, recs []release.Removal) {
 	if len(recs) == 0 {
-		fmt.Fprintln(w, "niwa: no removal let released work go in the last 30 days")
+		fmt.Fprintln(w, "niwa: no removal let released work go, or a leftover commit, in the last 30 days")
 		return
 	}
 	for _, r := range recs {

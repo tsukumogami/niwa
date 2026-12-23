@@ -334,20 +334,23 @@ func TestRemovalRecordStaysOnceTheWalkMayHaveTakenADetachedHead(t *testing.T) {
 	cases := []struct {
 		name     string
 		walked   bool
+		rmRan    bool
 		released []release.Release
 		letGo    []release.LetGo
 		want     bool
 	}{
-		{"before the walk, detached", false, []release.Release{detached}, nil, false},
-		{"before the walk, leftover", false, nil, leftover, false},
-		{"after the walk, branch only", true, []release.Release{branch}, nil, false},
-		{"after the walk, detached", true, []release.Release{detached}, nil, true},
-		{"after the walk, branch and detached", true, []release.Release{branch, detached}, nil, true},
-		{"after the walk, leftover", true, nil, leftover, true},
-		{"after the walk, none", true, nil, nil, false},
+		{"before the walk, detached", false, false, []release.Release{detached}, nil, false},
+		{"before the walk, leftover", false, false, nil, leftover, false},
+		{"after the walk, branch only", true, false, []release.Release{branch}, nil, false},
+		{"after the walk, detached", true, false, []release.Release{detached}, nil, true},
+		{"after the walk, branch and detached", true, false, []release.Release{branch, detached}, nil, true},
+		{"after the walk, leftover", true, false, nil, leftover, true},
+		{"after the walk, none", true, false, nil, nil, false},
+		{"no walk, claude rm ran, leftover", false, true, nil, leftover, true},
+		{"no walk, claude rm ran, branch", false, true, []release.Release{branch}, nil, true},
 	}
 	for _, c := range cases {
-		if got := removalRecordStays(c.walked, c.released, c.letGo); got != c.want {
+		if got := removalRecordStays(c.walked, c.rmRan, c.released, c.letGo); got != c.want {
 			t.Errorf("%s: removalRecordStays = %v, want %v", c.name, got, c.want)
 		}
 	}

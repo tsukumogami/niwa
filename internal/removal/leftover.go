@@ -35,18 +35,19 @@ import (
 //   - a held commit makes the same single change;
 //   - the log says it was amended, squashed, fixed up or reworded, and what
 //     replaced it is held or was itself let go;
-//   - a rebase that wasn't aborted made a commit with its author, time and
+//   - a rebase of a branch that finished made a commit with its author, time and
 //     subject, which no other commit it moved has, and the one it made is held
 //     or was itself let go. A merge goes this way only when it adds nothing
 //     its parents don't have, as git makes a merge anew without that.
 //
 // Anything else is lost work and keeps, and so does a case the logs leave in
 // doubt. What gets past the rules: an amend that dropped a file, something
-// written in one commit and taken out in a later one that isn't its plain
-// revert, when the end result is held, a commit changed while a rebase conflict
-// was resolved or settled by a rebase's own options, a stash that was dropped,
-// a commit made with git commit-tree that was only checked out or reset onto,
-// and a commit whose only log went with git worktree remove.
+// written in one commit and taken out in a later one that doesn't show it took
+// the work back (leftover_undone.go says what shows it), when the end result
+// is held, a commit changed while a rebase conflict was resolved or settled by
+// a rebase's own options, a stash that was dropped, a commit made with git
+// commit-tree that was only checked out or reset onto, and a commit whose only
+// log went with git worktree remove.
 //
 // A pass remembers what these rules said (leftover_memory.go). A change to
 // any of them, readMade's reading of the logs included, needs a new
@@ -125,9 +126,8 @@ type leftoverJudge struct {
 	// tree (readPast).
 	past      map[string]pastCommit
 	treeCount map[string]int
-	// change is the fingerprint of each leftover's own change and undo that
-	// of the change that takes it back, both read once (readChanges).
-	change, undo map[string]string
+	// takeBacks is what each leftover took back, read once (readTakeBacks).
+	takeBacks map[string]takeBack
 }
 
 type pastCommit struct {
@@ -159,12 +159,10 @@ type rebaseRun struct {
 // rebaseRuns finds the rebases in one log of HEAD. finished maps a branch and
 // the tip a rebase gave it to the tip it had, by the branch's own log.
 //
-// A detached HEAD's rebase writes no line when it ends, so a run ends at the
-// next line that only moves HEAD. One that was given up looks the same, which
-// does no harm: only a commit the rebase made can stand for an old one. But a
-// run with no last line that began on a branch may have been of another
-// branch, as git rebase <onto> <branch> is, and the log doesn't say which. It
-// doesn't count.
+// Only a run that finished on a named branch counts. Without that line, which a
+// detached HEAD's rebase never writes, the log doesn't say what was rebased:
+// git rebase <onto> <branch> starts from whatever HEAD was on, and that may
+// hold work of its own.
 //
 // Only what the rebase itself committed counts as made by it. A plain commit
 // made while it was stopped can be new work with the author, time and subject
@@ -173,17 +171,10 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 	var runs []rebaseRun
 	var run *rebaseRun
 	on, startedOn := "", ""
-	end := func(finished bool) {
-		if run != nil && len(run.made) > 0 && (finished || detachedAt(startedOn)) {
-			runs = append(runs, *run)
-		}
-		run = nil
-	}
 	for _, line := range lines {
 		action, rest := logAction(line.message)
 		switch {
 		case strings.HasSuffix(action, "(start)"):
-			end(false)
 			run, startedOn = &rebaseRun{from: line.old, onto: line.new}, on
 		case strings.HasSuffix(action, "(abort)"):
 			run = nil
@@ -191,21 +182,23 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 			// With --rebase-merges, a step back to a commit already there.
 		case strings.HasSuffix(action, "(finish)"):
 			branch, named := strings.CutPrefix(rest, "returning to refs/heads/")
-			if run != nil && named {
-				if was, ok := finished[branch+" "+line.new]; ok {
+			if run != nil && named && len(run.made) > 0 {
+				was, ok := finished[branch+" "+line.new]
+				if ok {
 					run.from = was
-				} else if startedOn != branch {
-					// It was started from another branch, whose tip isn't
-					// what was rebased.
-					run = nil
+				}
+				// Started from another branch, its first tip isn't what was
+				// rebased.
+				if ok || startedOn == branch {
+					runs = append(runs, *run)
 				}
 			}
-			end(true)
+			run = nil
 			if named {
 				on = branch
 			}
 		case onlyMoves(line):
-			end(false)
+			run = nil
 			if action == "checkout" {
 				if i := strings.LastIndex(rest, " to "); i >= 0 {
 					on = rest[i+len(" to "):]
@@ -215,7 +208,6 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 			run.made = append(run.made, line.new)
 		}
 	}
-	end(false)
 	return runs
 }
 
@@ -224,13 +216,6 @@ func rebaseRuns(lines []logLine, finished map[string]string) []rebaseRun {
 func byRebase(action string) bool {
 	word, _, _ := strings.Cut(action, " ")
 	return strings.TrimSuffix(word, ":") == "rebase" || word == "pull" && strings.HasSuffix(action, ")")
-}
-
-// detachedAt reports whether on, what a checkout's log line says HEAD moved
-// to, is surely no local branch: a whole commit id, HEAD or a commit before
-// it, or a branch of origin.
-func detachedAt(on string) bool {
-	return isObjectID(on) || on == "HEAD" || strings.HasPrefix(on, "HEAD~") || strings.HasPrefix(on, "HEAD^") || strings.HasPrefix(on, "origin/")
 }
 
 // logAction splits a log line's message into what git did and the rest,
@@ -620,7 +605,8 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 	if err != nil {
 		return err
 	}
-	if err := j.readChanges(ctx); err != nil {
+	change, err := j.patches(ctx, j.left)
+	if err != nil {
 		return err
 	}
 	heldPatch := map[string]bool{}
@@ -628,7 +614,7 @@ func (j *leftoverJudge) judge(ctx context.Context, refs []ref, heldTips []string
 		heldPatch[p] = true
 	}
 	for _, c := range j.left {
-		if p := j.change[c]; p != "" && heldPatch[p] {
+		if p := change[c]; p != "" && heldPatch[p] {
 			j.goes(c, goSameChange)
 		}
 	}
@@ -727,19 +713,17 @@ func (j *leftoverJudge) goes(c, reason string) {
 // lineGoes lets c go with the leftovers in its history: the whole line's
 // result is what is held. A commit with exactly the files of an earlier one
 // undid all that lies between, as a revert does, or a merge that took nothing
-// from one side, and a revert with other work before it undid the one commit.
+// from one side, and a revert with other work before it undid what it took back.
 // What was undone isn't in the result, so it stays to be judged on its own, but
 // for the commits that themselves only put earlier files back. What a later
 // commit took out while it did something else goes unnoticed, as it would in a
 // squash merge.
 func (j *leftoverJudge) lineGoes(ctx context.Context, c, reason string) error {
 	line := j.line(c)
-	if len(line) > 1 {
-		if err := j.readChanges(ctx); err != nil {
-			return err
-		}
+	undone, err := j.undone(ctx, line)
+	if err != nil {
+		return err
 	}
-	undone := j.undone(line)
 	seen, trees := map[string]bool{}, map[string]bool{}
 	todo := []string{c}
 	for len(todo) > 0 {
@@ -767,62 +751,6 @@ func (j *leftoverJudge) lineGoes(ctx context.Context, c, reason string) error {
 			j.goes(id, reason)
 		}
 	}
-	return nil
-}
-
-// undone are the commits of line that a later one of it takes back whole and
-// none after that makes again. One that itself takes back an earlier commit
-// isn't among them: it has only what was there before.
-func (j *leftoverJudge) undone(line []string) map[string]bool {
-	in := map[string]bool{}
-	for _, id := range line {
-		in[id] = true
-	}
-	out := map[string]bool{}
-	// Newest first: later says for a change whether the newest commit seen
-	// that has to do with it makes it (true) or takes it back.
-	later := map[string]bool{}
-	var order []string
-	for _, id := range j.left {
-		if in[id] && j.change[id] != "" {
-			order = append(order, id)
-		}
-	}
-	for _, id := range order {
-		made, seen := later[j.change[id]]
-		if seen && !made {
-			out[id] = true
-		}
-		if !seen {
-			later[j.change[id]] = true
-		}
-		if _, seen := later[j.undo[id]]; !seen {
-			later[j.undo[id]] = false
-		}
-	}
-	earlier := map[string]bool{}
-	for _, id := range slices.Backward(order) {
-		if earlier[j.undo[id]] {
-			delete(out, id)
-		}
-		earlier[j.change[id]] = true
-	}
-	return out
-}
-
-// readChanges reads change and undo for every leftover, once.
-func (j *leftoverJudge) readChanges(ctx context.Context) (err error) {
-	if j.change != nil {
-		return nil
-	}
-	change, err := j.patches(ctx, j.left)
-	if err != nil {
-		return err
-	}
-	if j.undo, err = j.patches(ctx, j.left, "-R"); err != nil {
-		return err
-	}
-	j.change = change
 	return nil
 }
 
@@ -1275,19 +1203,17 @@ func (j *leftoverJudge) read(ctx context.Context, commits []string) (map[string]
 }
 
 // diffFlags make a diff depend on nothing the repository's configuration
-// says: no program runs, and a changed submodule is shown. Without the a/ and
-// b/ before a name, a change and the reverse of its revert read the same.
+// says: no program runs, and a changed submodule is shown.
 var diffFlags = []string{"--no-prefix", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
 	"--full-index", "--ignore-submodules=none", "--submodule=short"}
 
 // patches is the fingerprint of each commit's own change. A merge has none,
 // and neither has a commit that changes nothing.
-func (j *leftoverJudge) patches(ctx context.Context, commits []string, extra ...string) (map[string]string, error) {
+func (j *leftoverJudge) patches(ctx context.Context, commits []string) (map[string]string, error) {
 	if len(commits) == 0 {
 		return map[string]string{}, nil
 	}
 	args := append([]string{"log", "--no-walk=unsorted", "--stdin", "--no-merges", "-p", "--format=commit %H"}, diffFlags...)
-	args = append(args, extra...)
 	return j.prints(ctx, strings.Join(commits, "\n")+"\n", args...)
 }
 
@@ -1316,10 +1242,19 @@ func (j *leftoverJudge) fork(ctx context.Context, main, c string) (string, error
 
 // prints runs a diff call and fingerprints each commit's change in it, under
 // "" for a diff with no commit line.
-func (j *leftoverJudge) prints(ctx context.Context, in string, args ...string) (map[string]string, error) {
+func (j *leftoverJudge) prints(ctx context.Context, in string, args ...string) (prints map[string]string, err error) {
+	err = j.stream(ctx, in, func(r io.Reader) (err error) {
+		prints, err = fingerprintDiff(r)
+		return err
+	}, args...)
+	return prints, err
+}
+
+// stream runs a call and hands what it prints to read as it comes.
+func (j *leftoverJudge) stream(ctx context.Context, in string, read func(io.Reader) error, args ...string) error {
 	cmd, err := j.git(ctx, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if in != "" {
 		cmd.Stdin = strings.NewReader(in)
@@ -1328,20 +1263,20 @@ func (j *leftoverJudge) prints(ctx context.Context, in string, args ...string) (
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return err
 	}
-	prints, readErr := fingerprintDiff(out)
+	readErr := read(out)
 	if readErr != nil {
 		// Drain what is left so git can end.
 		_, _ = io.Copy(io.Discard, out)
 	}
 	if err := cmd.Wait(); err != nil {
-		return nil, fmt.Errorf("git %s: %s", args[0], firstNonEmpty(lastLine(stderr.String()), err.Error()))
+		return fmt.Errorf("git %s: %s", args[0], firstNonEmpty(lastLine(stderr.String()), err.Error()))
 	}
-	return prints, readErr
+	return readErr
 }
 
 // fingerprintDiff hashes each commit's change in git's patch output. Where a
