@@ -330,8 +330,9 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		// A strict refusal is the workspace working as configured, and the
 		// guarantee it buys -- no instance materializes holding a shortfall --
 		// is already upheld by Create, which removed the directory it made
-		// before returning, or kept one that was there before it. What is left to decide is only who hears about it, and a
-		// non-zero exit answers "nobody": this hook returns before it writes
+		// before returning, or kept one that was there before it. What is left
+		// to decide is only who hears about it, and a non-zero exit answers
+		// "nobody": this hook returns before it writes
 		// stdout, so a failing exit emits no payload at all and the session
 		// starts anyway, with the agent working at the root and no idea why it
 		// has no instance. That is the silence R14 exists to prevent, so the
