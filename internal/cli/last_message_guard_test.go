@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/linksource"
 )
 
@@ -139,7 +140,7 @@ func TestSessionsLastMessageRefusesAnotherHome(t *testing.T) {
 	t.Run("HOME", func(t *testing.T) {
 		f := newModeFixture(t, "auto")
 		f.writeTranscript(t, lastMessageTranscript)
-		home := userHomeDir()
+		home := enginebase.HomeDir()
 		prev := lastMessageAccountHome
 		t.Cleanup(func() { lastMessageAccountHome = prev })
 		lastMessageAccountHome = func() (string, error) { return home, nil }

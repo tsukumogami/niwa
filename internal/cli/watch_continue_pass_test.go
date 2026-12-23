@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -132,7 +133,7 @@ func (p *watchPassFixture) pass(t *testing.T) (string, error) {
 // appendWorkspaceConfig appends body to the workspace config.
 func appendWorkspaceConfig(t *testing.T, root, body string) {
 	t.Helper()
-	fh, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	fh, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}

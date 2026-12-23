@@ -16,7 +16,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -194,7 +196,7 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 
 	name := c.InstanceName
 	if jsonOut {
-		return clidoc.Encode(out, retireDocument(sessionIdentity(c), res, time.Now()))
+		return clidoc.Encode(out, retireDocument(sessionlist.Identity(c), res, time.Now()))
 	}
 	for _, l := range retireLines(name, res) {
 		fmt.Fprintln(out, l)
@@ -245,7 +247,7 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 // last over answer, asks a person for a confirmation when an override needs
 // one, writes the mark with the caller's attribution and takes the unit
 // through the pass's acting path for one unit.
-func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet, override bool, place attribution.Attribution) (retireResult, error) {
+func retireSession(ctx context.Context, c sessionlist.Candidate, target string, wsSet, override bool, place attribution.Attribution) (retireResult, error) {
 	refuse := func(state, format string, args ...any) (retireResult, error) {
 		return retireResult{}, workerRefuse(verbRetire, target, state, format, args...)
 	}
@@ -320,7 +322,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		return refuse(retaskStateUnknown, "niwa can't tell whether instance %s's session is stopped: %s; no mark was written", name, removal.ScrubEvidence(reason, unitEvidenceMax))
 	}
 
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	ledger := removal.NewLedgerStore(home, root)
 	if u := removal.ReadUnit(ledger, c.InstancePath); u.Kind == removal.UnitValid && u.Record.Answer == removal.UnitAnswerNotOver {
 		said := ""

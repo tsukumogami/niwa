@@ -22,10 +22,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -82,7 +84,7 @@ var (
 // observeHome is the home directory the record lives under, or an error
 // saying it can't be found.
 func observeHome() (string, error) {
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	if home == "" {
 		return "", errors.New("can't find your home directory, where the session watcher's record lives")
 	}
@@ -407,7 +409,7 @@ var observeRunCmd = &cobra.Command{
 	// after taking the response file out of the environment, so the watcher
 	// gets none of the setup meant for commands that act on workspaces.
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		home := userHomeDir()
+		home := enginebase.HomeDir()
 		if home == "" {
 			return errors.New("can't find your home directory, where the session watcher keeps its record")
 		}
@@ -450,7 +452,7 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // observerConfig is the watcher's configuration without its runner: the
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
-// Transcript finds a session's transcript (transcriptPathFor); JobsDir
+// Transcript finds a session's transcript (sessionlist.TranscriptPathFor); JobsDir
 // and DaemonLog are the runner's files in Claude Code's config directory,
 // under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
@@ -472,7 +474,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 			// Not Deep: this runs for every session on every pass, so it
 			// never lists Claude Code's project folders. The watcher makes
 			// its own checks on the path it gets.
-			return transcriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
+			return sessionlist.TranscriptPathFor(sessiontranscript.Query{ClaudeDir: claudeconfig.Dir(home, os.Getenv), Instance: m.Instance, SessionID: m.SessionID})
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
@@ -862,12 +864,12 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 			return nil
 		}
 		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
-		env := livenessEnv(jobsDirFor(home), time.Now(), idleGraceWarning)
+		env := sessionlist.LivenessEnv(jobsDirFor(home), time.Now(), idleGraceWarning)
 		failure := observeListFailure(procs)
 		out := make(map[string]observe.TreeReading, len(queries))
 		for _, q := range queries {
 			r := removal.ReadLiveness(ctx, env, removal.LivenessUnit{
-				Agent:        observedAgent,
+				Agent:        sessionlist.ObservedAgent,
 				SessionID:    q.Session,
 				InstancePath: q.Instance,
 			}, procs)

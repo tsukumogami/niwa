@@ -18,8 +18,9 @@ import (
 // TestReapPathPrintsScrubUnitText covers: the pass, reap and its sweeps, the
 // removal gate, the on-reap command, the lock's kept line, the verdict
 // printers, the line writer that scrubs what niwa hands on, the hook's
-// teardown (realDestroyInstance) and the rest of the hook's file, and the
-// session record listing the worktree sweep reads. Paths are relative to
+// teardown (realDestroyInstance) and the rest of the hook's file, the idle
+// grace the sweeps read, and the session record listing the worktree sweep
+// reads. Paths are relative to
 // this package.
 var printScrubFiles = []string{
 	"pass.go",
@@ -33,6 +34,7 @@ var printScrubFiles = []string{
 	"reap_worktrees.go",
 	"scrub_writer.go",
 	"instance_from_hook.go",
+	filepath.Join("..", "sessionlist", "state.go"),
 	filepath.Join("..", "worktree", "session_lifecycle.go"),
 }
 
@@ -176,9 +178,9 @@ var printScrubAllow = []printAllow{
 		why:  "a constant name, and a key validReapKey checked holds only letters, digits, '_' and '-'",
 	},
 	{
-		file: "reap.go", fn: "reapIdleGrace", what: "the below-floor warning's floor",
+		file: "state.go", fn: "ReapIdleGrace", what: "the below-floor warning's floor",
 		args: []string{"floor"},
-		why:  "a time.Duration niwa sets, reapIdleGraceFloor; the given value is passed through removal.ScrubEvidence",
+		why:  "a time.Duration niwa sets, ReapIdleGraceFloor; the given value is passed through removal.ScrubEvidence",
 	},
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -55,7 +56,7 @@ func TestObserverJobsDirHonorsClaudeConfigDir(t *testing.T) {
 // TestClaudeRecordStoreHonorsClaudeConfigDir covers the capture path's record
 // store for Claude, which read only ~/.claude/jobs before niwa#791.
 func TestClaudeRecordStoreHonorsClaudeConfigDir(t *testing.T) {
-	spec, ok := dispatchLaunchSpec(agent.AgentClaude)
+	spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude)
 	if !ok {
 		t.Fatal("no launch spec for claude")
 	}

@@ -13,8 +13,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -590,22 +592,22 @@ func TestSessionReadsMovedTranscript(t *testing.T) {
 	f.writeTranscript(t, opening+transcriptTurn(at.Format(time.RFC3339Nano), "human", "reply"))
 	inst := filepath.Join(f.root, "inst-mode")
 	wt := filepath.Join(inst, ".niwa", "worktrees", "niwa-abcd1234")
-	p := moveTranscript(t, userHomeDir(), inst, wt, modeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
+	p := moveTranscript(t, enginebase.HomeDir(), inst, wt, modeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
 
 	doc, _ := f.facts(t, modeTestSession)
 	if want := (clidoc.Activity{State: clidoc.ActivityAt, At: at.Format(time.RFC3339)}); doc.Activity != want {
 		t.Errorf("activity = %+v, want %+v", doc.Activity, want)
 	}
-	if got := sessionTranscriptPath(userHomeDir(), inst, modeTestSession, ""); got != p {
-		t.Errorf("sessionTranscriptPath = %s, want %s", got, p)
+	if got := sessionlist.TranscriptPath(enginebase.HomeDir(), inst, modeTestSession, ""); got != p {
+		t.Errorf("TranscriptPath = %s, want %s", got, p)
 	}
 	// With nothing to find, readers get the root's path and report it
 	// missing themselves.
 	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sessionTranscriptPath(userHomeDir(), inst, modeTestSession, ""), sessionattach.TranscriptPath(userHomeDir(), inst, modeTestSession); got != want {
-		t.Errorf("sessionTranscriptPath = %s, want %s", got, want)
+	if got, want := sessionlist.TranscriptPath(enginebase.HomeDir(), inst, modeTestSession, ""), sessionattach.TranscriptPath(enginebase.HomeDir(), inst, modeTestSession); got != want {
+		t.Errorf("TranscriptPath = %s, want %s", got, want)
 	}
 }
 
@@ -616,8 +618,8 @@ func TestWakeReadsAMovedDialog(t *testing.T) {
 	t.Setenv("HOME", home)
 	inst := t.TempDir()
 	wt := filepath.Join(inst, ".niwa", "worktrees", "niwa-abcd1234")
-	writeTestFile(t, sessionattach.TranscriptPath(userHomeDir(), inst, wakeTestSession), "")
-	p := moveTranscript(t, userHomeDir(), inst, wt, wakeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
+	writeTestFile(t, sessionattach.TranscriptPath(enginebase.HomeDir(), inst, wakeTestSession), "")
+	p := moveTranscript(t, enginebase.HomeDir(), inst, wt, wakeTestSession, `{"type":"system","cwd":"`+wt+`"}`)
 
 	answer, read := readPendingCallsFunc, ""
 	readPendingCallsFunc = func(path string) ([]sources.PendingCall, error) {

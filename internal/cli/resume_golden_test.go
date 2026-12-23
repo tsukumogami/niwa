@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -202,9 +203,9 @@ func resumeGoldenCases() []resumeGoldenCase {
 			// so the transcript can't be checked.
 			name: "state-unknown", word: retaskStateUnknown,
 			before: func(t *testing.T, _ *resumeFixture) {
-				prev := userHomeDir
-				userHomeDir = func() string { return "" }
-				t.Cleanup(func() { userHomeDir = prev })
+				prev := enginebase.HomeDir
+				enginebase.HomeDir = func() string { return "" }
+				t.Cleanup(func() { enginebase.HomeDir = prev })
 			},
 		},
 		{

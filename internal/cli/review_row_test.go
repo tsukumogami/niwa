@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -524,9 +525,9 @@ func TestDeliveryReadBeforeTheWake(t *testing.T) {
 }
 
 // listReviewRows lists root's sessions and splits them by session role.
-func listReviewRows(t *testing.T, root string) (reviews, others []sessionListRow) {
+func listReviewRows(t *testing.T, root string) (reviews, others []sessionlist.Row) {
 	t.Helper()
-	rows, err := listWorkspaceSessions(root, time.Now(), idleGraceWarning)
+	rows, err := sessionlist.ListWorkspaceSessions(t.Context(), root, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -834,7 +835,7 @@ func TestSessionsReviewRowChecksRecordWords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := reviewRowRecord(t.TempDir())
 			tc.mutate(&rec)
-			row := reviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
+			row := sessionlist.ReviewSessionRow(t.TempDir(), rec, time.Now(), idleGraceWarning)
 			got := row.Review
 			if got.Request != tc.request || got.URL != tc.url {
 				t.Fatalf("request %q url %q, want %q %q", got.Request, got.URL, tc.request, tc.url)
@@ -885,7 +886,7 @@ func TestReviewDraftLookIsNoFollow(t *testing.T) {
 
 // TestListNameCell: a review's NAME cell is its request and title.
 func TestListNameCell(t *testing.T) {
-	r := sessionListRow{Review: &clidoc.Review{Request: "acme/widget#7", Title: "Fix the widget"}}
+	r := sessionlist.Row{Review: &clidoc.Review{Request: "acme/widget#7", Title: "Fix the widget"}}
 	if got := listNameCell(r); got != "acme/widget#7 Fix the widget" {
 		t.Fatalf("cell = %q", got)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -74,7 +75,7 @@ func sweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 			continue
 		}
 		rec := e.Record
-		if !workspace.ValidSessionID(rec.SessionID) || !validInstanceName(rec.InstanceName) {
+		if !workspace.ValidSessionID(rec.SessionID) || !enginebase.ValidInstanceName(rec.InstanceName) {
 			fmt.Fprintf(w, "niwa: warning: kept launch record %s: it does not name a valid session and instance\n",
 				removal.ScrubEvidence(path, 400))
 			continue
@@ -106,13 +107,6 @@ func sweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 		removed++
 	}
 	return removed
-}
-
-// validInstanceName reports whether name is one path component naming an
-// instance under the workspace root, so a record can't point the transcript
-// lookup anywhere else.
-func validInstanceName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
 }
 
 // dispatchPlace places niwa dispatch's caller for the launch record, so the

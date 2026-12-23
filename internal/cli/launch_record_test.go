@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -319,9 +320,9 @@ func TestReapLaunchRecords(t *testing.T) {
 
 func TestReapWorkspace_SweepsLaunchRecords(t *testing.T) {
 	root, home, rec := launchRecordFixture(t, time.Now().Add(-2*launchRecordGrace))
-	prevHome := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prevHome })
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prevHome })
 	prevStderr := reapStderr
 	reapStderr = &bytes.Buffer{}
 	t.Cleanup(func() { reapStderr = prevStderr })

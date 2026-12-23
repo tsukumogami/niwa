@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -183,7 +184,7 @@ func waitRefuse(command, word, format string, args ...any) error {
 // waitSessionEnv is the name of the variable that holds the calling session's
 // id, as the Claude agent's launch declaration names it.
 func waitSessionEnv() string {
-	if spec, ok := dispatchLaunchSpec(agent.AgentClaude); ok && spec.Lineage.ParentSessionEnv != "" {
+	if spec, ok := enginebase.DispatchLaunchSpec(agent.AgentClaude); ok && spec.Lineage.ParentSessionEnv != "" {
 		return spec.Lineage.ParentSessionEnv
 	}
 	return waitSessionEnvDefault

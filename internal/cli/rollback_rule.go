@@ -11,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -100,7 +102,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 		return keep("its instance can't be read: " + err.Error())
 	}
 
-	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
 	if removalSettingsInvalid(cfgErr) {
 		return keep("the workspace's removal settings are invalid")
 	}
@@ -133,7 +135,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	if !read {
 		return keep("its sessions' facts could not be read")
 	}
-	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	policy := removalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
@@ -224,7 +226,7 @@ func loadReviewHeads(workspaceRoot, instancePath string) ([]removal.ReviewHead, 
 	if err != nil {
 		return nil, reviewhead.ErrUnreadable.Error() + ": the instance's creation time can't be read: " + err.Error()
 	}
-	heads, err := reviewhead.Load(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created)
+	heads, err := reviewhead.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(instancePath), created)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -250,7 +252,7 @@ func recordReviewHead(workspaceRoot, instancePath, sha string) error {
 		return fmt.Errorf("recording the PR head for the removal rule: the instance's creation time can't be read: %w", err)
 	}
 	h := reviewhead.Head{Repo: watch.DefaultCloneRelDir, Commit: sha}
-	if err := reviewhead.Add(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created, h); err != nil {
+	if err := reviewhead.Add(enginebase.HomeDir(), workspaceRoot, filepath.Base(instancePath), created, h); err != nil {
 		return fmt.Errorf("recording the PR head for the removal rule: %w", err)
 	}
 	return nil

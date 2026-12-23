@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -256,7 +257,7 @@ var callerHasTerminal = func() bool { return callerplace.Terminal() || testhook.
 // spec, and the child's is returned.
 func callerLaunchSpec(child agentplan.LaunchSpec, getenv func(string) string) agentplan.LaunchSpec {
 	for _, ag := range agent.All() {
-		spec, ok := dispatchLaunchSpec(ag)
+		spec, ok := enginebase.DispatchLaunchSpec(ag)
 		if !ok {
 			continue
 		}
@@ -728,7 +729,7 @@ func composeResourceAttributes(settingsValue, envValue string, own []string) (st
 // worker keeps exactly the attributes it would have had without niwa.
 func composeDispatchLineage(warn io.Writer, spec agentplan.LaunchSpec, in lineageInputs) string {
 	own := lineageEntries(in, warn)
-	settingsValue, err := userSettingsAttributes(spec, userHomeDir(), os.Getenv)
+	settingsValue, err := userSettingsAttributes(spec, enginebase.HomeDir(), os.Getenv)
 	if err == nil {
 		var value string
 		value, err = composeResourceAttributes(settingsValue, os.Getenv("OTEL_RESOURCE_ATTRIBUTES"), own)

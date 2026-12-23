@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -63,13 +62,6 @@ func defaultReviewNeedKoto(_ context.Context, root string) (watch.KotoRunner, st
 		return runKotoFixed(ctx, bin, env, args...)
 	}
 	return run, scratch, func() { _ = os.RemoveAll(wf) }, nil
-}
-
-// hasReviewNeedFields reports whether rec holds any of the koto side of a
-// review's needs.
-func hasReviewNeedFields(rec watch.StagedRecord) bool {
-	return rec.KotoSession != "" || len(rec.Needs) > 0 || len(rec.WaitNames) > 0 || rec.WaitID != "" ||
-		rec.PendingRaise != nil || rec.LastAttempt != nil || rec.NeedNote != nil
 }
 
 // reviewNeedReapKey is the observed key a review's anchor is opened with:
@@ -529,33 +521,5 @@ func (r *needRun) working() string {
 		return watch.NeedOutcomeClearFailed
 	}
 	r.setWait(watch.KotoWait{})
-	return ""
-}
-
-// reviewNeedNoteText is what niwa sessions says about rec's need note, or ""
-// when it says nothing. A clear note says nothing while the wait it names is
-// still the one the pass last saw in effect: the answer's wake can still
-// come. A replace note shows though the shared wait is in effect.
-func reviewNeedNoteText(rec watch.StagedRecord) string {
-	n := rec.NeedNote
-	if n == nil || !watch.ValidNeedIdentity(n.Need) {
-		return ""
-	}
-	handle, ok := clidoc.Clean(rec.Handle)
-	if !ok || !watch.IsSafeHandle(handle) {
-		handle = "<handle>"
-	}
-	followUp := "To tell it sooner, include the answer in a follow-up: niwa retask -- " + handle + " <text>."
-	switch n.Cause {
-	case watch.NoteCauseReplace:
-		return "A person answered need " + n.Need + " before niwa withdrew it for a newer draft. " +
-			"The review hasn't been told of that answer; the wake after the new need is answered will carry it. " + followUp
-	case watch.NoteCauseClear:
-		if n.WaitID != "" && rec.WaitID == n.WaitID {
-			return ""
-		}
-		return "A person answered need " + n.Need + ", and the wait on it ended before the review was woken. " +
-			"The review hasn't been told of that answer, and no wake will carry it. Include the answer in a follow-up: niwa retask -- " + handle + " <text>."
-	}
 	return ""
 }

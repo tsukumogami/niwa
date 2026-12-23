@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -51,7 +53,7 @@ func readWakeKeptUp(ctx context.Context, v workerView) bool {
 	if err != nil {
 		return false
 	}
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	jobsDir := removal.RecordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if jobsDir == "" {
 		return false
@@ -78,7 +80,7 @@ func readWakeKeptUp(ctx context.Context, v workerView) bool {
 }
 
 // keptUpObserved is the listing and job state half of readWakeKeptUp.
-func keptUpObserved(obs workerObservation, js jobState) bool {
+func keptUpObserved(obs workerObservation, js sessionlist.JobState) bool {
 	if !obs.Listed || !obs.ShortIDMatches || obs.SharedShortID || !obs.LiveProcess {
 		return false
 	}

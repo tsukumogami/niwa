@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -53,7 +54,7 @@ func (a *passActor) newVerdictOverStep(stopped []stoppedUnit, deadline time.Time
 		s.stopped[filepath.Clean(u.InstancePath)] = u
 	}
 	if a.cfg != nil && a.cfg.Session.Over.Configured() && a.env != nil {
-		s.seam = newOverSeam(a.root, a.cfg.Session.Over, removal.NewLedgerStore(userHomeDir(), a.root), a.env)
+		s.seam = newOverSeam(a.root, a.cfg.Session.Over, removal.NewLedgerStore(enginebase.HomeDir(), a.root), a.env)
 		s.seam.deadline = deadline
 	}
 	return s

@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -579,11 +580,11 @@ func recordsMatch(sessionID, instance, agentName string) bool {
 	if err != nil {
 		return false
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok {
 		return false
 	}
-	root := removal.RecordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+	root := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
 	match, ambiguous, err := matchRecordByCwd(root, spec.Records, normalizePath(instance))
 	return err == nil && !ambiguous && match.ID == sessionID
 }
@@ -676,7 +677,7 @@ func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermissi
 	if err != nil {
 		return authority.LaunchPermission{}
 	}
-	spec, ok := dispatchLaunchSpec(ag)
+	spec, ok := enginebase.DispatchLaunchSpec(ag)
 	if !ok || !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
 		return authority.LaunchPermission{}
 	}

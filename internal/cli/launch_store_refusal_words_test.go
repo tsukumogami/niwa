@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -28,7 +29,7 @@ func TestARefusedLaunchStoreIsNamedNotReadAsABrokenHold(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := sessionHold(root, factsSession)
+	h := sessionlist.Hold(root, factsSession)
 	if h == nil || !h.Unreadable {
 		t.Fatalf("hold = %+v; want it marked unreadable", h)
 	}

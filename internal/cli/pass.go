@@ -15,7 +15,9 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -229,7 +231,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// ends the pass before anything is removed: the rule can't say what a
 	// unit holds without them. A configuration that can't be read at all is
 	// handed to the rule, which keeps every unit holding a clone.
-	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
+	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
 	if removalSettingsInvalid(cfgErr) {
 		res.SettingsInvalid = true
 		return res, nil
@@ -343,7 +345,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			kept = append(kept, u)
 		}
 		stopped = kept
-		ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
+		ledger := removal.NewLedgerStore(enginebase.HomeDir(), workspaceRoot)
 		// The units a pass reached longest ago go first, so a unit the
 		// deadline cuts off is first in line at the next pass.
 		orderByReached(ledger, stopped, func(u stoppedUnit) string { return u.InstancePath })
@@ -532,7 +534,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// The launch records go only once their transcripts have, which is
 	// independent of whether any instance went above: a record outlives its
 	// instance on purpose.
-	sweepLaunchRecords(workspaceRoot, userHomeDir(), reapStderr, now)
+	sweepLaunchRecords(workspaceRoot, enginebase.HomeDir(), reapStderr, now)
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -689,7 +691,7 @@ func reapTargetName(t reapTarget) string {
 // selection counts. A store that can't be read leaves the liveness
 // unreadable.
 func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.Time) (removal.Liveness, string) {
-	r := removal.ReadLiveness(context.Background(), livenessEnv(jobsDir, at, idleGraceWarning),
+	r := removal.ReadLiveness(context.Background(), sessionlist.LivenessEnv(jobsDir, at, idleGraceWarning),
 		removal.LivenessUnit{Agent: t.Agent, SessionID: t.SessionID, InstancePath: t.InstancePath}, nil)
 	if r.Liveness != removal.LivenessGone {
 		return r.Liveness, r.Reason
@@ -703,9 +705,9 @@ func rereadLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time.
 	}
 	named := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
 	switch v, reason := otherMappingsState(named, t.Mapping, jobsDir, t.InstancePath, at); v {
-	case sessionIsLive:
+	case sessionlist.IsLive:
 		return removal.LivenessLive, "another session mapped to the instance is still there"
-	case sessionIsUnreadable:
+	case sessionlist.IsUnreadable:
 		return removal.LivenessUnreadable, reason
 	}
 	return r.Liveness, r.Reason

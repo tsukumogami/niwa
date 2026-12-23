@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -74,7 +75,7 @@ func checkResetUncommitted(ctx context.Context, workspaceRoot, instanceDir strin
 		expected = append(expected, strings.TrimSuffix(name, "/"))
 	}
 
-	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	repos := env.ScanRepositories(ctx, instanceDir)
 	byRel := make(map[string]removal.ScanRepository, len(repos))

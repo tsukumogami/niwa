@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -84,23 +85,6 @@ var onReapStepBudget = 30 * time.Second
 // onReapShell is the shell the command runs under, by absolute path so the
 // PATH niwa runs with can't substitute another one.
 var onReapShell = "/bin/sh"
-
-// workspaceConfigPath is the workspace configuration niwa reads at dispatch
-// and at reap.
-func workspaceConfigPath(workspaceRoot string) string {
-	return filepath.Join(workspaceRoot, workspace.StateDir, workspace.WorkspaceConfigFile)
-}
-
-// loadWorkspaceConfig loads the workspace configuration under workspaceRoot.
-// A missing file returns an error that satisfies errors.Is(err,
-// fs.ErrNotExist), which a caller may read as "nothing declared".
-func loadWorkspaceConfig(workspaceRoot string) (*config.WorkspaceConfig, error) {
-	res, err := config.Load(workspaceConfigPath(workspaceRoot))
-	if err != nil {
-		return nil, err
-	}
-	return res.Config, nil
-}
 
 // reapKeyFor recomputes a session's reap key from its mapping: the reap key a
 // niwa watch review's mapping carries, else the dispatch id when the mapping
@@ -182,7 +166,7 @@ func (s *onReapStep) load() {
 		return
 	}
 	s.loaded = true
-	cfg, err := loadWorkspaceConfig(s.workspaceRoot)
+	cfg, err := sessionlist.LoadWorkspaceConfig(s.workspaceRoot)
 	switch {
 	case err == nil:
 		s.cfg = cfg.Session.OnReap
@@ -252,7 +236,7 @@ const (
 func (s *onReapStep) run(r removedSession) onReapOutcome {
 	s.load()
 	if s.cfgErr != nil {
-		s.warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap] from %s: %v", workspaceConfigPath(s.workspaceRoot), s.cfgErr))
+		s.warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap] from %s: %v", sessionlist.WorkspaceConfigPath(s.workspaceRoot), s.cfgErr))
 		return onReapNotStarted
 	}
 	command := strings.TrimSpace(s.cfg.Command)

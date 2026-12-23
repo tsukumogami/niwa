@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -20,7 +22,7 @@ import (
 // liveness reading that reap and the session watcher share. The names here
 // keep their old shape for this package's callers and tests, and resolve the
 // home directory and environment the way they always have: through
-// userHomeDir and os.Getenv, read on every call.
+// enginebase.HomeDir and os.Getenv, read on every call.
 //
 // Nothing in this file names an agent, and it must stay that way; the scan in
 // dispatch_layout_test.go is what enforces it.
@@ -105,31 +107,18 @@ func matchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string)
 // recordForInstance finds the record belonging to sessionID, confirming it was
 // started in the instance directory; see removal.RecordForInstance.
 func recordForInstance(r agentplan.SessionRecords, instancePath, sessionID string) (sessionRecord, bool) {
-	return removal.RecordForInstance(r, userHomeDir(), os.Getenv, instancePath, sessionID)
+	return removal.RecordForInstance(r, enginebase.HomeDir(), os.Getenv, instancePath, sessionID)
 }
 
 // instanceHasRecordedSession reports whether any agent niwa can launch has a
 // session record whose working directory is at or under instancePath; see
 // removal.InstanceHasRecordedSession.
 func instanceHasRecordedSession(instancePath string, now time.Time) (reason string, found bool) {
-	return removal.InstanceHasRecordedSession(userHomeDir(), os.Getenv, reapIdleGrace(idleGraceWarning), instancePath, now)
+	return removal.InstanceHasRecordedSession(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(idleGraceWarning), instancePath, now)
 }
 
 // normalizePath resolves symlinks then cleans path so two spellings of the same
 // directory compare equal; see removal.NormalizePath.
 func normalizePath(path string) string {
 	return removal.NormalizePath(path)
-}
-
-// livenessEnv is the liveness reading's environment as this package resolves
-// it: the given jobs directory, userHomeDir and os.Getenv read now, and the
-// reap's grace period, warn taking its warning.
-func livenessEnv(jobsDir string, now time.Time, warn *graceWarning) removal.LivenessEnv {
-	return removal.LivenessEnv{
-		JobsDir:   jobsDir,
-		Home:      userHomeDir(),
-		LookupEnv: os.Getenv,
-		IdleGrace: reapIdleGrace(warn),
-		Now:       now,
-	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -209,7 +210,7 @@ func TestResumedHookPruningIgnoresHOME(t *testing.T) {
 			resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
 			turn := resume.Add(3 * time.Second)
 			f.writeTranscript(t, resumedTurnTranscript(resume, turn))
-			home := userHomeDir()
+			home := enginebase.HomeDir()
 			resumedHookHomeDir = func() (string, error) { return home, nil }
 			t.Cleanup(func() { resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil } })
 			forged := t.TempDir()

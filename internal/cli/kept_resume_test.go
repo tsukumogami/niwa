@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/admission"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
@@ -47,7 +48,7 @@ func writeNamingKeep(t *testing.T, inst, rel string) {
 // inst in the workspace at root.
 func keptEntriesOf(t *testing.T, root, inst string) []string {
 	t.Helper()
-	dir := filepath.Join(hostdir.KeptFilesDir(userHomeDir(), root), filepath.Base(inst))
+	dir := filepath.Join(hostdir.KeptFilesDir(enginebase.HomeDir(), root), filepath.Base(inst))
 	names, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/secret"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -82,7 +83,7 @@ func useHookStubVault(t *testing.T) {
 // root, two of which the tests list.
 func appendHookSecretDecls(t *testing.T, root string) {
 	t.Helper()
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)
 func TestOnReap_UnresolvedSecretWarnsAndRuns(t *testing.T) {
 	useHookStubVault(t)
 	root := setupHookWorkspace(t, true)
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +273,7 @@ secrets = ["STORE_ACCESS_KEY"]`)
 func TestOnReap_MultiLineSecretNeverInOutput(t *testing.T) {
 	useHookStubVault(t)
 	root := setupHookWorkspace(t, true)
-	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(sessionlist.WorkspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}

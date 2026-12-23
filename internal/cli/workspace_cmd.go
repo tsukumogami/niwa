@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,7 +17,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/filelock"
+	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -104,86 +104,6 @@ document on a refusal.`,
 	return cmd
 }
 
-// workspaceRefusal is a refusal from workspace list or workspace check: its
-// reason word, niwa-written detail, and for not-workspace-root the root of
-// the workspace the folder is inside.
-type workspaceRefusal struct {
-	reason string
-	detail string
-	root   string
-}
-
-func (e *workspaceRefusal) Error() string { return "niwa: error: " + e.detail }
-
-// RefusalReason is the word emitRefusalIfJSON puts in the document.
-func (e *workspaceRefusal) RefusalReason() string { return e.reason }
-
-// RefusalRoot is the document's root member; empty for every reason but
-// not-workspace-root.
-func (e *workspaceRefusal) RefusalRoot() string { return e.root }
-
-func workspaceRefuse(reason, format string, args ...any) error {
-	return &workspaceRefusal{reason: reason, detail: fmt.Sprintf(format, args...)}
-}
-
-// loadRegistry reads niwa's global config. A missing file is an empty
-// registry. A file that can't be read, or a home directory that can't be
-// found, refuses global-config-unreadable; one that doesn't parse refuses
-// global-config-invalid. The class comes from the error's type, never its
-// text.
-func loadRegistry() (*config.GlobalConfig, error) {
-	path, err := config.GlobalConfigPath()
-	if err != nil {
-		return nil, workspaceRefuse(clidoc.ReasonGlobalConfigUnreadable, "can't find niwa's global config: %v", err)
-	}
-	gc, err := config.LoadGlobalConfigFrom(path)
-	if err != nil {
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			return nil, workspaceRefuse(clidoc.ReasonGlobalConfigUnreadable, "can't read niwa's global config: %v", err)
-		}
-		return nil, workspaceRefuse(clidoc.ReasonGlobalConfigInvalid, "niwa's global config doesn't parse: %v", err)
-	}
-	return gc, nil
-}
-
-// registryRoot is one workspace root the registry binds, with every
-// registered name bound to it.
-type registryRoot struct {
-	// Root is the root after filelock.CanonicalPath.
-	Root string
-	// Names are the registered names whose entry resolves to Root, sorted.
-	Names []string
-}
-
-// groupRegistryRoots walks the registry and binds every registered name to
-// its canonical root, so a root registered under two names, or under a path
-// through a symlink, is one entry with both names. The entries are ordered by
-// root. A name whose entry has no absolute root names no root and is left out.
-func groupRegistryRoots(gc *config.GlobalConfig) []registryRoot {
-	byRoot := map[string]*registryRoot{}
-	for _, name := range gc.RegisteredNames() {
-		e := gc.LookupWorkspace(name)
-		if e == nil || !filepath.IsAbs(e.Root) {
-			continue
-		}
-		root := filelock.CanonicalPath(e.Root)
-		g, ok := byRoot[root]
-		if !ok {
-			g = &registryRoot{Root: root}
-			byRoot[root] = g
-		}
-		// RegisteredNames is sorted, so Names stays sorted.
-		g.Names = append(g.Names, name)
-	}
-	out := make([]registryRoot, 0, len(byRoot))
-	for _, g := range byRoot {
-		out = append(out, *g)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Root < out[j].Root })
-	return out
-}
-
 // workspaceListDoc is the niwa.workspace.list/v1 document.
 type workspaceListDoc struct {
 	Schema     string             `json:"schema"`
@@ -247,8 +167,8 @@ func listWorkspaceRows(gc *config.GlobalConfig) []workspaceListRow {
 		counts workspaceCounts
 	}
 	byName := map[string]rootResult{}
-	for _, g := range groupRegistryRoots(gc) {
-		r := rootResult{state: probeWorkspaceRoot(g.Root)}
+	for _, g := range enginebase.GroupRegistryRoots(gc) {
+		r := rootResult{state: sessionlist.ProbeWorkspaceRoot(g.Root)}
 		if r.state == clidoc.RowOK {
 			c, ok := countWorkspace(g.Root)
 			if ok {
@@ -302,7 +222,7 @@ func workspaceListCommand(out io.Writer, jsonOut bool, args []string) error {
 	if len(args) > 0 {
 		return &usageRefusal{err: usageError("niwa: error: %s takes no arguments, got %d", verbWorkspaceList, len(args))}
 	}
-	gc, err := loadRegistry()
+	gc, err := enginebase.LoadRegistry()
 	if err != nil {
 		return err
 	}
@@ -403,20 +323,20 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	info, err := os.Stat(abs)
 	switch {
 	case err == nil && !info.IsDir():
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonFolderMissing, "%s isn't a directory", folder)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonFolderMissing, "%s isn't a directory", folder)
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonFolderMissing, "%s doesn't exist", folder)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonFolderMissing, "%s doesn't exist", folder)
 	case err != nil:
 		return workspaceCheckDoc{}, fmt.Errorf("niwa: error: can't read %s: %v", folder, err)
 	}
 
-	switch probeWorkspaceRoot(abs) {
+	switch sessionlist.ProbeWorkspaceRoot(abs) {
 	case clidoc.RowOK:
 	case clidoc.RowMidRefresh:
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonMidRefresh,
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonMidRefresh,
 			"%s was left partway through a configuration refresh: it holds %s%s but no %s", folder, config.ConfigDir, config.PrevSuffix, config.ConfigDir)
 	case clidoc.RowRootUnreadable:
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration in %s", folder)
 	default:
 		return workspaceCheckDoc{}, refuseNotARoot(folder, abs)
 	}
@@ -424,17 +344,17 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 	root := workspace.CanonicalPath(abs)
 	data, err := os.ReadFile(filepath.Join(abs, config.ConfigDir, config.ConfigFile))
 	if err != nil {
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration: %v", err)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigUnreadable, "can't read the workspace configuration: %v", err)
 	}
 	// A syntax-only decode first, so broken TOML and a well-formed file that
 	// fails niwa's checks get their own words without matching error text.
 	var generic map[string]any
 	if err := toml.Unmarshal(data, &generic); err != nil {
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigSyntax, "the workspace configuration isn't valid TOML: %v", err)
 	}
 	parsed, err := config.Parse(data)
 	if err != nil {
-		return workspaceCheckDoc{}, workspaceRefuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", err)
+		return workspaceCheckDoc{}, enginebase.Refuse(clidoc.ReasonConfigInvalid, "the workspace configuration fails niwa's checks: %v", err)
 	}
 
 	doc := workspaceCheckDoc{Schema: clidoc.KindWorkspaceCheck, Warnings: []string{}}
@@ -445,12 +365,12 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 			doc.Warnings = append(doc.Warnings, cleaned)
 		}
 	}
-	gc, err := loadRegistry()
+	gc, err := enginebase.LoadRegistry()
 	if err != nil {
-		var wr *workspaceRefusal
+		var wr *enginebase.Refusal
 		detail := err.Error()
 		if errors.As(err, &wr) {
-			detail = wr.detail
+			detail = wr.Detail
 		}
 		if cleaned, ok := clidoc.Clean(detail); ok {
 			detail = cleaned
@@ -461,7 +381,7 @@ func checkWorkspaceFolder(folder string) (workspaceCheckDoc, error) {
 		return doc, nil
 	}
 	names := []string{}
-	for _, g := range groupRegistryRoots(gc) {
+	for _, g := range enginebase.GroupRegistryRoots(gc) {
 		if g.Root != root {
 			continue
 		}
@@ -484,13 +404,13 @@ func refuseNotARoot(folder, abs string) error {
 		return err
 	}
 	if root == "" {
-		return workspaceRefuse(clidoc.ReasonNotInWorkspace, "%s isn't in a niwa workspace", folder)
+		return enginebase.Refuse(clidoc.ReasonNotInWorkspace, "%s isn't in a niwa workspace", folder)
 	}
 	canonical := workspace.CanonicalPath(root)
-	return &workspaceRefusal{
-		reason: clidoc.ReasonNotWorkspaceRoot,
-		detail: fmt.Sprintf("%s is inside the workspace at %s but isn't its root", folder, canonical),
-		root:   canonical,
+	return &enginebase.Refusal{
+		Reason: clidoc.ReasonNotWorkspaceRoot,
+		Detail: fmt.Sprintf("%s is inside the workspace at %s but isn't its root", folder, canonical),
+		Root:   canonical,
 	}
 }
 
@@ -514,11 +434,11 @@ func enclosingWorkspaceRoot(dir string) (string, error) {
 			dir = filepath.Dir(dir)
 			continue
 		}
-		if present, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
+		if present, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
 			return dir, nil
 		}
-		if prev, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile)); prev {
-			return "", workspaceRefuse(clidoc.ReasonMidRefresh,
+		if prev, _ := sessionlist.ProbeConfigFile(filepath.Join(dir, config.ConfigDir+config.PrevSuffix, config.ConfigFile)); prev {
+			return "", enginebase.Refuse(clidoc.ReasonMidRefresh,
 				"the workspace at %s, which holds this folder, was left partway through a configuration refresh", dir)
 		}
 		parent := filepath.Dir(dir)

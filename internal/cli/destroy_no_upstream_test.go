@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -37,12 +38,12 @@ func noUpstreamFixtureAt(t *testing.T, wtRel string) (inst, repo, wt string) {
 	inst = filepath.Join(root, "alpha")
 
 	home := canonicalTempDir(t)
-	prevHome, prevEnv := userHomeDir, newRemovalEnv
-	userHomeDir = func() string { return home }
+	prevHome, prevEnv := enginebase.HomeDir, newRemovalEnv
+	enginebase.HomeDir = func() string { return home }
 	newRemovalEnv = func(r, _, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { userHomeDir, newRemovalEnv = prevHome, prevEnv })
+	t.Cleanup(func() { enginebase.HomeDir, newRemovalEnv = prevHome, prevEnv })
 
 	bare := filepath.Join(canonicalTempDir(t), "myrepo.git")
 	gitRunForCLITest(t, root, "init", "-q", "--bare", "--initial-branch=main", bare)
@@ -168,7 +169,7 @@ func TestRunDestroy_RefusalMarksFilesOnlyTheUsersIgnoreHides(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", "")
 			inst, _, wt := noUpstreamFixture(t)
-			tc.setup(t, userHomeDir())
+			tc.setup(t, enginebase.HomeDir())
 			writeFileForCLITest(t, filepath.Join(wt, "notes.local"), "scratch\n")
 			writeFileForCLITest(t, filepath.Join(wt, "seen.txt"), "visible\n")
 

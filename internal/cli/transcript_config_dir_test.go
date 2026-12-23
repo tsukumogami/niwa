@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
 // The readers below name a session's transcript through
@@ -20,14 +22,14 @@ const transcriptTestSession = "11111111-2222-3333-4444-555555555555"
 
 // transcriptDirs gives the fixture home and the directory Claude Code would
 // write transcripts under, with CLAUDE_CONFIG_DIR set to a fixture directory
-// when set is true and cleared otherwise. userHomeDir answers the fixture
+// when set is true and cleared otherwise. enginebase.HomeDir answers the fixture
 // home for the test's length.
 func transcriptDirs(t *testing.T, set bool) (home, claudeDir string) {
 	t.Helper()
 	home = t.TempDir()
-	prev := userHomeDir
-	userHomeDir = func() string { return home }
-	t.Cleanup(func() { userHomeDir = prev })
+	prev := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return home }
+	t.Cleanup(func() { enginebase.HomeDir = prev })
 	if set {
 		config := filepath.Join(t.TempDir(), "claude-config")
 		t.Setenv("CLAUDE_CONFIG_DIR", config)
@@ -97,12 +99,12 @@ func TestActivityTranscriptHonorsClaudeConfigDir(t *testing.T) {
 	forConfigDir(t, func(t *testing.T, set bool) {
 		_, claudeDir := transcriptDirs(t, set)
 		instance := filepath.Join(t.TempDir(), "inst-1")
-		c := sessionCandidate{SessionID: transcriptTestSession, InstancePath: instance}
-		if _, ok := scanSessionTranscript(c); ok {
+		c := sessionlist.Candidate{SessionID: transcriptTestSession, InstancePath: instance}
+		if _, ok := sessionlist.ScanSessionTranscript(c); ok {
 			t.Fatal("no transcript anywhere: want no scan")
 		}
 		writeTranscriptUnder(t, claudeDir, instance)
-		if _, ok := scanSessionTranscript(c); !ok {
+		if _, ok := sessionlist.ScanSessionTranscript(c); !ok {
 			t.Errorf("transcript under %s wasn't scanned", claudeDir)
 		}
 	})

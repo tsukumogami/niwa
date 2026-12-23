@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -236,7 +237,7 @@ func newClaudeCalls(root string) *claudeCalls {
 // root, both already resolved for the pass, which closes the environment
 // itself.
 func passClaudeCalls(env *removal.Env, jobsRoot string) *claudeCalls {
-	cc := &claudeCalls{env: env, home: userHomeDir(), jobsRoot: jobsRoot}
+	cc := &claudeCalls{env: env, home: enginebase.HomeDir(), jobsRoot: jobsRoot}
 	cc.envOnce.Do(func() {})
 	return cc
 }

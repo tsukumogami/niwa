@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -131,16 +132,16 @@ func TestWakePassHoldsAKeptUpSession(t *testing.T) {
 // keptUpObserved requires a turn that is over and every in-flight kind a
 // background shell or Monitor.
 func TestKeptUpObserved(t *testing.T) {
-	good := func() (workerObservation, jobState) {
+	good := func() (workerObservation, sessionlist.JobState) {
 		obs := workerObservation{Listed: true, ShortIDMatches: true, LiveProcess: true, JobStateKind: jobStateReadable}
 		obs.Row.Status = "busy"
 		obs.JobActivity.Readable = true
 		obs.JobActivity.Tempo = "idle"
-		js := jobState{InFlight: jobstate.InFlight{Tasks: 1, Kinds: []string{"local_bash"}, NothingQueued: true}}
+		js := sessionlist.JobState{InFlight: jobstate.InFlight{Tasks: 1, Kinds: []string{"local_bash"}, NothingQueued: true}}
 		return obs, js
 	}
 	type ob = workerObservation
-	type st = jobState
+	type st = sessionlist.JobState
 	cases := map[string]struct {
 		edit func(*ob, *st)
 		want bool

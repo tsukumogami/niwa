@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -181,7 +182,7 @@ func jobDirProblem(root, instance string, s claudeSessionRow) (dir, problem stri
 // session and the directory. It reads the job directory and changes nothing
 // in it.
 func judgeListedJobDir(root, instance string, s claudeSessionRow, jobDir string) []removal.Check {
-	env := newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	j := doomedJobDir{session: s, dir: jobDir}
 	checks := judgeJobDirsAlone(context.Background(), env, root, instance, []doomedJobDir{j}).Checks

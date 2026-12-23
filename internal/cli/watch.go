@@ -20,12 +20,14 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/claudetrust"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/sandboxbin"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -1078,7 +1080,7 @@ func recordJobActivity(jobsDir string, rec watch.StagedRecord) watch.JobActivity
 // when there are none: every task in flight is an armed self-wake. With no
 // kinds listed, each task counts as non-cron, so a missing or unreadable kinds
 // fails closed to busy.
-func jobActivityFromState(js jobState) watch.JobActivity {
+func jobActivityFromState(js sessionlist.JobState) watch.JobActivity {
 	tasks := js.InFlight.Tasks
 	nonCron, cronOnly := tasks, false
 	if tasks > 0 && len(js.InFlight.Kinds) > 0 {
@@ -1109,7 +1111,7 @@ func jobActivityFromState(js jobState) watch.JobActivity {
 // non-fatal degrade (the record saves without ids and that PR stays Defer).
 func captureReviewSession(instancePath string) (sessionID, shortID string) {
 	records := claudeLaunchSpec().Records
-	sid, short, err := watchCapture(records, removal.RecordStoreRoot(records, userHomeDir(), os.Getenv), instancePath, watchCaptureTimeout, nil, 0)
+	sid, short, err := watchCapture(records, removal.RecordStoreRoot(records, enginebase.HomeDir(), os.Getenv), instancePath, watchCaptureTimeout, nil, 0)
 	if err != nil {
 		return "", ""
 	}

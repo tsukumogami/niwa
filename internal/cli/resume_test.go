@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -100,14 +101,14 @@ func newResumeFixture(t *testing.T, extraTOML string) *resumeFixture {
 	t.Setenv("NIWA_REAP_KEY", "")
 	f.trust = filepath.Join(claudeConfig, ".claude.json")
 
-	prevHome := userHomeDir
-	userHomeDir = func() string { return f.home }
+	prevHome := enginebase.HomeDir
+	enginebase.HomeDir = func() string { return f.home }
 	prevList := listClaudeSessionsFunc
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return f.sessions, f.listErr }
 	prevTimeout := resumeCaptureTimeout
 	resumeCaptureTimeout = 2 * time.Second
 	t.Cleanup(func() {
-		userHomeDir = prevHome
+		enginebase.HomeDir = prevHome
 		listClaudeSessionsFunc = prevList
 		resumeCaptureTimeout = prevTimeout
 	})

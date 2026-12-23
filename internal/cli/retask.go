@@ -22,10 +22,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -226,7 +228,7 @@ type retaskDoc struct {
 // none), each field cleaned and format-checked as stop's are, and left out
 // when unknown.
 func retaskSessionIdentity(v workerView) clidoc.Session {
-	c := sessionCandidate{
+	c := sessionlist.Candidate{
 		SessionID:     v.SessionID,
 		ShortID:       v.ShortID,
 		InstanceName:  filepath.Base(v.InstancePath),
@@ -245,7 +247,7 @@ func retaskSessionIdentity(v workerView) clidoc.Session {
 		c.InstanceName = v.Mapping.InstanceName
 		c.Agent = v.Mapping.Agent
 	}
-	return sessionIdentity(c)
+	return sessionlist.Identity(c)
 }
 
 // The state words. Every retask refusal carries exactly one, right after the
@@ -424,7 +426,7 @@ const (
 // whatever its hooks decided, before it stops a live waiting session. A var
 // so a test can answer it.
 var wakeStopArmed = func() bool {
-	_, err := observe.ReadArmed(userHomeDir())
+	_, err := observe.ReadArmed(enginebase.HomeDir())
 	return err == nil
 }
 
@@ -1495,7 +1497,7 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 		return r.refuse(retaskInstanceGone, "instance %s is gone, and retask never restores one; niwa resume %s <prompt> restores it and brings the worker back",
 			v.InstancePath, shellToken(r.target))
 	}
-	home := userHomeDir()
+	home := enginebase.HomeDir()
 	// The job entries are where the agent declares its session records.
 	r.jobsDir = removal.RecordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if r.jobsDir == "" {
@@ -1524,7 +1526,7 @@ func (r *retaskRun) useTranscript(found sessiontranscript.Found) (retaskResult, 
 // moved it to a worktree's folder since the last look.
 func (r *retaskRun) relocateTranscript() (retaskResult, error) {
 	v := r.v
-	found, err := findWorkerTranscript(verbRetask, r.target, userHomeDir(), v.InstancePath, v.running(), v.SessionID)
+	found, err := findWorkerTranscript(verbRetask, r.target, enginebase.HomeDir(), v.InstancePath, v.running(), v.SessionID)
 	if err != nil {
 		var wr *workerRefusal
 		if errors.As(err, &wr) {

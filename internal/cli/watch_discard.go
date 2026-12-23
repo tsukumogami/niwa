@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -507,7 +508,7 @@ func discardPathRefusal(root string, rec watch.StagedRecord, instances map[strin
 		return ""
 	}
 	inst := filepath.Clean(rec.InstancePath)
-	if _, err := os.Lstat(inst); errors.Is(err, fs.ErrNotExist) && validInstanceName(filepath.Base(inst)) &&
+	if _, err := os.Lstat(inst); errors.Is(err, fs.ErrNotExist) && enginebase.ValidInstanceName(filepath.Base(inst)) &&
 		workspace.CanonicalPath(filepath.Dir(inst)) == workspace.CanonicalPath(root) {
 		return ""
 	}

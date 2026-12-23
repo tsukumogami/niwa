@@ -3716,7 +3716,7 @@ root, and the root config installs again.
   SessionStart hook use, still reads a missing entry, one that won't decode and one that
   names another session alike as not live, and `instanceHasLiveJob` skips an
   entry that won't decode, so it spares nothing on that entry's account; the
-  removal rule's own checks still run after it. `jobEntryGone`, the worktree sweep's read, does fail toward
+  removal rule's own checks still run after it. `JobEntryGone`, the worktree sweep's read, does fail toward
   keeping: an unset or unreadable jobs directory, or an entry that won't
   decode, is never gone.
 - `niwa reap` doesn't remove through `niwa destroy --force`: each unit goes

@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
@@ -574,7 +575,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		// walk keeps, gets no further git call and is listed as loss naming
 		// the key or the walk's reason, and every submodule and nested
 		// repository is read with its own status.
-		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+		scanEnv := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 		defer scanEnv.Close()
 		// A forced destroy runs the whole scan under one deadline: a git
 		// call that hangs (a held lock, a stuck filesystem, a remote that
@@ -591,7 +592,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		var releases release.Set
 		if c, err := removal.InstanceCreated(instanceDir); err == nil {
 			created = c
-			releases = release.Load(userHomeDir(), workspaceRoot, filepath.Base(instanceDir), created)
+			releases = release.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(instanceDir), created)
 		}
 		res := runDestroyScan(scanCtx, scanEnv, workspaceRoot, instanceDir, worktrees, releases, force)
 		judging := res.judging
@@ -939,7 +940,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		cc := newClaudeCalls(workspaceRoot)
 		defer cc.close()
 		ctx := withClaudeCalls(context.Background(), cc)
-		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+		scanEnv := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 		defer scanEnv.Close()
 		if err := judgment.holdUnlisted(ctx, scanEnv, unlisted); err != nil {
 			return err
@@ -1097,7 +1098,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// and the configuration check on every repository the walk finds, a
 	// flagged one getting no further git call and being listed as loss naming
 	// the key.
-	scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+	scanEnv := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer scanEnv.Close()
 
 	// Each instance's linked worktrees are found before the scan, so its walk
@@ -1121,7 +1122,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		// release, so the scan lists what it finds.
 		if c, err := removal.InstanceCreated(inst); err == nil {
 			created[inst] = c
-			relSets[inst] = release.Load(userHomeDir(), workspaceRoot, filepath.Base(inst), c)
+			relSets[inst] = release.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(inst), c)
 		}
 	}
 	walk := func(ctx context.Context, dir string) []workspace.WalkedRepository {

@@ -4,7 +4,9 @@ import (
 	"path/filepath"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -31,12 +33,12 @@ func cleanupReviewRefusal(root, target string) error {
 	}
 	canonRoot := workspace.CanonicalPath(root)
 	var paths []string
-	if validInstanceName(target) {
+	if enginebase.ValidInstanceName(target) {
 		paths = append(paths, filepath.Join(canonRoot, target))
 	} else if filepath.IsAbs(target) {
 		paths = append(paths, filepath.Join(workspace.CanonicalPath(filepath.Dir(filepath.Clean(target))), filepath.Base(target)))
 	}
-	candidates := joinSessionCandidates(canonRoot, mappings, nil)
+	candidates := sessionlist.JoinCandidates(canonRoot, mappings, nil)
 	for _, i := range matchSessionCandidates(canonRoot, candidates, target) {
 		if p := candidates[i].InstancePath; p != "" {
 			paths = append(paths, p)

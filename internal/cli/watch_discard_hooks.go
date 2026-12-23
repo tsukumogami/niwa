@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -110,7 +111,7 @@ func resolvedOr(p string) string {
 // review, with the process environment the removal rule takes its own
 // listing through, printing a line for each process it didn't wait out.
 func (d *discarder) waitDiscardedSessionHooks(label, handle, instance string, ids []string) {
-	env := newRemovalEnv(d.root, userHomeDir(), os.Getenv("PATH"))
+	env := newRemovalEnv(d.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	for _, note := range waitSessionProcesses(d.ctx, env, instance, ids) {
 		fmt.Fprintf(d.out, "niwa watch: %s (handle %s): %s\n", label, handle, note)
