@@ -2,12 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -115,13 +119,15 @@ func TestRetaskStopsThenRefusesWhenTheJobAndAnotherProgramBothRun(t *testing.T) 
 	}
 }
 
-// With the other program's row first, the listing and the job state disagree
-// and retask refuses before it stops anything.
+// With the other program's row first, retask gives the same word, before it
+// stops anything.
 func TestRetaskLeavesARunningJobAloneWhenAnotherProgramIsListedFirst(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
 	openElsewhere(t, resumeTestSessionID, rf.instancePath(), true)
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-	assertRefusal(t, err, resumeTestInstance, retaskStateUnknown)
+	if msg := assertRefusal(t, err, resumeTestInstance, retaskOpenElsewhere); !strings.Contains(msg, "niwa didn't stop the session's background job") {
+		t.Errorf("refusal %q doesn't say the job was left running", msg)
+	}
 	rf.assertNoAction(t)
 }
 
@@ -273,6 +279,122 @@ func TestWakePassLeavesAWaitOpenElsewhereUnspent(t *testing.T) {
 		closeIt()
 		f.pass(t)
 		f.assertDelivered(t)
+	})
+}
+
+// The wake pass refuses a live idle session another program also has open
+// before it stops the job: the wait stays unspent and unheld, stops stay
+// allowed on the host, and the wake goes out once the session is closed there.
+func TestWakePassDoesNotStopAnIdleSessionOpenElsewhere(t *testing.T) {
+	bothRowOrders(t, func(t *testing.T, otherFirst bool) {
+		rf := newRetaskFixture(t, nil)
+		rf.writeTranscriptLines(t, tTurn("user", "u-1", "first task"), tTurn("assistant", "a-1", "done"))
+		rf.setJobFields(t, map[string]any{"inFlight": map[string]any{"tasks": 0, "queued": 0}})
+		p := newIdleWakePass(t, rf)
+		closeIt := openElsewhere(t, resumeTestSessionID, rf.instancePath(), otherFirst)
+		for range 2 {
+			if out := p.deliver(t); !strings.Contains(out, "not woken for wait w-1: "+retaskOpenElsewhere) {
+				t.Errorf("pass output = %q, want not woken with open-elsewhere", out)
+			}
+		}
+		if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops+rms+wakes != 0 {
+			t.Fatalf("%d stops, %d removals and %d wakes, want none", stops, rms, wakes)
+		}
+		if rec, err := wake.ReadRecord(rf.home, resumeTestSessionID); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("wake record = %+v, %v; want none", rec, err)
+		}
+		if got := logEvents(t, rf.home); !slices.Equal(got, []string{"refused:" + retaskOpenElsewhere}) {
+			t.Errorf("wake log = %q, want one refused line", got)
+		}
+		if _, on, allowed, block := wakeStopIdleAllowed(rf.home); !on || !allowed || block != nil {
+			t.Errorf("switch on %v, stops allowed %v, block %+v; want stops still allowed", on, allowed, block)
+		}
+
+		closeIt()
+		if out := p.deliver(t); !strings.Contains(out, "stopped and woken for wait w-1") {
+			t.Errorf("pass output after the close = %q, want it stopped and woken", out)
+		}
+		if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != 1 || rms != 0 || wakes != 1 {
+			t.Errorf("%d stops, %d removals and %d wakes, want one stop and one wake", stops, rms, wakes)
+		}
+		if rec, err := wake.ReadRecord(rf.home, resumeTestSessionID); err != nil || rec.State != wake.StateDelivered {
+			t.Errorf("wake record = %+v, %v; want delivered", rec, err)
+		}
+	})
+}
+
+// idleWakePass delivers rf's worker its met wait as a pass does, through the
+// real core, switch and stops block.
+type idleWakePass struct {
+	rf *retaskFixture
+	v  workerView
+}
+
+func newIdleWakePass(t *testing.T, rf *retaskFixture) *idleWakePass {
+	t.Helper()
+	registerAnswerWorkspace(t, rf.home, "rs", rf.root)
+	script := filepath.Join(rf.root, ".niwa", "answers", "waits.sh")
+	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat >/dev/null\necho '"+waitsTestDoc(resumeTestSessionID)+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(rf.root, ".niwa", "workspace.toml")
+	body, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, append(body, "\n"+answersTable("waits", ".niwa/answers/waits.sh")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	by := wake.OnBy{User: "pat", Principal: "pat@example.com", Attribution: attribution.Attribution{Kind: attribution.Person, Evidence: "test"}}
+	if _, err := wake.TurnOn(rf.home, by, nil, time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	oldPerson, oldOver, oldPurpose, oldAttached := wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose, wakeAttachedFunc
+	t.Cleanup(func() {
+		wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose, wakeAttachedFunc = oldPerson, oldOver, oldPurpose, oldAttached
+	})
+	wakePersonTurn = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
+	wakeUnitOver = func(workerSnapshot, time.Time) bool { return false }
+	wakeStoppedOnPurpose = func(workerSnapshot) (bool, error) { return false, nil }
+	wakeAttachedFunc = func(workerView, workerSnapshot) attachRead { return attachRead{} }
+	return &idleWakePass{rf: rf, v: observeView(t, rf)}
+}
+
+func (p *idleWakePass) deliver(t *testing.T) string {
+	t.Helper()
+	var out strings.Builder
+	gate := newAnswerGate(p.rf.home, wakePassBudget)
+	checks := newWakeChecks(p.rf.home, gate, &out, &out)
+	c := wakeCandidate{Root: p.rf.root, SessionID: resumeTestSessionID, Instance: p.v.InstancePath}
+	d, ok := readWake(context.Background(), p.rf.home, gate, checks, c, &out)
+	if !ok {
+		t.Fatalf("the wake isn't due:\n%s", out.String())
+	}
+	deliverWake(context.Background(), p.rf.home, checks, &wakeSlots{left: 1}, d, &out)
+	return out.String()
+}
+
+// The observer stops nothing while another program has the session open
+// beside its running job, and unsticks it once it is closed there.
+func TestObserverDoesNotStopARunningSessionOpenElsewhere(t *testing.T) {
+	bothRowOrders(t, func(t *testing.T, otherFirst bool) {
+		rf := newRetaskFixture(t, permissionPrompt)
+		rf.writeTranscriptLines(t, promptLines()...)
+		closeIt := openElsewhere(t, resumeTestSessionID, rf.instancePath(), otherFirst)
+		res, err := retaskCore(context.Background(), observeView(t, rf), observeCaller())
+		if got := unstickResult(res, err); got.State != retaskOpenElsewhere || got.Stopped || got.Sent {
+			t.Fatalf("result = %+v, want open-elsewhere with nothing stopped or sent", got)
+		}
+		rf.assertNoAction(t)
+
+		closeIt()
+		res, err = retaskCore(context.Background(), observeView(t, rf), observeCaller())
+		if err != nil || res.Outcome != retaskDelivered || !res.Stopped {
+			t.Fatalf("core = %+v, %v; want it stopped and woken", res, err)
+		}
 	})
 }
 

@@ -1845,6 +1845,15 @@ retask's checks of the transcript, the hooks and the trust pass; and all of
 it reads the same again under the instance lock right before the stop. A
 dispatch prompt isn't a person's turn, so it starts no quiet period.
 
+A session another program has open beside its running job isn't stopped
+either: the pass refuses it before the stop (`open-elsewhere`), the wait isn't
+spent, and a pass after the session is closed there wakes it. An armed
+observer refuses it the same way. A wait held back like this shows only in
+`niwa wake status` and the wake log: it's logged once and alerts nobody, so it
+can stay unsent for as long as the other program is open. If the other program
+opens the session between that check and the stop, the stop counts as
+unconfirmed, as below, and `niwa wake on` frees it.
+
 A session with a terminal attached is never stopped. The pass stops a live
 idle session only when no `claude attach <handle>` process for it is
 running and Claude Code's status record for its process

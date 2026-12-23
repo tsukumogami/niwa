@@ -133,7 +133,7 @@ differ from the launch record, a current permission policy stricter than the
 recorded mode, another session rooted in the instance, and another niwa
 command acting on the instance. Every refusal names one stable state word.
 
-A stopped worker that another program has open is refused as open-elsewhere:
+A worker that another program has open is refused as open-elsewhere:
 Claude Code would answer the wake by starting a copy beside it. Close the
 session in that program, then retask again. When retask had already stopped
 the worker's job before it saw this, the refusal says so.
@@ -1168,6 +1168,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 			return res, err
 		}
 		rows = fresh
+		// The wake pass and the observer don't stop a worker another process
+		// has open too: a refusal after the stop would leave the session
+		// stopped with its wake unsent, and for the pass block the host's
+		// stops, while waiting for a later pass costs nothing. A person's
+		// retask stops the job and says so.
+		if (c.Kind == retaskCallerWake || c.Kind == retaskCallerObserve) && runsBesideJob(rows, v.running(), v.ShortID) {
+			return r.refuse(retaskOpenElsewhere, "%s. niwa didn't stop the session's background job", openElsewhereReason(v.running()))
+		}
 		// The wake's stop of a live idle worker: the guard again on the fresh
 		// read, both counts included, then the pass's own last read, and the
 		// transcript's last turn, which the read after the stop compares.
@@ -1218,6 +1226,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 		switch st := r.waitStopped(v.running(), v.ShortID); st {
 		case waitSettled:
 		case waitGone:
+			// Nothing is woken either way, so a listing that can't be read
+			// leaves the refusal below, and niwa resume lists again.
 			if rows, err := listClaudeSessionsFunc(ctx); err == nil {
 				if res, err := r.refuseOpenElsewhere(rows); err != nil {
 					return res, err
@@ -1646,6 +1656,11 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v", v.SessionID, obs.JobStateErr)
 	}
 	if !obs.ShortIDMatches {
+		// With a row of the job's own listed too, the mismatch is only
+		// another program's row listed first.
+		if jobListed(rows, v.running(), v.ShortID) && runsBesideJob(rows, v.running(), v.ShortID) {
+			return fail(retaskOpenElsewhere, "%s. niwa didn't stop the session's background job", openElsewhereReason(v.running()))
+		}
 		return fail(retaskStateUnknown, "Claude Code lists session %s under a short id other than the mapped %s", v.SessionID, v.ShortID)
 	}
 	snap.Row, snap.Activity, snap.InFlight = obs.Row, obs.JobActivity, js.InFlight

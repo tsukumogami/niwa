@@ -693,7 +693,9 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		// judges with the instance, so the rule is asked before the session
 		// is touched. A review it keeps is left whole, and so is one another
 		// program has open. A listing that can't be read is the session
-		// step's to report.
+		// step's to report, which comes after the review's needs, handled mark
+		// and wait are settled: a review kept there keeps its session and
+		// instance only.
 		if !unrecorded {
 			if rows, err := listClaudeSessionsFunc(d.ctx); err == nil && sessionOpenElsewhere(rows, rec.SessionID, rec.ShortID) {
 				return discardOpenElsewhere("")

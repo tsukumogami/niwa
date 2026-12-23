@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // sessionOpenElsewhere reports whether a program other than Claude Code's own
@@ -14,8 +15,10 @@ import (
 // A session whose own job is running isn't open elsewhere: that job may well
 // be the process the other row shows. A caller that stops the job asks again
 // after the stop. One running row alone, under another short id, isn't either:
-// the mapped short id may be out of date, and each caller already refuses it.
-// One running row alone with no short id is, since a job always has one.
+// the mapped short id may be out of date. Each caller refuses that row itself,
+// except discard once its stop took the job off the listing, where the
+// instance's own removal checks decide. One running row alone with no short id
+// is open elsewhere, since a job always has one.
 func sessionOpenElsewhere(rows []claudeSessionRow, sessionID, shortID string) bool {
 	if sessionID == "" {
 		return false
@@ -34,6 +37,23 @@ func sessionOpenElsewhere(rows []claudeSessionRow, sessionID, shortID string) bo
 		}
 	}
 	return other && stopped
+}
+
+// runsBesideJob reports whether the session sessionID has a running row that
+// isn't the job shortID's. While the job runs too, the listing doesn't say
+// whether that row is another program or the job's own process.
+func runsBesideJob(rows []claudeSessionRow, sessionID, shortID string) bool {
+	return slices.ContainsFunc(rows, func(r claudeSessionRow) bool {
+		return r.SessionID == sessionID && r.running() && r.ID != shortID
+	})
+}
+
+// jobListed reports whether the listing has the job shortID's own row for the
+// session sessionID, running or not.
+func jobListed(rows []claudeSessionRow, sessionID, shortID string) bool {
+	return slices.ContainsFunc(rows, func(r claudeSessionRow) bool {
+		return r.SessionID == sessionID && r.ID == shortID
+	})
 }
 
 // openElsewhereReason is why a session open elsewhere is left alone, and what
