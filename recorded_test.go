@@ -37,6 +37,13 @@ func buildNiwa(t *testing.T) string {
 	return buildTool(t, "./cmd/niwa", "-tags", "niwa_functional")
 }
 
+// niwaEnv is the whole environment of a buildNiwa binary run on w: the
+// fixture's, and the variable that stops the binary's ancestor walk at this
+// process, so it never reads what started the test.
+func niwaEnv(w *fixturews.Workspace) []string {
+	return append(w.Env(), fmt.Sprintf("NIWA_TEST_ANCESTRY_STOP_PID=%d", os.Getpid()))
+}
+
 // result is what one run of a program left.
 type result struct {
 	stdout, stderr string
@@ -75,7 +82,7 @@ func TestReadCommandsMatchTheRecording(t *testing.T) {
 		{"reap-verdict-only", w.Root, []string{"reap", "--verdict-only", "--json"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := run(t, c.dir, w.Env(), niwa, c.args...)
+			r := run(t, c.dir, niwaEnv(w), niwa, c.args...)
 			got := placeholders(fmt.Sprintf("niwa %s\nexit %d\n--- standard output\n%s--- standard error\n%s", strings.Join(c.args, " "), r.exit, r.stdout, r.stderr), w)
 			path := filepath.Join("testdata", "recorded", c.name+".txt")
 			if *record {

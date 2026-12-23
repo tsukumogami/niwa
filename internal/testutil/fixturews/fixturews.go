@@ -170,16 +170,16 @@ func (w *Workspace) RegistryPath() string {
 
 // Env is the whole environment a program run on the fixture gets: its home,
 // and a PATH holding the fixture's own claude and lsof (writePrograms), with
-// no agent and no koto on it. Nothing of the calling
-// session's environment is in it, and a niwa built with the niwa_functional
-// tag stops its ancestor walk at this process.
+// no agent and no koto on it. Nothing of the calling session's environment is
+// in it. A command that looks for the session it runs in also reads its
+// ancestor processes, which this doesn't stop: only a test file may name the
+// variable that does.
 func (w *Workspace) Env() []string {
 	return []string{
 		"HOME=" + w.Home,
 		"PATH=" + w.bin() + ":/usr/bin:/bin",
 		"TMPDIR=" + os.TempDir(),
 		"LANG=C",
-		fmt.Sprintf("NIWA_TEST_ANCESTRY_STOP_PID=%d", os.Getpid()),
 	}
 }
 

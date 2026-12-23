@@ -65,7 +65,7 @@ type pair struct {
 
 func (p pair) command(t *testing.T) result {
 	t.Helper()
-	return run(t, p.w.Root, p.w.Env(), p.niwa, "sessions", "--json")
+	return run(t, p.w.Root, niwaEnv(p.w), p.niwa, "sessions", "--json")
 }
 
 func (p pair) program(t *testing.T, args ...string) result {

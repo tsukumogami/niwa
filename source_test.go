@@ -217,8 +217,8 @@ func surfaceBreaks(f *ast.File) []string {
 	return found
 }
 
-// Every exported struct is this package's own, and a caller only reads it, so
-// a later release can add a field to one.
+// Every exported struct is this package's own, and a caller reads it or names
+// the fields it sets, so a later release can add a field to one.
 func TestTheExportedSurfaceCanGrow(t *testing.T) {
 	for path, f := range parseDir(t, ".", false) {
 		for _, b := range surfaceBreaks(f) {
