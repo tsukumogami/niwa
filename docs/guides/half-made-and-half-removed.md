@@ -59,7 +59,8 @@ The instance is kept, as a check that couldn't run, when:
 
 Like every keep, these name what makes the instance safe to remove (push the
 work, `niwa release add`, copy it out), never `--force` as the next step. A
-refused `niwa reset` also ends with its `--force` command.
+refused `niwa reset` also ends with its `--force` command, unless a damaged
+session record may name the instance: `--force` refuses that too.
 
 ## When an older niwa made it
 

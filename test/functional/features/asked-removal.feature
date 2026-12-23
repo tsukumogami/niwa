@@ -83,6 +83,7 @@ Feature: a removal asked for by name goes past a stopped session's unfinished ru
     When I run "niwa reset --force myws" under a pty
     Then the exit code is not 0
     And the error output contains "nothing was reset"
+    And the error output contains "dddddddd-dddd-4ddd-8ddd-dddddddddddd.json"
     And the instance "myws" exists
 
     Given the session record niwa can't parse is removed

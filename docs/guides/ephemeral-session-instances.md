@@ -188,7 +188,7 @@ could-not-check. An instance made by `niwa create` has no session record, so
 it's one of these. The message names the file and what to do:
 
 ```
-a session record niwa can't read may name it; repair the file, or remove it from .niwa/sessions: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
+a damaged record may name it; repair the file, or remove it from <workspace root>/.niwa/sessions once no session uses the instance: parsing session record 11111111-2222-4333-8444-555555555555.json: unexpected end of JSON input
 ```
 
 | Command | What it does with such an instance |
@@ -198,7 +198,7 @@ a session record niwa can't read may name it; repair the file, or remove it from
 | `niwa destroy` | Refuses. `--force` removes the instance and prints the message as a warning. |
 | `niwa destroy --workspace` | Removes nothing in the workspace, since it removes every instance or none. |
 | `niwa reset` | Refuses, with `--force` too: a forced reset ends an instance's sessions before it deletes anything, and can't tell which those are. |
-| `niwa watch discard` | Keeps the review whose own record is the damaged one. |
+| `niwa watch discard` | Keeps the review when no readable record names its instance: the damaged one may be the review's own. |
 
 `niwa watch` itself doesn't ask this question when it removes a finished
 review's instance: it goes by its own staged record, which names the instance.
@@ -212,6 +212,18 @@ record without one reads as Claude's.
 Remove the file only once you've checked that no session still uses the
 instance it might have named. With the file gone, that instance reads as one no
 session owns, and the next command removes it if nothing else keeps it.
+
+An instance can have several records. When a readable one names it and that
+session is gone, niwa removes the instance even if a damaged record belongs to
+another session of it that is still alive, unless another check finds that
+session: one running in the instance's directory is still seen. niwa can't tell
+that case from a damaged record of some other instance, and keeping every
+instance until the file is repaired would let one damaged file stop every
+removal in the workspace.
+
+A record that is a link, damaged or not, is lost the next time niwa replaces
+the workspace's config with a newer copy, whichever command does it: only
+regular files are carried over. niwa writes no record as a link.
 
 A record that parses but holds no `instance_path` isn't damaged in this sense.
 It names no instance, and keeps none.
@@ -1753,7 +1765,8 @@ Bash gets past it.
   the instance, the `[session.before_remove]` command keeping it, uncommitted
   changes, commits no remote has, and any repository or path the check can't
   read. It names each one, says nothing was reset and gives the
-  `niwa reset --force <name>` command. Before niwa shared the check, reset
+  `niwa reset --force <name>` command, except when a damaged session record may
+  name the instance, which `--force` refuses too. Before niwa shared the check, reset
   looked for uncommitted changes only, so an instance with unpushed commits
   and a clean work tree, or one with a session at work in it, was deleted.
   Released work (`niwa release add`) is let go as destroy lets it go, with a
@@ -1790,8 +1803,10 @@ Bash gets past it.
   count.
   `niwa reset --force` refuses, with the instance untouched, when a session
   can't be ended, when Claude Code's sessions or the running processes can't be
-  listed, and when it's run from the instance's own session, which it would end
-  along with itself. A Codex session isn't seen by either form, as with
+  listed, when a damaged session record may name the instance (see
+  [When a session record is damaged](#when-a-session-record-is-damaged)), and
+  when it's run from the instance's own session, which it would end along with
+  itself. A Codex session isn't seen by either form, as with
   destroy.
   `niwa worktree from-hook` (its `WorktreeRemove` and `SubagentStop`
   teardowns, the cleanup after a failed create and the baseline it reads at
