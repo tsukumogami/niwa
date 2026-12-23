@@ -13,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/testutil/fixturews"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 var record = flag.Bool("record", false, "write testdata/recorded from the niwa this checkout builds instead of comparing with it")
@@ -65,25 +67,63 @@ func run(t *testing.T, dir string, env []string, bin string, args ...string) res
 	return result{stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()}
 }
 
-// TestReadCommandsMatchTheRecording runs three read commands on the fixture
+// TestReadCommandsMatchTheRecording runs the read commands on the fixture
 // workspace and compares what each prints and its exit status with
-// testdata/recorded, which holds what they printed while the sessions listing
+// testdata/recorded, which holds what they printed while the code behind them
 // was still part of the command package. The recording holds a placeholder for
 // each temporary path, host fact and time of the run.
 func TestReadCommandsMatchTheRecording(t *testing.T) {
 	niwa := buildNiwa(t)
-	w := fixturews.New(t)
+	verdict := func(instance string) []string { return []string{"reap", "--verdict-only", "--json", instance} }
+	// lock holds s's instance lock for the case, as another program would.
+	lock := func(session func(*fixturews.Workspace) fixturews.Session) func(*testing.T, *fixturews.Workspace) {
+		return func(t *testing.T, w *fixturews.Workspace) {
+			release, err := filelock.TryFileLock(workspace.InstanceLockPath(w.Home, session(w).Dir), "another holder (pid 1)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+		}
+	}
+	running := func(w *fixturews.Workspace) fixturews.Session { return w.Running }
+	stopped := func(w *fixturews.Workspace) fixturews.Session { return w.Stopped }
+	other := func(w *fixturews.Workspace) fixturews.Session { return w.OtherSession }
+	// damage adds an instance no session record names, and a session record
+	// that can't be read.
+	damage := func(t *testing.T, w *fixturews.Workspace) {
+		w.AddInstance(t, w.Root, "fixture-unnamed")
+		w.DamageRecord(t, w.Root)
+	}
+	root := func(w *fixturews.Workspace) string { return w.Root }
 	for _, c := range []struct {
-		name, dir string
-		args      []string
+		name  string
+		setup func(*testing.T, *fixturews.Workspace)
+		dir   func(*fixturews.Workspace) string
+		args  func(*fixturews.Workspace) []string
 	}{
-		{"sessions", w.Root, []string{"sessions", "--json"}},
-		{"authority-check", w.Running.Dir, []string{"authority", "check", "--json", "--session", w.Running.ID, "-C", w.Running.Dir}},
-		{"reap-verdict-only", w.Root, []string{"reap", "--verdict-only", "--json"}},
+		{"sessions", nil, root, func(*fixturews.Workspace) []string { return []string{"sessions", "--json"} }},
+		{"authority-check", nil, func(w *fixturews.Workspace) string { return w.Running.Dir }, func(w *fixturews.Workspace) []string {
+			return []string{"authority", "check", "--json", "--session", w.Running.ID, "-C", w.Running.Dir}
+		}},
+		{"reap-verdict-only", nil, root, func(*fixturews.Workspace) []string { return []string{"reap", "--verdict-only", "--json"} }},
+		{"verdict-running", nil, root, func(w *fixturews.Workspace) []string { return verdict(w.Running.Instance) }},
+		{"verdict-stopped", nil, root, func(w *fixturews.Workspace) []string { return verdict(w.Stopped.Instance) }},
+		{"verdict-other", nil, func(w *fixturews.Workspace) string { return w.Other }, func(w *fixturews.Workspace) []string { return verdict(w.OtherSession.Instance) }},
+		{"verdict-running-locked", lock(running), root, func(w *fixturews.Workspace) []string { return verdict(w.Running.Instance) }},
+		{"verdict-stopped-locked", lock(stopped), root, func(w *fixturews.Workspace) []string { return verdict(w.Stopped.Instance) }},
+		{"verdict-other-locked", lock(other), func(w *fixturews.Workspace) string { return w.Other }, func(w *fixturews.Workspace) []string { return verdict(w.OtherSession.Instance) }},
+		{"verdict-damaged-named", damage, root, func(w *fixturews.Workspace) []string { return verdict(w.Stopped.Instance) }},
+		{"verdict-damaged-unnamed", damage, root, func(*fixturews.Workspace) []string { return verdict("fixture-unnamed") }},
+		{"verdict-no-instance", nil, root, func(*fixturews.Workspace) []string { return verdict("fixture-absent") }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := run(t, c.dir, niwaEnv(w), niwa, c.args...)
-			got := placeholders(fmt.Sprintf("niwa %s\nexit %d\n--- standard output\n%s--- standard error\n%s", strings.Join(c.args, " "), r.exit, r.stdout, r.stderr), w)
+			w := fixturews.New(t)
+			if c.setup != nil {
+				c.setup(t, w)
+			}
+			args := c.args(w)
+			r := run(t, c.dir(w), niwaEnv(w), niwa, args...)
+			got := placeholders(fmt.Sprintf("niwa %s\nexit %d\n--- standard output\n%s--- standard error\n%s", strings.Join(args, " "), r.exit, r.stdout, r.stderr), w)
 			path := filepath.Join("testdata", "recorded", c.name+".txt")
 			if *record {
 				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -99,7 +139,7 @@ func TestReadCommandsMatchTheRecording(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got != string(want) {
-				t.Errorf("niwa %s printed\n%s\nrecorded\n%s", strings.Join(c.args, " "), got, want)
+				t.Errorf("niwa %s printed\n%s\nrecorded\n%s", strings.Join(args, " "), got, want)
 			}
 		})
 	}

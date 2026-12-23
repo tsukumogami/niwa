@@ -1,0 +1,35 @@
+niwa reap --verdict-only --json other-stopped
+exit 0
+--- standard output
+{
+  "schema": "niwa.verdicts/v1",
+  "judgment": [
+    "scan",
+    "hand",
+    "gate",
+    "session",
+    "liveness"
+  ],
+  "units": [
+    {
+      "instance": "other-stopped",
+      "verdict": "keep",
+      "reached": true,
+      "checks": [
+        {
+          "check": "lock",
+          "paths": [],
+          "evidence": "the instance is being changed (another holder (pid 1))",
+          "answer": "could-not-check",
+          "due": false
+        }
+      ],
+      "paths": [],
+      "trim": [],
+      "trim_kept": [],
+      "over": null,
+      "removal_answer": "could-not-check"
+    }
+  ]
+}
+--- standard error

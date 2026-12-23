@@ -249,6 +249,30 @@ func (w *Workspace) dispatch(t testing.TB, root, instance string, n int) Session
 	return s
 }
 
+// AddInstance makes an instance under root that no session record names, and
+// returns its directory.
+func (w *Workspace) AddInstance(t testing.TB, root, instance string) string {
+	t.Helper()
+	dir := filepath.Join(root, instance)
+	must(t, workspace.SaveState(dir, &workspace.InstanceState{
+		SchemaVersion: workspace.SchemaVersion,
+		InstanceName:  instance,
+		Root:          dir,
+		Created:       Created,
+		Repos:         map[string]workspace.RepoState{},
+	}))
+	return dir
+}
+
+// DamageRecord writes a session record under root that doesn't parse, and
+// returns its path.
+func (w *Workspace) DamageRecord(t testing.TB, root string) string {
+	t.Helper()
+	path := filepath.Join(workspace.SessionsDir(root), "99999999-0000-4000-8000-000000000009.json")
+	write(t, path, "{", 0o600)
+	return path
+}
+
 func authorityRecord(dispatchID string) authority.Record {
 	return authority.Record{
 		Schema:               authority.SchemaV1,

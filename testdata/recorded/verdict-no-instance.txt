@@ -1,0 +1,5 @@
+niwa reap --verdict-only --json fixture-absent
+exit 1
+--- standard output
+--- standard error
+no instance named "fixture-absent" in this workspace
