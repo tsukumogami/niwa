@@ -37,8 +37,11 @@ a reason reaches a successor session. The owner made both on 2026-12-16, as
 the PRD records. niwa#1028 carried the first and has landed; shirabe#2792
 carries the second.
 
-A session can also start another session that has no parent (`niwa dispatch
---no-parent`). Everything here that names a parent, an escalation target or
+A session will also be able to start another session that has no parent (`niwa
+dispatch --no-parent`). That option isn't built yet:
+docs/plans/PLAN-peer-dispatch.md builds it, with the check answer and the
+block's fifth `Parent:` form it needs, and its first step waits for this
+plan's documents to land. No issue below is held open for it. Everything here that names a parent, an escalation target or
 a dispatcher applies to a child; a parentless session's block names the
 person running the sessions as its parent and escalation target, names its
 launcher only as the session that started it, and takes no session's message
@@ -135,7 +138,8 @@ it as D1 and D2.
 niwa#1024, #1025, #1026, #1027 and #1028 are closed, their work merged to
 niwa's main branch. shirabe#2787, #2789 and #2790 are closed, their work
 merged to shirabe's main branch. shirabe#2788 and #2792 have merged
-(shirabe#2922 and #2927). shirabe#2791 remains, in shirabe#2926.
+(shirabe#2922 and #2927). shirabe#2791 remains, in shirabe#2926, which is
+open.
 
 ## Dependency Graph
 

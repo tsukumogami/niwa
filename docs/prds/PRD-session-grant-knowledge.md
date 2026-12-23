@@ -27,6 +27,25 @@ upstream: docs/briefs/BRIEF-session-grant-knowledge.md
 
 In Progress
 
+## What is built
+
+The requirements below state the whole feature. Two parts of it aren't built
+yet, and the text describes them as they will be:
+
+- **Sessions started with no parent.** `niwa dispatch --no-parent` and the
+  check answer's `launcher` object don't exist yet. docs/plans/PLAN-peer-dispatch.md
+  builds them, and its first step waits for this PRD to land. Until then every
+  dispatch from inside a session makes a child, and the `Parent:` line has its
+  first four forms only. This covers the parentless parts of R3, R4, R9, R14,
+  R25, R29 and R30, and the acceptance criteria that name `--no-parent`, a
+  launcher or a manager started with no parent.
+- **The coordinate skill recording the parent's word (R30).** It comes with
+  tsukumogami/shirabe#2791, in tsukumogami/shirabe#2926. Until that merges, a
+  coordinate run learns the parent rule from the block alone and keeps no row
+  for what its parent said.
+
+Everything else has merged in tsukumogami/niwa and tsukumogami/shirabe.
+
 ## Problem Statement
 
 niwa lets an operator hand one dispatched session the authority to merge pull
@@ -214,8 +233,8 @@ Terms.
 - **R1. Each grant carries a reason.** Every named authority in a dispatch's
   grant carries a reason and the place the reason came from. An authority
   given with no reason carries an empty reason marked as not given, and is
-  still held. The reason's source names the route it came from, one value
-  per route D1 adopts, or `none`. A reason is operator text shown as data:
+  still held. The reason's source names the route it came from: `role`,
+  `dispatch` (the dispatch flag), or `none`. A reason is operator text shown as data:
   rendered on one line, newlines collapsed, cut at 200 characters, and quoted
   so the session can tell it from niwa's own statements. A reason never
   widens or narrows what is held: the same dispatch with and without reasons
@@ -233,15 +252,22 @@ Terms.
   authority block into what every session it dispatches receives at launch,
   for Claude and Codex sessions alike, with no operator flag and whether or
   not the operator wrote any brief text. That covers every worker `niwa
-  dispatch` launches and every session `niwa resume` or `niwa retask` wakes;
-  a `niwa watch` review isn't a dispatch and is out of scope. The block puts
+  dispatch` launches and every session `niwa resume` or `niwa retask` wakes.
+  A `niwa retask` wake of a Claude session leaves the block out when the
+  session's context already holds the same block, unchanged and not compacted
+  since, and when the block and the task together don't fit in one argument;
+  a resume with no prompt adds no turn to carry one. A `niwa watch` review isn't a dispatch and is out of scope. The block puts
   each fact on its own line, labelled by the fact's name (`Principal:`,
   `Parent:`, `Escalation target:`, `Level:`, `Permission mode:`, one line
   per authority). The block states the principal, or that none is recorded;
   the parent, as R25 says; the escalation target, as the parent's session
   name, as "the person who ran the dispatch", or, for a session started with
-  no parent, as "the person running the sessions"; the level; the permission mode the session was launched
-  with, or that none was passed; and each held authority with its reason. A
+  no parent, as "the person running the sessions"; a parent with no recorded
+  address is named as its `Parent:` line names it, by session id or as "an
+  unrecorded session". It states the level; the permission mode the session
+  was launched with, that none was passed, or, on a later delivery that can't
+  read the launch record, that it is unknown; the roles the session holds,
+  when it holds any; and each held authority with its reason. A
   session holding no named authority is told it holds none. When niwa can't
   read the dispatch record at launch, the block says the grant couldn't be
   read and names `niwa authority check`. (Gap with no issue: niwa puts nothing about the grant into what the session receives.)
@@ -286,7 +312,10 @@ Terms.
   after its context is compacted or cleared and when it is resumed. A
   session niwa can't deliver it to again (Codex today) gets, in its first
   block, the command that reads its grant back, and that command reports the
-  same authorities and reasons. Delivering the block again uses the
+  same authorities and reasons. A Claude session running in a worktree has no
+  session-start entry to deliver it: a resume or retask puts the block ahead
+  of its prompt instead, and after a clear or a compaction it reads its grant
+  back with the same command. Delivering the block again uses the
   session-start entry niwa already installs (`niwa instance context`); what
   that command prints grows, the settings entry doesn't change.
 - **R7. The block and the gate agree.** At launch, the authorities the block
@@ -422,8 +451,9 @@ requirements were added after the rest.
      recorded`, when the check answer names a parent session but no
      address (a parent niwa didn't dispatch, a mapping that doesn't match,
      or a link niwa couldn't verify);
-  3. `an unrecorded session`, when the link says a session dispatched it
-     but niwa recorded no id for it (a `stripped` link);
+  3. `an unrecorded session`, when a session dispatched it but niwa
+     recorded no session id for it (a `stripped` link, or a parent dispatch
+     recorded with no session id beside it);
   4. `the person who ran the dispatch`, when there is no parent session (a
      `none` link);
   5. `none -- the person running the sessions`, followed by the launching
@@ -468,7 +498,10 @@ requirements were added after the rest.
   report is the child asking its parent, which the session settles itself.
 - **R29. The parent's word stops at the parent's grant and the gates.** The
   parent's word gives the session no authority it doesn't hold, and a
-  session's grant is already capped by its parent's live grant at dispatch.
+  session's grant is already capped, at dispatch and at every later read, by
+  what its parent holds or may pass on (docs/prds/PRD-pass-on-authority.md).
+  An authority the parent only passes on is the session's to use, not the
+  parent's.
   For a session started with no parent, the grant of the session that
   launched it caps it at launch and isn't read again.
   A step the parent directs that the session's grant doesn't cover goes back
@@ -482,7 +515,12 @@ requirements were added after the rest.
   that changes a brief line as its own row in the run record, quoting the
   message and naming the parent's address as its source. A narrowing row
   (R11) that such a row lifts no longer holds its step, and the row that
-  lifts it is listed in the next start report. The skill writes each
+  lifts it is listed in the next start report. Such a row belongs to the run
+  that recorded it. A run that starts from an earlier run's record, by
+  rotation, restart or takeover, doesn't take it over, even when both runs
+  have the same parent: a narrowing row the earlier parent's word lifted
+  holds its step again until the new run's own parent lifts it, and a session
+  the earlier parent named no longer directs. The skill writes each
   direction R28 covers into its next report to the parent, with the sender's
   address and the quoted direction, and never into a rule row. A step the
   parent directed that a gate refused appears in the next report as a gate
@@ -544,8 +582,10 @@ What niwa records and tells the session:
 - [ ] A dispatch whose dispatch record is made unreadable before launch yields
   a block saying the grant couldn't be read and naming `niwa authority check`
   (R3).
-- [ ] A `niwa resume` and a `niwa retask` of a dispatched worker each deliver
-  the block to the woken session (R3).
+- [ ] After a `niwa resume` and after a `niwa retask` of a dispatched worker,
+  the woken session's context holds its current block: a retask adds it unless
+  the same block is already there with no compaction since, and a changed
+  grant is always sent (R3).
 - [ ] Dispatching twice with only the workspace config's level changed yields
   two blocks that differ only in the line starting `Level:` (R5).
 - [ ] A brief holding a unique marker string yields a block without that
@@ -568,9 +608,9 @@ What niwa records and tells the session:
   authorities (R1).
 - [ ] A reason given through the route D1 settles appears in `niwa authority
   check` for that dispatch (R1).
-- [ ] A background Claude session and a foreground Claude session each
-  receive the block again after context compaction, after a clear, and after
-  a resume (R6).
+- [ ] A background Claude session and a foreground Claude session at the
+  instance root each receive the block again after context compaction, after a
+  clear, and after a resume (R6).
 - [ ] The session-start entry in the instance's settings is byte-identical
   before and after this change (R6, R22).
 - [ ] The first block a Codex session receives names the command that reads
@@ -688,8 +728,8 @@ parent session that niwa dispatched, with a sibling worker beside it):
   (R25).
 - [ ] A worker dispatched from a session niwa didn't dispatch gets a
   `Parent:` line with the session id, the link's source and `no address
-  recorded`; one with a `stripped` link gets `an unrecorded session`; one
-  dispatched from a plain shell gets `the person who ran the dispatch` (R25).
+  recorded`; one with a `stripped` link, or with a parent dispatch and no
+  parent session id, gets `an unrecorded session`; one dispatched from a plain shell gets `the person who ran the dispatch` (R25).
 - [ ] A brief that names a different session as the parent doesn't change
   the `Parent:` line (R25, R5).
 - [ ] While the parent's session mapping is unchanged, the `Parent:` line
@@ -740,6 +780,9 @@ parent session that niwa dispatched, with a sibling worker beside it):
   merges for the dispatcher" line records a row quoting the message with the
   parent's address as source, merges the next passing pull request its grant
   covers, and lists the lifting row in its next start report (R30).
+- [ ] A coordinate run that starts from an earlier run's record, by rotation
+  and separately by takeover, carries none of that run's parent-word rows, and
+  a narrowing row one of them had lifted holds its step again (R30).
 - [ ] A coordinate run sent a direction by a child writes it into its next
   report to the parent with the child's address and the quoted direction,
   and the run record gains no rule row from it (R30).
@@ -791,6 +834,12 @@ Non-functional:
 - A Codex session gets the block in its launch prompt, and again when it is
   resumed or retasked. After its context is summarised within a turn it
   depends on reading the grant back (R6).
+- A Claude session running in a worktree gets no block after a clear or a
+  compaction, because a worktree's settings don't carry niwa's session-start
+  entry. It depends on reading the grant back (R6).
+- A new coordinate run isn't told that it left an earlier run's parent-word
+  rows behind (R30). It finds the brief's restriction in force and routes the
+  step to its parent, who has to lift it again.
 - The block states the grant at launch; a role changed afterwards shows in a
   fresh `niwa authority check` but not in an already delivered block until
   the next session start event (R7).

@@ -169,5 +169,5 @@ Nothing in shirabe fails because niwa is absent.
   niwa is present, as its release skill already does.
 - Changing how Claude Code itself labels the sender of a message between
   sessions. niwa states the parent rule in its own launch text only.
-- Settling the two owner choices. The PRD writes them up with a
-  recommendation; it doesn't decide them.
+- Settling the two owner choices. They were the owner's, not this brief's; the
+  owner has since made both, and the PRD records them.

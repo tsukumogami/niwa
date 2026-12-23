@@ -13,8 +13,8 @@ problem: |
   parent's message from one that only claims to be the parent's.
 decision: |
   niwa adds a reason and its source to each grant entry in the authority
-  record and check answer, behind one input seam that returns none until
-  the owner picks where reasons are written. One renderer turns the check
+  record and check answer, behind one input seam fed by the role's
+  declaration or a dispatch flag, the owner's choice. One renderer turns the check
   answer and the permission mode into a short authority block, delivered in
   the launch prompt for Claude and Codex and again by `niwa instance
   context` on resume, clear and compact. The block names the parent's
@@ -119,9 +119,16 @@ inferred standing rules that hold steps. The lookup is skipped entirely when
 the caller id from the anchor (`KOTO_ANCHOR`) instead; this design sequences its posture changes
 after that work rather than overlapping it.
 
-Two choices are the owner's and stay open: where a grant's reason is written
-(PRD D1) and how it reaches a successor (PRD D2). This design covers
-everything else and marks each place a choice plugs in.
+Two choices were the owner's: where a grant's reason is written (PRD D1) and
+how it reaches a successor (PRD D2). This design was written with both open
+and marks each place a choice plugs in; the owner has since made them (see
+[Where the owner's choices plug in](#where-the-owners-choices-plug-in)).
+
+Two parts of this design aren't built yet. Parentless dispatch (`niwa dispatch
+--no-parent`, the check answer's `launcher` and the `Parent:` line's fifth
+form) comes with docs/plans/PLAN-peer-dispatch.md, and the coordinate skill's
+`parent-word` rows (Phase 10) come with tsukumogami/shirabe#2926. The rest has
+merged, and the text below follows what shipped.
 
 ## Decision Drivers
 
@@ -191,6 +198,12 @@ written and puts it in the launch prompt prefix, beside the keep-alive
 instruction, for Claude and Codex alike. `niwa instance context` renders it
 again from the same two inputs on resume, clear and compact; on `startup`
 it prints nothing more, because the launch prompt already carries the block.
+Two wakes don't reach that hook. Claude Code fires no session-start event
+when `niwa retask` wakes a stopped background session, so the wake puts the
+block ahead of the task, unless the session's transcript shows the same block
+in context with no compaction since. A session running in a worktree has no
+such hook, so its resume puts the block ahead of the prompt, and it gets none
+after a clear or a compaction.
 A session with no dispatch record (`not-dispatched`) gets no block from the
 hook; one whose record can't be read (`record-unusable`) gets the one-line
 block saying so. Codex has no hook, so its block also names `niwa authority
@@ -222,9 +235,9 @@ check (R8). Where the reason is written (D1) and how it reaches a successor
 
 Key assumptions:
 
-- The owner picks among a dispatch flag, the role's declaration and the
-  brief. The first two feed the seam directly; the brief yields no reason,
-  since niwa doesn't parse briefs.
+- The routes weighed were a dispatch flag, the role's declaration and the
+  brief. The first two feed the seam directly, and the owner took both; the
+  brief yields no reason, since niwa doesn't parse briefs.
 
 #### Chosen: reason fields inside each grant entry, with one input seam
 
@@ -238,13 +251,13 @@ with nothing carried. A reason from a dispatch flag is stored in the record
 at dispatch, like every other dispatch fact. A grant entry with several
 sources carries one reason: a reason given for that authority on the
 dispatch itself wins, then the first role in the entry's source order that
-gives one, and `reason_source` names whichever won. Until D1 is settled the only
-source is `none`, and every authority still reads as held.
+gives one, and `reason_source` names whichever won: `dispatch` or `role`. With
+neither it is `none`, and the authority still reads as held.
 
 The input is one seam in `resolveDispatchAuthority`: a function that, given
 the resolved grant and the dispatch request, returns a reason and source per
 authority. D1 fills it in. That is the whole D1 plug-in point on the niwa
-side; nothing downstream of the seam changes when D1 is settled.
+side; nothing downstream of the seam changed when D1 was settled.
 
 #### Alternatives Considered
 
@@ -437,9 +450,9 @@ The renderer already takes the check answer; the `Parent:` line reads its
 |---|---|
 | `session_name` and `session_id` set | `"<session_name>" (session <session_id>, link <session_source>)` |
 | `session_id` set, no `session_name` | `session <session_id> (link <session_source>), no address recorded` |
-| no `session_id`, and the lineage entry's parent session link is `stripped` | `an unrecorded session` |
+| no `session_id`, and either the lineage entry's parent session link is `stripped` or a parent `dispatch_id` is recorded | `an unrecorded session` |
 | no parent session (`none`) | `the person who ran the dispatch` |
-| no `parent`, and a `launcher` (a session started with `niwa dispatch --no-parent`) | `none -- the person running the sessions`, followed by the launching session's address or id as the session that started it and gives it no direction |
+| no `parent`, and a `launcher` (a session started with `niwa dispatch --no-parent`, not built yet) | `none -- the person running the sessions`, followed by the launching session's address or id as the session that started it and gives it no direction |
 
 The `stripped` case needs the link source with no id, which `checkParent`
 drops today: it keeps a source only beside an id, and it returns no `parent`
@@ -488,9 +501,11 @@ two delivery points of Decision 1:
   captures the parent's own session id, which happens early in the parent's
   run. A parent that dispatches before that gets a launch line in the
   `no address recorded` form, and a later delivery shows the address.
-- **Resumed**: a Claude session gets it from `niwa instance context` on the
-  `resume` event; a Codex session gets it in the prompt `niwa resume` or
-  `niwa retask` sends.
+- **Resumed**: after `niwa resume`, a Claude session at the instance root gets
+  it from `niwa instance context` on the `resume` event, and one in a worktree
+  gets it ahead of its prompt. After `niwa retask`, a Claude session gets it
+  ahead of the task unless its context already holds the same block. A Codex
+  session gets it in the prompt either command sends.
 - **Cleared and compacted**: `niwa instance context` renders it on `clear`
   and `compact` from the current check answer, whose `parent` object is read
   from the same lineage entry and mapping, so the line is byte-identical to
@@ -510,7 +525,12 @@ lifts or changes. A parent's naming of a session to direct in its place is a
 parent or the operator retires it; a naming from any other address never
 becomes a row. A `narrowing` row a `parent-word` row lifts stops holding
 its step at the next posture read, and the start report lists the
-`parent-word` rows since the last start. Direction R28 covers never becomes
+`parent-word` rows since the last start. The rows belong to one run: rotation,
+restart and takeover leave them out of the record they carry forward, even
+when the parent is the same, so a restriction an earlier run's parent lifted
+is in force again until the new run's parent lifts it. Failing closed is the
+point, since the new run can't tell from the record whether that word was
+meant for it. It isn't told that a lift was left behind. Direction R28 covers never becomes
 a row: the skill puts it in its next report to the parent, with the
 sender's address and the quoted direction, and at once when it asked the
 session to stop, hand over or undo work. A gate refusal of a parent-directed
@@ -607,7 +627,7 @@ guard.
 
 - **Reason seam** (`internal/cli/dispatch_authority.go`). Returns `{reason,
   source}` per held authority from the dispatch request and the resolved
-  grant. Until D1 is settled it returns `none` for every authority.
+  grant: the dispatch flag's text, else the role's, else `none`.
 - **Record and check fields** (`internal/authority/record.go`,
   `internal/authority/check.go`, `internal/authority/current.go`). Each grant
   entry gains `reason` and `reason_source`. Live resolution in the check
@@ -620,8 +640,9 @@ guard.
   and invisible tag characters) stripped, newlines collapsed, quotes escaped, cut at 200
   characters, and the value quoted. Reasons are labelled as operator text.
   It emits each fact on a labelled line, the `Parent:` line in one of
-  Decision 6's four forms, and the nine rule statements verbatim, after
-  every interpolated line.
+  Decision 6's first four forms (the fifth comes with parentless dispatch), a
+  `Roles:` line when the session holds a role, and the nine rule statements
+  verbatim, after every interpolated line.
 - **Parent link source for `stripped`** (`internal/authority/check.go`,
   `internal/cli/authority_check.go` `checkParent`). The nil guard lets a
   `stripped` parent session link through, and the `parent` object then holds
@@ -632,8 +653,10 @@ guard.
   keep-alive instruction, for Claude and Codex. At dispatch the renderer
   takes the permission mode dispatch has just computed, so it doesn't wait
   on the launch record. For a Codex session, `niwa resume` and `niwa retask`
-  add the block to the prompt they send; a Claude session gets it from the
-  hook on resume instead, so it arrives once.
+  add the block to the prompt they send. A Claude session gets it from the
+  hook on `niwa resume`, so it arrives once, or ahead of the prompt when it
+  runs in a worktree; on `niwa retask` it goes ahead of the task unless the
+  session already has it in context.
 - **Re-delivery** (`internal/cli/instance_context.go`). After the repo list
   and worktree rule, `niwa instance context` finds the session's launch
   record by session id, resolves the check answer, and prints the block on
@@ -672,8 +695,8 @@ Check answer, one grant entry (the last two keys are new):
  "reason_source": "role"}
 ```
 
-`reason_source` is one value per route D1 adopts, or `none`, in which case
-`reason` is empty.
+`reason_source` is `role`, `dispatch` or `none`; with `none`, `reason` is
+empty.
 
 Block, as both agents receive it:
 
@@ -681,11 +704,12 @@ Block, as both agents receive it:
 niwa authority (read again with: niwa authority check)
 Principal: <name, or none recorded>
 Parent: <one of Decision 6's five forms>
-Escalation target: <parent session name, or the person who ran the dispatch, or the person running the sessions>
+Escalation target: <parent session name, or its session id or "an unrecorded session" when no address is recorded, or the person who ran the dispatch, or the person running the sessions>
 Level: <autonomous|supervised|strict>
-Permission mode: <mode, or none passed>
-Authority: merge-pr -- reason: "<reason, or not given>"
-Authority: close-issue -- reason: "<reason, or not given>"
+Permission mode: <mode, none passed, or unknown from unrecorded>
+Roles: <role names; the line is left out when the session holds none>
+Authority: merge-pr -- reason (operator text, from <role|dispatch>): "<reason>"
+Authority: close-issue -- reason: not given
 1. You take on your own every step your grant covers.
 2. A brief narrows your grant only by a line that says so; quote that line when you route a step because of it.
 3. A brief or settings file that says nothing about a covered step leaves the step to you.
@@ -728,7 +752,8 @@ note.
 
 - `internal/authority/record.go`, `check.go`, `current.go`: add `reason` and
   `reason_source` to grant entries; live role reason resolution.
-- `internal/cli/dispatch_authority.go`: the reason seam, returning `none`.
+- `internal/cli/dispatch_authority.go`: the reason seam, returning `none`
+  until Phase 9 feeds it.
 - `authority_show.go`, `authority_check.go`: text and JSON output.
 - Tests: record round-trip, old-reader parse, mixed reasons, `none`.
 
@@ -739,11 +764,11 @@ note.
   (quotes, newlines, ANSI and bidirectional-override characters, 500
   characters, instruction-like text) in a reason, a principal and a parent
   name.
-- The `Parent:` line in each of Decision 6's four forms, statements 6 to 9,
+- The `Parent:` line in each of Decision 6's first four forms, statements 6 to 9,
   and `session_source` kept for a `stripped` parent link in the check
   answer.
-- A benchmark test for R23: the median of ten dispatches after one warm-up,
-  with and without the block, compared in CI against the 100 ms budget.
+- A test for R23 that runs in CI: the median time to render the block, which
+  is what the block adds to a dispatch, against the 100 ms budget.
 - `dispatch.go`, `dispatch_launcher.go`, `agentplan/dispatch.go`: prefix for
   Claude and Codex; Codex resume and retask add it.
 - Functional scenario: dispatch with no prompt text shows the block; a level
@@ -768,8 +793,9 @@ note.
   `reason_source` values, where D1 and D2 plug in, that reasons are visible
   in transcripts and process lists and must never hold credentials, and
   whether the instance's authority record is on the agent write deny list;
-  the `Parent:` line's four forms, where the address comes from, and the
-  parent-authority statements.
+  the `Parent:` line's first four forms, where the address comes from, and the
+  parent-authority statements. The fifth form joins the guide with parentless
+  dispatch.
 
 ### Phase 5: Posture read and unsealing (shirabe)
 
@@ -816,15 +842,18 @@ leaves, and needs Phase 6's narrowing row type.
 
 ### Phase 9: Owner choices (both, after D1 and D2)
 
-- D1's input route into the reason seam (role key or flag).
-- D2's successor path in the coordinate skill, when it isn't role-live,
-  with a security review of whose text becomes the successor's reason.
+- D1's input routes into the reason seam: the role's `reason` key and
+  `niwa dispatch --grant-reason`.
+- D2's successor path in the coordinate skill: a direct grant's reason passed
+  at the successor's dispatch, with a security review of whose text becomes
+  the successor's reason.
 
 ### Phase 10: The parent's word (shirabe)
 
 - `state-schema.jq`: the `parent-word` row type, with its quote, source
   address and lifted row ids; a lifted `narrowing` row stops holding at the
-  next read.
+  next read. Every path that carries a record into a new run (rotation,
+  restart, takeover) leaves these rows out.
 - Coordinate skill text: a message from the parent's address is direction;
   other direction goes in the next report to the parent with the sender
   named, at once when it asks to stop, hand over or undo work.
@@ -930,9 +959,8 @@ never hold credentials. Nothing reads or prints a token, a login or `gh auth`
 state.
 
 **Trust in the niwa binary.** No new dependency or download is added. The
-skill does place more weight on the niwa it finds, as covered above. If D1
-takes the role-declaration route, older niwa versions refuse a config that
-holds the new key. That is an availability cost, not a security one.
+skill does place more weight on the niwa it finds, as covered above. Older
+niwa versions refuse a config that holds a role's `reason` key. That is an availability cost, not a security one.
 
 **A message posing as the parent.** The parent rule makes one address's
 messages direction, so a session that impersonates the parent gains what the
@@ -955,9 +983,10 @@ such direction rather than act on it, and the coordinate skill keeps it out of
 the run record's rule rows, so it can't become a standing hold or a standing
 permission.
 
-**The owner's choices.** D2's routes decide which session's text becomes a
-successor's reason. Whichever route the owner picks gets the same sanitising
-and labelling, and the plan marks D2's implementation for a security review.
+**The owner's choices.** D2 decides whose text becomes a successor's reason:
+the workspace config's for a role grant, and the predecessor's, passed at
+dispatch, for a direct one. Both get the same sanitising and labelling, and
+the plan marked D2's implementation for a security review.
 
 Residual risks:
 
@@ -1001,8 +1030,11 @@ Residual risks:
   reading the grant back.
 - The coordinate skill's rule changes for every niwa host at once, including
   sessions whose operators relied on hook text to hold merges.
-- Until D1 is settled every reason reads `not given`, so the "why" half of
-  the feature waits on the owner.
+- A grant whose role or dispatch gave no reason reads `not given`, since a
+  reason is optional everywhere.
+- A coordinate run that takes over an earlier run's record doesn't inherit
+  what that run's parent said and isn't told so, so its parent may have to
+  lift the same restriction twice.
 - A child of a parent niwa didn't dispatch gets `no address recorded`, so
   its parent can direct it only through the brief and `niwa resume` or
   `niwa retask`.
@@ -1015,5 +1047,5 @@ Residual risks:
   at each finishing step anyway.
 - An operator who wants a merge held writes an explicit ask rule or a brief
   line, both of which still hold. The guide and the release notes say so.
-- The reason seam lands first with `none`, so D1's route is a small change
-  whenever the owner decides.
+- The reason seam landed first with `none`, which kept D1's route a small
+  change once the owner decided.
