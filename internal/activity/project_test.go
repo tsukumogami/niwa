@@ -15,8 +15,9 @@ import (
 )
 
 // refTurnOf is turnOf as it was before the projector: the whole line decoded
-// by encoding/json. It is the answer the projector has to reproduce, so don't
-// change it to match a change there.
+// by encoding/json. It is the answer the projector has to reproduce, so keep
+// the json.Unmarshal of the whole line. The rules after it are turnOf's: when
+// those change on purpose, change them here too.
 func refTurnOf(line []byte, tooLong bool) (Turn, int) {
 	if tooLong {
 		return Turn{}, lineTurn

@@ -5,7 +5,8 @@
 // The scan decodes each line into a struct that holds only the labels and the
 // timestamp, so message text (`message`, `origin.body`) is never decoded and
 // can't reach any output. A projector (project.go) drops most of that text
-// before the decoder runs, since decoding it is most of what a scan would cost.
+// before the decoder runs, since having the decoder step over it is most of
+// what a scan would cost.
 // The scan reads at most the last MaxRead bytes of a transcript, opens it
 // without following a symlink and without blocking on a FIFO, and refuses
 // anything but a regular file: it runs inside lock-free reads like niwa
@@ -89,7 +90,8 @@ type Result struct {
 }
 
 // entry is the projection a transcript line is decoded into. It holds the
-// labels and the timestamp and nothing else.
+// labels and the timestamp and nothing else. A new field also goes in
+// trackedNames (project.go), or the projector drops it before the decoder runs.
 type entry struct {
 	Type         string `json:"type"`
 	IsSidechain  bool   `json:"isSidechain"`
