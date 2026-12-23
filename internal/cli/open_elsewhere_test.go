@@ -106,7 +106,7 @@ func TestRetaskRefusesASessionOpenedAfterTheStop(t *testing.T) {
 // it did.
 func TestRetaskStopsThenRefusesWhenTheJobAndAnotherProgramBothRun(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
-	openElsewhere(t, resumeTestSessionID, rf.instancePath(), false)
+	closeIt := openElsewhere(t, resumeTestSessionID, rf.instancePath(), false)
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 	msg := assertRefusal(t, err, resumeTestInstance, retaskOpenElsewhere)
 	for _, want := range []string{"niwa had already stopped the session's background job", "still open in the other program"} {
@@ -117,20 +117,60 @@ func TestRetaskStopsThenRefusesWhenTheJobAndAnotherProgramBothRun(t *testing.T) 
 	if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != 1 || rms != 0 || wakes != 0 {
 		t.Errorf("%d stops, %d removals, %d wakes; want one stop only", stops, rms, wakes)
 	}
+
+	closeIt()
+	if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("retask of the session nobody has open: %v\nstderr:\n%s", err, stderr)
+	}
+	if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != 1 || rms != 0 || wakes != 1 {
+		t.Errorf("%d stops, %d removals, %d wakes; want the stopped job woken once", stops, rms, wakes)
+	}
 }
 
 // With the other program's row first, retask gives the same word, before it
 // stops anything.
 func TestRetaskLeavesARunningJobAloneWhenAnotherProgramIsListedFirst(t *testing.T) {
 	rf := newRetaskFixture(t, nil)
-	openElsewhere(t, resumeTestSessionID, rf.instancePath(), true)
+	closeIt := openElsewhere(t, resumeTestSessionID, rf.instancePath(), true)
 	_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
 	if msg := assertRefusal(t, err, resumeTestInstance, retaskOpenElsewhere); !strings.Contains(msg, "niwa didn't stop the session's background job") {
 		t.Errorf("refusal %q doesn't say the job was left running", msg)
 	}
 	rf.assertNoAction(t)
+
+	closeIt()
+	if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+		t.Fatalf("retask of the session nobody has open: %v\nstderr:\n%s", err, stderr)
+	}
+	if stops, rms, wakes := actionCount(rf.stubCalls(t)); stops != 1 || rms != 0 || wakes != 1 {
+		t.Errorf("%d stops, %d removals, %d wakes; want one stop and one wake", stops, rms, wakes)
+	}
 }
 
+// --interrupt is for a stuck turn; it doesn't wake a session another program
+// has open.
+func TestRetaskInterruptDoesNotOverrideOpenElsewhere(t *testing.T) {
+	bothRowOrders(t, func(t *testing.T, otherFirst bool) {
+		rf := newStoppedRetask(t)
+		closeIt := openElsewhere(t, resumeTestSessionID, rf.instancePath(), otherFirst)
+
+		_, _, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt)
+		assertRefusal(t, err, resumeTestInstance, retaskOpenElsewhere)
+		rf.assertNoAction(t)
+
+		closeIt()
+		if _, stderr, err := rf.runInterrupt(t, resumeTestInstance, retaskTestPrompt); err != nil {
+			t.Fatalf("retask of the session nobody has open: %v\nstderr:\n%s", err, stderr)
+		}
+		if got := wakeCalls(rf.stubCalls(t)); len(got) != 1 {
+			t.Errorf("wake calls = %q, want one", got)
+		}
+	})
+}
+
+// Resume refuses a session whose job entry is still listed either way. Open
+// elsewhere, it says so rather than sending the person to niwa retask, which
+// would refuse too.
 func TestResumeRefusesASessionOpenElsewhere(t *testing.T) {
 	bothRowOrders(t, func(t *testing.T, otherFirst bool) {
 		f := newResumeFixture(t, "")
@@ -138,10 +178,16 @@ func TestResumeRefusesASessionOpenElsewhere(t *testing.T) {
 		f.writeTranscript(t, resumeTestSessionID)
 		f.presentInstance(t)
 		f.sessions = []claudeSessionRow{{ID: "11111111", SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
-		openElsewhere(t, resumeTestSessionID, f.instancePath(), otherFirst)
+		closeIt := openElsewhere(t, resumeTestSessionID, f.instancePath(), otherFirst)
 
 		_, _, err := runResumeCmd(t, resumeTestInstance, "BRAVO")
 		assertResumeRefusedOpenElsewhere(t, f, err)
+
+		closeIt()
+		_, _, err = runResumeCmd(t, resumeTestInstance, "BRAVO")
+		if word, _ := refusalReasonAndDetail(err); err == nil || word == retaskOpenElsewhere || !strings.Contains(err.Error(), "niwa retask") {
+			t.Errorf("resume of the session nobody has open: %v; want the listed job's own refusal, naming niwa retask", err)
+		}
 	})
 }
 
@@ -235,7 +281,7 @@ func TestDiscardKeepsARunningReviewOpenElsewhere(t *testing.T) {
 	bothRowOrders(t, func(t *testing.T, otherFirst bool) {
 		d, rec, jobDir := judgeFirstReview(t)
 		d.destroyForReal()
-		openElsewhere(t, rec.SessionID, rec.InstancePath, otherFirst)
+		closeIt := openElsewhere(t, rec.SessionID, rec.InstancePath, otherFirst)
 
 		out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
 		if discardExit(err) != 1 {
@@ -251,11 +297,21 @@ func TestDiscardKeepsARunningReviewOpenElsewhere(t *testing.T) {
 			if r := doc.Reviews[0].Reason; !strings.HasPrefix(r, "open-elsewhere: ") || !strings.Contains(r, "already stopped the session's background job") {
 				t.Errorf("reason %q, want open-elsewhere that says its job was stopped", r)
 			}
+		} else if r := doc.Reviews[0].Reason; !strings.HasPrefix(r, "Claude Code lists its session under ") {
+			t.Errorf("reason %q, want the session listed under another id", r)
 		}
 		if !slices.Equal(d.claude.stops, wantStops) {
 			t.Errorf("claude stop ran for %v, want %v", d.claude.stops, wantStops)
 		}
 		assertReviewWhole(t, d, rec, jobDir, errOut)
+
+		closeIt()
+		if out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true}); err != nil {
+			t.Fatalf("discard of the review nobody has open: %v\n%s%s", err, out, errOut)
+		}
+		if !slices.Contains(*d.destroyed, rec.InstancePath) || !slices.Contains(d.claude.rms, rec.ShortID) {
+			t.Errorf("destroyed %v, removed %v; want the review's instance and session", *d.destroyed, d.claude.rms)
+		}
 	})
 }
 
