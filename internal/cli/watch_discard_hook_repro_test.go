@@ -19,8 +19,13 @@ import (
 
 // hookSleepVar holds the duration this test binary sleeps for instead of
 // running tests, as a hook hookIn starts. The init below reads it, and has
-// to: it runs before TestMain, so the child never starts the suite.
-const hookSleepVar = "NIWA_TEST_HOOK_SLEEP"
+// to: it runs before TestMain, so the child never starts the suite. With
+// hookReadyVar set to 1 as well, the sleeper first writes one byte to its
+// file descriptor 3, so hookIn can wait until the child runs its own code.
+const (
+	hookSleepVar = "NIWA_TEST_HOOK_SLEEP"
+	hookReadyVar = "NIWA_TEST_HOOK_READY"
+)
 
 func init() {
 	v := os.Getenv(hookSleepVar)
@@ -32,26 +37,45 @@ func init() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	if os.Getenv(hookReadyVar) == "1" {
+		ready := os.NewFile(3, "ready")
+		ready.Write([]byte{1})
+		ready.Close()
+	}
 	time.Sleep(d)
 	os.Exit(0)
 }
 
 // hookIn starts this test binary as a sleeper for d with its working
-// directory in dir and env, beside PATH and hookSleepVar, as its whole
-// environment, standing in for a hook a session started. It returns the
-// process's pid. It isn't /bin/sleep, because a Mac with System Integrity
-// Protection on shows no environment for a program of its own, so niwa
-// couldn't tie the process to its session there.
+// directory in dir and env, beside PATH, hookSleepVar and hookReadyVar, as
+// its whole environment, standing in for a hook a session started. It
+// returns the process's pid. It isn't /bin/sleep, because a Mac with System
+// Integrity Protection on shows no environment for a program of its own, so
+// niwa couldn't tie the process to its session there.
+//
+// It returns only once the child has written its ready byte. os/exec's Start
+// returns part way through the child's exec on Linux, and an environment
+// read in that window isn't the hook's own: on a loaded host it failed with
+// permission denied, and discard then didn't wait for the hook.
+// internal/removal's startSleeper closes the same window the same way.
 func hookIn(t *testing.T, dir string, d time.Duration, env ...string) int {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
 	cmd := exec.Command(self)
 	cmd.Dir = dir
-	cmd.Env = append([]string{"PATH=/usr/bin:/bin", hookSleepVar + "=" + d.String()}, env...)
-	if err := cmd.Start(); err != nil {
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", hookSleepVar + "=" + d.String(), hookReadyVar + "=1"}, env...)
+	cmd.ExtraFiles = []*os.File{w}
+	err = cmd.Start()
+	w.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -60,6 +84,12 @@ func hookIn(t *testing.T, dir string, d time.Duration, env ...string) int {
 		cmd.Process.Kill()
 		<-done
 	})
+	if err := r.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("the hook never said it was running: %v", err)
+	}
 	return cmd.Process.Pid
 }
 
@@ -80,7 +110,7 @@ func TestWatchDiscard_WaitsForTheSessionsOwnHookAndRemovesTheInstance(t *testing
 	d, rec := stagedReview(t)
 	// Long enough that the hook still runs when discard looks for it, on a
 	// slow host too, and well inside discard's wait.
-	hookIn(t, rec.InstancePath, 4*time.Second, "CLAUDE_CODE_SESSION_ID="+rec.SessionID)
+	hook := hookIn(t, rec.InstancePath, 4*time.Second, "CLAUDE_CODE_SESSION_ID="+rec.SessionID)
 
 	began := time.Now()
 	out, err := runDiscard(t, "github", true, "")
@@ -91,7 +121,9 @@ func TestWatchDiscard_WaitsForTheSessionsOwnHookAndRemovesTheInstance(t *testing
 		t.Errorf("discard took %s; it should end soon after the hook does", took)
 	}
 	if strings.Contains(out, "the removal rule kept its instance") || strings.Contains(out, "discard didn't wait") {
-		t.Fatalf("a hook of the review's own session, still running, keeps the instance:\n%s", out)
+		// The hook's pid tells whether a process named here is the hook
+		// itself or another process in the instance (niwa#1500).
+		t.Fatalf("a hook of the review's own session (pid %d), still running, keeps the instance:\n%s", hook, out)
 	}
 	if !slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the instance wasn't destroyed:\n%s", out)

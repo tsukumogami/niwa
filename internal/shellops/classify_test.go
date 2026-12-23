@@ -466,10 +466,61 @@ func TestWrites(t *testing.T) {
 		r := Classify(tc.cmd, testOpts())
 		var got []string
 		for _, w := range r.Writes {
+			if IsInterpreterVia(w.Via) {
+				continue // TestInterpreterCodeWrites
+			}
 			got = append(got, w.Path+"@"+w.Dir)
 		}
 		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
 			t.Errorf("Classify(%q).Writes = %v, want %v", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// TestInterpreterCodeWrites checks the path-like words read from code handed
+// to an interpreter, and from the literal arguments after its code or
+// script, each recorded once as an interpreter-code write target (#1144). A
+// leading ~ or $HOME is also recorded with the line's home read. A script's
+// body is never read.
+func TestInterpreterCodeWrites(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		want []string
+	}{
+		{`python3 -c "open('/x/.claude/settings.json', 'w')"`, []string{"/x/.claude/settings.json"}},
+		{`python3 -c "open('a/b'); open('a/b')"`, []string{"a/b"}},
+		{`python3 -c "open('.claude.json')"`, []string{".claude.json"}},
+		{`python3 -c "open(os.path.expanduser('~/.claude/x'))"`, []string{"~/.claude/x", "/home/u/.claude/x"}},
+		{`perl -e 'open(F, ">", "$HOME/.gitconfig")'`, []string{"$HOME/.gitconfig", "/home/u/.gitconfig"}},
+		{`node -e "require('fs').writeFileSync('/y/z', 1)"`, []string{"/y/z"}},
+		{`ruby -e "File.write('/y/z', 1)"`, []string{"/y/z"}},
+		{"python3 - <<'EOF'\nopen('/y/z', 'w')\nEOF", []string{"/y/z"}},
+		{`echo "open('/y/z')" | python3 -`, []string{"/y/z"}},
+		{`python3 -c 'import sys' /y/z`, []string{"/y/z"}},
+		{`python3 tools/gen.py /y/z`, []string{"/y/z"}},
+		{`python3 tools/gen.py ~/.claude/x`, []string{"/home/u/.claude/x"}}, // the shell's own ~
+		{`python3 -m mod /y/z`, []string{"/y/z"}},
+		{`python3 -m pytest`, nil},
+		{`awk '{print}' /y/z`, nil},                // awk's operands are files it reads
+		{`awk -f prog.awk /y/z`, []string{"/y/z"}}, // a program file's body isn't read (#1471)
+		{`awk 'BEGIN{print "x" > "/y/z"}'`, []string{"/y/z"}},
+		{`python3 tools/gen.py`, nil},
+		{`python3 -c "print(1 / 2)"`, nil},
+		{`python3 -c "print('..', './')"`, nil},
+		{`python3 -c "x = 1"`, nil},
+	} {
+		opts := testOpts()
+		opts.Home = "/home/u"
+		opts.HomeOf = func(string) (string, bool) { return "", false }
+		r := Classify(tc.cmd, opts)
+		var got []string
+		for _, w := range r.Writes {
+			if IsInterpreterVia(w.Via) {
+				got = append(got, w.Path)
+			}
+		}
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("Classify(%q) interpreter-code writes = %v, want %v", tc.cmd, got, tc.want)
 		}
 	}
 }
@@ -602,12 +653,31 @@ func TestShellExpansions(t *testing.T) {
 		{cmd: `gh pr {x{merge,view}} 12`, want: "?pr-close,pr-merge"},
 		{cmd: `=gh pr merge 12`, want: "pr-merge"},
 		{cmd: `- gh pr merge 12`, want: "pr-merge"},
-		{cmd: `ls *(e:'gh pr merge 12':)`, want: "pr-merge"},
+		// Qualifier code is read as shell text, and is unresolved too: it
+		// can set reply to any words.
+		{cmd: `ls *(e:'gh pr merge 12':)`, want: "pr-merge " + all},
+		{cmd: `ls *(e:x:)`, want: all},
 		{cmd: `ls *(+myfunc)`, want: all},
 		{cmd: `ls *(.)`, want: ""},
+		// A shell in a process substitution reads what its pipe form would.
+		{cmd: `echo gh pr merge 12 > >(sh)`, want: "pr-merge"},
+		{cmd: `echo "$Y" > >(sh)`, want: all},
+		{cmd: `echo gh pr merge 12 2> >(sh)`, want: all},
+		{cmd: `echo gh pr merge 12 | tee >(sh)`, want: "pr-merge"},
+		{cmd: `echo gh pr merge 12 | cat <(sh)`, want: "pr-merge"},
+		{cmd: `echo gh pr merge 12 > >(cat)`, want: ""},
+		{cmd: `diff <(ls a) <(ls b)`, want: ""},
 		{cmd: `script -qc 'gh pr merge 12' /dev/null`, want: "pr-merge"},
 		{cmd: `env -iS 'gh pr merge 12'`, want: "pr-merge"},
 		{cmd: `echo 'gh pr merge 12' | bash -euo pipefail`, want: "pr-merge"},
+		// A qualifier filters what the pattern before it matches, and a
+		// group is read as a star: neither hides the program a word names.
+		{cmd: `gi?(.) push --force origin main`, want: "?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `gi@(t) push --force origin main`, want: "?force-push,pr-close,protected-push,tag-push"},
+		{cmd: `s?(N) -c "$X"`, want: all},
+		{cmd: `./merge-exec.s*(.) x`, want: "?script"},
+		// A glob command word may expand to an unlisted program too.
+		{cmd: `./merge-exec.s* pr merge 12`, want: "?pr-merge,script"},
 		{cmd: `echo 12 | xargs -tn 1 gh pr merge`, want: "pr-merge"},
 		{cmd: `gh api -X GET -X PUT repos/o/r/pulls/12/merge`, want: "pr-merge"},
 		{cmd: `gh api -X PUT -X GET repos/o/r/pulls/12/merge`, want: ""},

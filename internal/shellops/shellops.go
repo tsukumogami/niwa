@@ -80,7 +80,24 @@ const (
 	ViaExecSlot      = "exec-slot"      // a string a known command runs (git rebase -x, GIT_SSH_COMMAND, ...)
 	ViaAlias         = "alias"          // an alias defined earlier in the same input
 	ViaNonLiteralDir = "nonliteral-dir" // a file-name match whose directory part isn't literal
+	// ViaInterpreterCode marks a write target named in code handed to an
+	// interpreter, or in an argument after it: the classifier can't tell
+	// whether the code reads or writes it (#1144). The gate counts such a
+	// word only when it names a protected file or a path inside a protected
+	// directory, not a bare directory.
+	ViaInterpreterCode = "interpreter-code"
+	// ViaInterpreterRemoval is ViaInterpreterCode for code that also names a
+	// removal or rename call (rmtree, unlink, rename, FileUtils.rm_rf, ...),
+	// so a bare directory word counts too: removing or renaming the
+	// directory takes the protected files inside it along.
+	ViaInterpreterRemoval = "interpreter-code-removal"
 )
+
+// IsInterpreterVia reports a write target named in interpreter code or an
+// argument after it.
+func IsInterpreterVia(via string) bool {
+	return via == ViaInterpreterCode || via == ViaInterpreterRemoval
+}
 
 // Unresolved reasons, a closed vocabulary.
 const (
@@ -89,6 +106,7 @@ const (
 	ReasonDepth            = "depth"
 	ReasonNonLiteralWord   = "nonliteral-word"
 	ReasonGlobWord         = "glob-word"
+	ReasonGlobDir          = "glob-dir" // a glob as cd's directory matches several names
 	ReasonRunTime          = "run-time"
 	ReasonNonLiteralText   = "nonliteral-text"
 	ReasonForeignShell     = "foreign-shell"
@@ -107,6 +125,10 @@ const (
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
 	ReasonGitConfig        = "git-config"
+	// ReasonWrittenScript marks a run of a script or program the line
+	// wrote first, or copied, moved or linked onto a listed script's name:
+	// its text is whatever the line put there.
+	ReasonWrittenScript = "written-script"
 	// ReasonParallelOption marks a GNU parallel line whose options can't
 	// be read: an option or alias parallel's specification doesn't have,
 	// a value that isn't literal, or options read from elsewhere (a
@@ -128,6 +150,10 @@ const (
 	// ReasonFindPathsFromFile marks a find that reads its search paths from
 	// a file (-files0-from) and writes what it matches.
 	ReasonFindPathsFromFile = "find-paths-from-file"
+	// ReasonSedScriptFile marks a sed that reads its script from a file
+	// (-f, --file) that [gate.scripts] doesn't list, which can hold any
+	// command: w writing a file, or e running shell text.
+	ReasonSedScriptFile = "sed-script-file"
 	// ReasonMovedJoined marks a relative write target after a cd -, popd or
 	// other stack move the walker can't follow though it is already joined
 	// to its list by &&: a file sourced since the pushd may have changed
@@ -203,6 +229,12 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// FindWord, FindQuote and FindChar, for Kind GateWrite, are the target's
+	// (WriteTarget): the find's word that made it count as a write, so the
+	// reason can say which word to change.
+	FindWord  int
+	FindQuote bool
+	FindChar  byte
 	// LiftStop, for Kind GateWrite, is set when a role could lift the write
 	// but for how its line is written: a few words naming what stopped it
 	// (LiftLine). The gate's write resolver sets it, and then leaves
@@ -217,6 +249,16 @@ type Operation struct {
 	// written in full, when only a .. or a link on the way stops a lift. It
 	// decides the refusal's wording; no role lifts the write as it is.
 	LiftFull []string
+	// GlobOver, for Kind GateWrite, says the write is through a glob that
+	// ran past the gate's expansion bounds, so the gate didn't see every
+	// path it may reach.
+	GlobOver bool
+	// GlobRoot, for such a write that is a removal a role's glob_writes
+	// entry may lift, is the instance-relative directory the glob starts in,
+	// a worktree's mapped to its repository's checkout; an entry naming it
+	// or a directory above it lifts the removal. Empty when no entry can.
+	// The gate's write resolver sets both.
+	GlobRoot string
 	// Argv is the command the operation came from, after wrappers were
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string
@@ -258,10 +300,21 @@ type Command struct {
 	// names (cu*l, GH_TOK?N), or "". A command rule whose word matches the
 	// pattern could match the command.
 	Patterns []string
+	// Globbed, when set, has one entry per Argv word: whether the shell may
+	// expand the word to file names, run-time part or not. Patterns has no
+	// entry for a glob behind a run-time part ("$D"/*), since no rule can be
+	// matched against it; Globbed still marks it. Nil when no word is a
+	// glob.
+	Globbed []bool
 	// Assigns holds the command's literal prefix assignments, NAME=value.
 	Assigns []string
 	Dir     string
 	Via     string
+	// NamesIn, when set, is the directory the command runs in where the
+	// shell expanded its glob operands in Dir before a wrapper moved it
+	// (env -C, sudo -D): each name a pattern gives is taken there
+	// (WriteTarget.NameRel).
+	NamesIn string
 	// First is set only on the command of the line's first simple command
 	// when nothing runs before it: the leftmost command of the line's first
 	// statement, reached through && and || and the first pipeline stage
@@ -298,6 +351,11 @@ type WriteTarget struct {
 	// as the home directory (homevar.go). One the line also names without
 	// $HOME is recorded a second time, without it.
 	HomeVar bool
+	// Removes says the target is an operand of rm, rmdir or unlink, which
+	// take away the name they're given and never write through a link
+	// there or into another name of the same file. It is set only on a line
+	// whose rm is the system's and which makes no link (Result.RemovalByName).
+	Removes bool
 	// NameIn, when set, is a directory the command gives an input's name in
 	// (parallel cp {} out/{/}), relative to the line's own directory unless
 	// absolute, and the target counts only where writing in NameIn could
@@ -320,6 +378,22 @@ type WriteTarget struct {
 	// name ends without a suffix gives an empty NameSuffix.
 	NameOwn    bool
 	NameSuffix string
+	// NameRel, set only with NameIn and no Name, says Path is a glob the
+	// shell expands in Dir and the command writes each path it gives, taken
+	// relative to Dir, in NameIn: env -C d rm * removes, in d, the names *
+	// matches where the shell is (Command.NamesIn). With no match the
+	// pattern itself is the name.
+	NameRel bool
+	// FindWord, when not 0, says the target is a path find searches, and
+	// that find counts as writing it only because of a word the walker
+	// can't read, which may be -delete: that word's place after find,
+	// counted from 1. FindQuote says the word is a glob with no run-time
+	// part, so that quoting it makes it a literal, and FindChar is the
+	// first character that makes it a glob, or 0 when that isn't clear. They
+	// word the refusal and never decide it.
+	FindWord  int
+	FindQuote bool
+	FindChar  byte
 	// elsewhere, set only in a probe, says a relative Path may not be one in
 	// Dir (scope.elsewhere). ownName, set only in a probe, says it is the
 	// destination of a cp that copies the match under its own name.
@@ -349,6 +423,39 @@ type Result struct {
 	Commands   []Command
 	Writes     []WriteTarget
 	Refs       []RefTarget
+	// RedirectGlobs are the output redirects whose target is a glob
+	// pattern (> .claude/settings.jso?), with the pattern as Path. Like a
+	// glob operand of a write-capable command, the file is known only once
+	// the shell expands the pattern, so they stay out of Writes and the
+	// gate expands them against the filesystem.
+	RedirectGlobs []WriteTarget
+	// RemovalByName says rm, rmdir and unlink on the line remove the names
+	// they're given: the line runs the system's, and makes no link they
+	// could be given (removalByName). Where it is false no write target is
+	// marked Removes, and a caller reading glob operands of the line's
+	// Commands marks none either.
+	RemovalByName bool
+	// PatternWords are the command words that are globs only through zsh's
+	// EXTENDED_GLOB operators (grap^x, --forc^x, merge~x), each with the
+	// pattern it is with the option on and the directory it would expand in.
+	// The line reads each as its literal word, which is what zsh runs when
+	// no file matches. Only the filesystem can say whether one does, so the
+	// gate expands them and, when one matches, reads the line again with
+	// the matched names in its place (Options.Matches). A word whose
+	// directory isn't known isn't listed. A cd, chdir or pushd operand that
+	// is a glob is listed the same way (cdGlob): the first reading leaves the
+	// directory unknown, and the second moves into the one name it matched.
+	PatternWords []PatternWord
+}
+
+// PatternWord is one of Result.PatternWords: Word as the line gives it,
+// Pattern the glob it is under EXTENDED_GLOB, escaped as WriteTarget.Path
+// is and read wide (widenZshExtended), and Dir the absolute directory the
+// command runs in.
+type PatternWord struct {
+	Word    string
+	Pattern string
+	Dir     string
 }
 
 // Unresolved reports whether any operation is unresolved.
@@ -426,6 +533,14 @@ type Options struct {
 	// RepoRoot is the root of the git repository holding Cwd, or empty
 	// outside one. A relative SourcedKeepsDir entry names a file there.
 	RepoRoot string
+	// Matches maps a pattern word an earlier Classify of the same line
+	// listed (Result.PatternWords) to the names its pattern matched in its
+	// directory, as zsh would hand them on. Under zsh's grammar each such
+	// word reads as those names in its place, as zsh runs it with
+	// EXTENDED_GLOB set; every other reading keeps the literal word. A cd
+	// operand's names are read in both grammars: one is the directory cd
+	// moves to, and several leave it unresolved.
+	Matches map[PatternWord][]string
 }
 
 // Limits. They count work, not time, so a command gets the same answer on
@@ -475,13 +590,30 @@ func Classify(cmd string, opts Options) (res Result) {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	opts.setsArgv0 = strings.Contains(cmd, "ARGV0")
+	facts := &lineFacts{}
 	c := run(opts, nil, func(c *classifier) {
-		c.classifyExact(cmd, dialectHost, newScope(opts.Cwd), 0, "") // the line as the shell runs it
+		sc := newScope(opts.Cwd)
+		sc.facts = facts
+		c.classifyExact(cmd, dialectHost, sc, 0, "") // the line as the shell runs it
+		// A read of a positional parameter after a set that may not run
+		// (true && set -- x; rm "$1") may be any word that set gave.
+		if c.lostRead && len(c.lostMay) > 0 && !c.probing {
+			c.unplacedProbe(nil, c.lostMay, func(sub *classifier) {
+				ps := newScope(opts.Cwd)
+				ps.facts = &lineFacts{}
+				sub.classifyExact(cmd, dialectHost, ps, 0, "")
+			})
+		}
 	})
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
 	res = c.result()
+	if res.RemovalByName = removalByName(res.Commands, facts, len(c.funcBodies)); !res.RemovalByName {
+		for i := range res.Writes {
+			res.Writes[i].Removes = false
+		}
+	}
 	if !bareGh(cmd) {
 		// Only a bare gh command keeps a lookup target; the walker's own
 		// reasons for dropping one stay as defence in depth.
@@ -515,8 +647,10 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	c.settleIFS()
 	// A function named shift anywhere on the line may run in place of any
 	// shift on it, before its definition included: the second walk follows
-	// no shift (shiftFunc).
-	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc {
+	// no shift (shiftFunc). The same holds for set (setFunc).
+	// So may a function named cd, chdir, pushd or popd in place of a move:
+	// the second walk lets no move set PWD (moverFunc).
+	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc || c.setDefined && !c.setFunc || c.moverDefined && !c.moverFunc {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
@@ -537,6 +671,8 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
 		c.lead = lead
 		c.shiftFunc = first.shiftFunc || first.shiftDefined
+		c.setFunc = first.setFunc || first.setDefined
+		c.moverFunc = first.moverFunc || first.moverDefined
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)
@@ -544,6 +680,8 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.merge(first)
 		c.cmds = append(first.cmds, c.cmds...)
 		c.writes = append(first.writes, c.writes...)
+		c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
+		c.patternWords = append(first.patternWords, c.patternWords...)
 		c.refs = append(first.refs, c.refs...)
 	}
 	c.arithVerdict()
@@ -555,18 +693,42 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 // uses it for a sub-call's classifier and for the second walk, so both
 // take the same fields.
 func (c *classifier) inherit(from *classifier) {
+	c.parsers = from.parsers
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
+	c.bash = from.bash
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
+	c.setFunc = from.setFunc || from.setDefined
+	c.moverFunc = from.moverFunc
 	c.copyRedefined = from.copyRedefined
+	// A probe asks of the same bodies as its caller (positionalWrites).
+	if from.posWrites == nil {
+		from.posWrites = map[fedMemo]bool{}
+	}
+	if from.passedTo == nil {
+		from.passedTo = map[string]bool{}
+	}
+	c.posWrites, c.passedTo = from.posWrites, from.passedTo
+	// A name either walk reads as a function isn't a program in the other
+	// (runsProgram).
+	if from.lineFuncs == nil {
+		from.lineFuncs = map[string]bool{}
+	}
+	c.lineFuncs = from.lineFuncs
+	if from.swept == nil {
+		from.swept = sweptNodes{}
+	}
+	c.swept, c.repeats = from.swept, from.repeats
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
 	c.shiftDefined = c.shiftDefined || sub.shiftDefined
+	c.setDefined = c.setDefined || sub.setDefined
+	c.moverDefined = c.moverDefined || sub.moverDefined
 	c.copyRedefined = c.copyRedefined || sub.copyRedefined
 	if sub.tripped {
 		c.tripped = true

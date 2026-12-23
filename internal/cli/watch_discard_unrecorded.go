@@ -120,9 +120,9 @@ func sessionsAtStake(root, instance string, sessions []claudeSessionRow) (named,
 	if len(sessions) > 1 {
 		them = "those sessions"
 	}
-	wayOut = "remove " + them + " in claude agents"
+	wayOut = "remove " + them + " in Claude Code's agent view"
 	if len(save) > 0 {
-		wayOut = "removing a session in claude agents deletes its job directory, so first save what you want to keep from " +
+		wayOut = "removing a session in Claude Code's agent view deletes its job directory, so first save what you want to keep from " +
 			strings.Join(save, " and ") + ", and only after that " + wayOut
 	}
 	return strings.Join(names, "; "), wayOut

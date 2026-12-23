@@ -35,6 +35,10 @@ func TestRunTargets(t *testing.T) {
 		{"cd sub && gh run rerun 123", nil},
 		{"gh run rerun 123 -R o/r; echo done", nil},
 		{"gh run rerun 123 -R o/r | cat", nil},
+		// A program can't change the shell's variables, but it can move the
+		// repository gh finds.
+		{"git remote set-url origin https://github.com/o/x; gh workflow run test.yml", nil},
+		{"git checkout other; gh run rerun 123", nil},
 		{"(gh run rerun 123 -R o/r)", nil},
 		{"gh run rerun 123 -R o/r &", nil},
 		{`\gh run rerun 123 -R o/r`, nil},

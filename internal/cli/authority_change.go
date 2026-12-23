@@ -124,15 +124,17 @@ The session is then told: niwa stops it if it is idle or waiting on a person,
 and wakes it with a notice of the change, as niwa retask would, in the same
 session. "notice delivered" means it was told. "notice pending: <word>" means
 it couldn't be told now (busy, held for a person, or a retask state word);
-the change stands, and the session's next niwa wake (niwa retask, a niwa
-watch or observer wake, or niwa resume) carries one notice of every pending
-change, in order, ahead of its prompt. Each change is told once.
+the change stands, standard error says why the session wasn't told, and the
+session's next niwa wake (niwa retask, a niwa watch or observer wake, or niwa
+resume) carries one notice of every pending change, in order, ahead of its
+prompt. The end of a busy session's turn doesn't tell it by itself; niwa
+retask --interrupt tells it at once. Each change is told once.
 
 --json prints one niwa.authority.change/v1 document, or a niwa.refusal/v1
 document on a refusal.
 
-Exit codes: 0 changed, or nothing to change, whether or not the notice was
-delivered; 1 a refusal; 2 usage.`,
+Exit codes: 0 changed and told, or nothing to change; 9 changed, but the
+notice is pending; 1 a refusal, nothing changed; 2 usage.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: runAuthorityChange,
 	}
@@ -295,6 +297,12 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 		ctx = context.Background()
 	}
 	err := authorityChange(ctx, out, cmd.ErrOrStderr(), jsonOut, cmd.Flags().Changed(authorityChangeSessionFlag), target, flags, wsSet, wsValue)
+	// A change whose notice is pending isn't a refusal: the result is
+	// already printed, and the run exits 9.
+	var pending *exitCodeError
+	if errors.As(err, &pending) && pending.code == clidoc.ExitNoticePending {
+		return err
+	}
 	return emitRefusalIfJSON(jsonOut, out, authorityChangeCommand, request, err)
 }
 
@@ -494,17 +502,40 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	default:
 		word, _ := refusalReasonAndDetail(werr)
 		doc.Notice = noticeDoc{State: noticeStatePending, Reason: word}
-		fmt.Fprintf(stderr, "%v\n", werr)
 	}
 	if jsonOut {
-		return clidoc.Encode(out, doc)
-	}
-	if doc.Notice.State == noticeStateDelivered {
+		if err := clidoc.Encode(out, doc); err != nil {
+			return err
+		}
+	} else if doc.Notice.State == noticeStateDelivered {
 		fmt.Fprintln(out, "notice delivered")
 	} else {
 		fmt.Fprintf(out, "notice pending: %s\n", doc.Notice.Reason)
 	}
+	if doc.Notice.State == noticeStatePending {
+		return noticePendingExit(c.SessionID, werr)
+	}
 	return nil
+}
+
+// noticePendingExit is the clidoc.ExitNoticePending (9) error for a change
+// whose session the wake couldn't tell, apart from 0 (changed and told, or
+// nothing to change) and 1 (a refusal, nothing changed). Its one line for
+// standard error says the change stands, why the session wasn't told, and
+// what tells it.
+func noticePendingExit(sessionID string, werr error) error {
+	word, detail := refusalReasonAndDetail(werr)
+	why := strings.TrimRight(strings.Join(strings.Fields(stripControlChars(detail)), " "), ".")
+	tellNow := ""
+	if word == retaskBusy {
+		why = "it is in the middle of a turn"
+		tellNow = fmt.Sprintf("; niwa retask --interrupt %s <prompt> tells it now", shellToken(sessionID))
+	}
+	return &exitCodeError{
+		code: clidoc.ExitNoticePending,
+		err: fmt.Errorf("niwa: the change stands, but the session wasn't told (%s): %s. Its next wake tells it: niwa retask, a niwa watch or observer wake, or niwa resume; the end of its current turn alone doesn't%s",
+			word, why, tellNow),
+	}
 }
 
 // authorityChanger is a dispatched session changing a session's authority,

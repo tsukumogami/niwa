@@ -37,6 +37,23 @@ type proofSet struct {
 	// doesn't parse, or one nothing in the configuration vouches for. They
 	// keep the unit only when some ref is left unheld.
 	notes []string
+	// names are the remotes' names as the configuration writes them, each
+	// with the proof remote's URL it stands for, "" for a name any of whose
+	// URLs isn't that proof remote's. It says whose remote-tracking refs a
+	// name's are (trackingKeeps).
+	names map[string]string
+}
+
+// name records that one of the URLs of the remote called n is the proof
+// remote at url, or no proof remote when url is "".
+func (ps *proofSet) name(n, url string) {
+	if ps.names == nil {
+		ps.names = map[string]string{}
+	}
+	if had, ok := ps.names[n]; ok && had != url {
+		url = ""
+	}
+	ps.names[n] = url
 }
 
 // selectProofs decides which of a repository's remotes are proof remotes.
@@ -80,25 +97,31 @@ func selectProofs(remotes []remoteEntry, cloneURL string, pp proofPolicy, allowF
 	for _, r := range remotes {
 		// The name is the agent's: it goes into evidence with control
 		// characters turned to spaces.
+		name := r.Name
 		r.Name = StripControls(r.Name)
 		u, err := remoteurl.Parse(r.URL, allowFile)
 		if err != nil {
+			ps.name(name, "")
 			ps.notes = append(ps.notes, fmt.Sprintf("remote URL not allowed: %v (remote %s)", err, r.Name))
 			continue
 		}
 		if cloneURL != "" {
 			if own != nil && own.Key() == u.Key() {
 				add(proofRemote{url: cloneURL})
+				ps.name(name, cloneURL)
 				continue
 			}
 		} else if c, ok := matchConfigured(u, pp, allowFile); ok {
 			add(proofRemote{url: c})
+			ps.name(name, c)
 			continue
 		}
 		if p, ok := matchPrefix(u, prefixes); ok {
 			add(proofRemote{url: u.Rebuild(p), viaPrefix: true})
+			ps.name(name, u.Rebuild(p))
 			continue
 		}
+		ps.name(name, "")
 		ps.notes = append(ps.notes, fmt.Sprintf("remote not recognized: %s ([session.removal] proof_remotes would widen it)", r.Name))
 	}
 	return ps

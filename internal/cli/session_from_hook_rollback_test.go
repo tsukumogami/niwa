@@ -280,11 +280,15 @@ func TestFailedCreateRollback_AFailureAtTheBoundaryRemoves(t *testing.T) {
 // directory, and the clone already ignores niwa's files.
 func rollbackBreakInstall(t *testing.T, f *verdictFixture, removal string) {
 	t.Helper()
-	// Claude content stays on, so niwa installs into .claude.
-	putFile(t, workspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n\n"+removal)
+	// Claude content stays on, so niwa installs into .claude. The live
+	// origin holds the new main, so the rollback's branch proof finds the
+	// fresh branch in it.
+	putFile(t, workspaceConfigPath(f.ws), "[workspace]\nname = \"testws\"\n\n[groups.public]\n\n[repos.myrepo]\nurl = \"file://"+
+		f.bare+"\"\ngroup = \"public\"\n\n"+removal)
 	putFile(t, filepath.Join(f.repoPath, ".claude"), "a file where niwa needs a directory\n")
 	passGit(t, f.repoPath, "add", ".claude")
 	passGit(t, f.repoPath, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "claude as a file")
+	passGit(t, f.repoPath, "push", "-q", "origin", "main")
 	f.exclude(t, "*.local*\nAGENTS.override.md\n.niwa/")
 }
 

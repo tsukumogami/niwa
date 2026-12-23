@@ -161,7 +161,7 @@ func removalWait(h *clidoc.HeldForPerson) removal.SessionWait {
 	case h == nil:
 		return removal.SessionWait{}
 	case h.Unreadable:
-		return removal.SessionWait{Unreadable: true}
+		return removal.SessionWait{Unreadable: true, Refused: h.Refused}
 	}
 	w := removal.SessionWait{Present: true, Reason: h.Reason}
 	if t, err := time.Parse(time.RFC3339, h.SetAt); err == nil {

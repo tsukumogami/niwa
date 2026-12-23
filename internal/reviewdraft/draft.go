@@ -193,13 +193,29 @@ func parseComments(raw json.RawMessage) ([]Comment, error) {
 }
 
 // checkContent checks the values a review posts, whichever document they came
-// from: the draft, or the stored copy read back.
+// from: the draft, an edit, or the stored copy read back. Every string is
+// drawn from the allowlist and held to its cap, and so is the comment count.
 func checkContent(body string, comments []Comment) error {
+	if len(comments) > MaxComments {
+		return invalid("comments", "it holds %d comments, more than the %d a review takes", len(comments), MaxComments)
+	}
+	if err := checkText("body", body, true); err != nil {
+		return err
+	}
 	if strings.TrimSpace(body) == "" && len(comments) == 0 {
 		return invalid("body", "it is empty and the draft has no comments")
 	}
 	for i, c := range comments {
 		at := fmt.Sprintf("comments[%d].", i)
+		if len(c.Path) > MaxPathBytes {
+			return invalid(at+"path", "it is %d bytes long, more than %d", len(c.Path), MaxPathBytes)
+		}
+		if err := checkText(at+"path", c.Path, false); err != nil {
+			return err
+		}
+		if err := checkText(at+"body", c.Body, true); err != nil {
+			return err
+		}
 		switch {
 		case !validPath(c.Path):
 			return invalid(at+"path", "it isn't a plain path relative to the repository")

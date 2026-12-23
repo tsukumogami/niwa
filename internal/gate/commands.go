@@ -261,7 +261,7 @@ func patternMatches(entry, pattern string, command, prefix bool) bool {
 	if command {
 		pp = path.Base(pp)
 	}
-	if ok, err := path.Match(pp, ep); err == nil && ok {
+	if ok, err := path.Match(shellops.GoPattern(pp), ep); err == nil && ok {
 		return true
 	}
 	if !prefix {
@@ -417,7 +417,9 @@ func CouldBeGated(res shellops.Result, tool string) bool {
 			return true
 		}
 		base := strings.ToLower(path.Base(w))
-		if gatedWords[base] || strings.HasSuffix(base, ".sh") {
+		// Every name the classifier reads as a shell can run a script, so
+		// the list's own shell names are only a floor (shellops.IsShell).
+		if gatedWords[base] || shellops.IsShell(base) || strings.HasSuffix(base, ".sh") {
 			return true
 		}
 		for _, a := range c.Assigns {

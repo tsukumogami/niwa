@@ -42,6 +42,11 @@ decision_provenance: inline-resolved
 
 Current
 
+The older-niwa guarantee below was built, but it is no longer required
+before general availability: niwa builds forward, and the pass-on PRD no
+longer carries it. The passages on older readers record why the code is
+shaped as it is.
+
 ## Context and Problem Statement
 
 A session's authority lives in its authority record, which niwa writes in two
@@ -76,10 +81,7 @@ requirements by number.
 right so that no existing reader counts it as held (R1, R26): the gate,
 `check`, `decide`, `niwa list --json` and the authority block keep answering
 for a carrier of `merge-pr` exactly as for a session without it, and only
-`show` and `check` add a statement (R19, R20). The latest release before this
-one, v0.60.0, must read the same bytes as valid, holding and passing nothing,
-read a child as holding no more than this release does, and keep the bytes
-when it rewrites the record (R25). Every write goes through
+`show` and `check` add a statement (R19, R20). Every write goes through
 `RewriteAuthorityRecord` (R24).
 
 **How the walk counts it.** The resolver must widen what a child of the
@@ -292,7 +294,9 @@ two grant-addition bounds, deliberately, to `childShare`.
 Resolved inline.
 
 The right is given at dispatch and in place, only by a person, and removed by
-a person or the carrier's direct dispatcher. The flags should parse authority
+a person or the carrier's direct dispatcher. Parentless dispatch later adds
+one giver: a launcher may give a parentless session, at launch, the right for
+an authority it holds or may itself pass on. The flags should parse authority
 names the way `--grant` and `--add` do, and the refusals should slot into the
 change-in-place order.
 
@@ -379,15 +383,15 @@ and `[authority.root]`, and `RootRecord` never writes `pass_on`, so a review
 carries none by construction. A role could carry the right later only as a
 role marked person-only, which a session's `--role` can't name; that needs
 caller placement inside `authority.Resolve`, which doesn't exist today. The
-root share shouldn't carry it at all, because it reaches every parentless
-dispatch and every review with no person acting on each session.
+root share shouldn't carry it at all, because it reaches every dispatch
+run from no session and every review with no person acting on each session.
 
 #### Alternatives Considered
 
 - **A `pass_on` key on roles now**: rejected because a session could give the
   right by naming the role.
 - **A `pass_on` key on `[authority.root]`**: rejected because every review
-  and every parentless dispatch would get the right.
+  and every dispatch run from no session would get the right.
 
 ### Decision 6: Who may bound a person's grant addition to a child of a carrier
 
@@ -584,7 +588,8 @@ which only a person at a terminal gives; nothing was written or launched."
 
 Giving at dispatch: the person runs `niwa dispatch --pass-on merge-pr`.
 Placement says person; the requested right is checked against the ceiling and
-against the dispatcher's `held` (or the root share for a parentless dispatch).
+against the dispatcher's `held` (or the root share for a dispatch run from
+no session).
 Only then are the child's records written, and `pass_on` is added to them
 through `RewriteAuthorityRecord` before launch.
 
@@ -716,7 +721,9 @@ and timestamps, stored and printed where the record already is.
   right is placed through `callerplace.Place`; an identified session is
   refused with `person-only`, an unplaced caller with `caller-unplaced`. A
   child's record never inherits `pass_on`, so the right reaches one hop. All
-  these checks run before dispatch writes anything.
+  these checks run before dispatch writes anything. Parentless dispatch later
+  adds a line of parentless successors at launch and leaves the child refusal
+  to whatever the simplest build gives; see the peer-dispatch PRD's R16a.
 - *Keeping children armed after the carrier is gone.* `passable` returns
   nothing once the carrier's instance is gone, even if its root copy remains,
   and nothing when the root copy can't be read or its member can't be parsed.

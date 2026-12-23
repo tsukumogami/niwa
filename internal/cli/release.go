@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,6 +22,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/testhook"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -43,6 +47,7 @@ const (
 	releaseUnwritten      = clidoc.ReasonReleaseUnwritten
 	releaseInsideInstance = clidoc.ReasonReleaseInsideInstance
 	releaseNotAuthorized  = clidoc.ReasonReleaseNotAuthorized
+	releaseAPIURLInvalid  = clidoc.ReasonReleaseAPIURLInvalid
 )
 
 func init() {
@@ -332,6 +337,47 @@ func releaseGuard(ctx context.Context, root, target, verb string) error {
 // replace it; the default allows every caller.
 var releaseAuthorizer release.Authorizer = release.AllowAll
 
+// releaseAPIURLLoopbackHTTP reports whether a plain-http loopback
+// NIWA_GITHUB_API_URL is accepted: true only in niwa's test build, whose
+// fake forge answers there. A variable so a test can turn it on.
+var releaseAPIURLLoopbackHTTP = testhook.ReleaseAPIURLAcceptsLoopbackHTTP
+
+// releaseAPIURL returns the NIWA_GITHUB_API_URL release add sends the
+// person's GitHub token to and records on the release, "" when it is unset
+// (GitHub's own API). A set value must pass the check niwa watch makes on the
+// same variable (watch.CheckEndpointValue): an https URL with no user or
+// password and no control character. Otherwise release add refuses with
+// release-api-url-invalid before the forge is asked, --unchecked or not. The
+// refusal names the variable and the reason, never the value, which can hold
+// a password.
+func releaseAPIURL(instance string) (string, error) {
+	const name = "NIWA_GITHUB_API_URL"
+	v := os.Getenv(name)
+	if v == "" {
+		return "", nil
+	}
+	err := watch.CheckEndpointValue(name, v)
+	if err == nil || (releaseAPIURLLoopbackHTTP() && loopbackHTTPURL(v)) {
+		return v, nil
+	}
+	return "", releaseRefuse(instance, releaseAPIURLInvalid, "%v, and release add won't send your GitHub token there; unset it to ask GitHub's own API; nothing was recorded", err)
+}
+
+// loopbackHTTPURL reports whether v is a plain-http URL on a loopback
+// address that passes every other rule of watch's check: it is checked again
+// with https in http's place, so the two can't differ in anything else.
+func loopbackHTTPURL(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !ip.IsLoopback() {
+		return false
+	}
+	return watch.CheckEndpointValue("NIWA_GITHUB_API_URL", "https"+v[len("http"):]) == nil
+}
+
 // releaseForge is the forge release add checks proofs against. A variable
 // so tests can hand it a fake; the real one is the GitHub API, with the
 // token the removal environment resolves on first use.
@@ -339,15 +385,23 @@ var releaseForge = func(token func() string) release.Forge {
 	return &githubReleaseForge{token: token}
 }
 
-// githubReleaseForge answers the proof check from the GitHub API.
+// githubReleaseForge answers the proof check from the GitHub API. removal
+// is set for the worktree branch proof a destroy makes, which asks
+// GitHub's own API (removalGitHubClient); release add, run by a person,
+// keeps NIWA_GITHUB_API_URL and records it on the release.
 type githubReleaseForge struct {
-	token  func() string
-	client *github.APIClient
+	token   func() string
+	removal bool
+	client  *github.APIClient
 }
 
 func (f *githubReleaseForge) api() *github.APIClient {
 	if f.client == nil {
-		f.client = github.NewAPIClient(f.token())
+		if f.removal {
+			f.client = removalGitHubClient(f.token())
+		} else {
+			f.client = github.NewAPIClient(f.token())
+		}
 	}
 	return f.client
 }
@@ -608,6 +662,10 @@ type releaseCheck struct {
 // instance's release set as it was, a release already in place for the item
 // included, since nothing is written before the verdict allows it.
 func releaseCheckAndPut(ctx context.Context, in releaseCheck) (release.Release, error) {
+	apiBase, err := releaseAPIURL(in.Instance)
+	if err != nil {
+		return release.Release{}, err
+	}
 	releasedBy := releaseAttribution(in.Root)
 	if err := releaseAuthorizer(ctx, release.Request{
 		Item: in.Item, Commit: in.Commit, Proof: in.Proof, Unchecked: in.Unchecked, ReleasedBy: releasedBy,
@@ -630,7 +688,7 @@ func releaseCheckAndPut(ctx context.Context, in releaseCheck) (release.Release, 
 		Item:        in.Item,
 		Commit:      in.Commit,
 		Proof:       verdict.Proof,
-		APIBase:     os.Getenv("NIWA_GITHUB_API_URL"),
+		APIBase:     apiBase,
 		Checked:     cause == "",
 		Cause:       cause,
 		ReleasedBy:  releasedBy,
@@ -803,9 +861,20 @@ func writeReleaseList(w io.Writer, instance string, set release.Set, branches []
 		if releaseApplies(set, rel, branches, heads) {
 			applies = "applies"
 		}
-		fmt.Fprintf(w, "%s %s %s at %s  %s  %s  %s\n",
-			rel.Item.Repo, rel.Item.Kind, rel.Item.Name, rel.Commit, rel.Proof, check, applies)
+		fmt.Fprintf(w, "%s %s %s at %s  %s%s  %s  %s\n",
+			rel.Item.Repo, rel.Item.Kind, rel.Item.Name, rel.Commit, rel.Proof, releaseServer(rel.APIBase), check, applies)
 	}
+}
+
+// releaseServer is " via <api base>" for a release recorded while
+// NIWA_GITHUB_API_URL pointed niwa at a server other than GitHub's own API,
+// so a person can see which server checked it, scrubbed for a terminal. It
+// is "" when the release names no server or names GitHub's own.
+func releaseServer(apiBase string) string {
+	if apiBase == "" || strings.TrimRight(apiBase, "/") == github.DefaultAPIURL {
+		return ""
+	}
+	return " via " + removal.ScrubEvidence(apiBase, 200)
 }
 
 func runReleaseWithdraw(cmd *cobra.Command, args []string) error {

@@ -155,6 +155,16 @@ type Binding struct {
 	// declares, which a refused gate-write's reason names when one would
 	// lift it.
 	DeclaredWrites []authority.RoleWrite
+	// RoleGlobWrites are the glob_writes entries of the roles the session
+	// holds, resolved from the current policy. An entry lets a removal
+	// through a glob past the expansion bounds past gate-write when the
+	// directory the glob starts in is at or under it
+	// (Operation.GlobRoot); it never answers anything else.
+	RoleGlobWrites []authority.RoleWrite
+	// DeclaredGlobWrites are the glob_writes entries of every role the
+	// policy declares, which a refused removal's reason names when one
+	// would lift it.
+	DeclaredGlobWrites []authority.RoleWrite
 }
 
 // BindingFromCheck builds a Binding from a check answer, the points named
@@ -517,25 +527,58 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		}
 	case op.Kind == shellops.GateWrite:
 		it.sev, it.rule, it.why = sevDeny, RuleGateWrite, reasonGateWrite
+		lift := niwaLift
+		if op.Reason == ReasonParallelConfig {
+			// GNU parallel's configuration under the hook's home, which a
+			// held role's ~/ entry may lift (homeLiftPath).
+			lift = parallelLift
+		}
 		switch {
 		case op.Reason == ReasonWakeFiles:
 			it.why = reasonWakeWrite
-		case op.Reason == ReasonParallelConfig:
+		case op.Reason == ReasonParallelConfig && op.LiftStop == "" && len(op.LiftFull) == 0 && len(op.LiftPaths) == 0:
 			it.why = reasonParallelConfig
 		case op.Reason == ReasonPathSpace:
 			it.why = reasonGateWriteSpace
+		case op.Reason == ReasonTildeUnexpanded:
+			it.why = reasonGateWriteTilde
 		case op.Reason == ReasonParallelName:
 			it.why = reasonParallelName
+		case shellops.IsInterpreterVia(op.Via):
+			// Before any role lift: the code may read the file as well
+			// as write it, and no role's entry names interpreter code.
+			it.why = reasonGateWriteInterpreter
+			if op.Via == shellops.ViaInterpreterRemoval {
+				it.why = reasonGateWriteInterpreterRemoval
+			}
 		case op.Encloses:
 			it.why = reasonGateWriteEncloses
+		case op.GlobRoot != "":
+			// A removal through a glob past the bounds: only a held role's
+			// glob_writes entry naming where it starts lets it through.
+			it.decide = globWriteDecide(it, op)
+		case op.GlobOver:
+			it.why = reasonGlobOver
 		case op.LiftStop != "":
-			it.why = "gate-write: " + op.LiftStop + reasonGateWriteStopped
+			it.why = lift.stopped(op.LiftStop)
 		case len(op.LiftFull) > 0:
-			it.decide = fullPathDecide(op)
+			it.decide = fullPathDecide(op, lift)
 		case len(op.LiftPaths) > 0:
-			// Protected only by a repository's .niwa directory: a held
-			// role's writes entry naming it lets it through.
-			it.decide = gateWriteDecide(it, op)
+			// Protected only by a repository's .niwa directory, or as
+			// parallel's configuration under home: a held role's writes
+			// entry naming it lets it through.
+			it.decide = gateWriteDecide(it, op, lift)
+		case op.Reason == ReasonSessionEnv:
+			// Last, so only the reason changes: no role lifts Claude Code's
+			// session directories, and the cases above keep their say.
+			it.why = reasonSessionEnvWrite
+		case op.Reason == ReasonSessionRecords:
+			it.why = reasonSessionRecordWrite
+		}
+		if op.FindWord > 0 && it.decide == nil {
+			// The find may only read: the word to change says more than
+			// what its path is. A write a role could lift keeps its say.
+			it.why = findWordReason(*op)
 		}
 	default:
 		d, ok := p.mapping(op.Kind)

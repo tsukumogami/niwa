@@ -136,6 +136,42 @@ func TestRenderRefusesControlCharacters(t *testing.T) {
 	}
 }
 
+// A root, niwa path or home directory with an invisible character is refused
+// showing its code point, never the character, and saying what lifts it. The
+// zero-width joiner, ordinary in many folder names, renders.
+func TestRenderInvisibleCharacterInAPath(t *testing.T) {
+	for what, set := range map[string]func(*Spec, string){
+		"the workspace root": func(s *Spec, p string) { s.Root = p },
+		"the niwa path":      func(s *Spec, p string) { s.NiwaPath = p },
+		"the home directory": func(s *Spec, p string) { s.Home = p },
+	} {
+		for _, d := range []Driver{Systemd{}, Cron{}} {
+			spec := testSpec(t)
+			set(&spec, "/work/a\u202eb")
+			_, err := d.Render(spec)
+			if err == nil {
+				t.Errorf("%s with U+202E rendered", what)
+				continue
+			}
+			msg := err.Error()
+			for _, want := range []string{what, "/work/a<U+202E>b", "rename", "then install again"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("%s: %+q doesn't say %q", what, msg, want)
+				}
+			}
+			if strings.ContainsRune(msg, '\u202e') {
+				t.Errorf("%s: %+q carries the raw character", what, msg)
+			}
+
+			spec = testSpec(t)
+			set(&spec, "/work/a\u200db")
+			if _, err := d.Render(spec); err != nil {
+				t.Errorf("%s with a zero-width joiner: %v", what, err)
+			}
+		}
+	}
+}
+
 func TestCronRefusesQuoteAndPercent(t *testing.T) {
 	for _, mutate := range []func(*Spec){
 		func(s *Spec) { s.Root = "/work/it's" },

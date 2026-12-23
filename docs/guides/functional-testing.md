@@ -257,7 +257,11 @@ srv.SetCommit("org", "repo", "HEAD", "1234567890abcdef...")
 ```
 
 Wire it into the niwa binary by setting `NIWA_GITHUB_API_URL` to the
-server's URL before the niwa subprocess starts. The fake records
+server's URL before the niwa subprocess starts. The removal path's pull
+request checks (`niwa destroy`'s lookups and the worktree branch proof)
+read it only in the `niwa_functional` build, through
+`testhook.RemovalGitHubAPIURL`; a release build always asks
+`https://api.github.com` there. The fake records
 every request so tests can assert "the second apply made zero
 tarball requests" or "the If-None-Match header was sent." See
 `test/functional/tarball_fake_server.go` and the integration test

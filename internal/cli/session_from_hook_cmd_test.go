@@ -381,6 +381,7 @@ func TestReconcileFailedHookCreate_CleanRollsBack(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	liveCreateFlowOrigin(t, f)
 
 	created := createViaHook(t, f, "will-fail")
 

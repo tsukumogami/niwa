@@ -611,7 +611,7 @@ func TestReentryUnderBypass_PrintedHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
-	want := "  claude attach " + dispatchedHandle(t, root).Handle
+	want := "  claude attach " + dispatchedHandle(t, root).Handle + reentryPersonNote
 	if !slices.Contains(strings.Split(stdout, "\n"), want) {
 		t.Fatalf("printed hints lack the exact line %q:\n%s", want, stdout)
 	}

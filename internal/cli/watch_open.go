@@ -174,7 +174,7 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 		}
 		release()
 		if !safeShortID(rec.ShortID) {
-			fmt.Fprintf(out, "niwa watch: the document session for %s is live; its session id wasn't captured, so open it from claude agents\n", label)
+			fmt.Fprintf(out, "niwa watch: the document session for %s is live; its session id wasn't captured, so niwa can't attach to it: a person opens it from Claude Code's agent view\n", label)
 			return nil
 		}
 		fmt.Fprintf(out, "niwa watch: the document session for %s is live; attaching to %s\n", label, rec.ShortID)
@@ -182,8 +182,8 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	}
 
 	if rec.ContinuationHalted != "" {
-		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): its continuation is halted; %s and a later pass stages a fresh review",
-			pr, handle, dismissReviewHint(rec))
+		return fmt.Errorf("watch open: not opening the staged review for %s (handle %s): its continuation is halted; %s, and %s",
+			pr, handle, dismissReviewHint(rec), freshReviewAfterDiscard)
 	}
 
 	login, err := client.CurrentLogin(ctx)
@@ -204,7 +204,7 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 
 	release()
 	if !safeShortID(rec.ShortID) {
-		fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; its session id wasn't captured, so open it from claude agents\n", pr)
+		fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; its session id wasn't captured, so niwa can't attach to it: a person opens it from Claude Code's agent view\n", pr)
 		return nil
 	}
 	fmt.Fprintf(out, "niwa watch: the staged review for %s is fresh; attaching to %s\n", pr, rec.ShortID)

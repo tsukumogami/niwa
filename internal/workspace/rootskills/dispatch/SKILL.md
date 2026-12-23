@@ -140,7 +140,8 @@ niwa dispatch "Read <abs-path-to-brief> for your complete task brief, then imple
 ### 4. Report back
 
 Tell the user: the brief path, the dispatched session id and how to reach it
-(`claude attach <id>` / `claude logs <id>` / `claude stop <id>`), the session name, and that
+(`niwa sessions <id> --last-message` for its last message, `niwa stop <id>` to stop it, and
+`claude attach <id>` to look in, which niwa has no command for), the session name, and that
 the worker is running in its own instance. Take the session name from the `session name:` line
 of the dispatch output and relay it exactly as printed -- don't rebuild it from the `--name` you
 passed, because the random suffix only appears in that output. If there is no such line, don't

@@ -107,6 +107,8 @@ var policyFailureRefused = []string{
 	"GIT_EXTERNAL_DIFF=x git diff",
 	"GH_HOST=x gh pr view 12",
 	"git log > /tmp/x",
+	"git log > /tmp/x*",
+	"git log 2> /tmp/x?",
 	"git log > .niwa/authority.json",
 	"echo x > .niwa/authority.json",
 	"PATH=/tmp:$PATH; git log",

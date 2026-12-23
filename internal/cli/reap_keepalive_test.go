@@ -34,7 +34,7 @@ func mapEphemeralKeepAlive(t *testing.T, workspaceRoot, sessionID, instancePath 
 // purely on the job entry, covered by the existing spared tests.)
 func TestReap_KeepAliveMapping_NoCoupling(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir() // empty: no job entry -> the session is dead
+	jobsDir := emptyJobsRoot(t) // empty: no job entry -> the session is dead
 
 	inst := makeReapInstance(t, root, "test-ws-keepalive")
 	mapEphemeralKeepAlive(t, root, reapDeadSessionID, inst)

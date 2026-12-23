@@ -96,7 +96,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 	if d.spec.AuthorityInPrompt {
 		prompt = authorityWakePrompt(d.spec, s.View.Root, s.View.InstancePath, wakeDispatchID(s.View), wakePermissionMode(s.View), prompt)
 	} else {
-		prompt = claudeWakePrompt(ctx, s.View.Root, s.View.InstancePath, s.View.running(), prompt)
+		prompt = claudeWakePrompt(ctx, s.View.Root, s.View.InstancePath, s.View.running(), s.Transcript, prompt)
 	}
 	if len(prompt) > maxArgStringBytes {
 		return fmt.Errorf("the task with the authority block ahead of it is %d bytes, over the %d one argument carries", len(prompt), maxArgStringBytes)

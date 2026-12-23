@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -26,10 +27,35 @@ func newDestroyForge(token func() string) workspace.Forge {
 	return &githubForge{token: token}
 }
 
-func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
+// api returns the forge's client, made on the first call.
+func (f *githubForge) api() *github.APIClient {
 	f.once.Do(func() {
-		f.client = github.NewAPIClient(f.token())
+		f.client = removalGitHubClient(f.token())
 	})
+	return f.client
+}
+
+// removalAPIURL is the API base the removal path's pull-request checks ask
+// instead of GitHub's own, or "". A variable so the cli unit tests, built
+// without the functional tag, can point the checks at a fake.
+var removalAPIURL = testhook.RemovalGitHubAPIURL
+
+// removalGitHubClient is the GitHub client a removal's pull-request check
+// asks: GitHub's own API, never the host NIWA_GITHUB_API_URL names, outside
+// niwa's test build (testhook.RemovalGitHubAPIURL). A merged pull request
+// lets a branch be deleted, so the answer can't come from a server the
+// process running the destroy was pointed at.
+func removalGitHubClient(token string) *github.APIClient {
+	c := github.NewAPIClient(token)
+	c.BaseURL = github.DefaultAPIURL
+	if u := removalAPIURL(); u != "" {
+		c.BaseURL = u
+	}
+	return c
+}
+
+func (f *githubForge) HeadPR(ctx context.Context, owner, repo, branch string) (workspace.HeadPR, error) {
+	f.api()
 	// A branch in a fork is proposed to the parent repository, so its pull
 	// requests live there, and asking the fork finds none. "No PR" would then
 	// read as "nothing will delete this branch", which is exactly the wrong

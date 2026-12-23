@@ -611,7 +611,7 @@ func TestRemovalSession_DestroyRunsTheCommandAfterTheDirectoryThenDeletesTheMapp
 		t.Fatal(err)
 	}
 	captureReapStderr(t)
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if got := readLog(t, log); got != "gone-then-command:"+inst+"\n" {

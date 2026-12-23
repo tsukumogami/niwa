@@ -72,9 +72,9 @@ func FailureDoc(failure string) HookDoc {
 // PolicyFailureHint follows a policy failure's reason: the usual cause is
 // an instance whose applied config was written for another niwa. niwa apply
 // is for the person (a dispatched session is refused it); niwa gate explain
-// still runs while the policy can't load.
-const PolicyFailureHint = "; the workspace config didn't load (see cause), often because another niwa version applied it: " +
-	"niwa apply in this instance fixes it, and niwa gate explain '<command>' checks a command"
+// still runs while the policy can't load. It is short so a hook that shows
+// only the start of the reason still shows the fix; the cause names the key.
+const PolicyFailureHint = "; config didn't load (see cause): fix it, then niwa apply; niwa gate explain '<cmd>' checks one"
 
 // FailureDocCause is FailureDoc with the failure's cause: one line, with
 // control characters dropped and the length capped as a reason's is. An

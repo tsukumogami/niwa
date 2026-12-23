@@ -427,8 +427,8 @@ func TestWatchDiscard_KeepsEachRecordThatARemovalStepRefuses(t *testing.T) {
 		t.Fatalf("discard exited 0 with kept records\n%s", out)
 	}
 	for _, want := range []string{
-		"acme/widget#1 (handle " + r1.Handle + "): could not check: claude stop " + r1.ShortID + " failed",
-		"acme/widget#2 (handle " + r2.Handle + "): held: claude rm refused it: ",
+		"acme/widget#1 (handle " + r1.Handle + "): could not check: Claude Code's stop of " + r1.ShortID + " failed",
+		"acme/widget#2 (handle " + r2.Handle + "): held: Claude Code's removal refused it: ",
 		"acme/widget#3 (handle " + r3.Handle + "): held: its record holds no session id",
 		"acme/widget#4 (handle " + r4.Handle + "): held: reason from before_remove: \"review in use\"",
 		"discarded 1 of 5 staged reviews from github",
@@ -597,18 +597,18 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	for _, want := range []string{
 		// The reason passes the evidence scrub, which can redact a
 		// test's temporary directory name, so only its end is matched.
-		"acme/widget#2 (handle " + r2.Handle + "): held: niwa's check before claude rm refused it: ",
+		"acme/widget#2 (handle " + r2.Handle + "): held: niwa's check before Claude Code's removal refused it: ",
 		"/.claude/jobs/" + r2.SessionID + " is writable by group or others (mode 777)",
 		"chmod go-w " + jobDir,
 		"discarded 2 of 3 staged reviews from github",
-		"left stopped, still listed in claude agents: " + r2.ShortID + " (acme/widget#2)",
+		"left stopped, still listed in Claude Code's agent view: " + r2.ShortID + " (acme/widget#2)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "): claude rm refused it") {
-		t.Errorf("the refusal is blamed on claude rm:\n%s", out)
+	if strings.Contains(out, "): Claude Code's removal refused it") {
+		t.Errorf("the refusal is blamed on Claude Code's removal:\n%s", out)
 	}
 	if strings.Contains(out, r1.ShortID+" (acme/widget#1)") {
 		t.Errorf("a removed session is listed as left stopped:\n%s", out)
@@ -634,7 +634,7 @@ func TestWatchDiscard_ASessionThatDidntStopIsHeld(t *testing.T) {
 	if err == nil {
 		t.Fatalf("discard exited 0 with a kept record\n%s", out)
 	}
-	want := "acme/widget#1 (handle " + r1.Handle + "): held: its session didn't stop after claude stop " + r1.ShortID
+	want := "acme/widget#1 (handle " + r1.Handle + "): held: its session didn't stop after Claude Code's stop of " + r1.ShortID
 	if !strings.Contains(out, want) {
 		t.Errorf("output lacks %q\n%s", want, out)
 	}

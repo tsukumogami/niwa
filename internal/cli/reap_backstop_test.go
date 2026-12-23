@@ -246,7 +246,7 @@ func TestBackstop_MalformedMarker_FallsBackToMtime(t *testing.T) {
 // the primary path's behavior for the mapped instance is unchanged.
 func TestBackstop_RunsViaReapWorkspace(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir() // empty: the mapped session reads as dead
+	jobsDir := emptyJobsRoot(t) // empty: the mapped session reads as dead
 	now := time.Now()
 
 	dead := makeReapInstance(t, root, "test-ws-dead")
@@ -357,7 +357,7 @@ func writeJobStateCwd(t *testing.T, jobsDir, dirName, cwd string) {
 // own caller": the caller is precisely a live worker rooted in its instance.
 func TestBackstop_LiveWorkerRooted_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, dispInstOld)
@@ -614,7 +614,7 @@ func setAtPath(doc map[string]any, path []string, value string) {
 // not just an exact cwd.
 func TestBackstop_LiveWorkerInWorktree_Spared(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, dispInstOld)
@@ -643,7 +643,7 @@ func TestBackstop_LiveWorkerInWorktree_Spared(t *testing.T) {
 // disable the backstop.
 func TestBackstop_DeadWorkerSiblingCwd_StillReaped(t *testing.T) {
 	root := setupHookWorkspace(t, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	now := time.Now()
 
 	inst := makeReapInstance(t, root, dispInstOld)
@@ -670,7 +670,7 @@ func TestBackstop_DeadWorkerSiblingCwd_StillReaped(t *testing.T) {
 // TestInstanceHasLiveJob exercises the mapping-independent liveness helper
 // directly across its spare/reclaim cases.
 func TestInstanceHasLiveJob(t *testing.T) {
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 	inst := "/ws/test-ws+-0000aa11"
 
 	if instanceHasLiveJob(jobsDir, inst) {
@@ -1007,7 +1007,7 @@ func TestOnReap_InvalidStoredKeyRunsNothing(t *testing.T) {
 		DispatchID: "x'; touch /tmp/should-not-exist; '",
 	})
 
-	n, err := reapWorkspace(root, t.TempDir(), time.Now())
+	n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 	if err != nil || n != 1 {
 		t.Fatalf("reap = %d, %v; want 1, nil", n, err)
 	}
@@ -1034,7 +1034,7 @@ func TestReap_OnReapRunsOncePerRemovedSession(t *testing.T) {
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: dispatched, Ephemeral: true, DispatchID: onReapDispatchID})
 	writeMapping(t, root, workspace.SessionMapping{SessionID: onReapSID2, InstancePath: hooked, Ephemeral: true})
 
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	runs := onReapRuns(t, logPath)
@@ -1067,7 +1067,7 @@ func TestReap_FailedRunKeepsMappingAndRetries(t *testing.T) {
 	appendOnReapConfig(t, root, fmt.Sprintf(`command = "echo run >> '%s'; [ -e '%s' ]"`, logPath, flag))
 	inst := makeReapInstance(t, root, "test-ws-dead")
 	mapEphemeral(t, root, reapDeadSessionID, inst, true)
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	n, err := reapWorkspace(root, jobsDir, time.Now())
 	if err != nil || n != 1 {
@@ -1105,7 +1105,7 @@ func TestReap_TenFailedRunsDropTheMapping(t *testing.T) {
 	stderr := captureReapStderr(t)
 	appendOnReapConfig(t, root, `command = "exit 1"`)
 	writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true, OnReapFailures: onReapFailureLimit - 2})
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	if _, err := reapWorkspace(root, jobsDir, time.Now()); err != nil {
 		t.Fatal(err)
@@ -1156,7 +1156,7 @@ func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 	captureReapStderr(t)
 	command, logPath := onReapLogCommand(t)
 	appendOnReapConfig(t, root, fmt.Sprintf("command = %q", command))
-	jobsDir := t.TempDir()
+	jobsDir := emptyJobsRoot(t)
 
 	// Kept because its session was still running when destroy ran.
 	alpha := filepath.Join(root, "alpha")
@@ -1255,7 +1255,7 @@ func TestReap_StepBudget(t *testing.T) {
 	}
 
 	start := time.Now()
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > 31*time.Second {
@@ -1335,7 +1335,7 @@ func TestReap_TwoSecondTimeoutFiveSessions(t *testing.T) {
 	}
 
 	start := time.Now()
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > 31*time.Second {
@@ -1377,7 +1377,7 @@ func TestReap_StepBudgetScaled(t *testing.T) {
 		writeMapping(t, root, workspace.SessionMapping{SessionID: sid, InstancePath: filepath.Join(root, "gone-"+sid[:4]), Ephemeral: true})
 	}
 	start := time.Now()
-	if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+	if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed > 4*time.Second {
@@ -1412,7 +1412,7 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
-		if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		if mappingExists(t, root, reapDeadSessionID) {
@@ -1429,7 +1429,7 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeMapping(t, root, workspace.SessionMapping{SessionID: reapDeadSessionID, InstancePath: filepath.Join(root, "gone"), Ephemeral: true})
-		if _, err := reapWorkspace(root, t.TempDir(), time.Now()); err != nil {
+		if _, err := reapWorkspace(root, emptyJobsRoot(t), time.Now()); err != nil {
 			t.Fatalf("an unreadable on-reap configuration failed the reap: %v", err)
 		}
 		m, err := workspace.ReadSessionMapping(root, reapDeadSessionID)
@@ -1455,7 +1455,7 @@ func TestReap_NoCommandForUnmappedInstance(t *testing.T) {
 	orphan := makeReapInstance(t, root, dispInstOrphan)
 	writeDispatchMarkerAt(t, orphan, time.Now().Add(-2*dispatchBackstopTTL))
 
-	n, err := reapWorkspace(root, t.TempDir(), time.Now())
+	n, err := reapWorkspace(root, emptyJobsRoot(t), time.Now())
 	if err != nil || n != 1 {
 		t.Fatalf("reap = %d, %v; want the backstop to reclaim one", n, err)
 	}
