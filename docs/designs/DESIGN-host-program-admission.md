@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa gives a launch a person's authority only when it finds a controlling
   terminal and no agent above it. A desktop app or a scheduled script has no
@@ -9,14 +9,32 @@ problem: |
   calling, and that a person said it acts for them. Both have to be read from
   places the caller doesn't control, and both have to reach every path that
   decides what a launch or an authority change may hold.
+decision: |
+  niwa keeps a list of programs a person admitted, and one new decision that
+  every launch and authority change asks. An app is recognised by the file the
+  kernel says it runs from; versions tsuku installed count while tsuku's record
+  matches, and contents are compared where agents work. A script is recognised
+  only when niwa starts it: niwa runs sealed contents and marks its own
+  process. A recognised program's request counts as the person's, under the
+  same ceilings, and the records and a log name the program. A person admits at
+  a terminal or in a window niwa opens, and the gate keeps agent sessions from
+  writing the list.
+rationale: |
+  An app needs no change and no new yes at each update, and a script gets the
+  stronger check that starting it through niwa allows. Asking one decision
+  everywhere closes the gap in which a launch's share and its record disagree.
+  Keeping the caller's kind as a person lets older niwa versions read every
+  record. An app's admission isn't proof of who is calling, and the design says
+  so; stronger choices would ask the person more often without changing that.
 upstream: docs/prds/PRD-host-program-admission.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: host-program-admission
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
