@@ -49,7 +49,10 @@ go test -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' 
 The Linux and macOS unit steps in `.github/workflows/test.yml` and the unit
 step of `make test-authority` do this; the functional jobs run the two tests
 with the binary. A new test that runs the binary should get it through
-`functionalBinary(t)` and be added to those `-skip` patterns.
+`functionalBinary(t)` and be added to those `-skip` patterns. The Linux step's
+command is also the `runs` line of two rows in
+`.claude/shirabe-extensions/verification-map.json`, and
+`internal/verificationmap` pins it, so change all three together.
 
 ### Picking scenarios
 

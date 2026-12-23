@@ -186,11 +186,12 @@ func checkHosted(id string, c command, workflow string) error {
 		}
 	}
 	job := block(lines, "  test:\n")
-	header, _, _ := strings.Cut(job, "    steps:\n")
+	// Keys can follow the steps, so what's compared is all of the job but them.
+	settings := strings.Replace(job, block(strings.SplitAfter(job, "\n"), "    steps:\n"), "", 1)
 	for _, part := range []struct{ what, got, want string }{
 		{"pull_request trigger", block(lines, "  pull_request:\n"), pullRequestText},
 		{"env", block(lines, "env:\n"), workflowEnvText},
-		{"test job, up to its steps,", header, jobText},
+		{"test job, apart from its steps,", settings, jobText},
 	} {
 		if part.got != part.want {
 			return changed(id, part.what, part.got, part.want)
@@ -248,6 +249,10 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 	for _, tc := range []struct{ name, id, old, new, want string }{
 		{"the job is renamed", "go-test-race", "    name: Test\n", "    name: Unit\n", "test job"},
 		{"the job skips drafts", "go-test-race", "    name: Test\n", "    name: Test\n    if: github.event.pull_request.draft == false\n", "test job"},
+		{"a condition follows the steps", "go-test-race", "  macos-unit:\n", "    if: false\n  macos-unit:\n", "test job"},
+		{"a failure is ignored, set after the steps", "docs-cli-scan", "  macos-unit:\n", "    continue-on-error: true\n  macos-unit:\n", "test job"},
+		{"env follows the steps", "functional", "  macos-unit:\n", "    env:\n      GOFLAGS: -short\n  macos-unit:\n", "test job"},
+		{"defaults follow the steps", "functional", "  macos-unit:\n", "    defaults:\n      run:\n        shell: bash {0}\n  macos-unit:\n", "test job"},
 		{"pull requests no longer start it", "go-test-race", "  pull_request:\n", "  pull_request_target:\n", "pull_request trigger"},
 		{"the path filter changes", "go-test-race", "- '**/*.go'\n", "- 'cmd/**'\n", "pull_request trigger"},
 		{"the command runs one package", "go-test-race", "NonZeroDirect)$' ./...", "NonZeroDirect)$' ./internal/watch", "Test (sentinel HOME)"},
@@ -270,7 +275,8 @@ func TestHostedCheckCatchesDrift(t *testing.T) {
 		want string
 	}{
 		{"the local command changes", func(c *command) { c.Run = append(c.Run, "-tags=x") }, "the local command is now"},
-		{"the row names another job", func(c *command) { c.Hosted[0].Job = "Test (macos-latest)" }, "the hosted entry is"},
+		{"the row names another job", func(c *command) { c.Hosted = []hostedJob{{testsYML, "Test (macos-latest)", unitCommand}} }, "the hosted entry is"},
+		{"the hosted entry is gone", func(c *command) { c.Hosted = nil }, "the hosted entry is"},
 		{"the row is no longer local_only", func(c *command) { c.LocalOnly = false }, "has to be local_only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
