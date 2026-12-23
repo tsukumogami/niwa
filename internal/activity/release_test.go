@@ -74,6 +74,7 @@ func TestReleased(t *testing.T) {
 		{"two turns one program's entry may have sent", human(after.Add(5*time.Second)) + human(after.Add(9*time.Second)), []Entry{{At: after}}, CantTell},
 
 		// The same lines before the stop say nothing about after it.
+		{"a person's answer before the stop", raw(before, resultMessage, `,"permissionDecision":{"decision":"accept","source":"user_temporary"}`), nil, NotReleased},
 		{"a doubtful line before the stop", raw(before, textMessage, ""), nil, NotReleased},
 		{"an unreadable line before a dated one before the stop", "{not json\n" + human(before), nil, NotReleased},
 	}
