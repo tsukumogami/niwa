@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,5 +115,17 @@ func placeholders(s string, w *fixturews.Workspace) string {
 	for _, v := range volatile {
 		s = v.re.ReplaceAllString(s, v.with)
 	}
-	return s
+	// A verdict read visits a workspace's instances in a random order, so its
+	// units are compared in the order of their names.
+	units := unit.FindAllString(s, -1)
+	slices.Sort(units)
+	return unit.ReplaceAllStringFunc(s, func(string) string {
+		first := units[0]
+		units = units[1:]
+		return first
+	})
 }
+
+// unit is one element of the document's units, without the comma after it.
+// Its first member is the instance's name.
+var unit = regexp.MustCompile(`(?m)^    \{\n      "instance": .*\n(?:      .*\n)*    \}`)
