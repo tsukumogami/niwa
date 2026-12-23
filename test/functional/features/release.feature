@@ -181,7 +181,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the output contains the noted commit
     And the output contains "https://github.com/acme/myapp/pull/7"
 
-  Scenario: a retire that keeps the instance after writing the removal record takes the record back
+  Scenario: a retire that keeps the instance after claude rm ran leaves the removal record
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -222,9 +222,11 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     Then the exit code is 0
     And the output contains "removing it failed"
     And the worker's instance directory and session record exist
+    # claude rm can delete a session's own directory, so once it has run what
+    # the record lists may be gone, and the record stays.
     When I run "niwa release log" on the worker
     Then the exit code is 0
-    And the output contains "no removal let released work go"
+    And the output contains "tools/myapp branch feature"
 
   # Each proof the forge contradicts is refused with its own word, and
   # nothing is recorded: the release log stays empty and cleanup still keeps

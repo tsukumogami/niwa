@@ -648,8 +648,8 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // A verdict that let released items go has its removal record written right
 // after the last check that can keep the unit and before anything is
 // removed; a write that fails keeps the unit. A step after it that keeps the
-// unit with its repositories, and so the released branches, still in place
-// takes the record back, so the log shows no removal that didn't happen.
+// unit takes the record back only while all it lists is surely still there
+// (removalRecordStays).
 func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time, records removal.Records) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
