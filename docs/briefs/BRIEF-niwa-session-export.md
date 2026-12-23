@@ -54,8 +54,7 @@ writes.
 
 Neither route gives the program's author anything to rely on across a niwa
 upgrade. niwa makes no promise about its Go code, so nothing in niwa's checks
-would notice a rename that breaks a caller. And it makes a promise about its
-files that nothing enforces.
+would notice a rename that breaks a caller.
 
 ## User Outcome
 
@@ -163,8 +162,8 @@ reading the file needs.
 - Registering a session from a host program. The first export reads and
   locks; it doesn't let a caller create niwa's records.
 - Launching, resuming or retasking a session through the library. Those
-  flows live in niwa's command files and stay there, beyond what the first
-  export needs moved.
+  flows live in niwa's command files and stay there, except for whatever
+  code the first export needs moved out of them.
 - A promise to programs in other languages beyond the one they already have.
   They use the commands and their JSON output, which stay as documented.
 - The resume table, workspace configuration and user settings as importable
