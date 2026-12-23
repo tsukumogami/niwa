@@ -631,8 +631,65 @@ func Classify(cmd string, opts Options) (res Result) {
 // verdict. A sub-call (parent, nil for Classify; see inherit) starts from
 // the caller's step and expansion counts, its IFS and git-configuration
 // taint, and its noHelp; the caller takes the counts back with absorb.
+//
+// A line where a background command zsh runs changes something is walked
+// once more, with that change in the shell itself (bgShared), and what both
+// walks found counts. So is one where a named coprocess takes a variable the
+// walk knew, with the variable left as it was (nameKept), and a line with
+// both is walked with both too. A sub-call leaves that to the line's own
+// call, whose later walks make it again.
 func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier {
+	c := runWalks(opts, parent, nil, reading{}, walk)
+	if parent != nil {
+		return c
+	}
+	for _, as := range []reading{{bgHere: true}, {nameKept: true}, {bgHere: true, nameKept: true}} {
+		if c.tripped {
+			return c
+		}
+		if as.bgHere && !c.bgChanged || as.nameKept && !c.nameTaken {
+			continue
+		}
+		next := runWalks(opts, nil, c, as, walk)
+		if !next.tripped {
+			next.addWalk(c)
+			next.bgChanged = next.bgChanged || c.bgChanged
+			next.nameTaken = next.nameTaken || c.nameTaken
+		}
+		c = next
+	}
+	return c
+}
+
+// reading is how a walk of the line reads what a shell may do either way:
+// bgHere, a background command in zsh's reading changes the shell itself
+// (bgShared); nameKept, a named coprocess leaves the variable of its name as
+// it was, as bash does when the variable is read-only.
+type reading struct{ bgHere, nameKept bool }
+
+// addWalk adds to c what an earlier walk of the same text found.
+func (c *classifier) addWalk(first *classifier) {
+	for _, o := range first.ops {
+		c.addOp(o)
+	}
+	c.merge(first)
+	c.cmds = append(first.cmds, c.cmds...)
+	c.writes = append(first.writes, c.writes...)
+	c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
+	c.patternWords = append(first.patternWords, c.patternWords...)
+	c.refs = append(first.refs, c.refs...)
+}
+
+// runWalks is run's walks for one reading of the line. For a later reading
+// before is what the earlier ones' walks left: this one runs on from its step
+// and expansion counts and the function names it read.
+func runWalks(opts Options, parent, before *classifier, as reading, walk func(c *classifier)) *classifier {
 	c := newClassifier(opts)
+	c.reading = as
+	if before != nil {
+		c.steps, c.expanded = before.steps, before.expanded
+		c.lineFuncs, c.copyRedefined = before.lineFuncs, before.copyRedefined
+	}
 	if parent != nil {
 		c.inherit(parent)
 		// Text a command runs is in the leading segment only while the
@@ -674,15 +731,9 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.setFunc = first.setFunc || first.setDefined
 		c.moverFunc = first.moverFunc || first.moverDefined
 		walk(c)
-		for _, o := range first.ops {
-			c.addOp(o)
-		}
-		c.merge(first)
-		c.cmds = append(first.cmds, c.cmds...)
-		c.writes = append(first.writes, c.writes...)
-		c.redirectGlobs = append(first.redirectGlobs, c.redirectGlobs...)
-		c.patternWords = append(first.patternWords, c.patternWords...)
-		c.refs = append(first.refs, c.refs...)
+		c.bgChanged = c.bgChanged || first.bgChanged
+		c.nameTaken = c.nameTaken || first.nameTaken
+		c.addWalk(first)
 	}
 	c.arithVerdict()
 	return c
@@ -698,6 +749,7 @@ func (c *classifier) inherit(from *classifier) {
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
 	c.bash = from.bash
+	c.reading = from.reading
 	c.argv0Given = from.argv0Given
 	c.shiftFunc = from.shiftFunc
 	c.setFunc = from.setFunc || from.setDefined
@@ -730,6 +782,8 @@ func (c *classifier) absorb(sub *classifier) {
 	c.setDefined = c.setDefined || sub.setDefined
 	c.moverDefined = c.moverDefined || sub.moverDefined
 	c.copyRedefined = c.copyRedefined || sub.copyRedefined
+	c.bgChanged = c.bgChanged || sub.bgChanged
+	c.nameTaken = c.nameTaken || sub.nameTaken
 	if sub.tripped {
 		c.tripped = true
 	}
