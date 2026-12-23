@@ -20,7 +20,8 @@ default, since halting every map edit would make the map painful to maintain. Th
   - `go test ./internal/agentplan/` (pins the generated gap list in `docs/guides/codex-agent.md`;
     the functional suite reads the same region)
   - `go test -count=1 ./internal/cli/` (its repository scan reads every `.md` outside
-    `docs/prds` and `docs/designs`, so a guide can fail CI that the line above passes)
+    `docs/prds` and `docs/designs`, so a guide can fail CI that the line above passes; see
+    **Settling a timeout on hosted CI** below)
   - `B=$(git merge-base origin/main HEAD) && git diff --name-only --diff-filter=ACMR "$B" -- :/docs/ | grep -vE "(^|/)(evals|tests)/fixtures/" | xargs -r shirabe validate --visibility=public` (fails when `origin/main` is missing; see below)
   - `shirabe validate --visibility=public --lifecycle . --mode=draft` (not `ready`: an in-flight `/execute` chain keeps its PLAN, which the ready posture rejects)
 - `.tsuku-recipes/**` -> `tsuku validate .tsuku-recipes/niwa.toml` (not in PR CI: CI's recipe step installs niwa from main over the network, so it never reads the changed recipe; this checks structure only, so a download or checksum change passes it)
@@ -50,8 +51,8 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   gitignored nested worktrees under `.claude/worktrees/`, where another session's unformatted file
   would fail this change; an empty list fails rather than passing over nothing)
 - `go vet ./...`
-- `go test -race -timeout 20m ./...`
-  (unlike CI's Linux "Test (sentinel HOME)" step, which runs this with `HOME` and
+- `go test -race -timeout 30m ./...`
+  (see **Settling a timeout on hosted CI** below; unlike CI's Linux "Test (sentinel HOME)" step, which runs this with `HOME` and
   `XDG_STATE_HOME` at two sentinel directories that must not exist afterwards: here they keep
   the developer's values, and the cli and workspace `TestMain`s keep those packages' tests out
   of them. CI also runs it under `umask 0002`; here it runs under the shell's umask.
@@ -73,3 +74,35 @@ vault step, the tsuku network install and the macOS leg are left out on purpose.
   (copied as CI has it, including its gap: `niwa()` also matches the generated completion
   functions, so a renamed wrapper still passes this check; fix CI and this line together when
   tsukumogami/niwa#309 is fixed)
+
+### Settling a timeout on hosted CI
+
+`go-test-race` and `docs-cli-scan` in the JSON file carry `local_only: true` and a `hosted` entry
+naming the `Test (ubuntu-latest)` job of `.github/workflows/test.yml`. `local_only` keeps the check
+starting here, because a change can select either one without starting that workflow (a README, a
+file under `internal/` that isn't Go, most of `docs/`). `hosted` is for a check that timed out here:
+the run may settle it on that job at the same commit instead of ending. If the workflow never
+started, that wait ends in a refusal, not a pass. No other command has a `hosted` entry:
+
+- The functional suite doesn't, because the runners have no Codex, so `@codex-posture` skips there.
+- If anything else timed out or failed, or the run's total time ran out before every command
+  started, the hosted route is closed whatever these two say.
+
+The hosted job runs the same tests with these differences: `-timeout 20m` where the local one has
+30, `umask 0002`, sentinel `HOME` and `XDG_*` directories, shells required rather than skipped when
+missing, the race detector for `docs-cli-scan` too, and Linux only (the macOS-only tests run in the
+macOS jobs, once the pull request leaves draft). It skips `TestFeatures` and
+`TestDispatchAuthorityRefusalExitsNonZeroDirect` by name and runs both in its functional step;
+locally they skip in `go test` and run in the functional suite. The runners have no koto, so four
+tests that run here with koto 0.56.0 or later skip there. **Whoever settles a timeout on hosted CI
+runs those here, at the same commit, and says so in the pull request.** Each command exits non-zero
+unless every test it names ran and passed; nothing enforces running it.
+
+- For `go-test-race`:
+  `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto|TestNeedClientAgainstKoto|TestSharedWaitItemAgainstKoto)$' ./internal/cli/ ./internal/watch/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 4 ]`
+- For `docs-cli-scan`:
+  `[ "$(go test -count=1 -v -run '^(TestReviewNeedAgainstKoto|TestReviewFollowup_ClearAgainstKoto)$' ./internal/cli/ | tee /dev/stderr | grep -c '^--- PASS: ')" = 2 ]`
+
+`internal/verificationmap` tests the `hosted` entries against the workflow, and that these four
+tests exist. A change to the map alone doesn't start the workflow that runs it, so run
+`go test ./internal/verificationmap/` after editing either file.
