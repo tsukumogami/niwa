@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -200,9 +201,9 @@ func TestWakeNeverClearsAReviewsDialog(t *testing.T) {
 }
 
 // reviewDialogRow is the listing's row for the fixture's review.
-func reviewDialogRow(t *testing.T) claudeSessionRow {
+func reviewDialogRow(t *testing.T) removalpass.ClaudeSessionRow {
 	t.Helper()
-	rows, err := realListClaudeSessions(context.Background())
+	rows, err := removalpass.RealListClaudeSessions(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

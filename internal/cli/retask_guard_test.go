@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -343,8 +344,8 @@ func TestStopWritesTheStopNoteBeforeTheStop(t *testing.T) {
 			f := newStopFixture(t)
 			tgtSeed(t, f.root, tgtAlpha)
 			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, tc.fields))
-			f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-			f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+			f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 			inst := filepath.Join(f.root, tgtAlpha.instanceName)
 			if tc.lines != nil {
 				p := sessionattach.TranscriptPath(enginebase.HomeDir(), inst, tgtAlpha.sessionID)
@@ -402,7 +403,7 @@ func TestStopRefusesWhenTheStopNoteCantBeWritten(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	saved := writeStopNoteFunc
 	t.Cleanup(func() { writeStopNoteFunc = saved })
 	writeStopNoteFunc = func(string, workspace.StopNote) error { return errors.New("disk full") }

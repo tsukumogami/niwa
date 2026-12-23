@@ -10,6 +10,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
@@ -121,7 +122,7 @@ func TestStoppedActivityHonorsClaudeConfigDir(t *testing.T) {
 		if err := os.Chtimes(path, at, at); err != nil {
 			t.Fatal(err)
 		}
-		if got := stoppedActivity("", home, instance, transcriptTestSession); !got.Equal(at) {
+		if got := removalpass.StoppedActivity("", home, instance, transcriptTestSession); !got.Equal(at) {
 			t.Errorf("stoppedActivity = %v, want the transcript's %v", got, at)
 		}
 	})

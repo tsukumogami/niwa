@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -379,14 +380,14 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 		return stopOutcome{}, workerRefuse(verbStop, target, state, format, args...)
 	}
 
-	// The session listing goes through claudeCalls, so that claude runs from
+	// The session listing goes through removalpass.ClaudeCalls, so that claude runs from
 	// an empty scratch directory. claude stop itself (realStopSession) doesn't:
 	// it runs the claude found on PATH from niwa's own working directory.
 	cc := newClaudeCalls(c.WorkspaceRoot)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
-	rows, err := listClaudeSessionsFunc(ctx)
+	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return refuse(retaskStateUnknown, "could not list Claude Code's sessions (%v)", err)
 	}
@@ -428,9 +429,9 @@ func stopSessionLocked(ctx context.Context, c sessionlist.Candidate, spec agentp
 	// process too (waitWorkerExited).
 	proc := observeWorkerProcess(obs.Row.PID)
 	settle := func() error {
-		var last []claudeSessionRow
-		list := func(ctx context.Context) ([]claudeSessionRow, error) {
-			rows, err := listClaudeSessionsFunc(ctx)
+		var last []removalpass.ClaudeSessionRow
+		list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+			rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 			if err == nil {
 				last = rows
 			}

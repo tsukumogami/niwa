@@ -32,6 +32,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -541,20 +542,20 @@ func runResume(cmd *cobra.Command, args []string) error {
 	launchDir := transcript.Dir
 	home := enginebase.HomeDir()
 
-	rows, err := listClaudeSessionsFunc(cmd.Context())
+	rows, err := removalpass.ListClaudeSessionsFunc(cmd.Context())
 	if err != nil {
 		return refuse(resumeRefusal(verbResume, arg, "could not list Claude Code's sessions to check whether session %s is running (%v)", rec.SessionID, err))
 	}
 	// A session its agent resumed under a new id is listed under that id, and
 	// a row under either is this session's.
-	running := resumedRunningID(rec.SessionID, instancePath, root)
+	running := removalpass.ResumedRunningID(rec.SessionID, instancePath, root)
 	for _, r := range rows {
 		if r.SessionID != rec.SessionID && r.SessionID != running {
 			continue
 		}
-		if r.running() {
+		if r.Running() {
 			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
-				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
+				removalpass.RunningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -1231,7 +1232,7 @@ func validateLaunchRecord(rec workspace.LaunchRecord, spec agentplan.LaunchSpec,
 	if !workspace.ValidSessionID(rec.SessionID) {
 		return recordFieldError("session id", fmt.Errorf("session id %q is not a session id", rec.SessionID))
 	}
-	if !enginebase.ValidInstanceName(rec.InstanceName) || !isDispatchInstanceName(rec.InstanceName) {
+	if !enginebase.ValidInstanceName(rec.InstanceName) || !removalpass.IsDispatchInstanceName(rec.InstanceName) {
 		return recordFieldError("instance name", fmt.Errorf("instance name %q is not a dispatch instance's name", rec.InstanceName))
 	}
 	if rec.PermissionMode != "" && !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
@@ -1738,9 +1739,9 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 		return "Claude Code reported it under an id niwa won't pass to a command"
 	}
 	cc := newClaudeCalls(root)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
-	rows, err := listClaudeSessionsFunc(ctx)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
+	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return "Claude Code's sessions could not be listed before the stop"
 	}
@@ -1754,16 +1755,18 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 	if err := stopSessionFunc(ctx, handle); err != nil {
 		return "Claude Code's stop failed on it"
 	}
-	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		return removalpass.ListClaudeSessionsFunc(ctx)
+	}
 	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
 	case waitTimedOut:
 		return "its stop didn't settle"
 	case waitSettled:
-		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
+		if _, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, newID), handle); err != nil {
 			return claudeRemovalFailed(err)
 		}
 	}
-	rows, err = listClaudeSessionsFunc(ctx)
+	rows, err = removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return "Claude Code's sessions could not be listed after its removal"
 	}

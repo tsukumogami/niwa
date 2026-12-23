@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -289,7 +290,7 @@ func (fu *reviewFollowup) preStop(_ context.Context, snap workerSnapshot) error 
 	if err != nil {
 		return fu.refuse(retaskStateUnknown, "the review session's job state can't be read again under the instance lock")
 	}
-	if !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
+	if !reviewSessionIdle(jobActivityFromState(js), func() removalpass.ClaudeSessionRow { return snap.Row }) {
 		return fu.refuse(retaskReviewWorking, "the review session %s doesn't read as detached and idle; a follow-up is sent once the review is idle, and isn't queued", cur.SessionID)
 	}
 	opts, err := readSavedOptionsFunc(jobsDir, cur.SessionID)

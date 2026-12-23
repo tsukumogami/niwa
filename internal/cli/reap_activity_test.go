@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -176,7 +177,7 @@ func TestActivity_StaleRecordButLockHeld_Spared(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
+	targets, _, err := removalpass.SelectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -408,7 +409,7 @@ func TestActivity_UnreadableLock_SparesAndReports(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
+	targets, spared, err := removalpass.SelectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -452,7 +453,7 @@ func TestActivity_BackstopSparesLiveQuietWorker(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
 	holdWriterLock(t, records, home)
 
@@ -542,7 +543,7 @@ func TestActivity_AnotherSessionsRecordDoesNotAnswerForThisOne(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
+	targets, spared, err := removalpass.SelectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -626,7 +627,7 @@ func TestActivity_BackstopUnreadableProbe_SparesAndReports(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
 
 	// A directory where the lock file belongs: the open fails with something
@@ -637,7 +638,7 @@ func TestActivity_BackstopUnreadableProbe_SparesAndReports(t *testing.T) {
 	}
 
 	destroyed := stubDestroyAll(t)
-	targets, spared, err := selectBackstopTargets(root, defaultJobsDir(), now, idleGraceWarning)
+	targets, spared, err := removalpass.SelectBackstopTargets(root, defaultJobsDir(), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectBackstopTargets: %v", err)
 	}
@@ -674,7 +675,7 @@ func TestActivity_BackstopReclaimsAbandonedWorker(t *testing.T) {
 	t.Setenv("HOME", home)
 
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 	writeActivityRecord(t, records, home, inst, now.Add(-sessionlist.DefaultReapIdleGrace-time.Hour))
 
 	destroyed := stubDestroyAll(t)
@@ -902,7 +903,7 @@ func TestActivity_ReclamationOnIdlenessIsAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	targets, _, err := selectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
+	targets, _, err := removalpass.SelectReapTargets(root, emptyJobsRoot(t), now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}
@@ -946,7 +947,7 @@ func TestPresenceReclamationIsNotAnnounced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	targets, _, err := selectReapTargets(root, jobsDir, now, idleGraceWarning)
+	targets, _, err := removalpass.SelectReapTargets(root, jobsDir, now, idleGraceWarning)
 	if err != nil {
 		t.Fatalf("selectReapTargets: %v", err)
 	}

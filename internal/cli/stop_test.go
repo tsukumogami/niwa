@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -30,8 +31,8 @@ type stopFixture struct {
 
 	// before is the listing until a stop succeeds; after is the listing from
 	// then on.
-	before []claudeSessionRow
-	after  []claudeSessionRow
+	before []removalpass.ClaudeSessionRow
+	after  []removalpass.ClaudeSessionRow
 
 	listErr error
 	stopErr error
@@ -62,11 +63,11 @@ func newStopFixture(t *testing.T) *stopFixture {
 		t.Fatal("no job store under the temporary home")
 	}
 
-	savedHome, savedList, savedStop, savedLock := enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, instancelock.TryFunc
+	savedHome, savedList, savedStop, savedLock := enginebase.HomeDir, removalpass.ListClaudeSessionsFunc, stopSessionFunc, instancelock.TryFunc
 	savedBound, savedPoll, savedAlive := retaskSettleBound, retaskSettlePoll, workerProcessAlive
 	savedPlace := stopPlace
 	t.Cleanup(func() {
-		enginebase.HomeDir, listClaudeSessionsFunc, stopSessionFunc, instancelock.TryFunc = savedHome, savedList, savedStop, savedLock
+		enginebase.HomeDir, removalpass.ListClaudeSessionsFunc, stopSessionFunc, instancelock.TryFunc = savedHome, savedList, savedStop, savedLock
 		retaskSettleBound, retaskSettlePoll, workerProcessAlive = savedBound, savedPoll, savedAlive
 		stopPlace = savedPlace
 	})
@@ -76,7 +77,7 @@ func newStopFixture(t *testing.T) *stopFixture {
 	// A person at a terminal unless a test places the caller otherwise.
 	stopPlace = func(string) attribution.Attribution { return testPerson }
 	enginebase.HomeDir = func() string { return home }
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		if f.listErr != nil {
 			return nil, f.listErr
 		}
@@ -132,12 +133,12 @@ const (
 
 // stopLiveRow is s's listing row with a live process; stopDoneRow is its row
 // with none.
-func stopLiveRow(s tgtSession) claudeSessionRow {
-	return claudeSessionRow{ID: s.handle, SessionID: s.sessionID, PID: 42}
+func stopLiveRow(s tgtSession) removalpass.ClaudeSessionRow {
+	return removalpass.ClaudeSessionRow{ID: s.handle, SessionID: s.sessionID, PID: 42}
 }
 
-func stopDoneRow(s tgtSession) claudeSessionRow {
-	return claudeSessionRow{ID: s.handle, SessionID: s.sessionID}
+func stopDoneRow(s tgtSession) removalpass.ClaudeSessionRow {
+	return removalpass.ClaudeSessionRow{ID: s.handle, SessionID: s.sessionID}
 }
 
 // run runs niwa stop with args against the fixture's workspace and returns
@@ -229,8 +230,8 @@ func TestStopStopsALiveSessionInEveryActivity(t *testing.T) {
 			f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, tc.fields))
 			row := stopLiveRow(tgtAlpha)
 			row.Status = tc.status
-			f.before = []claudeSessionRow{row}
-			f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+			f.before = []removalpass.ClaudeSessionRow{row}
+			f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 			out, err := f.run(t, "--json", tgtAlpha.instanceName)
 			if err != nil {
@@ -256,8 +257,8 @@ func TestStopDocumentSession(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 	out, err := f.run(t, "--json", tgtAlpha.sessionName)
 	if err != nil {
@@ -289,8 +290,8 @@ func TestStopPrintsOneHumanLine(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 	out, err := f.run(t, tgtAlpha.handle)
 	if err != nil {
@@ -313,8 +314,8 @@ func TestStopSessionWithNoLaunchRecord(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtDelta)
 	f.job(t, tgtDelta.sessionID, stopJob(tgtDelta.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtDelta)}
-	f.after = []claudeSessionRow{stopDoneRow(tgtDelta)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtDelta)}
+	f.after = []removalpass.ClaudeSessionRow{stopDoneRow(tgtDelta)}
 
 	out, err := f.run(t, "--json", tgtDelta.sessionID)
 	if err != nil {
@@ -340,7 +341,7 @@ func TestStopAlreadyStopped(t *testing.T) {
 		f := newStopFixture(t)
 		tgtSeed(t, f.root, tgtAlpha)
 		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-		f.before = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+		f.before = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 		out, err := f.run(t, "--json", tgtAlpha.instanceName)
 		if err != nil {
@@ -372,7 +373,7 @@ func TestStopAlreadyStopped(t *testing.T) {
 	t.Run("flagless", func(t *testing.T) {
 		f := newStopFixture(t)
 		tgtSeed(t, f.root, tgtAlpha)
-		f.before = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+		f.before = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 		out, err := f.run(t, tgtAlpha.instanceName)
 		if err != nil {
@@ -391,7 +392,7 @@ func TestStopJobStateStopped(t *testing.T) {
 		f := newStopFixture(t)
 		tgtSeed(t, f.root, tgtAlpha)
 		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
-		f.before = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+		f.before = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 		out, err := f.run(t, "--json", tgtAlpha.instanceName)
 		if err != nil {
@@ -422,12 +423,12 @@ func TestStopJobStateStopped(t *testing.T) {
 		tgtSeed(t, f.root, tgtAlpha)
 		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
 		calls := 0
-		listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+		removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			calls++
 			if calls == 1 {
-				return []claudeSessionRow{stopLiveRow(tgtAlpha)}, nil
+				return []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}, nil
 			}
-			return []claudeSessionRow{stopDoneRow(tgtAlpha)}, nil
+			return []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}, nil
 		}
 
 		out, err := f.run(t, "--json", tgtAlpha.instanceName)
@@ -471,7 +472,7 @@ func TestStopRefusals(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				f.before = []claudeSessionRow{stopLiveRow(codex)}
+				f.before = []removalpass.ClaudeSessionRow{stopLiveRow(codex)}
 			},
 		},
 		{
@@ -518,7 +519,7 @@ func TestStopRefusals(t *testing.T) {
 			setup: func(t *testing.T, f *stopFixture) {
 				tgtSeed(t, f.root, tgtAlpha)
 				f.job(t, tgtAlpha.sessionID, "not a job state")
-				f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+				f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 			},
 		},
 		{
@@ -536,7 +537,7 @@ func TestStopRefusals(t *testing.T) {
 			word:   retaskStateUnknown,
 			setup: func(t *testing.T, f *stopFixture) {
 				tgtSeed(t, f.root, tgtAlpha)
-				f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+				f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 			},
 		},
 		{
@@ -546,7 +547,7 @@ func TestStopRefusals(t *testing.T) {
 			setup: func(t *testing.T, f *stopFixture) {
 				tgtSeed(t, f.root, tgtAlpha)
 				f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-				f.before = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID, PID: 42}}
+				f.before = []removalpass.ClaudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID, PID: 42}}
 			},
 		},
 		{
@@ -556,7 +557,7 @@ func TestStopRefusals(t *testing.T) {
 			setup: func(t *testing.T, f *stopFixture) {
 				tgtSeed(t, f.root, tgtAlpha)
 				f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-				f.before = []claudeSessionRow{
+				f.before = []removalpass.ClaudeSessionRow{
 					stopLiveRow(tgtAlpha),
 					{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID, PID: 43},
 				}
@@ -599,7 +600,7 @@ func TestStopDoesNotQuoteAnUnsafeListedShortID(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{{ID: listed, SessionID: tgtAlpha.sessionID, PID: 42}}
+	f.before = []removalpass.ClaudeSessionRow{{ID: listed, SessionID: tgtAlpha.sessionID, PID: 42}}
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.instanceName, retaskStateUnknown)
 	if strings.Contains(out, listed) || strings.Contains(wr.Error(), listed) {
@@ -679,7 +680,7 @@ func TestStopRefusesAHeldLock(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	f.lockErr = fmt.Errorf("%w: niwa cleanup (pid 4242)", workspace.ErrLockHeld)
 
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
@@ -694,7 +695,7 @@ func TestStopRefusesAFailedStop(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	f.stopErr = errors.New("exit status 1")
 
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
@@ -710,8 +711,8 @@ func TestStopRefusesAStopThatDoesntSettle(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	retaskSettleBound = 0
 
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
@@ -729,8 +730,8 @@ func TestStopRefusesARowThatMovesShortIDAfterTheStop(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	f.after = []claudeSessionRow{{ID: moved, SessionID: tgtAlpha.sessionID, PID: 42}}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []removalpass.ClaudeSessionRow{{ID: moved, SessionID: tgtAlpha.sessionID, PID: 42}}
 
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
 	wr := assertStopRefused(t, nil, out, err, tgtAlpha.instanceName, retaskStateUnknown)
@@ -750,7 +751,7 @@ func TestStopCountsAGoneRowAsStopped(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
 	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	f.after = nil
 
 	out, err := f.run(t, "--json", tgtAlpha.instanceName)
@@ -767,7 +768,7 @@ func TestStopCountsAGoneRowAsStopped(t *testing.T) {
 func TestStopUsageErrors(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 
 	cases := []struct {
 		name string
@@ -806,7 +807,7 @@ func TestStopUsageErrors(t *testing.T) {
 func TestStopFlagErrorsAreUsageErrors(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 
 	cases := []struct {
 		name    string
@@ -869,7 +870,7 @@ func TestStopRefusesAnUnknownWorkspace(t *testing.T) {
 func TestStopTakesTheShortWorkspaceFlag(t *testing.T) {
 	f := newStopFixture(t)
 	tgtSeed(t, f.root, tgtAlpha)
-	f.before = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.before = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 
 	out, err := runStopCommand(t, "-w", "ws", "--json", tgtAlpha.instanceName)
 	if err != nil {

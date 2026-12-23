@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -58,14 +59,14 @@ func (f *countingForge) HeadPR(ctx context.Context, owner, repo, branch string) 
 	return f.inner.HeadPR(ctx, owner, repo, branch)
 }
 
-// scanLike runs the destroy's scan on instanceDir through runDestroyScan with
+// scanLike runs the destroy's scan on instanceDir through removalpass.RunDestroyScan with
 // env, the git calls of ls-remote and fetch following the fixture's insteadOf
 // (its github.com remote is a local bare repository) and every other call
 // built by env.ScanCommand.
-func scanLike(t *testing.T, env *removal.Env, root, instanceDir string, forge workspace.Forge) destroyScanResult {
+func scanLike(t *testing.T, env *removal.Env, root, instanceDir string, forge workspace.Forge) removalpass.DestroyScanResult {
 	t.Helper()
-	prev := extraScanOptions
-	extraScanOptions = []workspace.ScanOption{
+	prev := removalpass.ExtraScanOptions
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithForge(forge),
 		workspace.WithNetworkTimeout(10 * time.Second),
 		workspace.WithGitCommand(func(ctx context.Context, dir string, e []string, args ...string) (*exec.Cmd, error) {
@@ -90,19 +91,19 @@ func scanLike(t *testing.T, env *removal.Env, root, instanceDir string, forge wo
 		}),
 		workspace.WithRemoteFetch(plainScanFetch(t)),
 	}
-	t.Cleanup(func() { extraScanOptions = prev })
-	wt := newDestroyWorktrees(context.Background(), root, instanceDir, false)
-	defer wt.close()
-	res := runDestroyScan(context.Background(), env, root, instanceDir, wt, release.Set{}, false)
-	if res.judging != nil && res.judging != wt {
-		defer res.judging.close()
+	t.Cleanup(func() { removalpass.ExtraScanOptions = prev })
+	wt := removalpass.NewDestroyWorktrees(context.Background(), root, instanceDir, false)
+	defer wt.Close()
+	res := removalpass.RunDestroyScan(context.Background(), env, root, instanceDir, wt, release.Set{}, false)
+	if res.Judging != nil && res.Judging != wt {
+		defer res.Judging.Close()
 	}
 	return res
 }
 
-func findingsOf(res destroyScanResult) []string {
+func findingsOf(res removalpass.DestroyScanResult) []string {
 	var out []string
-	for _, r := range res.scan.Repos {
+	for _, r := range res.Scan.Repos {
 		for _, l := range r.Losses {
 			out = append(out, fmt.Sprintf("%s|%s|%s|%s", r.Name, l.Kind, l.Branch, l.Detail))
 		}
@@ -249,9 +250,9 @@ func TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing(t *testing.T)
 	})
 }
 
-func worktreeFindingsOf(res destroyScanResult) []string {
+func worktreeFindingsOf(res removalpass.DestroyScanResult) []string {
 	var out []string
-	for _, r := range res.findings {
+	for _, r := range res.Findings {
 		if r.Skipped != "" {
 			out = append(out, r.Name+"|skipped|"+r.Skipped)
 		}
@@ -300,7 +301,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 		// once the objects are borrowed the later merges find
 		// them in the alternate, which git freshens.
 		warm := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
-		scanLike(t, warm, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
+		scanLike(t, warm, root, instanceDir, &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)})
 		warm.Close()
 		if w := borrow(t, instanceDir, repo); w != "" {
 			watched = w
@@ -310,7 +311,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 	home := canonicalTempDir(t)
 	destroyEnv := removal.NewEnv(root, home, os.Getenv("PATH"))
 	defer destroyEnv.Close()
-	destroyForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+	destroyForge := &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)}
 	time.Sleep(1100 * time.Millisecond)
 	beforeDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
 	want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
@@ -322,7 +323,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 	questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 	defer questionEnv.Close()
 	questionEnv.EnableReadOnlyScan()
-	questionForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+	questionForge := &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)}
 	// Let a modification time tick over, so a touched file shows.
 	time.Sleep(1100 * time.Millisecond)
 	before := instanceSnapshot(t, instanceDir)
@@ -389,11 +390,11 @@ func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 	if err := os.RemoveAll(env.Scratch.Dir); err != nil {
 		t.Fatal(err)
 	}
-	res := scanLike(t, env, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
-	if res.err != nil {
-		t.Fatalf("the scan failed as a whole: %v", res.err)
+	res := scanLike(t, env, root, instanceDir, &countingForge{inner: removalpass.NewDestroyForge(resolveGitHubToken)})
+	if res.Err != nil {
+		t.Fatalf("the scan failed as a whole: %v", res.Err)
 	}
-	items := questionItems(res.scan, res.findings)
+	items := removalpass.QuestionItems(res.Scan, res.Findings)
 	found := false
 	for _, c := range items {
 		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "scratch") {

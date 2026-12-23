@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,7 +132,7 @@ func TestDestroyWorkspaceRecheck_AFailedReadInOneInstanceKeepsEveryWorktreeAndSe
 	betaClone, betaWT := workspaceRuledWorktreeInstance(t, root, "beta", "wtb")
 	mapNamedSession(t, root, ownerSID, filepath.Join(root, "alpha"), "alpha-work")
 	mapNamedSession(t, root, otherSID, filepath.Join(root, "beta"), "beta-work")
-	fake := &listingFake{rows: []claudeSessionRow{
+	fake := &listingFake{rows: []removalpass.ClaudeSessionRow{
 		{ID: ownerSID[:8], SessionID: ownerSID},
 		{ID: otherSID[:8], SessionID: otherSID},
 	}}
@@ -144,9 +145,9 @@ func TestDestroyWorkspaceRecheck_AFailedReadInOneInstanceKeepsEveryWorktreeAndSe
 	log := breakConfigGitWrapper(t, "alpha/wt", filepath.Join(betaClone, ".git", "config"))
 	var removed []string
 	var calls []int
-	prev := worktreeRemover
-	worktreeRemover = countingRemover{log: log, removed: &removed, calls: &calls}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = countingRemover{log: log, removed: &removed, calls: &calls}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	err := runDestroy(destroyCmd, nil)
 	t.Logf("destroy --workspace: %v", err)

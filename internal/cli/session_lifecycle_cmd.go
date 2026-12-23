@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/mirror"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -854,7 +855,7 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		return clidoc.Encode(cmd.OutOrStdout(), worktreeDestroyDoc{
 			Schema:    clidoc.KindWorktreeDestroy,
 			SessionID: cleanOrEmpty(sessionID),
-			Released:  releasedDocs(judged.released),
+			Released:  removalpass.ReleasedDocs(judged.released),
 		})
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s\n", sessionID)

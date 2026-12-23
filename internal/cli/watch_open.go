@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -158,9 +159,9 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	defer release()
 
 	if !stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath) {
-		gate := newRemovalGate(root, removeStepWatchDiscard, out)
+		gate := removalpass.NewRemovalGate(root, removeStepWatchDiscard, out)
 		if discardStagedRecord(out, root, handle, rec, "session no longer live", gate) {
-			reapDiscardedReview(newOnReapStep(root, out), root, rec)
+			reapDiscardedReview(removalpass.NewOnReapStep(root, out), root, rec)
 		}
 		return fmt.Errorf("watch open: the review session for %s is gone; nothing to open", pr)
 	}

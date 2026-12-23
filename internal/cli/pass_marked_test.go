@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -89,7 +90,7 @@ func newMarkedPass(t *testing.T, overExit int, withRecord bool) markedPass {
 	f.appendConfig(t, fmt.Sprintf("\n[session.over]\ncommand = %q\n",
 		fmt.Sprintf(`echo "$NIWA_REMOVE_PATH" >> '%s'; echo checked; exit "$(cat '%s')"`, f.overLog, f.overStatus)))
 
-	f.fake = &fakeClaudeSessions{rows: []claudeSessionRow{passRow()}}
+	f.fake = &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{passRow()}}
 	installFakeClaudeSessions(t, f.fake)
 	f.removed = realRemoval(t)
 	return f
@@ -129,9 +130,9 @@ func (f markedPass) mark() removal.MarkState {
 	return removal.ReadMark(f.ledger(), f.inst, time.Now().Add(time.Minute), nil)
 }
 
-func (f markedPass) run(t *testing.T) passResult {
+func (f markedPass) run(t *testing.T) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func (f markedPass) run(t *testing.T) passResult {
 }
 
 // outcome is the pass's outcome for the fixture's instance.
-func (f markedPass) outcome(t *testing.T, res passResult) unitOutcome {
+func (f markedPass) outcome(t *testing.T, res removalpass.PassResult) removalpass.UnitOutcome {
 	t.Helper()
 	for _, o := range res.Outcomes {
 		if o.InstancePath == f.inst {
@@ -147,12 +148,12 @@ func (f markedPass) outcome(t *testing.T, res passResult) unitOutcome {
 		}
 	}
 	t.Fatalf("no outcome for %s in %+v", f.inst, res.Outcomes)
-	return unitOutcome{}
+	return removalpass.UnitOutcome{}
 }
 
 // kept asserts the unit stayed at its own path with its mapping, nothing
 // removed, and a kept line holding want.
-func (f markedPass) kept(t *testing.T, res passResult, want string) {
+func (f markedPass) kept(t *testing.T, res removalpass.PassResult, want string) {
 	t.Helper()
 	if res.Reaped != 0 || len(*f.removed) != 0 || len(f.fake.removed) != 0 {
 		t.Fatalf("reaped %d, removed %v, claude rm %v; want the unit kept\nstderr:\n%s", res.Reaped, *f.removed, f.fake.removed, f.stderr.String())
@@ -167,7 +168,7 @@ func (f markedPass) kept(t *testing.T, res passResult, want string) {
 	if _, err := workspace.ReadSessionMapping(f.root, passSessionID); err != nil {
 		t.Fatalf("the kept unit's mapping is gone: %v", err)
 	}
-	if o := f.outcome(t, res); o.Kind != outcomeKept {
+	if o := f.outcome(t, res); o.Kind != removalpass.OutcomeKept {
 		t.Fatalf("outcome %+v; want kept", o)
 	}
 }
@@ -194,7 +195,7 @@ func TestPassMarked_MarksAndReapsAStoppedUnitInOnePass(t *testing.T) {
 		t.Errorf("the launch record didn't survive the reap: %v", err)
 	}
 	o := f.outcome(t, res)
-	if o.Kind != outcomeReapedOnMark || o.Over == nil || o.Over.Answer != "over" {
+	if o.Kind != removalpass.OutcomeReapedOnMark || o.Over == nil || o.Over.Answer != "over" {
 		t.Errorf("outcome %+v; want reaped on its mark with the over answer merged", o)
 	}
 }
@@ -204,7 +205,7 @@ func TestPassMarked_MarksAndReapsAStoppedUnitInOnePass(t *testing.T) {
 // argument.
 func TestPassMarked_RunsOneClaudeRmWithNoForceFlag(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
-	removeClaudeSessionFunc = realRemoveClaudeSession
+	removalpass.RemoveClaudeSessionFunc = removalpass.RealRemoveClaudeSession
 	dir := t.TempDir()
 	log := filepath.Join(dir, "claude.log")
 	bin := filepath.Join(dir, "bin")
@@ -309,10 +310,10 @@ func TestPassMarked_AGateRefusalHoldsThenTheNextPassReaps(t *testing.T) {
 		t.Fatalf("mark = %s %q; want it still valid", st.Kind, st.Reason)
 	}
 	d := st.Disagreement()
-	if d == nil || d.Step != markStepGate {
-		t.Fatalf("disagreement %+v; want one recorded for %s", d, markStepGate)
+	if d == nil || d.Step != removalpass.MarkStepGate {
+		t.Fatalf("disagreement %+v; want one recorded for %s", d, removalpass.MarkStepGate)
 	}
-	if o := f.outcome(t, res); o.Disagreement == nil || o.Disagreement.Step != markStepGate {
+	if o := f.outcome(t, res); o.Disagreement == nil || o.Disagreement.Step != removalpass.MarkStepGate {
 		t.Errorf("outcome %+v; want the disagreement on it", o)
 	}
 
@@ -347,15 +348,15 @@ func TestPassMarked_AFailingVetIsADisagreement(t *testing.T) {
 	if st.Kind != removal.MarkValid {
 		t.Fatalf("mark = %s %q; want it still valid", st.Kind, st.Reason)
 	}
-	if d := st.Disagreement(); d == nil || d.Step != markStepVet {
-		t.Fatalf("disagreement %+v; want one recorded for %s", d, markStepVet)
+	if d := st.Disagreement(); d == nil || d.Step != removalpass.MarkStepVet {
+		t.Fatalf("disagreement %+v; want one recorded for %s", d, removalpass.MarkStepVet)
 	}
 }
 
 func TestPassMarked_AFailingClaudeRmIsADisagreement(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	f.fake.rmErr = errors.New("claude rm: exit status 1")
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,8 +377,8 @@ func TestPassMarked_AFailingClaudeRmIsADisagreement(t *testing.T) {
 	if st.Kind != removal.MarkValid {
 		t.Fatalf("mark = %s %q; want it still valid", st.Kind, st.Reason)
 	}
-	if d := st.Disagreement(); d == nil || d.Step != markStepClaudeRm {
-		t.Fatalf("disagreement %+v; want one recorded for %s", d, markStepClaudeRm)
+	if d := st.Disagreement(); d == nil || d.Step != removalpass.MarkStepClaudeRm {
+		t.Fatalf("disagreement %+v; want one recorded for %s", d, removalpass.MarkStepClaudeRm)
 	}
 }
 
@@ -387,14 +388,14 @@ func TestPassMarked_ADeletedSessionsUnitNeedsNoMarkOrLaunchRecord(t *testing.T) 
 	f := newPassFixture(t)
 	lockTestHome(t)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Reaped != 1 || len(*removed) != 1 {
 		t.Fatalf("reaped %d, removed %v; want the unit reaped\nstderr:\n%s", res.Reaped, *removed, f.stderr.String())
 	}
-	if len(res.Outcomes) != 1 || res.Outcomes[0].Kind != outcomeReapedOnDeletedSession {
+	if len(res.Outcomes) != 1 || res.Outcomes[0].Kind != removalpass.OutcomeReapedOnDeletedSession {
 		t.Fatalf("outcomes %+v; want one reaped on its deleted session", res.Outcomes)
 	}
 }
@@ -416,7 +417,7 @@ func TestPassMarked_AnOverAnswerOtherThanOverLeavesTheUnitUnmarked(t *testing.T)
 			if _, err := os.Lstat(filepath.Join(f.inst, ".niwa", removal.MarkName)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("a mark file exists: %v", err)
 			}
-			if o := f.outcome(t, res); o.Kind != outcomeKept || o.Over == nil {
+			if o := f.outcome(t, res); o.Kind != removalpass.OutcomeKept || o.Over == nil {
 				t.Errorf("outcome %+v; want kept with the over answer", o)
 			}
 		})
@@ -464,8 +465,8 @@ func TestPassMarked_ASessionKeepHoldsAMarkedUnit(t *testing.T) {
 // hold whatever source the mode is read from.
 func withSessionMode(t *testing.T, mode removal.SessionMode) {
 	t.Helper()
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		facts, ok := prev(ctx, root, inst, jobsDir, now, warn)
 		for i := range facts {
 			if facts[i].ID == passSessionID {
@@ -474,7 +475,7 @@ func withSessionMode(t *testing.T, mode removal.SessionMode) {
 		}
 		return facts, ok
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 }
 
 // assertModeKeep runs a marked, stopped, clean unit with a launch record
@@ -495,7 +496,7 @@ func assertModeKeep(t *testing.T, f markedPass, want string) {
 		t.Fatalf("kept %+v; want the hold check alone", res.Kept)
 	}
 
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +602,7 @@ func TestPassMarked_VerdictOnlyJudgesAMarkedUnitAndWritesNothing(t *testing.T) {
 	}
 	asked := f.overAsked()
 
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

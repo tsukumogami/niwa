@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -347,15 +348,15 @@ func (wc *watchContinuation) preStop(_ context.Context, snap workerSnapshot) err
 	// The two-way liveness cross-check, read fresh under the lock.
 	jobsDir := defaultJobsDir()
 	sid := wc.rec.SessionID
-	if !sessionLive(jobsDir, sid, timeNow()) || !instanceHasLiveJob(jobsDir, wc.inst) {
+	if !sessionLive(jobsDir, sid, timeNow()) || !removalpass.InstanceHasLiveJob(jobsDir, wc.inst) {
 		return watchDefer(watchDeferLiveness, "the review session's job entry and the review instance's live job don't agree")
 	}
-	// sessionLive and instanceHasLiveJob only see that the entry is there. A
+	// sessionLive and removalpass.InstanceHasLiveJob only see that the entry is there. A
 	// fresh checked read, classified again, catches a turn that started after
 	// the core's listing. The core reads the listing again right before it
 	// stops the session (recheckBeforeStop).
 	js, err := readJobStateChecked(jobsDir, sid)
-	if err != nil || !reviewSessionIdle(jobActivityFromState(js), func() claudeSessionRow { return snap.Row }) {
+	if err != nil || !reviewSessionIdle(jobActivityFromState(js), func() removalpass.ClaudeSessionRow { return snap.Row }) {
 		return watchDefer(watchDeferLiveness, "the review session's job state doesn't read as detached and idle")
 	}
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -54,7 +55,7 @@ func TestWriteReviewMapping_WritesAWatchMapping(t *testing.T) {
 		m.DispatchID != "" || m.Ephemeral || m.Handle != "5e5e5e5e" {
 		t.Errorf("mapping %+v; want origin watch, the review's instance, its reap key, no dispatch id, not ephemeral", m)
 	}
-	if got := reapKeyFor(m); got != reviewMapReapKey {
+	if got := removalpass.ReapKeyFor(m); got != reviewMapReapKey {
 		t.Errorf("reapKeyFor = %q, want the record's reap key", got)
 	}
 	if out.Len() != 0 {
@@ -208,7 +209,7 @@ func TestWatchDiscard_RemovesTheReviewsWatchMapping(t *testing.T) {
 	writeReviewMapping(&bytes.Buffer{}, root, rec)
 
 	var out bytes.Buffer
-	discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", newRemovalGate(root, removeStepWatchDiscard, &out))
+	discardStagedRecord(&out, root, rec.Handle, rec, "session no longer live", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out))
 	if _, err := workspace.ReadSessionMapping(root, rec.SessionID); err == nil {
 		t.Errorf("the review's watch mapping outlived its discard:\n%s", out.String())
 	}
@@ -238,7 +239,7 @@ func TestReviewKeeps(t *testing.T) {
 	t.Run("a staged record keeps its instance", func(t *testing.T) {
 		root := t.TempDir()
 		rec := stagedReviewInstance(t, root, "draft\n")
-		keep, ok := readReviewKeeps(root, nil).keeps(rec.InstancePath)
+		keep, ok := removalpass.ReadReviewKeeps(root, nil).Keeps(rec.InstancePath)
 		if !ok || keep.Answer != clidoc.AnswerHeld || !strings.Contains(keep.Reason, "staged review for acme/widget#7") ||
 			!strings.Contains(keep.Reason, "niwa watch discard "+rec.Handle) {
 			t.Errorf("keep %+v %v; want held, naming the staged review and its discard", keep, ok)
@@ -248,7 +249,7 @@ func TestReviewKeeps(t *testing.T) {
 		root := t.TempDir()
 		inst := makeReapInstance(t, root, "test-ws+watch-acme-widget-7-0a1b2c3d")
 		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
-		keep, ok := readReviewKeeps(root, mappings).keeps(inst)
+		keep, ok := removalpass.ReadReviewKeeps(root, mappings).Keeps(inst)
 		if !ok || keep.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(keep.Reason, "no staged review record names") {
 			t.Errorf("keep %+v %v; want could-not-check naming the missing record", keep, ok)
 		}
@@ -258,7 +259,7 @@ func TestReviewKeeps(t *testing.T) {
 		inst := makeReapInstance(t, root, "test-ws+watch-acme-widget-7-0a1b2c3d")
 		writeTestFile(t, filepath.Join(root, ".niwa", "watch", "watch-broken.json"), "{not json")
 		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
-		keep, ok := readReviewKeeps(root, mappings).keeps(inst)
+		keep, ok := removalpass.ReadReviewKeeps(root, mappings).Keeps(inst)
 		if !ok || keep.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(keep.Reason, "watch-broken") {
 			t.Errorf("keep %+v %v; want could-not-check naming the unreadable record", keep, ok)
 		}
@@ -273,7 +274,7 @@ func TestReviewKeeps(t *testing.T) {
 			t.Fatal(err)
 		}
 		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
-		keep, ok := readReviewKeeps(root, mappings).keeps(inst)
+		keep, ok := removalpass.ReadReviewKeeps(root, mappings).Keeps(inst)
 		if !ok || keep.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(keep.Reason, "names no absolute instance path") {
 			t.Errorf("keep %+v %v; want could-not-check naming the record's missing path", keep, ok)
 		}
@@ -289,7 +290,7 @@ func TestReviewKeeps(t *testing.T) {
 			t.Fatal(err)
 		}
 		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
-		keep, ok := readReviewKeeps(root, mappings).keeps(inst)
+		keep, ok := removalpass.ReadReviewKeeps(root, mappings).Keeps(inst)
 		if !ok || keep.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(keep.Reason, "can't be resolved") {
 			t.Errorf("keep %+v %v; want could-not-check naming the record's unresolved path", keep, ok)
 		}
@@ -297,7 +298,7 @@ func TestReviewKeeps(t *testing.T) {
 	t.Run("an instance no review names isn't kept", func(t *testing.T) {
 		root := t.TempDir()
 		inst := makeReapInstance(t, root, "test-ws+other-0a1b2c3d")
-		if _, ok := readReviewKeeps(root, nil).keeps(inst); ok {
+		if _, ok := removalpass.ReadReviewKeeps(root, nil).Keeps(inst); ok {
 			t.Error("an ordinary instance was kept as a review")
 		}
 	})
@@ -311,7 +312,7 @@ func TestReap_KeepsAStagedReviewPastTheBackstopAge(t *testing.T) {
 	t.Setenv("HOME", filepath.Dir(f.jobsDir))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	rec := stagedReviewInstance(t, f.root, "draft\n")
-	old := time.Now().Add(-2 * dispatchBackstopTTL)
+	old := time.Now().Add(-2 * removalpass.DispatchBackstopTTL)
 	if err := os.Chtimes(rec.InstancePath, old, old); err != nil {
 		t.Fatal(err)
 	}

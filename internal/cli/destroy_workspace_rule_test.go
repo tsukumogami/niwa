@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,9 +62,9 @@ func TestDestroyWorkspaceRule_AChangeAtTheFreshStatusStopsBeforeAnyWorktreeGoes(
 	log := destroyGitWrapper(t, "alpha/wt")
 	var removed []string
 	var calls []int
-	prev := worktreeRemover
-	worktreeRemover = countingRemover{log: log, removed: &removed, calls: &calls}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = countingRemover{log: log, removed: &removed, calls: &calls}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	err := runDestroy(destroyCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "destroy stopped before worktree wt was removed") || !strings.Contains(err.Error(), "wt/late.txt") {
@@ -86,11 +87,11 @@ func TestDestroyWorkspaceRule_TheWorktreeGoesByTheWalkBeforeClaudeRm(t *testing.
 	root, _, wt := destroyWorktreeInstance(t)
 	inst := filepath.Join(root, "alpha")
 	mapNamedSession(t, root, ownerSID, inst, "fix-thing")
-	fake := &listingFake{rows: []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
+	fake := &listingFake{rows: []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
 	installListingFake(t, fake)
 	var atRm []string
-	remove := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+	remove := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
 		if _, err := os.Lstat(wt); err == nil {
 			atRm = append(atRm, id+": worktree present")
 		} else {
@@ -98,15 +99,15 @@ func TestDestroyWorkspaceRule_TheWorktreeGoesByTheWalkBeforeClaudeRm(t *testing.
 		}
 		return remove(ctx, id)
 	}
-	t.Cleanup(func() { removeClaudeSessionFunc = remove })
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = remove })
 	chdirTo(t, root)
 	quietDestroyCmd()
 	setDestroyFlags(t, false, true, "testws")
 	log := gitCallLog(t)
 	var order []string
-	prev := worktreeRemover
-	worktreeRemover = orderedRemover{order: &order, fake: fake}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = orderedRemover{order: &order, fake: fake}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	if err := runDestroy(destroyCmd, nil); err != nil {
 		t.Fatalf("destroy --workspace --confirm testws: %v", err)

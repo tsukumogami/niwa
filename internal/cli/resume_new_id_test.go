@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -20,7 +21,7 @@ import (
 // launched: the launch adds a running row for the id the capture reports,
 // claude stop settles it and claude rm takes it out of the list.
 type fakeResumedJobs struct {
-	rows    []claudeSessionRow
+	rows    []removalpass.ClaudeSessionRow
 	stopped []string
 	removed []string
 	// rmFor is the full session id each claude rm named on its context.
@@ -31,15 +32,15 @@ type fakeResumedJobs struct {
 func installFakeResumedJobs(t *testing.T, f *resumeFixture, newID string) *fakeResumedJobs {
 	t.Helper()
 	jobs := &fakeResumedJobs{}
-	prevLaunch, prevList, prevStop, prevRemove := resumeLaunchFunc, listClaudeSessionsFunc, stopSessionFunc, removeClaudeSessionFunc
+	prevLaunch, prevList, prevStop, prevRemove := resumeLaunchFunc, removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
 	resumeLaunchFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
 		if err := prevLaunch(ctx, bin, args, dir, env); err != nil {
 			return err
 		}
-		jobs.rows = append(jobs.rows, claudeSessionRow{ID: newID[:8], SessionID: newID, Cwd: dir, PID: 4242, Status: "busy"})
+		jobs.rows = append(jobs.rows, removalpass.ClaudeSessionRow{ID: newID[:8], SessionID: newID, Cwd: dir, PID: 4242, Status: "busy"})
 		return nil
 	}
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		return append(slices.Clone(f.sessions), jobs.rows...), nil
 	}
 	stopSessionFunc = func(_ context.Context, short string) error {
@@ -51,17 +52,17 @@ func installFakeResumedJobs(t *testing.T, f *resumeFixture, newID string) *fakeR
 		}
 		return nil
 	}
-	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 		jobs.removed = append(jobs.removed, short)
-		jobs.rmFor = append(jobs.rmFor, removalSessionFrom(ctx))
+		jobs.rmFor = append(jobs.rmFor, removalpass.RemovalSessionFrom(ctx))
 		if jobs.rmErr != nil {
 			return "", jobs.rmErr
 		}
-		jobs.rows = slices.DeleteFunc(jobs.rows, func(r claudeSessionRow) bool { return r.ID == short })
+		jobs.rows = slices.DeleteFunc(jobs.rows, func(r removalpass.ClaudeSessionRow) bool { return r.ID == short })
 		return "", nil
 	}
 	t.Cleanup(func() {
-		resumeLaunchFunc, listClaudeSessionsFunc, stopSessionFunc, removeClaudeSessionFunc = prevLaunch, prevList, prevStop, prevRemove
+		resumeLaunchFunc, removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevLaunch, prevList, prevStop, prevRemove
 	})
 	return jobs
 }
@@ -220,7 +221,7 @@ func TestResumeRekeyNeverOverwritesState(t *testing.T) {
 	if !slices.Equal(jobs.rmFor, []string{lifecycleNewID}) {
 		t.Errorf("claude rm named %q, want %s", jobs.rmFor, lifecycleNewID)
 	}
-	rows, _ := listClaudeSessionsFunc(context.Background())
+	rows, _ := removalpass.ListClaudeSessionsFunc(context.Background())
 	if _, still := findSessionRow(rows, lifecycleNewID); still {
 		t.Errorf("the resumed job is still listed: %+v", rows)
 	}
@@ -398,7 +399,7 @@ func TestResumeFailedMappingWriteMovesStateBack(t *testing.T) {
 	if !slices.Equal(jobs.stopped, []string{short}) || !slices.Equal(jobs.removed, []string{short}) {
 		t.Errorf("stopped %q, removed %q; want %s each once", jobs.stopped, jobs.removed, short)
 	}
-	if rows, _ := listClaudeSessionsFunc(context.Background()); len(rows) != len(f.sessions) {
+	if rows, _ := removalpass.ListClaudeSessionsFunc(context.Background()); len(rows) != len(f.sessions) {
 		t.Errorf("the resumed job is still listed: %+v", rows)
 	}
 	back, ok := readStateFileAs(t, workspace.SessionStateDir(f.root), resumeTestSessionID)

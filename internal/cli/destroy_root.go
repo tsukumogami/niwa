@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -72,7 +73,7 @@ func newRootJudgment(root string) *rootJudgment { return &rootJudgment{root: roo
 // starts from: an unforced destroy's, as runDestroyInstance builds them.
 func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspace.RepositoryWalkFunc) []workspace.ScanOption {
 	return []workspace.ScanOption{
-		workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
+		workspace.WithForge(removalpass.NewDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 		workspace.WithRepositoryWalk(walk),
 		workspace.WithGitCommand(scanEnv.ScanCommand),
 		workspace.WithCaseTwins(removal.DropCaseTwins),
@@ -87,10 +88,10 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 // the worktrees' part of the scan. jobs is the job directories of the
 // instance's sessions that will be passed to claude rm.
 func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst string, scan workspace.InstanceScan,
-	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []doomedJobDir) {
-	verdict := handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
+	w *removalpass.DestroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []removalpass.DoomedJobDir) {
+	verdict := handVerdict(ctx, env, j.root, inst, created, releases, removalpass.JudgedWorktreePaths(w.Found), jobs)
 	released, rels := handReleased(scan, verdict)
-	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.listed)
+	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.Listed)
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
 		return
@@ -131,7 +132,7 @@ func (j *rootJudgment) holdUnlisted(ctx context.Context, env *removal.Env, dirs 
 		}
 		held, err := workspace.HoldUnlisted(j.root, base)
 		if err != nil {
-			return withAnswer(fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err), clidoc.AnswerCouldNotCheck)
 		}
 		j.holds = append(j.holds, &heldDir{name: base, path: held, restorable: true})
 	}
@@ -147,18 +148,18 @@ func (j *rootJudgment) judgeHeld(ctx context.Context, env *removal.Env, h *heldD
 	if err := readableDir(h.path); err != nil {
 		scan := workspace.InstanceScan{InstanceName: h.name, InstanceDir: h.path, Repos: []workspace.RepoScan{{
 			Name:    h.name,
-			Skipped: fmt.Sprintf("the directory can't be read: %s", removal.ScrubEvidence(errText(err), 200)),
+			Skipped: fmt.Sprintf("the directory can't be read: %s", removal.ScrubEvidence(removalpass.ErrText(err), 200)),
 		}}}
 		j.keep(ctx, env, newHandRefusal(h.name, scan, removal.Verdict{}).asUnlisted())
 		return
 	}
 	found := removal.FindWorktrees(ctx, h.path)
-	walk := cleanupScanWalk(destroyScanWalk(env), found)
+	walk := removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), found)
 	scan, err := workspace.ScanDirectory(h.path, h.name, destroyScanOptions(ctx, env, walk)...)
 	if err != nil {
 		scan.Repos = append(scan.Repos, workspace.RepoScan{Name: h.name, Skipped: fmt.Sprintf("the scan couldn't finish: %s", removal.ScrubEvidence(err.Error(), 200))})
 	}
-	verdict := handVerdictUnlisted(ctx, env, j.root, h.name, h.path, judgedWorktreePaths(found))
+	verdict := handVerdictUnlisted(ctx, env, j.root, h.name, h.path, removalpass.JudgedWorktreePaths(found))
 	refusal := newHandRefusal(h.name, scan, verdict).asUnlisted()
 	if !refusal.empty() {
 		j.keep(ctx, env, refusal)
@@ -178,15 +179,6 @@ func readableDir(dir string) error {
 	return nil
 }
 
-// errText is the reason of an error without its operation and path prefix.
-func errText(err error) string {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
-		return pe.Err.Error()
-	}
-	return err.Error()
-}
-
 // handVerdictUnlisted is handVerdict for a directory with no instance record:
 // no creation time, no releases and no review heads, and the names the
 // workspace's configuration has provisioning write counted as provisioning
@@ -195,13 +187,13 @@ func errText(err error) string {
 // removes only the sessions mapped to a listed instance.
 func handVerdictUnlisted(ctx context.Context, env *removal.Env, workspaceRoot, name, dir string, judged []string) removal.Verdict {
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
-	policy := removalPolicy(cfg, env)
+	policy := removalpass.RemovalPolicy(cfg, env)
 	policy.ConfigError = cfgErr
 	policy.Now = time.Now()
 	policy.JudgedWorktrees = judged
 	policy.ProvisionedNames = provisionedNamesFromConfig(cfg)
 
-	ctx, cancel := context.WithTimeout(ctx, passDeadline)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
 	defer cancel()
 	return removal.EvaluateHand(ctx, removal.Unit{Name: name, InstancePath: dir}, policy)
 }
@@ -295,12 +287,12 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 	return func() error {
 		dirs, err := workspace.UnlistedDirs(j.root)
 		if err != nil {
-			return withAnswer(fmt.Errorf("enumerating directories: %w", err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("enumerating directories: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		held := j.heldPaths()
 		for _, d := range dirs {
 			if !held[d] {
-				return withAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
+				return removalpass.WithAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
 			}
 		}
 		return guard()
@@ -313,8 +305,8 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 func (j *rootJudgment) writeRecords() error {
 	for _, rec := range j.records {
 		if _, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil); err != nil {
-			return withAnswer(&releaseRefusal{
-				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalRecordUnwritten,
+			return removalpass.WithAnswer(&releaseRefusal{
+				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalpass.RemovalRecordUnwritten,
 				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the workspace was kept with nothing removed: %v", err),
 			}, clidoc.AnswerCouldNotCheck)
 		}
@@ -351,7 +343,7 @@ func (e *rootRefusalError) RefusalAnswer() string {
 	for _, r := range e.kept {
 		answers = append(answers, r.answer())
 	}
-	return combineAnswers(answers...)
+	return removalpass.CombineAnswers(answers...)
 }
 
 func (e *rootRefusalError) RefusalChecks() []clidoc.FailedCheck {

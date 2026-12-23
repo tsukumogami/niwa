@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -113,12 +114,12 @@ func (p *liveProbe) claudeCmd(args ...string) *exec.Cmd {
 }
 
 // list reads Claude Code's listing with the decoder retask uses.
-func (p *liveProbe) list() ([]claudeSessionRow, error) {
+func (p *liveProbe) list() ([]removalpass.ClaudeSessionRow, error) {
 	out, err := p.claudeCmd("agents", "--json", "--all").Output()
 	if err != nil {
 		return nil, fmt.Errorf("claude agents --json --all: %v", err)
 	}
-	rows, err := decodeClaudeRows(out)
+	rows, err := removalpass.DecodeClaudeRows(out)
 	if err != nil {
 		return nil, fmt.Errorf("claude agents --json --all can't be decoded: %v", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -117,8 +118,8 @@ func TestOnReapFailureSaysWhatFinishesTheRemoval(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	appendOnReapConfig(t, root, "command = \"sleep 10\"\ntimeout = \"1s\"")
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
-	step.settle(workspace.SessionMapping{SessionID: reapDeadSessionID})
+	step := removalpass.NewOnReapStep(root, &buf)
+	step.Settle(workspace.SessionMapping{SessionID: reapDeadSessionID})
 	warnings := onReapWarnings(buf.String())
 	if len(warnings) != 1 {
 		t.Fatalf("output = %q, want one warning", buf.String())
@@ -130,8 +131,8 @@ func TestOnReapFailureSaysWhatFinishesTheRemoval(t *testing.T) {
 	}
 
 	buf.Reset()
-	step = newOnReapStep(root, &buf)
-	step.settle(workspace.SessionMapping{SessionID: reapDeadSessionID, OnReapFailures: onReapFailureLimit - 1})
+	step = removalpass.NewOnReapStep(root, &buf)
+	step.Settle(workspace.SessionMapping{SessionID: reapDeadSessionID, OnReapFailures: removalpass.OnReapFailureLimit - 1})
 	if strings.Contains(onReapWarnings(buf.String())[0], "niwa reap") {
 		t.Errorf("the last run's warning %q sends the reader to a later reap", buf.String())
 	}

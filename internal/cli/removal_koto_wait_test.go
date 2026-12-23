@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/wake"
 )
 
@@ -69,7 +70,7 @@ func TestRemovalKotoWaitCantTellKeeps(t *testing.T) {
 // With no waits table nothing is asked and no koto keep is added.
 func TestRemovalKotoWaitUnconfiguredAsksNothing(t *testing.T) {
 	f := modeAnswerPass(t, "auto")
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
+	facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 || facts[0].KotoWait != (removal.KotoWait{}) {
 		t.Fatalf("facts %+v; want one session with no koto wait", facts)
 	}
@@ -115,7 +116,7 @@ func TestKotoWaitFact(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := kotoWaitFact(tc.in, now); got != tc.want {
+			if got := removalpass.KotoWaitFact(tc.in, now); got != tc.want {
 				t.Fatalf("kotoWaitFact = %+v\nwant %+v", got, tc.want)
 			}
 		})
@@ -143,7 +144,7 @@ func TestQuestionReachesTheKotoWaitKeep(t *testing.T) {
 			setWaitsCommand(t, f, tc.wait)
 			res := f.preview(t, "")
 			u := verdictByName(t, res.Verdicts, filepath.Base(f.inst))
-			if got := verdictAnswer(u.Verdict); got != tc.answer {
+			if got := removalpass.VerdictAnswer(u.Verdict); got != tc.answer {
 				t.Fatalf("answer %s, want %s; checks %s", got, tc.answer, describeItems(u.Verdict.Checks))
 			}
 			if tc.want == "" {

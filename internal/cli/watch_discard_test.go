@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -35,7 +36,7 @@ type discardClaude struct {
 	rmErr      map[string]error
 }
 
-func (c *discardClaude) list(context.Context) ([]claudeSessionRow, error) {
+func (c *discardClaude) list(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 	entries, err := os.ReadDir(c.jobsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -43,7 +44,7 @@ func (c *discardClaude) list(context.Context) ([]claudeSessionRow, error) {
 		}
 		return nil, err
 	}
-	var rows []claudeSessionRow
+	var rows []removalpass.ClaudeSessionRow
 	for _, e := range entries {
 		data, err := os.ReadFile(filepath.Join(c.jobsDir, e.Name(), "state.json"))
 		if err != nil {
@@ -57,7 +58,7 @@ func (c *discardClaude) list(context.Context) ([]claudeSessionRow, error) {
 		if json.Unmarshal(data, &st) != nil {
 			continue
 		}
-		row := claudeSessionRow{ID: e.Name(), SessionID: st.SessionID, Cwd: st.Cwd}
+		row := removalpass.ClaudeSessionRow{ID: e.Name(), SessionID: st.SessionID, Cwd: st.Cwd}
 		if st.State == "running" {
 			row.PID, row.Status = 4242, "busy"
 		}
@@ -87,14 +88,14 @@ func (c *discardClaude) setState(t *testing.T, short, state string) {
 // install points the three Claude Code seams at c for the test.
 func (c *discardClaude) install(t *testing.T) {
 	t.Helper()
-	prevList, prevStop, prevRm := listClaudeSessionsFunc, stopSessionFunc, removeClaudeSessionFunc
+	prevList, prevStop, prevRm := removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc
 	prevPoll, prevBound := retaskSettlePoll, retaskSettleBound
 	t.Cleanup(func() {
-		listClaudeSessionsFunc, stopSessionFunc, removeClaudeSessionFunc = prevList, prevStop, prevRm
+		removalpass.ListClaudeSessionsFunc, stopSessionFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevStop, prevRm
 		retaskSettlePoll, retaskSettleBound = prevPoll, prevBound
 	})
 	retaskSettlePoll, retaskSettleBound = time.Millisecond, time.Second
-	listClaudeSessionsFunc = c.list
+	removalpass.ListClaudeSessionsFunc = c.list
 	stopSessionFunc = func(_ context.Context, short string) error {
 		c.stops = append(c.stops, short)
 		if err := c.stopErr[short]; err != nil {
@@ -107,9 +108,9 @@ func (c *discardClaude) install(t *testing.T) {
 		}
 		return os.WriteFile(path, []byte(strings.Replace(string(data), `"state":"running"`, `"state":"done"`, 1)), 0o644)
 	}
-	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 		c.rms = append(c.rms, short)
-		c.rmSessions = append(c.rmSessions, removalSessionFrom(ctx))
+		c.rmSessions = append(c.rmSessions, removalpass.RemovalSessionFrom(ctx))
 		if err := c.rmErr[short]; err != nil {
 			return "", err
 		}
@@ -581,10 +582,10 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	}
 	// claude rm as niwa makes it for #2: the job-directory check first,
 	// then Claude Code's removal.
-	fakeRm := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+	fakeRm := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 		if short == r2.ShortID {
-			if err := removal.VetJobDir(ctx, d.claude.jobsDir, os.Getenv("HOME"), removalSessionFrom(ctx), short); err != nil {
+			if err := removal.VetJobDir(ctx, d.claude.jobsDir, os.Getenv("HOME"), removalpass.RemovalSessionFrom(ctx), short); err != nil {
 				return "", err
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestScrubEvidenceSharesTheGateControlRemoval shows removal.ScrubEvidence
@@ -15,7 +16,7 @@ import (
 func TestScrubEvidenceSharesTheGateControlRemoval(t *testing.T) {
 	compared := 0
 	for _, tc := range sanitizeGoldenCases {
-		if strings.Contains(tc.in, "\x1b") || sanitizeRemovalGateText(tc.in, 1<<20) != tc.gate {
+		if strings.Contains(tc.in, "\x1b") || removalpass.SanitizeRemovalGateText(tc.in, 1<<20) != tc.gate {
 			continue
 		}
 		compared++

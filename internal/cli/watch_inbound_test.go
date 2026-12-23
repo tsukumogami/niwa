@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
@@ -144,9 +145,9 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	shortenRetaskBounds(t, 5*time.Second, 5*time.Second)
-	prevList := listClaudeSessionsFunc
-	listClaudeSessionsFunc = realListClaudeSessions
-	t.Cleanup(func() { listClaudeSessionsFunc = prevList })
+	prevList := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = removalpass.RealListClaudeSessions
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prevList })
 
 	repoDir, sha := watchInboundSourceRepo(t)
 	client := watchInboundGitHub(t, repoDir, sha)

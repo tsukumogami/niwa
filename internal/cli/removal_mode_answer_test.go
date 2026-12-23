@@ -13,11 +13,12 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The workspace's mode command answers in the removal rule's one mode keep
-// check, through the facts a pass reads (unitSessionFacts). These run the
+// check, through the facts a pass reads (removalpass.UnitSessionFacts). These run the
 // real pass over a stopped dispatched unit the over command marks over, so
 // the only thing that can keep it is the session's mode.
 
@@ -77,7 +78,7 @@ func runs(log string) int {
 // interactive keeps the unit for 14 days, and no answer reaches the facts.
 func TestRemovalModeNoCommandUsesNiwasRecord(t *testing.T) {
 	f := modeAnswerPass(t, "interactive")
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
+	facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 || facts[0].Mode.Answer != nil || facts[0].Mode.Value != "interactive" {
 		t.Fatalf("facts %+v; want niwa's own interactive and no answer", facts)
 	}
@@ -167,14 +168,14 @@ func TestModeAnswerConfigUnreadableCantTell(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	f.writeConfig(t, "[session.answers.mode\ncommand = \"x\"\n")
 	m := observe.Marker{SessionID: answerTestSession, WorkspaceRoot: f.root, Instance: f.inst}
-	a := newAnswerGate(f.home, answerActBudget).mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) {
+	a := newAnswerGate(f.home, removalpass.AnswerActBudget).Mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) {
 		t.Fatal("niwa's own facts were read for a configuration that can't be read")
 		return clidoc.ModeFact{}, clidoc.Activity{}
 	})
 	if !a.Configured || a.Fail != observe.WhyAnswersConfigUnreadable {
 		t.Fatalf("answer %+v; want a can't tell answers-config-unreadable", a)
 	}
-	r := removalModeAnswer(a, time.Now())
+	r := removalpass.RemovalModeAnswer(a, time.Now())
 	if r == nil || !strings.HasPrefix(r.CantTell, "answers-config-unreadable") {
 		t.Fatalf("removal answer %+v; want can't tell", r)
 	}

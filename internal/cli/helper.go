@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -238,8 +239,8 @@ func helperCwdInside(cwd, instance string) bool {
 // and so can't say it isn't one. "" when neither.
 func helperSessionReason(ctx context.Context, root string, pid int) string {
 	cc := newClaudeCalls(root)
-	defer cc.close()
-	rows, err := listClaudeSessionsFunc(withClaudeCalls(ctx, cc))
+	defer cc.Close()
+	rows, err := removalpass.ListClaudeSessionsFunc(removalpass.WithClaudeCalls(ctx, cc))
 	if err != nil {
 		return "Claude Code's sessions could not be listed, so it can't be told apart from a session: " + err.Error()
 	}

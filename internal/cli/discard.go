@@ -15,10 +15,10 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
-	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -158,7 +158,7 @@ func resolveDiscardTarget(root, arg string) (discardTarget, error) {
 	if err != nil {
 		return discardTarget{}, fmt.Errorf("niwa: cannot discard for %s: the workspace's session records can't be read: %w", t.name, err)
 	}
-	if m, ok := firstEphemeral(mappingsByInstance(mappings)[filepath.Clean(dir)]); ok {
+	if m, ok := removalpass.FirstEphemeral(removalpass.MappingsByInstance(mappings)[filepath.Clean(dir)]); ok {
 		jobsDir, err := oneUnitJobsRoot()
 		if err != nil {
 			return discardTarget{}, fmt.Errorf("niwa: cannot discard for %s: the jobs root can't be resolved: %w", t.name, err)
@@ -218,7 +218,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 		return refuse("that is a person's decision, and niwa can't place this caller as a person at a terminal (%s)", place.Evidence)
 	}
 
-	show, err := discardNotice(t, paths, rec, patchSize, time.Now().Add(keptRestoreWindow()))
+	show, err := discardNotice(t, paths, rec, patchSize, time.Now().Add(removalpass.KeptRestoreWindow()))
 	if err != nil {
 		return refuse("%w", err)
 	}
@@ -316,23 +316,4 @@ unchanged tracked files, is deleted with the instance.
 		b.WriteString("The patch is the exception: if it changes, the instance is kept.\n")
 	}
 	return b.String(), nil
-}
-
-// discardPolicy is what lets the rule release a unit's discarded paths. Only
-// a pass that moves them into the kept set before it removes the instance
-// sets it on its policy.
-func discardPolicy(workspaceRoot string, cfg *config.WorkspaceConfig) *removal.DiscardPolicy {
-	return &removal.DiscardPolicy{
-		Ledger: removal.NewLedgerStore(enginebase.HomeDir(), workspaceRoot),
-		PatchHeld: func(u removal.Unit, patch removal.DiscardPatch) bool {
-			created, err := removal.InstanceCreated(u.InstancePath)
-			if err != nil {
-				return false
-			}
-			entry, err := workspaceKeptSet(workspaceRoot, cfg, "reap").HeldDiscard(filepath.Base(u.InstancePath), created, func(f removal.KeptEntryFile) bool {
-				return f.Path == patch.Path && strings.EqualFold(f.SHA256, patch.SHA256)
-			})
-			return err == nil && entry != ""
-		},
-	}
 }

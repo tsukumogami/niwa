@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -25,9 +26,9 @@ func mapOtherSession(t *testing.T, root, path string) {
 }
 
 // alsoListed adds row to what Claude Code lists. newDiscardEnv restores the seam.
-func alsoListed(row claudeSessionRow) {
-	list := listClaudeSessionsFunc
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+func alsoListed(row removalpass.ClaudeSessionRow) {
+	list := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		rows, err := list(ctx)
 		return append(rows, row), err
 	}
@@ -39,8 +40,8 @@ func alsoListed(row claudeSessionRow) {
 // whole, and so does one niwa can't place that may be there. The review's own
 // session isn't stopped for a review that is kept.
 func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
-	running := func(dir string) claudeSessionRow {
-		return claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: dir, PID: 4243, Status: "busy"}
+	running := func(dir string) removalpass.ClaudeSessionRow {
+		return removalpass.ClaudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: dir, PID: 4243, Status: "busy"}
 	}
 	for name, c := range map[string]struct {
 		arrange func(t *testing.T, d *discardEnv, rec watch.StagedRecord)
@@ -67,7 +68,7 @@ func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
 		},
 		"the listing can't be read": {
 			arrange: func(*testing.T, *discardEnv, watch.StagedRecord) {
-				listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, errors.New("no listing") }
+				removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return nil, errors.New("no listing") }
 			},
 			want: "sessions could not be listed", answer: clidoc.AnswerCouldNotCheck,
 		},
@@ -80,7 +81,7 @@ func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
 		},
 		"mapped to the instance, stopped and still listed": {
 			arrange: func(t *testing.T, d *discardEnv, rec watch.StagedRecord) {
-				alsoListed(claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: t.TempDir()})
+				alsoListed(removalpass.ClaudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: t.TempDir()})
 				mapOtherSession(t, d.root, rec.InstancePath)
 			},
 			want: "session " + secondID + " (no job directory: nothing to lose there)", answer: clidoc.AnswerHeld,
@@ -126,7 +127,7 @@ func TestWatchDiscard_AnotherSessionKeepsTheWholeReview(t *testing.T) {
 func TestWatchDiscard_AMappedSessionKeepsAReviewWithNoSessionID(t *testing.T) {
 	d, rec, _ := unrecordedReview(t)
 	d.dismissSession(t)
-	alsoListed(claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: t.TempDir(), PID: 4243, Status: "busy"})
+	alsoListed(removalpass.ClaudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: t.TempDir(), PID: 4243, Status: "busy"})
 	mapOtherSession(t, d.root, rec.InstancePath)
 
 	out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})
@@ -143,10 +144,10 @@ func TestWatchDiscard_AMappedSessionKeepsAReviewWithNoSessionID(t *testing.T) {
 // listing is read again once the review's own session is gone.
 func TestWatchDiscard_ASessionThatStartsDuringTheStopKeepsTheInstance(t *testing.T) {
 	d, rec, _ := judgeFirstReview(t)
-	rm := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
+	rm := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, short string) (string, error) {
 		out, err := rm(ctx, short)
-		alsoListed(claudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: rec.InstancePath, PID: 4243, Status: "busy"})
+		alsoListed(removalpass.ClaudeSessionRow{ID: secondShort, SessionID: secondID, Cwd: rec.InstancePath, PID: 4243, Status: "busy"})
 		return out, err
 	}
 	out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{yes: true})

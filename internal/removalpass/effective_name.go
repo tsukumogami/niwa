@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// resolveEffectiveWorkspaceName loads the workspace-root init state and
+// ResolveEffectiveWorkspaceName loads the workspace-root init state and
 // returns the effective workspace name via workspace.EffectiveConfigName,
 // honoring any ConfigNameOverride recorded by `niwa init <name>`.
 //
@@ -22,7 +22,7 @@ import (
 // override (defense in depth per Security §4); a missing or
 // unreadable workspace-root state file is treated as the no-override
 // case and falls through to cfg.Workspace.Name.
-func resolveEffectiveWorkspaceName(workspaceRoot string, cfg *config.WorkspaceConfig) (string, error) {
+func ResolveEffectiveWorkspaceName(workspaceRoot string, cfg *config.WorkspaceConfig) (string, error) {
 	wsRootState, _ := workspace.LoadState(workspaceRoot)
 	name, err := workspace.EffectiveConfigName(wsRootState, cfg)
 	if err != nil {
@@ -31,14 +31,14 @@ func resolveEffectiveWorkspaceName(workspaceRoot string, cfg *config.WorkspaceCo
 	return name, nil
 }
 
-// registeredConfigSourceURL is the config source URL the registry holds for
+// RegisteredConfigSourceURL is the config source URL the registry holds for
 // the workspace at workspaceRoot, looked up by its effective name, or "" when
 // the registry has no entry for it. Provisioning hands this URL to the
 // applier for convention overlay discovery, and dispatch and `niwa authority
 // policy` find the overlay that narrows authority through it, so all three
 // derive the same overlay for a workspace initialized under another name.
-func registeredConfigSourceURL(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig) (string, error) {
-	name, err := resolveEffectiveWorkspaceName(workspaceRoot, cfg)
+func RegisteredConfigSourceURL(workspaceRoot string, cfg *config.WorkspaceConfig, gc *config.GlobalConfig) (string, error) {
+	name, err := ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return "", err
 	}

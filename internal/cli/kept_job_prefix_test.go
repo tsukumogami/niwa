@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // filesHolding lists every regular file under dirs whose content is content.
@@ -70,7 +71,7 @@ func TestPass_AnInstanceFileNamedLikeAJobPathIsNotTheKeepRecords(t *testing.T) {
 	writeTestFile(t, filepath.Join(f.inst, removal.KeepRecordPath), string(rec))
 
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // keptClearFixture is the retire fixture, whose guard and terminal stubs
@@ -35,7 +36,7 @@ func newKeptClearFixture(t *testing.T) keptClearFixture {
 	t.Cleanup(func() { keptClearPlace, keptClearNow = prevPlace, prevNow })
 	keptClearPlace = func(string) attribution.Attribution { return testPerson }
 
-	f.ks = workspaceKeptSet(f.root, nil, "test")
+	f.ks = removalpass.WorkspaceKeptSet(f.root, nil, "test")
 	f.moved = time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "r.txt"), []byte("r\n"), 0o644); err != nil {

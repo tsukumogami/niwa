@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -184,7 +185,7 @@ func TestDispatchSessionName_StubbedBytes(t *testing.T) {
 	if name := filepath.Base(f.instancePath); name != "test-ws+review-abababab" {
 		t.Errorf("instance name = %q, want %q", name, "test-ws+review-abababab")
 	}
-	if !isDispatchInstanceName(filepath.Base(f.instancePath)) {
+	if !removalpass.IsDispatchInstanceName(filepath.Base(f.instancePath)) {
 		t.Errorf("instance name %q no longer matches the dispatch signature", filepath.Base(f.instancePath))
 	}
 	m, raw := readDispatchMapping(t, root)

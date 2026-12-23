@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
@@ -284,7 +285,7 @@ func runWithAgentStubs(m *testing.M) int {
 	// in the functional build. These tests, built without the tag, point
 	// them at their fake forges the same way; the one that checks the
 	// release build puts testhook's answer back.
-	removalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
+	removalpass.RemovalAPIURL = func() string { return os.Getenv("NIWA_GITHUB_API_URL") }
 
 	// A test that holds an instance's lock and expects the refusal shouldn't
 	// wait the production 20 seconds for it; one that tests the wait sets its

@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -34,7 +35,7 @@ const (
 type waitFixture struct {
 	root string
 	// rows is the listing; listErr fails it, and lists counts the reads.
-	rows    []claudeSessionRow
+	rows    []removalpass.ClaudeSessionRow
 	listErr error
 	lists   int
 }
@@ -47,9 +48,9 @@ func newWaitFixture(t *testing.T) *waitFixture {
 	probeRegistry(t, probeEntry("ws", f.root))
 	t.Setenv(waitSessionEnv(), waitTestSession)
 
-	savedList := listClaudeSessionsFunc
-	t.Cleanup(func() { listClaudeSessionsFunc = savedList })
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	savedList := removalpass.ListClaudeSessionsFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = savedList })
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		f.lists++
 		return f.rows, f.listErr
 	}
@@ -256,7 +257,7 @@ func TestWaitSet_RefusesInvalidReason(t *testing.T) {
 func TestWaitSet_RefusesWithLiveDependants(t *testing.T) {
 	f := newWaitFixture(t)
 	f.mapping(t, waitTestChild, waitTestSession, workspace.MappingOriginDispatch)
-	f.rows = []claudeSessionRow{{ID: "aaaa1111", SessionID: waitTestChild}}
+	f.rows = []removalpass.ClaudeSessionRow{{ID: "aaaa1111", SessionID: waitTestChild}}
 
 	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
 	msg := assertWaitRefused(t, err, out, waitSetCommand, clidoc.ReasonHasDependants)
@@ -291,7 +292,7 @@ func TestWaitSet_IgnoresGoneDependants(t *testing.T) {
 	// itself listed under no row.
 	f.mapping(t, waitTestChild, waitTestSession, workspace.MappingOriginDispatch)
 	f.mapping(t, waitTestOtherSess, "cccccccc-dddd-4eee-8fff-000000000000", workspace.MappingOriginDispatch)
-	f.rows = []claudeSessionRow{{ID: "bbbb2222", SessionID: waitTestOtherSess}}
+	f.rows = []removalpass.ClaudeSessionRow{{ID: "bbbb2222", SessionID: waitTestOtherSess}}
 
 	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
 	if err != nil {
@@ -465,7 +466,7 @@ func TestWaitSet_DependantsFollowLineageAcrossResume(t *testing.T) {
 	// The child names the parent's first session id and its dispatch, with
 	// an observed link.
 	f.linkedMapping(t, waitTestChild, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, linksource.Observed)
-	f.rows = []claudeSessionRow{{ID: "aaaa1111", SessionID: waitTestChild}}
+	f.rows = []removalpass.ClaudeSessionRow{{ID: "aaaa1111", SessionID: waitTestChild}}
 
 	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
 	assertWaitRefused(t, err, out, waitSetCommand, clidoc.ReasonHasDependants)
@@ -502,7 +503,7 @@ func TestWaitSet_UnverifiedLinksStillDependants(t *testing.T) {
 			} else {
 				f.linkedMapping(t, child, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, source)
 			}
-			f.rows = []claudeSessionRow{{ID: child[:8], SessionID: child}}
+			f.rows = []removalpass.ClaudeSessionRow{{ID: child[:8], SessionID: child}}
 			out, err := f.run(t, "set", "--reason", "need the API key", "--json")
 			assertWaitRefused(t, err, out, waitSetCommand, clidoc.ReasonHasDependants)
 			if _, serr := os.Stat(f.holdFile(waitTestSession)); !errors.Is(serr, fs.ErrNotExist) {

@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -35,11 +36,11 @@ import (
 // command is asked here only, since a command that acts must not run twice for
 // one reset: it is the one configured before the refresh, and a refresh that
 // adds or changes it counts from the next removal.
-func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *claudeCalls) error {
+func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *removalpass.ClaudeCalls) error {
 	// A removal that stopped leaves staged remains reset doesn't finish: the
 	// instance is kept, naming the command that does.
-	if reason := stagedRemainsReason(instanceDir); reason != "" {
-		return withAnswer(fmt.Errorf("nothing was reset: %s", reason), clidoc.AnswerCouldNotCheck)
+	if reason := removalpass.StagedRemainsReason(instanceDir); reason != "" {
+		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: %s", reason), clidoc.AnswerCouldNotCheck)
 	}
 	if err := refuseStillNeeded(w, verbReset, workspaceRoot, instanceDir, listClaudeSessionsOnce(cc), false); err != nil {
 		return err
@@ -48,7 +49,7 @@ func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 	if err != nil {
 		return err
 	}
-	worktrees.close()
+	worktrees.Close()
 	return nil
 }
 
@@ -61,15 +62,15 @@ func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 // that is there now could commit after its repository is judged and exit before the
 // last read (recheckReset), and nothing would show it. For the same reason an
 // unforced reset never waits for a process: the judgment would age meanwhile.
-func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string) (*destroyWorktrees, instanceWork, error) {
+func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string) (*removalpass.DestroyWorktrees, instanceWork, error) {
 	if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, 0); err != nil {
 		return nil, instanceWork{}, answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
-	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
-	worktrees.verb = verbReset
+	worktrees := removalpass.NewDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
+	worktrees.Verb = verbReset
 	work, err := judgeInstanceWork(ctx, w, verbReset, workspaceRoot, instanceDir, worktrees, nil, false)
 	if err != nil {
-		worktrees.close()
+		worktrees.Close()
 		return nil, instanceWork{}, err
 	}
 	return worktrees, work, nil
@@ -80,7 +81,7 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 // instance can't be read or placed, a forced reset refuses too, so the refusal
 // is left as it is.
 func resetRefused(workspaceRoot, instanceDir string, err error) error {
-	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || unownedWhy(mappings, unread, instanceDir) != "" {
+	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr != nil || removalpass.UnownedWhy(mappings, unread, instanceDir) != "" {
 		return err
 	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))
@@ -91,18 +92,18 @@ func resetRefused(workspaceRoot, instanceDir string, err error) error {
 // a note that no command is printed.
 func resetForceLine(name string) string {
 	const lead = "--force resets the instance anyway: it ends the sessions running in it, refusing if it can't, then deletes what it holds; from the workspace root: "
-	if cmd, ok := instancePasteCommand("niwa reset", name, "--force"); ok {
+	if cmd, ok := removalpass.InstancePasteCommand("niwa reset", name, "--force"); ok {
 		return lead + cmd
 	}
-	return lead + "niwa reset --force, naming the instance; " + noCommandNote
+	return lead + "niwa reset --force, naming the instance; " + removalpass.NoCommandNote
 }
 
 // sessionsRunningIn lists Claude Code's sessions now and reads which run in the
-// instance, as the preflight does (instanceSessions).
-func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]runningSession, []preflightItem) {
+// instance, as the preflight does (removalpass.InstanceSessions).
+func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]removalpass.RunningSession, []removalpass.PreflightItem) {
 	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
-	return instanceSessions(mappings, unread, err, filepath.Clean(instanceDir), func() ([]claudeSessionRow, error) {
-		return listClaudeSessionsFunc(ctx)
+	return removalpass.InstanceSessions(mappings, unread, err, filepath.Clean(instanceDir), func() ([]removalpass.ClaudeSessionRow, error) {
+		return removalpass.ListClaudeSessionsFunc(ctx)
 	})
 }
 
@@ -110,12 +111,12 @@ func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) (
 // removing and before its first removal: the worktrees it judged, whether a
 // session runs in the instance now, and whether a stopped one's process still
 // does.
-func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *destroyWorktrees) error {
-	if err := worktrees.recheck(ctx); err != nil {
+func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *removalpass.DestroyWorktrees) error {
+	if err := worktrees.Recheck(ctx); err != nil {
 		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	if _, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir); len(items) > 0 {
-		return withAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
 	}
 	if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, 0); err != nil {
 		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
@@ -136,7 +137,7 @@ func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktr
 // session of the instance (sessionProcess). A process the session started and
 // left behind, such as a background shell, isn't one.
 //
-// Like the listing of running sessions (instanceSessions), it reads nothing
+// Like the listing of running sessions (removalpass.InstanceSessions), it reads nothing
 // for an instance no Claude session is mapped to, once every session record
 // that might name the instance could be read.
 func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, wait time.Duration) error {
@@ -144,17 +145,17 @@ func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, w
 	if err != nil {
 		return fmt.Errorf("could not read the session store (%w)", err)
 	}
-	if why := unreadMayName(mappings, unread, instanceDir); why != "" {
-		return withAnswer(errors.New(why), clidoc.AnswerCouldNotCheck)
+	if why := removalpass.UnreadMayName(mappings, unread, instanceDir); why != "" {
+		return removalpass.WithAnswer(errors.New(why), clidoc.AnswerCouldNotCheck)
 	}
-	owners := claudeOwners(mappings, []string{filepath.Clean(instanceDir)})
+	owners := removalpass.ClaudeOwners(mappings, []string{filepath.Clean(instanceDir)})
 	if len(owners) == 0 {
 		return nil
 	}
 	env := removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot)
 	deadline := time.Now().Add(wait)
 	for {
-		procs := listProcessesFunc(ctx, env)
+		procs := removalpass.ListProcessesFunc(ctx, env)
 		if procs == nil {
 			return errors.New("could not list the running processes to check that no session's process is left")
 		}
@@ -176,7 +177,7 @@ func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, w
 // be read counts, since it can't be told from a session's.
 func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
 	unread := func(pid int, err error) error {
-		return withAnswer(fmt.Errorf("could not read what process %d, working in the instance, runs (%w)", pid, err), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(fmt.Errorf("could not read what process %d, working in the instance, runs (%w)", pid, err), clidoc.AnswerCouldNotCheck)
 	}
 	for _, p := range procs.CwdWithin(instanceDir) {
 		info, err := callerplace.ReadProc(p.PID)
@@ -184,7 +185,7 @@ func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
 			return unread(p.PID, err)
 		}
 		if callerplace.RunsClaude(info) {
-			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance; wait for it to exit, or end it", p.PID), clidoc.AnswerHeld)
+			return removalpass.WithAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance; wait for it to exit, or end it", p.PID), clidoc.AnswerHeld)
 		}
 		if info.EnvUnreadable && info.Argv0 == "" {
 			return unread(p.PID, errors.New("its command line is unreadable"))
@@ -200,16 +201,16 @@ func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
 // it can't be told from a session's; one with no record is no session's.
 func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspace.SessionMapping) error {
 	if sessionsDir == "" {
-		return withAnswer(errors.New("could not find Claude Code's session records to check that no session's process is left"), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(errors.New("could not find Claude Code's session records to check that no session's process is left"), clidoc.AnswerCouldNotCheck)
 	}
 	for _, p := range procs.Procs {
 		sid, err := callerplace.ProcessSession(sessionsDir, p.PID)
 		if err != nil {
-			return withAnswer(fmt.Errorf("could not read which Claude Code session process %d runs (%w)", p.PID, err), clidoc.AnswerCouldNotCheck)
+			return removalpass.WithAnswer(fmt.Errorf("could not read which Claude Code session process %d runs (%w)", p.PID, err), clidoc.AnswerCouldNotCheck)
 		}
 		for _, m := range owners {
 			if sid != "" && sid == m.SessionID {
-				return withAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running; wait for it to exit, or end it", p.PID), clidoc.AnswerHeld)
+				return removalpass.WithAnswer(fmt.Errorf("the Claude Code process (pid %d) of one of the instance's sessions is still running; wait for it to exit, or end it", p.PID), clidoc.AnswerHeld)
 			}
 		}
 	}
@@ -230,16 +231,16 @@ func forcedResetRefused(err error) error {
 func forcedResetRecords(workspaceRoot, instanceDir string) error {
 	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
-		return withAnswer(forcedResetRefused(fmt.Errorf("could not read the session store (%w)", err)), clidoc.AnswerCouldNotCheck)
+		return removalpass.WithAnswer(forcedResetRefused(fmt.Errorf("could not read the session store (%w)", err)), clidoc.AnswerCouldNotCheck)
 	}
-	if why := unreadMayName(mappings, unread, instanceDir); why != "" {
-		return withAnswer(forcedResetRefused(errors.New(why)), clidoc.AnswerCouldNotCheck)
+	if why := removalpass.UnreadMayName(mappings, unread, instanceDir); why != "" {
+		return removalpass.WithAnswer(forcedResetRefused(errors.New(why)), clidoc.AnswerCouldNotCheck)
 	}
 	return nil
 }
 
 // endResetSessions ends every session the preflight would find running in the
-// instance (instanceSessions, so none when no Claude session is mapped to it),
+// instance (removalpass.InstanceSessions, so none when no Claude session is mapped to it),
 // for a forced reset that is about to delete it: a session left running would
 // work on in a directory that is gone. Each is stopped as niwa stop stops one, and the stop
 // counts once Claude Code's listing shows it and the session's process has
@@ -256,7 +257,7 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 	running, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
 	for _, it := range items {
 		if it.Answer == clidoc.AnswerCouldNotCheck {
-			return withAnswer(refuse(errors.New(it.Reason)), it.Answer)
+			return removalpass.WithAnswer(refuse(errors.New(it.Reason)), it.Answer)
 		}
 	}
 	left := func() error {
@@ -273,11 +274,11 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 		return refuse(err)
 	}
 	if own {
-		return fmt.Errorf("nothing was reset: this runs in a session of instance %s, and --force would end that session, and this command with it, before the instance is recreated; run it from outside the instance's sessions", sanitizeRemovalGateText(name, 80))
+		return fmt.Errorf("nothing was reset: this runs in a session of instance %s, and --force would end that session, and this command with it, before the instance is recreated; run it from outside the instance's sessions", removalpass.SanitizeRemovalGateText(name, 80))
 	}
 
 	for _, r := range running {
-		c := r.candidate(workspaceRoot, instanceDir)
+		c := r.Candidate(workspaceRoot, instanceDir)
 		spec, err := stoppableSession(c, name)
 		if err != nil {
 			return refuse(err)
@@ -285,7 +286,7 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 		if _, err := stopSessionLocked(ctx, c, spec, name); err != nil {
 			return refuse(err)
 		}
-		fmt.Fprintf(w, "niwa: --force ended session %s (short id %s), which was running in %s\n", c.SessionID, c.ShortID, sanitizeRemovalGateText(name, 80))
+		fmt.Fprintf(w, "niwa: --force ended session %s (short id %s), which was running in %s\n", c.SessionID, c.ShortID, removalpass.SanitizeRemovalGateText(name, 80))
 	}
 	return left()
 }
@@ -297,7 +298,7 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 // The records it can't read are left out: a forced reset has refused already
 // when one of them may name an instance no readable record does
 // (forcedResetRecords), and a caller running in the instance is in running.
-func resetCallerInside(workspaceRoot, instanceDir string, running []runningSession, place attribution.Attribution) (bool, error) {
+func resetCallerInside(workspaceRoot, instanceDir string, running []removalpass.RunningSession, place attribution.Attribution) (bool, error) {
 	if !place.Identified() {
 		return false, nil
 	}
@@ -310,7 +311,7 @@ func resetCallerInside(workspaceRoot, instanceDir string, running []runningSessi
 	if err != nil {
 		return false, fmt.Errorf("could not read the session store (%w)", err)
 	}
-	for _, m := range claudeOwners(mappings, []string{instanceDir}) {
+	for _, m := range removalpass.ClaudeOwners(mappings, []string{instanceDir}) {
 		if m.SessionID == place.Session {
 			return true, nil
 		}

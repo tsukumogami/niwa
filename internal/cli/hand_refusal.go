@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -24,7 +25,7 @@ import (
 //
 // Each check that kept the instance gets one line, "<check> check:
 // <evidence>", the text niwa reap prints after "niwa: kept <name>: " for the
-// same keep (keptCheckLine builds both), so a person sees the words reap
+// same keep (removalpass.KeptCheckLine builds both), so a person sees the words reap
 // uses. The scan's findings follow as destroy has always listed them, then
 // one next step per kind of item, which is never --force; --force is named
 // on a last line of its own, and only when the person is at a terminal.
@@ -33,7 +34,7 @@ type handRefusal struct {
 	scan    workspace.InstanceScan
 	verdict removal.Verdict
 
-	// worktrees and listed are destroyWorktrees' part of the scan, as it
+	// worktrees and listed are removalpass.DestroyWorktrees' part of the scan, as it
 	// returned them: a finding for each linked worktree it couldn't read or
 	// found changes in, and the status entries of each one it read.
 	worktrees []workspace.RepoScan
@@ -132,12 +133,12 @@ func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
 // unless someone renamed the directory. Destroy's names --force on a last line
 // of its own, at a terminal only; reset adds its line to what its check
 // returns (resetForceLine), so its text carries none here.
-func (r *handRefusal) forVerb(v instanceVerb, dirName string) *handRefusal {
-	r.verb, r.undone = v.cmd, "nothing was "+v.past
-	if v == verbDestroy {
+func (r *handRefusal) forVerb(v removalpass.InstanceVerb, dirName string) *handRefusal {
+	r.verb, r.undone = v.Cmd, "nothing was "+v.Past
+	if v == removalpass.VerbDestroy {
 		return r.withWaiver(forceDestroyWaiver(dirName))
 	}
-	r.deletedBy = "a forced " + v.cmd
+	r.deletedBy = "a forced " + v.Cmd
 	return r
 }
 
@@ -178,7 +179,7 @@ func (r *handRefusal) heldInJobDirsOnly() bool {
 		return false
 	}
 	for _, c := range r.heldChecks() {
-		if !jobPaths(c.Paths) {
+		if !removalpass.JobPaths(c.Paths) {
 			return false
 		}
 	}
@@ -209,7 +210,7 @@ func (r *handRefusal) scanLines() []string {
 func (r *handRefusal) heldWorktrees() []workspace.RepoScan {
 	var out []workspace.RepoScan
 	for _, f := range r.worktrees {
-		if f.Skipped != "" && !strings.HasPrefix(f.Skipped, worktreeStatusUnread) {
+		if f.Skipped != "" && !strings.HasPrefix(f.Skipped, removalpass.WorktreeStatusUnread) {
 			out = append(out, f)
 		}
 	}
@@ -220,7 +221,7 @@ func (r *handRefusal) heldWorktrees() []workspace.RepoScan {
 func (r *handRefusal) unreadWorktrees() []workspace.RepoScan {
 	var out []workspace.RepoScan
 	for _, f := range r.worktrees {
-		if strings.HasPrefix(f.Skipped, worktreeStatusUnread) {
+		if strings.HasPrefix(f.Skipped, removalpass.WorktreeStatusUnread) {
 			out = append(out, f)
 		}
 	}
@@ -300,7 +301,7 @@ func (r *handRefusal) failedChecks() []clidoc.FailedCheck {
 	for _, f := range r.unreadWorktrees() {
 		reason := f.Skipped
 		if reason == "" {
-			reason = cleanupScanErrorDetail
+			reason = removalpass.CleanupScanErrorDetail
 		}
 		out = append(out, clidoc.FailedCheck{
 			Check:     string(removal.CheckRepository),
@@ -354,7 +355,7 @@ func (r *handRefusal) nextSteps() []string {
 		out = append(out, strings.ReplaceAll(step, stepVerb, r.verbOr()))
 	}
 	for _, c := range r.heldChecks() {
-		if jobPaths(c.Paths) {
+		if removalpass.JobPaths(c.Paths) {
 			add("job:" + string(c.Name))
 			continue
 		}
@@ -433,7 +434,7 @@ func (r *handRefusal) Text(tty bool) string {
 		}
 		shown++
 		b.WriteString("\n")
-		b.WriteString(keptCheckLine(c))
+		b.WriteString(removalpass.KeptCheckLine(c))
 	}
 	failedShown := 0
 	failedOmitted := 0
@@ -582,7 +583,7 @@ func (r *handRefusal) waived() []release.Waived {
 // check's name after "waived".
 func printWaived(w io.Writer, items []release.Waived) {
 	for _, it := range items {
-		fmt.Fprintf(w, "waived %s\n", keptCheckLine(removal.Check{Name: removal.CheckName(it.Check), Evidence: it.Evidence}))
+		fmt.Fprintf(w, "waived %s\n", removalpass.KeptCheckLine(removal.Check{Name: removal.CheckName(it.Check), Evidence: it.Evidence}))
 	}
 }
 
@@ -637,7 +638,7 @@ func (e *handRefusalError) RefusalRecords() []clidoc.RecordOutcome { return nil 
 // are the ones loaded under it. jobs is the job directory of every session
 // the command will pass to claude rm, which deletes it: each is judged too
 // (judgeWithJobDirs).
-func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string, jobs []doomedJobDir) removal.Verdict {
+func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string, jobs []removalpass.DoomedJobDir) removal.Verdict {
 	policy := handPolicy(workspaceRoot, env)
 	policy.JudgedWorktrees = judged
 
@@ -648,18 +649,18 @@ func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 	}
 	// A review instance's pull-request clone is judged against the heads
 	// niwa watch recorded for it; a record that can't be read keeps.
-	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(workspaceRoot, instanceDir)
+	unit.ReviewHeads, unit.ReviewHeadsErr = removalpass.LoadReviewHeads(workspaceRoot, instanceDir)
 
-	ctx, cancel := context.WithTimeout(ctx, passDeadline)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
 	defer cancel()
-	return withStagedRemains(judgeWithJobDirs(ctx, unit, policy, jobs), instanceDir)
+	return removalpass.WithStagedRemains(judgeWithJobDirs(ctx, unit, policy, jobs), instanceDir)
 }
 
 // handPolicy is the rule's policy for a hand removal in the workspace at
 // workspaceRoot: reap's, with an unreadable configuration kept as a keep.
 func handPolicy(workspaceRoot string, env *removal.Env) removal.Policy {
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
-	policy := removalPolicy(cfg, env)
+	policy := removalpass.RemovalPolicy(cfg, env)
 	policy.ConfigError = cfgErr
 	policy.Now = time.Now()
 	return policy
@@ -683,5 +684,5 @@ func handReleased(scan workspace.InstanceScan, v removal.Verdict) (docs []clidoc
 			rels = append(rels, r)
 		}
 	}
-	return releasedDocs(rels), rels
+	return removalpass.ReleasedDocs(rels), rels
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -79,13 +80,13 @@ func destroyCallerFixture(t *testing.T) (string, *[]string) {
 	worker(destroySibInst, destroySibSession, destroySibDispatch, lineageManagerB, lineageManagerBDispatch, true)
 	worker(destroyReapInst, destroyReapSession, destroyReapDispatch, lineageManagerA, lineageManagerADispatch, false)
 
-	prevList, prevLock, prevPlace := listClaudeSessionsFunc, instancelock.TryFunc, destroyPlace
+	prevList, prevLock, prevPlace := removalpass.ListClaudeSessionsFunc, instancelock.TryFunc, destroyPlace
 	prevForce, prevKeep, prevJSON := destroyForce, destroyKeepSession, destroyJSON
 	t.Cleanup(func() {
-		listClaudeSessionsFunc, instancelock.TryFunc, destroyPlace = prevList, prevLock, prevPlace
+		removalpass.ListClaudeSessionsFunc, instancelock.TryFunc, destroyPlace = prevList, prevLock, prevPlace
 		destroyForce, destroyKeepSession, destroyJSON = prevForce, prevKeep, prevJSON
 	})
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) { return nil, nil }
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) { return nil, nil }
 	locks := &[]string{}
 	instancelock.TryFunc = func(instancePath, holder string) (func(), error) {
 		*locks = append(*locks, filepath.Base(instancePath))

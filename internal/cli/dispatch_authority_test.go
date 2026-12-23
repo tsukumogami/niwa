@@ -15,6 +15,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -804,7 +805,7 @@ func TestDispatchAuthority_RenamedWorkspaceFindsTheSameOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := registeredConfigSourceURL(root, cfg.Config, gc)
+	got, err := removalpass.RegisteredConfigSourceURL(root, cfg.Config, gc)
 	if err != nil || got != "file:///srv/configs/renamed.git" {
 		t.Fatalf("source URL = %q (%v); want the renamed workspace's entry", got, err)
 	}
@@ -1190,7 +1191,7 @@ func TestDispatchAuthority_SettingsEnvCarriesAuthorityPassthroughAndReapKey(t *t
 	}
 	req := reqs[0]
 	dispatchID := readRecord(t, f).DispatchID
-	if !validReapKey(dispatchID) {
+	if !removalpass.ValidReapKey(dispatchID) {
 		t.Fatal("the authority record holds no usable dispatch id")
 	}
 

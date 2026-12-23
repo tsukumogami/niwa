@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -26,8 +27,8 @@ import (
 // is asked under destroy's step for either verb, so a command that branches
 // on the step answers both alike. Each reason is printed to w. With force the
 // reasons are printed as overridden and nothing is refused.
-func refuseStillNeeded(w io.Writer, v instanceVerb, workspaceRoot, instanceDir string, list claudeSessionLister, force bool) error {
-	kept := destroyPreflight(workspaceRoot, []string{instanceDir}, removeStepDestroy, list)
+func refuseStillNeeded(w io.Writer, v removalpass.InstanceVerb, workspaceRoot, instanceDir string, list removalpass.ClaudeSessionLister, force bool) error {
+	kept := destroyPreflight(workspaceRoot, []string{instanceDir}, removalpass.RemoveStepDestroy, list)
 	if len(kept) == 0 {
 		return nil
 	}
@@ -39,19 +40,19 @@ func refuseStillNeeded(w io.Writer, v instanceVerb, workspaceRoot, instanceDir s
 	for _, k := range kept {
 		answers = append(answers, k.Answer)
 	}
-	answer := combineAnswers(answers...)
+	answer := removalpass.CombineAnswers(answers...)
 	// A keep that holds nothing (the listing or the gate couldn't answer)
 	// points at running the command again, not at --force. Neither answer names
 	// --force for reset: its caller adds that line to both, unless the session
 	// records would make a forced reset refuse too (resetRefused).
 	if answer == clidoc.AnswerCouldNotCheck {
-		return withAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.past, removal.ScrubEvidence(kept[0].Reasons[0], unitEvidenceMax), v.cmd), answer)
+		return removalpass.WithAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.Past, removal.ScrubEvidence(kept[0].Reasons[0], removalpass.UnitEvidenceMax), v.Cmd), answer)
 	}
-	again := fmt.Errorf("nothing was %s; once nothing needs it, run niwa %s again", v.past, v.cmd)
+	again := fmt.Errorf("nothing was %s; once nothing needs it, run niwa %s again", v.Past, v.Cmd)
 	if v == verbReset {
-		return withAnswer(again, answer)
+		return removalpass.WithAnswer(again, answer)
 	}
-	return withAnswer(fmt.Errorf("%w, or use --force to %s it anyway", again, v.cmd), answer)
+	return removalpass.WithAnswer(fmt.Errorf("%w, or use --force to %s it anyway", again, v.Cmd), answer)
 }
 
 // instanceWork is what judgeInstanceWork found in an instance it let go: the
@@ -69,7 +70,7 @@ type instanceWork struct {
 // a check couldn't run. worktrees are the instance's linked worktrees and
 // jobs the session job directories the command deletes with it. With force it
 // refuses on none of it and returns it all as waived.
-func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspaceRoot, instanceDir string, worktrees *destroyWorktrees, jobs []doomedJobDir, force bool) (instanceWork, error) {
+func judgeInstanceWork(ctx context.Context, w io.Writer, v removalpass.InstanceVerb, workspaceRoot, instanceDir string, worktrees *removalpass.DestroyWorktrees, jobs []removalpass.DoomedJobDir, force bool) (instanceWork, error) {
 	var j instanceWork
 	// The scan starts git only through the removal pass's command
 	// builder, from its own removal environment: the filtered PATH, the
@@ -84,7 +85,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 	// walk keeps, gets no further git call and is listed as loss naming
 	// the key or the walk's reason, and every submodule and nested
 	// repository is read with its own status.
-	scanEnv := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	scanEnv := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer scanEnv.Close()
 	// A forced destroy runs the whole scan under one deadline: a git
 	// call that hangs (a held lock, a stuck filesystem, a remote that
@@ -92,7 +93,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 	scanCtx := ctx
 	if force {
 		var cancel context.CancelFunc
-		scanCtx, cancel = context.WithTimeout(ctx, destroyForceScanDeadline)
+		scanCtx, cancel = context.WithTimeout(ctx, removalpass.DestroyForceScanDeadline)
 		defer cancel()
 	}
 	// The instance's releases, read once under the lock and bound to
@@ -103,12 +104,12 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 		j.created = c
 		releases = release.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(instanceDir), j.created)
 	}
-	res := runDestroyScan(scanCtx, scanEnv, workspaceRoot, instanceDir, worktrees, releases, force)
-	judging := res.judging
+	res := removalpass.RunDestroyScan(scanCtx, scanEnv, workspaceRoot, instanceDir, worktrees, releases, force)
+	judging := res.Judging
 	if judging != nil && judging != worktrees {
-		defer judging.close()
+		defer judging.Close()
 	}
-	scan, findings, scanErr := res.scan, res.findings, res.err
+	scan, findings, scanErr := res.Scan, res.Findings, res.Err
 	if scanErr != nil && !force {
 		return j, answerOr(scanErr, clidoc.AnswerCouldNotCheck)
 	}
@@ -119,7 +120,7 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 			removal.ScrubEvidence(filepath.Base(instanceDir), 80))
 		var judged []string
 		if judging != nil {
-			judged = judgedWorktreePaths(judging.found)
+			judged = removalpass.JudgedWorktreePaths(judging.Found)
 		}
 		// The rule gets its own budget: the scan's deadline may be spent.
 		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, judged, jobs)
@@ -135,14 +136,14 @@ func judgeInstanceWork(ctx context.Context, w io.Writer, v instanceVerb, workspa
 		// workspace marks unique, a file outside every repository, an
 		// edit an index flag hides, a review clone's own commit. The
 		// scan's findings and the rule's keeps are one refusal.
-		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, judgedWorktreePaths(judging.found), jobs)
+		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, j.created, releases, removalpass.JudgedWorktreePaths(judging.Found), jobs)
 
 		// A released item is let go by the scan or by the rule's
 		// repository check, each once.
 		j.released, j.releasedRels = handReleased(scan, verdict)
 
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
-			withWorktrees(findings, judging.listed).
+			withWorktrees(findings, judging.Listed).
 			forVerb(v, filepath.Base(instanceDir))
 		if !refusal.empty() {
 			if force {

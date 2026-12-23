@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"errors"
@@ -39,9 +39,9 @@ type stoppedUnit struct {
 	LastActivity time.Time
 }
 
-// unitOver is what the pass's over question did for one stopped unit, kept
+// UnitOver is what the pass's over question did for one stopped unit, kept
 // for the unit listing.
-type unitOver struct {
+type UnitOver struct {
 	Name         string
 	InstancePath string
 	// Asked is true when the over command ran (or was due and found no time
@@ -63,7 +63,7 @@ type unitOver struct {
 	VoidedReason string
 	// Disagreement is the refusal recorded against a valid mark, if any.
 	Disagreement *removal.Disagreement
-	// StoppedSince is the unit's stoppedActivity reading at selection.
+	// StoppedSince is the unit's StoppedActivity reading at selection.
 	StoppedSince time.Time
 	// Reach says how far the pass got with the unit: asked or skipped for a
 	// reason of its own, cut short by the deadline, or never started.
@@ -80,25 +80,25 @@ type unitOver struct {
 type reach uint8
 
 const (
-	// reachDone: the pass finished with the unit.
-	reachDone reach = iota
-	// reachCut: the pass started on the unit and its deadline cut it short.
-	reachCut
-	// reachNone: the pass never started on the unit.
-	reachNone
+	// ReachDone: the pass finished with the unit.
+	ReachDone reach = iota
+	// ReachCut: the pass started on the unit and its deadline cut it short.
+	ReachCut
+	// ReachNone: the pass never started on the unit.
+	ReachNone
 )
 
-// overAnswerNoCommand is the answer recorded for a stopped unit in a
+// OverAnswerNoCommand is the answer recorded for a stopped unit in a
 // workspace with no [session.over] command.
-const overAnswerNoCommand = removal.UnitAnswerNoCommand
+const OverAnswerNoCommand = removal.UnitAnswerNoCommand
 
-// selectStoppedUnits lists the stopped units of the workspace: instances
-// joined with their session mappings by the rules selectReapTargets uses (the
+// SelectStoppedUnits lists the stopped units of the workspace: instances
+// joined with their session mappings by the rules SelectReapTargets uses (the
 // instance and its mapping both ephemeral), whose mapped agent is Claude and
 // whose job entry under jobsDir is still listed (removal.SessionListed) with a
 // state other than "working" and a tempo other than "active". It reads and
 // writes nothing in an instance.
-func selectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
+func SelectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 	if jobsDir == "" {
 		return nil, nil
 	}
@@ -128,7 +128,7 @@ func selectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 		if !ok || !m.Ephemeral {
 			continue
 		}
-		if !observedAgentMapping(m.Agent) {
+		if !ObservedAgentMapping(m.Agent) {
 			continue
 		}
 		if !removal.SessionListed(jobsDir, m.SessionID) {
@@ -141,20 +141,20 @@ func selectStoppedUnits(workspaceRoot, jobsDir string) ([]stoppedUnit, error) {
 		sessions := append([]string(nil), ids[rec.Path]...)
 		sort.Strings(sessions)
 		units = append(units, stoppedUnit{
-			Name:         reapTargetName(reapTarget{InstancePath: rec.Path, Mapping: m}),
+			Name:         reapTargetName(ReapTarget{InstancePath: rec.Path, Mapping: m}),
 			InstancePath: rec.Path,
 			SessionID:    m.SessionID,
 			Mapping:      m,
 			Sessions:     sessions,
-			LastActivity: stoppedActivity(jobsDir, home, rec.Path, m.SessionID),
+			LastActivity: StoppedActivity(jobsDir, home, rec.Path, m.SessionID),
 		})
 	}
 	return units, nil
 }
 
-// stoppedActivity is the later of the session's job state.json and its
+// StoppedActivity is the later of the session's job state.json and its
 // transcript's modification times.
-func stoppedActivity(jobsDir, home, instancePath, sessionID string) time.Time {
+func StoppedActivity(jobsDir, home, instancePath, sessionID string) time.Time {
 	var latest time.Time
 	paths := []string{}
 	if p := jobStateFileFor(jobsDir, sessionID); p != "" {
@@ -175,12 +175,12 @@ func stoppedActivity(jobsDir, home, instancePath, sessionID string) time.Time {
 // while the pass has time. A unit past the deadline is left for the next
 // pass, recorded as not asked. With no seam (no [session.over] command) each
 // unit's mark is still read, and its answer is recorded as no command.
-func (a *passActor) askStoppedUnits(seam *overSeam, units []stoppedUnit) []unitOver {
-	var out []unitOver
+func (a *PassActor) askStoppedUnits(seam *OverSeam, units []stoppedUnit) []UnitOver {
+	var out []UnitOver
 	for _, u := range units {
-		if a.ctx.Err() != nil {
-			out = append(out, unitOver{Name: u.Name, InstancePath: u.InstancePath, Exit: -1, Skipped: "the pass's time ran out",
-				StoppedSince: u.LastActivity, Reach: reachNone})
+		if a.Ctx.Err() != nil {
+			out = append(out, UnitOver{Name: u.Name, InstancePath: u.InstancePath, Exit: -1, Skipped: "the pass's time ran out",
+				StoppedSince: u.LastActivity, Reach: ReachNone})
 			continue
 		}
 		out = append(out, a.askStoppedUnit(seam, u))
@@ -193,9 +193,9 @@ func (a *passActor) askStoppedUnits(seam *overSeam, units []stoppedUnit) []unitO
 // held by the dispatch-retain marker or by its keep record, or carrying a
 // valid mark, isn't asked. A voided mark, or one that doesn't count, is asked over. A nil
 // seam asks nothing and records no command.
-func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
-	rec := unitOver{Name: u.Name, InstancePath: u.InstancePath, Exit: -1, StoppedSince: u.LastActivity}
-	release, err := instancelock.Take(u.InstancePath, a.lockHolder)
+func (a *PassActor) askStoppedUnit(seam *OverSeam, u stoppedUnit) UnitOver {
+	rec := UnitOver{Name: u.Name, InstancePath: u.InstancePath, Exit: -1, StoppedSince: u.LastActivity}
+	release, err := instancelock.Take(u.InstancePath, a.LockHolder)
 	if err != nil {
 		rec.Skipped, rec.NoRecord = instancelock.Reason(err), true
 		return rec
@@ -214,27 +214,27 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 	// facts record where there is one, and the job state and transcript
 	// times. The facts don't decide whether the unit is asked: a unit a
 	// session holds is asked all the same, and the rule keeps it after.
-	facts, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now, a.out)
+	facts, read := UnitSessionFactsFunc(a.Ctx, a.Root, u.InstancePath, a.JobsDir, a.Now, a.Out)
 	if !read {
-		rec.Skipped, rec.Reach = "the pass's time ran out", reachCut
+		rec.Skipped, rec.Reach = "the pass's time ran out", ReachCut
 		return rec
 	}
 	// A unit its keep record holds isn't asked: the hold keeps it whatever
 	// the answer, until a session works after the record was written.
 	// The listing prints the hold's own line, so the skip says only why.
-	if h, _, held := removal.KeepRecordHold(u.InstancePath, jobDirFor(a.jobsDir, u.SessionID), facts); held {
+	if h, _, held := removal.KeepRecordHold(u.InstancePath, JobDirFor(a.JobsDir, u.SessionID), facts); held {
 		rec.Skipped, rec.Held = "its keep record holds it", &h
 		return rec
 	}
 	void := &removal.VoidInput{
-		LastActivity: lastActivity(facts, u.LastActivity),
+		LastActivity: LastActivity(facts, u.LastActivity),
 		Branches: func() ([]removal.BasisBranch, error) {
-			return a.env.ReadBranches(a.ctx, u.InstancePath)
+			return a.env.ReadBranches(a.Ctx, u.InstancePath)
 		},
 	}
-	ledger := removal.NewLedgerStore(enginebase.HomeDir(), a.root)
+	ledger := removal.NewLedgerStore(enginebase.HomeDir(), a.Root)
 	if seam != nil {
-		ledger = seam.ledger
+		ledger = seam.Ledger
 	}
 	st := removal.ReadMark(ledger, u.InstancePath, time.Now(), void)
 	rec.setMark(st)
@@ -243,15 +243,15 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 		return rec
 	}
 	if seam == nil {
-		rec.Answer = overAnswerNoCommand
+		rec.Answer = OverAnswerNoCommand
 		return rec
 	}
 
-	r := seam.act(a.ctx, u.InstancePath, u.Sessions)
+	r := seam.Act(a.Ctx, u.InstancePath, u.Sessions)
 	if r.AskedAt.IsZero() {
 		// The pass's time ran out before the command could run: nothing was
 		// asked.
-		rec.Skipped, rec.Reach = r.Note, reachCut
+		rec.Skipped, rec.Reach = r.Note, ReachCut
 		return rec
 	}
 	rec.Asked = true
@@ -263,18 +263,18 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 		rec.Note = r.MarkErr
 	}
 	rec.AskedAt = r.AskedAt
-	if r.Answer == overUnknown && a.ctx.Err() != nil {
+	if r.Answer == OverUnknown && a.Ctx.Err() != nil {
 		// The deadline cut the run short.
-		rec.Reach = reachCut
+		rec.Reach = ReachCut
 	}
 	if r.MarkWritten || r.RemovedMark {
-		rec.setMark(removal.ReadMark(seam.ledger, u.InstancePath, time.Now(), nil))
+		rec.setMark(removal.ReadMark(seam.Ledger, u.InstancePath, time.Now(), nil))
 	}
 	return rec
 }
 
 // setMark records a mark reading.
-func (r *unitOver) setMark(st removal.MarkState) {
+func (r *UnitOver) setMark(st removal.MarkState) {
 	r.Mark, r.MarkReason, r.VoidedReason = st.Kind, "", ""
 	switch st.Kind {
 	case removal.MarkVoided:

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -123,10 +124,10 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				dispatchParentFrom, dispatchParentFromSet = inst, true
 			}
 			f.job(t, lineageManagerA, stopJob(lineageManagerA, stopJobBusy))
-			managerRow := claudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
-			workerRow := claudeSessionRow{ID: dispatchTestShortID, SessionID: dispatchTestSessionID, PID: 42}
-			f.before = []claudeSessionRow{managerRow, workerRow}
-			f.after = []claudeSessionRow{managerRow, {ID: dispatchTestShortID, SessionID: dispatchTestSessionID}}
+			managerRow := removalpass.ClaudeSessionRow{ID: lineageManagerA[:8], SessionID: lineageManagerA, PID: lineageClaudePID}
+			workerRow := removalpass.ClaudeSessionRow{ID: dispatchTestShortID, SessionID: dispatchTestSessionID, PID: 42}
+			f.before = []removalpass.ClaudeSessionRow{managerRow, workerRow}
+			f.after = []removalpass.ClaudeSessionRow{managerRow, {ID: dispatchTestShortID, SessionID: dispatchTestSessionID}}
 
 			if tc.terminal || tc.noTerminal {
 				prev := callerHasTerminal

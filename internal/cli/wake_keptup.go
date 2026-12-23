@@ -7,6 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -48,8 +49,8 @@ var wakeKeptUpRead = readWakeKeptUp
 // stays refused busy, as before.
 func readWakeKeptUp(ctx context.Context, v workerView) bool {
 	cc := newClaudeCalls(v.Root)
-	defer cc.close()
-	rows, err := listClaudeSessionsFunc(withClaudeCalls(ctx, cc))
+	defer cc.Close()
+	rows, err := removalpass.ListClaudeSessionsFunc(removalpass.WithClaudeCalls(ctx, cc))
 	if err != nil {
 		return false
 	}

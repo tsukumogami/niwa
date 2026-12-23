@@ -65,7 +65,7 @@ func isStdInvoker(e ast.Expr) bool {
 }
 
 // checkOldContract checks a call passes worktree.StdGitInvoker{} and a
-// remover that is neither nil, worktreeRemover nor one from removal.
+// remover that is neither nil, removalpass.WorktreeRemover nor one from removal.
 func checkOldContract(t *testing.T, pos token.Position, fn string, call *ast.CallExpr) {
 	t.Helper()
 	if !isStdInvoker(call.Args[4]) {

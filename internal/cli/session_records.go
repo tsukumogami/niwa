@@ -7,7 +7,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/sessionlist"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -59,17 +59,6 @@ func withHandle(rec sessionRecord, dir string, r agentplan.SessionRecords) sessi
 	return removal.WithHandle(rec, dir, r)
 }
 
-// descend returns every directory exactly depth levels below root; see
-// removal.Descend.
-func descend(root string, depth int) ([]string, error) {
-	return removal.Descend(root, depth)
-}
-
-// stringAt walks a decoded document down a field path; see removal.StringAt.
-func stringAt(doc map[string]any, path []string) string {
-	return removal.StringAt(doc, path)
-}
-
 // matchRecordByCwd does a single pass over a store and returns the record whose
 // recorded working directory is targetDir, already normalized by the caller.
 //
@@ -90,7 +79,7 @@ func matchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string)
 	var found sessionRecord
 	matches := 0
 	for _, candidate := range records {
-		if normalizePath(candidate.Cwd) != targetDir {
+		if removalpass.NormalizePath(candidate.Cwd) != targetDir {
 			continue
 		}
 		matches++
@@ -108,17 +97,4 @@ func matchRecordByCwd(root string, r agentplan.SessionRecords, targetDir string)
 // started in the instance directory; see removal.RecordForInstance.
 func recordForInstance(r agentplan.SessionRecords, instancePath, sessionID string) (sessionRecord, bool) {
 	return removal.RecordForInstance(r, enginebase.HomeDir(), os.Getenv, instancePath, sessionID)
-}
-
-// instanceHasRecordedSession reports whether any agent niwa can launch has a
-// session record whose working directory is at or under instancePath; see
-// removal.InstanceHasRecordedSession.
-func instanceHasRecordedSession(instancePath string, now time.Time, grace *sessionlist.GraceWarning) (reason string, found bool) {
-	return removal.InstanceHasRecordedSession(enginebase.HomeDir(), os.Getenv, sessionlist.ReapIdleGrace(grace), instancePath, now)
-}
-
-// normalizePath resolves symlinks then cleans path so two spellings of the same
-// directory compare equal; see removal.NormalizePath.
-func normalizePath(path string) string {
-	return removal.NormalizePath(path)
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // launchRequest is everything one launch needs: which agent, which process
@@ -162,7 +163,7 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = instanceDir
 		cmd.Env = worker
-		errOut := &tailBuffer{max: maxLaunchStderrTailBytes}
+		errOut := &removalpass.TailBuffer{Max: maxLaunchStderrTailBytes}
 		cmd.Stderr = errOut
 		cmd.WaitDelay = launchStderrWaitDelay
 		if err := cmd.Run(); err != nil {
@@ -396,16 +397,16 @@ const (
 )
 
 // launchFailureReason is what a launch refusal quotes of a refused hand-off's
-// error stream: its last non-blank line, through scrubGateText, so escape
+// error stream: its last non-blank line, through removalpass.ScrubGateText, so escape
 // sequences, control and bidi characters and credential-shaped text don't
 // reach the terminal or the refusal document, and it stays one bounded line.
 // An empty stream gives "".
 func launchFailureReason(stderr string) string {
-	line := lastLine(stderr)
+	line := removalpass.LastLine(stderr)
 	if line == "" {
 		return ""
 	}
-	return scrubGateText(line, maxLaunchFailureReasonBytes)
+	return removalpass.ScrubGateText(line, maxLaunchFailureReasonBytes)
 }
 
 // maxWorkerLogTailLines bounds how much of a failed worker's own output is

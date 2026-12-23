@@ -11,6 +11,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -134,7 +135,7 @@ func resolveSessionTarget(root, verb, arg string) (sessionlist.Candidate, error)
 			return sessionlist.Candidate{}, err
 		}
 		if len(unread) > 0 && (verb == verbCleanup || verb == verbRetire) {
-			return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskStateUnknown, "no session record or launch record niwa can read names it, and one it can't read may; %s", removal.ScrubEvidence(repairRecordStep(unread), unitEvidenceMax))
+			return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskStateUnknown, "no session record or launch record niwa can read names it, and one it can't read may; %s", removal.ScrubEvidence(removalpass.RepairRecordStep(unread), removalpass.UnitEvidenceMax))
 		}
 		return sessionlist.Candidate{}, workerRefuse(verb, arg, retaskUnknownTarget, "no session record or launch record names it")
 	case 1:

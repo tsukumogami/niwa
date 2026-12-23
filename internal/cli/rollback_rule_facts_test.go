@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -126,15 +127,15 @@ func TestCleanupRule_ReadsTheFactsWithOneClock(t *testing.T) {
 	f := newRBFixture(t)
 	var gotRoot, gotInst, gotJobs string
 	var gotNow time.Time
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(_ context.Context, root, inst, jobs string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(_ context.Context, root, inst, jobs string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		gotRoot, gotInst, gotJobs, gotNow = root, inst, jobs, now
 		return []removal.SessionFacts{{
 			ID:   rbSessionA,
 			Mode: removal.SessionMode{Value: "interactive", SetBy: "person", SetAt: now.Add(-removal.KeepReview).Add(time.Nanosecond)},
 		}}, true
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 	kept, out := f.judge(t)
 	if !kept {
 		t.Fatalf("let go a unit its session's mode holds:\n%s", out)
@@ -180,7 +181,7 @@ func TestCleanupRule_ReadsADiscardForTheCallersSession(t *testing.T) {
 	for id, want := range map[string]bool{rbSessionB: true, rbSessionA: false} {
 		f := newRBFixture(t)
 		writeJobEntry(t, f.jobsDir, rbSessionB)
-		if err := os.Symlink("elsewhere", filepath.Join(jobDirFor(f.jobsDir, rbSessionB), "notes.md")); err != nil {
+		if err := os.Symlink("elsewhere", filepath.Join(removalpass.JobDirFor(f.jobsDir, rbSessionB), "notes.md")); err != nil {
 			t.Fatal(err)
 		}
 		now := time.Now()
@@ -386,7 +387,7 @@ func TestWatchDiscardRule_KeepsForADispatchedSessionsWait(t *testing.T) {
 
 	rec := staged("test-ws+watch-acme-widget-7-0a1b2c3d")
 	var out bytes.Buffer
-	if !discardStagedRecord(&out, root, rec.Handle, rec, "stale", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+	if !discardStagedRecord(&out, root, rec.Handle, rec, "stale", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 		t.Fatalf("kept for the review session's own wait:\n%s", out.String())
 	}
 	assertInstanceGone(t, rec.InstancePath)
@@ -394,7 +395,7 @@ func TestWatchDiscardRule_KeepsForADispatchedSessionsWait(t *testing.T) {
 	rec = staged("test-ws+watch-acme-widget-7-0a1b2c3e")
 	mapDispatchedWait(t, root, jobsDir, rec.InstancePath, rbSessionA, "the dispatched session's wait")
 	out.Reset()
-	if discardStagedRecord(&out, root, rec.Handle, rec, "stale", newRemovalGate(root, removeStepWatchDiscard, &out)) {
+	if discardStagedRecord(&out, root, rec.Handle, rec, "stale", removalpass.NewRemovalGate(root, removeStepWatchDiscard, &out)) {
 		t.Fatalf("discarded an instance a dispatched session waits in:\n%s", out.String())
 	}
 	assertInstanceListed(t, root, rec.InstancePath)
@@ -429,11 +430,11 @@ func TestWatchRollbackRule_KeepsForADispatchedSessionsWait(t *testing.T) {
 func TestCleanupRule_AFactsReadCutShortKeeps(t *testing.T) {
 	f := newRBFixture(t)
 	f.mapDispatched(t, rbSessionA)
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 	kept, out := f.judge(t)
 	if !kept || !strings.Contains(out, "niwa: kept test-ws-rb: its sessions' facts could not be read") {
 		t.Fatalf("want the unit kept for its unread facts:\n%s", out)
@@ -485,7 +486,7 @@ func TestCleanupRule_GivesThePassesHoldChecks(t *testing.T) {
 	f.wait(t, rbSessionB, "second")
 	_, out := f.judge(t)
 
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: filepath.Base(f.inst)})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: filepath.Base(f.inst)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,12 +512,12 @@ func TestCleanupRule_GivesThePassesHoldChecks(t *testing.T) {
 func TestPass_AFactsReadCutShortLeavesTheUnitUnreached(t *testing.T) {
 	f := newRBFixture(t)
 	f.mapDispatched(t, rbSessionA)
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(context.Context, string, string, string, time.Time, io.Writer) ([]removal.SessionFacts, bool) {
 		return nil, false
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
-	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: filepath.Base(f.inst)})
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), Instance: filepath.Base(f.inst)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,10 +532,10 @@ func TestPassAct_BackstopJudgesWithThePassesClock(t *testing.T) {
 	f := newPassFixture(t)
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	a := newBackstopActor(context.Background(), f.root, f.jobsDir, now, nil, nil)
-	defer a.close()
-	a.setup(context.Background(), nil)
-	if !a.policy.Now.Equal(now) {
-		t.Fatalf("the backstop's Policy.Now is %v; want the pass's clock %v", a.policy.Now, now)
+	defer a.Close()
+	a.Setup(context.Background(), nil)
+	if !a.Policy.Now.Equal(now) {
+		t.Fatalf("the backstop's Policy.Now is %v; want the pass's clock %v", a.Policy.Now, now)
 	}
 }
 

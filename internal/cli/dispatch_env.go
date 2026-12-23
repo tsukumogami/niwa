@@ -18,27 +18,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
-
-// The environment a launched worker starts with.
-//
-// Every launch niwa makes -- `niwa dispatch`, and `niwa watch`'s review and
-// its continuation -- shapes the worker's environment the same way, through
-// applyLaunchEnv. Keeping it in one function is the point: a second launch
-// path that built its own environment would be the one that leaks a removed
-// variable or forgets the reap key.
-
-// reapKeyPattern is the only shape a reap key may have when niwa sets it,
-// writes it, or hands it to the on-reap command. Dispatch ids and session ids
-// match it; anything else is left unset.
-var reapKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-
-// validReapKey reports whether key may be used as a reap key.
-func validReapKey(key string) bool {
-	return reapKeyPattern.MatchString(key)
-}
 
 // dispatchIdentityPattern is the only shape NIWA_DISPATCH_ID and
 // NIWA_WORKSPACE may have. Tools inside the worker copy them into their own
@@ -59,7 +42,7 @@ type launchEnvShape struct {
 	Passthrough []string
 	Unset       []string
 	// ReapKey is the value NIWA_REAP_KEY gets. One that doesn't match
-	// reapKeyPattern is not set, and an inherited value is removed either way.
+	// removalpass.ReapKeyPattern is not set, and an inherited value is removed either way.
 	ReapKey string
 	// DispatchID and Workspace are the values NIWA_DISPATCH_ID and
 	// NIWA_WORKSPACE get. Only dispatch fills them. One that doesn't match
@@ -447,7 +430,7 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 			env.Set(n, v)
 		}
 	}
-	if validReapKey(shape.ReapKey) {
+	if removalpass.ValidReapKey(shape.ReapKey) {
 		proc = append(proc, config.ReapKeyEnv+"="+shape.ReapKey)
 		env.Set(config.ReapKeyEnv, shape.ReapKey)
 	}

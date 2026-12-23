@@ -28,6 +28,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -518,7 +519,7 @@ type workerView struct {
 	SessionID string // validated full id
 	ShortID   string // the job handle, validated
 	// RunningID is the id the session runs under now, when its agent resumed
-	// it under a new id (resumedRunningID); empty means SessionID. The agent
+	// it under a new id (removalpass.ResumedRunningID); empty means SessionID. The agent
 	// lists the session, writes its transcript and runs its commands under
 	// it, so the listing, the transcript, the wake, the ledger entry, the
 	// activity checkpoint and a hold the session set read it, while the
@@ -607,7 +608,7 @@ func (s workerState) String() string {
 type workerSnapshot struct {
 	View     workerView
 	State    workerState
-	Row      claudeSessionRow
+	Row      removalpass.ClaudeSessionRow
 	Activity watch.JobActivity
 	Options  []string // the job's saved options
 	// Proc is the process behind Row's pid, with its start time, and zero when
@@ -938,7 +939,7 @@ func retaskViewFor(t workerTarget, target string) (workerView, error) {
 	return workerView{
 		SessionID:     rec.SessionID,
 		ShortID:       m.Handle,
-		RunningID:     resumedRunningID(rec.SessionID, t.InstancePath, t.Root),
+		RunningID:     removalpass.ResumedRunningID(rec.SessionID, t.InstancePath, t.Root),
 		InstancePath:  t.InstancePath,
 		Record:        &rec,
 		Mapping:       &m,
@@ -1023,8 +1024,8 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// directory under ~/.niwa/w-<key>/scratch/, and removeCopy's claude rm
 	// waits on the vet of the copy's job directory.
 	cc := newClaudeCalls(v.Root)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
 	r := &retaskRun{ctx: ctx, v: v, c: c, target: c.Target}
 	defer func() { r.sayCallsUnread(err) }()
 	if r.target == "" {
@@ -1082,7 +1083,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	}
 
 	// (3) One listing, the job state, and the classification.
-	rows, err := listClaudeSessionsFunc(ctx)
+	rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 	if err != nil {
 		return r.refuse(retaskStateUnknown, "could not list Claude Code's sessions (%v)", err)
 	}
@@ -1342,7 +1343,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (res retaskRe
 	// retask opens with the line that says the turn is a resume carrying a
 	// new message (withResumeLine).
 	task := composeTask(noticeTask(c.Kind, notice, c.Prompt), r.declined, r.namesLost)
-	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" && !pathWithin(workspace.CanonicalPath(snap.wakeDir()), workspace.CanonicalPath(wt)) {
+	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" && !removalpass.PathWithin(workspace.CanonicalPath(snap.wakeDir()), workspace.CanonicalPath(wt)) {
 		task = worktreeNote(wt, v.InstancePath, snap.wakeDir()) + task
 	}
 	if retaskSendsResumeLine(c.Kind) {
@@ -1486,7 +1487,7 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 		// The tie to a running id is read again under the lock: an agent
 		// record that changed since the view was built refuses rather than
 		// have retask act on an id it no longer holds.
-		if got := resumedRunningID(v.SessionID, v.InstancePath, v.Root); got != v.running() {
+		if got := removalpass.ResumedRunningID(v.SessionID, v.InstancePath, v.Root); got != v.running() {
 			return r.refuse(retaskInvalidRecord, "the id session %s runs under changed while retask was reading it", v.SessionID)
 		}
 	}
@@ -1598,7 +1599,7 @@ func turnOf(obs workerObservation, pending []sources.PendingCall) (waiting, busy
 // classify is step 3: the worker's row and job state, observed, then
 // retask's policy over the observation: a state or a refusal, then the stray
 // check.
-func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskResult, error) {
+func (r *retaskRun) classify(rows []removalpass.ClaudeSessionRow) (workerSnapshot, retaskResult, error) {
 	v := r.v
 	snap := workerSnapshot{View: v, WakeDir: r.wakeDir, Transcript: r.transcript}
 	fail := func(state, format string, args ...any) (workerSnapshot, retaskResult, error) {
@@ -1662,7 +1663,7 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 	// busy is busy even when its job state reads idle (see activityOf).
 	switch obs.Activity {
 	case activityUnknownStatus:
-		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(sanitizeRemovalGateText(obs.Row.Status, 40)))
+		return fail(retaskStateUnknown, "Claude Code reports session %s as %s, which retask doesn't act on", v.SessionID, strconv.Quote(removalpass.SanitizeRemovalGateText(obs.Row.Status, 40)))
 	case activityAwaitingInput, activityAttached, activityBusy, activityIdle:
 	default:
 		if !stopped {
@@ -1713,11 +1714,11 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 //
 // The session takes no niwa lock, so a turn can still start between this read
 // and the stop.
-func (r *retaskRun) recheckBeforeStop(rows []claudeSessionRow, snap *workerSnapshot) ([]claudeSessionRow, retaskResult, error) {
+func (r *retaskRun) recheckBeforeStop(rows []removalpass.ClaudeSessionRow, snap *workerSnapshot) ([]removalpass.ClaudeSessionRow, retaskResult, error) {
 	if snap.State == liveBusy {
 		return rows, r.res, nil
 	}
-	fresh, err := listClaudeSessionsFunc(r.ctx)
+	fresh, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		res, err := r.refuse(retaskStateUnknown, "could not list Claude Code's sessions again before the stop (%v), so retask didn't stop session %s", err, r.v.SessionID)
 		return nil, res, err
@@ -1816,7 +1817,9 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 // listing goes through the seam on every poll, so a test that swaps the seam
 // is read at each one.
 func (r *retaskRun) waitStopped(sessionID, short string) waitResult {
-	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+	list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+		return removalpass.ListClaudeSessionsFunc(ctx)
+	}
 	return waitSessionStopped(r.ctx, list, sessionID, short, retaskSettleBound, retaskSettlePoll)
 }
 
@@ -1832,7 +1835,7 @@ func (r *retaskRun) waitJobSettled() (string, bool) {
 			if js.State == "done" || js.State == "stopped" {
 				return js.State, true
 			}
-			last = strconv.Quote(sanitizeRemovalGateText(js.State, 40))
+			last = strconv.Quote(removalpass.SanitizeRemovalGateText(js.State, 40))
 		}
 		if !time.Now().Before(deadline) || retaskSleep(r.ctx, retaskSettlePoll) != nil {
 			return last, false
@@ -1849,7 +1852,7 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 		res, err := r.refuse(state, format, args...)
 		return nil, res, err
 	}
-	rows, err := listClaudeSessionsFunc(r.ctx)
+	rows, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		return fail(retaskStateUnknown, "could not list Claude Code's sessions before the wake (%v)%s", err, r.stoppedSuffix())
 	}
@@ -1857,10 +1860,10 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	if !ok {
 		return fail(retaskJobEntryGone, "Claude Code stopped listing session %s before the wake; niwa resume %s <prompt> brings it back", v.running(), shellToken(r.target))
 	}
-	if row.running() || row.ID != v.ShortID {
+	if row.Running() || row.ID != v.ShortID {
 		return fail(retaskBusy, "session %s is running again, so retask didn't wake it%s", v.running(), r.stoppedSuffix())
 	}
-	if strays := sessionsRootedAtInstance(rows, v.InstancePath, v.running()); len(strays) > 0 {
+	if strays := removalpass.SessionsRootedAtInstance(rows, v.InstancePath, v.running()); len(strays) > 0 {
 		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone%s", strayNames(strays), r.stoppedSuffix())
 	}
 	if _, err := readJobStateChecked(r.jobsDir, v.SessionID); err != nil {
@@ -1883,7 +1886,7 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 		}
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}
-	for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, "") {
+	for _, x := range removalpass.SessionsRootedAtInstance(rows, v.InstancePath, "") {
 		before[x.SessionID] = true
 	}
 	return before, r.res, nil
@@ -1960,12 +1963,12 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 // handleCopies removes the copies the wake started and ends the run:
 // copy-started when every copy is gone, copy-left with the commands that
 // remove the rest by hand otherwise.
-func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bool) (retaskResult, error) {
+func (r *retaskRun) handleCopies(copies []removalpass.ClaudeSessionRow, before map[string]bool) (retaskResult, error) {
 	v := r.v
 	// A copy's saved options are read before any removal, which deletes its
 	// job entry.
 	lost := r.lostFlags(copies)
-	var left []claudeSessionRow
+	var left []removalpass.ClaudeSessionRow
 	var reasons []string
 	for _, cp := range copies {
 		if ok, why := r.removeCopy(cp, before); !ok {
@@ -2001,7 +2004,7 @@ func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bo
 // lostFlags names the flags among --permission-mode, --name, --model and
 // --settings that the worker saved and a copy lacks or holds with another
 // value. A read that fails costs the names, quietly.
-func (r *retaskRun) lostFlags(copies []claudeSessionRow) []string {
+func (r *retaskRun) lostFlags(copies []removalpass.ClaudeSessionRow) []string {
 	target := savedFlagValues(r.targetOpts)
 	if len(target) == 0 {
 		return nil
@@ -2067,13 +2070,13 @@ func joinWords(names []string) string {
 // instance is a copy, at once, whatever the mapped row shows; the mapped row
 // running with no copy is delivered; the mapped row gone, or the bound
 // passing, is unconfirmed. It returns "" when delivered.
-func (r *retaskRun) verify(before map[string]bool) (string, []claudeSessionRow) {
+func (r *retaskRun) verify(before map[string]bool) (string, []removalpass.ClaudeSessionRow) {
 	v := r.v
 	deadline := time.Now().Add(retaskVerifyBound)
 	for {
-		if rows, err := listClaudeSessionsFunc(r.ctx); err == nil {
-			var copies []claudeSessionRow
-			for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, v.running()) {
+		if rows, err := removalpass.ListClaudeSessionsFunc(r.ctx); err == nil {
+			var copies []removalpass.ClaudeSessionRow
+			for _, x := range removalpass.SessionsRootedAtInstance(rows, v.InstancePath, v.running()) {
 				if !before[x.SessionID] {
 					copies = append(copies, x)
 				}
@@ -2085,7 +2088,7 @@ func (r *retaskRun) verify(before map[string]bool) (string, []claudeSessionRow) 
 			if !ok {
 				return retaskWakeUnconfirmed, nil
 			}
-			if row.running() && row.ID == v.ShortID {
+			if row.Running() && row.ID == v.ShortID {
 				return "", nil
 			}
 		}
@@ -2101,7 +2104,7 @@ func (r *retaskRun) verify(before map[string]bool) (string, []claudeSessionRow) 
 // worker's own session; and it wasn't rooted at the instance before the wake.
 // A copy that is running is stopped and left to settle first. It reports
 // whether the copy is gone, or why it was left.
-func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (bool, string) {
+func (r *retaskRun) removeCopy(cp removalpass.ClaudeSessionRow, before map[string]bool) (bool, string) {
 	v := r.v
 	if !safeRetaskHandle(cp.ID) || !workspace.ValidSessionID(cp.SessionID) {
 		return false, "Claude Code reported it under an id niwa won't pass to a command"
@@ -2112,7 +2115,7 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 	if before[cp.SessionID] {
 		return false, "it was rooted at the instance before the wake"
 	}
-	rows, err := listClaudeSessionsFunc(r.ctx)
+	rows, err := removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		return false, "Claude Code's sessions could not be listed again"
 	}
@@ -2124,7 +2127,7 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 		return false, "its working directory is outside the instance"
 	}
 	listed := true
-	if fresh.running() {
+	if fresh.Running() {
 		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
 			return false, "Claude Code's stop failed on it"
 		}
@@ -2136,17 +2139,17 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 		}
 	}
 	if listed {
-		if out, err := removeClaudeSessionFunc(withRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
+		if out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(r.ctx, cp.SessionID), cp.ID); err != nil {
 			// The vet's failure, which made no call, names the path; a call
 			// that failed gives Claude Code's message.
 			var vet *removal.VetError
 			if errors.As(err, &vet) {
-				return false, "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(firstLine(out, err), 400)
+				return false, "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(removalpass.FirstLine(out, err), 400)
 			}
 			return false, claudeRemovalFailed(err)
 		}
 	}
-	rows, err = listClaudeSessionsFunc(r.ctx)
+	rows, err = removalpass.ListClaudeSessionsFunc(r.ctx)
 	if err != nil {
 		return false, "Claude Code's sessions could not be listed after its removal"
 	}
@@ -2218,26 +2221,26 @@ func (r *retaskRun) actedNote() string {
 }
 
 // findSessionRow returns the listing row for sessionID.
-func findSessionRow(rows []claudeSessionRow, sessionID string) (claudeSessionRow, bool) {
+func findSessionRow(rows []removalpass.ClaudeSessionRow, sessionID string) (removalpass.ClaudeSessionRow, bool) {
 	for _, x := range rows {
 		if x.SessionID == sessionID {
 			return x, true
 		}
 	}
-	return claudeSessionRow{}, false
+	return removalpass.ClaudeSessionRow{}, false
 }
 
 // rootedAt reports whether cwd, made canonical, is the instance or lies
-// under it at a separator boundary: the rule sessionsRootedAtInstance uses.
+// under it at a separator boundary: the rule removalpass.SessionsRootedAtInstance uses.
 func rootedAt(cwd, instancePath string) bool {
 	if cwd == "" || !filepath.IsAbs(cwd) {
 		return false
 	}
-	return pathWithin(workspace.CanonicalPath(cwd), workspace.CanonicalPath(instancePath))
+	return removalpass.PathWithin(workspace.CanonicalPath(cwd), workspace.CanonicalPath(instancePath))
 }
 
 // copyHandle is a copy's short id as a message prints it.
-func copyHandle(cp claudeSessionRow) string {
+func copyHandle(cp removalpass.ClaudeSessionRow) string {
 	if safeRetaskHandle(cp.ID) {
 		return cp.ID
 	}
@@ -2245,7 +2248,7 @@ func copyHandle(cp claudeSessionRow) string {
 }
 
 // strayNames names the stray sessions by short id.
-func strayNames(strays []claudeSessionRow) string {
+func strayNames(strays []removalpass.ClaudeSessionRow) string {
 	names := make([]string, 0, len(strays))
 	for _, s := range strays {
 		if safeRetaskHandle(s.ID) {
@@ -2278,7 +2281,7 @@ func retaskSleep(ctx context.Context, d time.Duration) error {
 
 // realRetaskClaudeVersion runs `<bin> --version`.
 func realRetaskClaudeVersion(ctx context.Context, bin string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, claudeListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.ClaudeListTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "--version").Output()
 	return string(out), err

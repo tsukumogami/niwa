@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -54,21 +55,21 @@ func TestObserveWorkerListing(t *testing.T) {
 		}
 	})
 	t.Run("listed under the mapped short id", func(t *testing.T) {
-		rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
+		rows := []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
 		obs := observeWorker(rows, observeIdleJob(), m)
 		if !obs.Listed || !obs.ShortIDMatches || obs.SharedShortID || obs.Row.SessionID != observeTestSID {
 			t.Errorf("observation = %+v, want listed under the mapped short id", obs)
 		}
 	})
 	t.Run("listed under another short id", func(t *testing.T) {
-		rows := []claudeSessionRow{{ID: "d4444444", SessionID: observeTestSID}}
+		rows := []removalpass.ClaudeSessionRow{{ID: "d4444444", SessionID: observeTestSID}}
 		obs := observeWorker(rows, observeIdleJob(), m)
 		if !obs.Listed || obs.ShortIDMatches || obs.SharedShortID {
 			t.Errorf("observation = %+v, want listed with a short id that doesn't match", obs)
 		}
 	})
 	t.Run("another session shares the short id", func(t *testing.T) {
-		rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestOtherSID}}
+		rows := []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestOtherSID}}
 		obs := observeWorker(rows, observeIdleJob(), m)
 		if !obs.SharedShortID || obs.Listed {
 			t.Errorf("observation = %+v, want the short id shared and the session not listed", obs)
@@ -77,15 +78,15 @@ func TestObserveWorkerListing(t *testing.T) {
 	t.Run("live process", func(t *testing.T) {
 		cases := []struct {
 			name string
-			row  claudeSessionRow
+			row  removalpass.ClaudeSessionRow
 			want bool
 		}{
-			{"a pid", claudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, PID: 42}, true},
-			{"a status", claudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, Status: "idle"}, true},
-			{"neither", claudeSessionRow{ID: observeTestShort, SessionID: observeTestSID}, false},
+			{"a pid", removalpass.ClaudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, PID: 42}, true},
+			{"a status", removalpass.ClaudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, Status: "idle"}, true},
+			{"neither", removalpass.ClaudeSessionRow{ID: observeTestShort, SessionID: observeTestSID}, false},
 		}
 		for _, tc := range cases {
-			obs := observeWorker([]claudeSessionRow{tc.row}, observeIdleJob(), m)
+			obs := observeWorker([]removalpass.ClaudeSessionRow{tc.row}, observeIdleJob(), m)
 			if obs.LiveProcess != tc.want {
 				t.Errorf("%s: LiveProcess = %v, want %v", tc.name, obs.LiveProcess, tc.want)
 			}
@@ -113,7 +114,7 @@ func TestObserveWorkerActivity(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.job.SessionID = observeTestSID
-			rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, Status: tc.status}}
+			rows := []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, Status: tc.status}}
 			obs := observeWorker(rows, jobStateRead{State: tc.job}, m)
 			if obs.Activity != tc.want {
 				t.Errorf("Activity = %d, want %d", obs.Activity, tc.want)
@@ -124,7 +125,7 @@ func TestObserveWorkerActivity(t *testing.T) {
 
 func TestObserveWorkerJobState(t *testing.T) {
 	m := observeTestMapping(observeTestInstance(t))
-	rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
+	rows := []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
 
 	t.Run("readable", func(t *testing.T) {
 		obs := observeWorker(rows, observeIdleJob(), m)
@@ -161,7 +162,7 @@ func TestObserveWorkerStrays(t *testing.T) {
 		t.Fatal(err)
 	}
 	elsewhere := observeTestInstance(t)
-	rows := []claudeSessionRow{
+	rows := []removalpass.ClaudeSessionRow{
 		{ID: observeTestShort, SessionID: observeTestSID, Cwd: inst},
 		{ID: observeTestStrayID, SessionID: observeTestOtherSID, Cwd: sub},
 		{ID: "d4444444", SessionID: "d4444444-4444-4444-8444-444444444444", Cwd: elsewhere},
@@ -248,13 +249,13 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 	busy := observeJobBody(`"state":"working","tempo":"active"`)
 	needs := observeJobBody(`"state":"done","tempo":"idle","needs":"an answer"`)
 	unknown := observeJobBody(`"state":"done"`)
-	listed := func(id string, pid int, status string) claudeSessionRow {
-		return claudeSessionRow{ID: id, SessionID: sid, PID: pid, Status: status}
+	listed := func(id string, pid int, status string) removalpass.ClaudeSessionRow {
+		return removalpass.ClaudeSessionRow{ID: id, SessionID: sid, PID: pid, Status: status}
 	}
 
 	cases := []struct {
 		name       string
-		rows       []claudeSessionRow
+		rows       []removalpass.ClaudeSessionRow
 		job        string // empty writes no job state
 		interrupt  bool
 		state      string
@@ -264,7 +265,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 	}{
 		{
 			name:   "shared short id before an unlisted session",
-			rows:   []claudeSessionRow{{ID: short, SessionID: observeTestOtherSID}},
+			rows:   []removalpass.ClaudeSessionRow{{ID: short, SessionID: observeTestOtherSID}},
 			state:  retaskStateUnknown,
 			detail: fmt.Sprintf("Claude Code lists short id %s for a session other than %s, so a stop by that id could reach the wrong session", short, sid),
 		},
@@ -281,41 +282,41 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 		},
 		{
 			name:   "listed with no job state",
-			rows:   []claudeSessionRow{listed(short, 0, "")},
+			rows:   []removalpass.ClaudeSessionRow{listed(short, 0, "")},
 			state:  retaskStateUnknown,
 			detail: fmt.Sprintf("Claude Code lists session %s but holds no job state for it", sid),
 		},
 		{
 			name:       "unreadable job state before a short-id mismatch",
-			rows:       []claudeSessionRow{listed("d4444444", 0, "")},
+			rows:       []removalpass.ClaudeSessionRow{listed("d4444444", 0, "")},
 			job:        "{not json",
 			state:      retaskStateUnknown,
 			unreadable: true,
 		},
 		{
 			name:   "short-id mismatch before awaiting input",
-			rows:   []claudeSessionRow{listed("d4444444", 42, "")},
+			rows:   []removalpass.ClaudeSessionRow{listed("d4444444", 42, "")},
 			job:    needs,
 			state:  retaskStateUnknown,
 			detail: fmt.Sprintf("Claude Code lists session %s under a short id other than the mapped %s", sid, short),
 		},
 		{
 			name:   "unknown status before busy",
-			rows:   []claudeSessionRow{listed(short, 42, "compacting")},
+			rows:   []removalpass.ClaudeSessionRow{listed(short, 42, "compacting")},
 			job:    busy,
 			state:  retaskStateUnknown,
 			detail: fmt.Sprintf("Claude Code reports session %s as %s, which retask doesn't act on", sid, `"compacting"`),
 		},
 		{
 			name:   "a job state that doesn't read as idle",
-			rows:   []claudeSessionRow{listed(short, 42, "")},
+			rows:   []removalpass.ClaudeSessionRow{listed(short, 42, "")},
 			job:    unknown,
 			state:  retaskStateUnknown,
 			detail: fmt.Sprintf("the job state of session %s doesn't read as idle", sid),
 		},
 		{
 			name:   "busy before no process and strays",
-			rows:   []claudeSessionRow{listed(short, 0, "")},
+			rows:   []removalpass.ClaudeSessionRow{listed(short, 0, "")},
 			stray:  true,
 			job:    busy,
 			state:  retaskBusy,
@@ -323,7 +324,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 		},
 		{
 			name:      "busy without a process before strays",
-			rows:      []claudeSessionRow{listed(short, 0, "")},
+			rows:      []removalpass.ClaudeSessionRow{listed(short, 0, "")},
 			stray:     true,
 			job:       busy,
 			interrupt: true,
@@ -332,7 +333,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 		},
 		{
 			name:   "strays",
-			rows:   []claudeSessionRow{listed(short, 42, "")},
+			rows:   []removalpass.ClaudeSessionRow{listed(short, 42, "")},
 			stray:  true,
 			job:    idle,
 			state:  retaskStraySession,
@@ -356,7 +357,7 @@ func TestRetaskClassifyRefusals(t *testing.T) {
 			}
 			rows := tc.rows
 			if tc.stray {
-				rows = append(rows, claudeSessionRow{ID: observeTestStrayID, SessionID: observeTestOtherSID, Cwd: inst})
+				rows = append(rows, removalpass.ClaudeSessionRow{ID: observeTestStrayID, SessionID: observeTestOtherSID, Cwd: inst})
 			}
 			_, res, err := r.classify(rows)
 			assertRetaskRefusal(t, err, tc.state, detail)
@@ -378,26 +379,26 @@ func TestRetaskClassifyActedStates(t *testing.T) {
 	blocked := observeJobBody(`"state":"blocked","tempo":"idle"`)
 	cases := []struct {
 		name      string
-		row       claudeSessionRow
+		row       removalpass.ClaudeSessionRow
 		job       string
 		interrupt bool
 		want      workerState
 	}{
-		{"busy with --interrupt", claudeSessionRow{ID: short, SessionID: sid, PID: 42}, busy, true, liveBusy},
-		{"busy by the listing status with --interrupt", claudeSessionRow{ID: short, SessionID: sid, Status: "busy"}, idle, true, liveBusy},
-		{"idle with a process", claudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "idle"}, idle, false, liveIdle},
-		{"stopped with an entry", claudeSessionRow{ID: short, SessionID: sid}, idle, false, stoppedWithEntry},
-		{"a job state with needs", claudeSessionRow{ID: short, SessionID: sid, PID: 42}, needs, false, liveWaiting},
-		{"a job state that reads blocked", claudeSessionRow{ID: short, SessionID: sid, PID: 42}, blocked, false, liveWaiting},
-		{"a waiting row with a busy job state", claudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "waiting"}, busy, false, liveWaiting},
-		{"a waiting row with an idle job state", claudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "waiting"}, idle, false, liveWaiting},
-		{"needs on a stopped worker", claudeSessionRow{ID: short, SessionID: sid}, needs, false, stoppedWithEntry},
+		{"busy with --interrupt", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, PID: 42}, busy, true, liveBusy},
+		{"busy by the listing status with --interrupt", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, Status: "busy"}, idle, true, liveBusy},
+		{"idle with a process", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "idle"}, idle, false, liveIdle},
+		{"stopped with an entry", removalpass.ClaudeSessionRow{ID: short, SessionID: sid}, idle, false, stoppedWithEntry},
+		{"a job state with needs", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, PID: 42}, needs, false, liveWaiting},
+		{"a job state that reads blocked", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, PID: 42}, blocked, false, liveWaiting},
+		{"a waiting row with a busy job state", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "waiting"}, busy, false, liveWaiting},
+		{"a waiting row with an idle job state", removalpass.ClaudeSessionRow{ID: short, SessionID: sid, PID: 42, Status: "waiting"}, idle, false, liveWaiting},
+		{"needs on a stopped worker", removalpass.ClaudeSessionRow{ID: short, SessionID: sid}, needs, false, stoppedWithEntry},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r, jobs := observeTestRun(t, observeTestInstance(t), tc.interrupt)
 			writeObserveJob(t, jobs, tc.job)
-			snap, _, err := r.classify([]claudeSessionRow{tc.row})
+			snap, _, err := r.classify([]removalpass.ClaudeSessionRow{tc.row})
 			if err != nil {
 				t.Fatalf("classify: %v", err)
 			}
@@ -420,7 +421,7 @@ func TestObserveWorkerStoppedJobState(t *testing.T) {
 	inst := observeTestInstance(t)
 	r, jobs := observeTestRun(t, inst, false)
 	writeObserveJob(t, jobs, observeJobBody(`"state":"stopped","tempo":"idle"`))
-	rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
+	rows := []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}
 
 	js, err := readJobStateChecked(jobs, observeTestSID)
 	obs := observeWorker(rows, jobStateRead{State: js, Err: err}, observeTestMapping(inst))
@@ -443,22 +444,22 @@ func TestObserveWorkerStoppedJobState(t *testing.T) {
 func TestObserveWorkerStoppedJobStateWithProcess(t *testing.T) {
 	r, jobs := observeTestRun(t, observeTestInstance(t), false)
 	writeObserveJob(t, jobs, observeJobBody(`"state":"stopped","tempo":"idle"`))
-	rows := []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, PID: 42}}
+	rows := []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, PID: 42}}
 	_, _, cerr := r.classify(rows)
 	assertRetaskRefusal(t, cerr, retaskStateUnknown, fmt.Sprintf("the job state of session %s doesn't read as idle", observeTestSID))
 }
 
 // listAnswer is one answer of a scripted listing.
 type listAnswer struct {
-	rows []claudeSessionRow
+	rows []removalpass.ClaudeSessionRow
 	err  error
 }
 
 // scriptedListing answers each call with the next answer, repeating the last
 // one, and counts the calls.
-func scriptedListing(answers ...listAnswer) (func(context.Context) ([]claudeSessionRow, error), *int) {
+func scriptedListing(answers ...listAnswer) (func(context.Context) ([]removalpass.ClaudeSessionRow, error), *int) {
 	calls := 0
-	return func(context.Context) ([]claudeSessionRow, error) {
+	return func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		a := answers[min(calls, len(answers)-1)]
 		calls++
 		return a.rows, a.err
@@ -467,9 +468,9 @@ func scriptedListing(answers ...listAnswer) (func(context.Context) ([]claudeSess
 
 func TestWaitSessionStopped(t *testing.T) {
 	sid, short := observeTestSID, observeTestShort
-	running := listAnswer{rows: []claudeSessionRow{{ID: short, SessionID: sid, PID: 42}}}
-	settled := listAnswer{rows: []claudeSessionRow{{ID: short, SessionID: sid}}}
-	moved := listAnswer{rows: []claudeSessionRow{{ID: "d4444444", SessionID: sid}}}
+	running := listAnswer{rows: []removalpass.ClaudeSessionRow{{ID: short, SessionID: sid, PID: 42}}}
+	settled := listAnswer{rows: []removalpass.ClaudeSessionRow{{ID: short, SessionID: sid}}}
+	moved := listAnswer{rows: []removalpass.ClaudeSessionRow{{ID: "d4444444", SessionID: sid}}}
 	gone := listAnswer{}
 	failed := listAnswer{err: errors.New("listing failed")}
 
@@ -524,21 +525,21 @@ func TestWaitSessionStopped(t *testing.T) {
 // the listing seam with retask's settle bound.
 func TestRetaskWaitStoppedUsesSeam(t *testing.T) {
 	shortenRetaskBounds(t, 20*time.Millisecond, 20*time.Millisecond)
-	prev := listClaudeSessionsFunc
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	prev := removalpass.ListClaudeSessionsFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 
-	running := listAnswer{rows: []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, PID: 42}}}
-	settled := listAnswer{rows: []claudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}}
+	running := listAnswer{rows: []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID, PID: 42}}}
+	settled := listAnswer{rows: []removalpass.ClaudeSessionRow{{ID: observeTestShort, SessionID: observeTestSID}}}
 	r := &retaskRun{ctx: context.Background()}
 
 	list, calls := scriptedListing(running, settled)
-	listClaudeSessionsFunc = list
+	removalpass.ListClaudeSessionsFunc = list
 	if got := r.waitStopped(observeTestSID, observeTestShort); got != waitSettled || *calls != 2 {
 		t.Errorf("waitStopped = %d after %d listings, want %d after 2", got, *calls, waitSettled)
 	}
 
 	list, _ = scriptedListing(running)
-	listClaudeSessionsFunc = list
+	removalpass.ListClaudeSessionsFunc = list
 	if got := r.waitStopped(observeTestSID, observeTestShort); got != waitTimedOut {
 		t.Errorf("waitStopped = %d, want %d once the settle bound passes", got, waitTimedOut)
 	}

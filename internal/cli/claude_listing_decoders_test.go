@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestClaudeListingDecodersAgree holds niwa's two readers of `claude agents
-// --json --all` output, destroy's decodeClaudeRows and the session watcher's
+// --json --all` output, destroy's removalpass.DecodeClaudeRows and the session watcher's
 // runner.DecodeListing, to one reading (#599). Both go through
 // runner.DecodeObjects, and this test is what notices if either stops doing
 // so or reads a shared field differently.
@@ -38,7 +39,7 @@ func TestClaudeListingDecodersAgree(t *testing.T) {
 		`[{"id":"a","sessionId":"a-1","kind":"background","nested":{"x":[1]}}]`,
 	}
 	for _, in := range shared {
-		destroy, derr := decodeClaudeRows([]byte(in))
+		destroy, derr := removalpass.DecodeClaudeRows([]byte(in))
 		watcher, werr := runner.DecodeListing([]byte(in))
 		if (derr == nil) != (werr == nil) {
 			t.Errorf("%q: destroy's decoder err = %v, the watcher's err = %v", in, derr, werr)
@@ -76,7 +77,7 @@ func TestClaudeListingDecodersAgree(t *testing.T) {
 		{`[{"id":"a","waitingFor":{}}]`, false}, // waitingFor: likewise
 	}
 	for _, c := range oneSided {
-		_, derr := decodeClaudeRows([]byte(c.in))
+		_, derr := removalpass.DecodeClaudeRows([]byte(c.in))
 		_, werr := runner.DecodeListing([]byte(c.in))
 		if (derr != nil) != c.destroyRefuses || (werr != nil) == c.destroyRefuses {
 			t.Errorf("%q: destroy's err = %v, the watcher's err = %v; the documented difference no longer holds", c.in, derr, werr)

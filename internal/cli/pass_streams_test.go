@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
@@ -28,7 +29,7 @@ func TestPassRun_EachPassKeepsItsOwnOutput(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range passes {
 		wg.Go(func() {
-			_, errs[i] = passRun(context.Background(), f.root, passActAll, passScope{
+			_, errs[i] = removalpass.Run(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{
 				JobsDir: f.jobsDir, Now: time.Now(),
 				Out: &outs[i], Grace: &sessionlist.GraceWarning{Out: &warns[i]},
 			})

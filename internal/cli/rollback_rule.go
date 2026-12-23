@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -69,13 +70,13 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	name := u.name()
 	verdict, unasked := judgeByRule(workspaceRoot, u)
 	if unasked != "" {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: unasked})
+		reportKeptUnit(w, removalpass.KeptUnit{Name: name, Reason: unasked})
 		return true
 	}
 	if verdict.Kind == removal.Reap {
 		return false
 	}
-	for _, k := range keptUnitLines(name, verdict) {
+	for _, k := range removalpass.KeptUnitLines(name, verdict) {
 		reportKeptUnit(w, k)
 	}
 	return true
@@ -103,7 +104,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	}
 
 	cfg, cfgErr := sessionlist.LoadWorkspaceConfig(workspaceRoot)
-	if removalSettingsInvalid(reapStderr, cfgErr) {
+	if removalpass.RemovalSettingsInvalid(reapStderr, cfgErr) {
 		return keep("the workspace's removal settings are invalid")
 	}
 	if cfgErr != nil {
@@ -119,28 +120,28 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	if root, err := passJobsRoot(); err == nil {
 		factsJobsDir = root
 	} else if u.SessionID != "" {
-		return keep(jobsRootReason(err))
+		return keep(removalpass.JobsRootReason(err))
 	}
 	if u.SessionID != "" {
-		jobsDir, jobDir = factsJobsDir, jobDirFor(factsJobsDir, u.SessionID)
+		jobsDir, jobDir = factsJobsDir, removalpass.JobDirFor(factsJobsDir, u.SessionID)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), passDeadline)
+	ctx, cancel := context.WithTimeout(context.Background(), removalpass.PassDeadline)
 	defer cancel()
 	// One clock reading for the facts and the rule, as a pass takes one. The
 	// sessions are every dispatch mapping naming the instance, not only the
 	// session the caller holds, so every path finds the same sessions.
 	now := time.Now()
-	sessions, read := unitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, os.Stderr)
+	sessions, read := removalpass.UnitSessionFactsFunc(ctx, workspaceRoot, u.InstancePath, factsJobsDir, now, os.Stderr)
 	if !read {
 		return keep("its sessions' facts could not be read")
 	}
-	env := newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
-	policy := removalPolicy(cfg, env)
+	policy := removalpass.RemovalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
 	policy.Now = now
-	policy.Processes = listProcessesFunc(ctx, env)
+	policy.Processes = removalpass.ListProcessesFunc(ctx, env)
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
 
 	unit := removal.Unit{
@@ -158,7 +159,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 	// commits don't keep the instance and a reviewer's commit does. A
 	// review with no record keeps on its clone, the refused and setup-failed
 	// launch rollbacks included.
-	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(workspaceRoot, u.InstancePath)
+	unit.ReviewHeads, unit.ReviewHeadsErr = removalpass.LoadReviewHeads(workspaceRoot, u.InstancePath)
 	return removal.Evaluate(ctx, unit, policy), ""
 }
 
@@ -169,7 +170,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 // waits for a later reap. The warnings pass removal.ScrubEvidence on their
 // way to stderr, as a destroy's do (realDestroyInstance).
 func withdrawKeptReviewTrust(instancePath string) {
-	w := newScrubLineWriter(os.Stderr, 400)
+	w := removalpass.NewScrubLineWriter(os.Stderr, 400)
 	defer w.Flush()
 	workspace.WithdrawClaudeTrust(instancePath,
 		workspace.WithDestroyReporter(workspace.NewWarningReporter(w)))
@@ -211,30 +212,6 @@ func withKeptInstance(err error) error {
 		return err
 	}
 	return keptInstanceError{err}
-}
-
-// loadReviewHeads reads the review-head record of the instance at
-// instancePath from niwa's host store, bound to the creation time its state
-// records, for the removal rule's Unit. An instance that isn't a review
-// instance has none. A review instance whose record, or creation time,
-// can't be read gets the reason back, which keeps it.
-func loadReviewHeads(workspaceRoot, instancePath string) ([]removal.ReviewHead, string) {
-	if !workspace.IsReviewInstance(instancePath) {
-		return nil, ""
-	}
-	created, err := removal.InstanceCreated(instancePath)
-	if err != nil {
-		return nil, reviewhead.ErrUnreadable.Error() + ": the instance's creation time can't be read: " + err.Error()
-	}
-	heads, err := reviewhead.Load(enginebase.HomeDir(), workspaceRoot, filepath.Base(instancePath), created)
-	if err != nil {
-		return nil, err.Error()
-	}
-	out := make([]removal.ReviewHead, 0, len(heads))
-	for _, h := range heads {
-		out = append(out, removal.ReviewHead{Repo: h.Repo, Commit: h.Commit})
-	}
-	return out, ""
 }
 
 // recordReviewHeadFunc is the seam over recordReviewHead, so a test can make

@@ -22,6 +22,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -332,42 +333,7 @@ func cleanupReleased(scan workspace.InstanceScan) (docs []clidoc.Released, rels 
 	for _, r := range scan.Repos {
 		rels = append(rels, r.Released...)
 	}
-	return releasedDocs(rels), rels
-}
-
-// releasedDocs is rels as the released entries a document lists, in order,
-// an entry whose values don't pass clidoc.Clean left out. Every removal
-// command that lets a released item go lists them the same way: cleanup,
-// retire, the reap's preview, destroy and the gone-worktree destroy.
-func releasedDocs(rels []release.Release) []clidoc.Released {
-	var docs []clidoc.Released
-	for _, rel := range rels {
-		d := clidoc.Released{
-			Repo:   rel.Item.Repo,
-			Kind:   string(rel.Item.Kind),
-			Name:   rel.Item.Name,
-			Commit: rel.Commit,
-			Proof:  rel.Proof,
-			Check:  "checked",
-		}
-		if !rel.Checked {
-			d.Check, d.Cause = "unchecked", rel.Cause
-		}
-		if cleanReleased(d) {
-			docs = append(docs, d)
-		}
-	}
-	return docs
-}
-
-// cleanReleased reports whether every value of d passes clidoc.Clean.
-func cleanReleased(d clidoc.Released) bool {
-	for _, v := range []string{d.Repo, d.Kind, d.Name, d.Commit, d.Proof, d.Check, d.Cause} {
-		if c, ok := clidoc.Clean(v); !ok || c != v {
-			return false
-		}
-	}
-	return true
+	return removalpass.ReleasedDocs(rels), rels
 }
 
 // The verbs a loss's human line uses for what became of the work.
@@ -421,9 +387,9 @@ type cleanupPlan struct {
 }
 
 // cleanupVetFunc is the job-directory vet cleanup runs, among its checks, on
-// the row claude rm will act on: vetBeforeRemoval, the vet destroy and the
+// the row claude rm will act on: removalpass.VetBeforeRemoval, the vet destroy and the
 // pass run before their first removal. A variable so a test can stub it.
-var cleanupVetFunc = vetBeforeRemoval
+var cleanupVetFunc = removalpass.VetBeforeRemoval
 
 // processCommandFunc names the program a process runs and its first argument,
 // for the refusal that lists the processes in an instance. A variable so a
@@ -466,8 +432,8 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	onDisk, jobDir := true, true
 	early := func(why string, err error) (cleanupResult, error) {
 		b.add(err)
-		gate := newRemovalGate(c.WorkspaceRoot, removeStepDestroy, errOut)
-		b.skip(why, cleanupChecks(gate.active(), onDisk, jobDir)...)
+		gate := removalpass.NewRemovalGate(c.WorkspaceRoot, removalpass.RemoveStepDestroy, errOut)
+		b.skip(why, cleanupChecks(gate.Active(), onDisk, jobDir)...)
 		return cleanupResult{}, b.refusal()
 	}
 	badRecord := func(state, format string, args ...any) (cleanupResult, error) {
@@ -514,7 +480,7 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 	}
 	found, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
-		return early("the instance path failed a check", withAnswer(workerRefuse(verbCleanup, target, retaskStateUnknown, "%s; a person looks at what is there, then %s", why, cleanupRunAgain), onDiskAnswer))
+		return early("the instance path failed a check", removalpass.WithAnswer(workerRefuse(verbCleanup, target, retaskStateUnknown, "%s; a person looks at what is there, then %s", why, cleanupRunAgain), onDiskAnswer))
 	}
 	onDisk = found
 
@@ -544,15 +510,15 @@ func cleanupSession(ctx context.Context, c sessionlist.Candidate, target string,
 		if err := markerUnreadableError(c.InstancePath); err != nil {
 			return unfinished(err)
 		}
-		if err := removalPrelude(c.InstancePath); err != nil {
+		if err := removalpass.RemovalPrelude(c.InstancePath); err != nil {
 			return unfinished(err)
 		}
 	}
 
 	// claude runs from an empty scratch directory, as it does for stop.
 	cc := newClaudeCalls(c.WorkspaceRoot)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
 	plan := cleanupPlan{onDisk: onDisk, discard: discard}
 	others := readCleanupSharing(c)
@@ -574,16 +540,16 @@ func readCleanupSharing(c sessionlist.Candidate) cleanupSharing {
 	if err != nil {
 		return cleanupSharing{err: fmt.Errorf("the workspace's session records can't be read, so niwa can't tell whether another session uses instance %s", c.InstanceName)}
 	}
-	why := unplacedMapping(mappings, c.InstancePath)
+	why := removalpass.UnplacedMapping(mappings, c.InstancePath)
 	if why == "" {
 		// Mappings are read back under the root's own path, which the
 		// candidate's may spell through a link. A path that can't be resolved
 		// comes back unchanged and matches none of them.
 		instance, _ := workspace.PathUnderRoot(c.WorkspaceRoot, c.InstancePath)
-		why = unreadMayName(mappings, unread, instance)
+		why = removalpass.UnreadMayName(mappings, unread, instance)
 	}
 	if why != "" {
-		return cleanupSharing{err: fmt.Errorf("niwa can't tell whether another session uses instance %s: %s", c.InstanceName, removal.ScrubEvidence(why, unitEvidenceMax))}
+		return cleanupSharing{err: fmt.Errorf("niwa can't tell whether another session uses instance %s: %s", c.InstanceName, removal.ScrubEvidence(why, removalpass.UnitEvidenceMax))}
 	}
 	var s cleanupSharing
 	for _, m := range mappings {
@@ -624,7 +590,7 @@ func (s cleanupSharing) names(session string) bool {
 // the same one; nil when it read none.
 func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentplan.LaunchSpec, others cleanupSharing, plan *cleanupPlan, b *cleanupBlockers) (listing *cleanupListing) {
 	jobsDir := removal.RecordStoreRoot(spec.Records, enginebase.HomeDir(), os.Getenv)
-	running := func(row claudeSessionRow) {
+	running := func(row removalpass.ClaudeSessionRow) {
 		b.running = true
 		b.namesSession(row)
 		b.refuse(cleanupSessionRunning, "session %s is still running; stop it first with %s %s", c.SessionID, b.stopPrefix, c.SessionID)
@@ -632,14 +598,14 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 
 	switch spec.Records.Liveness {
 	case agentplan.LivenessRecordPresence:
-		rows, err := listClaudeSessionsFunc(ctx)
+		rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 		listing = &cleanupListing{rows: rows, err: err}
 		if err != nil {
 			b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether session %s is still running; %s", c.SessionID, cleanupRunAgain)
 			b.skip("Claude Code's session listing couldn't be read", cleanupCheckListed, cleanupCheckJobDir)
 			return listing
 		}
-		plan.unplaced = unplacedRunningSession(rows, c.InstancePath)
+		plan.unplaced = removalpass.UnplacedRunningSession(rows, c.InstancePath)
 		js := jobStateRead{Err: errors.New("the home directory can't be resolved")}
 		if jobsDir != "" {
 			js.State, js.Err = readJobStateChecked(jobsDir, c.SessionID)
@@ -692,7 +658,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 		plan.entryOutcome = cleanupNotApplicable
 		switch verdict {
 		case sessionlist.IsLive:
-			running(claudeSessionRow{})
+			running(removalpass.ClaudeSessionRow{})
 		case sessionlist.IsGone:
 		default:
 			if why == "" {
@@ -714,7 +680,7 @@ func cleanupReadEntry(ctx context.Context, c sessionlist.Candidate, spec agentpl
 // cleanupListing is one read of Claude Code's session listing: its rows, or
 // the error that kept it from being read.
 type cleanupListing struct {
-	rows []claudeSessionRow
+	rows []removalpass.ClaudeSessionRow
 	err  error
 }
 
@@ -758,7 +724,7 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 			if spec, ok := enginebase.DispatchLaunchSpec(ag); ok {
 				if spec.Records.Liveness == agentplan.LivenessRecordPresence {
 					if listing == nil {
-						rows, err := listClaudeSessionsFunc(ctx)
+						rows, err := removalpass.ListClaudeSessionsFunc(ctx)
 						listing = &cleanupListing{rows: rows, err: err}
 						if err != nil {
 							b.refuse(retaskStateUnknown, "Claude Code's session listing couldn't be read, so niwa can't tell whether another session uses instance %s; %s", c.InstanceName, cleanupRunAgain)
@@ -808,27 +774,27 @@ func cleanupSharedCheck(ctx context.Context, c sessionlist.Candidate, others cle
 }
 
 // cleanupEnded is whether the gate hears that the sessions mapped to the
-// instance at dir have ended: readSessionsEnded over the session store as it
+// instance at dir have ended: removalpass.ReadSessionsEnded over the session store as it
 // is now and listing, the process listing just taken. A running session whose
 // directory can't be told from the instance's withholds it.
-func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) endedReading {
+func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) removalpass.EndedReading {
 	if p.unplaced != "" {
-		return endedReading{Why: p.unplaced}
+		return removalpass.EndedReading{Why: p.unplaced}
 	}
 	mappings, unread, err := workspace.ReadSessionStore(root)
 	if err != nil {
-		return endedReading{Why: "the session store can't be read again: " + err.Error()}
+		return removalpass.EndedReading{Why: "the session store can't be read again: " + err.Error()}
 	}
 	var processes func() *removal.Listing
 	if p.onDisk {
 		processes = func() *removal.Listing { return listing }
 	}
-	return readSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now(), idleGraceWarning)
+	return removalpass.ReadSessionsEnded(root, dir, mappings, unread, oneUnitJobsRoot, processes, time.Now(), idleGraceWarning)
 }
 
 // cleanupInstance runs the last checks and then removes. The checks, in
 // order: a process listing, the before-removal gate (told the sessions have
-// ended only once the listing and readSessionsEnded say so), the
+// ended only once the listing and removalpass.ReadSessionsEnded say so), the
 // unpushed-work scan, the linked worktrees' recheck (each one's configuration
 // read again and a fresh status taken), a second process listing and, when
 // claude rm is to remove the agent's entry, the job-directory vet on the row
@@ -843,7 +809,7 @@ func cleanupEnded(root, dir string, p cleanupPlan, listing *removal.Listing) end
 // record's outcome and, when --discard-unpushed was given and the removal of
 // the worktrees and the instance directory had started, the unpushed work the
 // scan found.
-func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
+func cleanupInstance(ctx context.Context, cc *removalpass.ClaudeCalls, c sessionlist.Candidate, target string, p cleanupPlan, b *cleanupBlockers, errOut io.Writer) (cleanupResult, error) {
 	root, dir := c.WorkspaceRoot, c.InstancePath
 
 	// reportProcesses reports a listing already taken: state-unknown when it
@@ -859,16 +825,16 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 		b.processes(listing.Within(dir))
 	}
 	checkProcesses := func(env *removal.Env) {
-		reportProcesses(listProcessesFunc(ctx, env))
+		reportProcesses(removalpass.ListProcessesFunc(ctx, env))
 	}
 
 	// cleanupRecheck reads again what the scan read of the instance's
 	// worktrees and lists the processes a second time. A change found since
 	// the scan is held; a read that failed is could-not-check, and says only
 	// that it couldn't be read again.
-	cleanupRecheck := func(worktrees *destroyWorktrees, env *removal.Env) {
-		if err := worktrees.recheck(ctx); err != nil {
-			if refusalAnswerOf(err) == clidoc.AnswerHeld {
+	cleanupRecheck := func(worktrees *removalpass.DestroyWorktrees, env *removal.Env) {
+		if err := worktrees.Recheck(ctx); err != nil {
+			if removalpass.RefusalAnswerOf(err) == clidoc.AnswerHeld {
 				b.refuseAnswered(clidoc.AnswerHeld, retaskStateUnknown, "a worktree in instance %s changed after the scan; nothing was removed; %s", c.InstanceName, cleanupRunAgain)
 				return
 			}
@@ -880,18 +846,18 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 
 	var (
 		env          *removal.Env
-		worktrees    *destroyWorktrees
+		worktrees    *removalpass.DestroyWorktrees
 		losses       []clidoc.Loss
 		released     []clidoc.Released
 		releasedRels []release.Release
 		waived       []release.Waived
 		created      time.Time
-		jobs         []doomedJobDir
+		jobs         []removalpass.DoomedJobDir
 		vetErr       error
 	)
 	home := enginebase.HomeDir()
 	if p.onDisk || p.removeEntry {
-		env = newRemovalEnv(root, home, os.Getenv("PATH"))
+		env = removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 		defer env.Close()
 	}
 
@@ -900,7 +866,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 	// finds is reported after the gate's answer.
 	var listing *removal.Listing
 	if p.onDisk {
-		listing = listProcessesFunc(ctx, env)
+		listing = removalpass.ListProcessesFunc(ctx, env)
 	}
 
 	// The gate is asked with destroy's step: to the workspace's command a
@@ -911,18 +877,18 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 	// to name. The session was read stopped or gone before this, and every
 	// other one mapped here gone; the gate hears the sessions ended only when
 	// the reading retire decides by agrees.
-	gate := newRemovalGate(root, removeStepDestroy, errOut)
-	if gate.active() {
+	gate := removalpass.NewRemovalGate(root, removalpass.RemoveStepDestroy, errOut)
+	if gate.Active() {
 		if b.blocked() {
 			b.skip("it is asked only once nothing about the instance's sessions blocks the cleanup", cleanupCheckGate)
 		} else {
 			ended := cleanupEnded(root, dir, p, listing)
-			if allowed, reason := gate.checkEnded(dir, p.sessionIDs, ended.Ended); !allowed {
-				detail := scrubGateText(reason, maxCleanupGateReasonBytes)
-				if ended.Why != "" && gateAnswerOf(gate) == clidoc.AnswerHeld {
-					detail += "; " + withheldReason(ended.Why)
+			if allowed, reason := gate.CheckEnded(dir, p.sessionIDs, ended.Ended); !allowed {
+				detail := removalpass.ScrubGateText(reason, maxCleanupGateReasonBytes)
+				if ended.Why != "" && removalpass.GateAnswerOf(gate) == clidoc.AnswerHeld {
+					detail += "; " + removalpass.WithheldReason(ended.Why)
 				}
-				b.refuseAnswered(gateAnswerOf(gate), cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s; once that is settled, %s", c.InstanceName, detail, cleanupRunAgain)
+				b.refuseAnswered(removalpass.GateAnswerOf(gate), cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s; once that is settled, %s", c.InstanceName, detail, cleanupRunAgain)
 			}
 		}
 	}
@@ -940,7 +906,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 	// every check has passed, so the judgment below reads the directory with
 	// them in it: a link a scratch clone holds untracked is still its work.
 	if p.removeEntry {
-		rows := []claudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
+		rows := []removalpass.ClaudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
 		vetErr = cleanupVetFunc(ctx, cc, rows)
 		p.clearJobDir = removal.VetClearable(vetErr)
 		if vetErr == nil || p.clearJobDir {
@@ -971,8 +937,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 		}
 		scan, err := workspace.ScanInstance(dir,
 			workspace.WithReleases(releases),
-			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
-			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(env), worktrees.found)),
+			workspace.WithForge(removalpass.NewDestroyForge(func() string { return env.GitHubToken(ctx) })),
+			workspace.WithRepositoryWalk(removalpass.CleanupScanWalk(removalpass.DestroyScanWalk(env), worktrees.Found)),
 			workspace.WithGitCommand(env.ScanCommand),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(env.ScanFetch))
@@ -980,21 +946,21 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 			unfinished("the scan of instance %s couldn't finish", cleanupCheckWorktrees, cleanupCheckRule)
 			return
 		}
-		findings, err := worktrees.scan(ctx)
+		findings, err := worktrees.Scan(ctx)
 		if err != nil {
 			unfinished("the scan of the worktrees in instance %s couldn't finish", cleanupCheckRule)
 			return
 		}
-		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
+		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.Listed)...)
 
 		// The removal rule's checks that reap makes of the same instance
 		// and the scan doesn't, judged with the worktrees cleanup judges
 		// itself left out of the outside check's count. The scan's findings
 		// and the rule's keeps are one refusal, as destroy's are.
-		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found), jobs)
+		verdict := handVerdict(ctx, env, root, dir, created, releases, removalpass.JudgedWorktreePaths(worktrees.Found), jobs)
 		released, releasedRels = handReleased(scan, verdict)
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
-			withWorktrees(findings, worktrees.listed).
+			withWorktrees(findings, worktrees.Listed).
 			withReleased(released).
 			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
@@ -1007,8 +973,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 	}
 
 	if p.onDisk {
-		worktrees = newDestroyWorktrees(ctx, root, dir, false)
-		defer worktrees.close()
+		worktrees = removalpass.NewDestroyWorktrees(ctx, root, dir, false)
+		defer worktrees.Close()
 		judge()
 
 		// The worktrees' recheck, split from their removal so it runs before
@@ -1038,7 +1004,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 	if vetErr != nil {
 		// A vet that couldn't finish is state-unknown; one that found
 		// something is held, whatever word the reason carries.
-		answer, wayOut := vetAnswer(vetErr), vetRemedy(vetErr)
+		answer, wayOut := removalpass.VetAnswer(vetErr), removalpass.VetRemedy(vetErr)
 		if wayOut == "" {
 			wayOut = "; a person settles that in the session's job directory, then " + cleanupRunAgain
 			if answer == clidoc.AnswerCouldNotCheck {
@@ -1060,14 +1026,14 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 		// runs before the first removal of any kind, and a second listing,
 		// so a process that started in the instance during the scan keeps
 		// everything. A re-read that finds something restores the marker.
-		restoreMarker, err = beginRemoval(dir, func() error {
+		restoreMarker, err = removalpass.BeginRemoval(dir, func() error {
 			cleanupRecheck(worktrees, env)
 			return b.refusal()
 		})
 		if err != nil {
 			if !b.blocked() {
 				// The flip itself failed: nothing was removed.
-				return cleanupResult{}, withAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+				return cleanupResult{}, removalpass.WithAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
 			}
 			return cleanupResult{}, err
 		}
@@ -1140,15 +1106,15 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 		if err != nil && !p.onDisk {
 			entry.Outcome = cleanupFailed
 			entry.Reason = "the removal record of the waived items couldn't be written, so the session was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": session %s was kept: the removal record of the waived items couldn't be written: %v", c.ShortID, err)
-			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
+			detail := fmt.Sprintf(removalpass.RemovalRecordUnwritten+": session %s was kept: the removal record of the waived items couldn't be written: %v", c.ShortID, err)
+			return cleanupResult{}, cleanupRefuseWith(target, removalpass.RemovalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		if err != nil {
 			instance.Outcome = cleanupFailed
 			restoreMarker()
 			instance.Reason = "the removal record of the released and waived items couldn't be written, so the instance was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
-			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
+			detail := fmt.Sprintf(removalpass.RemovalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
+			return cleanupResult{}, cleanupRefuseWith(target, removalpass.RemovalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		record = name
 		printWaived(errOut, waived)
@@ -1169,10 +1135,10 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 	// here that fails marks the instance failed and leaves the session record
 	// for a later reap.
 	if p.onDisk {
-		worktreesDue := len(worktrees.toRemove()) > 0
-		if err := worktrees.removeChecked(errOut); err != nil {
+		worktreesDue := len(worktrees.ToRemove()) > 0
+		if err := worktrees.RemoveChecked(errOut); err != nil {
 			// A claude rm that removed the entry already began the removal.
-			if !worktrees.removedAny && entry.Outcome != cleanupRemoved {
+			if !worktrees.RemovedAny && entry.Outcome != cleanupRemoved {
 				restoreMarker()
 			}
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
@@ -1226,7 +1192,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionlist.Candida
 // are put back whenever the entry is kept. jobLosses is the waived work in the
 // session's job directory: a refusal after claude rm ran lists it, as gone
 // when the entry went and as possibly gone when it didn't.
-func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string, p cleanupPlan, worktrees *destroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
+func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string, p cleanupPlan, worktrees *removalpass.DestroyWorktrees, entry, instance *clidoc.RecordOutcome, jobLosses []clidoc.Loss, records func() []clidoc.RecordOutcome) error {
 	refuse := func(detail string) error {
 		switch entry.Outcome {
 		case cleanupRemoved:
@@ -1239,7 +1205,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 	var aside *asideSet
 	if p.onDisk && worktrees != nil {
 		var err error
-		aside, err = planAside(c.InstancePath, worktrees.toRemove())
+		aside, err = planAside(c.InstancePath, worktrees.ToRemove())
 		if err != nil {
 			return refuse(fmt.Sprintf("cleanup stopped before Claude Code's removal of session %s: %s, so it didn't run and nothing was removed", c.ShortID, err))
 		}
@@ -1284,7 +1250,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 		}
 	}
 
-	_, rmErr := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
+	_, rmErr := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, c.SessionID), c.ShortID)
 	// A worker can leave read-only directories in its job directory (a Go
 	// module cache, a copied plugin cache), and claude rm then can't delete
 	// it. The job directory is vetted again as this session's own, its
@@ -1296,7 +1262,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 	if rmErr != nil && ctx.Err() == nil {
 		made, writableErr = cleanupOwnerWritable(ctx, c.SessionID, c.ShortID)
 		if writableErr == nil && made > 0 {
-			_, rmErr = removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
+			_, rmErr = removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(ctx, c.SessionID), c.ShortID)
 		}
 	}
 	putBack := ""
@@ -1349,30 +1315,30 @@ func cleanupClaudeRm(ctx context.Context, c sessionlist.Candidate, target string
 // directories it changed. An error after some directories changed still
 // means no retry: the walk stopped on something it couldn't vouch for.
 func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
-	cc := claudeCallsFrom(ctx)
+	cc := removalpass.ClaudeCallsFrom(ctx)
 	if cc == nil {
 		return 0, errors.New("the jobs root isn't known")
 	}
-	if cc.jobsErr != nil {
-		return 0, cc.jobsErr
+	if cc.JobsErr != nil {
+		return 0, cc.JobsErr
 	}
-	ctx, cancel := context.WithTimeout(ctx, claudeVetTimeout)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.ClaudeVetTimeout)
 	defer cancel()
-	return removal.OwnerWritableJobDir(ctx, cc.jobsRoot, cc.home, id, rmID)
+	return removal.OwnerWritableJobDir(ctx, cc.JobsRoot, cc.Home, id, rmID)
 }
 
 // cleanupClearJobDir unlinks the pipes, sockets and links under tmp/ in
 // session id's job directory (removal.ClearJobDir). The result holds what was
 // unlinked, with an error too; it is nil when nothing could have been.
 func cleanupClearJobDir(ctx context.Context, id, rmID string) (*removal.ClearedJobDir, error) {
-	cc := claudeCallsFrom(ctx)
+	cc := removalpass.ClaudeCallsFrom(ctx)
 	if cc == nil {
 		return nil, errors.New("the jobs root isn't known")
 	}
-	if cc.jobsErr != nil {
-		return nil, cc.jobsErr
+	if cc.JobsErr != nil {
+		return nil, cc.JobsErr
 	}
-	return removal.ClearJobDir(ctx, cc.jobsRoot, cc.home, id, rmID, claudeVetTimeout)
+	return removal.ClearJobDir(ctx, cc.JobsRoot, cc.Home, id, rmID, removalpass.ClaudeVetTimeout)
 }
 
 // maxCleanupRmCauseBytes bounds the owner-writable pass's error a cleanup
@@ -1393,11 +1359,11 @@ func cleanupRmCause(rmErr error, made int, writableErr error, jobDirThere bool) 
 	if errors.As(rmErr, &ve) {
 		cause := "niwa's check of its job directory refused it, so the removal didn't run: " + removal.ScrubEvidence(ve.Reason, maxCleanupRmCauseBytes)
 		// The way out isn't bounded: it lists every entry the vet refused.
-		return cause + strings.TrimSuffix(vetRemedy(ve), ".")
+		return cause + strings.TrimSuffix(removalpass.VetRemedy(ve), ".")
 	}
-	var rr *claudeRemovalRefusal
+	var rr *removalpass.ClaudeRemovalRefusal
 	if errors.As(rmErr, &rr) {
-		return rr.cause
+		return rr.Cause
 	}
 	cause := "Claude Code's removal ran and kept the session's entry"
 	switch {
@@ -1417,11 +1383,11 @@ func cleanupRmCause(rmErr error, made int, writableErr error, jobDirThere bool) 
 // cleanupJobDirThere reports whether session id still has a job directory
 // under the jobs root ctx's calls name. Unknown reads as there.
 func cleanupJobDirThere(ctx context.Context, id string) bool {
-	cc := claudeCallsFrom(ctx)
-	if cc == nil || cc.jobsErr != nil || cc.jobsRoot == "" {
+	cc := removalpass.ClaudeCallsFrom(ctx)
+	if cc == nil || cc.JobsErr != nil || cc.JobsRoot == "" {
 		return true
 	}
-	return removal.JobDirFor(cc.jobsRoot, id) != ""
+	return removal.JobDirFor(cc.JobsRoot, id) != ""
 }
 
 // cleanupDirectories counts n directories.
@@ -1495,102 +1461,6 @@ func cleanupStoredPath(p string) string {
 	return filepath.Join(workspace.CanonicalPath(filepath.Dir(p)), filepath.Base(p))
 }
 
-// cleanupScanWalk is walk, destroy's scan walk, less each linked worktree in
-// found whose repository walk also hands the scan with a work tree to read.
-// The scan reads such a worktree through its repository's worktree list,
-// under the worktree's path; handed the worktree as a repository of its own
-// too, it would read it a second time, and the repository's branches,
-// stashes and other worktrees with it, so cleanup and an unforced destroy
-// would list the same work twice, and a detached HEAD a release lets go
-// would still be listed under the worktree's own name.
-//
-// Everything is matched by file identity, so the spelling of a path doesn't
-// matter. An entry is dropped only when it is the same tree as the worktree
-// found, the worktree's admin directory names that tree back (so the
-// repository's worktree list gives the scan the tree it will read), and the
-// admin directory's grandparent is the git directory of a repository walk
-// hands over with a work tree and no reason: the walk that found the
-// worktree accepts only an admin directory at <git dir>/worktrees/<id>. Any
-// other case keeps the entry, which can list work twice but never hides it.
-func cleanupScanWalk(walk workspace.RepositoryWalkFunc, found []removal.Worktree) workspace.RepositoryWalkFunc {
-	return func(ctx context.Context, instanceDir string) []workspace.WalkedRepository {
-		repos := walk(ctx, instanceDir)
-		var gitDirs []os.FileInfo
-		for _, r := range repos {
-			if r.Reason != "" || r.WorkTree == "" {
-				continue
-			}
-			if info, ok := cleanupGitDir(r.WorkTree); ok {
-				gitDirs = append(gitDirs, info)
-			}
-		}
-		readThrough := map[string]os.FileInfo{}
-		for _, w := range found {
-			tree, err := os.Stat(w.WorkTree)
-			if err != nil || !cleanupAdminNamesTree(w) {
-				continue
-			}
-			common, err := os.Stat(filepath.Dir(filepath.Dir(w.AdminDir)))
-			if err != nil {
-				continue
-			}
-			for _, g := range gitDirs {
-				if os.SameFile(g, common) {
-					readThrough[w.Rel] = tree
-					break
-				}
-			}
-		}
-		out := make([]workspace.WalkedRepository, 0, len(repos))
-		for _, r := range repos {
-			if tree, ok := readThrough[r.Name]; ok && r.Reason == "" {
-				if info, err := os.Stat(r.WorkTree); err == nil && os.SameFile(info, tree) {
-					continue
-				}
-			}
-			out = append(out, r)
-		}
-		return out
-	}
-}
-
-// cleanupGitDir is the git directory of the work tree at workTree: its .git
-// directory, or the directory its .git file names.
-func cleanupGitDir(workTree string) (os.FileInfo, bool) {
-	dotGit := filepath.Join(workTree, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
-		return nil, false
-	}
-	if info.IsDir() {
-		return info, true
-	}
-	target, err := removal.ReadGitFileTarget(dotGit, "gitdir: ")
-	if err != nil {
-		return nil, false
-	}
-	info, err = os.Stat(target)
-	if err != nil || !info.IsDir() {
-		return nil, false
-	}
-	return info, true
-}
-
-// cleanupAdminNamesTree reports whether w's admin directory names w's work
-// tree back: its gitdir file holds the path of the work tree's .git file.
-func cleanupAdminNamesTree(w removal.Worktree) bool {
-	target, err := removal.ReadGitFileTarget(filepath.Join(w.AdminDir, "gitdir"), "")
-	if err != nil {
-		return false
-	}
-	named, err := os.Stat(target)
-	if err != nil {
-		return false
-	}
-	dotGit, err := os.Stat(filepath.Join(w.WorkTree, ".git"))
-	return err == nil && os.SameFile(named, dotGit)
-}
-
 // cleanupLosses is the unpushed-work scan as the losses a cleanup document
 // lists: one entry per piece of work, in the scan's own kind words, and one
 // scan-error entry for each repository the scan couldn't read. A detail is
@@ -1630,7 +1500,7 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 			out = append(out, loss)
 		}
 		if r.Skipped != "" {
-			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
+			out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: removalpass.CleanupScanErrorDetail})
 		}
 	}
 	// A worktree cleanup's walk kept as a repository of its own is read both
@@ -1652,10 +1522,6 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	return unique
 }
 
-// cleanupScanErrorDetail is the detail of a scan-error loss cleanup writes for
-// a repository or worktree the scan couldn't read.
-const cleanupScanErrorDetail = "the scan couldn't finish, so niwa can't say what this repository holds"
-
 // cleanupLossPath is a worktree path as a loss's repo, empty when it fails
 // clidoc.Clean.
 func cleanupLossPath(p string) string {
@@ -1666,7 +1532,7 @@ func cleanupLossPath(p string) string {
 	return v
 }
 
-// cleanupWorktreeLosses is destroyWorktrees' part of the scan as losses.
+// cleanupWorktreeLosses is removalpass.DestroyWorktrees' part of the scan as losses.
 // listed is its status listing, keyed by the worktree's path in the instance,
 // which its scan fills only for a worktree whose status it read. The instance
 // scan already reports each linked worktree's modified and untracked files
@@ -1697,7 +1563,7 @@ func cleanupWorktreeLosses(scan workspace.InstanceScan, findings []workspace.Rep
 		entries := listed[f.Name]
 		if len(entries) == 0 {
 			if !reported[f.Name+"\x00"+string(workspace.LossScanError)] {
-				out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail})
+				out = append(out, clidoc.Loss{Repo: repo, Kind: string(workspace.LossScanError), Detail: removalpass.CleanupScanErrorDetail})
 			}
 			continue
 		}

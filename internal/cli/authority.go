@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -122,7 +123,7 @@ func loadPolicyLayers(dir string) (policyLayers, error) {
 		return policyLayers{}, fmt.Errorf("loading global config: %w", err)
 	}
 	workspaceRoot := filepath.Dir(configDir)
-	sourceURL, err := registeredConfigSourceURL(workspaceRoot, result.Config, globalCfg)
+	sourceURL, err := removalpass.RegisteredConfigSourceURL(workspaceRoot, result.Config, globalCfg)
 	if err != nil {
 		return policyLayers{}, err
 	}

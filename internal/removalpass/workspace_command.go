@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"context"
@@ -40,14 +40,14 @@ type configuredCommandRun struct {
 	TimedOut bool
 }
 
-// configuredCommandStarts counts the runs runConfiguredCommand has started, so
+// ConfiguredCommandStarts counts the runs runConfiguredCommand has started, so
 // a test can tell that nothing ran.
-var configuredCommandStarts atomic.Int64
+var ConfiguredCommandStarts atomic.Int64
 
-// killConfiguredCommand ends a run at its timeout by killing the shell's whole
+// KillConfiguredCommand ends a run at its timeout by killing the shell's whole
 // process group, whose id is the shell's pid (Setpgid with Pgid 0). A variable
 // so a test can have the shell exit 0 while the kill is under way.
-var killConfiguredCommand = func(shellPid int) error {
+var KillConfiguredCommand = func(shellPid int) error {
 	return syscall.Kill(-shellPid, syscall.SIGKILL)
 }
 
@@ -56,22 +56,22 @@ func runConfiguredCommand(c configuredCommand) configuredCommandRun {
 	ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, onReapShell, "-c", c.Command)
+	cmd := exec.CommandContext(ctx, OnReapShell, "-c", c.Command)
 	cmd.Dir = c.Dir
 	cmd.Env = c.Env
 	cmd.Stdin = c.Stdin
 	cmd.Stdout = c.Stdout
 	cmd.Stderr = c.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return killConfiguredCommand(cmd.Process.Pid) }
+	cmd.Cancel = func() error { return KillConfiguredCommand(cmd.Process.Pid) }
 	cmd.WaitDelay = onReapWaitDelay
 
-	configuredCommandStarts.Add(1)
+	ConfiguredCommandStarts.Add(1)
 	err := cmd.Run()
 	return configuredCommandRun{Err: err, TimedOut: err != nil && ctx.Err() != nil}
 }
 
-// configuredCommandPATH is the PATH a workspace's [session.on_reap] and
+// ConfiguredCommandPATH is the PATH a workspace's [session.on_reap] and
 // [session.before_remove] commands run with: niwa's own PATH through the
 // removal pass's filter for the same workspace root, so a relative entry, an
 // entry that doesn't resolve, or one inside the root (where an agent could
@@ -82,7 +82,7 @@ func runConfiguredCommand(c configuredCommand) configuredCommandRun {
 //
 // Both environment builders add it before any name the workspace lists, so a
 // PATH in a command's env can't put the unfiltered value back.
-func configuredCommandPATH(root string) string {
+func ConfiguredCommandPATH(root string) string {
 	if p := removal.FilteredPATH(os.Getenv("PATH"), root); p != "" {
 		return p
 	}

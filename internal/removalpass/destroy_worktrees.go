@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"context"
@@ -16,48 +16,48 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// destroyWorktrees is what niwa destroy knows about the linked worktrees
+// DestroyWorktrees is what niwa destroy knows about the linked worktrees
 // inside one instance: every one niwa's walk found there, and for an
 // unforced destroy, what each one's status listed and which ones the walk
 // won't remove, which go with the instance directory once the instance name
 // is confirmed.
-type destroyWorktrees struct {
+type DestroyWorktrees struct {
 	instance string
 	force    bool
 	// verb is the command a refusal names; destroy's when unset.
-	verb   instanceVerb
+	Verb   InstanceVerb
 	env    *removal.Env
-	found  []removal.Worktree
-	listed map[string][]string
+	Found  []removal.Worktree
+	Listed map[string][]string
 	leave  map[string]bool
 	// removedAny is set once a worktree has been removed: from then on a
 	// stopped removal can't be backed out.
-	removedAny bool
+	RemovedAny bool
 }
 
-// findWorktreesFunc is removal.FindWorktrees, a walk of the whole instance,
+// FindWorktreesFunc is removal.FindWorktrees, a walk of the whole instance,
 // swappable so a test can count the walks.
-var findWorktreesFunc = removal.FindWorktrees
+var FindWorktreesFunc = removal.FindWorktrees
 
-// newDestroyWorktrees finds the worktrees inside the instance. The removal
+// NewDestroyWorktrees finds the worktrees inside the instance. The removal
 // environment is made only for an unforced destroy of an instance that has
 // any, since only that destroy runs git in them.
-func newDestroyWorktrees(ctx context.Context, workspaceRoot, instance string, force bool) *destroyWorktrees {
-	d := &destroyWorktrees{
+func NewDestroyWorktrees(ctx context.Context, workspaceRoot, instance string, force bool) *DestroyWorktrees {
+	d := &DestroyWorktrees{
 		instance: instance,
 		force:    force,
-		found:    findWorktreesFunc(ctx, instance),
-		listed:   map[string][]string{},
+		Found:    FindWorktreesFunc(ctx, instance),
+		Listed:   map[string][]string{},
 		leave:    map[string]bool{},
 	}
-	if !force && len(d.found) > 0 {
-		d.env = newRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	if !force && len(d.Found) > 0 {
+		d.env = NewRemovalEnv(workspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	}
 	return d
 }
 
 // close releases the removal environment.
-func (d *destroyWorktrees) close() {
+func (d *DestroyWorktrees) Close() {
 	if d.env != nil {
 		d.env.Close()
 	}
@@ -71,7 +71,7 @@ func (d *destroyWorktrees) close() {
 // named pr-clone there is scanned like the rest. Only niwa destroy's scan
 // reads it, so its forge checks never read the pull request's commits as
 // unlanded; the removal rule judges the clone against the review-head
-// record instead (loadReviewHeads), and never skips it.
+// record instead (LoadReviewHeads), and never skips it.
 func reviewNotWork(instanceDir string) []string {
 	if workspace.IsReviewInstance(instanceDir) {
 		return []string{watch.DefaultCloneRelDir}
@@ -79,7 +79,7 @@ func reviewNotWork(instanceDir string) []string {
 	return nil
 }
 
-// destroyScanWalk is the walk an unforced destroy's scan runs before its
+// DestroyScanWalk is the walk an unforced destroy's scan runs before its
 // first git call: the removal walk over the instance and the configuration
 // check on every repository it finds, from env, handed to the scan in its
 // own terms.
@@ -87,7 +87,7 @@ func reviewNotWork(instanceDir string) []string {
 // The walk leaves out the repositories reviewNotWork names. A clone the
 // configuration check flagged stays in, so its refusal still stops the
 // destroy.
-func destroyScanWalk(env *removal.Env) workspace.RepositoryWalkFunc {
+func DestroyScanWalk(env *removal.Env) workspace.RepositoryWalkFunc {
 	return func(ctx context.Context, instanceDir string) []workspace.WalkedRepository {
 		repos := env.ScanRepositories(ctx, instanceDir)
 		notWork := reviewNotWork(instanceDir)
@@ -121,12 +121,12 @@ func destroyScanWalk(env *removal.Env) workspace.RepositoryWalkFunc {
 // since it is read on its own and removed before its holder; one left to go
 // with the instance directory is not, so its holder is left too. Findings
 // come back in the walk's order.
-func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, error) {
-	byIndex := make([]*workspace.RepoScan, len(d.found))
-	for i := len(d.found) - 1; i >= 0; i-- {
-		w := d.found[i]
+func (d *DestroyWorktrees) Scan(ctx context.Context) ([]workspace.RepoScan, error) {
+	byIndex := make([]*workspace.RepoScan, len(d.Found))
+	for i := len(d.Found) - 1; i >= 0; i-- {
+		w := d.Found[i]
 		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, withAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().past, w.Rel, reason), configAnswer(key))
+			return nil, WithAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().Past, w.Rel, reason), ConfigAnswer(key))
 		}
 		nested := d.nestedRemoved(w)
 		var paths []string
@@ -136,7 +136,7 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 		if err := removal.CheckWorktreeHolding(d.instance, w.WorkTree, w.AdminDir, paths); err != nil {
 			if removal.WalkChanged(err) {
 				// The walk's open or read failed: nothing was found.
-				return nil, withAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().past, w.Rel, err), clidoc.AnswerCouldNotCheck)
+				return nil, WithAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().Past, w.Rel, err), clidoc.AnswerCouldNotCheck)
 			}
 			d.leave[w.Rel] = true
 			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
@@ -145,12 +145,12 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 		entries, err := d.status(ctx, w)
 		if err != nil {
 			d.leave[w.Rel] = true
-			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: worktreeStatusUnread + " (" + err.Error() + "); it goes with the instance directory"}
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: WorktreeStatusUnread + " (" + err.Error() + "); it goes with the instance directory"}
 			continue
 		}
 		// listed holds an entry only for a worktree whose status was read;
 		// cleanup's losses tell a dirty worktree from an unreadable one by it.
-		d.listed[w.Rel] = entries
+		d.Listed[w.Rel] = entries
 		if len(entries) > 0 {
 			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossWorkingTreeDirty, Skipped: "the worktree has changes: " + strings.Join(entries, ", ")}
 		}
@@ -166,9 +166,9 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 
 // nestedRemoved is every found worktree inside w's tree that niwa removes
 // itself, before w: none of them left to go with the instance directory.
-func (d *destroyWorktrees) nestedRemoved(w removal.Worktree) []removal.Worktree {
+func (d *DestroyWorktrees) nestedRemoved(w removal.Worktree) []removal.Worktree {
 	var out []removal.Worktree
-	for _, n := range d.found {
+	for _, n := range d.Found {
 		if n.Rel == w.Rel || d.leave[n.Rel] || !strings.HasPrefix(n.Rel, w.Rel+"/") {
 			continue
 		}
@@ -180,7 +180,7 @@ func (d *destroyWorktrees) nestedRemoved(w removal.Worktree) []removal.Worktree 
 // status is w's git status entries, less the one untracked-directory entry
 // git writes for each nested worktree niwa removes itself before w
 // (nestedRemoved): that worktree's own status is read on its own.
-func (d *destroyWorktrees) status(ctx context.Context, w removal.Worktree) ([]string, error) {
+func (d *DestroyWorktrees) status(ctx context.Context, w removal.Worktree) ([]string, error) {
 	entries, err := d.env.WorktreeStatus(ctx, w)
 	if err != nil {
 		return nil, err
@@ -213,11 +213,11 @@ func (d *destroyWorktrees) status(ctx context.Context, w removal.Worktree) ([]st
 // walk won't remove is left to go with the instance directory, with a line
 // on out naming it and the walk's reason. No git call removes or prunes a
 // worktree here, and none runs between the removals.
-func (d *destroyWorktrees) remove(ctx context.Context, out io.Writer) error {
-	if err := d.recheck(ctx); err != nil {
+func (d *DestroyWorktrees) remove(ctx context.Context, out io.Writer) error {
+	if err := d.Recheck(ctx); err != nil {
 		return err
 	}
-	return d.removeChecked(out)
+	return d.RemoveChecked(out)
 }
 
 // recheck is remove's reading half: unforced, every worktree the walk will
@@ -226,22 +226,22 @@ func (d *destroyWorktrees) remove(ctx context.Context, out io.Writer) error {
 // listing didn't show stops the destroy with the path named. It removes
 // nothing, so a caller destroying several instances runs it on every one
 // before the first removal anywhere. Under --force it reads nothing.
-func (d *destroyWorktrees) recheck(ctx context.Context) error {
+func (d *DestroyWorktrees) Recheck(ctx context.Context) error {
 	if d.force {
 		return nil
 	}
-	for _, w := range d.toRemove() {
+	for _, w := range d.ToRemove() {
 		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return withAnswer(d.stop(w, reason), configAnswer(key))
+			return WithAnswer(d.stop(w, reason), ConfigAnswer(key))
 		}
 		entries, err := d.status(ctx, w)
 		if err != nil {
 			// A status that can't be read: a check that couldn't run.
-			return withAnswer(d.stop(w, err.Error()), clidoc.AnswerCouldNotCheck)
+			return WithAnswer(d.stop(w, err.Error()), clidoc.AnswerCouldNotCheck)
 		}
-		if fresh := unlisted(d.listed[w.Rel], entries); len(fresh) > 0 {
+		if fresh := unlisted(d.Listed[w.Rel], entries); len(fresh) > 0 {
 			// A change the scan didn't list is something found.
-			return withAnswer(d.stop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
+			return WithAnswer(d.stop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
 		}
 	}
 	return nil
@@ -252,35 +252,35 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 // between, and a stop the walk makes stops the destroy there. Under --force
 // a worktree the walk won't remove is left to go with the instance
 // directory, with a line on out naming it.
-func (d *destroyWorktrees) removeChecked(out io.Writer) error {
+func (d *DestroyWorktrees) RemoveChecked(out io.Writer) error {
 	if d.force {
-		for _, w := range deepestFirst(d.found) {
-			if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
+		for _, w := range deepestFirst(d.Found) {
+			if err := WorktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
 				fmt.Fprintf(out, "worktree %s goes with the instance directory: %s\n", w.Rel, err)
 			}
 		}
 		return nil
 	}
-	for _, w := range deepestFirst(d.toRemove()) {
-		if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
+	for _, w := range deepestFirst(d.ToRemove()) {
+		if err := WorktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
 			// A walk that deleted something before it stopped leaves its
 			// begun mark: the instance has started to lose files, so the
 			// marker stays removing and the next run finishes the worktree.
 			if removal.WorktreeBegun(w.AdminDir) {
-				d.removedAny = true
+				d.RemovedAny = true
 			}
-			return withAnswer(d.stop(w, err.Error()), removeStepAnswer(err))
+			return WithAnswer(d.stop(w, err.Error()), RemoveStepAnswer(err))
 		}
-		d.removedAny = true
+		d.RemovedAny = true
 	}
 	return nil
 }
 
 // toRemove is every worktree found that isn't left to go with the instance
 // directory.
-func (d *destroyWorktrees) toRemove() []removal.Worktree {
+func (d *DestroyWorktrees) ToRemove() []removal.Worktree {
 	var out []removal.Worktree
-	for _, w := range d.found {
+	for _, w := range d.Found {
 		if !d.leave[w.Rel] {
 			out = append(out, w)
 		}
@@ -297,21 +297,21 @@ func deepestFirst(ws []removal.Worktree) []removal.Worktree {
 	return out
 }
 
-// configAnswer is the answer of a configuration re-read that kept a
+// ConfigAnswer is the answer of a configuration re-read that kept a
 // worktree: held when it named the key that keeps the repository (a program
 // key was found), could-not-check when the read itself failed.
-func configAnswer(key string) string {
+func ConfigAnswer(key string) string {
 	if key != "" {
 		return clidoc.AnswerHeld
 	}
 	return clidoc.AnswerCouldNotCheck
 }
 
-// removeStepAnswer is the answer of a worktree removal step that stopped: a
+// RemoveStepAnswer is the answer of a worktree removal step that stopped: a
 // stop the walk makes on what it found (a repository, a lock, another
 // filesystem) is held, and a step that failed (an open, a read or a removal)
 // could-not-check.
-func removeStepAnswer(err error) string {
+func RemoveStepAnswer(err error) string {
 	var stop *removal.WalkStop
 	if errors.As(err, &stop) && !stop.Changed {
 		return clidoc.AnswerHeld
@@ -320,16 +320,16 @@ func removeStepAnswer(err error) string {
 }
 
 // wording is the command a refusal names: verb, or destroy when it is unset.
-func (d *destroyWorktrees) wording() instanceVerb {
-	if d.verb == (instanceVerb{}) {
-		return verbDestroy
+func (d *DestroyWorktrees) wording() InstanceVerb {
+	if d.Verb == (InstanceVerb{}) {
+		return VerbDestroy
 	}
-	return d.verb
+	return d.Verb
 }
 
 // stop is the error that stops the command before worktree w goes.
-func (d *destroyWorktrees) stop(w removal.Worktree, why string) error {
-	return fmt.Errorf("%s stopped before worktree %s was removed: %s; the instance and its sessions were kept", d.wording().cmd, w.Rel, why)
+func (d *DestroyWorktrees) stop(w removal.Worktree, why string) error {
+	return fmt.Errorf("%s stopped before worktree %s was removed: %s; the instance and its sessions were kept", d.wording().Cmd, w.Rel, why)
 }
 
 // unlisted is every entry of now that listed doesn't hold.
@@ -357,6 +357,6 @@ func prefixed(rel string, entries []string) []string {
 	return out
 }
 
-// worktreeStatusUnread opens the finding of a worktree whose status couldn't
+// WorktreeStatusUnread opens the finding of a worktree whose status couldn't
 // be read: a check that couldn't run, where every other finding is held.
-const worktreeStatusUnread = "the worktree's status can't be read"
+const WorktreeStatusUnread = "the worktree's status can't be read"

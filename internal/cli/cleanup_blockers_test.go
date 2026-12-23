@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -92,8 +93,8 @@ func procsIn(dir string, pids ...int) func(int) *removal.Listing {
 func TestCleanupReportsEveryBlockerInOneRun(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	gateLog := cleanupGate(t, f.root, removeStepDestroy)
+	f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
+	gateLog := cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 	writeTestFile(t, filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt"), "not committed\n")
 	// 42 is the session's own process, which stopping the session ends.
 	f.procs = procsIn(f.inst, 42, 4242, 4343)
@@ -284,7 +285,7 @@ func TestCleanupNamesAWayOutOfEveryFailedCheck(t *testing.T) {
 			enginebase.HomeDir = func() string { return "" }
 		}, "set HOME, then run niwa cleanup again"},
 		{"the job directory's check couldn't finish", func(t *testing.T, f *cleanupFixture) {
-			f.vetErr = &jobsRootUnlistedError{err: errors.New("the jobs root can't be listed")}
+			f.vetErr = &removalpass.JobsRootUnlistedError{Err: errors.New("the jobs root can't be listed")}
 		}, "run niwa cleanup again, and if this stays, a person looks at the session in Claude Code"},
 		{"the job directory's check found something", func(t *testing.T, f *cleanupFixture) {
 			f.vetErr = errors.New("the job directory holds a socket")
@@ -351,7 +352,7 @@ func TestCleanupReportsEverySessionSharingTheInstance(t *testing.T) {
 	}
 	// The listing has beta working in the instance too: one session, named
 	// once.
-	f.rows = append(f.rows, claudeSessionRow{ID: tgtBeta.handle, SessionID: tgtBeta.sessionID, Cwd: f.inst})
+	f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: tgtBeta.handle, SessionID: tgtBeta.sessionID, Cwd: f.inst})
 	gateLog := cleanupGate(t, f.root, "")
 	f.procs = procsIn(f.inst, 4242)
 
@@ -397,7 +398,7 @@ func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 		asked []string
 	}{
 		{"the session is running", func(t *testing.T, f *cleanupFixture) {
-			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 		}, nil},
 		{"the session listing can't be read", func(t *testing.T, f *cleanupFixture) {
 			f.listErr = errors.New("unparseable row")
@@ -406,7 +407,7 @@ func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 			f.job(t, tgtAlpha.sessionID, "{not json")
 		}, nil},
 		{"the session's short id is another session's too", func(t *testing.T, f *cleanupFixture) {
-			f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID})
+			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID})
 		}, nil},
 		{"the session's record holds no short id", func(t *testing.T, f *cleanupFixture) {
 			m, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID)
@@ -419,7 +420,7 @@ func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 			}
 		}, nil},
 		{"the session is listed under another short id", func(t *testing.T, f *cleanupFixture) {
-			f.rows = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
+			f.rows = []removalpass.ClaudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
 		}, nil},
 		{"another recorded session isn't gone", func(t *testing.T, f *cleanupFixture) {
 			sharing(t, f, stopJob(tgtBeta.sessionID, stopJobIdle))
@@ -437,7 +438,7 @@ func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 			f.rows = nil
 		}, nil},
 		{"another session is listed in the instance", func(t *testing.T, f *cleanupFixture) {
-			f.rows = append(f.rows, claudeSessionRow{ID: tgtBeta.handle, SessionID: tgtBeta.sessionID, Cwd: f.inst})
+			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: tgtBeta.handle, SessionID: tgtBeta.sessionID, Cwd: f.inst})
 		}, nil},
 		{"the session has stopped and is still listed, and a process is in the instance", func(t *testing.T, f *cleanupFixture) {
 			f.procs = procsIn(f.inst, 4242)
@@ -461,7 +462,7 @@ func TestCleanupAsksTheGateOnlyWhenNoSessionBlocks(t *testing.T) {
 			if tc.asked == nil {
 				assertGateNotAsked(t, got, gateLog)
 			} else {
-				want := fmt.Sprintf("%s %s %s\n", removeStepDestroy, f.inst, strings.Join(tc.asked, " "))
+				want := fmt.Sprintf("%s %s %s\n", removalpass.RemoveStepDestroy, f.inst, strings.Join(tc.asked, " "))
 				if gate := readCleanupLog(t, gateLog); gate != want {
 					t.Errorf("gate log = %q, want the one ask %q", gate, want)
 				}
@@ -603,7 +604,7 @@ func TestCleanupDiscardStillReportsTheOtherBlockers(t *testing.T) {
 	f.seed(t, tgtAlpha)
 	notes := filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt")
 	writeTestFile(t, notes, "not committed\n")
-	cleanupGate(t, f.root, removeStepDestroy)
+	cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 	f.procs = procsIn(f.inst, 4242)
 
 	out, _, err := f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)

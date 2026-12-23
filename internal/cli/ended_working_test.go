@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -35,9 +36,9 @@ func endedWorkingReview(_ *watchContinueFixture, s *watchContinueSetup) { endedW
 // beforeListing calls fn right before the nth listing is read.
 func beforeListing(t *testing.T, n int, fn func()) {
 	t.Helper()
-	prev, calls := listClaudeSessionsFunc, 0
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	prev, calls := removalpass.ListClaudeSessionsFunc, 0
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		calls++
 		if calls == n {
 			fn()
@@ -100,25 +101,25 @@ func TestActivityOfEndedWorking(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			act := decodeActivity(t, tc.job)
-			row := claudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, PID: tc.pid, Status: tc.status}
+			row := removalpass.ClaudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, PID: tc.pid, Status: tc.status}
 			if got := activityOf(row, act); got != tc.want {
 				t.Errorf("activityOf = %d, want %d", got, tc.want)
 			}
-			if got := reviewSessionIdle(act, func() claudeSessionRow { return row }); got != (tc.want == activityIdle) {
+			if got := reviewSessionIdle(act, func() removalpass.ClaudeSessionRow { return row }); got != (tc.want == activityIdle) {
 				t.Errorf("reviewSessionIdle = %v, want %v", got, tc.want == activityIdle)
 			}
 		})
 	}
 
 	t.Run("not listed", func(t *testing.T) {
-		if reviewSessionIdle(decodeActivity(t, endedWorkingJob), func() claudeSessionRow { return claudeSessionRow{} }) {
+		if reviewSessionIdle(decodeActivity(t, endedWorkingJob), func() removalpass.ClaudeSessionRow { return removalpass.ClaudeSessionRow{} }) {
 			t.Error("a session with no row of its own reads as idle")
 		}
 	})
 	t.Run("unreadable job state", func(t *testing.T) {
 		act := decodeActivity(t, endedWorkingJob)
 		act.Readable = false
-		if got := activityOf(claudeSessionRow{PID: live, Status: "idle"}, act); got == activityIdle {
+		if got := activityOf(removalpass.ClaudeSessionRow{PID: live, Status: "idle"}, act); got == activityIdle {
 			t.Error("an unreadable job state reads as idle")
 		}
 	})
@@ -127,16 +128,16 @@ func TestActivityOfEndedWorking(t *testing.T) {
 // TestReviewSessionIdleListsOnlyWhenNeeded: a job state that settles the
 // answer by itself costs no listing, and a pass that needs one takes it once.
 func TestReviewSessionIdleListsOnlyWhenNeeded(t *testing.T) {
-	list, calls := scriptedListing(listAnswer{rows: []claudeSessionRow{
+	list, calls := scriptedListing(listAnswer{rows: []removalpass.ClaudeSessionRow{
 		{ID: observeTestShort, SessionID: observeTestSID, PID: os.Getpid(), Status: "idle"},
 	}})
-	prev := listClaudeSessionsFunc
-	listClaudeSessionsFunc = list
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	prev := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = list
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 
 	rows := newSessionRows(t.Context(), t.TempDir())
-	rowOf := func(sid string) func() claudeSessionRow {
-		return func() claudeSessionRow { return rows.row(sid) }
+	rowOf := func(sid string) func() removalpass.ClaudeSessionRow {
+		return func() removalpass.ClaudeSessionRow { return rows.row(sid) }
 	}
 	if !reviewSessionIdle(decodeActivity(t, `"state":"done","tempo":"idle"`), rowOf(observeTestSID)) {
 		t.Error("a done, idle job state doesn't read as idle")
@@ -159,9 +160,9 @@ func TestReviewSessionIdleListsOnlyWhenNeeded(t *testing.T) {
 	}
 
 	t.Run("a listing that fails", func(t *testing.T) {
-		listClaudeSessionsFunc, _ = scriptedListing(listAnswer{err: errors.New("listing failed")})
+		removalpass.ListClaudeSessionsFunc, _ = scriptedListing(listAnswer{err: errors.New("listing failed")})
 		rows := newSessionRows(t.Context(), t.TempDir())
-		if reviewSessionIdle(decodeActivity(t, endedWorkingJob), func() claudeSessionRow { return rows.row(observeTestSID) }) {
+		if reviewSessionIdle(decodeActivity(t, endedWorkingJob), func() removalpass.ClaudeSessionRow { return rows.row(observeTestSID) }) {
 			t.Error("a session reads as idle over a listing that failed")
 		}
 	})
@@ -172,7 +173,7 @@ func TestReviewSessionIdleListsOnlyWhenNeeded(t *testing.T) {
 // waiting; a transcript that can't be read decides nothing.
 func TestRetaskClassifyEndedWorking(t *testing.T) {
 	const model = "claude-opus-5-5"
-	row := claudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, PID: os.Getpid(), Status: "idle"}
+	row := removalpass.ClaudeSessionRow{ID: observeTestShort, SessionID: observeTestSID, PID: os.Getpid(), Status: "idle"}
 	for _, tc := range []struct {
 		name  string
 		lines []string // nil removes the transcript
@@ -193,7 +194,7 @@ func TestRetaskClassifyEndedWorking(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			snap, res, err := r.classify([]claudeSessionRow{row})
+			snap, res, err := r.classify([]removalpass.ClaudeSessionRow{row})
 			if tc.busy {
 				if err == nil || res.State != retaskBusy {
 					t.Fatalf("classify = %+v, %v; want refused %s", res, err, retaskBusy)
@@ -308,9 +309,9 @@ func TestRetaskRechecksBeforeStop(t *testing.T) {
 
 	t.Run("the second listing fails", func(t *testing.T) {
 		rf := newRetaskFixture(t, endedWorkingWorker)
-		prev, calls := listClaudeSessionsFunc, 0
-		t.Cleanup(func() { listClaudeSessionsFunc = prev })
-		listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+		prev, calls := removalpass.ListClaudeSessionsFunc, 0
+		t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
+		removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			calls++
 			if calls == 2 {
 				return nil, errors.New("listing failed")
@@ -392,11 +393,11 @@ func TestReviewFactsEndedWorking(t *testing.T) {
 	jobsDir, inst := t.TempDir(), t.TempDir()
 	stubReviewKoto(t, false)
 	writeReviewDraft(t, inst, "LGTM", time.Now())
-	prev := listClaudeSessionsFunc
-	t.Cleanup(func() { listClaudeSessionsFunc = prev })
+	prev := removalpass.ListClaudeSessionsFunc
+	t.Cleanup(func() { removalpass.ListClaudeSessionsFunc = prev })
 	need := func(status string, job map[string]any) string {
 		writeJobStateFile(t, jobsDir, testConvID[:8], testConvID, inst, job)
-		listClaudeSessionsFunc, _ = scriptedListing(listAnswer{rows: []claudeSessionRow{
+		removalpass.ListClaudeSessionsFunc, _ = scriptedListing(listAnswer{rows: []removalpass.ClaudeSessionRow{
 			{ID: testConvID[:8], SessionID: testConvID, PID: os.Getpid(), Status: status},
 		}})
 		got, _ := watch.RecordNeed(newReviewFactsPass(t.Context(), t.TempDir(), jobsDir).apply(reviewRowRecord(inst), ""))

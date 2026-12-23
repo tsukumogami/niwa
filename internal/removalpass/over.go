@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"context"
@@ -32,29 +32,29 @@ import (
 // anything else leaves none. The question and that clean-up run under the
 // instance's lock, which the caller holds.
 
-// overKillWait is how long the command's process group has between SIGTERM
+// OverKillWait is how long the command's process group has between SIGTERM
 // and SIGKILL once its deadline passes, and how long the wait gives a pipe a
 // leftover process still holds once the shell has exited. A variable so a
 // test can shorten it.
-var overKillWait = 2 * time.Second
+var OverKillWait = 2 * time.Second
 
-// maxOverReasonChars bounds the reason kept from the command's output.
-const maxOverReasonChars = 200
+// MaxOverReasonChars bounds the reason kept from the command's output.
+const MaxOverReasonChars = 200
 
 // overAnswer is what the over command said.
 type overAnswer uint8
 
 const (
-	overUnknown overAnswer = iota
-	overYes
-	overNo
+	OverUnknown overAnswer = iota
+	OverYes
+	OverNo
 )
 
 func (a overAnswer) String() string {
 	switch a {
-	case overYes:
+	case OverYes:
 		return "over"
-	case overNo:
+	case OverNo:
 		return "not_over"
 	}
 	return "unknown"
@@ -84,26 +84,26 @@ type overResult struct {
 	RemovedMark bool
 }
 
-// overSeam asks one pass's over questions.
-type overSeam struct {
-	workspaceRoot string
-	cfg           config.SessionOverConfig
-	ledger        removal.LedgerStore
+// OverSeam asks one pass's over questions.
+type OverSeam struct {
+	WorkspaceRoot string
+	Cfg           config.SessionOverConfig
+	Ledger        removal.LedgerStore
 	// deadline, when set, is the end of the pass: no run gets time past it.
-	deadline time.Time
+	Deadline time.Time
 	// branches reads the instance's branches for the mark's basis.
-	branches func(ctx context.Context, instance string) ([]removal.BasisBranch, error)
-	version  string
+	Branches func(ctx context.Context, instance string) ([]removal.BasisBranch, error)
+	Version  string
 }
 
 // newOverSeam builds the seam for a workspace whose [session.over] is cfg.
-func newOverSeam(workspaceRoot string, cfg config.SessionOverConfig, ledger removal.LedgerStore, env *removal.Env) *overSeam {
-	return &overSeam{
-		workspaceRoot: workspaceRoot,
-		cfg:           cfg,
-		ledger:        ledger,
-		branches:      env.ReadBranches,
-		version:       enginebase.Version(),
+func newOverSeam(workspaceRoot string, cfg config.SessionOverConfig, ledger removal.LedgerStore, env *removal.Env) *OverSeam {
+	return &OverSeam{
+		WorkspaceRoot: workspaceRoot,
+		Cfg:           cfg,
+		Ledger:        ledger,
+		Branches:      env.ReadBranches,
+		Version:       enginebase.Version(),
 	}
 }
 
@@ -111,9 +111,9 @@ func newOverSeam(workspaceRoot string, cfg config.SessionOverConfig, ledger remo
 // over, the mark it would write. It writes no mark and no ledger entry, and
 // removes any mark dated since the call began. The caller holds the
 // instance's lock.
-func (s *overSeam) ask(ctx context.Context, instancePath string, sessionIDs []string) overResult {
+func (s *OverSeam) Ask(ctx context.Context, instancePath string, sessionIDs []string) overResult {
 	r := s.question(ctx, instancePath, sessionIDs)
-	if r.Answer == overYes {
+	if r.Answer == OverYes {
 		s.buildMark(ctx, &r, instancePath, sessionIDs, removal.WriterOver)
 	}
 	s.cleanUp(&r, instancePath)
@@ -123,9 +123,9 @@ func (s *overSeam) ask(ctx context.Context, instancePath string, sessionIDs []st
 // act runs the command for the instance and, on over, writes the mark with
 // its ledger entry. After any other answer it removes a mark dated since
 // the call began. The caller holds the instance's lock.
-func (s *overSeam) act(ctx context.Context, instancePath string, sessionIDs []string) overResult {
+func (s *OverSeam) Act(ctx context.Context, instancePath string, sessionIDs []string) overResult {
 	r := s.question(ctx, instancePath, sessionIDs)
-	if r.Answer != overYes {
+	if r.Answer != OverYes {
 		s.cleanUp(&r, instancePath)
 		return r
 	}
@@ -134,7 +134,7 @@ func (s *overSeam) act(ctx context.Context, instancePath string, sessionIDs []st
 		s.cleanUp(&r, instancePath)
 		return r
 	}
-	if err := removal.WriteMark(s.ledger, instancePath, *r.Mark); err != nil {
+	if err := removal.WriteMark(s.Ledger, instancePath, *r.Mark); err != nil {
 		r.MarkErr = "the mark could not be written: " + err.Error()
 		s.cleanUp(&r, instancePath)
 		return r
@@ -145,17 +145,17 @@ func (s *overSeam) act(ctx context.Context, instancePath string, sessionIDs []st
 
 // buildMark fills r.Mark with the mark an over answer writes, reading the
 // instance's branches for its basis. It reports whether it could.
-func (s *overSeam) buildMark(ctx context.Context, r *overResult, instancePath string, sessionIDs []string, writer removal.LedgerWriter) bool {
-	if s.branches == nil {
+func (s *OverSeam) buildMark(ctx context.Context, r *overResult, instancePath string, sessionIDs []string, writer removal.LedgerWriter) bool {
+	if s.Branches == nil {
 		r.MarkErr = "the branches could not be read: git can't be run for this pass"
 		return false
 	}
-	branches, err := s.branches(ctx, instancePath)
+	branches, err := s.Branches(ctx, instancePath)
 	if err != nil {
 		r.MarkErr = "the branches could not be read: " + err.Error()
 		return false
 	}
-	m, err := removal.NewMark(instancePath, writer, s.version, validSessionIDs(sessionIDs), branches, time.Now())
+	m, err := removal.NewMark(instancePath, writer, s.Version, ValidSessionIDs(sessionIDs), branches, time.Now())
 	if err != nil {
 		r.MarkErr = "the mark could not be built: " + err.Error()
 		return false
@@ -165,20 +165,20 @@ func (s *overSeam) buildMark(ctx context.Context, r *overResult, instancePath st
 }
 
 // cleanUp removes a mark dated since the call began.
-func (s *overSeam) cleanUp(r *overResult, instancePath string) {
+func (s *OverSeam) cleanUp(r *overResult, instancePath string) {
 	if r.AskedAt.IsZero() {
 		return
 	}
-	removed, _ := removal.RemoveMarkWrittenSince(s.ledger, instancePath, r.AskedAt)
+	removed, _ := removal.RemoveMarkWrittenSince(s.Ledger, instancePath, r.AskedAt)
 	r.RemovedMark = removed
 }
 
 // question runs the command once, within its timeout capped by the pass's
 // deadline.
-func (s *overSeam) question(ctx context.Context, instancePath string, sessionIDs []string) overResult {
-	timeout := s.cfg.TimeoutDuration()
-	if !s.deadline.IsZero() {
-		left := time.Until(s.deadline)
+func (s *OverSeam) question(ctx context.Context, instancePath string, sessionIDs []string) overResult {
+	timeout := s.Cfg.TimeoutDuration()
+	if !s.Deadline.IsZero() {
+		left := time.Until(s.Deadline)
 		if left <= 0 {
 			return overResult{Exit: -1, Note: "the pass's time ran out before the over command could ask"}
 		}
@@ -189,24 +189,24 @@ func (s *overSeam) question(ctx context.Context, instancePath string, sessionIDs
 	if ctx.Err() != nil {
 		return overResult{Exit: -1, Note: "the pass's time ran out before the over command could ask"}
 	}
-	return s.exec(strings.TrimSpace(s.cfg.Command), timeout, instancePath, sessionIDs)
+	return s.exec(strings.TrimSpace(s.Cfg.Command), timeout, instancePath, sessionIDs)
 }
 
 // exec runs command under sh -c from the workspace root, in its own process
 // group, with stdin at /dev/null and the fixed environment. On the deadline
-// the group gets SIGTERM, then SIGKILL overKillWait later. Once the run is
+// the group gets SIGTERM, then SIGKILL OverKillWait later. Once the run is
 // over, anything left in the group is killed.
-func (s *overSeam) exec(command string, timeout time.Duration, instancePath string, sessionIDs []string) overResult {
+func (s *OverSeam) exec(command string, timeout time.Duration, instancePath string, sessionIDs []string) overResult {
 	r := overResult{Exit: -1, AskedAt: time.Now()}
-	out := &tailBuffer{max: maxRemovalGateOutputBytes}
-	cmd := exec.Command(onReapShell, "-c", command)
-	cmd.Dir = s.workspaceRoot
-	cmd.Env = overEnv(s.cfg.Env, instancePath, sessionIDs)
+	out := &TailBuffer{Max: maxRemovalGateOutputBytes}
+	cmd := exec.Command(OnReapShell, "-c", command)
+	cmd.Dir = s.WorkspaceRoot
+	cmd.Env = overEnv(s.Cfg.Env, instancePath, sessionIDs)
 	cmd.Stdout = out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = overKillWait
+	cmd.WaitDelay = OverKillWait
 	if err := cmd.Start(); err != nil {
-		r.Note = "the over command could not start: " + scrubGateText(err.Error(), maxOverReasonChars)
+		r.Note = "the over command could not start: " + ScrubGateText(err.Error(), MaxOverReasonChars)
 		return r
 	}
 	pgid := cmd.Process.Pid
@@ -224,7 +224,7 @@ func (s *overSeam) exec(command string, timeout time.Duration, instancePath stri
 		_ = syscall.Kill(-pgid, syscall.SIGTERM)
 		select {
 		case err = <-done:
-		case <-time.After(overKillWait):
+		case <-time.After(OverKillWait):
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
 			err = <-done
 		}
@@ -232,33 +232,33 @@ func (s *overSeam) exec(command string, timeout time.Duration, instancePath stri
 	// Whatever the command left running in its group goes with it.
 	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 
-	if line := lastLine(out.String()); line != "" {
-		r.Reason = scrubGateText(line, maxOverReasonChars)
+	if line := LastLine(out.String()); line != "" {
+		r.Reason = ScrubGateText(line, MaxOverReasonChars)
 	}
 	st := cmd.ProcessState
 	switch {
 	case timedOut:
 		r.Note = fmt.Sprintf("the over command timed out after %s", timeout)
 	case st == nil:
-		r.Note = "the over command could not be waited for: " + scrubGateText(fmt.Sprint(err), maxOverReasonChars)
+		r.Note = "the over command could not be waited for: " + ScrubGateText(fmt.Sprint(err), MaxOverReasonChars)
 	case !st.Exited():
 		r.Note = "the over command was killed by a signal"
 	default:
 		r.Exit = st.ExitCode()
 		switch r.Exit {
 		case 0:
-			r.Answer = overYes
+			r.Answer = OverYes
 		case 1:
-			r.Answer = overNo
+			r.Answer = OverNo
 		default:
 			r.Note = fmt.Sprintf("the over command exited with status %d", r.Exit)
 		}
 	}
-	if err != nil && !errors.Is(err, exec.ErrWaitDelay) && r.Answer != overUnknown {
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) && r.Answer != OverUnknown {
 		// An exit status came back, so the wait's error is the status.
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) {
-			r.Answer, r.Note = overUnknown, "the over command could not be waited for: "+scrubGateText(err.Error(), maxOverReasonChars)
+			r.Answer, r.Note = OverUnknown, "the over command could not be waited for: "+ScrubGateText(err.Error(), MaxOverReasonChars)
 		}
 	}
 	return r
@@ -284,7 +284,7 @@ func overEnv(declared []string, path string, sessionIDs []string) []string {
 		}
 	}
 	add("NIWA_REMOVE_PATH", path)
-	add("NIWA_SESSION_IDS", strings.Join(validSessionIDs(sessionIDs), " "))
+	add("NIWA_SESSION_IDS", strings.Join(ValidSessionIDs(sessionIDs), " "))
 	for _, name := range declared {
 		if v, ok := os.LookupEnv(name); ok {
 			add(name, v)
@@ -293,8 +293,8 @@ func overEnv(declared []string, path string, sessionIDs []string) []string {
 	return env
 }
 
-// validSessionIDs keeps the well-formed session ids of ids, in order.
-func validSessionIDs(ids []string) []string {
+// ValidSessionIDs keeps the well-formed session ids of ids, in order.
+func ValidSessionIDs(ids []string) []string {
 	out := []string{}
 	for _, id := range ids {
 		if workspace.ValidSessionID(id) {

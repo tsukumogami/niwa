@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -447,9 +448,9 @@ func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing
 				t.Fatalf("status = %q, want %q", out, wantStatus)
 			}
 
-			worktrees := newDestroyWorktrees(context.Background(), root, held, false)
-			_, destroyErr := judgeInstanceWork(context.Background(), io.Discard, verbDestroy, root, held, worktrees, nil, false)
-			worktrees.close()
+			worktrees := removalpass.NewDestroyWorktrees(context.Background(), root, held, false)
+			_, destroyErr := judgeInstanceWork(context.Background(), io.Discard, removalpass.VerbDestroy, root, held, worktrees, nil, false)
+			worktrees.Close()
 			if kept := destroyErr != nil; kept != tc.checkedOut {
 				t.Errorf("destroy keeps the instance = %v, want %v: %v", kept, tc.checkedOut, destroyErr)
 			}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewdraft"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -70,15 +71,15 @@ func checkReviewQuiet(ctx context.Context, root, jobsDir, instance string, rec w
 	}
 	act := recordJobActivity(jobsDir, rec)
 	cc := newClaudeCalls(root)
-	defer cc.close()
-	rows, err := listClaudeSessionsFunc(withClaudeCalls(ctx, cc))
+	defer cc.Close()
+	rows, err := removalpass.ListClaudeSessionsFunc(removalpass.WithClaudeCalls(ctx, cc))
 	if err != nil {
 		if watch.ClassifySessionActivity(act) == watch.ActivityDetachedIdle {
 			return nil
 		}
 		return cantTell("Claude Code's session list can't be read")
 	}
-	var row claudeSessionRow
+	var row removalpass.ClaudeSessionRow
 	if workspace.ValidSessionID(rec.SessionID) {
 		row, _ = findSessionRow(rows, rec.SessionID)
 	}
@@ -86,7 +87,7 @@ func checkReviewQuiet(ctx context.Context, root, jobsDir, instance string, rec w
 	if activity == activityIdle {
 		return nil
 	}
-	if row.running() {
+	if row.Running() {
 		switch activity {
 		case activityBusy:
 			return refuseReview(clidoc.ReasonDraftNotCurrent, "the session of %s is in the middle of a turn and may still be writing the draft; try again once it finishes", rec.Handle)
@@ -95,8 +96,8 @@ func checkReviewQuiet(ctx context.Context, root, jobsDir, instance string, rec w
 		}
 		return cantTell("it is running in a state niwa doesn't know")
 	}
-	for _, r := range sessionsRootedAtInstance(rows, instance, rec.SessionID) {
-		if r.running() {
+	for _, r := range removalpass.SessionsRootedAtInstance(rows, instance, rec.SessionID) {
+		if r.Running() {
 			return refuseReview(clidoc.ReasonDraftNotCurrent, "another session is running in the instance of %s and may change the draft; stop it, then try again", rec.Handle)
 		}
 	}

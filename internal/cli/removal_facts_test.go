@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -62,13 +63,13 @@ func TestSessionDeletedNeedsAPlainlyAbsentEntry(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			jobs := tc.setup(t, emptyJobsRoot(t))
-			if got := sessionDeleted(jobs, claude); got != tc.want {
+			if got := removalpass.SessionDeleted(jobs, claude); got != tc.want {
 				t.Errorf("deleted %v; want %v", got, tc.want)
 			}
 		})
 	}
 	// An empty agent field is Claude Code, the default.
-	if !sessionDeleted(emptyJobsRoot(t), sessionlist.Candidate{SessionID: factsSession}) {
+	if !removalpass.SessionDeleted(emptyJobsRoot(t), sessionlist.Candidate{SessionID: factsSession}) {
 		t.Error("a session with no agent recorded: not deleted; want deleted, as Claude")
 	}
 }
@@ -78,11 +79,11 @@ func TestSessionDeletedNeedsAPlainlyAbsentEntry(t *testing.T) {
 func TestSessionDeletedNeverForCodex(t *testing.T) {
 	jobs := emptyJobsRoot(t)
 	for _, a := range []string{"codex", "something-else"} {
-		if sessionDeleted(jobs, sessionlist.Candidate{SessionID: factsSession, Agent: a}) {
+		if removalpass.SessionDeleted(jobs, sessionlist.Candidate{SessionID: factsSession, Agent: a}) {
 			t.Errorf("agent %q: deleted; want never", a)
 		}
 	}
-	if sessionDeleted("", sessionlist.Candidate{SessionID: factsSession, Agent: "claude"}) {
+	if removalpass.SessionDeleted("", sessionlist.Candidate{SessionID: factsSession, Agent: "claude"}) {
 		t.Error("no jobs root: deleted; want not")
 	}
 }
@@ -92,14 +93,14 @@ func TestSessionDeletedNeverForCodex(t *testing.T) {
 // symlink or doesn't parse, never as a wait with no record behind it.
 func TestRemovalWaitReadsTheRecord(t *testing.T) {
 	root := t.TempDir()
-	if w := removalWait(sessionlist.Hold(root, factsSession)); w != (removalWaitZero) {
+	if w := removalpass.RemovalWait(sessionlist.Hold(root, factsSession)); w != (removalWaitZero) {
 		t.Errorf("no record: %+v; want none", w)
 	}
 	h, err := workspace.WriteHold(root, factsSession, "needs the release token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := removalWait(sessionlist.Hold(root, factsSession))
+	w := removalpass.RemovalWait(sessionlist.Hold(root, factsSession))
 	if !w.Present || w.Unreadable || w.Reason != "needs the release token" || !w.SetAt.Equal(h.SetAt.Truncate(time.Second)) {
 		t.Errorf("a record: %+v; want present with its reason and set time %v", w, h.SetAt)
 	}
@@ -108,7 +109,7 @@ func TestRemovalWaitReadsTheRecord(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if w := removalWait(sessionlist.Hold(root, factsSession)); !w.Unreadable || w.Present {
+	if w := removalpass.RemovalWait(sessionlist.Hold(root, factsSession)); !w.Unreadable || w.Present {
 		t.Errorf("a malformed record: %+v; want unreadable, not present", w)
 	}
 
@@ -122,24 +123,24 @@ func TestRemovalWaitReadsTheRecord(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	if w := removalWait(sessionlist.Hold(root, factsSession)); !w.Unreadable || w.Present {
+	if w := removalpass.RemovalWait(sessionlist.Hold(root, factsSession)); !w.Unreadable || w.Present {
 		t.Errorf("a symlinked record: %+v; want unreadable, not present", w)
 	}
 
-	if w := removalWait(&clidoc.HeldForPerson{Reason: "r", SetAt: "yesterday"}); !w.Present || !w.SetAt.IsZero() {
+	if w := removalpass.RemovalWait(&clidoc.HeldForPerson{Reason: "r", SetAt: "yesterday"}); !w.Present || !w.SetAt.IsZero() {
 		t.Errorf("a set time that doesn't parse: %+v; want present with no time", w)
 	}
 }
 
 // removalWaitZero is the wait of a session with no record.
-var removalWaitZero = removalWait(nil)
+var removalWaitZero = removalpass.RemovalWait(nil)
 
 // A mode record that is there but fails its read reaches the rule as
 // unreadable with no value, so it keeps rather than reading as no mode.
 func TestRemovalModeReadsAnUnreadableRecord(t *testing.T) {
 	root := t.TempDir()
 	c := sessionlist.Candidate{SessionID: factsSession, WorkspaceRoot: root}
-	if m := removalMode(sessionlist.ModeFact(root, c)); m.Unreadable || m.SetBy != "not-recorded" {
+	if m := removalpass.RemovalMode(sessionlist.ModeFact(root, c)); m.Unreadable || m.SetBy != "not-recorded" {
 		t.Errorf("no record and no launch record: %+v; want a readable mode nobody recorded", m)
 	}
 	path, err := workspace.SessionStatePath(root, factsSession)
@@ -152,7 +153,7 @@ func TestRemovalModeReadsAnUnreadableRecord(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if m := removalMode(sessionlist.ModeFact(root, c)); !m.Unreadable || m.Value != "" {
+	if m := removalpass.RemovalMode(sessionlist.ModeFact(root, c)); !m.Unreadable || m.Value != "" {
 		t.Errorf("a malformed record: %+v; want unreadable with no value", m)
 	}
 
@@ -166,7 +167,7 @@ func TestRemovalModeReadsAnUnreadableRecord(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	if m := removalMode(sessionlist.ModeFact(root, c)); !m.Unreadable || m.Value != "" {
+	if m := removalpass.RemovalMode(sessionlist.ModeFact(root, c)); !m.Unreadable || m.Value != "" {
 		t.Errorf("a symlinked record: %+v; want unreadable with no value", m)
 	}
 }
@@ -183,10 +184,10 @@ func TestCodexSessionWithNoRolloutKeepsForItsWait(t *testing.T) {
 	now := time.Now()
 	facts := removal.SessionFacts{
 		ID:       c.SessionID,
-		Deleted:  sessionDeleted(t.TempDir(), c),
-		Mode:     removalMode(sessionlist.ModeFact(root, c)),
-		Wait:     removalWait(sessionlist.Hold(root, c.SessionID)),
-		Activity: removalActivity(sessionlist.Activity(c, now)),
+		Deleted:  removalpass.SessionDeleted(t.TempDir(), c),
+		Mode:     removalpass.RemovalMode(sessionlist.ModeFact(root, c)),
+		Wait:     removalpass.RemovalWait(sessionlist.Hold(root, c.SessionID)),
+		Activity: removalpass.RemovalActivity(sessionlist.Activity(c, now)),
 	}
 	if facts.Deleted || !facts.Wait.Present || !facts.Activity.IsZero() {
 		t.Fatalf("facts %+v; want not deleted, a wait, no activity", facts)
@@ -202,7 +203,7 @@ func TestCodexSessionWithNoRolloutKeepsForItsWait(t *testing.T) {
 // unknown are zero, so they never keep.
 func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 	at := time.Date(2026, 12, 19, 8, 30, 0, 0, time.UTC)
-	if got := removalActivity(clidoc.Activity{State: clidoc.ActivityAt, At: at.Format(time.RFC3339)}); !got.Equal(at) {
+	if got := removalpass.RemovalActivity(clidoc.Activity{State: clidoc.ActivityAt, At: at.Format(time.RFC3339)}); !got.Equal(at) {
 		t.Errorf("at: %v; want %v", got, at)
 	}
 	for _, a := range []clidoc.Activity{
@@ -213,7 +214,7 @@ func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 		{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAmbiguousClaim},
 		{State: clidoc.ActivityAt, At: "not a time"},
 	} {
-		if got := removalActivity(a); !got.IsZero() {
+		if got := removalpass.RemovalActivity(a); !got.IsZero() {
 			t.Errorf("%+v: %v; want zero", a, got)
 		}
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"testing"
 )
 
@@ -13,8 +14,8 @@ func TestOnReap_OutputIsLabelledWithItsSession(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	appendOnReapConfig(t, root, `command = "printf 'closed=1\\nsecond line\\n'; printf 'no newline'"`)
 	var buf bytes.Buffer
-	step := newOnReapStep(root, &buf)
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapSucceeded {
+	step := removalpass.NewOnReapStep(root, &buf)
+	if step.Run(removalpass.RemovedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != removalpass.OnReapSucceeded {
 		t.Fatalf("the run failed: %q", buf.String())
 	}
 	label := "niwa: on-reap for session " + reapDeadSessionID + ": "

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -66,7 +67,7 @@ type workerObservation struct {
 	// Listed is whether Claude Code lists the session, and Row its row when
 	// it does.
 	Listed bool
-	Row    claudeSessionRow
+	Row    removalpass.ClaudeSessionRow
 	// SharedShortID is whether Claude Code lists the mapped short id for a
 	// session other than this one, so a verb taking that id could reach
 	// another session.
@@ -94,14 +95,14 @@ type workerObservation struct {
 	// listing, over a job state that still reads working (niwa#1136).
 	EndedWorking bool
 	// Strays are the other sessions rooted at the instance.
-	Strays []claudeSessionRow
+	Strays []removalpass.ClaudeSessionRow
 }
 
 // observeWorker reads what rows and js say about the session m names. m's
 // SessionID and Handle name the session and its short id, and its
 // InstancePath, which must be one niwa derived, is where stray sessions are
 // looked for. It refuses nothing and names no verb.
-func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.SessionMapping) workerObservation {
+func observeWorker(rows []removalpass.ClaudeSessionRow, js jobStateRead, m workspace.SessionMapping) workerObservation {
 	var obs workerObservation
 	for _, x := range rows {
 		if x.ID == m.Handle && x.SessionID != m.SessionID {
@@ -111,7 +112,7 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 	}
 	obs.Row, obs.Listed = findSessionRow(rows, m.SessionID)
 	obs.ShortIDMatches = obs.Listed && obs.Row.ID == m.Handle
-	obs.LiveProcess = obs.Listed && obs.Row.running()
+	obs.LiveProcess = obs.Listed && obs.Row.Running()
 
 	switch {
 	case js.Err == nil:
@@ -128,7 +129,7 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 		obs.JobStateErr = js.Err
 	}
 
-	obs.Strays = sessionsRootedAtInstance(rows, m.InstancePath, m.SessionID)
+	obs.Strays = removalpass.SessionsRootedAtInstance(rows, m.InstancePath, m.SessionID)
 	return obs
 }
 
@@ -148,7 +149,7 @@ func observeWorker(rows []claudeSessionRow, js jobStateRead, m workspace.Session
 // the turn otherwise over (EndedWorking), when the row itself reads idle and
 // its process is running. Both have to say so. An empty status, a row with no
 // pid and a pid with no process behind it each leave the session busy.
-func activityOf(row claudeSessionRow, act watch.JobActivity) workerActivity {
+func activityOf(row removalpass.ClaudeSessionRow, act watch.JobActivity) workerActivity {
 	status := row.Status
 	if act.AwaitingInput || status == "waiting" {
 		return activityAwaitingInput
@@ -179,7 +180,7 @@ type sessionRows struct {
 	ctx  context.Context
 	root string // the workspace root, whose scratch the listing runs from
 	read bool
-	rows []claudeSessionRow
+	rows []removalpass.ClaudeSessionRow
 }
 
 func newSessionRows(ctx context.Context, root string) *sessionRows {
@@ -188,15 +189,15 @@ func newSessionRows(ctx context.Context, root string) *sessionRows {
 
 // row is sessionID's row, or the zero row when it isn't listed, the listing
 // can't be read or s is nil.
-func (s *sessionRows) row(sessionID string) claudeSessionRow {
+func (s *sessionRows) row(sessionID string) removalpass.ClaudeSessionRow {
 	if s == nil {
-		return claudeSessionRow{}
+		return removalpass.ClaudeSessionRow{}
 	}
 	if !s.read {
 		s.read = true
 		cc := newClaudeCalls(s.root)
-		defer cc.close()
-		if rows, err := listClaudeSessionsFunc(withClaudeCalls(s.ctx, cc)); err == nil {
+		defer cc.Close()
+		if rows, err := removalpass.ListClaudeSessionsFunc(removalpass.WithClaudeCalls(s.ctx, cc)); err == nil {
 			s.rows = rows
 		}
 	}
@@ -208,7 +209,7 @@ func (s *sessionRows) row(sessionID string) claudeSessionRow {
 // job state the classifier reads that way needs no listing, as before. One
 // that reads working with the turn over is settled by activityOf over the row
 // rowOf returns; rowOf isn't called otherwise.
-func reviewSessionIdle(act watch.JobActivity, rowOf func() claudeSessionRow) bool {
+func reviewSessionIdle(act watch.JobActivity, rowOf func() removalpass.ClaudeSessionRow) bool {
 	if watch.ClassifySessionActivity(act) == watch.ActivityDetachedIdle {
 		return true
 	}
@@ -228,7 +229,7 @@ const (
 // shows no pid and no status (settled), is gone or listed under another short
 // id (gone), or bound passes or ctx ends (timed out). A listing that fails is
 // polled again. It sleeps poll between listings.
-func waitSessionStopped(ctx context.Context, list func(context.Context) ([]claudeSessionRow, error), sessionID, shortID string, bound, poll time.Duration) waitResult {
+func waitSessionStopped(ctx context.Context, list func(context.Context) ([]removalpass.ClaudeSessionRow, error), sessionID, shortID string, bound, poll time.Duration) waitResult {
 	deadline := time.Now().Add(bound)
 	for {
 		if rows, err := list(ctx); err == nil {
@@ -236,7 +237,7 @@ func waitSessionStopped(ctx context.Context, list func(context.Context) ([]claud
 			if !ok || row.ID != shortID {
 				return waitGone
 			}
-			if !row.running() {
+			if !row.Running() {
 				return waitSettled
 			}
 		}

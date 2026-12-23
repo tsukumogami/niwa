@@ -161,7 +161,7 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 			facts.Mode = observe.Fact[string]{Value: mode.Mode, OK: true}
 		}
 		var dialog *actDialog
-		if !req.Finish && g.needsConnected(m.WorkspaceRoot) {
+		if !req.Finish && g.NeedsConnected(m.WorkspaceRoot) {
 			dialog = newActDialog(g, m, s.View, req)
 		}
 		if err := observeFactsRefusal(facts, req.Class, time.Now(), dialog); err != nil {

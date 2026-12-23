@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 )
 
@@ -159,7 +160,7 @@ func keptClearCommand(ctx context.Context, out io.Writer, jsonOut, due bool, nam
 		return keptClearRefuse(clidoc.ReasonInsideInstance, "cannot clear the kept set from inside an instance of the workspace; run it from a shell outside them (%s); nothing was removed", why)
 	}
 	cfg, _ := sessionlist.LoadWorkspaceConfig(root)
-	ks := workspaceKeptSet(root, cfg, "kept clear")
+	ks := removalpass.WorkspaceKeptSet(root, cfg, "kept clear")
 	now := keptClearNow()
 
 	var res removal.KeptExpiry

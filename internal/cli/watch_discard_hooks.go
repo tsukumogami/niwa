@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // sessionHookWait bounds how long discard waits for the review session's own
@@ -44,7 +45,7 @@ func waitSessionProcesses(ctx context.Context, env *removal.Env, instance string
 	start := time.Now()
 	deadline := start.Add(sessionHookWait)
 	for {
-		l := listProcessesFunc(ctx, env)
+		l := removalpass.ListProcessesFunc(ctx, env)
 		if l == nil || l.Err != nil {
 			return nil
 		}
@@ -111,7 +112,7 @@ func resolvedOr(p string) string {
 // review, with the process environment the removal rule takes its own
 // listing through, printing a line for each process it didn't wait out.
 func (d *discarder) waitDiscardedSessionHooks(label, handle, instance string, ids []string) {
-	env := newRemovalEnv(d.root, enginebase.HomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(d.root, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	for _, note := range waitSessionProcesses(d.ctx, env, instance, ids) {
 		fmt.Fprintf(d.out, "niwa watch: %s (handle %s): %s\n", label, handle, note)

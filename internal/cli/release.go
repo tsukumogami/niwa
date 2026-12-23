@@ -24,6 +24,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -166,7 +167,7 @@ func releaseUsage(format string, args ...any) error {
 // releaseDocEntry is rel as a release document lists it, in the shape of a
 // released entry, and false when a value doesn't pass clidoc.Clean.
 func releaseDocEntry(rel release.Release) (clidoc.Released, bool) {
-	docs := releasedDocs([]release.Release{rel})
+	docs := removalpass.ReleasedDocs([]release.Release{rel})
 	if len(docs) != 1 {
 		return clidoc.Released{}, false
 	}
@@ -390,7 +391,7 @@ var releaseForge = func(token func() string) release.Forge {
 
 // githubReleaseForge answers the proof check from the GitHub API. removal
 // is set for the worktree branch proof a destroy makes, which asks
-// GitHub's own API (removalGitHubClient); release add, run by a person,
+// GitHub's own API (removalpass.RemovalGitHubClient); release add, run by a person,
 // keeps NIWA_GITHUB_API_URL and records it on the release.
 type githubReleaseForge struct {
 	token   func() string
@@ -401,7 +402,7 @@ type githubReleaseForge struct {
 func (f *githubReleaseForge) api() *github.APIClient {
 	if f.client == nil {
 		if f.removal {
-			f.client = removalGitHubClient(f.token())
+			f.client = removalpass.RemovalGitHubClient(f.token())
 		} else {
 			f.client = github.NewAPIClient(f.token())
 		}
@@ -598,7 +599,7 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 	}
 
 	home := enginebase.HomeDir()
-	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 	defer env.Close()
 	commit, err := releaseItemCommit(ctx, env, dir, instance, item)
 	if err != nil {
@@ -612,7 +613,7 @@ func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 	if err != nil {
 		return releaseRefuse(instance, releaseUnchecked, "the workspace configuration can't be read, so the repository's forge isn't known: %v", err)
 	}
-	cloneURL, _ := cloneURLsFromConfig(cfg)(path.Base(item.Repo))
+	cloneURL, _ := removalpass.CloneURLsFromConfig(cfg)(path.Base(item.Repo))
 
 	forge := releaseForge(func() string { return env.GitHubToken(ctx) })
 	rel, err := releaseCheckAndPut(ctx, releaseCheck{
@@ -787,7 +788,7 @@ func releaseList(cmd *cobra.Command, args []string, jsonOut bool) error {
 	}
 	// The tips are read as release add reads them. The forge isn't asked
 	// anything, so no token is resolved.
-	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(root, home, os.Getenv("PATH"))
 	defer env.Close()
 	branches, err := env.ReadBranches(ctx, dir)
 	if err != nil {

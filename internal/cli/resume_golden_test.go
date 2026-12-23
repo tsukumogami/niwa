@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -211,7 +212,7 @@ func resumeGoldenCases() []resumeGoldenCase {
 		{
 			name: "running-session",
 			before: func(_ *testing.T, f *resumeFixture) {
-				f.sessions = []claudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, PID: 4242}}
+				f.sessions = []removalpass.ClaudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, PID: 4242}}
 			},
 		},
 		{
@@ -219,7 +220,7 @@ func resumeGoldenCases() []resumeGoldenCase {
 			// an instance that is there.
 			name: "job-entry-listed", present: true,
 			before: func(_ *testing.T, f *resumeFixture) {
-				f.sessions = []claudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
+				f.sessions = []removalpass.ClaudeSessionRow{{ID: retaskTestShort, SessionID: resumeTestSessionID, Cwd: f.instancePath()}}
 			},
 		},
 		{

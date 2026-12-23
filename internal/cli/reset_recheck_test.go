@@ -18,6 +18,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -138,9 +139,9 @@ func startProcessAs(t *testing.T, exe, argv0, dir string) (pid int, end func()) 
 		}
 	}
 	t.Cleanup(end)
-	prev := listProcessesFunc
-	t.Cleanup(func() { listProcessesFunc = prev })
-	listProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
+	prev := removalpass.ListProcessesFunc
+	t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
+	removalpass.ListProcessesFunc = func(ctx context.Context, env *removal.Env) *removal.Listing {
 		l := prev(ctx, env)
 		var own []removal.Process
 		for _, p := range l.Procs {
@@ -250,12 +251,12 @@ func TestReset_ASearchToolRunFromTheClaudeBinaryDoesNotKeepTheInstance(t *testin
 			exe := filepath.Join(t.TempDir(), "claude", "versions", "2.1.347")
 			copyExecutable(t, self, exe)
 
-			listing := listProcessesFunc
+			listing := removalpass.ListProcessesFunc
 			// The same binary under its own name is the session's.
 			pid, end := startProcessAs(t, exe, "claude", held)
 			f.assertForcedKeeps(t, fmt.Sprintf("pid %d", pid))
 			end()
-			listProcessesFunc = listing
+			removalpass.ListProcessesFunc = listing
 
 			startProcessAs(t, exe, "ugrep", held)
 			assertResetDeletes(t, f.root, "held")
@@ -287,13 +288,13 @@ func TestReset_AProcessListingThatFailsKeepsTheInstance(t *testing.T) {
 			f := newResetStop(t)
 			f.stopped = true
 			resetForce = forced
-			prev := listProcessesFunc
-			t.Cleanup(func() { listProcessesFunc = prev })
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			prev := removalpass.ListProcessesFunc
+			t.Cleanup(func() { removalpass.ListProcessesFunc = prev })
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Err: errors.New("lsof failed")}
 			}
 			f.assertForcedKeeps(t, "lsof failed")
-			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &removal.Listing{} }
+			removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &removal.Listing{} }
 			assertResetDeletes(t, f.root, "held")
 		})
 	}
@@ -308,9 +309,9 @@ func TestReset_AProcessThatStartsAfterTheCheckKeepsTheInstance(t *testing.T) {
 	held := filepath.Join(f.root, "held")
 	var pid int
 	end := func() {}
-	prev := atFlipFunc
-	t.Cleanup(func() { atFlipFunc = prev })
-	atFlipFunc = func(dir string) {
+	prev := removalpass.AtFlipFunc
+	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
+	removalpass.AtFlipFunc = func(dir string) {
 		if pid == 0 && filepath.Base(dir) == "held" {
 			pid, end = startClaudeProcess(t, held)
 		}
@@ -356,9 +357,9 @@ func TestReset_AProcessThatCommitsAndExitsAfterTheCheckKeepsTheInstance(t *testi
 		pid, end = startClaudeProcess(t, held)
 		return nil
 	})
-	prev := atFlipFunc
-	t.Cleanup(func() { atFlipFunc = prev })
-	atFlipFunc = func(dir string) {
+	prev := removalpass.AtFlipFunc
+	t.Cleanup(func() { removalpass.AtFlipFunc = prev })
+	removalpass.AtFlipFunc = func(dir string) {
 		commitUnpushed(t, filepath.Join(held, wtRel))
 		end()
 	}
@@ -370,7 +371,7 @@ func TestReset_AProcessThatCommitsAndExitsAfterTheCheckKeepsTheInstance(t *testi
 		t.Errorf("err = %v, want it to name pid %d", err, pid)
 	}
 	end()
-	atFlipFunc = prev
+	removalpass.AtFlipFunc = prev
 	duringRefresh(t, func() error { return nil })
 	// The same command resets it once the process is gone.
 	assertResetDeletes(t, f.root, "held")

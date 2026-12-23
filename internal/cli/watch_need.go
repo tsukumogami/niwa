@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -68,7 +69,7 @@ func defaultReviewNeedKoto(_ context.Context, root string) (watch.KotoRunner, st
 // the reap key the review was launched with, or its session id for a record
 // written before the key was kept.
 func reviewNeedReapKey(rec watch.StagedRecord) string {
-	if validReapKey(rec.ReapKey) {
+	if removalpass.ValidReapKey(rec.ReapKey) {
 		return rec.ReapKey
 	}
 	return rec.SessionID

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A record damaged during a pass, after the re-read under the instance's lock,
@@ -17,24 +18,28 @@ import (
 func TestDamagedRecord_StopsEachReadAfterTheReread(t *testing.T) {
 	reads := []struct {
 		name string
-		why  func(a *passActor, u passUnit) keepWhy
+		why  func(a *removalpass.PassActor, u removalpass.PassUnit) removalpass.KeepWhy
 	}{
-		{"the session step", func(a *passActor, u passUnit) keepWhy { return a.sessionStep(u) }},
-		{"the last check", func(a *passActor, u passUnit) keepWhy { return a.lastSessionCheck(u) }},
-		{"a marked unit's session step", func(a *passActor, u passUnit) keepWhy {
-			_, why := a.markedSessions(u)
+		{"the session step", func(a *removalpass.PassActor, u removalpass.PassUnit) removalpass.KeepWhy { return a.SessionStep(u) }},
+		{"the last check", func(a *removalpass.PassActor, u removalpass.PassUnit) removalpass.KeepWhy {
+			return a.LastSessionCheck(u)
+		}},
+		{"a marked unit's session step", func(a *removalpass.PassActor, u removalpass.PassUnit) removalpass.KeepWhy {
+			_, why := a.MarkedSessions(u)
 			return why
 		}},
-		{"a marked unit's last check", func(a *passActor, u passUnit) keepWhy { return a.lastMarkedSessionCheck(u, nil) }},
+		{"a marked unit's last check", func(a *removalpass.PassActor, u removalpass.PassUnit) removalpass.KeepWhy {
+			return a.LastMarkedSessionCheck(u, nil)
+		}},
 	}
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		f := newMarkedPass(t, 0, true)
 		free := addFreeInstance(t, f.root, "test-ws-free")
 		f.fake.rows = nil
-		ask := func(read func(*passActor, passUnit) keepWhy, inst string) keepWhy {
-			var u passUnit
+		ask := func(read func(*removalpass.PassActor, removalpass.PassUnit) removalpass.KeepWhy, inst string) removalpass.KeepWhy {
+			var u removalpass.PassUnit
 			u.InstancePath = inst
-			return read(&passActor{ctx: context.Background(), root: f.root, jobsDir: f.jobsDir, sessions: &passSessions{}}, u)
+			return read(&removalpass.PassActor{Ctx: context.Background(), Root: f.root, JobsDir: f.jobsDir, Sessions: &removalpass.PassSessions{}}, u)
 		}
 		for _, r := range reads {
 			if why := ask(r.why, f.inst); why.Reason != "" {
@@ -62,7 +67,7 @@ func TestDamagedRecord_TheReapLineNamesTheFile(t *testing.T) {
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		f := newMarkedPass(t, 0, true)
 		inst := addFreeInstance(t, f.root, dispInstOld)
-		writeDispatchMarkerAt(t, inst, time.Now().Add(-2*dispatchBackstopTTL))
+		writeDispatchMarkerAt(t, inst, time.Now().Add(-2*removalpass.DispatchBackstopTTL))
 		damage(f.root, otherMappedID)
 		damage(f.root, passSessionID)
 

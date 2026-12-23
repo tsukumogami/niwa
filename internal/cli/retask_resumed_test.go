@@ -13,6 +13,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -26,13 +27,13 @@ import (
 const retaskResumedSID = "33333333-3333-4333-8333-333333333333"
 
 // resumedRetaskSetup makes the fixture's worker one its agent resumed under
-// retaskResumedSID, and points the agent record root resumedTie reads at the
+// retaskResumedSID, and points the agent record root removalpass.ResumedTie reads at the
 // fixture's home, where the stub keeps its job entries.
 func resumedRetaskSetup(t *testing.T) func(*retaskFixture, *retaskSetup) {
 	return func(rf *retaskFixture, s *retaskSetup) {
-		prev := callerRecordsHome
-		callerRecordsHome = func() string { return rf.home }
-		t.Cleanup(func() { callerRecordsHome = prev })
+		prev := removalpass.CallerRecordsHome
+		removalpass.CallerRecordsHome = func() string { return rf.home }
+		t.Cleanup(func() { removalpass.CallerRecordsHome = prev })
 		s.Session.SessionID = retaskResumedSID
 		s.Session.StartedAs = resumeTestSessionID
 		rf.writeTranscript(t, retaskResumedSID)
@@ -138,9 +139,9 @@ func TestRetaskResumedWorkerByRunningID(t *testing.T) {
 // unknown-target, as it was.
 func TestRetaskBareIDStaysUnknown(t *testing.T) {
 	rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
-		prev := callerRecordsHome
-		callerRecordsHome = func() string { return rf.home }
-		t.Cleanup(func() { callerRecordsHome = prev })
+		prev := removalpass.CallerRecordsHome
+		removalpass.CallerRecordsHome = func() string { return rf.home }
+		t.Cleanup(func() { removalpass.CallerRecordsHome = prev })
 	})
 	_, _, err := rf.run(t, retaskResumedSID, retaskTestPrompt)
 	assertRefusal(t, err, retaskResumedSID, retaskUnknownTarget)
@@ -224,9 +225,9 @@ func TestRetaskResumedTieGuards(t *testing.T) {
 // before.
 func TestRetaskResumeIDSameAsSessionID(t *testing.T) {
 	rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
-		prev := callerRecordsHome
-		callerRecordsHome = func() string { return rf.home }
-		t.Cleanup(func() { callerRecordsHome = prev })
+		prev := removalpass.CallerRecordsHome
+		removalpass.CallerRecordsHome = func() string { return rf.home }
+		t.Cleanup(func() { removalpass.CallerRecordsHome = prev })
 	})
 	rf.editJobState(t, func(doc map[string]any) { doc["resumeSessionId"] = resumeTestSessionID })
 	if _, stderr, err := rf.run(t, retaskTestShort, retaskTestPrompt); err != nil {

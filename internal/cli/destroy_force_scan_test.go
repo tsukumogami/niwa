@@ -11,6 +11,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa destroy --force is the route that always removes an instance its owner
@@ -124,9 +125,9 @@ exec '%s' "$@"
 func TestRunDestroy_ForceGivesUpOnAScanWhoseGitHangs(t *testing.T) {
 	root, home, _ := forcedScanFixture(t)
 	hangStatusGitWrapper(t)
-	prevScan, prevPass := destroyForceScanDeadline, passDeadline
-	destroyForceScanDeadline, passDeadline = time.Second, time.Second
-	t.Cleanup(func() { destroyForceScanDeadline, passDeadline = prevScan, prevPass })
+	prevScan, prevPass := removalpass.DestroyForceScanDeadline, removalpass.PassDeadline
+	removalpass.DestroyForceScanDeadline, removalpass.PassDeadline = time.Second, time.Second
+	t.Cleanup(func() { removalpass.DestroyForceScanDeadline, removalpass.PassDeadline = prevScan, prevPass })
 	stderr := quietDestroyCmd()
 	setDestroyFlags(t, true, false, "")
 

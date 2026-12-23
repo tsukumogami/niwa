@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // decodeDoc decodes out as one JSON document into v, failing the test when
@@ -167,15 +168,15 @@ func TestReleaseLogDocumentNamesWhoReleasedEachItem(t *testing.T) {
 // exit code.
 func TestRemovalRecordUnwrittenIsItsOwnReason(t *testing.T) {
 	for _, err := range []error{
-		&releaseRefusal{Verb: "destroy", Target: "inst", Word: removalRecordUnwritten, Detail: "disk full"},
-		&goneKeepRefusal{err: &sessionattach.ExitCodeError{Code: 1}, word: removalRecordUnwritten},
+		&releaseRefusal{Verb: "destroy", Target: "inst", Word: removalpass.RemovalRecordUnwritten, Detail: "disk full"},
+		&goneKeepRefusal{err: &sessionattach.ExitCodeError{Code: 1}, word: removalpass.RemovalRecordUnwritten},
 	} {
 		if reason, _ := refusalReasonAndDetail(err); reason != clidoc.ReasonRemovalRecordUnwritten {
 			t.Errorf("reason of %T = %q; want %s", err, reason, clidoc.ReasonRemovalRecordUnwritten)
 		}
 	}
 	var ece *sessionattach.ExitCodeError
-	if !errors.As(&goneKeepRefusal{err: &sessionattach.ExitCodeError{Code: 1}, word: removalRecordUnwritten}, &ece) || ece.Code != 1 {
+	if !errors.As(&goneKeepRefusal{err: &sessionattach.ExitCodeError{Code: 1}, word: removalpass.RemovalRecordUnwritten}, &ece) || ece.Code != 1 {
 		t.Error("the worktree destroy keep lost its exit code")
 	}
 }
@@ -189,11 +190,11 @@ func TestVerdictsAndRetireListWhatAReleaseLetGo(t *testing.T) {
 		Commit: stubItemCommit, Proof: "https://github.com/o/app/pull/7", Checked: true,
 	}
 	var b bytes.Buffer
-	vs := []unitVerdict{
+	vs := []removalpass.UnitVerdict{
 		{Name: "reached", Reached: true, Verdict: removal.Verdict{Kind: removal.Reap, Released: []release.Release{rel}}},
 		{Name: "unreached", Verdict: removal.Verdict{Released: []release.Release{rel}}},
 	}
-	if err := printVerdictsJSON(&b, vs); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&b, vs); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
@@ -208,11 +209,11 @@ func TestVerdictsAndRetireListWhatAReleaseLetGo(t *testing.T) {
 		t.Fatalf("verdicts = %s", b.String())
 	}
 
-	removed := retireDocument(clidoc.Session{}, retireResult{Removed: true, Outcome: unitOutcome{Released: []release.Release{rel}}}, time.Now())
+	removed := retireDocument(clidoc.Session{}, retireResult{Removed: true, Outcome: removalpass.UnitOutcome{Released: []release.Release{rel}}}, time.Now())
 	if len(removed.Released) != 1 || removed.Released[0].Check != "checked" {
 		t.Fatalf("removed retire released = %+v", removed.Released)
 	}
-	kept := retireDocument(clidoc.Session{}, retireResult{Outcome: unitOutcome{Released: []release.Release{rel}}}, time.Now())
+	kept := retireDocument(clidoc.Session{}, retireResult{Outcome: removalpass.UnitOutcome{Released: []release.Release{rel}}}, time.Now())
 	if kept.Released != nil {
 		t.Fatalf("kept retire released = %+v", kept.Released)
 	}

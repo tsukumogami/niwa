@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -513,13 +514,13 @@ func TestDestroyRoot_UnderWorkspaceReleasesLetAnInstanceGo(t *testing.T) {
 	t.Run("a removal record that can't be written keeps the workspace", func(t *testing.T) {
 		root, _, tips := setup(t, "feature")
 		releaseBranch(t, root, "feature", tips["feature"])
-		prev := writeRemovalRecordFunc
-		writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-		t.Cleanup(func() { writeRemovalRecordFunc = prev })
+		prev := removalpass.WriteRemovalRecordFunc
+		removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+		t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 		err, _ := runWorkspaceDestroy(t, root)
 		var rr refusalReasoner
-		if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
-			t.Fatalf("destroy --workspace = %v; want %s", err, removalRecordUnwritten)
+		if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten {
+			t.Fatalf("destroy --workspace = %v; want %s", err, removalpass.RemovalRecordUnwritten)
 		}
 		assertInstancesExist(t, root, "alpha")
 	})

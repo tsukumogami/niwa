@@ -12,6 +12,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -72,9 +73,9 @@ func TestVerdictsDocumentCarriesForgeItems(t *testing.T) {
 			{Kind: workspace.LossUnverified, Branch: "unknown-pr", Detail: "the forge couldn't be asked"},
 		},
 	}}}
-	u := unitVerdict{Name: "test-ws-kept", Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: questionItems(scan, nil)}}
+	u := removalpass.UnitVerdict{Name: "test-ws-kept", Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: removalpass.QuestionItems(scan, nil)}}
 	var out bytes.Buffer
-	if err := printVerdictsJSON(&out, []unitVerdict{u}); err != nil {
+	if err := removalpass.PrintVerdictsJSON(&out, []removalpass.UnitVerdict{u}); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {

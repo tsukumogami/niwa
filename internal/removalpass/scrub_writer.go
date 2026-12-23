@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"bytes"
@@ -11,18 +11,18 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
-// maxScrubLineBytes bounds how much of one line a scrubLineWriter keeps once
+// MaxScrubLineBytes bounds how much of one line a ScrubLineWriter keeps once
 // the line is scrubbed. The line is cut to its limit when it is printed
 // anyway, so the rest of a longer line is dropped.
-const maxScrubLineBytes = 4096
+const MaxScrubLineBytes = 4096
 
-// scrubLineSlack is how far past maxScrubLineBytes a scrubLineWriter holds a
-// line as written, so a token that crosses maxScrubLineBytes is scrubbed
+// ScrubLineSlack is how far past MaxScrubLineBytes a ScrubLineWriter holds a
+// line as written, so a token that crosses MaxScrubLineBytes is scrubbed
 // whole before the line is cut there. Together they bound what one line
 // costs in memory.
-const scrubLineSlack = maxScrubLineBytes
+const ScrubLineSlack = MaxScrubLineBytes
 
-// scrubLineWriter passes what is written to it on to w a line at a time,
+// ScrubLineWriter passes what is written to it on to w a line at a time,
 // each line through removal.ScrubEvidence and cut to max characters. It is
 // for output niwa hands on rather than writes itself (the on-reap command's
 // standard output, the warnings a teardown reports), which can carry
@@ -31,7 +31,7 @@ const scrubLineSlack = maxScrubLineBytes
 // Like ScrubEvidence it scrubs before it cuts: cutting a line first could
 // leave the front of a token that crosses the cut, too short for any pattern
 // to know it.
-type scrubLineWriter struct {
+type ScrubLineWriter struct {
 	mu  sync.Mutex
 	w   io.Writer
 	max int
@@ -41,7 +41,7 @@ type scrubLineWriter struct {
 	prefix string
 	buf    []byte
 	// full is set once the line passed what the writer holds: buf is then
-	// the line scrubbed and cut to maxScrubLineBytes, and the rest of the
+	// the line scrubbed and cut to MaxScrubLineBytes, and the rest of the
 	// line is dropped until its newline.
 	full bool
 	// redact, when set, runs on a line's raw text before anything else
@@ -51,13 +51,13 @@ type scrubLineWriter struct {
 	redact func(string) string
 }
 
-func newScrubLineWriter(w io.Writer, max int) *scrubLineWriter {
-	return &scrubLineWriter{w: w, max: max}
+func NewScrubLineWriter(w io.Writer, max int) *ScrubLineWriter {
+	return &ScrubLineWriter{w: w, max: max}
 }
 
 // Write takes p whole, printing each line it ends. It always reports p as
 // written, so a command writing into it never sees a short write.
-func (s *scrubLineWriter) Write(p []byte) (int, error) {
+func (s *ScrubLineWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := len(p)
@@ -78,7 +78,7 @@ func (s *scrubLineWriter) Write(p []byte) (int, error) {
 }
 
 // Flush prints the line held so far, if any.
-func (s *scrubLineWriter) Flush() error {
+func (s *ScrubLineWriter) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.buf) == 0 && !s.full {
@@ -88,14 +88,14 @@ func (s *scrubLineWriter) Flush() error {
 }
 
 // hold keeps p as part of the current line, as written, up to
-// maxScrubLineBytes plus scrubLineSlack. When the line goes past that, the
+// MaxScrubLineBytes plus ScrubLineSlack. When the line goes past that, the
 // held text is scrubbed and then cut (see settle), and the rest of the line
 // is dropped.
-func (s *scrubLineWriter) hold(p []byte) {
+func (s *ScrubLineWriter) hold(p []byte) {
 	if s.full {
 		return
 	}
-	room := maxScrubLineBytes + scrubLineSlack - len(s.buf)
+	room := MaxScrubLineBytes + ScrubLineSlack - len(s.buf)
 	if len(p) <= room {
 		s.buf = append(s.buf, p...)
 		return
@@ -105,7 +105,7 @@ func (s *scrubLineWriter) hold(p []byte) {
 }
 
 // settle scrubs the held text of a line that goes on past what the writer
-// holds, then cuts the scrubbed result to maxScrubLineBytes.
+// holds, then cuts the scrubbed result to MaxScrubLineBytes.
 //
 // The held text ends where the writer stopped taking the line, which can be
 // inside a word, and the text before it can collapse to almost nothing
@@ -113,16 +113,16 @@ func (s *scrubLineWriter) hold(p []byte) {
 // front of a secret no pattern knows yet: a token too short for its shape,
 // or a URL's userinfo with no @ after it. So the scrubbed text is cut back
 // to its last space and the word after it is dropped whole; with no space,
-// all of the held text goes. Only a word of maxScrubLineBytes or more made
+// all of the held text goes. Only a word of MaxScrubLineBytes or more made
 // of token characters alone is kept, since every pattern knows a token by
 // then and the cut leaves only the word's start.
-func (s *scrubLineWriter) settle() {
+func (s *ScrubLineWriter) settle() {
 	clean := removal.ScrubEvidence(s.redacted(string(s.buf)), math.MaxInt)
 	start := strings.LastIndexByte(clean, ' ') + 1
-	if word := clean[start:]; len(word) < maxScrubLineBytes || tokenRunStart(word) > 0 {
+	if word := clean[start:]; len(word) < MaxScrubLineBytes || tokenRunStart(word) > 0 {
 		clean = strings.TrimSuffix(clean[:start], " ")
 	}
-	s.buf = append(s.buf[:0], removal.CutText(clean, maxScrubLineBytes)...)
+	s.buf = append(s.buf[:0], removal.CutText(clean, MaxScrubLineBytes)...)
 	s.full = true
 }
 
@@ -147,7 +147,7 @@ func tokenRunByte(c byte) bool {
 }
 
 // emit prints the current line, scrubbed, and starts the next.
-func (s *scrubLineWriter) emit() error {
+func (s *ScrubLineWriter) emit() error {
 	line := s.redacted(string(s.buf))
 	s.buf = s.buf[:0]
 	s.full = false
@@ -156,7 +156,7 @@ func (s *scrubLineWriter) emit() error {
 }
 
 // redacted is text through s.redact, or text as it is when s has none.
-func (s *scrubLineWriter) redacted(text string) string {
+func (s *ScrubLineWriter) redacted(text string) string {
 	if s.redact == nil {
 		return text
 	}

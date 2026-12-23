@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -153,7 +154,7 @@ func TestSessionFactsActivityMarkerNeverPrinted(t *testing.T) {
 }
 
 // sessionlist.LastPersonTurn is the read the removal keep's activity window uses: for
-// each transcript, the facts unitSessionFacts gives removal carry the times
+// each transcript, the facts removalpass.UnitSessionFacts gives removal carry the times
 // sessionlist.LastPersonTurn gives, and the facts document sessionlist.Activity gives reads
 // the same. The cases are the ones the window turns on: the dispatch prompt
 // alone, a person's typed turn, a turn the ledger claims as niwa's, a
@@ -212,15 +213,15 @@ func TestLastPersonTurnGivesTheRemovalKeepItsAnswers(t *testing.T) {
 			if tc.wantPerson.IsZero() == (person.State == "at") || (!tc.wantPerson.IsZero() && !person.At.Equal(tc.wantPerson)) {
 				t.Fatalf("LastPersonTurn = %+v, want a person's turn at %v", person, tc.wantPerson)
 			}
-			facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now, io.Discard)
+			facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, now, io.Discard)
 			if !read || len(facts) != 1 {
 				t.Fatalf("facts %+v, read %v; want the one session", facts, read)
 			}
 			doc := sessionlist.Activity(c, now)
-			if got, want := facts[0].Activity, removalActivity(sessionlist.ActivityDoc(person, unattributed)); !got.Equal(want) {
+			if got, want := facts[0].Activity, removalpass.RemovalActivity(sessionlist.ActivityDoc(person, unattributed)); !got.Equal(want) {
 				t.Errorf("removal's activity = %v, LastPersonTurn's = %v", got, want)
 			}
-			if got, want := facts[0].UnattributedActivity, removalUnattributed(sessionlist.ActivityDoc(person, unattributed)); !got.Equal(want) {
+			if got, want := facts[0].UnattributedActivity, removalpass.RemovalUnattributed(sessionlist.ActivityDoc(person, unattributed)); !got.Equal(want) {
 				t.Errorf("removal's unattributed turn = %v, LastPersonTurn's = %v", got, want)
 			}
 			if doc != sessionlist.ActivityDoc(person, unattributed) {

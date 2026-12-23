@@ -53,7 +53,7 @@ var teardownMessageSources = []string{
 // machine word written to the removal ledger, which stored ledgers still
 // carry.
 var teardownWordsAllowed = map[string]bool{
-	"claude rm": true, // markStepClaudeRm, the ledger's step word
+	"claude rm": true, // removalpass.MarkStepClaudeRm, the ledger's step word
 }
 
 // No refusal, warning or hint on the teardown paths names a claude command

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -22,14 +23,14 @@ func TestApplyLockKeepsTheTrimOut(t *testing.T) {
 		t.Fatalf("takeApplyLock: %v", err)
 	}
 	start := time.Now()
-	if _, err := tryApplyLockFunc(root); !errors.Is(err, workspace.ErrLockHeld) {
+	if _, err := removalpass.TryApplyLockFunc(root); !errors.Is(err, workspace.ErrLockHeld) {
 		t.Fatalf("the trim's try while apply holds the lock = %v, want ErrLockHeld", err)
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Errorf("the trim's try waited %s", took)
 	}
 	release()
-	trimRelease, err := tryApplyLockFunc(root)
+	trimRelease, err := removalpass.TryApplyLockFunc(root)
 	if err != nil {
 		t.Fatalf("the trim's try after apply released = %v", err)
 	}
@@ -44,7 +45,7 @@ func TestApplyLockKeepsTheTrimOut(t *testing.T) {
 func TestApplyLockWaitsForATrimAndGivesUp(t *testing.T) {
 	lockTestHome(t)
 	root := t.TempDir()
-	trimRelease, err := tryApplyLockFunc(root)
+	trimRelease, err := removalpass.TryApplyLockFunc(root)
 	if err != nil {
 		t.Fatal(err)
 	}

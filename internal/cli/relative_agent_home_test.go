@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -73,11 +74,11 @@ func TestBackstop_RelativeAgentHome_SparesUnmappedWorkerAndReports(t *testing.T)
 			root := setupHookWorkspace(t, true)
 			now := time.Now()
 			inst := makeReapInstance(t, root, dispInstOld)
-			writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+			writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 			plantRelativeActivityWorker(t, records, inst, now)
 
 			// Control: unset, the instance is a target.
-			targets, _, err := selectBackstopTargets(root, jobsDir, now, idleGraceWarning)
+			targets, _, err := removalpass.SelectBackstopTargets(root, jobsDir, now, idleGraceWarning)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,7 +87,7 @@ func TestBackstop_RelativeAgentHome_SparesUnmappedWorkerAndReports(t *testing.T)
 			}
 
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			targets, spared, err := selectBackstopTargets(root, jobsDir, now, idleGraceWarning)
+			targets, spared, err := removalpass.SelectBackstopTargets(root, jobsDir, now, idleGraceWarning)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -126,8 +127,8 @@ func TestBackstop_RelativeClaudeConfigDir_Spares(t *testing.T) {
 	root := setupHookWorkspace(t, true)
 	now := time.Now()
 	inst := makeReapInstance(t, root, dispInstOld)
-	writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
-	targets, spared, err := selectBackstopTargets(root, filepath.Join(home, "empty-jobs"), now, idleGraceWarning)
+	writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
+	targets, spared, err := removalpass.SelectBackstopTargets(root, filepath.Join(home, "empty-jobs"), now, idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,11 +147,11 @@ func TestGuardLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 			_, jobsDir := relHomeFixture(t, cfg)
 			inst := t.TempDir()
 			now := time.Now()
-			if l, _ := guardLiveness(jobsDir, inst, now, idleGraceWarning); l != removal.LivenessGone {
+			if l, _ := removalpass.GuardLiveness(jobsDir, inst, now, idleGraceWarning); l != removal.LivenessGone {
 				t.Fatalf("unset: liveness = %v, want gone", l)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			l, why := guardLiveness(jobsDir, inst, now, idleGraceWarning)
+			l, why := removalpass.GuardLiveness(jobsDir, inst, now, idleGraceWarning)
 			if l != removal.LivenessLive {
 				t.Fatalf("relative: liveness = %v, want live", l)
 			}
@@ -191,14 +192,14 @@ func TestStoppedLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			target := reapTarget{SessionID: dispatchTestSessionID, InstancePath: inst, Agent: "claude"}
+			target := removalpass.ReapTarget{SessionID: dispatchTestSessionID, InstancePath: inst, Agent: "claude"}
 			now := time.Now()
 
-			if l, why := stoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessStopped {
+			if l, why := removalpass.StoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessStopped {
 				t.Fatalf("unset: liveness = %v (%s), want stopped (the fixture must be one that would be marked)", l, why)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			if l, why := stoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
+			if l, why := removalpass.StoppedLiveness(root, target, jobsDir, now, idleGraceWarning); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
 				t.Fatalf("relative: liveness = %v (%s), want live with a reason naming %s", l, why, records.HomeEnv)
 			}
 		})

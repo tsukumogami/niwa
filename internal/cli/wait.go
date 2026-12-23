@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -440,8 +441,8 @@ func liveDependants(ctx context.Context, root, sessionID string) (int, error) {
 		return 0, nil
 	}
 	cc := newClaudeCalls(root)
-	defer cc.close()
-	rows, err := listClaudeSessionsFunc(withClaudeCalls(ctx, cc))
+	defer cc.Close()
+	rows, err := removalpass.ListClaudeSessionsFunc(removalpass.WithClaudeCalls(ctx, cc))
 	if err != nil {
 		return 0, fmt.Errorf("Claude Code's sessions couldn't be listed, so niwa can't tell whether the sessions this one dispatched are still there (%v)", err)
 	}

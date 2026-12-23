@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -28,7 +29,7 @@ func holdPhrase(root, sessionID string, h *clidoc.HeldForPerson, now time.Time) 
 	if at, err := time.Parse(time.RFC3339, h.SetAt); err == nil {
 		phrase += fmt.Sprintf(" at %s (%s ago)", h.SetAt, holdAge(at, now))
 	}
-	return phrase + ": " + strconv.Quote(sanitizeRemovalGateText(h.Reason, workspace.MaxHoldReasonBytes))
+	return phrase + ": " + strconv.Quote(removalpass.SanitizeRemovalGateText(h.Reason, workspace.MaxHoldReasonBytes))
 }
 
 // holdLiftText names both ways to lift a hold, for the lines that report one.

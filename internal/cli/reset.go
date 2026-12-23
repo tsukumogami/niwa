@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -134,8 +135,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// ~/.niwa/w-<key>/scratch/, as destroy's do. The claude stop of a forced
 	// reset doesn't: like niwa stop's, it runs from niwa's own directory.
 	cc := newClaudeCalls(workspaceRoot)
-	defer cc.close()
-	ctx = withClaudeCalls(ctx, cc)
+	defer cc.Close()
+	ctx = removalpass.WithClaudeCalls(ctx, cc)
 
 	if !resetForce {
 		// An unreadable marker names its own way out, which is by hand.
@@ -218,8 +219,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return resetRefused(workspaceRoot, instanceDir, err)
 		}
-		defer worktrees.close()
-		restoreMarker, err := beginRemoval(instanceDir, func() error {
+		defer worktrees.Close()
+		restoreMarker, err := removalpass.BeginRemoval(instanceDir, func() error {
 			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
 		})
 		if err != nil {
@@ -230,7 +231,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				restoreMarker()
 				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{
-					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
+					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalpass.RemovalRecordUnwritten,
 					Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
 				})
 			}
@@ -257,7 +258,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// is the directory name being recreated (e.g. "myws-2"). When the
 	// workspace was initialized with `niwa init <name>`, the registry
 	// entry lives under the override name, not cfg.Workspace.Name.
-	registryName, err := resolveEffectiveWorkspaceName(workspaceRoot, cfg)
+	registryName, err := removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return err
 	}

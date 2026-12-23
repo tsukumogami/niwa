@@ -11,13 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
 func TestClaudeSessionRow_DecodesCwd(t *testing.T) {
 	const sid = "33333333-3333-4333-8333-333333333333"
-	var rows []claudeSessionRow
+	var rows []removalpass.ClaudeSessionRow
 	in := `[{"id":"abcd1234","sessionId":"` + sid + `","cwd":"/ws/inst","pid":42,"status":"idle"}]`
 	if err := json.Unmarshal([]byte(in), &rows); err != nil {
 		t.Fatal(err)
@@ -25,7 +26,7 @@ func TestClaudeSessionRow_DecodesCwd(t *testing.T) {
 	if len(rows) != 1 || rows[0].Cwd != "/ws/inst" {
 		t.Fatalf("rows = %+v, want one row with Cwd /ws/inst", rows)
 	}
-	if !rows[0].running() {
+	if !rows[0].Running() {
 		t.Error("a row with a pid and status is not running")
 	}
 
@@ -36,7 +37,7 @@ func TestClaudeSessionRow_DecodesCwd(t *testing.T) {
 	if rows[0].Cwd != "" {
 		t.Errorf("absent cwd decoded as %q", rows[0].Cwd)
 	}
-	if rows[0].running() {
+	if rows[0].Running() {
 		t.Error("a row with no pid or status is running")
 	}
 }
@@ -68,10 +69,10 @@ func TestRootedAtInstance(t *testing.T) {
 		mapped = "44444444-4444-4444-8444-444444444444"
 		other  = "55555555-5555-4555-8555-555555555555"
 	)
-	row := func(id, sid, cwd string) claudeSessionRow {
-		return claudeSessionRow{ID: id, SessionID: sid, Cwd: cwd}
+	row := func(id, sid, cwd string) removalpass.ClaudeSessionRow {
+		return removalpass.ClaudeSessionRow{ID: id, SessionID: sid, Cwd: cwd}
 	}
-	ids := func(rows []claudeSessionRow) []string {
+	ids := func(rows []removalpass.ClaudeSessionRow) []string {
 		var out []string
 		for _, r := range rows {
 			out = append(out, r.ID)
@@ -81,7 +82,7 @@ func TestRootedAtInstance(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		row      claudeSessionRow
+		row      removalpass.ClaudeSessionRow
 		instance string
 		mapped   string
 		want     bool
@@ -102,11 +103,11 @@ func TestRootedAtInstance(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows := []claudeSessionRow{tc.row}
+			rows := []removalpass.ClaudeSessionRow{tc.row}
 			if tc.name == "shares the mapped short id, other session" {
 				rows = append(rows, row("mapped-short", mapped, inst))
 			}
-			got := sessionsRootedAtInstance(rows, tc.instance, tc.mapped)
+			got := removalpass.SessionsRootedAtInstance(rows, tc.instance, tc.mapped)
 			included := len(got) == 1 && got[0].SessionID == tc.row.SessionID
 			if included != tc.want || len(got) > 1 {
 				t.Fatalf("rooted rows = %v (sessions %+v), want included=%v", ids(got), got, tc.want)
@@ -138,7 +139,7 @@ func TestJobState_KindsShapeNeverBreaksLiveness(t *testing.T) {
 	if !sessionLive(jobsDir, sid, time.Now()) {
 		t.Error("an object-shaped kinds made sessionLive false")
 	}
-	if !instanceHasLiveJob(jobsDir, cwd) {
+	if !removalpass.InstanceHasLiveJob(jobsDir, cwd) {
 		t.Error("an object-shaped kinds made instanceHasLiveJob false")
 	}
 	js, ok := readJobState(jobsDir, sid)

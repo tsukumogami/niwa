@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -663,7 +664,7 @@ type wakeCandidate struct {
 // registry that can't be read is an error; a root whose store can't be read
 // is skipped with a line on errOut.
 func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
-	gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
+	gc, err := config.LoadGlobalConfigFrom(removalpass.GlobalConfigPathUnder(home))
 	if err != nil {
 		return nil, fmt.Errorf("the workspace registry can't be read: %w", err)
 	}
@@ -978,9 +979,9 @@ func readWakeView(c wakeCandidate, out io.Writer) (workerView, bool) {
 }
 
 // readWake reads one session's wait and reports whether it is due.
-func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) (dueWake, bool) {
+func readWake(ctx context.Context, home string, gate *removalpass.AnswerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) (dueWake, bool) {
 	// A workspace with no waits table has nothing for the pass to read.
-	if !gate.waitsConnected(c.Root) {
+	if !gate.WaitsConnected(c.Root) {
 		return dueWake{}, false
 	}
 	v, ok := readWakeView(c, out)
@@ -993,7 +994,7 @@ func readWake(ctx context.Context, home string, gate *answerGate, checks *wakeCh
 		WorkspaceRoot: c.Root,
 		Instance:      v.InstancePath,
 	}
-	a := gate.waits(m)
+	a := gate.Waits(m)
 	if c.Review && a.Kind != wake.CantTell {
 		// A review's wait ended for a turn that wasn't sent: the wake's own
 		// dead claim, or a continuation refused after its clear.

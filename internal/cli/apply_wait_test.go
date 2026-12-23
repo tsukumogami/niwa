@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -311,7 +312,7 @@ func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
 
 	sawHeld := false
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		release, tryErr := tryApplyLockFunc(root)
+		release, tryErr := removalpass.TryApplyLockFunc(root)
 		if tryErr == nil {
 			release()
 			continue
@@ -333,7 +334,7 @@ func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("apply after the instance lock freed: %v", err)
 	}
-	release, err := tryApplyLockFunc(root)
+	release, err := removalpass.TryApplyLockFunc(root)
 	if err != nil {
 		t.Fatalf("the apply kept the apply lock after finishing: %v", err)
 	}

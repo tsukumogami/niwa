@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,7 @@ func notReachedWithoutReason(text string) []string {
 // notReachedLabelUnrecorded is the label of an unreached unit that carries
 // no reason, read from the zero unit so the test doesn't depend on its words.
 func notReachedLabelUnrecorded() string {
-	return unitVerdict{Name: "x"}.verdictLabel()
+	return removalpass.UnitVerdict{Name: "x"}.VerdictLabel()
 }
 
 // A unit the verdict-only pass doesn't reach always says why, whatever kept
@@ -39,9 +40,9 @@ func TestPassVerdictOnlyNamesWhyAUnitWasNotReached(t *testing.T) {
 		insts := map[string]string{"test-ws-pass": f.inst, "test-ws-kept": kept}
 		var out bytes.Buffer
 		removed := ""
-		scope := passScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true}
-		scope.OnVerdict = func(v unitVerdict) {
-			printVerdictsText(&out, []unitVerdict{v})
+		scope := removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true}
+		scope.OnVerdict = func(v removalpass.UnitVerdict) {
+			printVerdictsText(&out, []removalpass.UnitVerdict{v})
 			if removed != "" {
 				return
 			}
@@ -56,7 +57,7 @@ func TestPassVerdictOnlyNamesWhyAUnitWasNotReached(t *testing.T) {
 				}
 			}
 		}
-		res, err := runPass(context.Background(), f.root, passVerdictOnly, scope)
+		res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly, scope)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,9 +79,9 @@ func TestPassVerdictOnlyNamesWhyAUnitWasNotReached(t *testing.T) {
 	t.Run("pass deadline before the unit's turn", func(t *testing.T) {
 		f := newPassFixture(t)
 		f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
-		prev := passDeadline
-		passDeadline = 0
-		t.Cleanup(func() { passDeadline = prev })
+		prev := removalpass.PassDeadline
+		removalpass.PassDeadline = 0
+		t.Cleanup(func() { removalpass.PassDeadline = prev })
 
 		res := runVerdictPass(t, f, "")
 		if len(res.Verdicts) != 2 || res.Unreached != 2 {
@@ -92,7 +93,7 @@ func TestPassVerdictOnlyNamesWhyAUnitWasNotReached(t *testing.T) {
 			t.Errorf("printed %q: `not reached`, with no check named; want the reason the unit wasn't judged\n%s", bare, out.String())
 		}
 		var js bytes.Buffer
-		if err := printVerdictsJSON(&js, res.Verdicts); err != nil {
+		if err := removalpass.PrintVerdictsJSON(&js, res.Verdicts); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Count(js.String(), `"out_of_time"`) != 2 {

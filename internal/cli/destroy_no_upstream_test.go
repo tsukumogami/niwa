@@ -8,6 +8,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // An unforced niwa destroy counts a local branch as unpushed work only when
@@ -38,12 +39,12 @@ func noUpstreamFixtureAt(t *testing.T, wtRel string) (inst, repo, wt string) {
 	inst = filepath.Join(root, "alpha")
 
 	home := canonicalTempDir(t)
-	prevHome, prevEnv := enginebase.HomeDir, newRemovalEnv
+	prevHome, prevEnv := enginebase.HomeDir, removalpass.NewRemovalEnv
 	enginebase.HomeDir = func() string { return home }
-	newRemovalEnv = func(r, _, pathEnv string) *removal.Env {
+	removalpass.NewRemovalEnv = func(r, _, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { enginebase.HomeDir, newRemovalEnv = prevHome, prevEnv })
+	t.Cleanup(func() { enginebase.HomeDir, removalpass.NewRemovalEnv = prevHome, prevEnv })
 
 	bare := filepath.Join(canonicalTempDir(t), "myrepo.git")
 	gitRunForCLITest(t, root, "init", "-q", "--bare", "--initial-branch=main", bare)

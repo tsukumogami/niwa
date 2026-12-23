@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // longLinkVetFailure runs the real vet, as destroy and cleanup run it, over
@@ -41,8 +42,8 @@ func longLinkVetFailure(t *testing.T) (error, string) {
 		t.Fatal(err)
 	}
 
-	cc := &claudeCalls{home: home, jobsRoot: jobs}
-	err = vetBeforeRemoval(context.Background(), cc, []claudeSessionRow{{ID: "abcdef12", SessionID: "abcdef12"}})
+	cc := &removalpass.ClaudeCalls{Home: home, JobsRoot: jobs}
+	err = removalpass.VetBeforeRemoval(context.Background(), cc, []removalpass.ClaudeSessionRow{{ID: "abcdef12", SessionID: "abcdef12"}})
 	if err == nil {
 		t.Fatal("the vet passed a job directory holding a link")
 	}

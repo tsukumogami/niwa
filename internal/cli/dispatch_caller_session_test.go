@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,22 +37,22 @@ func plainTerminalEnv(t *testing.T) {
 	}
 }
 
-// callerRecordsHomeOwner is the test that set callerRecordsHome, so the
+// callerRecordsHomeOwner is the test that set removalpass.CallerRecordsHome, so the
 // records a test writes all land under one home.
 var callerRecordsHomeOwner *testing.T
 
-// testCallerRecordsRoot points callerRecordsHome at a home of the test's own,
+// testCallerRecordsRoot points removalpass.CallerRecordsHome at a home of the test's own,
 // once per test, and returns the agent's record root under it.
 func testCallerRecordsRoot(t *testing.T) string {
 	t.Helper()
 	if callerRecordsHomeOwner != t {
 		home := t.TempDir()
-		prev, prevOwner := callerRecordsHome, callerRecordsHomeOwner
-		callerRecordsHome = func() string { return home }
+		prev, prevOwner := removalpass.CallerRecordsHome, callerRecordsHomeOwner
+		removalpass.CallerRecordsHome = func() string { return home }
 		callerRecordsHomeOwner = t
-		t.Cleanup(func() { callerRecordsHome, callerRecordsHomeOwner = prev, prevOwner })
+		t.Cleanup(func() { removalpass.CallerRecordsHome, callerRecordsHomeOwner = prev, prevOwner })
 	}
-	return callerRecordsRoot(claudeLaunchSpec().Records)
+	return removalpass.CallerRecordsRoot(claudeLaunchSpec().Records)
 }
 
 // writeCallerRecord writes the session record naming sessionID started in

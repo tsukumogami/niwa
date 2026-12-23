@@ -16,17 +16,17 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The read side's seams. Production uses the real readers and a two-second
 // watchdog; tests replace them to stall a read or count the mapping reads.
 var (
-	authorityReadRecord         = workspace.ReadAuthorityRecord
-	authorityReadCopy           = workspace.ReadAuthorityCopy
-	authorityReadSessionMapping = workspace.ReadSessionMapping
-	authorityReadLaunchRecord   = workspace.ReadLaunchRecordChecked
-	authorityWatchdog           = 2 * time.Second
+	authorityReadRecord       = workspace.ReadAuthorityRecord
+	authorityReadCopy         = workspace.ReadAuthorityCopy
+	authorityReadLaunchRecord = workspace.ReadLaunchRecordChecked
+	authorityWatchdog         = 2 * time.Second
 
 	// watchdogWorkStarted, when set, is handed a channel that closes once
 	// the work runUnderWatchdog or runGateUnderWatchdog started has
@@ -152,7 +152,7 @@ func selectBySession(id, cwd string) (dispatchSelection, error) {
 	if err != nil {
 		return dispatchSelection{}, err
 	}
-	m, err := authorityReadSessionMapping(root, id)
+	m, err := removalpass.AuthorityReadSessionMapping(root, id)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return dispatchSelection{PolicyDir: cwd}, nil

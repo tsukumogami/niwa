@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -212,7 +213,7 @@ func TestHelper_RefusesAProcessWorkingOutsideTheInstance(t *testing.T) {
 func TestHelper_RefusesASessionProcessClaudeLists(t *testing.T) {
 	f := newHelperFixture(t)
 	cmd := startSleep(t, f.inst)
-	f.fake.rows = []claudeSessionRow{{ID: "abcd1234", SessionID: "abcd1234-0000-4000-8000-000000000000", Cwd: f.inst, PID: cmd.Process.Pid, Status: "busy"}}
+	f.fake.rows = []removalpass.ClaudeSessionRow{{ID: "abcd1234", SessionID: "abcd1234-0000-4000-8000-000000000000", Cwd: f.inst, PID: cmd.Process.Pid, Status: "busy"}}
 	f.refused(t, f.run(t, strconv.Itoa(cmd.Process.Pid), "--purpose", "x"), cmd.Process.Pid, "it is a session process claude agents lists")
 }
 

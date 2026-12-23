@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -45,7 +46,7 @@ var printScrubFiles = []string{
 // internal/worktree must use the leaf scrub package and never the removal
 // forwarder: internal/worktree must not import internal/removal.
 //
-// keptCheckLine builds the "<check> check: <evidence>" text reap's kept line
+// removalpass.KeptCheckLine builds the "<check> check: <evidence>" text reap's kept line
 // and destroy's refusal share; it scrubs the evidence, and the check name
 // beside it is a removal.CheckName constant the rule sets.
 var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined", "keptCheckLine"}
@@ -532,7 +533,7 @@ func allowedCount(w io.Writer, n int) {
 // line that has no newline printed on Flush.
 func TestScrubLineWriterScrubsEachLine(t *testing.T) {
 	var out strings.Builder
-	w := newScrubLineWriter(&out, 40)
+	w := removalpass.NewScrubLineWriter(&out, 40)
 	for _, chunk := range []string{"first ghp_", "abcdefghijklmnopqrstuvwxyz0123\n", "\x1b[31mred\x1b[0m\nlast token=hunter2"} {
 		if n, err := w.Write([]byte(chunk)); err != nil || n != len(chunk) {
 			t.Fatalf("Write(%q) = %d, %v", chunk, n, err)
@@ -549,8 +550,8 @@ func TestScrubLineWriterScrubsEachLine(t *testing.T) {
 	}
 
 	out.Reset()
-	long := newScrubLineWriter(&out, 40)
-	long.Write([]byte(strings.Repeat("x", 3*maxScrubLineBytes) + "\n"))
+	long := removalpass.NewScrubLineWriter(&out, 40)
+	long.Write([]byte(strings.Repeat("x", 3*removalpass.MaxScrubLineBytes) + "\n"))
 	if got := out.String(); got != strings.Repeat("x", 37)+"...\n" {
 		t.Errorf("a long line printed %q; want it cut to 40 characters", got)
 	}
@@ -567,24 +568,24 @@ func TestScrubLineWriterScrubsBeforeItCutsALongLine(t *testing.T) {
 	leaks := func(got string) bool {
 		return strings.Contains(got, "ghp") || strings.Contains(got, body[:4])
 	}
-	escapes := strings.Repeat("\x1b[0m", maxScrubLineBytes/4)
+	escapes := strings.Repeat("\x1b[0m", removalpass.MaxScrubLineBytes/4)
 	for _, tc := range []struct {
 		name, before string
 		chunk        int
 	}{
-		{"spaces, one write", strings.Repeat(" ", maxScrubLineBytes-6), 0},
-		{"spaces, small writes", strings.Repeat(" ", maxScrubLineBytes-6), 1000},
-		{"spaces, a byte at a time", strings.Repeat(" ", maxScrubLineBytes-2), 1},
-		{"escapes, one write", escapes[:maxScrubLineBytes-4], 0},
-		{"escapes, small writes", escapes[:maxScrubLineBytes-4], 7},
+		{"spaces, one write", strings.Repeat(" ", removalpass.MaxScrubLineBytes-6), 0},
+		{"spaces, small writes", strings.Repeat(" ", removalpass.MaxScrubLineBytes-6), 1000},
+		{"spaces, a byte at a time", strings.Repeat(" ", removalpass.MaxScrubLineBytes-2), 1},
+		{"escapes, one write", escapes[:removalpass.MaxScrubLineBytes-4], 0},
+		{"escapes, small writes", escapes[:removalpass.MaxScrubLineBytes-4], 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			line := tc.before + token + " tail\n"
-			if start := len(tc.before); start >= maxScrubLineBytes || start+len(token) <= maxScrubLineBytes {
-				t.Fatalf("token at %d..%d does not cross the %d-byte limit", start, start+len(token), maxScrubLineBytes)
+			if start := len(tc.before); start >= removalpass.MaxScrubLineBytes || start+len(token) <= removalpass.MaxScrubLineBytes {
+				t.Fatalf("token at %d..%d does not cross the %d-byte limit", start, start+len(token), removalpass.MaxScrubLineBytes)
 			}
 			var out strings.Builder
-			w := newScrubLineWriter(&out, 400)
+			w := removalpass.NewScrubLineWriter(&out, 400)
 			writeInChunks(t, w, line, tc.chunk)
 			got := out.String()
 			if want := "[redacted] tail\n"; leaks(got) || got != want {
@@ -594,11 +595,11 @@ func TestScrubLineWriterScrubsBeforeItCutsALongLine(t *testing.T) {
 	}
 
 	t.Run("across the end of what is held", func(t *testing.T) {
-		held := maxScrubLineBytes + scrubLineSlack
+		held := removalpass.MaxScrubLineBytes + removalpass.ScrubLineSlack
 		for _, before := range []int{held - 6, held - 2} {
 			line := strings.Repeat(" ", before) + token + " tail\n"
 			var out strings.Builder
-			w := newScrubLineWriter(&out, 400)
+			w := removalpass.NewScrubLineWriter(&out, 400)
 			writeInChunks(t, w, line, 0)
 			if got := out.String(); leaks(got) || got != "\n" {
 				t.Errorf("token at %d: printed %q; want an empty line", before, got)
@@ -607,7 +608,7 @@ func TestScrubLineWriterScrubsBeforeItCutsALongLine(t *testing.T) {
 		// A word that is not a token is cut back the same way, and the line
 		// keeps what came before it.
 		var out strings.Builder
-		w := newScrubLineWriter(&out, 400)
+		w := removalpass.NewScrubLineWriter(&out, 400)
 		writeInChunks(t, w, "kept"+strings.Repeat(" ", held-10)+"dropped-word\n", 1000)
 		if got := out.String(); got != "kept\n" {
 			t.Errorf("printed %q; want %q", got, "kept\n")
@@ -624,7 +625,7 @@ func TestScrubLineWriterDropsAUserinfoCutAtTheEndOfWhatIsHeld(t *testing.T) {
 	const pass = "Pa$$.w0rd9xyz"
 	url := "https://bob:" + pass + "@host/r"
 	at := strings.IndexByte(url, '@')
-	held := maxScrubLineBytes + scrubLineSlack
+	held := removalpass.MaxScrubLineBytes + removalpass.ScrubLineSlack
 	leak := func(got string) string {
 		for _, s := range []string{"bob", "bo", "://", "https"} {
 			if strings.Contains(got, s) {
@@ -657,7 +658,7 @@ func TestScrubLineWriterDropsAUserinfoCutAtTheEndOfWhatIsHeld(t *testing.T) {
 					t.Fatalf("%s: %d bytes of the URL held, want %d", pad.name, held-len(before), k)
 				}
 				var out strings.Builder
-				w := newScrubLineWriter(&out, 400)
+				w := removalpass.NewScrubLineWriter(&out, 400)
 				writeInChunks(t, w, before+url+" tail\n", chunk)
 				if got := out.String(); got != pad.want || leak(got) != "" {
 					t.Errorf("%s, writes of %d, cut after %q: printed %q; want %q", pad.name, chunk, url[:k], got, pad.want)
@@ -668,7 +669,7 @@ func TestScrubLineWriterDropsAUserinfoCutAtTheEndOfWhatIsHeld(t *testing.T) {
 }
 
 // writeInChunks writes s to w in pieces of n bytes, or whole when n is 0.
-func writeInChunks(t *testing.T, w *scrubLineWriter, s string, n int) {
+func writeInChunks(t *testing.T, w *removalpass.ScrubLineWriter, s string, n int) {
 	t.Helper()
 	if n <= 0 {
 		n = len(s)

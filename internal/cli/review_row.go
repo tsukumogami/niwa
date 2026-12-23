@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -117,7 +118,7 @@ func (p *reviewFactsPass) listing() *removal.Listing {
 // still working. Nothing is stopped or woken on this answer.
 func (p *reviewFactsPass) sessionIdle(rec watch.StagedRecord) bool {
 	if workspace.ValidSessionID(rec.SessionID) {
-		return reviewSessionIdle(recordJobActivity(p.jobsDir, rec), func() claudeSessionRow { return p.rows.row(rec.SessionID) })
+		return reviewSessionIdle(recordJobActivity(p.jobsDir, rec), func() removalpass.ClaudeSessionRow { return p.rows.row(rec.SessionID) })
 	}
 	if rec.InstancePath == "" {
 		return false

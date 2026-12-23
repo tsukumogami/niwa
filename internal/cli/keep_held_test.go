@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // writeHoldingKeep writes a keep record that holds the instance at inst,
@@ -74,12 +75,12 @@ func TestPassUnit_HeldByKeepRecordIsNotAskedAndListed(t *testing.T) {
 func TestPassUnit_EndedHoldIsAskedAndNotListed(t *testing.T) {
 	f := newOverPass(t, "done", "idle")
 	writeHoldingKeep(t, f.inst, time.Now().Add(-time.Hour), "")
-	prev := unitSessionFactsFunc
-	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+	prev := removalpass.UnitSessionFactsFunc
+	removalpass.UnitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 		facts, ok := prev(ctx, root, inst, jobsDir, now, warn)
 		return append(facts, removal.SessionFacts{ID: "later", Activity: time.Now()}), ok
 	}
-	t.Cleanup(func() { unitSessionFactsFunc = prev })
+	t.Cleanup(func() { removalpass.UnitSessionFactsFunc = prev })
 	f.run(t)
 	if f.asked() != 1 {
 		t.Fatalf("asked %d, want the unit asked once its hold ended", f.asked())
@@ -139,8 +140,8 @@ func TestBuildUnitRecordHeld(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	review := time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)
 	h := &removal.KeepHold{Owner: "dana", Reason: "benchmark results", Review: review}
-	over := unitOver{Skipped: "its keep record holds it", Held: h, Reach: reachDone}
-	r := buildUnitRecord(unitOutcome{Kind: outcomeKept, Over: &over, Reach: reachDone}, nil, time.Time{}, nil, now)
+	over := removalpass.UnitOver{Skipped: "its keep record holds it", Held: h, Reach: removalpass.ReachDone}
+	r := removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Over: &over, Reach: removalpass.ReachDone}, nil, time.Time{}, nil, now)
 	if r.Held == nil || r.Held.Owner != "dana" || r.Held.Review == nil || !r.Held.Review.Equal(review) {
 		t.Fatalf("held from the over step = %+v", r.Held)
 	}
@@ -148,12 +149,12 @@ func TestBuildUnitRecordHeld(t *testing.T) {
 		{Name: removal.CheckLiveness, Evidence: "stopped"},
 		{Name: removal.CheckHold, Evidence: "held by keep record (owner dana)", Hold: h},
 	}
-	r = buildUnitRecord(unitOutcome{Kind: outcomeKept, Checks: checks, Judged: true, Reach: reachDone}, nil, time.Time{}, nil, now)
+	r = removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Checks: checks, Judged: true, Reach: removalpass.ReachDone}, nil, time.Time{}, nil, now)
 	if r.Held == nil || r.Held.Reason != "benchmark results" {
 		t.Fatalf("held from the rule = %+v", r.Held)
 	}
 	prev := removal.UnitRecord{State: removal.UnitKept, Held: removal.UnitHeldOf(*h)}
-	r = buildUnitRecord(unitOutcome{Kind: outcomeKept, Checks: checks[:1], Judged: true, Reach: reachDone}, &prev, time.Time{}, nil, now)
+	r = removalpass.BuildUnitRecord(removalpass.UnitOutcome{Kind: removalpass.OutcomeKept, Checks: checks[:1], Judged: true, Reach: removalpass.ReachDone}, &prev, time.Time{}, nil, now)
 	if r.Held != nil {
 		t.Fatalf("a hold the pass didn't find again is carried: %+v", r.Held)
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 const (
@@ -102,7 +103,7 @@ func TestDiscard_RefusesInsideAnInstance(t *testing.T) {
 func TestDiscard_RefusalSaysTheProcessListingFailed(t *testing.T) {
 	f := newDiscardCmdFixture(t)
 	tty := withTerminal("abcd2345\n")
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		return &removal.Listing{Err: errors.New("a test's listing failure")}
 	}
 	_, err := f.discard(t, "test-ws-pass", "bench")
@@ -186,7 +187,7 @@ func TestDiscard_WritesTheConfirmedRecord(t *testing.T) {
 	if want := "niwa: recorded 2 discarded paths for test-ws-pass; whatever is there when the instance is removed goes with it, and the files that would have kept the instance move to the kept set first\n"; out != want {
 		t.Errorf("output %q, want %q", out, want)
 	}
-	leaves := time.Now().Add(keptRestoreWindow()).UTC().Format("2006-01-02")
+	leaves := time.Now().Add(removalpass.KeptRestoreWindow()).UTC().Format("2006-01-02")
 	for _, want := range []string{"niwa: discard from test-ws-pass (" + f.inst + ")", "bench/ 5 B in 2 files", "bench/a.csv 2 B", "work.patch 5 B (the patch)", leaves, "abcd2345",
 		"not what is in them now", "later changes and files added later", "unchanged tracked files, is deleted with the instance", "if it changes, the instance is kept"} {
 		if !strings.Contains(tty.shown.String(), want) {
@@ -293,7 +294,7 @@ func TestDiscard_ChecksAgainAfterTheConfirmation(t *testing.T) {
 // instance, and its path.
 func (f discardCmdFixture) keptParts(t *testing.T) (string, []string) {
 	t.Helper()
-	ks := workspaceKeptSet(f.root, nil, "test")
+	ks := removalpass.WorkspaceKeptSet(f.root, nil, "test")
 	dirs, err := filepath.Glob(filepath.Join(ks.Dir, "test-ws-pass", "*"))
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("entries %q %v, want one", dirs, err)
@@ -333,7 +334,7 @@ func TestDiscard_PassMovesTheFilesAndRemovesTheUnit(t *testing.T) {
 	if want := "discarded/bench/a.csv discarded/bench/b.csv discarded/work.patch entry.json"; strings.Join(files, " ") != want {
 		t.Fatalf("the entry holds %q, want %s", files, want)
 	}
-	l, err := workspaceKeptSet(f.root, nil, "test").List(time.Now())
+	l, err := removalpass.WorkspaceKeptSet(f.root, nil, "test").List(time.Now())
 	if err != nil || len(l) != 1 {
 		t.Fatalf("list %+v %v", l, err)
 	}
@@ -341,12 +342,12 @@ func TestDiscard_PassMovesTheFilesAndRemovesTheUnit(t *testing.T) {
 	if e.Files.Present || !e.Discarded.Present || len(e.Discarded.Files) != 3 {
 		t.Fatalf("entry %+v", e)
 	}
-	if left := time.Until(e.Discarded.Due) - keptRestoreWindow(); left > 0 || left < -time.Minute {
-		t.Errorf("discarded is due %s, want the end of a window of %s", e.Discarded.Due, keptRestoreWindow())
+	if left := time.Until(e.Discarded.Due) - removalpass.KeptRestoreWindow(); left > 0 || left < -time.Minute {
+		t.Errorf("discarded is due %s, want the end of a window of %s", e.Discarded.Due, removalpass.KeptRestoreWindow())
 	}
 
 	tty := withTerminal("wrong\n")
-	c := keptClearFixture{retireFixture: f.retireFixture, ks: workspaceKeptSet(f.root, nil, "test"), dir: dir}
+	c := keptClearFixture{retireFixture: f.retireFixture, ks: removalpass.WorkspaceKeptSet(f.root, nil, "test"), dir: dir}
 	if _, err := c.clear(t, "test-ws-pass/"+filepath.Base(dir)); err == nil || !c.entryThere(t) {
 		t.Fatalf("a wrong code cleared the entry: %v", err)
 	}
@@ -458,7 +459,7 @@ func TestDiscard_AHandWrittenRecordReleasesNothing(t *testing.T) {
 		"paths": []any{map[string]any{"path": "bench", "owner": "x", "written_at": time.Now().UTC()}}})
 	writeTestFile(t, filepath.Join(f.inst, ".niwa", removal.DiscardName), string(b))
 	f.kept(t, f.markedPass.run(t), "bench/a.csv")
-	if _, err := os.Stat(filepath.Join(workspaceKeptSet(f.root, nil, "test").Dir, "test-ws-pass")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(removalpass.WorkspaceKeptSet(f.root, nil, "test").Dir, "test-ws-pass")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the kept set has an entry: %v", err)
 	}
 }

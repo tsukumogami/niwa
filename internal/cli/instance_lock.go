@@ -3,13 +3,12 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"time"
 
-	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -62,7 +61,7 @@ func busyInstanceError(instancePath string, lockErr error) error {
 // destroy`, which judges the directory by the keep rules like any other and
 // finishes it; there is no flag to skip them.
 //
-// The command takes the directory's own name, as destroyWay writes it; the
+// The command takes the directory's own name, as removalpass.DestroyWay writes it; the
 // name the message shows is scrubbed, and a command made from that could
 // name another instance.
 func notReadyInstanceError(instancePath string, state *workspace.InstanceState) error {
@@ -70,19 +69,9 @@ func notReadyInstanceError(instancePath string, state *workspace.InstanceState) 
 	name := removal.ScrubEvidence(base, 80)
 	switch state.EffectiveLifecycle() {
 	case workspace.LifecycleProvisioning:
-		return fmt.Errorf("instance %s is half-made: the create that began it stopped before it finished, so nothing is applied to it; finish it by removing it with: %s", name, destroyWay(base))
+		return fmt.Errorf("instance %s is half-made: the create that began it stopped before it finished, so nothing is applied to it; finish it by removing it with: %s", name, removalpass.DestroyWay(base))
 	case workspace.LifecycleRemoving:
-		return fmt.Errorf("instance %s is half-removed: a removal began and stopped, so nothing is applied to it; finish it with: %s", name, destroyWay(base))
+		return fmt.Errorf("instance %s is half-removed: a removal began and stopped, so nothing is applied to it; finish it with: %s", name, removalpass.DestroyWay(base))
 	}
-	return fmt.Errorf("instance %s is in a state this niwa doesn't know (%s), so nothing is applied to it; remove it with: %s", name, removal.ScrubEvidence(state.Lifecycle, 40), destroyWay(base))
-}
-
-// reportInstanceLockKept prints the line a pass that spares an instance on its
-// lock prints, in the shape the removal gate's spare lines have. The instance's
-// name and the reason, which carries the holder line read from the lock file,
-// both pass removal.ScrubEvidence first.
-func reportInstanceLockKept(w io.Writer, instancePath string, err error) {
-	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
-		removal.ScrubEvidence(filepath.Base(instancePath), 80), removal.ScrubEvidence(keptWord(clidoc.AnswerCouldNotCheck), 20),
-		removal.ScrubEvidence(instancelock.Reason(err), 200))
+	return fmt.Errorf("instance %s is in a state this niwa doesn't know (%s), so nothing is applied to it; remove it with: %s", name, removal.ScrubEvidence(state.Lifecycle, 40), removalpass.DestroyWay(base))
 }

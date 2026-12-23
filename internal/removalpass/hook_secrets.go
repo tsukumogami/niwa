@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"context"
@@ -10,9 +10,9 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// resolveHookSecrets is the resolution a removal command's secrets list goes
+// ResolveHookSecrets is the resolution a removal command's secrets list goes
 // through. Tests replace it to point the resolver at stand-in providers.
-var resolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
+var ResolveHookSecrets = func(req workspace.HookSecretsRequest) *workspace.HookSecrets {
 	return workspace.ResolveHookSecrets(context.Background(), req)
 }
 
@@ -30,7 +30,7 @@ func hookSecretsRequest(workspaceRoot string, cfg *config.WorkspaceConfig, names
 		if dir, err := config.GlobalConfigDir(); err == nil {
 			req.GlobalConfigDir = dir
 		}
-		if url, err := registeredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
+		if url, err := RegisteredConfigSourceURL(workspaceRoot, cfg, gc); err == nil {
 			req.ConfigSourceURL = url
 		}
 	}
@@ -73,11 +73,11 @@ func (s *stepSecrets) get(workspaceRoot string, cfg *config.WorkspaceConfig, nam
 		return nil
 	}
 	s.done = true
-	s.secrets = resolveHookSecrets(hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
+	s.secrets = ResolveHookSecrets(hookSecretsRequest(workspaceRoot, cfg, names, hookSecretsBound(left)))
 	if s.secrets != nil && len(s.secrets.Missing) > 0 {
 		line := fmt.Sprintf("niwa: warning: %s: no value for %s from the workspace's secrets", what, strings.Join(s.secrets.Missing, ", "))
 		if s.secrets.Problem != "" {
-			line += " (" + scrubOnReapText(s.secrets.Problem, 400) + ")"
+			line += " (" + ScrubOnReapText(s.secrets.Problem, 400) + ")"
 		}
 		line += "; the command runs without them"
 		warn(line)

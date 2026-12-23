@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestDefaultJobsDirHonorsClaudeConfigDir is niwa#791: capture, liveness and
@@ -86,7 +87,7 @@ func TestClaudeRecordStoreHonorsClaudeConfigDir(t *testing.T) {
 	if !ok || st.Cwd != "/w/inst" {
 		t.Fatalf("the job under CLAUDE_CONFIG_DIR wasn't found: %+v, %v", st, ok)
 	}
-	if !instanceHasLiveJob(defaultJobsDir(), "/w/inst") {
+	if !removalpass.InstanceHasLiveJob(defaultJobsDir(), "/w/inst") {
 		t.Error("liveness doesn't see the job under CLAUDE_CONFIG_DIR")
 	}
 }

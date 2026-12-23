@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/watch/scheduler"
@@ -165,7 +166,7 @@ type discardRow struct {
 	reason string
 	// refused is why the checks before the question refused the record; its
 	// Reason is empty when they passed.
-	refused keepWhy
+	refused removalpass.KeepWhy
 	// edited is the review's edited settings files as discard named them
 	// before the question (editedSettingsFiles).
 	edited []string
@@ -231,7 +232,7 @@ func (r *discardRun) source(name string) error {
 			return err
 		}
 		for _, ranked := range watch.Order(watch.RecordsOf(recs, src.Name)) {
-			r.keep(ranked.Record, clidoc.DiscardStepChecks, failedWhy(lt.Error()))
+			r.keep(ranked.Record, clidoc.DiscardStepChecks, removalpass.FailedWhy(lt.Error()))
 		}
 		return r.finish(err)
 	}
@@ -243,7 +244,7 @@ func (r *discardRun) source(name string) error {
 	}
 	const unsafeWhy = "its handle isn't one niwa will use, so discard won't read or remove it"
 	for _, h := range unsafe {
-		fmt.Fprintf(r.out, "niwa watch: kept staged record %s: %s: %s\n", safeText(h), keptWord(clidoc.AnswerHeld), unsafeWhy)
+		fmt.Fprintf(r.out, "niwa watch: kept staged record %s: %s: %s\n", safeText(h), removalpass.KeptWord(clidoc.AnswerHeld), unsafeWhy)
 		r.count(clidoc.AnswerHeld)
 		r.results = append(r.results, clidoc.WatchDiscardReview{
 			Handle: safeText(h), Outcome: clidoc.WatchKept, Step: clidoc.DiscardStepChecks,
@@ -266,10 +267,10 @@ func (r *discardRun) source(name string) error {
 		// A path outside the workspace's instances, or a handle niwa won't
 		// use, is something found.
 		if refused := discardPathRefusal(ws.root, rr.Record, instances); refused != "" {
-			row.refused = heldWhy(refused)
+			row.refused = removalpass.HeldWhy(refused)
 		}
 		if misfiled[row.handle] {
-			row.refused = heldWhy("its record holds another handle than the one it is filed under")
+			row.refused = removalpass.HeldWhy("its record holds another handle than the one it is filed under")
 		}
 		rows = append(rows, row)
 	}
@@ -320,14 +321,14 @@ func (r *discardRun) confirm(question string) (bool, error) {
 // caller runs report after its own summary line.
 func (r *discardRun) discardRows(root string, src watch.Source, rows []discardRow) (report func()) {
 	cc := newClaudeCalls(root)
-	defer cc.close()
+	defer cc.Close()
 	d := &discarder{
-		ctx:    withClaudeCalls(r.cmd.Context(), cc),
+		ctx:    removalpass.WithClaudeCalls(r.cmd.Context(), cc),
 		out:    r.out,
 		root:   root,
 		src:    src,
-		gate:   newRemovalGate(root, removeStepWatchDiscard, r.out),
-		onReap: newOnReapStep(root, r.out),
+		gate:   removalpass.NewRemovalGate(root, removeStepWatchDiscard, r.out),
+		onReap: removalpass.NewOnReapStep(root, r.out),
 	}
 	for _, row := range rows {
 		if row.refused.Reason != "" {
@@ -369,11 +370,11 @@ func (r *discardRun) result(rec watch.StagedRecord, outcome string) clidoc.Watch
 
 // keep says why step kept rec, and what is left of it when an earlier step
 // already removed something, and records it.
-func (r *discardRun) keep(rec watch.StagedRecord, step string, why keepWhy) {
+func (r *discardRun) keep(rec watch.StagedRecord, step string, why removalpass.KeepWhy) {
 	res := r.result(rec, clidoc.WatchKept)
 	res.Step, res.Answer, res.Reason = step, why.Answer, safeText(why.Reason)
 	res.Left = discardLeft(step, rec.IsDocument())
-	line := fmt.Sprintf("niwa watch: kept %s for %s (handle %s): %s: %s", discardNoun(watch.SourceOf(rec), false), res.Request, res.Handle, keptWord(why.Answer), why.Reason)
+	line := fmt.Sprintf("niwa watch: kept %s for %s (handle %s): %s: %s", discardNoun(watch.SourceOf(rec), false), res.Request, res.Handle, removalpass.KeptWord(why.Answer), why.Reason)
 	if step == clidoc.DiscardStepInstance || step == clidoc.DiscardStepMapping || step == clidoc.DiscardStepRecord {
 		line += "; left: " + strings.Join(res.Left, ", ")
 	}
@@ -571,8 +572,8 @@ type discarder struct {
 	out    io.Writer
 	root   string
 	src    watch.Source
-	gate   *removalGate
-	onReap *onReapStep
+	gate   *removalpass.RemovalGate
+	onReap *removalpass.OnReapStep
 
 	// step is the step discardWhy is on, or stopped at.
 	step string
@@ -626,7 +627,7 @@ var deleteStagedRecordFunc = watch.DeleteStagedRecord
 // session still running, a record that names the wrong store, a gate's
 // refusal with a reason), could-not-check for a read, a lock or a step that
 // couldn't finish.
-func (d *discarder) discardWhy(row discardRow) keepWhy {
+func (d *discarder) discardWhy(row discardRow) removalpass.KeepWhy {
 	rec := row.rec
 	d.step, d.edited, d.leftJobDirs = clidoc.DiscardStepChecks, row.edited, nil
 	// An earlier discard, or another command, may have removed the instance.
@@ -635,12 +636,12 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) {
 		present = false
 	} else if err != nil {
-		return failedWhy("its instance can't be read: " + removal.ScrubEvidence(err.Error(), 400))
+		return removalpass.FailedWhy("its instance can't be read: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	if present {
 		release, err := instancelock.Take(rec.InstancePath, "watch discard")
 		if err != nil {
-			return failedWhy(instancelock.Reason(err))
+			return removalpass.FailedWhy(instancelock.Reason(err))
 		}
 		defer release()
 	}
@@ -653,14 +654,14 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	var home string
 	if d.src.Name == watch.SourceDocuments {
 		if !rec.IsDocument() {
-			return heldWhy("its record names the documents source but isn't a document session's")
+			return removalpass.HeldWhy("its record names the documents source but isn't a document session's")
 		}
 		if rec.Decided != nil {
-			return heldWhy("it was decided; the next pass cleans it up by its outcome")
+			return removalpass.HeldWhy("it was decided; the next pass cleans it up by its outcome")
 		}
 		var ok bool
 		if home, store, ok = documentStoreFor(d.root, row.handle, rec); !ok {
-			return heldWhy("its record names koto store " + safeText(rec.KotoRoot) + ", not the one niwa names for the handle")
+			return removalpass.HeldWhy("its record names koto store " + safeText(rec.KotoRoot) + ", not the one niwa names for the handle")
 		}
 	}
 	unrecorded := withoutSessionID(rec)
@@ -671,16 +672,16 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			return why
 		}
 	} else if d.src.DiscardsSession && (!workspace.ValidSessionID(rec.SessionID) || !watch.IsSafeHandle(rec.ShortID)) {
-		return failedWhy(d.unusableSessionWhy(rec))
+		return removalpass.FailedWhy(d.unusableSessionWhy(rec))
 	}
 	if present {
 		// What an earlier removal staged and didn't finish deleting would read
 		// to the rule as work.
-		if err := removalPrelude(rec.InstancePath); err != nil {
-			return failedWhy(removal.ScrubEvidence(err.Error(), 400))
+		if err := removalpass.RemovalPrelude(rec.InstancePath); err != nil {
+			return removalpass.FailedWhy(removal.ScrubEvidence(err.Error(), 400))
 		}
-		if allowed, reason := d.gate.check(rec.InstancePath, recordSessionIDs(rec)); !allowed {
-			return keepWhy{Reason: reason, Answer: gateAnswerOf(d.gate)}
+		if allowed, reason := d.gate.Check(rec.InstancePath, recordSessionIDs(rec)); !allowed {
+			return removalpass.KeepWhy{Reason: reason, Answer: removalpass.GateAnswerOf(d.gate)}
 		}
 		if why := d.takeEditedSettings(row); why.Reason != "" {
 			return why
@@ -703,10 +704,10 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	if rec.KotoSession != "" && !rec.IsDocument() {
 		w := withdrawReviewNeeds(d.ctx, d.root, rec)
 		if w.invalid {
-			return heldWhy(w.failure + "; nothing was removed")
+			return removalpass.HeldWhy(w.failure + "; nothing was removed")
 		}
 		if w.failure != "" {
-			return failedWhy("its open koto needs couldn't all be withdrawn, so nothing was removed: " + w.failure)
+			return removalpass.FailedWhy("its open koto needs couldn't all be withdrawn, so nothing was removed: " + w.failure)
 		}
 		rec = w.rec
 		sayAnsweredNeeds(d.out, rec, row.handle, w.answered)
@@ -716,14 +717,14 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	// A record that holds no head leaves the mark its stage made.
 	if head := watch.RecordHeadCommit(rec); head != "" && !rec.IsDocument() {
 		if err := watch.AppendHandled(d.root, rec.Owner, rec.Repo, rec.Number, head); err != nil {
-			return failedWhy("its pull request couldn't be recorded as handled, so nothing was removed: " + removal.ScrubEvidence(err.Error(), 400))
+			return removalpass.FailedWhy("its pull request couldn't be recorded as handled, so nothing was removed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
 	}
 
 	d.step = clidoc.DiscardStepWait
 	nr, why := clearRemovedReviewWait(d.ctx, d.root, rec)
 	if why != "" {
-		return failedWhy("its needs are withdrawn, but " + why + ", so nothing else was removed; run discard again to finish")
+		return removalpass.FailedWhy("its needs are withdrawn, but " + why + ", so nothing else was removed; run discard again to finish")
 	}
 	rec = nr
 
@@ -733,7 +734,7 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		if unrecorded {
 			// There is no session to remove, unless one started in the
 			// instance while the rule was asked.
-			remove = func(rec watch.StagedRecord) keepWhy { return keptForListedSessions(d.ctx, d.root, rec) }
+			remove = func(rec watch.StagedRecord) removalpass.KeepWhy { return keptForListedSessions(d.ctx, d.root, rec) }
 		}
 		if why := remove(rec); why.Reason != "" {
 			return why
@@ -748,9 +749,9 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		listed, holds, why := pruneReadDecided(d.ctx, home, d.root, store, rec.StagedSession)
 		switch holds {
 		case decidedHoldsUnknown:
-			return failedWhy("its session is stopped, but whether " + store.Decided() + " holds a decision can't be read (" + watch.SanitizeErrorLine(why) + ")")
+			return removalpass.FailedWhy("its session is stopped, but whether " + store.Decided() + " holds a decision can't be read (" + watch.SanitizeErrorLine(why) + ")")
 		case decidedHoldsDecision:
-			return heldWhy("its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it")
+			return removalpass.HeldWhy("its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it")
 		}
 	}
 	// The session is stopped, but a hook it started can still be finishing
@@ -778,7 +779,7 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			// An instance that is already gone is what the destroy was for,
 			// whatever the destroy says about it.
 			if _, statErr := os.Lstat(rec.InstancePath); !errors.Is(statErr, fs.ErrNotExist) {
-				return failedWhy("its session is gone, but its instance couldn't be destroyed, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
+				return removalpass.FailedWhy("its session is gone, but its instance couldn't be destroyed, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
 			}
 		}
 		if len(draft) > 0 {
@@ -791,12 +792,12 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 
 	d.step = clidoc.DiscardStepMapping
 	if err := removeReviewMapping(d.root, rec); err != nil {
-		return failedWhy("its session and instance are gone, but its session mapping couldn't be deleted, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
+		return removalpass.FailedWhy("its session and instance are gone, but its session mapping couldn't be deleted, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 
 	d.step = clidoc.DiscardStepRecord
 	if err := deleteStagedRecordFunc(d.root, row.handle); err != nil {
-		return failedWhy("its session and instance are gone, but its staged record couldn't be deleted: " + removal.ScrubEvidence(err.Error(), 400))
+		return removalpass.FailedWhy("its session and instance are gone, but its staged record couldn't be deleted: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	reapDiscardedReview(d.onReap, d.root, rec)
 	if d.src.Name == watch.SourceDocuments {
@@ -806,7 +807,7 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 			fmt.Fprintf(d.out, "niwa watch: warning: could not remove the koto store of %s (handle %s): %v\n", stagedLabel(rec), row.handle, err)
 		}
 	}
-	return keepWhy{}
+	return removalpass.KeepWhy{}
 }
 
 // discardedDraft is the review's draft as a path the person discards with the
@@ -843,17 +844,17 @@ func discardedDraft(rec watch.StagedRecord) []string {
 // A jobs root that can't be listed reads to the rule as a session with no job
 // directory, so it is listed here first and keeps when it can't be. One that
 // doesn't exist holds no job directory.
-func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
+func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) removalpass.KeepWhy {
 	jobsRoot, err := passJobsRoot()
 	if err != nil {
-		return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(jobsRootReason(err), 400))
+		return removalpass.FailedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(removalpass.JobsRootReason(err), 400))
 	}
 	if _, err := os.ReadDir(jobsRoot); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return failedWhy("the removal rule couldn't be asked: the jobs root can't be listed: " + removal.ScrubEvidence(err.Error(), 400))
+		return removalpass.FailedWhy("the removal rule couldn't be asked: the jobs root can't be listed: " + removal.ScrubEvidence(err.Error(), 400))
 	}
-	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) && jobDirFor(jobsRoot, rec.SessionID) != "" {
-		named, wayOut := sessionsAtStake(d.root, rec.InstancePath, []claudeSessionRow{{ID: rec.ShortID, SessionID: rec.SessionID}})
-		return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory with it, and Claude Code's removal would delete that directory: " +
+	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) && removalpass.JobDirFor(jobsRoot, rec.SessionID) != "" {
+		named, wayOut := sessionsAtStake(d.root, rec.InstancePath, []removalpass.ClaudeSessionRow{{ID: rec.ShortID, SessionID: rec.SessionID}})
+		return removalpass.FailedWhy("its instance is gone, so the removal rule can't judge its session's job directory with it, and Claude Code's removal would delete that directory: " +
 			named + "; " + wayOut + ", and the next pass removes the record")
 	}
 	if why := d.otherSessionsWhy(rec); why.Reason != "" {
@@ -903,7 +904,7 @@ func instanceLiveness(rec watch.StagedRecord) removal.Liveness {
 // it. A kept instance loses its Claude trust grants, as a destroy would have
 // withdrawn them: no session is left to need them, and it holds the pull
 // request's content.
-func (d *discarder) keptAfterSession(rec watch.StagedRecord) keepWhy {
+func (d *discarder) keptAfterSession(rec watch.StagedRecord) removalpass.KeepWhy {
 	why := d.otherSessionsWhy(rec)
 	if why.Reason == "" {
 		why = d.ruleKeeps(rec, instanceLiveness(rec), true)
@@ -918,30 +919,30 @@ func (d *discarder) keptAfterSession(rec watch.StagedRecord) keepWhy {
 // the draft and the edited settings files the person discards left out, and
 // returns why the rule keeps it or couldn't be asked. The rule's liveness
 // check counts only when countLiveness is set.
-func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, countLiveness bool) keepWhy {
+func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, countLiveness bool) removalpass.KeepWhy {
 	u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: live, Discarded: append(discardedDraft(rec), d.edited...)}
 	if ids := recordSessionIDs(rec); len(ids) == 1 {
 		u.SessionID = ids[0]
 	}
 	verdict, unasked := judgeByRule(d.root, u)
 	if unasked != "" {
-		return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(unasked, 400))
+		return removalpass.FailedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(unasked, 400))
 	}
 	if verdict.Kind == removal.Reap {
-		return keepWhy{}
+		return removalpass.KeepWhy{}
 	}
 	if !countLiveness {
 		verdict.Checks = slices.DeleteFunc(verdict.Checks, func(c removal.Check) bool { return c.Name == removal.CheckLiveness })
 		if len(verdict.Checks) == 0 {
-			return keepWhy{}
+			return removalpass.KeepWhy{}
 		}
 	}
 	var lines []string
-	for _, k := range keptUnitLines("", verdict) {
-		lines = append(lines, keptCheckLine(k.Check))
+	for _, k := range removalpass.KeptUnitLines("", verdict) {
+		lines = append(lines, removalpass.KeptCheckLine(k.Check))
 	}
 	// The kind is Keep, or KeepAndTrim, whose trim discard never runs.
-	return keepWhy{Reason: strings.Join(lines, "; "), Answer: verdictAnswer(verdict)}
+	return removalpass.KeepWhy{Reason: strings.Join(lines, "; "), Answer: removalpass.VerdictAnswer(verdict)}
 }
 
 // removeSession stops the review's Claude Code session when it is running and
@@ -951,42 +952,44 @@ func (d *discarder) ruleKeeps(rec watch.StagedRecord, live removal.Liveness, cou
 // lists the session: one that left the listing on its own has nothing left to
 // stop or remove, and no claude rm runs for it. It returns why the session was
 // kept, or "".
-func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
-	rows, err := listClaudeSessionsFunc(d.ctx)
+func (d *discarder) removeSession(rec watch.StagedRecord) removalpass.KeepWhy {
+	rows, err := removalpass.ListClaudeSessionsFunc(d.ctx)
 	if err != nil {
-		return failedWhy("Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
+		return removalpass.FailedWhy("Claude Code's sessions could not be listed: " + removal.ScrubEvidence(err.Error(), 400))
 	}
 	row, listed := findSessionRow(rows, rec.SessionID)
 	if !listed {
-		return keepWhy{}
+		return removalpass.KeepWhy{}
 	}
 	if row.ID != rec.ShortID {
-		return heldWhy(fmt.Sprintf("Claude Code lists its session under %s, not %s", safeText(row.ID), rec.ShortID))
+		return removalpass.HeldWhy(fmt.Sprintf("Claude Code lists its session under %s, not %s", safeText(row.ID), rec.ShortID))
 	}
-	if row.running() {
+	if row.Running() {
 		if err := stopSessionFunc(d.ctx, rec.ShortID); err != nil {
-			return failedWhy("Claude Code's stop of " + rec.ShortID + " failed: " + removal.ScrubEvidence(err.Error(), 400))
+			return removalpass.FailedWhy("Claude Code's stop of " + rec.ShortID + " failed: " + removal.ScrubEvidence(err.Error(), 400))
 		}
-		list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
+		list := func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
+			return removalpass.ListClaudeSessionsFunc(ctx)
+		}
 		switch waitSessionStopped(d.ctx, list, rec.SessionID, rec.ShortID, retaskSettleBound, retaskSettlePoll) {
 		case waitTimedOut:
-			return heldWhy("its session didn't stop after Claude Code's stop of " + rec.ShortID)
+			return removalpass.HeldWhy("its session didn't stop after Claude Code's stop of " + rec.ShortID)
 		case waitGone:
-			return keepWhy{}
+			return removalpass.KeepWhy{}
 		}
 		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
 			d.noteLeftStopped(rec)
 			return why
 		}
 	}
-	out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
+	out, err := removalpass.RemoveClaudeSessionFunc(removalpass.WithRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
 	if err == nil {
-		return keepWhy{}
+		return removalpass.KeepWhy{}
 	}
 	d.noteLeftStopped(rec)
 	var ve *removal.VetError
 	if !errors.As(err, &ve) {
-		return heldWhy("Claude Code's removal refused it: " + removal.ScrubEvidence(firstLine(out, err), 400))
+		return removalpass.HeldWhy("Claude Code's removal refused it: " + removal.ScrubEvidence(removalpass.FirstLine(out, err), 400))
 	}
 	// niwa's own check refused the job directory before Claude Code's removal ran.
 	reason := "niwa's check before Claude Code's removal refused it: " + removal.ScrubEvidence(err.Error(), 400)
@@ -996,10 +999,10 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 		if !slices.Contains(d.writable, p) {
 			d.writable = append(d.writable, p)
 		}
-		return keepWhy{Reason: reason, Answer: vetAnswer(err)}
+		return removalpass.KeepWhy{Reason: reason, Answer: removalpass.VetAnswer(err)}
 	}
 	// By hand: niwa cleanup refuses a review's session.
-	return keepWhy{Reason: reason + remedySentence(removal.VetRemedyByHand(err)), Answer: vetAnswer(err)}
+	return removalpass.KeepWhy{Reason: reason + removalpass.RemedySentence(removal.VetRemedyByHand(err)), Answer: removalpass.VetAnswer(err)}
 }
 
 // noteLeftStopped records a session discard leaves stopped, for report.

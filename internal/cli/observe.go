@@ -27,6 +27,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/sessiontranscript"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -660,7 +661,7 @@ const fillInMappingMax = 64 << 10
 // program and opens no connection: everything it reads is a local file.
 func observerFillIn(home string) func(context.Context, runner.Listing) ([]observe.Marker, []error) {
 	return func(ctx context.Context, listing runner.Listing) ([]observe.Marker, []error) {
-		gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
+		gc, err := config.LoadGlobalConfigFrom(removalpass.GlobalConfigPathUnder(home))
 		if err != nil {
 			return nil, []error{errors.New("the workspace registry couldn't be read")}
 		}
@@ -693,16 +694,6 @@ func observerFillIn(home string) func(context.Context, runner.Listing) ([]observ
 		}
 		return markers, errs
 	}
-}
-
-// globalConfigPathUnder is where the global config lives for home: under
-// XDG_CONFIG_HOME when that is set, as config.GlobalConfigPath reads it, and
-// under home's .config otherwise.
-func globalConfigPathUnder(home string) string {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "niwa", "config.toml")
-	}
-	return filepath.Join(home, ".config", "niwa", "config.toml")
 }
 
 // fillInWorkspace returns the markers for one registered root's live
@@ -863,7 +854,7 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 		if len(queries) == 0 {
 			return nil
 		}
-		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
+		procs := removalpass.ListProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
 		env := sessionlist.LivenessEnv(jobsDirFor(home), time.Now(), idleGraceWarning)
 		failure := observeListFailure(procs)
 		out := make(map[string]observe.TreeReading, len(queries))

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -27,9 +28,9 @@ func TestReap_AnInstanceNamedByALiveMappingIsKept(t *testing.T) {
 	// leaves it.
 	mapEphemeral(t, f.root, stoppedSessionID, f.inst, true)
 	writeJobEntry(t, f.jobsDir, stoppedSessionID)
-	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: stoppedSessionID[:8], SessionID: stoppedSessionID}}})
+	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: stoppedSessionID[:8], SessionID: stoppedSessionID}}})
 
-	targets, _, err := selectReapTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
+	targets, _, err := removalpass.SelectReapTargets(f.root, f.jobsDir, time.Now(), idleGraceWarning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestReap_AnInstanceNamedByALiveMappingIsKept(t *testing.T) {
 	}
 
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,12 +64,12 @@ func TestPassSessionStep_AStoppedListedSessionKeepsTheUnit(t *testing.T) {
 	// decode, so selection reads the session as gone; Claude Code still
 	// lists it, stopped.
 	passJobDir(t, f)
-	fake := fakeClaudeSessions{rows: []claudeSessionRow{passRow()}}
+	fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{passRow()}}
 	installFakeClaudeSessions(t, &fake)
 
 	before := mappingBytes(t, f.root, passSessionID)
 	removed := realRemoval(t)
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

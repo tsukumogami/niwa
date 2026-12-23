@@ -9,6 +9,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -87,43 +88,37 @@ func destroyInstanceSessions(root, instanceDir string) ([]destroySession, error)
 // check runs before the instance's lock, the pre-removal checks and the
 // scan, and --force doesn't reach it.
 func destroyCallerRefusal(root, instanceDir string, place attribution.Attribution) error {
-	return instanceCallerRefusal(verbDestroy, root, instanceDir, place)
+	return instanceCallerRefusal(removalpass.VerbDestroy, root, instanceDir, place)
 }
 
-// instanceVerb is a command that removes an instance, as its caller
-// refusals word it: niwa <cmd> <name>, "<cmd>s nothing", "nothing was
-// <past>".
-type instanceVerb struct{ cmd, past string }
-
 var (
-	verbDestroy = instanceVerb{cmd: "destroy", past: "destroyed"}
-	verbReset   = instanceVerb{cmd: "reset", past: "reset"}
+	verbReset = removalpass.InstanceVerb{Cmd: "reset", Past: "reset"}
 )
 
 // instanceCallerRefusal is destroyCallerRefusal for any command that removes
 // an instance, destroy and reset among them: the same rules, worded for v.
-func instanceCallerRefusal(v instanceVerb, root, instanceDir string, place attribution.Attribution) error {
+func instanceCallerRefusal(v removalpass.InstanceVerb, root, instanceDir string, place attribution.Attribution) error {
 	name := filepath.Base(instanceDir)
-	run := v.cmd + " " + name
-	undone := "nothing was " + v.past
+	run := v.Cmd + " " + name
+	undone := "nothing was " + v.Past
 	switch {
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return destroyRefuse(clidoc.ReasonCallerUnplaced, "cannot %s %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %ss nothing; %s%s; %s", v.cmd, name, place.Evidence, v.cmd, personRuns(run), unattendedAdds(place, v.cmd), undone)
+		return destroyRefuse(clidoc.ReasonCallerUnplaced, "cannot %s %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %ss nothing; %s%s; %s", v.Cmd, name, place.Evidence, v.Cmd, personRuns(run), unattendedAdds(place, v.Cmd), undone)
 	case !place.Identified():
-		return destroyRefuse(clidoc.ReasonUnboundSession, "cannot %s %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; %s", v.cmd, name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns(run), undone)
+		return destroyRefuse(clidoc.ReasonUnboundSession, "cannot %s %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; %s", v.Cmd, name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns(run), undone)
 	}
 	sessions, err := destroyInstanceSessions(root, instanceDir)
 	if err != nil {
-		return destroyRefuse(retaskStateUnknown, "cannot %s %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions the instance holds (%v); %s", v.cmd, name, err, undone)
+		return destroyRefuse(retaskStateUnknown, "cannot %s %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions the instance holds (%v); %s", v.Cmd, name, err, undone)
 	}
 	if len(sessions) == 0 {
-		return destroyRefuse(clidoc.ReasonNotDispatched, "cannot %s %s: no session mapping or lineage entry records the instance, so nothing places it in the dispatch subtree of session %s, which runs this; %s; %s", v.cmd, name, place.Session, personRuns(run), undone)
+		return destroyRefuse(clidoc.ReasonNotDispatched, "cannot %s %s: no session mapping or lineage entry records the instance, so nothing places it in the dispatch subtree of session %s, which runs this; %s; %s", v.Cmd, name, place.Session, personRuns(run), undone)
 	}
 	links, err := callerplace.ReadLinks(root)
 	if err != nil {
-		return destroyRefuse(retaskStateUnknown, "cannot %s %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions %s dispatched (%v); %s", v.cmd, name, place.Session, err, undone)
+		return destroyRefuse(retaskStateUnknown, "cannot %s %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions %s dispatched (%v); %s", v.Cmd, name, place.Session, err, undone)
 	}
 	subtree := links.Subtree(place.Session)
 	dispatches := links.SubtreeDispatches(place.Session)
@@ -142,7 +137,7 @@ func instanceCallerRefusal(v instanceVerb, root, instanceDir string, place attri
 		if !s.mapped {
 			route = destroyEndedRoute(links, s.dispatch, run)
 		}
-		return destroyRefuse(clidoc.ReasonSessionContext, "cannot %s %s: its %s isn't in the dispatch subtree of session %s, which runs this; %s; %s", v.cmd, name, label, place.Session, route, undone)
+		return destroyRefuse(clidoc.ReasonSessionContext, "cannot %s %s: its %s isn't in the dispatch subtree of session %s, which runs this; %s; %s", v.Cmd, name, label, place.Session, route, undone)
 	}
 	return nil
 }

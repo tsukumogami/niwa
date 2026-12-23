@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -10,7 +10,7 @@ import (
 // under, and reads what it prints with wake.ReadWaits: koto's wait show v1
 // document, unchanged. It is the only way the pass reaches koto: niwa never
 // runs koto for it. The command runs as every [session.answers] command does
-// (answerGate.exec), with question waits and the common request fields.
+// (AnswerGate.exec), with question waits and the common request fields.
 //
 // With no waits table the read answers can't tell with reason
 // waitsUnconfigured, and the pass has nothing to act on.
@@ -21,9 +21,9 @@ const waitsUnconfigured = "the workspace configures no [session.answers.waits] c
 
 // waitsConnected reports whether root's workspace configures a waits read. A
 // configuration that can't be read configures none.
-func (g *answerGate) waitsConnected(root string) bool {
-	l := g.load(root)
-	return l.err == nil && l.cfg.Waits.Configured()
+func (g *AnswerGate) WaitsConnected(root string) bool {
+	l := g.Load(root)
+	return l.Err == nil && l.Cfg.Waits.Configured()
 }
 
 // waits asks m's workspace's waits read about m.SessionID and returns what
@@ -31,14 +31,14 @@ func (g *answerGate) waitsConnected(root string) bool {
 // budget spent) and a document that can't be read are can't tell, with the
 // reason; so is a workspace whose configuration can't be read or has no
 // waits table.
-func (g *answerGate) waits(m observe.Marker) wake.Answer {
-	if !g.waitsConnected(m.WorkspaceRoot) {
-		if l := g.load(m.WorkspaceRoot); l.err != nil {
+func (g *AnswerGate) Waits(m observe.Marker) wake.Answer {
+	if !g.WaitsConnected(m.WorkspaceRoot) {
+		if l := g.Load(m.WorkspaceRoot); l.Err != nil {
 			return wake.Answer{Kind: wake.CantTell, Reason: "the workspace configuration can't be read"}
 		}
 		return wake.Answer{Kind: wake.CantTell, Reason: waitsUnconfigured}
 	}
-	c := g.load(m.WorkspaceRoot).cfg.Waits
+	c := g.Load(m.WorkspaceRoot).Cfg.Waits
 	var v observe.AnswerVerdict
 	run, ok := g.exec(&v, m, observe.QuestionWaits, c, func(req answerRequest) any {
 		// The needs request's fields are the common ones, with no dialog
@@ -55,12 +55,12 @@ func (g *answerGate) waits(m observe.Marker) wake.Answer {
 		}
 		return wake.Answer{Kind: wake.CantTell, Reason: "the waits command " + why}
 	}
-	if run.stdout.over {
+	if run.stdout.Over {
 		return wake.Answer{Kind: wake.CantTell, Reason: "the waits document is over 64 KiB"}
 	}
-	a := wake.ReadWaits(run.stdout.buf, m.SessionID)
+	a := wake.ReadWaits(run.stdout.Buf, m.SessionID)
 	if a.Reason != "" {
-		a.Reason = scrubGateText(redactWith(run.redact, a.Reason), maxAnswerReason)
+		a.Reason = ScrubGateText(redactWith(run.redact, a.Reason), maxAnswerReason)
 	}
 	return a
 }

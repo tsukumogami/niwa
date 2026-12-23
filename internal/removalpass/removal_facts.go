@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// unitSessionFacts reads the facts of every session mapped to the instance at
+// UnitSessionFacts reads the facts of every session mapped to the instance at
 // instancePath, for the removal rule's Unit.Sessions. It is the one place
 // removal reads a session's facts, and it reads them with the readers niwa
 // sessions uses, so the two can't disagree. It writes nothing.
@@ -26,18 +26,18 @@ import (
 // skipped: niwa records no facts for a review session. A session store that
 // can't be read gives no sessions, as a unit with no mapping has none, and a
 // damaged record gives none either: what keeps the instance then is not this
-// but unownedWhy, asked by the preflight, the liveness re-read or the
+// but UnownedWhy, asked by the preflight, the liveness re-read or the
 // backstop's check under the lock. The bool is false when ctx ended before
 // every session was read; the caller then leaves the unit unjudged rather than
 // judge it on part of its facts.
 //
 // jobsDir is Claude Code's jobs root, which tells a deleted Claude session
-// (sessionDeleted), and now is the clock the activity is read at, the same
+// (SessionDeleted), and now is the clock the activity is read at, the same
 // reading the rule judges with.
 //
-// The pass and the cleanups call it through unitSessionFactsFunc, a seam a
+// The pass and the cleanups call it through UnitSessionFactsFunc, a seam a
 // test replaces to cut a read short.
-func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
+func UnitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, now time.Time, warn io.Writer) ([]removal.SessionFacts, bool) {
 	if ctx.Err() != nil {
 		return nil, false
 	}
@@ -64,7 +64,7 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 	// each session's mode in place of niwa's own record; one gate for the
 	// unit, so the configuration is read once and every ask shares a budget.
 	// It has no own-facts read: each ask below brings the facts just read.
-	gate := newAnswerGateTo(enginebase.HomeDir(), answerActBudget, warn, nil)
+	gate := NewAnswerGate(enginebase.HomeDir(), AnswerActBudget, warn, nil)
 	var facts []removal.SessionFacts
 	for _, c := range sessionlist.JoinCandidates(workspace.CanonicalPath(root), mine, sessionlist.CheckedLaunchRecords(root)) {
 		if ctx.Err() != nil {
@@ -77,23 +77,23 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		// and wake limit use, so the two can't disagree on who typed.
 		act := sessionlist.ActivityDoc(sessionlist.LastPersonTurn(c, now))
 		own := sessionlist.ModeFact(c.WorkspaceRoot, c)
-		mode := removalMode(own)
-		deleted := sessionDeleted(jobsDir, c)
+		mode := RemovalMode(own)
+		deleted := SessionDeleted(jobsDir, c)
 		var koto removal.KotoWait
 		if !deleted {
 			// A deleted session keeps nothing, so neither its mode nor its
 			// wait is asked.
 			m := observe.Marker{SessionID: c.SessionID, DispatchID: c.DispatchID, WorkspaceRoot: c.WorkspaceRoot, Instance: c.InstancePath}
-			mode.Answer = removalModeAnswer(gate.mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
+			mode.Answer = RemovalModeAnswer(gate.Mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
 			koto = removalKotoWait(gate, c, now)
 		}
 		facts = append(facts, removal.SessionFacts{
 			ID:                   c.SessionID,
 			Deleted:              deleted,
 			Mode:                 mode,
-			Wait:                 removalWait(sessionlist.Hold(c.WorkspaceRoot, c.SessionID)),
-			Activity:             removalActivity(act),
-			UnattributedActivity: removalUnattributed(act),
+			Wait:                 RemovalWait(sessionlist.Hold(c.WorkspaceRoot, c.SessionID)),
+			Activity:             RemovalActivity(act),
+			UnattributedActivity: RemovalUnattributed(act),
 			// Only an ambiguous claim keeps: the turn it hides read as a
 			// person's, and kept, before resumes were claimed.
 			UnattributedUnreadable: act.UnattributedReason == clidoc.ActivityReasonAmbiguousClaim,
@@ -111,24 +111,24 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 // record decides as it did before; one whose configuration can't be read is
 // can't tell, which keeps. The ask shares the unit's answer gate, so a gate
 // already spent reads as can't tell too.
-func removalKotoWait(gate *answerGate, c sessionlist.Candidate, now time.Time) removal.KotoWait {
-	if l := gate.load(c.WorkspaceRoot); l.err == nil && !l.cfg.Waits.Configured() {
+func removalKotoWait(gate *AnswerGate, c sessionlist.Candidate, now time.Time) removal.KotoWait {
+	if l := gate.Load(c.WorkspaceRoot); l.Err == nil && !l.Cfg.Waits.Configured() {
 		return removal.KotoWait{}
 	}
 	m := observe.Marker{
-		SessionID:     resumedRunningID(c.SessionID, c.InstancePath, c.WorkspaceRoot),
+		SessionID:     ResumedRunningID(c.SessionID, c.InstancePath, c.WorkspaceRoot),
 		DispatchID:    c.DispatchID,
 		WorkspaceRoot: c.WorkspaceRoot,
 		Instance:      c.InstancePath,
 	}
-	return kotoWaitFact(gate.waits(m), now)
+	return KotoWaitFact(gate.Waits(m), now)
 }
 
-// kotoWaitFact is the removal rule's form of a waits read asked at now. The
+// KotoWaitFact is the removal rule's form of a waits read asked at now. The
 // earliest time item's time dates a wait that has one; a time item whose
 // time doesn't parse leaves the wait with no date it can trust, as does a
 // recorded time that doesn't parse.
-func kotoWaitFact(a wake.Answer, now time.Time) removal.KotoWait {
+func KotoWaitFact(a wake.Answer, now time.Time) removal.KotoWait {
 	switch a.Kind {
 	case wake.NoWait:
 		return removal.KotoWait{}
@@ -156,14 +156,14 @@ func kotoWaitFact(a wake.Answer, now time.Time) removal.KotoWait {
 	return w
 }
 
-// unitSessionFactsFunc is unitSessionFacts, called through a variable so a
+// UnitSessionFactsFunc is UnitSessionFacts, called through a variable so a
 // test can cut a read short.
-var unitSessionFactsFunc = unitSessionFacts
+var UnitSessionFactsFunc = UnitSessionFacts
 
-// removalWait is the removal rule's form of a session's wait record. A set
+// RemovalWait is the removal rule's form of a session's wait record. A set
 // time that doesn't parse is left zero, which the rule reads as no date it
 // can trust.
-func removalWait(h *clidoc.HeldForPerson) removal.SessionWait {
+func RemovalWait(h *clidoc.HeldForPerson) removal.SessionWait {
 	switch {
 	case h == nil:
 		return removal.SessionWait{}
@@ -177,10 +177,10 @@ func removalWait(h *clidoc.HeldForPerson) removal.SessionWait {
 	return w
 }
 
-// removalActivity is the removal rule's form of a session's activity: the
+// RemovalActivity is the removal rule's form of a session's activity: the
 // time a person was last active, or zero when there was none or it isn't
 // known. Only a known time can keep a unit.
-func removalActivity(a clidoc.Activity) time.Time {
+func RemovalActivity(a clidoc.Activity) time.Time {
 	if a.State != clidoc.ActivityAt {
 		return time.Time{}
 	}
@@ -191,10 +191,10 @@ func removalActivity(a clidoc.Activity) time.Time {
 	return t
 }
 
-// removalUnattributed is the removal rule's form of a session's last
-// unattributed turn, read like removalActivity: zero when there was none or
+// RemovalUnattributed is the removal rule's form of a session's last
+// unattributed turn, read like RemovalActivity: zero when there was none or
 // it isn't known.
-func removalUnattributed(a clidoc.Activity) time.Time {
+func RemovalUnattributed(a clidoc.Activity) time.Time {
 	if a.LastUnattributedAt == "" {
 		return time.Time{}
 	}
@@ -223,10 +223,10 @@ func watchReviewNames(root string) map[string]bool {
 	return names
 }
 
-// removalMode is the removal rule's form of a mode fact. A set time that
+// RemovalMode is the removal rule's form of a mode fact. A set time that
 // doesn't parse is left zero, which the rule reads as no date it can trust.
 // A record that is there but can't be read carries no value, only the flag.
-func removalMode(f clidoc.ModeFact) removal.SessionMode {
+func RemovalMode(f clidoc.ModeFact) removal.SessionMode {
 	if f.Unreadable {
 		return removal.SessionMode{Unreadable: true}
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -200,17 +201,17 @@ func TestRunDestroy_HonoursAReleaseAndWritesTheRecordFirst(t *testing.T) {
 // removal-record-unwritten and leaves no record.
 func TestRunDestroy_KeepsTheInstanceWhenTheRecordCantBeWritten(t *testing.T) {
 	root, home, _ := destroyReleaseFixture(t)
-	prev := writeRemovalRecordFunc
-	writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+	prev := removalpass.WriteRemovalRecordFunc
+	removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+	t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 
 	cmd := destroyCmd
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&bytes.Buffer{})
 	err := runDestroy(cmd, []string{"alpha"})
 	var rr refusalReasoner
-	if !errors.As(err, &rr) || rr.RefusalReason() != removalRecordUnwritten {
-		t.Fatalf("runDestroy = %v; want %s", err, removalRecordUnwritten)
+	if !errors.As(err, &rr) || rr.RefusalReason() != removalpass.RemovalRecordUnwritten {
+		t.Fatalf("runDestroy = %v; want %s", err, removalpass.RemovalRecordUnwritten)
 	}
 	if _, err := os.Stat(filepath.Join(root, "alpha", "app", "work.txt")); err != nil {
 		t.Fatalf("the instance wasn't kept whole: %v", err)
@@ -285,16 +286,16 @@ func TestWorktreeDestroyGone_HonoursAReleaseAndWritesTheRecord(t *testing.T) {
 func TestWorktreeDestroyGone_KeepsWhenTheRecordCantBeWritten(t *testing.T) {
 	t.Run("record write fails", func(t *testing.T) {
 		f, st, wsRoot, branch := goneReleaseFixture(t, "gone-unwritten")
-		prev := writeRemovalRecordFunc
-		writeRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
-		t.Cleanup(func() { writeRemovalRecordFunc = prev })
+		prev := removalpass.WriteRemovalRecordFunc
+		removalpass.WriteRemovalRecordFunc = func(string, release.Removal) (string, error) { return "", os.ErrPermission }
+		t.Cleanup(func() { removalpass.WriteRemovalRecordFunc = prev })
 
 		_, stderr, err := goneForcedDestroy(t, f, st, false)
 		if code := goneExitCode(err); code != 1 {
 			t.Errorf("destroyOneWorktree --force = %v; want exit 1", err)
 		}
-		if !strings.Contains(stderr, removalRecordUnwritten) {
-			t.Errorf("stderr doesn't say %s:\n%s", removalRecordUnwritten, stderr)
+		if !strings.Contains(stderr, removalpass.RemovalRecordUnwritten) {
+			t.Errorf("stderr doesn't say %s:\n%s", removalpass.RemovalRecordUnwritten, stderr)
 		}
 		if listed := gitIn(t, f.repoPath, "branch", "--list", branch); listed == "" {
 			t.Errorf("branch %s was deleted with no removal record", branch)
@@ -343,7 +344,7 @@ func TestRemovalRecordStaysOnceTheWalkMayHaveTakenADetachedHead(t *testing.T) {
 		{"after the walk, none", true, nil, false},
 	}
 	for _, c := range cases {
-		if got := removalRecordStays(c.walked, c.released); got != c.want {
+		if got := removalpass.RemovalRecordStays(c.walked, c.released); got != c.want {
 			t.Errorf("%s: removalRecordStays = %v, want %v", c.name, got, c.want)
 		}
 	}

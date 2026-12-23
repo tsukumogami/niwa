@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -135,7 +136,7 @@ func (r *retaskRun) checkHoldUnder(holdID string, after bool) (retaskResult, err
 	// The reason is session-written text. It passed the hold's own check when
 	// it was read, and it is quoted as data all the same: escaped, in quotes,
 	// and cut.
-	reason := strconv.Quote(sanitizeRemovalGateText(hold.Reason, workspace.MaxHoldReasonBytes))
+	reason := strconv.Quote(removalpass.SanitizeRemovalGateText(hold.Reason, workspace.MaxHoldReasonBytes))
 	setAt := hold.SetAt.UTC().Format(time.RFC3339)
 	if r.c.AdmitHeld != nil {
 		verdict := r.c.AdmitHeld(r.openCalls())

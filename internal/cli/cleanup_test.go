@@ -21,6 +21,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -35,7 +36,7 @@ import (
 type cleanupFixture struct {
 	root, jobs, inst string
 
-	rows    []claudeSessionRow
+	rows    []removalpass.ClaudeSessionRow
 	listErr error
 	rmErr   error
 	rmHook  func()
@@ -70,11 +71,11 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		t.Fatal("no job store under the temporary home")
 	}
 
-	savedHome, savedList, savedRm := enginebase.HomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
-	savedLock, savedProcs, savedVet, savedPlace := instancelock.TryFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace
+	savedHome, savedList, savedRm := enginebase.HomeDir, removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc
+	savedLock, savedProcs, savedVet, savedPlace := instancelock.TryFunc, removalpass.ListProcessesFunc, cleanupVetFunc, cleanupPlace
 	t.Cleanup(func() {
-		enginebase.HomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
-		instancelock.TryFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
+		enginebase.HomeDir, removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc = savedHome, savedList, savedRm
+		instancelock.TryFunc, removalpass.ListProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
 	// No process is above niwa, so a listed pid never happens to be one of the
 	// test run's own ancestors.
@@ -84,13 +85,13 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	// A person at a terminal unless a test places the caller otherwise.
 	cleanupPlace = func(string) attribution.Attribution { return testPerson }
 	enginebase.HomeDir = func() string { return home }
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		if f.listErr != nil {
 			return nil, f.listErr
 		}
 		return f.rows, nil
 	}
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.rms = append(f.rms, id)
 		if f.rmHook != nil {
 			f.rmHook()
@@ -100,7 +101,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		}
 		return "", nil
 	}
-	cleanupVetFunc = func(_ context.Context, _ *claudeCalls, rows []claudeSessionRow) error {
+	cleanupVetFunc = func(_ context.Context, _ *removalpass.ClaudeCalls, rows []removalpass.ClaudeSessionRow) error {
 		for _, r := range rows {
 			f.vets = append(f.vets, r.ID)
 		}
@@ -110,7 +111,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		f.locks = append(f.locks, instancePath)
 		return func() {}, nil
 	}
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+	removalpass.ListProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 		f.procCalls++
 		if f.procs != nil {
 			return f.procs(f.procCalls)
@@ -498,7 +499,7 @@ func TestCleanupRefusesAnInstancePathItCantTrust(t *testing.T) {
 		f := newCleanupFixture(t)
 		tgtSeed(t, f.root, tgtAlpha)
 		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
-		f.rows = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+		f.rows = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 		linked := filepath.Join(canonicalTempDir(t), tgtAlpha.instanceName)
 		makeCleanupInstance(t, linked)
 		if err := os.Symlink(linked, f.inst); err != nil {
@@ -522,7 +523,7 @@ func TestCleanupRefusesAnInstancePathItCantTrust(t *testing.T) {
 		f := newCleanupFixture(t)
 		tgtSeed(t, f.root, tgtAlpha)
 		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
-		f.rows = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+		f.rows = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 		writeTestFile(t, filepath.Join(f.inst, "keep.txt"), "kept\n")
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
@@ -624,7 +625,7 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 		word  string
 	}{
 		{"a running session", func(t *testing.T, f *cleanupFixture) {
-			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 		}, cleanupSessionRunning},
 		{"a job record that can't be read", func(t *testing.T, f *cleanupFixture) {
 			f.job(t, tgtAlpha.sessionID, "{not json")
@@ -636,13 +637,13 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 			f.listErr = errors.New("unparseable row")
 		}, retaskStateUnknown},
 		{"another session working in the instance", func(t *testing.T, f *cleanupFixture) {
-			f.rows = append(f.rows, claudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
+			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: "eeeeeeee", SessionID: "eeeeeeee-0000-4000-8000-000000000005", Cwd: f.inst})
 		}, cleanupInstanceShared},
 		{"a short id another session has too", func(t *testing.T, f *cleanupFixture) {
-			f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: "eeeeeeee-0000-4000-8000-000000000005"})
+			f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: tgtAlpha.handle, SessionID: "eeeeeeee-0000-4000-8000-000000000005"})
 		}, stopShortIDShared},
 		{"a session listed under another short id", func(t *testing.T, f *cleanupFixture) {
-			f.rows = []claudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
+			f.rows = []removalpass.ClaudeSessionRow{{ID: "ffffffff", SessionID: tgtAlpha.sessionID}}
 		}, retaskStateUnknown},
 	}
 	for _, tc := range cases {
@@ -675,7 +676,7 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 func TestCleanupLiveSessionInAGroupWritableJobDirectoryIsSessionRunning(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	jobDir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
 	if err := os.Chmod(jobDir, 0o775); err != nil {
 		t.Fatal(err)
@@ -699,7 +700,7 @@ func TestCleanupSessionRunningHintNamesTheWorkspace(t *testing.T) {
 	t.Run("with --workspace", func(t *testing.T) {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
-		f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+		f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 
 		out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 		wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupSessionRunning)
@@ -712,7 +713,7 @@ func TestCleanupSessionRunningHintNamesTheWorkspace(t *testing.T) {
 	t.Run("from inside the workspace", func(t *testing.T) {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
-		f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+		f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 		chdir(t, f.root)
 
 		out, _, err := runCleanupCommand(t, "--json", tgtAlpha.sessionID)
@@ -728,7 +729,7 @@ func TestCleanupSessionRunningHintNamesTheWorkspace(t *testing.T) {
 func TestCleanupRefusesASharedShortID(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	f.rows = append(f.rows, claudeSessionRow{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID})
+	f.rows = append(f.rows, removalpass.ClaudeSessionRow{ID: tgtAlpha.handle, SessionID: tgtBeta.sessionID})
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, stopShortIDShared)
@@ -796,7 +797,7 @@ func TestCleanupRefusesEveryCheckBeforeRemovingAnything(t *testing.T) {
 		word  string
 	}{
 		{"session-running", func(t *testing.T, f *cleanupFixture) {
-			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 		}, cleanupSessionRunning},
 		{"instance-shared", func(t *testing.T, f *cleanupFixture) {
 			beta := tgtBeta
@@ -810,7 +811,7 @@ func TestCleanupRefusesEveryCheckBeforeRemovingAnything(t *testing.T) {
 			}
 		}, cleanupInstanceInUse},
 		{"removal-gate", func(t *testing.T, f *cleanupFixture) {
-			cleanupGate(t, f.root, removeStepDestroy)
+			cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 		}, cleanupRemovalGate},
 	}
 	for _, tc := range cases {
@@ -835,14 +836,14 @@ func TestCleanupRefusesEveryCheckBeforeRemovingAnything(t *testing.T) {
 func TestCleanupAsksTheGateWithTheDestroyStep(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
-	gateLog := cleanupGate(t, f.root, removeStepDestroy)
+	gateLog := cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
 	if !strings.Contains(wr.Detail, "held by the workspace policy") || !strings.Contains(doc.Detail, "held by the workspace policy") {
 		t.Errorf("detail %q doesn't carry the gate's reason", wr.Detail)
 	}
-	want := fmt.Sprintf("%s %s %s\n", removeStepDestroy, f.inst, tgtAlpha.sessionID)
+	want := fmt.Sprintf("%s %s %s\n", removalpass.RemoveStepDestroy, f.inst, tgtAlpha.sessionID)
 	if got := readCleanupLog(t, gateLog); got != want {
 		t.Errorf("gate log = %q, want %q", got, want)
 	}
@@ -860,7 +861,7 @@ func TestCleanupScrubsTheGateReason(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	token := "ghp_" + strings.Repeat("A1b2", 9)
-	command := fmt.Sprintf(`if [ "$NIWA_REMOVE_STEP" = %s ]; then echo 'held for %s'; exit 3; fi`, removeStepDestroy, token)
+	command := fmt.Sprintf(`if [ "$NIWA_REMOVE_STEP" = %s ]; then echo 'held for %s'; exit 3; fi`, removalpass.RemoveStepDestroy, token)
 	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf("command = %q", command))
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
@@ -1109,7 +1110,7 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 		{Repo: "wt", Kind: string(workspace.LossWorkingTreeDirty), Detail: "the worktree has changes: changed README"},
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "the worktree has untracked files: notes.txt"},
 		{Repo: "wt2", Kind: string(workspace.LossWorkingTreeDirty), Detail: "the worktree has changes: changed README"},
-		{Repo: "locked", Kind: string(workspace.LossScanError), Detail: cleanupScanErrorDetail},
+		{Repo: "locked", Kind: string(workspace.LossScanError), Detail: removalpass.CleanupScanErrorDetail},
 	}
 	if len(losses) != len(want) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
@@ -1200,7 +1201,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	}
 }
 
-// cleanupScanWalk drops a linked worktree's own entry only when the scan
+// removalpass.CleanupScanWalk drops a linked worktree's own entry only when the scan
 // reads it through its repository, and keeps it in every other case.
 func TestCleanupScanWalkReadsAWorktreeOnce(t *testing.T) {
 	instance := filepath.Join(canonicalTempDir(t), "inst")
@@ -1229,7 +1230,7 @@ func TestCleanupScanWalkReadsAWorktreeOnce(t *testing.T) {
 	}
 	run := func(repos ...workspace.WalkedRepository) []string {
 		walk := func(context.Context, string) []workspace.WalkedRepository { return repos }
-		return names(cleanupScanWalk(walk, found)(context.Background(), instance))
+		return names(removalpass.CleanupScanWalk(walk, found)(context.Background(), instance))
 	}
 	appRepo := workspace.WalkedRepository{Name: "app", WorkTree: app}
 	wtRepo := workspace.WalkedRepository{Name: "wt", WorkTree: wt}
@@ -1266,7 +1267,7 @@ func TestCleanupScanWalkReadsAWorktreeOnce(t *testing.T) {
 	}
 }
 
-// cleanupGitDir follows a .git file to the git directory it names.
+// removalpass.CleanupGitDir follows a .git file to the git directory it names.
 func TestCleanupGitDirFollowsAGitFile(t *testing.T) {
 	dir := canonicalTempDir(t)
 	gitDir := filepath.Join(dir, "real.git")
@@ -1277,7 +1278,7 @@ func TestCleanupGitDirFollowsAGitFile(t *testing.T) {
 		}
 	}
 	writeTestFile(t, filepath.Join(tree, ".git"), "gitdir: ../real.git\n")
-	got, ok := cleanupGitDir(tree)
+	got, ok := removalpass.CleanupGitDir(tree)
 	want, err := os.Stat(gitDir)
 	if err != nil {
 		t.Fatal(err)
@@ -1286,7 +1287,7 @@ func TestCleanupGitDirFollowsAGitFile(t *testing.T) {
 		t.Errorf("cleanupGitDir = %v, %v; want the directory the .git file names", got, ok)
 	}
 	writeTestFile(t, filepath.Join(tree, ".git"), "not a git file\n")
-	if _, ok := cleanupGitDir(tree); ok {
+	if _, ok := removalpass.CleanupGitDir(tree); ok {
 		t.Error("cleanupGitDir followed a .git file without the gitdir prefix")
 	}
 
@@ -1300,7 +1301,7 @@ func TestCleanupGitDirFollowsAGitFile(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(tree, ".git")); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := cleanupGitDir(tree); ok {
+	if _, ok := removalpass.CleanupGitDir(tree); ok {
 		t.Error("cleanupGitDir followed a .git file through a link")
 	}
 }
@@ -1324,7 +1325,7 @@ func TestCleanupDiscardUnpushedBypassesNoOtherCheck(t *testing.T) {
 		word  string
 	}{
 		{"the gate", func(t *testing.T, f *cleanupFixture) {
-			cleanupGate(t, f.root, removeStepDestroy)
+			cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 		}, cleanupRemovalGate},
 		{"a live process", func(t *testing.T, f *cleanupFixture) {
 			f.procs = func(int) *removal.Listing {
@@ -1332,7 +1333,7 @@ func TestCleanupDiscardUnpushedBypassesNoOtherCheck(t *testing.T) {
 			}
 		}, cleanupInstanceInUse},
 		{"a running session", func(t *testing.T, f *cleanupFixture) {
-			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 		}, cleanupSessionRunning},
 	}
 	for _, tc := range cases {
@@ -1617,8 +1618,8 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	// kept, because the refusal document's record names only that claude rm
 	// didn't remove the entry, not why.
 	var guardErrs []error
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
-		out, err := realRemoveClaudeSession(ctx, id)
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+		out, err := removalpass.RealRemoveClaudeSession(ctx, id)
 		guardErrs = append(guardErrs, err)
 		return out, err
 	}
@@ -1626,8 +1627,8 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	// missing claude, and a vet or an rm that ran would show here.
 	claudeLog := recordingClaudeEnv(t)
 	turned, listedAfter := false, 0
-	list := listClaudeSessionsFunc
-	listClaudeSessionsFunc = func(ctx context.Context) ([]claudeSessionRow, error) {
+	list := removalpass.ListClaudeSessionsFunc
+	removalpass.ListClaudeSessionsFunc = func(ctx context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		if turned {
 			listedAfter++
 		}
@@ -1635,7 +1636,7 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	}
 	f.procs = func(n int) *removal.Listing {
 		if n == 2 {
-			f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+			f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 			turned = true
 		}
 		return &removal.Listing{}
@@ -1687,7 +1688,7 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	}
 }
 
-// recordingClaudeEnv points newClaudeEnvFunc at an environment whose only
+// recordingClaudeEnv points removalpass.NewClaudeEnvFunc at an environment whose only
 // claude is a script that logs each call's arguments, one line per call, and
 // exits 0. It returns the log's path; the log doesn't exist until a call.
 func recordingClaudeEnv(t *testing.T) string {
@@ -1698,9 +1699,9 @@ func recordingClaudeEnv(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	saved := newClaudeEnvFunc
-	t.Cleanup(func() { newClaudeEnvFunc = saved })
-	newClaudeEnvFunc = func(root, home, _ string) *removal.Env {
+	saved := removalpass.NewClaudeEnvFunc
+	t.Cleanup(func() { removalpass.NewClaudeEnvFunc = saved })
+	removalpass.NewClaudeEnvFunc = func(root, home, _ string) *removal.Env {
 		return removal.NewClaudeEnv(root, home, dir)
 	}
 	return log
@@ -1813,9 +1814,9 @@ func TestCleanupRefusesAWorktreeRecheckBeforeRemovingAnything(t *testing.T) {
 	// the scan's, first breaks the repository's configuration, so it fails.
 	breakConfigGitWrapperOn(t, "wt", filepath.Join(clone, ".git", "config"), 3)
 	var removed []string
-	prev := worktreeRemover
-	worktreeRemover = recordingRemover{asked: &removed}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = recordingRemover{asked: &removed}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
@@ -1841,7 +1842,7 @@ func TestCleanupRefusesAWorktreeRecheckBeforeRemovingAnything(t *testing.T) {
 // session record all stay, with no worktree removal and no claude rm.
 func TestCleanupVetsTheJobDirectoryBeforeRemovingAnything(t *testing.T) {
 	f := newCleanupFixture(t)
-	cleanupVetFunc = vetBeforeRemoval
+	cleanupVetFunc = removalpass.VetBeforeRemoval
 	f.seed(t, tgtAlpha)
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -1856,9 +1857,9 @@ func TestCleanupVetsTheJobDirectoryBeforeRemovingAnything(t *testing.T) {
 		t.Fatal(err)
 	}
 	var removed []string
-	prev := worktreeRemover
-	worktreeRemover = recordingRemover{asked: &removed}
-	t.Cleanup(func() { worktreeRemover = prev })
+	prev := removalpass.WorktreeRemover
+	removalpass.WorktreeRemover = recordingRemover{asked: &removed}
+	t.Cleanup(func() { removalpass.WorktreeRemover = prev })
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
@@ -2117,11 +2118,11 @@ func TestCleanupNeverPrintsLaunchRecordValues(t *testing.T) {
 		}
 	}
 
-	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.rows = []removalpass.ClaudeSessionRow{stopLiveRow(tgtAlpha)}
 	collect(f.run(t, "--json", tgtAlpha.sessionID))
 	collect(f.run(t, tgtAlpha.sessionID))
 
-	f.rows = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	f.rows = []removalpass.ClaudeSessionRow{stopDoneRow(tgtAlpha)}
 	f.procs = func(int) *removal.Listing {
 		return &removal.Listing{Procs: []removal.Process{{PID: 4242, Cwd: f.inst}}}
 	}
@@ -2167,7 +2168,7 @@ func cleanupNiwaWorktree(t *testing.T, inst, name string) string {
 // worktree paths originals exists, and removes it once they are all gone. It
 // never looks anywhere else. rmHook still runs first, inside the call.
 func measuredClaudeRm(f *cleanupFixture, originals ...string) {
-	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
 		f.rms = append(f.rms, id)
 		if f.rmHook != nil {
 			f.rmHook()
@@ -2414,7 +2415,7 @@ func TestCleanupMovesNothingWhenTheGateRefuses(t *testing.T) {
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 	measuredClaudeRm(f, wt)
 	renames := countCleanupAsideRenames(t)
-	cleanupGate(t, f.root, removeStepDestroy)
+	cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)
@@ -2557,7 +2558,7 @@ func TestCleanupPutsTheWorktreeBackAfterAClaudeRmTimeLimit(t *testing.T) {
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	removeClaudeSessionFunc = func(context.Context, string) (string, error) {
+	removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
 		cancel()
 		return "", fmt.Errorf("claude rm didn't finish in time: %w", context.DeadlineExceeded)
 	}
@@ -2828,7 +2829,7 @@ func TestCleanupRecoversBeforeTheGate(t *testing.T) {
 	f.seed(t, tgtAlpha)
 	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
 	seedCleanupAside(t, f, []string{wt}, []asidePair{{Original: wt, Aside: wt + asideSuffix}})
-	cleanupGate(t, f.root, removeStepDestroy)
+	cleanupGate(t, f.root, removalpass.RemoveStepDestroy)
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupRemovalGate)

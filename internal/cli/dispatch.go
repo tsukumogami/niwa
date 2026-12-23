@@ -134,7 +134,7 @@ const (
 	// durably written. Its contents are an RFC3339 creation timestamp. The
 	// marker is now a PRECISION aid for the reaper backstop's age check (it
 	// carries the exact creation time), NOT the sole eligibility signal: the
-	// backstop keys eligibility on the instance NAME (isDispatchInstanceName,
+	// backstop keys eligibility on the instance NAME (removalpass.IsDispatchInstanceName,
 	// the purely structural "+<dash-free-slug>-<8hex>" signature) and falls back
 	// to the directory mtime when the marker is absent (the SIGKILL-before-marker
 	// case), so the orphan window is closed (DESIGN Decision 4).
@@ -715,7 +715,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// the suffix is "<slug>-<8hex>" and the name becomes "<config>+<slug>-<8hex>";
 	// with no slug the suffix is "-<8hex>" and the name is "<config>+-<8hex>".
 	// The random hex is always kept, and the mandatory "-<8hex>" is the
-	// structural signature isDispatchInstanceName (and thus the reaper
+	// structural signature removalpass.IsDispatchInstanceName (and thus the reaper
 	// backstop) keys on -- there is no "disp" literal. A failed read returns
 	// here, before anything is reaped or provisioned.
 	slug := sanitizeInstanceSlug(dispatchName)
@@ -1887,7 +1887,7 @@ var dispatchSessionNameRe = regexp.MustCompile(dispatchSessionNamePattern)
 // the dir is "<config>+<slug>-<8hex>". The "+" is added by the join, NOT here.
 // There is no longer a "disp" literal: the dispatch signature is now purely
 // structural -- a "+", an optional dash-free slug, a "-", then exactly 8 hex --
-// which isDispatchInstanceName recognizes via the regex
+// which removalpass.IsDispatchInstanceName recognizes via the regex
 // "\+[a-z0-9_]*-[0-9a-f]{8}$". The mandatory "-<8hex>" is what distinguishes a
 // dispatch instance from a `create --name` instance ("<config>+<slug>", no
 // trailing "-<8hex>"); it relies on slugs being dash-free (sanitizeInstanceSlug)
@@ -1911,7 +1911,7 @@ func dispatchNameSuffix(slug string) (string, error) {
 // The word separator is an UNDERSCORE, never a dash: even a user-typed dash
 // (e.g. "auth-layer") collapses to "_" ("auth_layer"). This dash-free invariant
 // is load-bearing: the dispatch instance name is "<config>+<slug>-<8hex>", and
-// isDispatchInstanceName keys on the "-" immediately before the 8 hex digits
+// removalpass.IsDispatchInstanceName keys on the "-" immediately before the 8 hex digits
 // being the SOLE dash after the "+". If a slug could contain a dash, that
 // structural signature would be ambiguous (and a `create --name` instance could
 // masquerade as a dispatch one). TestSanitizeInstanceSlug pins this invariant.
@@ -1938,37 +1938,6 @@ func sanitizeInstanceSlug(raw string) string {
 		slug = strings.TrimRight(string(r[:maxDispatchSlugRunes]), "_")
 	}
 	return slug
-}
-
-// dispatchInstanceNameRe matches a dispatch instance's base directory name by
-// its purely STRUCTURAL signature -- there is no "disp" literal. The shape is:
-// a "+" (the end-of-config marker), then an optional dash-free slug
-// ("[a-z0-9_]*"), then a mandatory "-", then exactly 8 lowercase hex digits at
-// the end. So it matches both "<config>+-<8hex>" (no-name dispatch; the slug is
-// empty, the "+" and "-" sit adjacent) and "<config>+<slug>-<8hex>" (named
-// dispatch). A developer instance ("<config>", "<config>-2"), a hook-created
-// instance ("<config>-<sessionhex>", no "+"), and a create instance
-// ("<config>+<slug>", no trailing "-<8hex>" -- including a hex-shaped slug like
-// "<config>+deadbeef", which has no "-" before the hex) never match.
-var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
-
-// isDispatchInstanceName reports whether name is a dispatch-created instance's
-// base directory name. The dispatch backstop uses this as its eligibility
-// signal: because provisionInstanceFunc creates the directory (and thus this
-// name) atomically, a dispatch instance is recognizable the instant it exists,
-// closing the SIGKILL-before-marker orphan window that a marker-file-only gate
-// left open.
-//
-// This predicate relies on two invariants, both pinned by tests below:
-//
-//	(a) slugs are dash-free (sanitizeInstanceSlug collapses every dash to "_"),
-//	    so the "-" immediately before the 8 hex is the ONLY dash after the "+";
-//	(b) `create --name` appends no trailing "-<8hex>" (its instance is just
-//	    "<config>+<slug>"), so a named-create can never present this structure.
-//
-// If either invariant changes, this predicate must change too.
-func isDispatchInstanceName(name string) bool {
-	return dispatchInstanceNameRe.MatchString(name)
 }
 
 // permissionSource says which rung of derivePermissionMode chose the mode a

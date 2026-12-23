@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -207,7 +208,7 @@ func TestStatePathKeylessCallerGetsItsOwnFile(t *testing.T) {
 	}
 	resumedRecordDir(t, modeTestSession, statePathNewID, inst)
 	// The resume tie holds: niwa's writers would find the recorded id.
-	if original, _, ok := resumedTie(statePathNewID, inst, f.root); !ok || original != modeTestSession {
+	if original, _, ok := removalpass.ResumedTie(statePathNewID, inst, f.root); !ok || original != modeTestSession {
 		t.Fatalf("resumedTie = %q, %v; the fixture should tie the new id to the recorded one", original, ok)
 	}
 	t.Setenv(waitSessionEnv(), statePathNewID)

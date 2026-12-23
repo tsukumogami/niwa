@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -21,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -212,7 +212,7 @@ type callerSession struct {
 	RecordResumeID string
 	// RecordDir is the record variable's raw value, "" when it is unset.
 	// RecordElsewhere says it names a directory outside the agent's own
-	// record root (callerRecordsRoot), so its record was not read: the
+	// record root (removalpass.CallerRecordsRoot), so its record was not read: the
 	// variable is the caller's to set, and a record it wrote itself names
 	// whatever session it likes. RecordsRoot is that root, "" when it
 	// can't be found.
@@ -284,7 +284,7 @@ func readCallerSession(spec agentplan.LaunchSpec, getenv func(string) string) ca
 		if dir := getenv(l.SessionRecordEnv); dir != "" {
 			c.Marker = l.SessionRecordEnv
 			c.RecordDir = dir
-			c.RecordsRoot = callerRecordsRoot(spec.Records)
+			c.RecordsRoot = removalpass.CallerRecordsRoot(spec.Records)
 			if inRecordsRoot(dir, c.RecordsRoot, spec.Records.Depth) {
 				c.RecordID, c.RecordResumeID = readCallerRecord(dir, spec.Records)
 			} else {
@@ -345,30 +345,6 @@ func (c callerSession) recordElsewhereReason() string {
 // it holds.
 const callerWayOut = "a session niwa dispatch didn't start, such as an interactive chat at the workspace root, holds no named authority to pass on; to dispatch a worker that holds one, run niwa dispatch with --role or --grant from a terminal outside any agent session"
 
-// callerRecordsHome is the home directory the caller's record root is under.
-// It comes from the user database, not from $HOME: the caller sets its own
-// environment, and a $HOME it chose would make any directory it owns the
-// record root. Tests replace it.
-var callerRecordsHome = func() string {
-	u, err := user.Current()
-	if err != nil {
-		return ""
-	}
-	return u.HomeDir
-}
-
-// callerRecordsRoot is the directory the agent keeps its session records in,
-// under callerRecordsHome, or "" when the agent declares none or the home
-// can't be found. The agent's relocation variable (HomeEnv) isn't read, for
-// the same reason $HOME isn't.
-func callerRecordsRoot(r agentplan.SessionRecords) string {
-	home := callerRecordsHome()
-	if home == "" || !filepath.IsAbs(home) || len(r.HomePath) == 0 {
-		return ""
-	}
-	return filepath.Join(append([]string{home}, r.HomePath...)...)
-}
-
 // inRecordsRoot reports whether dir is a record directory depth levels
 // directly below root (one level when depth is unset), compared by file
 // identity so a symlinked home still matches. An empty root matches nothing.
@@ -405,14 +381,6 @@ func inRecordsRoot(dir, root string, depth int) bool {
 	return os.SameFile(a, b)
 }
 
-// maxCallerRecordBytes caps the caller's session record read. A session's
-// own record is a small JSON object.
-const maxCallerRecordBytes = 1 << 20
-
-// callerRecordOwnerUID is the uid the caller's session record must belong
-// to. Tests replace it to check that a record someone else owns is not read.
-var callerRecordOwnerUID = os.Getuid
-
 // readCallerRecordID is readCallerRecord's session id alone.
 func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
 	id, _ := readCallerRecord(dir, r)
@@ -422,58 +390,17 @@ func readCallerRecordID(dir string, r agentplan.SessionRecords) string {
 // readCallerRecord returns the session id in the record held by dir, laid
 // out as r declares, and the id the record says the session was resumed
 // under, when r declares one, or "" for both when it can't be read safely
-// (readSessionRecordDoc).
+// (removalpass.ReadSessionRecordDoc).
 func readCallerRecord(dir string, r agentplan.SessionRecords) (id, resumeID string) {
-	doc, ok := readSessionRecordDoc(dir, r)
+	doc, ok := removalpass.ReadSessionRecordDoc(dir, r)
 	if !ok {
 		return "", ""
 	}
-	id = stringAt(doc, r.IDPath)
+	id = removalpass.StringAt(doc, r.IDPath)
 	if len(r.ResumeIDPath) > 0 {
-		resumeID = stringAt(doc, r.ResumeIDPath)
+		resumeID = removalpass.StringAt(doc, r.ResumeIDPath)
 	}
 	return id, resumeID
-}
-
-// readSessionRecordDoc decodes the record held by dir, laid out as r
-// declares, or reports false when it can't be read safely. The directory may
-// come from the environment, so only an absolute path to a real directory is
-// read, the record is opened without following a symlink or blocking on a
-// fifo, and it must be a regular file the current user owns, no larger than
-// maxCallerRecordBytes.
-func readSessionRecordDoc(dir string, r agentplan.SessionRecords) (map[string]any, bool) {
-	if r.FileName == "" || !filepath.IsAbs(dir) {
-		return nil, false
-	}
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
-		return nil, false
-	}
-	f, err := os.OpenFile(filepath.Join(dir, r.FileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, false
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != callerRecordOwnerUID() {
-		return nil, false
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxCallerRecordBytes+1))
-	if err != nil || len(data) > maxCallerRecordBytes {
-		return nil, false
-	}
-	if r.FirstLineOnly {
-		if i := strings.IndexByte(string(data), '\n'); i >= 0 {
-			data = data[:i]
-		}
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, false
-	}
-	return doc, true
 }
 
 // validateRequestedSkill checks a --skill value.

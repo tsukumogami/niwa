@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -126,13 +127,13 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		cfg = nil
 	}
 
-	env := newRemovalEnv(class.WorkspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
+	env := removalpass.NewRemovalEnv(class.WorkspaceRoot, enginebase.HomeDir(), os.Getenv("PATH"))
 	defer env.Close()
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, passDeadline)
+	ctx, cancel := context.WithTimeout(ctx, removalpass.PassDeadline)
 	defer cancel()
 	// The instance's releases, read from niwa's host store and bound to the
 	// creation time the instance's state records. One that can't be read
@@ -143,7 +144,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		created = c
 		releases = release.Load(enginebase.HomeDir(), class.WorkspaceRoot, filepath.Base(instanceRoot), created)
 	}
-	absent, released, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalPolicy(cfg, env))
+	absent, released, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalpass.RemovalPolicy(cfg, env))
 	if why != "" {
 		return goneJudgement{}, keep(why)
 	}
@@ -153,7 +154,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 		// anything is deleted. A write that fails keeps the branch and the
 		// record Active; a delete that fails after it takes the record back
 		// (destroyOneWorktree).
-		rec, err := writeRemovalRecord(class.WorkspaceRoot, release.Removal{
+		rec, err := removalpass.WriteRemovalRecord(class.WorkspaceRoot, release.Removal{
 			Instance:      filepath.Base(instanceRoot),
 			Created:       created,
 			WorkspaceRoot: class.WorkspaceRoot,
@@ -161,10 +162,10 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 			Released:      released,
 		}, instanceRoot)
 		if err != nil {
-			reason := removalRecordUnwritten + ": the removal record of the released items couldn't be written: " + err.Error()
+			reason := removalpass.RemovalRecordUnwritten + ": the removal record of the released items couldn't be written: " + err.Error()
 			return goneJudgement{}, &goneKeepRefusal{
 				err:  keep(reason),
-				word: removalRecordUnwritten,
+				word: removalpass.RemovalRecordUnwritten,
 			}
 		}
 		judged.root, judged.record, judged.released = class.WorkspaceRoot, rec, released

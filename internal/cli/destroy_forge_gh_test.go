@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -74,10 +75,10 @@ func headPRAuth(t *testing.T, root, pathEnv string) string {
 	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
 	t.Setenv("PATH", pathEnv)
 
-	scanEnv := newRemovalEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
+	scanEnv := removalpass.NewRemovalEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 	defer scanEnv.Close()
 	ctx := context.Background()
-	forge := newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })
+	forge := removalpass.NewDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })
 	pr, err := forge.HeadPR(ctx, "acme", "widget", "feat")
 	if err != nil {
 		t.Fatalf("HeadPR: %v", err)

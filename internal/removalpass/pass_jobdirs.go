@@ -1,4 +1,4 @@
-package cli
+package removalpass
 
 import (
 	"errors"
@@ -20,21 +20,21 @@ import (
 // (hand_jobdir.go). A reap of an unmarked unit runs no claude rm, and judges
 // the one directory of the session it was taken for.
 
-// unitJobDirs is the job directories a pass judges for one unit.
-type unitJobDirs struct {
+// UnitJobDirs is the job directories a pass judges for one unit.
+type UnitJobDirs struct {
 	// own is the directory in the unit's JobDir, judged with the instance.
 	// It is set only for a marked unit, whose checks name the session.
-	own doomedJobDir
+	own DoomedJobDir
 	// ownBefore is what own keeps for when judged without the instance,
 	// read before the rule judged the unit. A link to the instance keeps
 	// there and not in the rule, so recheckJobDirs looks only for what is new.
 	ownBefore []removal.Check
 	// alone is every other mapped session's, each judged without the
 	// instance.
-	alone []doomedJobDir
+	alone []DoomedJobDir
 	// keeps is why the directories couldn't all be found, which keeps the
 	// unit.
-	keeps []removal.Check
+	Keeps []removal.Check
 }
 
 // placeJobDirs finds the job directories of the unit's sessions and sets the
@@ -45,62 +45,62 @@ type unitJobDirs struct {
 // directory, unless the jobs root can't be listed, since an unread root
 // doesn't show that a directory is gone.
 //
-// It lists the jobs root itself, since jobDirFor's empty answer means either
+// It lists the jobs root itself, since JobDirFor's empty answer means either
 // no directory or a root it couldn't list. A root that isn't there leaves an
 // unmarked unit nothing to judge. A marked unit has a stopped session, whose
 // entry is under that root, so there a missing root is one that couldn't be
 // read.
-func (a *passActor) placeJobDirs(t passUnit, unit *removal.Unit) unitJobDirs {
-	if t.SessionID == "" || !observedAgentMapping(t.Agent) {
-		return unitJobDirs{}
+func (a *PassActor) PlaceJobDirs(t PassUnit, unit *removal.Unit) UnitJobDirs {
+	if t.SessionID == "" || !ObservedAgentMapping(t.Agent) {
+		return UnitJobDirs{}
 	}
 	unit.JobDir = ""
-	entries, err := listJobsRoot(a.jobsDir)
+	entries, err := ListJobsRoot(a.JobsDir)
 	if err != nil {
 		unit.JobDirGone = false
 		if !unit.Marked && errors.Is(err, fs.ErrNotExist) {
-			return unitJobDirs{}
+			return UnitJobDirs{}
 		}
-		return unitJobDirs{keeps: []removal.Check{jobDirsUnread((&jobsRootUnlistedError{root: a.jobsDir, err: err}).Error())}}
+		return UnitJobDirs{Keeps: []removal.Check{jobDirsUnread((&JobsRootUnlistedError{Root: a.JobsDir, Err: err}).Error())}}
 	}
 	if !unit.Marked {
-		if names := sessionJobDirs(entries, t.SessionID); len(names) > 0 {
+		if names := SessionJobDirs(entries, t.SessionID); len(names) > 0 {
 			name := names[0]
 			if slices.Contains(names, t.SessionID) {
 				name = t.SessionID
 			}
-			unit.JobDir, unit.JobDirGone = filepath.Join(a.jobsDir, name), false
+			unit.JobDir, unit.JobDirGone = filepath.Join(a.JobsDir, name), false
 		}
-		return unitJobDirs{}
+		return UnitJobDirs{}
 	}
 
-	var dirs unitJobDirs
+	var dirs UnitJobDirs
 	ids := []string{t.SessionID}
-	mappings, err := workspace.ListSessionMappings(a.root)
+	mappings, err := workspace.ListSessionMappings(a.Root)
 	if err != nil {
-		dirs.keeps = append(dirs.keeps, jobDirsUnread("the session store can't be read, so which job directories go with the instance is unknown: "+err.Error()))
+		dirs.Keeps = append(dirs.Keeps, jobDirsUnread("the session store can't be read, so which job directories go with the instance is unknown: "+err.Error()))
 	}
-	for _, m := range claudeOwners(mappings, []string{t.InstancePath}) {
+	for _, m := range ClaudeOwners(mappings, []string{t.InstancePath}) {
 		if !slices.Contains(ids, m.SessionID) {
 			ids = append(ids, m.SessionID)
 		}
 	}
-	var jobs []doomedJobDir
+	var jobs []DoomedJobDir
 	for _, id := range ids {
-		names := sessionJobDirs(entries, id)
+		names := SessionJobDirs(entries, id)
 		if len(names) > 1 {
-			dirs.keeps = append(dirs.keeps, jobDirsUnread(fmt.Sprintf("more than one job directory in %s matches session %s (%s)", a.jobsDir, id, strings.Join(names, ", "))))
+			dirs.Keeps = append(dirs.Keeps, jobDirsUnread(fmt.Sprintf("more than one job directory in %s matches session %s (%s)", a.JobsDir, id, strings.Join(names, ", "))))
 		}
 		for _, name := range names {
-			jobs = append(jobs, doomedJobDir{session: mappedSessionRow(id), dir: filepath.Join(a.jobsDir, name)})
+			jobs = append(jobs, DoomedJobDir{Session: MappedSessionRow(id), Dir: filepath.Join(a.JobsDir, name)})
 		}
 	}
 	own, keep := keepRecordJobDir(unit.InstancePath, jobs)
 	if keep != nil {
-		dirs.keeps = append(dirs.keeps, *keep)
+		dirs.Keeps = append(dirs.Keeps, *keep)
 	}
 	if own < 0 {
-		own = slices.IndexFunc(jobs, func(j doomedJobDir) bool { return j.session.SessionID == t.SessionID })
+		own = slices.IndexFunc(jobs, func(j DoomedJobDir) bool { return j.Session.SessionID == t.SessionID })
 	}
 	for i, j := range jobs {
 		if i == own {
@@ -109,18 +109,18 @@ func (a *passActor) placeJobDirs(t passUnit, unit *removal.Unit) unitJobDirs {
 			dirs.alone = append(dirs.alone, j)
 		}
 	}
-	if dirs.own.dir != "" {
+	if dirs.own.Dir != "" {
 		// The rule counts a discard's job: path only for the unit's session.
 		// The same path in another session's directory is another file.
-		unit.JobDir, unit.JobDirGone, unit.SessionID = dirs.own.dir, false, dirs.own.session.SessionID
+		unit.JobDir, unit.JobDirGone, unit.SessionID = dirs.own.Dir, false, dirs.own.Session.SessionID
 	}
 	return dirs
 }
 
-// sessionJobDirs is the names among entries, a listing of the jobs root, that
+// SessionJobDirs is the names among entries, a listing of the jobs root, that
 // are session id's job directory by the vet's match: the id, or a leading
 // slice of it at least 8 characters long.
-func sessionJobDirs(entries []os.DirEntry, id string) []string {
+func SessionJobDirs(entries []os.DirEntry, id string) []string {
 	var names []string
 	for _, e := range entries {
 		if name := e.Name(); name == id || len(name) >= 8 && strings.HasPrefix(id, name) {
@@ -130,15 +130,15 @@ func sessionJobDirs(entries []os.DirEntry, id string) []string {
 	return names
 }
 
-// mappedSessionRow is a mapped session as the listing would name it.
-func mappedSessionRow(id string) claudeSessionRow {
-	return claudeSessionRow{ID: id[:min(len(id), 8)], SessionID: id}
+// MappedSessionRow is a mapped session as the listing would name it.
+func MappedSessionRow(id string) ClaudeSessionRow {
+	return ClaudeSessionRow{ID: id[:min(len(id), 8)], SessionID: id}
 }
 
 // jobDirsUnread is the keep for job directories that couldn't be told.
 func jobDirsUnread(evidence string) removal.Check {
 	return removal.Check{Name: removal.CheckOutside, Class: removal.KeepCouldNotCheck,
-		Paths: []string{jobPathPrefix}, Evidence: removal.ScrubEvidence(evidence, verdictEvidenceMax)}
+		Paths: []string{JobPathPrefix}, Evidence: removal.ScrubEvidence(evidence, VerdictEvidenceMax)}
 }
 
 // keepRecordJobDir is the index in jobs of the directory the instance's keep
@@ -148,19 +148,19 @@ func jobDirsUnread(evidence string) removal.Check {
 // with a keep when the files aren't all in one: niwa can't tell then which
 // session's the record means. A path that can't be read counts as there, and
 // the rule keeps the unit for it.
-func keepRecordJobDir(instancePath string, jobs []doomedJobDir) (int, *removal.Check) {
+func keepRecordJobDir(instancePath string, jobs []DoomedJobDir) (int, *removal.Check) {
 	own := -1
 	for _, f := range removal.ReadKeep(removal.Base{Instance: instancePath}).Files {
-		if !strings.HasPrefix(f.Path, jobPathPrefix) {
+		if !strings.HasPrefix(f.Path, JobPathPrefix) {
 			continue
 		}
 		for i, j := range jobs {
-			if _, err := removal.ResolveRecorded(removal.Base{JobDir: j.dir}, f.Path); errors.Is(err, fs.ErrNotExist) {
+			if _, err := removal.ResolveRecorded(removal.Base{JobDir: j.Dir}, f.Path); errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			if own >= 0 && own != i {
 				return -1, &removal.Check{Name: removal.CheckNamedFiles, Class: removal.KeepHeld, Paths: []string{f.Path},
-					Evidence: fmt.Sprintf("the keep record names files in a job directory and niwa can't tell which session's it means: they are in both %s and %s", jobs[own].dir, j.dir)}
+					Evidence: fmt.Sprintf("the keep record names files in a job directory and niwa can't tell which session's it means: they are in both %s and %s", jobs[own].Dir, j.Dir)}
 			}
 			own = i
 		}
@@ -171,20 +171,20 @@ func keepRecordJobDir(instancePath string, jobs []doomedJobDir) (int, *removal.C
 // withJobDirs adds to v, the rule's verdict on the unit, what dirs adds: the
 // session each check in the unit's own job directory is about, the verdict of
 // every directory judged alone, and why any couldn't be found.
-func (a *passActor) withJobDirs(v removal.Verdict, unit removal.Unit, dirs unitJobDirs) removal.Verdict {
-	if dirs.own.dir != "" {
-		v = labelJobChecks(v, dirs.own, false)
+func (a *PassActor) WithJobDirs(v removal.Verdict, unit removal.Unit, dirs UnitJobDirs) removal.Verdict {
+	if dirs.own.Dir != "" {
+		v = LabelJobChecks(v, dirs.own, false)
 	}
-	if unit.Marked && len(dirs.keeps) > 0 {
+	if unit.Marked && len(dirs.Keeps) > 0 {
 		// First, so it is the reason printed: what the rule says of a
 		// recorded file in the wrong directory would mislead.
-		v.Checks = append(slices.Clone(dirs.keeps), v.Checks...)
+		v.Checks = append(slices.Clone(dirs.Keeps), v.Checks...)
 	} else {
-		v.Checks = append(v.Checks, dirs.keeps...)
+		v.Checks = append(v.Checks, dirs.Keeps...)
 	}
-	v = addJobVerdict(v, removal.Verdict{})
+	v = AddJobVerdict(v, removal.Verdict{})
 	for _, j := range dirs.alone {
-		v = addJobVerdict(v, judgeJobDir(a.ctx, unit, a.policy, j))
+		v = AddJobVerdict(v, JudgeJobDir(a.Ctx, unit, a.Policy, j))
 	}
 	return v
 }
@@ -195,39 +195,39 @@ func (a *passActor) withJobDirs(v removal.Verdict, unit removal.Unit, dirs unitJ
 // (while the gate ran, say). It also checks that the directory of every
 // session in chosen, the ones claude rm is about to be given, was judged: a
 // session can be mapped, or its mapping become readable, after the unit was.
-func (a *passActor) recheckJobDirs(unit removal.Unit, dirs unitJobDirs, chosen []claudeSessionRow) keepWhy {
+func (a *PassActor) RecheckJobDirs(unit removal.Unit, dirs UnitJobDirs, chosen []ClaudeSessionRow) KeepWhy {
 	again := dirs.alone
-	if dirs.own.dir != "" {
-		again = append([]doomedJobDir{dirs.own}, again...)
+	if dirs.own.Dir != "" {
+		again = append([]DoomedJobDir{dirs.own}, again...)
 	}
 	if len(chosen) == 0 && len(again) == 0 {
-		return keepWhy{}
+		return KeepWhy{}
 	}
-	entries, err := listJobsRoot(a.jobsDir)
+	entries, err := ListJobsRoot(a.JobsDir)
 	if err != nil {
-		return failedWhy((&jobsRootUnlistedError{root: a.jobsDir, err: err}).Error())
+		return FailedWhy((&JobsRootUnlistedError{Root: a.JobsDir, Err: err}).Error())
 	}
 	judged := map[string]bool{}
 	for _, j := range again {
-		judged[j.dir] = true
+		judged[j.Dir] = true
 	}
 	for _, s := range chosen {
-		for _, name := range sessionJobDirs(entries, s.SessionID) {
-			if j := (doomedJobDir{session: s, dir: filepath.Join(a.jobsDir, name)}); !judged[j.dir] {
-				return heldWhy(j.label() + "it wasn't judged with the instance: the session or its directory appeared during the pass")
+		for _, name := range SessionJobDirs(entries, s.SessionID) {
+			if j := (DoomedJobDir{Session: s, Dir: filepath.Join(a.JobsDir, name)}); !judged[j.Dir] {
+				return HeldWhy(j.Label() + "it wasn't judged with the instance: the session or its directory appeared during the pass")
 			}
 		}
 	}
 	for _, j := range again {
-		v := judgeJobDir(a.ctx, unit, a.policy, j)
+		v := JudgeJobDir(a.Ctx, unit, a.Policy, j)
 		if j == dirs.own {
 			v.Checks = slices.DeleteFunc(v.Checks, func(c removal.Check) bool {
 				return slices.ContainsFunc(dirs.ownBefore, func(b removal.Check) bool { return reflect.DeepEqual(b, c) })
 			})
 		}
 		if c, ok := v.First(); ok {
-			return keepWhy{Reason: "changed during the pass: " + c.Evidence, Answer: verdictAnswer(v)}
+			return KeepWhy{Reason: "changed during the pass: " + c.Evidence, Answer: VerdictAnswer(v)}
 		}
 	}
-	return keepWhy{}
+	return KeepWhy{}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -133,11 +134,11 @@ func liveOrigin(t *testing.T, repoPath string) string {
 	passGit(t, repoPath, "init", "-q", "--bare", "-b", "main", bare)
 	passGit(t, repoPath, "remote", "add", "origin", "file://"+bare)
 	passGit(t, repoPath, "push", "-q", "origin", "main")
-	prev := newRemovalEnv
-	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+	prev := removalpass.NewRemovalEnv
+	removalpass.NewRemovalEnv = func(r, home, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { newRemovalEnv = prev })
+	t.Cleanup(func() { removalpass.NewRemovalEnv = prev })
 	return bare
 }
 

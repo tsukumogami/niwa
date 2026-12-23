@@ -14,6 +14,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -249,7 +250,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 
 	// Resolve the override-aware workspace name (falls back to
 	// cfg.Workspace.Name when no `niwa init <name>` override is set).
-	configName, err := resolveEffectiveWorkspaceName(workspaceRoot, cfg)
+	configName, err := removalpass.ResolveEffectiveWorkspaceName(workspaceRoot, cfg)
 	if err != nil {
 		return err
 	}

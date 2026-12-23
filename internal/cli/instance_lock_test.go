@@ -14,6 +14,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/instancelock"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -144,8 +145,8 @@ type resumeSeams struct {
 
 func installResumeSeams(t *testing.T, f *resumeFixture, s *resumeSeams) {
 	t.Helper()
-	prevList, prevProvision, prevLaunch, prevCapture := listClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture
-	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+	prevList, prevProvision, prevLaunch, prevCapture := removalpass.ListClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture
+	removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 		s.listed++
 		return f.sessions, f.listErr
 	}
@@ -178,7 +179,7 @@ func installResumeSeams(t *testing.T, f *resumeFixture, s *resumeSeams) {
 		return resumeTestSessionID, "", nil
 	}
 	t.Cleanup(func() {
-		listClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture = prevList, prevProvision, prevLaunch, prevCapture
+		removalpass.ListClaudeSessionsFunc, provisionInstanceNamedFunc, resumeLaunchFunc, dispatchCapture = prevList, prevProvision, prevLaunch, prevCapture
 	})
 }
 
@@ -293,7 +294,7 @@ func TestDestroy_InstanceLockHeld_KeepsInstance(t *testing.T) {
 				root := destroyTestSetup(t, []string{"alpha", "beta"})
 				instance := filepath.Join(root, "alpha")
 				mapNamedSession(t, root, ownerSID, instance, "fix-thing")
-				fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
+				fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
 				installFakeClaudeSessions(t, &fake)
 				tmp := t.TempDir()
 				t.Setenv("TMPDIR", tmp)
@@ -346,16 +347,16 @@ func TestDestroy_HoldsInstanceLockThroughRemoval(t *testing.T) {
 		instance := filepath.Join(root, "alpha")
 		writeTestMapping(t, root, ownerSID, instance, "")
 		seen := map[string]error{}
-		prevList, prevRemove := listClaudeSessionsFunc, removeClaudeSessionFunc
-		listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
+		prevList, prevRemove := removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc
+		removalpass.ListClaudeSessionsFunc = func(context.Context) ([]removalpass.ClaudeSessionRow, error) {
 			seen["list"] = probeInstanceLock(home, instance)
-			return []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}, nil
+			return []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}, nil
 		}
-		removeClaudeSessionFunc = func(context.Context, string) (string, error) {
+		removalpass.RemoveClaudeSessionFunc = func(context.Context, string) (string, error) {
 			seen["rm"] = probeInstanceLock(home, instance)
 			return "", nil
 		}
-		t.Cleanup(func() { listClaudeSessionsFunc, removeClaudeSessionFunc = prevList, prevRemove })
+		t.Cleanup(func() { removalpass.ListClaudeSessionsFunc, removalpass.RemoveClaudeSessionFunc = prevList, prevRemove })
 		chdirTo(t, root)
 		quietDestroyCmd()
 		setDestroyFlags(t, false, false, "")
@@ -621,7 +622,7 @@ func TestReapBackstop_InstanceLockHeld_Spares(t *testing.T) {
 		root := setupHookWorkspace(t, true)
 		now := time.Now()
 		inst := makeReapInstance(t, root, dispInstOld)
-		writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+		writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 		stubDestroyRemoving(t)
 		stderr := captureReapStderr(t)
 		installFakeInstanceLock(t, &fakeInstanceLock{errFor: lockErrorFor(heldBy(lockTestHolder), inst)})
@@ -644,7 +645,7 @@ func TestReapBackstop_InstanceLockHeld_Spares(t *testing.T) {
 		jobsDir := emptyJobsRoot(t)
 		now := time.Now()
 		inst := makeReapInstance(t, root, dispInstOld)
-		writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+		writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 		stubDestroyRemoving(t)
 		installFakeInstanceLock(t, &fakeInstanceLock{onAcquire: func(string) { writeJobStateCwd(t, jobsDir, "0000aa11", inst) }})
 
@@ -831,7 +832,7 @@ func lockPathCases() []lockPathCase {
 			root := destroyTestSetup(t, []string{"alpha", "beta"})
 			instance := filepath.Join(root, "alpha")
 			writeTestMapping(t, root, ownerSID, instance, "")
-			fake := fakeClaudeSessions{rows: []claudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
+			fake := fakeClaudeSessions{rows: []removalpass.ClaudeSessionRow{{ID: ownerSID[:8], SessionID: ownerSID}}}
 			installFakeClaudeSessions(t, &fake)
 			installFakeInstanceLock(t, &fakeInstanceLock{errFor: func(string) error { return lockErr }})
 			chdirTo(t, root)
@@ -869,7 +870,7 @@ func lockPathCases() []lockPathCase {
 			root := setupHookWorkspace(t, true)
 			now := time.Now()
 			inst := makeReapInstance(t, root, dispInstOld)
-			writeDispatchMarkerAt(t, inst, now.Add(-2*dispatchBackstopTTL))
+			writeDispatchMarkerAt(t, inst, now.Add(-2*removalpass.DispatchBackstopTTL))
 			stubDestroyRemoving(t)
 			stderr := captureReapStderr(t)
 			installFakeInstanceLock(t, &fakeInstanceLock{errFor: func(string) error { return lockErr }})
@@ -1172,7 +1173,7 @@ func TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared(t *testing.T)
 	if err != nil {
 		t.Fatalf("the resumed session's mapping is gone: %v", err)
 	}
-	if !sameSessionMapping(got, resumed) {
+	if !removalpass.SameSessionMapping(got, resumed) {
 		t.Errorf("the resumed session's mapping changed: got %+v, want %+v", got, resumed)
 	}
 	if !exists(f.gone) {
@@ -1199,7 +1200,7 @@ func TestReap_StoredMapping_LockHeld_Spared(t *testing.T) {
 		if ranFor(t, f.logPath, reapDeadSessionID) {
 			t.Error("the on-reap command ran while the instance's lock was held")
 		}
-		if after := readMapping(t, f.root, reapDeadSessionID); !sameSessionMapping(after, before) {
+		if after := readMapping(t, f.root, reapDeadSessionID); !removalpass.SameSessionMapping(after, before) {
 			t.Errorf("the mapping changed: %+v -> %+v", before, after)
 		}
 		if !strings.Contains(stderr.String(), "niwa: kept test-ws-gone: ") || !strings.Contains(stderr.String(), lockTestHolder) {
@@ -1236,7 +1237,7 @@ func TestReap_StoredMapping_LockHeld_Spared(t *testing.T) {
 		if ranFor(t, f.logPath, reapDeadSessionID) {
 			t.Error("the on-reap command ran for a mapping that changed under the lock")
 		}
-		if after := readMapping(t, f.root, reapDeadSessionID); !sameSessionMapping(after, rewritten) {
+		if after := readMapping(t, f.root, reapDeadSessionID); !removalpass.SameSessionMapping(after, rewritten) {
 			t.Errorf("the rewritten mapping changed: got %+v, want %+v", after, rewritten)
 		}
 		if !strings.Contains(stderr.String(), "niwa: kept test-ws-gone: held: its session record changed") {

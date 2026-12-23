@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -149,7 +150,7 @@ func TestContinueWhenListedAtTheRootAgain(t *testing.T) {
 	// assertAtRoot checks that the listing and the job state name the root.
 	assertAtRoot := func(t *testing.T, rf *retaskFixture) {
 		t.Helper()
-		rows, err := listClaudeSessionsFunc(context.Background())
+		rows, err := removalpass.ListClaudeSessionsFunc(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -565,18 +566,18 @@ func TestSweepKeepsRecordOfMovedTranscript(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			now := time.Now().UTC()
-			root, home, rec := launchRecordFixture(t, now.Add(-2*launchRecordGrace))
+			root, home, rec := launchRecordFixture(t, now.Add(-2*removalpass.LaunchRecordGrace))
 			writeTranscript(t, root, home, rec)
 			inst := filepath.Join(root, rec.InstanceName)
 			dir := c.dir(inst)
 			p := moveTranscript(t, home, inst, dir, rec.SessionID, withCwd(t, tAssistantEnd("claude-opus-5-5"), dir))
-			if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+			if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 				t.Errorf("removed %d with the transcript at %s", n, p)
 			}
 			if err := os.Remove(p); err != nil {
 				t.Fatal(err)
 			}
-			if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
+			if n := removalpass.SweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
 				t.Errorf("removed %d with the transcript gone, want 1", n)
 			}
 		})

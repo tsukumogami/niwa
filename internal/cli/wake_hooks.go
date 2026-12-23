@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/instancelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -272,14 +273,14 @@ func newWakeRun(home string, t wakeTarget, checks *wakeChecks) *wakeRun {
 		now:    time.Now,
 		readSw: wake.ReadSwitch,
 		asks: func(m observe.Marker) wake.Answer {
-			a := newAnswerGate(home, answerActBudget).waits(m)
+			a := newAnswerGate(home, removalpass.AnswerActBudget).Waits(m)
 			checks.applyCached(m.WorkspaceRoot, &a)
 			return a
 		},
 		person:   wakePersonTurn,
 		unitOver: wakeUnitOver,
 		onPurp:   wakeStoppedOnPurpose,
-		needs:    newAnswerGate(home, answerActBudget).needs,
+		needs:    newAnswerGate(home, removalpass.AnswerActBudget).Needs,
 		owner:    observerPromptOwner,
 	}
 }
@@ -1021,7 +1022,7 @@ func reviewUncontinuable(ctx context.Context, rec watch.StagedRecord) bool {
 		return false
 	}
 	jobsDir := defaultJobsDir()
-	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() claudeSessionRow { return claudeSessionRow{} }) {
+	if !reviewSessionIdle(recordJobActivity(jobsDir, rec), func() removalpass.ClaudeSessionRow { return removalpass.ClaudeSessionRow{} }) {
 		return false
 	}
 	return !recordContinuable(jobsDir, rec, timeNow(), plan.sandbox, nil)

@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -78,7 +79,7 @@ func resumedPassUnit(t *testing.T, set bool) (markedPass, time.Time, string) {
 	}
 
 	// The facts the pass reads: no person's turn, the unattributed one.
-	facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
+	facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 	if !read || len(facts) != 1 {
 		t.Fatalf("facts %+v, read %v; want the one session", facts, read)
 	}
@@ -106,11 +107,11 @@ func resumedPassUnit(t *testing.T, set bool) (markedPass, time.Time, string) {
 	return f, turn, body
 }
 
-// removalUnattributed keeps only a known time, and lastActivity takes the
+// removalpass.RemovalUnattributed keeps only a known time, and removalpass.LastActivity takes the
 // later of a session's two facts and since.
 func TestRemovalUnattributedAndLastActivity(t *testing.T) {
 	at := time.Date(2026, 12, 19, 8, 30, 0, 0, time.UTC)
-	if got := removalUnattributed(clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: at.Format(time.RFC3339)}); !got.Equal(at) {
+	if got := removalpass.RemovalUnattributed(clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: at.Format(time.RFC3339)}); !got.Equal(at) {
 		t.Errorf("at: %v; want %v", got, at)
 	}
 	for _, a := range []clidoc.Activity{
@@ -119,7 +120,7 @@ func TestRemovalUnattributedAndLastActivity(t *testing.T) {
 		{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonBeyondRead, UnattributedReason: clidoc.ActivityReasonBeyondRead},
 		{State: clidoc.ActivityNone, LastUnattributedAt: "not a time"},
 	} {
-		if got := removalUnattributed(a); !got.IsZero() {
+		if got := removalpass.RemovalUnattributed(a); !got.IsZero() {
 			t.Errorf("%+v: %v; want zero", a, got)
 		}
 	}
@@ -129,18 +130,18 @@ func TestRemovalUnattributedAndLastActivity(t *testing.T) {
 		{ID: "a", Activity: at.Add(-2 * time.Hour)},
 		{ID: "b", Activity: at.Add(-time.Hour), UnattributedActivity: at},
 	}
-	if got := lastActivity(sessions, since); !got.Equal(at) {
+	if got := removalpass.LastActivity(sessions, since); !got.Equal(at) {
 		t.Errorf("lastActivity = %v; want the unattributed turn at %v", got, at)
 	}
-	if got := lastActivity(nil, since); !got.Equal(since) {
+	if got := removalpass.LastActivity(nil, since); !got.Equal(since) {
 		t.Errorf("lastActivity of no sessions = %v; want since %v", got, since)
 	}
 }
 
 // runPassAt runs the fixture's pass with the rule's clock at now.
-func runPassAt(t *testing.T, f markedPass, now time.Time) passResult {
+func runPassAt(t *testing.T, f markedPass, now time.Time) removalpass.PassResult {
 	t.Helper()
-	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: now})
+	res, err := runPass(context.Background(), f.root, removalpass.PassActAll, removalpass.PassScope{JobsDir: f.jobsDir, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestAnAmbiguousUnattributedTurnKeepsTheUnit(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
+		facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 		if !read || len(facts) != 1 || !facts[0].Activity.IsZero() || !facts[0].UnattributedActivity.IsZero() || !facts[0].UnattributedUnreadable {
 			t.Fatalf("facts %+v, read %v; want no time of either kind and the unattributed turn unreadable", facts, read)
 		}
@@ -218,15 +219,15 @@ func TestUnattributedTurnAfterTheMarkVoidsIt(t *testing.T) {
 					// can void it.
 					writePassTranscript(t, f, body, first)
 
-					facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
+					facts, read := removalpass.UnitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now(), io.Discard)
 					if !read || len(facts) != 1 || !facts[0].Activity.IsZero() || !facts[0].UnattributedActivity.Equal(turn) {
 						t.Fatalf("facts %+v, read %v; want only the later unattributed turn", facts, read)
 					}
-					since := stoppedActivity(f.jobsDir, f.home, f.inst, passSessionID)
+					since := removalpass.StoppedActivity(f.jobsDir, f.home, f.inst, passSessionID)
 					if since.Truncate(time.Second).After(marked) {
 						t.Fatalf("the job state or transcript is dated %s, after the mark at %s; the test needs only the fact to void it", since, marked)
 					}
-					st := removal.ReadMark(f.ledger(), f.inst, time.Now(), &removal.VoidInput{LastActivity: lastActivity(facts, since)})
+					st := removal.ReadMark(f.ledger(), f.inst, time.Now(), &removal.VoidInput{LastActivity: removalpass.LastActivity(facts, since)})
 					if st.Kind != removal.MarkVoided || !strings.Contains(st.Reason, turn.Format(time.RFC3339)) {
 						t.Fatalf("mark = %s %q; want voided by the turn at %s", st.Kind, st.Reason, turn)
 					}
@@ -254,7 +255,7 @@ func TestUnattributedTurnAfterTheMarkVoidsIt(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
 					t.Fatalf("the instance isn't at its own path: %v", err)
 				}
-				if o := f.outcome(t, res); o.Kind == outcomeReapedOnMark || o.Marked {
+				if o := f.outcome(t, res); o.Kind == removalpass.OutcomeReapedOnMark || o.Marked {
 					t.Fatalf("outcome %+v; want the unit not taken on its mark", o)
 				}
 			})

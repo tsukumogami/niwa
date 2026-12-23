@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -22,12 +23,12 @@ func scanWaitsForTheRule(t *testing.T) {
 	t.Helper()
 	started := make(chan struct{})
 	var once sync.Once
-	prevEval, prevScan := evaluateFunc, extraScanOptions
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	prevEval, prevScan := removalpass.EvaluateFunc, removalpass.ExtraScanOptions
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		once.Do(func() { close(started) })
 		return prevEval(ctx, u, p)
 	}
-	extraScanOptions = []workspace.ScanOption{
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithGitCommand(func(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
 			select {
 			case <-started:
@@ -37,7 +38,7 @@ func scanWaitsForTheRule(t *testing.T) {
 		}),
 		workspace.WithRemoteFetch(plainScanFetch(t)),
 	}
-	t.Cleanup(func() { evaluateFunc, extraScanOptions = prevEval, prevScan })
+	t.Cleanup(func() { removalpass.EvaluateFunc, removalpass.ExtraScanOptions = prevEval, prevScan })
 }
 
 // A verdict-only pass reads a unit's repositories for the scan while the rule
@@ -47,20 +48,20 @@ func scanWaitsForTheRule(t *testing.T) {
 func TestVerdictPassScansBesideTheRule(t *testing.T) {
 	f := newPassFixture(t)
 	scanWaitsForTheRule(t)
-	prev := verdictUnitDeadline
-	verdictUnitDeadline = 20 * time.Second
-	t.Cleanup(func() { verdictUnitDeadline = prev })
+	prev := removalpass.VerdictUnitDeadline
+	removalpass.VerdictUnitDeadline = 20 * time.Second
+	t.Cleanup(func() { removalpass.VerdictUnitDeadline = prev })
 
 	// No shared deadline, as niwa reap --verdict-only runs it.
-	res, err := runPass(context.Background(), f.root, passVerdictOnly,
-		passScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
+	res, err := runPass(context.Background(), f.root, removalpass.PassVerdictOnly,
+		removalpass.PassScope{JobsDir: f.jobsDir, Now: time.Now(), NoPassDeadline: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	u := verdictByName(t, res.Verdicts, "test-ws-pass")
 	if !u.Reached {
 		var out bytes.Buffer
-		printVerdictsText(&out, []unitVerdict{u})
+		printVerdictsText(&out, []removalpass.UnitVerdict{u})
 		t.Fatalf("got no verdict: %s", out.String())
 	}
 	if u.Verdict.Kind != removal.Reap {
@@ -83,16 +84,18 @@ func TestVerdictPassSharesOneEnvBesideTheRule(t *testing.T) {
 	passGit(t, filepath.Join(base, "seed"), "push", "-q", remote, "main")
 
 	var env *removal.Env
-	prevEnv, prevEval, prevScan := newRemovalEnv, evaluateFunc, extraScanOptions
-	t.Cleanup(func() { newRemovalEnv, evaluateFunc, extraScanOptions = prevEnv, prevEval, prevScan })
-	newRemovalEnv = func(root, home, pathEnv string) *removal.Env {
+	prevEnv, prevEval, prevScan := removalpass.NewRemovalEnv, removalpass.EvaluateFunc, removalpass.ExtraScanOptions
+	t.Cleanup(func() {
+		removalpass.NewRemovalEnv, removalpass.EvaluateFunc, removalpass.ExtraScanOptions = prevEnv, prevEval, prevScan
+	})
+	removalpass.NewRemovalEnv = func(root, home, pathEnv string) *removal.Env {
 		env = prevEnv(root, home, pathEnv)
 		return env
 	}
 	scanning := make(chan struct{})
 	var once sync.Once
 	var fetches atomic.Int32
-	extraScanOptions = []workspace.ScanOption{
+	removalpass.ExtraScanOptions = []workspace.ScanOption{
 		workspace.WithGitCommand(func(ctx context.Context, dir string, e []string, args ...string) (*exec.Cmd, error) {
 			once.Do(func() { close(scanning) })
 			return env.ScanCommand(ctx, dir, e, args...)
@@ -102,7 +105,7 @@ func TestVerdictPassSharesOneEnvBesideTheRule(t *testing.T) {
 			return env.ScanFetch(ctx, dir, remote, ids)
 		}),
 	}
-	evaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
+	removalpass.EvaluateFunc = func(ctx context.Context, u removal.Unit, p removal.Policy) removal.Verdict {
 		select {
 		case <-scanning:
 		case <-ctx.Done():

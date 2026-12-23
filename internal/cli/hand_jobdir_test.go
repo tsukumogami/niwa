@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // The job directory of a session that cleanup or destroy passes to claude rm
@@ -56,15 +57,15 @@ func jobDirUnpushed(t *testing.T, root, jobDir string) string {
 // directory named by the short id under jobs, as Claude Code's does.
 func deletingClaudeRm(t *testing.T, jobs string) {
 	t.Helper()
-	prev := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+	prev := removalpass.RemoveClaudeSessionFunc
+	removalpass.RemoveClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
 		out, err := prev(ctx, id)
 		if err != nil {
 			return out, err
 		}
 		return out, os.RemoveAll(filepath.Join(jobs, id))
 	}
-	t.Cleanup(func() { removeClaudeSessionFunc = prev })
+	t.Cleanup(func() { removalpass.RemoveClaudeSessionFunc = prev })
 }
 
 // assertJobDirWorkKept fails when the repository at clone is gone.

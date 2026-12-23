@@ -160,7 +160,7 @@ func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
 	}
 }
 
-// isGateCall reports whether fun asks the pre-removal gate: a removalGate's
+// isGateCall reports whether fun asks the pre-removal gate: a removalpass.RemovalGate's
 // ask, check, askEnded or checkEnded, called on a value or field named gate, or destroy's preflight,
 // which asks it for every instance, called directly or through the check
 // destroy and reset share (refuseStillNeeded, and checkReset over it).
@@ -185,7 +185,7 @@ func isGateCall(fun ast.Expr) bool {
 }
 
 // isRemovalCall reports whether fun is destroyInstanceFunc,
-// removeInstanceFunc (the reap's in-place removal of a unit),
+// removalpass.RemoveInstanceFunc (the reap's in-place removal of a unit),
 // worktree.DestroySession or worktree.DestroySessionProving (the same removal,
 // proving the session branch before it deletes it), or one of the workspace
 // removals they and niwa destroy reach: workspace.DestroyInstance and

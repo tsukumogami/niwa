@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,7 +48,7 @@ func TestReapVerdictOnlyLineRemovesNothing(t *testing.T) {
 	}
 	asked := readSteps(t, steps)
 	for _, s := range asked {
-		if s != removeStepDestroy {
+		if s != removalpass.RemoveStepDestroy {
 			t.Errorf("the pre-removal command was asked under step %q; niwa reap --verdict-only sets up no removal step (asked %v)", s, asked)
 		}
 	}
@@ -79,7 +80,7 @@ func TestReapVerdictOnlyLineRemovesNothing(t *testing.T) {
 	if !slices.Contains(*f.destroyed, f.inst) {
 		t.Errorf("the acting reap did not remove %s: destroyed %v", f.inst, *f.destroyed)
 	}
-	if !slices.Contains(readSteps(t, steps), removeStepReap) {
+	if !slices.Contains(readSteps(t, steps), removalpass.RemoveStepReap) {
 		t.Errorf("the acting reap never asked the reap step: %v", readSteps(t, steps))
 	}
 	if _, err := os.Stat(onReap); err != nil {
@@ -151,7 +152,7 @@ func TestReapVerdictOnlyLineTrimsNothing(t *testing.T) {
 	if len(*f.destroyed) != 0 {
 		t.Errorf("destroyed %v; niwa reap --verdict-only removes nothing", *f.destroyed)
 	}
-	if asked := readSteps(t, steps); slices.Contains(asked, removeStepTrim) {
+	if asked := readSteps(t, steps); slices.Contains(asked, removalpass.RemoveStepTrim) {
 		t.Errorf("the pre-removal command was asked under the trim step: %v", asked)
 	}
 
@@ -162,7 +163,7 @@ func TestReapVerdictOnlyLineTrimsNothing(t *testing.T) {
 	if _, err := os.Lstat(target); err == nil {
 		t.Errorf("the acting reap did not trim %s", target)
 	}
-	if !slices.Contains(readSteps(t, steps), removeStepTrim) {
+	if !slices.Contains(readSteps(t, steps), removalpass.RemoveStepTrim) {
 		t.Errorf("the acting reap never asked the trim step: %v", readSteps(t, steps))
 	}
 }

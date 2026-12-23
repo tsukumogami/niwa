@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -43,12 +44,12 @@ func newGoneHeldFixture(t *testing.T, name string) (*createFlowFixture, worktree
 	}
 
 	home := canonicalTempDir(t)
-	prevHome, prevEnv := enginebase.HomeDir, newRemovalEnv
+	prevHome, prevEnv := enginebase.HomeDir, removalpass.NewRemovalEnv
 	enginebase.HomeDir = func() string { return home }
-	newRemovalEnv = func(r, _, pathEnv string) *removal.Env {
+	removalpass.NewRemovalEnv = func(r, _, pathEnv string) *removal.Env {
 		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
 	}
-	t.Cleanup(func() { enginebase.HomeDir, newRemovalEnv = prevHome, prevEnv })
+	t.Cleanup(func() { enginebase.HomeDir, removalpass.NewRemovalEnv = prevHome, prevEnv })
 
 	st := createViaHook(t, f, name)
 	if st.CreatedBy != worktree.CreatedByWorktreeHook {

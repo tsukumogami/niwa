@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/enginebase"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removalpass"
 	"github.com/tsukumogami/niwa/internal/sessionlist"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -47,7 +48,7 @@ func worktreeVerdict(w io.Writer, instanceRoot string, st worktree.SessionLifecy
 	done = func() {}
 	name := worktreeKeptName(instanceRoot, st.WorktreePath)
 	keep := func(reason string) (*removal.SweptWorktree, func(), string) {
-		reportKeptUnit(w, keptUnit{Name: name, Reason: reason})
+		reportKeptUnit(w, removalpass.KeptUnit{Name: name, Reason: reason})
 		return nil, done, reason
 	}
 
@@ -64,8 +65,8 @@ func worktreeVerdict(w io.Writer, instanceRoot string, st worktree.SessionLifecy
 		return keep("the workspace configuration can't be read: " + cfgErr.Error())
 	}
 
-	env := newRemovalEnv(root, enginebase.HomeDir(), os.Getenv("PATH"))
-	policy := removalPolicy(cfg, env)
+	env := removalpass.NewRemovalEnv(root, enginebase.HomeDir(), os.Getenv("PATH"))
+	policy := removalpass.RemovalPolicy(cfg, env)
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
 	q := removal.WorktreeQuery{
@@ -83,7 +84,7 @@ func worktreeVerdict(w io.Writer, instanceRoot string, st worktree.SessionLifecy
 	}
 	if s == nil || verdict.Kind != removal.Reap {
 		env.Close()
-		lines := keptUnitLines(name, verdict)
+		lines := removalpass.KeptUnitLines(name, verdict)
 		for _, k := range lines {
 			reportKeptUnit(w, k)
 		}
