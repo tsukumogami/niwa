@@ -77,7 +77,7 @@ func clearStaleRefs(ctx context.Context, repoDir string, gone goneFromMirror) (d
 		case remoteServes:
 			continue
 		case remoteUnsure:
-			r.Why = "the remote didn't say whether it still has the commit"
+			r.Why = "the remote didn't say whether it still has the commit, so try niwa apply again before clearing it"
 			left = append(left, r)
 			continue
 		}
