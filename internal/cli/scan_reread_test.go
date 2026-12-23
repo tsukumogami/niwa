@@ -17,31 +17,30 @@ import (
 // can start a program, so the scan reads the configuration once more after the
 // call (tsukumogami/niwa#1714).
 
-// plantBeforeScanCall puts a git on PATH that, on the first call whose
-// arguments contain call, sets key to value in clone's configuration right
-// before it runs the call: after the scan's check, which is another process,
-// and before the call reads the configuration. It returns a file that exists
-// once the call was met. With an empty key it adds nothing.
-func plantBeforeScanCall(t *testing.T, clone, call, key, value string) (met string) {
+// aroundScanCall puts a git on PATH that, on the first call whose arguments
+// contain call, runs the shell line before, then the call, then the shell line
+// after. The scan's own checks are other processes, so before runs after the
+// check ahead of the call and after runs ahead of the read that follows it. It
+// returns a file that exists once the call was met.
+func aroundScanCall(t *testing.T, call, before, after string) (met string) {
 	t.Helper()
-	real := realGit(t)
 	dir := canonicalTempDir(t)
 	met = filepath.Join(canonicalTempDir(t), "met")
-	plant := ":"
-	if key != "" {
-		plant = fmt.Sprintf("'%s' -C '%s' config %s '%s'", real, clone, key, value)
-	}
 	script := fmt.Sprintf(`#!/bin/sh
 case "$*" in
 *'%s'*)
 	if [ ! -e '%s' ]; then
 		: > '%s'
 		%s
+		'%s' "$@"
+		status=$?
+		%s
+		exit $status
 	fi
 	;;
 esac
 exec '%s' "$@"
-`, call, met, met, plant, real)
+`, call, met, met, before, realGit(t), after, realGit(t))
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +107,11 @@ func TestVerdictPass_AProgramAddedAfterTheScansCheckKeepsAndSaysItMayHaveRun(t *
 				if err := os.WriteFile(program, []byte("#!/bin/sh\n: > '"+marker+"'\n"+tc.stdin+"\n"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-				key := ""
+				before := ":"
 				if planted {
-					key = tc.key
+					before = fmt.Sprintf("'%s' -C '%s' config %s '%s'", realGit(t), clone, tc.key, program)
 				}
-				met := plantBeforeScanCall(t, clone, tc.call, key, program)
+				met := aroundScanCall(t, tc.call, before, ":")
 
 				v := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass").Verdict
 
@@ -141,5 +140,44 @@ func TestVerdictPass_AProgramAddedAfterTheScansCheckKeepsAndSaysItMayHaveRun(t *
 				}
 			})
 		}
+	}
+}
+
+// A configuration that can't be read after the call can't rule a program out,
+// so it counts as a change that can.
+func TestVerdictPass_AScanWhoseSecondReadFailsKeepsAndSaysAProgramMayHaveRun(t *testing.T) {
+	for _, broken := range []bool{true, false} {
+		t.Run(fmt.Sprintf("broken %t", broken), func(t *testing.T) {
+			f := newPassFixture(t)
+			prev := evaluateFunc
+			evaluateFunc = func(context.Context, removal.Unit, removal.Policy) removal.Verdict {
+				return removal.Verdict{Kind: removal.Reap}
+			}
+			t.Cleanup(func() { evaluateFunc = prev })
+			after := ":"
+			if broken {
+				after = fmt.Sprintf("echo '[broken' >> '%s'", filepath.Join(f.clone, ".git", "config"))
+			}
+			met := aroundScanCall(t, "status --porcelain=v1", ":", after)
+
+			v := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass").Verdict
+
+			if _, err := os.Stat(met); err != nil {
+				t.Fatal("the scan never ran its status")
+			}
+			if !broken {
+				if v.Kind != removal.Reap || len(v.Checks) != 0 {
+					t.Errorf("with nothing broken: %v, %v; want it judged removable", v.Kind, v.Checks)
+				}
+				return
+			}
+			said := false
+			for _, c := range checksNamed(v, removal.CheckScan) {
+				said = said || strings.Contains(c.Evidence, "can't be read again after git status, so a program may have run")
+			}
+			if v.Kind != removal.Keep || !said {
+				t.Errorf("%v, %+v; want it kept, saying that a program may have run", v.Kind, v.Checks)
+			}
+		})
 	}
 }

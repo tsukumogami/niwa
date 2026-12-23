@@ -736,7 +736,8 @@ func (e *Env) ScanFetch(ctx context.Context, dir, remote string, ids []string) (
 // A key that names a program refuses the call with an error naming the key,
 // and a read that fails refuses it too; either way the call isn't started.
 // For a status the read also decides the excludes override, as on the
-// removal path.
+// removal path. The check and the call are separate processes, so the
+// caller runs ScanRecheck once either call has ended.
 func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("the scan's git call needs an absolute directory, not %q", dir)
@@ -766,6 +767,7 @@ func (e *Env) ScanCommand(ctx context.Context, dir string, env []string, args ..
 		}
 		if args[0] == "status" {
 			o.excludesUnset = rc.excludesUnset
+			testhook.RemovalBeforeStatus(testhook.StageScan, r.GitDir, r.WorkTree)
 		}
 	}
 	scratchWrites := e.readOnlyScan && len(args) > 0 && args[0] == "merge-tree"
@@ -1176,6 +1178,33 @@ func (e *Env) recheckConfig(ctx context.Context, r repoDirs) (repoConfig, error)
 		return rc, &configRefused{key: key, why: why}
 	}
 	return rc, nil
+}
+
+// recheckAfter runs the configuration read on a repository once more after a
+// git call there, call being its subcommand. A key that keeps may have been
+// written before the call read it, and a read that fails can't tell, so either
+// error says a program may have run. The key's error is still a *configRefused.
+func (e *Env) recheckAfter(ctx context.Context, r repoDirs, call string) error {
+	_, err := e.recheckConfig(ctx, r)
+	var refused *configRefused
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refused):
+		return fmt.Errorf("%w; a program may have run during git %s", err, call)
+	default:
+		return fmt.Errorf("the repository configuration can't be read again after git %s, so a program may have run: %w", call, err)
+	}
+}
+
+// ScanRecheck is the read after a status or a merge-tree ScanCommand built for
+// the working tree at dir. An error keeps the repository, in place of what the
+// call printed. It reports a program that may have run, and can't undo it.
+func (e *Env) ScanRecheck(ctx context.Context, dir, call string) error {
+	if e == nil {
+		return errors.New("no git on the filtered PATH")
+	}
+	return e.recheckAfter(ctx, scanDirs(dir), call)
 }
 
 // RecheckConfig runs the configuration read on the repository at gitDir,

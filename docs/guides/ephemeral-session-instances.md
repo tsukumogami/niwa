@@ -1742,6 +1742,14 @@ Bash gets past it.
   The sweep and the scan destroy and reset share make every git call
   through the removal pass's git: the filtered `PATH`, no global or system configuration, the overrides for keys that name a
   program, hooks set aside, and the configuration check before git runs.
+  The unpushed-work scan can run a filter program added to a repository's
+  configuration between the scan's check and its `git status`. The instance is
+  still kept. Only someone who can already write to that repository's
+  configuration can add one. The scan reads the configuration once more after
+  its `git status`, and after each `git merge-tree`, which can run a merge
+  driver the same way. When that read finds such a change, or fails, the
+  reason says a program may have run; the read can't undo what the program
+  did.
   Before the sweep makes a git call at a worktree, it checks that the path
   the session record names is inside the instance. The check is textual,
   apart from resolving links at the record path itself, and follows no link

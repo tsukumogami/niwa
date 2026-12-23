@@ -384,6 +384,9 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			// listed as unpushed work under the worktree's own name.
 			workspace.WithRepositoryWalk(walkOf(cleanupScanWalk(destroyScanWalk(scanEnv), res.judging.found))),
 			workspace.WithGitCommand(gitCmd),
+			workspace.WithRecheck(func(_ context.Context, dir, call string) error {
+				return scanEnv.ScanRecheck(ctx, dir, call)
+			}),
 			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(fetch),
 			// A remote two instances share is asked once per pass: the Env

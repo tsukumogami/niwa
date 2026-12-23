@@ -110,6 +110,9 @@ type scanConfig struct {
 	// caseTwins, when set, drops from a status's untracked paths the ones
 	// that are a tracked file under a name whose case differs only on disk.
 	caseTwins CaseTwinFunc
+	// recheck, when set (WithRecheck), checks a repository again after each
+	// call that can start a program its configuration names.
+	recheck RecheckFunc
 	// walk, when set (WithRepositoryWalk), names the repositories the scan
 	// reads in place of its own search for .git directories. It is not a
 	// builder: it returns no command.
@@ -236,6 +239,20 @@ type CaseTwinFunc func(workTree string, tracked, untracked []string) []string
 // listed as untracked. An index the scan can't read drops nothing.
 func WithCaseTwins(fn CaseTwinFunc) ScanOption {
 	return func(c *scanConfig) { c.caseTwins = fn }
+}
+
+// RecheckFunc checks the repository of the working tree at dir again, right
+// after a git call there has ended. call is its subcommand, status or
+// merge-tree. An error means the call may have run a program.
+type RecheckFunc func(ctx context.Context, dir, call string) error
+
+// WithRecheck makes the scan run fn after every status and merge-tree it
+// starts, one that failed included. An error from fn takes the place of what
+// the call printed, and the scan treats it as it does a call the builder
+// refused, which lists the repository as at risk. A key written between the
+// builder's own check and the call is seen only by a read after it.
+func WithRecheck(fn RecheckFunc) ScanOption {
+	return func(c *scanConfig) { c.recheck = fn }
 }
 
 // GitCommandFunc builds one git call the scan makes: git run in the working
@@ -1477,14 +1494,24 @@ func gitOutputFull(cfg scanConfig, dir string, env []string, stdin io.Reader, ar
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.Discard
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	runErr := cmd.Run()
+	// A call that failed because the scan's time ended says so itself.
+	if cfg.recheck != nil && (args[0] == "status" || args[0] == "merge-tree") &&
+		(runErr == nil || cfg.baseContext().Err() == nil) {
+		if err := cfg.recheck(cfg.baseContext(), dir, args[0]); err != nil {
+			return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), &notStarted{err: err})
+		}
+	}
+	if runErr != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), runErr)
 	}
 	return stdout.String(), nil
 }
 
 // notStarted is the error of a git call the scan's builder refused to build,
 // so git never ran: a configuration check that now names a program, for one.
+// A call whose repository the check after it (WithRecheck) refuses gets the
+// same error, since its answer can't be used either.
 type notStarted struct{ err error }
 
 func (n *notStarted) Error() string { return n.err.Error() }
