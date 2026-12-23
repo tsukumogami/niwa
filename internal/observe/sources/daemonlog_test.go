@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // capturedDaemonLog is a daemon log in the runner's own line shapes, one job
@@ -56,6 +57,44 @@ func writeDaemonLog(t *testing.T, lines ...string) string {
 	return path
 }
 
+// readDaemonEvents is ReadDaemonJobs with each job's event alone.
+func readDaemonEvents(path string, jobs map[string]bool) (map[string]DaemonEvent, error) {
+	got, err := ReadDaemonJobs(path, jobs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]DaemonEvent{}
+	for id, j := range got {
+		out[id] = j.Event
+	}
+	return out, nil
+}
+
+// TestReadDaemonJobsKeepsTheLastClaim gives each job the time of its last
+// claim or spawn, kept past a settle, and no time when that line's doesn't
+// parse.
+func TestReadDaemonJobsKeepsTheLastClaim(t *testing.T) {
+	got, err := ReadDaemonJobs(writeDaemonLog(t,
+		`[2026-11-30T10:00:00.000Z] [bg] bg claimed-spare a1a1a1a1 (shell)`,
+		`[2026-11-30T11:00:00.500Z] [bg] bg spawned a1a1a1a1 (shell)`,
+		`[2026-11-30T12:00:00.000Z] [bg] bg settled a1a1a1a1 (killed)`,
+		`[2026-11-30T10:00:00.000Z] [bg] bg spawned a2a2a2a2 (shell)`,
+		`[not a time] [bg] bg spawned a2a2a2a2 (shell)`,
+		`[2026-11-30T12:00:00.000Z] [bg] bg settled a3a3a3a3 (done)`,
+	), jobSet("a1a1a1a1", "a2a2a2a2", "a3a3a3a3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]DaemonJob{
+		"a1a1a1a1": {Event: DaemonKilled, Claimed: time.Date(2026, 11, 30, 11, 0, 0, 500e6, time.UTC)},
+		"a2a2a2a2": {Event: DaemonRunning},
+		"a3a3a3a3": {Event: DaemonDone},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ReadDaemonJobs = %+v, want %+v", got, want)
+	}
+}
+
 func jobSet(ids ...string) map[string]bool {
 	out := map[string]bool{}
 	for _, id := range ids {
@@ -64,9 +103,9 @@ func jobSet(ids ...string) map[string]bool {
 	return out
 }
 
-func TestReadDaemonEvents(t *testing.T) {
+func TestReadDaemonJobs(t *testing.T) {
 	path := writeDaemonLog(t, capturedDaemonLog...)
-	got, err := ReadDaemonEvents(path, jobSet("a1a1a1a1", "a2a2a2a2", "a3a3a3a3", "a4a4a4a4", "a5a5a5a5", "a6a6a6a6", "a7a7a7a7", "a8a8a8a8", "a9a9a9a9", "c0c0c0c0"))
+	got, err := readDaemonEvents(path, jobSet("a1a1a1a1", "a2a2a2a2", "a3a3a3a3", "a4a4a4a4", "a5a5a5a5", "a6a6a6a6", "a7a7a7a7", "a8a8a8a8", "a9a9a9a9", "c0c0c0c0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,33 +121,33 @@ func TestReadDaemonEvents(t *testing.T) {
 		"a9a9a9a9": DaemonUnknownSettle,
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ReadDaemonEvents =\n %v\nwant\n %v", got, want)
+		t.Fatalf("readDaemonEvents =\n %v\nwant\n %v", got, want)
 	}
 }
 
-// TestReadDaemonEventsKeepsOnlyWatchedJobs holds the reader to the jobs it
+// TestReadDaemonJobsKeepsOnlyWatchedJobs holds the reader to the jobs it
 // was asked about: a job nobody watches leaves nothing in the result.
-func TestReadDaemonEventsKeepsOnlyWatchedJobs(t *testing.T) {
-	got, err := ReadDaemonEvents(writeDaemonLog(t, capturedDaemonLog...), jobSet("a1a1a1a1"))
+func TestReadDaemonJobsKeepsOnlyWatchedJobs(t *testing.T) {
+	got, err := readDaemonEvents(writeDaemonLog(t, capturedDaemonLog...), jobSet("a1a1a1a1"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := map[string]DaemonEvent{"a1a1a1a1": DaemonKilled}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("ReadDaemonEvents = %v, want %v", got, want)
+		t.Fatalf("readDaemonEvents = %v, want %v", got, want)
 	}
-	got, err = ReadDaemonEvents(writeDaemonLog(t, capturedDaemonLog...), nil)
+	got, err = readDaemonEvents(writeDaemonLog(t, capturedDaemonLog...), nil)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("no jobs asked about: %v, %v", got, err)
 	}
 }
 
-// TestReadDaemonEventsPassesOverOddLines skips a line too long to be the
+// TestReadDaemonJobsPassesOverOddLines skips a line too long to be the
 // runner's, a line the tail cuts in half, and a line naming the job inside
 // another line's text.
-func TestReadDaemonEventsPassesOverOddLines(t *testing.T) {
+func TestReadDaemonJobsPassesOverOddLines(t *testing.T) {
 	long := `[2026-11-30T10:20:00.000Z] [bg] bg settled a1a1a1a1 (crashed): ` + strings.Repeat("x", daemonLineMax)
 	quoted := `[2026-11-30T10:21:00.000Z] [bg] bg spawned c1c1c1c1 (shell) settled a1a1a1a1 (crashed)`
-	got, err := ReadDaemonEvents(writeDaemonLog(t, `[2026-11-30T10:19:00.000Z] [bg] bg settled a1a1a1a1 (killed)`, long, quoted), jobSet("a1a1a1a1"))
+	got, err := readDaemonEvents(writeDaemonLog(t, `[2026-11-30T10:19:00.000Z] [bg] bg settled a1a1a1a1 (killed)`, long, quoted), jobSet("a1a1a1a1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +158,7 @@ func TestReadDaemonEventsPassesOverOddLines(t *testing.T) {
 	// The settle the tail cuts in half is dropped: only the whole lines
 	// after it count.
 	lines := []string{strings.Repeat("y", DaemonLogBytes), `[2026-11-30T10:22:00.000Z] [bg] bg settled a2a2a2a2 (done)`}
-	got, err = ReadDaemonEvents(writeDaemonLog(t, `[2026-11-30T10:18:00.000Z] [bg] bg settled a1a1a1a1 (killed)`, lines[0], lines[1]), jobSet("a1a1a1a1", "a2a2a2a2"))
+	got, err = readDaemonEvents(writeDaemonLog(t, `[2026-11-30T10:18:00.000Z] [bg] bg settled a1a1a1a1 (killed)`, lines[0], lines[1]), jobSet("a1a1a1a1", "a2a2a2a2"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,14 +167,14 @@ func TestReadDaemonEventsPassesOverOddLines(t *testing.T) {
 	}
 }
 
-func TestReadDaemonEventsWithNoLog(t *testing.T) {
-	got, err := ReadDaemonEvents(filepath.Join(t.TempDir(), "daemon.log"), jobSet("a1a1a1a1"))
+func TestReadDaemonJobsWithNoLog(t *testing.T) {
+	got, err := readDaemonEvents(filepath.Join(t.TempDir(), "daemon.log"), jobSet("a1a1a1a1"))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("a missing log: %v, %v; want no events and no error", got, err)
 	}
 }
 
-func TestReadDaemonEventsRefuses(t *testing.T) {
+func TestReadDaemonJobsRefuses(t *testing.T) {
 	dir := t.TempDir()
 	log := writeDaemonLog(t, capturedDaemonLog...)
 	link := filepath.Join(dir, "link.log")
@@ -158,8 +197,8 @@ func TestReadDaemonEventsRefuses(t *testing.T) {
 		"a directory":   sub,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, err := ReadDaemonEvents(path, jobSet("a1a1a1a1")); err == nil {
-				t.Fatalf("ReadDaemonEvents = %v, nil; want an error", got)
+			if got, err := readDaemonEvents(path, jobSet("a1a1a1a1")); err == nil {
+				t.Fatalf("readDaemonEvents = %v, nil; want an error", got)
 			}
 		})
 	}
