@@ -716,11 +716,13 @@ next pass drops the wake.
 
 **What releases a stop.** Only a deliberate wake dated after the note: a turn
 the activity read already gives a person, a person's answer to a permission
-prompt, or a `retask` or `resume` entry in the session's ledger. For an entry it's
-the entry's own time that counts, so a wake sent before the stop doesn't
-release it when its turn lands afterwards. A `niwa resume` with
-no prompt writes no entry, so `niwa resume` also removes the note once the
-session is running, as a delivered retask does. The wake pass and `niwa
+prompt, or a `retask` entry in the session's ledger. It's the entry's own time
+that counts, so a wake sent before the stop doesn't release it when its turn
+lands afterwards. A `resume` entry doesn't release the stop by itself, because
+it's written before a launch that can still fail: it releases only through a
+turn it claims. `niwa resume`, with a prompt or without, removes the note once
+the session is running, as a delivered retask does, and one that is refused or
+fails to launch leaves it. The wake pass and `niwa
 authority change` write `retask` entries too, but can't write one after a note
 that stands, since the check comes first. A turn labelled as a task notification, a
 schedule, a message from another session or the harness's own doesn't
