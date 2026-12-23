@@ -236,7 +236,10 @@ launch admission.
   niwa process that started it is alive above the caller, no other niwa process
   stands between the two, and the admission still stands. A call by an admitted
   app that the script runs is the app's. niwa refuses to start a script when
-  its own process already has children it didn't start.
+  its own process already has children it didn't start. The script's standing
+  reaches calls to niwa's command. niwa's library runs inside another program
+  and can't confirm the niwa above it, so there a call from a script counts as
+  one from a program that isn't admitted.
 - **R14. Scripts need a niwa that can be relied on.** niwa admits and starts
   scripts only on a platform where it can tell that its own running program is
   the one that was released, with nothing loaded into it. Elsewhere both are
@@ -306,7 +309,8 @@ launch admission.
   keeps at least its newest 4 MiB of lines, within 8 MiB. Its path is
   documented, and niwa's gate refuses an agent session's write to it.
 - **R26. One rule.** niwa's command and its library give the same answer and
-  the same reason for the same caller and the same request. What's built here
+  the same reason for the same caller and the same request, apart from a call
+  below a script (R13). What's built here
   is the one decision both use, the library's read of R23 and its request for
   the window, and the command's launches and changes. The library's launch call
   uses the decision when it's built.
@@ -543,7 +547,9 @@ builds: a test checks that the released program contains none of their code.
       newest 4 MiB of lines.
 - [ ] For each case under "Recognising a program" and for each doubtful
       admissions file, the library's read of a program's own state and niwa's
-      command give the same answer and reason. A review of the code confirms
+      command give the same answer and reason. Below a script the library
+      answers that the program isn't admitted, and says to use niwa's command.
+      A review of the code confirms
       that every launch and authority change by the command goes through the
       one decision the library's read uses.
 
@@ -633,7 +639,10 @@ builds: a test checks that the released program contains none of their code.
   records don't depend on the gate, and the protection of an app's file does.
 - For an app tsuku installed, the gate compares hard links with the admitted
   file and tsuku's records, and not with the files of its other versions.
-- A script's contents are checked, and the modules and files it loads aren't.
+- A script's contents are checked, and its interpreter and the modules and
+  files it loads aren't.
+- A script that starts sessions sets PATH itself when the agent's program isn't
+  in one of the system's folders, because niwa gives it no others.
 - A program that can control the desktop could answer the window. Opening it
   only for callers with no agent above narrows that, and doesn't end it.
 - An app that runs on a shared interpreter, such as Python's, can't be admitted
