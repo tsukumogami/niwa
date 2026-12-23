@@ -570,6 +570,9 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	if err := auth.modes.refuseWider(dispatchPermissionMode, dispatchedAgent, spec.Flags); err != nil {
+		return err
+	}
 
 	// (3) Preflight the worker binary on PATH BEFORE creating any instance, so
 	// an absent binary fails with no instance dir and no mapping on disk
@@ -1012,6 +1015,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: warning: could not read %s (%v); treating the workspace's permissions posture as undeclared\n",
 			filepath.Join(instancePath, workspace.StateDir, workspace.StateFile), stateErr)
 	}
+	permissionMode, permSource = auth.modes.narrow(cmd.ErrOrStderr(), permissionMode, permSource, spec.Flags, cfgPath)
 	switch permSource {
 	case permissionSourceHost:
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa dispatch: using --permission-mode %s from [global] dispatch_permission_mode in %s\n", permissionMode, cfgPath)

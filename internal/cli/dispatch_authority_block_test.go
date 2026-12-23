@@ -76,6 +76,8 @@ func TestDispatchBlock_FromAParentSession(t *testing.T) {
 	// A named dispatch: only those forward a session name, the address the
 	// child's Parent line shows.
 	dispatchName = "parent"
+	// The parent's own mode has the child's within it.
+	dispatchPermissionMode = "acceptEdits"
 	if _, stderr, err := runDispatchCmd(t, "parent task"); err != nil {
 		t.Fatalf("parent dispatch: %v\n%s", err, stderr)
 	}
