@@ -169,24 +169,25 @@ func TestDispatchWarnsWhenItRecordsNoLinkItsCallerCanStopBy(t *testing.T) {
 				t.Fatalf("dispatch: %v\n%s", err, stderr)
 			}
 			line := unlinkedWarningLine(stderr)
+			// The warning, or its absence, is true: stop's own check refuses
+			// an agent caller the worker exactly when dispatch warned. The
+			// callers with no agent mark aren't compared: stop's placement of
+			// them looks for a real terminal, which depends on where the test
+			// runs.
+			place := callerplace.PlaceWithSessionRecord(root)
+			refusal := lineageCallerRefusal("stop", "stops", "nothing was stopped",
+				sessionCandidate{WorkspaceRoot: root, SessionID: dispatchTestSessionID}, dispatchTestShortID, place)
+			if refused := refusal != nil; !tc.terminal && !tc.noTerminal && refused != tc.warns {
+				t.Errorf("stop's check of the caller, placed as %+v, gives %v, want refused %v", place, refusal, !refused)
+			}
 			if !tc.warns {
 				if line != "" {
 					t.Errorf("dispatch gave this caller the unlinked-worker warning:\n%s", line)
 				}
 				return
 			}
-			// The warning is true: stop, which places the caller and reads
-			// the links itself, refuses it the worker.
-			links, err := callerplace.ReadLinks(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			place := callerplace.PlaceWithSessionRecord(root)
 			if place.Identified() != tc.placed {
 				t.Errorf("niwa places the caller as %+v, want placed %v", place, tc.placed)
-			}
-			if place.IsPerson() || (place.Identified() && links.Subtree(place.Session)[dispatchTestSessionID]) {
-				t.Errorf("dispatch warned about a worker its caller, placed as %+v, can stop:\n%s", place, line)
 			}
 			if tc.placed {
 				// The advice for a session niwa can place: another dispatch

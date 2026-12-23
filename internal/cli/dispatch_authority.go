@@ -123,12 +123,13 @@ type dispatchAuthority struct {
 	// reasons is the reason seam's answer for the resolved grant, one per
 	// authority (grantReasons). stampDispatchRecord writes it into the record.
 	reasons map[authority.Authority]authority.GrantReason
-	// callerAgent is true when the caller is held as an agent session with
-	// a mark of its own (an agent variable, a caller key or an agent
-	// ancestor), not a person at a terminal and not a caller whose only
-	// mark is a missing terminal, which niwa can't tell from a scheduled job
-	// or an app. warnUnlinkedWorker reads it: its warning speaks to an agent
-	// session, so it goes only to a caller known to be one.
+	// callerAgent is true when atRoot holds the caller as an agent session
+	// for any reason but a missing terminal alone: an agent variable, a
+	// caller key, an agent ancestor, or ancestors that can't be read, which
+	// fails closed even for a person at a terminal. A caller whose only mark
+	// is a missing terminal is left out, since niwa can't tell it from a
+	// scheduled job or an app. warnUnlinkedWorker reads it, since its
+	// warning speaks to an agent session.
 	callerAgent bool
 }
 

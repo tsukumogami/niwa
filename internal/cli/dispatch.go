@@ -1639,9 +1639,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 
 	// (11a) Record what the worker was launched with, outside the instance,
 	// so a later resume can bring it back in the same posture after the
-	// instance is gone. Nothing reads the record during this dispatch, so a
-	// failed write costs only that later resume: it warns and the dispatch
-	// goes on.
+	// instance is gone. It also holds a keyless manager's only link to the
+	// worker (RecordParentDispatch), which niwa stop, cleanup and retire
+	// follow and the warning at (11b) reads, so it's written before that. A
+	// failed write costs the later resume and that link: it warns and the
+	// dispatch goes on.
 	launchRecord := workspace.LaunchRecord{
 		DispatchID:      dispatchID,
 		SessionID:       sessionID,

@@ -169,11 +169,12 @@ func launchRecordParentDispatch(root, self string, a *attribution.Attribution) s
 // printUnlinkedWorkerWarning prints what dispatch says, with the worker's
 // instance name, when no link niwa stop, cleanup and retire follow ties the
 // worker to its calling session and niwa can't place that session
-// (printPlacedUnlinkedWorkerWarning is for one it can). It has to fit both
-// callers that get it: a
-// manager niwa dispatched before caller keys, which can't dispatch itself
-// again and so is told who can, and a Claude Code session a person started.
-// It names no flag and no variable to set: --parent-from records a link
+// (printPlacedUnlinkedWorkerWarning is for one it can). Two callers mostly
+// get it, and it has to fit both: a manager niwa dispatched before caller
+// keys, which can't dispatch itself again and so is told who can, and a
+// Claude Code session a person started. Any other agent caller niwa can't
+// place gets it too, such as one whose caller key matches no session of this
+// workspace, which is why it says to dispatch in this workspace. It names no flag and no variable to set: --parent-from records a link
 // those commands don't follow, and a variable set by hand is the caller's
 // own claim.
 func printUnlinkedWorkerWarning(stderr io.Writer, instance string) {
