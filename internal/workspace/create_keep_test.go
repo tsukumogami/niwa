@@ -75,6 +75,16 @@ func createFailures() []createFailure {
 		}},
 		atStep(createStepClone),
 		atStep(createStepBeforeReady),
+		{name: "writing the ready marker", want: "saving instance state", arm: func(t *testing.T, _ *setupVerdictHarness) {
+			orig := saveStateBeforeRename
+			saveStateBeforeRename = func(tmp string) error {
+				if data, err := os.ReadFile(tmp); err == nil && strings.Contains(string(data), `"lifecycle": "ready"`) {
+					return errCreateBoom
+				}
+				return nil
+			}
+			t.Cleanup(func() { saveStateBeforeRename = orig })
+		}},
 	}
 }
 
@@ -206,27 +216,6 @@ func TestCreate_FailureRemovesOnlyItsOwnFolder(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The last write of a create, the ready marker, failing over a folder that was
-// already there puts the folder's own marker back too.
-func TestCreate_FailedReadySaveKeepsAFoundFolder(t *testing.T) {
-	h, dir := newCreateHarness(t)
-	check := workFolder(t, dir)
-	orig := saveStateBeforeRename
-	saveStateBeforeRename = func(tmp string) error {
-		if data, err := os.ReadFile(tmp); err == nil && strings.Contains(string(data), `"lifecycle": "ready"`) {
-			return errCreateBoom
-		}
-		return nil
-	}
-	t.Cleanup(func() { saveStateBeforeRename = orig })
-	err := h.create()
-	var kept *KeptInstanceError
-	if !errors.As(err, &kept) || !errors.Is(err, errCreateBoom) {
-		t.Fatalf("Create err = %v, want the save's failure and the kept folder", err)
-	}
-	check(t)
 }
 
 // A folder that was there but never an instance isn't turned into one by a

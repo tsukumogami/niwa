@@ -49,7 +49,7 @@ func (e *KeptInstanceError) Unwrap() error { return e.Err }
 
 // Notice is the sentence that says the folder was kept.
 func (e *KeptInstanceError) Notice() string {
-	return "The folder " + e.Path + " was there before this create, so niwa kept it and the files in it."
+	return "The folder " + e.Path + " was there before this create, so niwa kept it."
 }
 
 // openCreateFolder makes the directory at path, or takes the one already

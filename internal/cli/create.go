@@ -119,8 +119,8 @@ const maxInstanceNameClaims = 100
 // claimInstanceName is computeInstanceName for a caller about to create the
 // instance. A numbered name (customName == "") is only a guess until its
 // directory exists: two creates that scan the root at the same moment both see
-// the same free slot, and Applier.CreateWith's MkdirAll accepts a directory
-// that is already there, so both would build one instance together (issue
+// the same free slot, and Applier.CreateWith accepts a directory that is
+// already there, so both would build one instance together (issue
 // #1030). claimInstanceName creates the numbered directory with os.Mkdir,
 // which only one process can win, and scans again when another process got
 // there first; the next scan sees that directory and moves past it. The

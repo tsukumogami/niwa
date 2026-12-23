@@ -416,8 +416,10 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 }
 
 // mappedInstancePresent reports whether the folder m names is there: a real
-// directory directly under workspaceRoot. The parent is compared as a file,
-// since one directory can be spelled two ways.
+// directory directly under workspaceRoot, where the hook makes instances. A
+// mapping naming anything else isn't one it can vouch for. The parent is
+// compared as a file, since one directory can be spelled two ways. The
+// instance's marker isn't read: a folder in any state may hold work.
 func mappedInstancePresent(workspaceRoot string, m workspace.SessionMapping) bool {
 	if !filepath.IsAbs(m.InstancePath) {
 		return false

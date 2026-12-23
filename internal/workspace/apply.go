@@ -916,11 +916,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 			return CreateOutcome{}, err
 		}
 		a.undoClaudeTrust(trust.undos)
-		err = fmt.Errorf("saving instance state: %w", err)
-		if !folder.owned {
-			err = folder.keep(err)
-		}
-		return CreateOutcome{}, err
+		return CreateOutcome{}, folder.discard(fmt.Errorf("saving instance state: %w", err))
 	}
 	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
 	// scripts have run, and nothing else has written into the instance yet.
