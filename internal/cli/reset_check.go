@@ -75,8 +75,12 @@ func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir str
 }
 
 // resetRefused adds the way to force to a refusal of the check an unforced
-// reset runs.
-func resetRefused(instanceDir string, err error) error {
+// reset runs. While a session record that may name the instance can't be read,
+// a forced reset refuses too, so the refusal is left as it is.
+func resetRefused(workspaceRoot, instanceDir string, err error) error {
+	if mappings, unread, serr := workspace.ReadSessionStore(workspaceRoot); serr == nil && unreadMayName(mappings, unread, instanceDir) != "" {
+		return err
+	}
 	return fmt.Errorf("%w\n%s", err, resetForceLine(filepath.Base(instanceDir)))
 }
 
@@ -94,8 +98,8 @@ func resetForceLine(name string) string {
 // sessionsRunningIn lists Claude Code's sessions now and reads which run in the
 // instance, as the preflight does (instanceSessions).
 func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) ([]runningSession, []preflightItem) {
-	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
-	return instanceSessions(mappings, err, filepath.Clean(instanceDir), func() ([]claudeSessionRow, error) {
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
+	return instanceSessions(mappings, unread, err, filepath.Clean(instanceDir), func() ([]claudeSessionRow, error) {
 		return listClaudeSessionsFunc(ctx)
 	})
 }
@@ -131,11 +135,15 @@ func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktr
 // left behind, such as a background shell, isn't one.
 //
 // Like the listing of running sessions (instanceSessions), it reads nothing
-// for an instance no Claude session is mapped to.
+// for an instance no Claude session is mapped to, once every session record
+// that might name the instance could be read.
 func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, wait time.Duration) error {
-	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return fmt.Errorf("could not read the session store (%w)", err)
+	}
+	if why := unreadMayName(mappings, unread, instanceDir); why != "" {
+		return withAnswer(errors.New(why), clidoc.AnswerCouldNotCheck)
 	}
 	owners := claudeOwners(mappings, []string{filepath.Clean(instanceDir)})
 	if len(owners) == 0 {
@@ -206,6 +214,28 @@ func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspa
 	return nil
 }
 
+// forcedResetRefused is a forced reset's refusal while the sessions running in
+// the instance can't be ended, or can't be told.
+func forcedResetRefused(err error) error {
+	return fmt.Errorf("nothing was reset: --force ends the sessions running in an instance before it deletes anything, and that couldn't be done: %w; run it again once that is dealt with", err)
+}
+
+// forcedResetRecords refuses a forced reset while a session record that may
+// name the instance can't be read. runReset asks before it refreshes the
+// config, since the refresh carries over only regular files: a damaged record
+// that is a link is gone after it, and endResetSessions would find nothing
+// unread.
+func forcedResetRecords(workspaceRoot, instanceDir string) error {
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
+	if err != nil {
+		return withAnswer(forcedResetRefused(fmt.Errorf("could not read the session store (%w)", err)), clidoc.AnswerCouldNotCheck)
+	}
+	if why := unreadMayName(mappings, unread, instanceDir); why != "" {
+		return withAnswer(forcedResetRefused(errors.New(why)), clidoc.AnswerCouldNotCheck)
+	}
+	return nil
+}
+
 // endResetSessions ends every session the preflight would find running in the
 // instance (instanceSessions, so none when no Claude session is mapped to it),
 // for a forced reset that is about to delete it: a session left running would
@@ -219,15 +249,12 @@ func sessionProcess(procs *removal.Listing, sessionsDir string, owners []workspa
 // So is a running session that is the caller's own, since ending it would end
 // this reset with it.
 func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, place attribution.Attribution) error {
-	name := filepath.Base(instanceDir)
-	refuse := func(err error) error {
-		return fmt.Errorf("nothing was reset: --force ends the sessions running in an instance before it deletes anything, and that couldn't be done: %w; run it again once that is dealt with", err)
-	}
+	name, refuse := filepath.Base(instanceDir), forcedResetRefused
 
 	running, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir)
 	for _, it := range items {
 		if it.Answer == clidoc.AnswerCouldNotCheck {
-			return refuse(errors.New(it.Reason))
+			return withAnswer(refuse(errors.New(it.Reason)), it.Answer)
 		}
 	}
 	left := func() error {

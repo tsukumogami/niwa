@@ -821,6 +821,46 @@ func unplacedMapping(mappings []workspace.SessionMapping, instancePath string) s
 	return ""
 }
 
+// unreadMayName is why instancePath can't be called unmapped while a session
+// record in the workspace can't be read or parsed: which instance such a
+// record names can't be told, so it may be this one. It is "" when every
+// record was read, and when a readable one names the instance, which is then
+// judged by the sessions it is known to have. mappings and unread are one
+// ReadSessionStore reading, and instancePath is spelled under the root.
+func unreadMayName(mappings []workspace.SessionMapping, unread []error, instancePath string) string {
+	if len(unread) == 0 {
+		return ""
+	}
+	path := filepath.Clean(instancePath)
+	for _, m := range mappings {
+		if m.InstancePath != "" && filepath.Clean(m.InstancePath) == path {
+			return ""
+		}
+	}
+	return "a session record niwa can't read may name it; " + repairRecordStep(unread)
+}
+
+// repairRecordStep is what a person does about the session records in unread,
+// then the first of them and why it can't be read. The step comes before the
+// cause, which is the longest part, since some callers bound the reason.
+func repairRecordStep(unread []error) string {
+	more := ""
+	if n := len(unread) - 1; n > 0 {
+		more = fmt.Sprintf("%d more like it; ", n)
+	}
+	return "repair the file, or remove it from .niwa/sessions: " + more + unread[0].Error()
+}
+
+// unownedWhy is why instancePath can't be called unmapped: a mapping that
+// can't be placed (unplacedMapping), or a record that can't be read
+// (unreadMayName). It is "" when neither may name it.
+func unownedWhy(mappings []workspace.SessionMapping, unread []error, instancePath string) string {
+	if why := unplacedMapping(mappings, instancePath); why != "" {
+		return why
+	}
+	return unreadMayName(mappings, unread, instancePath)
+}
+
 // mappingsByInstance groups mappings by the cleaned instance path each names,
 // keeping every mapping in the store's order. A mapping that names no
 // instance is left out.
@@ -1095,7 +1135,7 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 		return nil, nil, fmt.Errorf("enumerating instances: %w", err)
 	}
 
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing session mappings: %w", err)
 	}
@@ -1168,6 +1208,14 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 			if reason != "" {
 				spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: reason, Answer: recordedSessionAnswer(reason)})
 			}
+			continue
+		}
+
+		// Nor one a record that can't be read may name. It is asked last, so
+		// only an instance the backstop would take is reported: a damaged
+		// record may name any instance.
+		if why := unreadMayName(mappings, unread, rec.Path); why != "" {
+			spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 			continue
 		}
 

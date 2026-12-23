@@ -137,8 +137,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if err := checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc); err != nil {
-			return resetRefused(instanceDir, err)
+			return resetRefused(workspaceRoot, instanceDir, err)
 		}
+	} else if err := forcedResetRecords(workspaceRoot, instanceDir); err != nil {
+		return err
 	}
 
 	// Load state before destroying to capture the instance name.
@@ -208,20 +210,20 @@ func runReset(cmd *cobra.Command, args []string) error {
 	} else {
 		worktrees, work, err := judgeReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir)
 		if err != nil {
-			return resetRefused(instanceDir, err)
+			return resetRefused(workspaceRoot, instanceDir, err)
 		}
 		defer worktrees.close()
 		restoreMarker, err := beginRemoval(instanceDir, func() error {
 			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
 		})
 		if err != nil {
-			return resetRefused(instanceDir, err)
+			return resetRefused(workspaceRoot, instanceDir, err)
 		}
 		if len(work.releasedRels) > 0 {
 			record, err = writeInstanceRemovalRecord(workspaceRoot, instanceDir, work.created, work.releasedRels, nil)
 			if err != nil {
 				restoreMarker()
-				return resetRefused(instanceDir, &releaseRefusal{
+				return resetRefused(workspaceRoot, instanceDir, &releaseRefusal{
 					Verb: "reset", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
 					Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
 				})

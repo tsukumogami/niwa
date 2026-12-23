@@ -43,7 +43,7 @@ func refuseStillNeeded(w io.Writer, v instanceVerb, workspaceRoot, instanceDir s
 	// points at running the command again, not at --force. Reset adds its own
 	// --force line to every refusal (resetRefused).
 	if answer == clidoc.AnswerCouldNotCheck {
-		return withAnswer(fmt.Errorf("nothing was %s: a check couldn't run; run niwa %s again", v.past, v.cmd), answer)
+		return withAnswer(fmt.Errorf("nothing was %s: a check couldn't run: %s; run niwa %s again", v.past, removal.ScrubEvidence(kept[0].Reasons[0], unitEvidenceMax), v.cmd), answer)
 	}
 	return withAnswer(fmt.Errorf("nothing was %s; once nothing needs it, run niwa %s again, or use --force to %s it anyway", v.past, v.cmd, v.cmd), answer)
 }

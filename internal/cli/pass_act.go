@@ -433,9 +433,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		}
 	}
 	if t.backstop && backstopMapped(a.root, t.InstancePath) {
-		// A mapping that names the instance appeared since selection: the
-		// mapped sweep owns it now, and the backstop leaves it alone.
-		out.outcome.Reason, out.outcome.NoRecord = "a session mapping names it now", true
+		// A mapping that names the instance, or may, appeared since selection:
+		// the backstop leaves it alone, and the next pass selects or reports it.
+		out.outcome.Reason, out.outcome.NoRecord = "a session mapping names it now, or one niwa can't read or place may", true
 		return out
 	}
 	// The records under .niwa as they are before any read the judgment
@@ -1290,10 +1290,10 @@ func guardLiveness(jobsDir, instancePath string, now time.Time) (removal.Livenes
 
 // backstopMapped reports whether a session mapping names instancePath now.
 // A mapping store that can't be read counts as naming it, and so does a
-// mapping that might and can't be placed, so the backstop leaves the instance
-// alone.
+// mapping that might and can't be placed or read, so the backstop leaves the
+// instance alone.
 func backstopMapped(workspaceRoot, instancePath string) bool {
-	mappings, err := workspace.ListSessionMappings(workspaceRoot)
+	mappings, unread, err := workspace.ReadSessionStore(workspaceRoot)
 	if err != nil {
 		return true
 	}
@@ -1302,7 +1302,7 @@ func backstopMapped(workspaceRoot, instancePath string) bool {
 			return true
 		}
 	}
-	return unplacedMapping(mappings, instancePath) != ""
+	return unownedWhy(mappings, unread, instancePath) != ""
 }
 
 // recoverTombstones renames back each tombstone an interrupted pass of an

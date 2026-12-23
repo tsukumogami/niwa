@@ -77,7 +77,7 @@ func unreadRecordsWhy(unread []error) string {
 	if len(unread) == 0 {
 		return ""
 	}
-	return "niwa can't tell whether another session is mapped to the instance: " + unread[0].Error()
+	return "niwa can't tell whether another session is mapped to the instance; " + repairRecordStep(unread)
 }
 
 // withheldReason is what a refusal adds when the pre-removal command refused

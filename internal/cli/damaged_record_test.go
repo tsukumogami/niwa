@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -396,6 +398,68 @@ func TestDamagedRecord_ForcedResetDeletesNothing(t *testing.T) {
 	})
 }
 
+// The config refresh a reset makes carries over only the regular files of the
+// session store, so a damaged record that is a link is gone after it. A forced
+// reset asks before the refresh, or it would find nothing damaged and delete.
+func TestDamagedRecord_ForcedResetAsksBeforeTheRefresh(t *testing.T) {
+	f := newResetStop(t)
+	mapNamedSession(t, f.root, otherMappedID, filepath.Join(f.root, "free"), "two")
+	record := filepath.Join(workspace.SessionsDir(f.root), ownerSID+".json")
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), record); err != nil {
+		t.Fatal(err)
+	}
+	refresh := reconcileConfigFunc
+	t.Cleanup(func() { reconcileConfigFunc = refresh })
+	refreshes := 0
+	reconcileConfigFunc = func(_ context.Context, _ string, _ workspace.FetchClient, _ *workspace.Reporter, current *config.ParseResult) (*config.ParseResult, error) {
+		refreshes++
+		return current, os.RemoveAll(record)
+	}
+
+	f.assertForcedKeeps(t, ownerSID+".json", damagedStep)
+	// The reset of free refreshed, which shows the refresh was in reach.
+	if refreshes != 1 {
+		t.Errorf("the config was refreshed %d times, want once, by the reset of free alone", refreshes)
+	}
+}
+
+// What each kind of store says about an instance: unreadMayName and the
+// reason's shape, beside the commands above that read it.
+func TestDamagedRecord_UnreadMayName(t *testing.T) {
+	const inst = "/ws/inst"
+	named := workspace.SessionMapping{SessionID: "a", InstancePath: inst + "/"}
+	elsewhere := workspace.SessionMapping{SessionID: "b", InstancePath: "/ws/other"}
+	nowhere := workspace.SessionMapping{SessionID: "c"}
+	one := []error{errors.New("parsing session record x.json: cut short")}
+	two := append(slices.Clone(one), errors.New("reading session record y.json: denied"))
+	for _, tc := range []struct {
+		name     string
+		mappings []workspace.SessionMapping
+		unread   []error
+		want     []string // nil when nothing may name the instance
+	}{
+		{"every record read", []workspace.SessionMapping{elsewhere}, nil, nil},
+		{"a readable record names it", []workspace.SessionMapping{elsewhere, named}, one, nil},
+		{"none names it", []workspace.SessionMapping{elsewhere, nowhere}, one, []string{"x.json", damagedStep}},
+		{"no readable record", nil, two, []string{"x.json", damagedStep, "1 more like it"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := unreadMayName(tc.mappings, tc.unread, inst)
+			if (got == "") != (tc.want == nil) {
+				t.Fatalf("got %q", got)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%q doesn't say %q", got, w)
+				}
+			}
+		})
+	}
+}
+
 // niwa watch discard removes a review's instance too. The review's own record
 // is the one that names it, so a damaged one keeps the review, and another
 // session's damaged record doesn't.
@@ -403,6 +467,11 @@ func TestDamagedRecord_DiscardKeepsTheReview(t *testing.T) {
 	forEachDamage(t, func(t *testing.T, damage func(root, sessionID string)) {
 		t.Run("the review's own record", func(t *testing.T) {
 			d, rec, jobDir := judgeFirstReview(t)
+			record := filepath.Join(workspace.SessionsDir(d.root), rec.SessionID+".json")
+			intact, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
 			damage(d.root, rec.SessionID)
 			out, errOut, err := d.discardNamed(t, rec.Handle, discardOpts{jsonOut: true})
 			got := decodeDiscard(t, out).Reviews[0]
@@ -410,6 +479,14 @@ func TestDamagedRecord_DiscardKeepsTheReview(t *testing.T) {
 				t.Errorf("exit %d, answer %q, want could-not-check: %s", discardExit(err), got.Answer, got.Reason)
 			}
 			assertNamesDamage(t, "discard's reason", got.Reason, rec.SessionID)
+			// The damaged file is still there. It is repaired for the check of
+			// the rest, which reads it.
+			if err := os.Chmod(record, 0o600); err != nil {
+				t.Fatalf("the refused discard took the damaged record: %v", err)
+			}
+			if err := os.WriteFile(record, intact, 0o600); err != nil {
+				t.Fatal(err)
+			}
 			assertReviewWhole(t, d, rec, jobDir, errOut)
 		})
 		t.Run("another session's record", func(t *testing.T) {
