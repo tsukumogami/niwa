@@ -7,10 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -110,8 +113,15 @@ func startClaudeProcess(t *testing.T, dir string) (pid int, end func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(self)
-	cmd.Args = []string{"claude", "-test.run=^TestResetClaudeProcessHelper$"}
+	return startProcessAs(t, self, "claude", dir)
+}
+
+// startProcessAs is startClaudeProcess for the program exe, a copy of this
+// test binary, started under the name argv0.
+func startProcessAs(t *testing.T, exe, argv0, dir string) (pid int, end func()) {
+	t.Helper()
+	cmd := exec.Command(exe)
+	cmd.Args = []string{argv0, "-test.run=^TestResetClaudeProcessHelper$"}
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "NIWA_TEST_CLAUDE_PROCESS=1")
 	if err := cmd.Start(); err != nil {
@@ -163,6 +173,108 @@ func TestReset_ForceRunAgainKeepsTheInstanceWhileTheProcessRuns(t *testing.T) {
 			end()
 			assertResetDeletes(t, f.root, "held")
 		})
+	}
+}
+
+// writeSessionRecord writes the record Claude Code keeps for process pid, in
+// the home the stop fixture set, naming session.
+func writeSessionRecord(t *testing.T, pid int, session string) {
+	t.Helper()
+	info, err := callerplace.ReadProc(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strconv.FormatUint(info.Start, 10)
+	if runtime.GOOS == "darwin" {
+		start = time.UnixMicro(int64(info.Start)).UTC().Format("Mon Jan _2 15:04:05 2006")
+	}
+	dir := statusRecordsDirFor(userHomeDir())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, fmt.Sprintf("%d.json", pid)),
+		fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":%q}`, pid, session, start))
+}
+
+// A session the SessionStart hook gave an instance runs from the workspace
+// root, so its working directory never says which instance it belongs to. Its
+// Claude Code record does.
+func TestReset_ForceRunAgainSeesASessionProcessOutsideTheInstance(t *testing.T) {
+	for _, forced := range []bool{true, false} {
+		t.Run(fmt.Sprintf("then force=%v", forced), func(t *testing.T) {
+			f := newResetStop(t)
+			pid, end := startClaudeProcess(t, f.root)
+			writeSessionRecord(t, pid, ownerSID)
+			f.alive = true
+			if err, _ := runResetCheckNamed(t, "held"); err == nil || errors.Is(err, errResetSeam) {
+				t.Fatalf("the first reset: %v, want it refused", err)
+			}
+
+			resetForce = forced
+			f.assertForcedKeeps(t, fmt.Sprintf("pid %d", pid))
+			end()
+			assertResetDeletes(t, f.root, "held")
+		})
+	}
+}
+
+// Another session's process at the workspace root holds nothing.
+func TestReset_AnotherSessionsProcessOutsideTheInstanceDoesNotKeepIt(t *testing.T) {
+	for _, forced := range []bool{true, false} {
+		t.Run(fmt.Sprintf("force=%v", forced), func(t *testing.T) {
+			f := newResetStop(t)
+			f.stopped = true
+			resetForce = forced
+			pid, _ := startClaudeProcess(t, f.root)
+			writeSessionRecord(t, pid, "99999999-9999-4999-8999-999999999999")
+			assertResetDeletes(t, f.root, "held")
+		})
+	}
+}
+
+// Claude Code runs its search tools from its own binary, under the tool's
+// name. One a session's background shell left behind isn't the session.
+func TestReset_ASearchToolRunFromTheClaudeBinaryDoesNotKeepTheInstance(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forced := range []bool{true, false} {
+		t.Run(fmt.Sprintf("force=%v", forced), func(t *testing.T) {
+			f := newResetStop(t)
+			f.stopped = true
+			resetForce = forced
+			held := filepath.Join(f.root, "held")
+			exe := filepath.Join(t.TempDir(), "claude", "versions", "2.1.347")
+			copyExecutable(t, self, exe)
+
+			listing := listProcessesFunc
+			// The same binary under its own name is the session's.
+			pid, end := startProcessAs(t, exe, "claude", held)
+			f.assertForcedKeeps(t, fmt.Sprintf("pid %d", pid))
+			end()
+			listProcessesFunc = listing
+
+			startProcessAs(t, exe, "ugrep", held)
+			assertResetDeletes(t, f.root, "held")
+		})
+	}
+}
+
+func copyExecutable(t *testing.T, from, to string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if os.Link(from, to) == nil {
+		return
+	}
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
