@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Accepted
 problem: |
   A stopped niwa session can be open in another program that hosts Claude Code,
   or in a plain terminal, and no niwa command or pass looks for that. Claude
@@ -37,7 +37,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Draft
+Accepted
 
 ## Context and Problem Statement
 
