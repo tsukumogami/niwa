@@ -171,7 +171,8 @@ People who move between niwa and a desktop program are affected now.
 
 - **R10. Removals keep the folder.** The removals in the table below leave a held
   or undecided session's instance alone, with every worktree in it, its build
-  trees and any job entry it has. R12 gives the one exception. A pass still
+  trees and any job entry it has. The exceptions are R12's, and `niwa watch discard` on
+  a review whose record has no session id. A pass still
   removes other sessions' instances in the same run. `niwa destroy --workspace`
   removes a workspace whole or not at all, so one such session refuses all of it.
 - **R11. No mark survives a refusal.** A refused `niwa retire` leaves no record
@@ -304,7 +305,8 @@ decided.
   nothing for an instance a mapping or a good record names. A document staging cut short
   before its session started is still cleared by the next `niwa watch` pass. `niwa watch
   discard` still removes a review whose record has no session id once no session is listed
-  in its folder, and says it can't tell whether it's open elsewhere. On an
+  in its folder and no process works there, and says before it removes anything that it
+  can't tell whether it's open elsewhere. On an
   instance only a damaged session mapping could name, `niwa destroy --force` refuses
   while any process works there, and otherwise says what it can't tell and goes ahead. In
   an instance with one running session, and one held by a process working outside it,
@@ -356,7 +358,8 @@ decided.
 - [ ] **AC19.** On an undecided session, those two commands go ahead when no
   process works in the folder, and refuse when one does or when processes can't
   be listed. Forced reset still refuses when a damaged session mapping could name the
-  instance, as today. (R12)
+  instance, as today. A session niwa's own worker runs, with a record that can't be used
+  naming it too, makes both refuse, and the text says to run `niwa stop` first. (R12)
 - [ ] **AC20.** Those two commands refuse when a live Claude Code process with
   another conversation works in the folder, and neither ends it. When processes
   can't be listed and the session is free, destroy warns and goes ahead, and reset
@@ -366,12 +369,14 @@ decided.
   works there, and on niwa's own running session with no holder, one `niwa watch` staged
   for a document included. They still go ahead on that running session when a terminal is
   attached to it from outside the folder, whether or not the terminal's process has a
-  record. (R2, R12)
+  record, and when that terminal is still there after reset has stopped the session. (R2, R12)
 - [ ] **AC37.** While niwa's own worker runs a session, a program working outside the
   instance has it open too. `niwa sessions` says `no`. `niwa destroy` and `niwa reset`, with
   and without `--force`, refuse with `open-elsewhere` and name that program's process. The
   folder remains and both processes are still running. `niwa watch discard` on such a review
-  refuses before it stops anything. When the program appears after the first check of a
+  refuses before it stops anything. The same holds when the program's command line only
+  contains `claude attach` and the session's short id somewhere, as in a prompt. When the
+  program appears after the first check of a
   forced destroy and before its first delete, the folder remains. (R2, R12, R14)
 - [ ] **AC34.** When either command goes ahead on an undecided session, its output
   names the session, the cause and the risk, and that output is there even when the
@@ -461,8 +466,9 @@ decided.
   nothing in niwa records one today, so it always refuses before it starts anything.
   Whoever makes it work has to ask this read first.
 - **niwa's own running sessions under `niwa destroy --force`.** What force does to
-  them is unchanged, with two exceptions. Force now refuses when a terminal attached to one
-  works in its folder, and when another program has the session open too.
+  them is unchanged, with three exceptions. Force now refuses when a terminal attached to one
+  works in its folder, when another program has the session open too, and when niwa can't
+  tell whether one does.
 - **Another machine's holder**, and agents other than Claude Code.
 
 ## Known Limitations

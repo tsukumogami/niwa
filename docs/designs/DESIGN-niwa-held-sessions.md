@@ -19,7 +19,7 @@ decision: |
   library and refusals carry the answer in one new member, open_elsewhere. A
   record niwa can't use makes undecided only the sessions it could belong to.
   Force never ends the holder's process, and never deletes the folder of a session
-  another program has open, even one that niwa's worker runs too.
+  it can see another program has open, even one that niwa's worker runs too.
 rationale: |
   The records name both the session and the process, cost a few milliseconds,
   and need no claude call, so one read serves the listing, the removal pass and
@@ -322,7 +322,7 @@ type Config struct {
     SessionsDir, JobsDir string
     WorkingDir func(pid int) (string, error) // nil: can't be told
     InstanceOf func(dir string) string       // the instance a folder is in, or ""
-    Attached   func(pid int, id string) bool // whether pid is a `claude attach` for id; nil: no
+    Attached   func(pid int, short string) bool // whether pid is `claude attach <short>`; nil: no
 }
 
 func Read(c Config) *Snapshot
@@ -339,16 +339,24 @@ alone, because a running one answers `no` and would hide a held one beside it. F
 folder a `yes` from any of them wins, then `unknown`. `NotOurs` takes the ids of all of
 them together.
 
-Every removal asks `ForRemoval`, and everything else asks `Of`. They differ only while
-niwa's own worker runs. `Of` then says `no`, since the session is running and niwa treats
-it as such. But another program can have it open as well, and `niwa destroy --force`
-deletes a running session's folder without stopping it. So `ForRemoval` still counts a live
-record that isn't `bg`, beside the worker's own. It leaves out one kind: a process whose
-command line is `claude attach` with the session's short id, which is a terminal showing
-the worker. `Attached` finds those with the `pgrep` search the wake pass runs in
-`attachProcessFound`, changed to return process ids. When the search fails, the process
-counts as a holder, and the refusal says to quit it. `Attached` is asked only when such a
-record stands beside a live worker's.
+Every removal asks `ForRemoval`, and everything else asks `Of`. They differ in two ways:
+
+- While niwa's own worker runs, `Of` says `no`, since the session is running and niwa treats
+  it as such. But another program can have it open as well, and `niwa destroy --force`
+  deletes a running session's folder without stopping it. So `ForRemoval` still counts a
+  live record that isn't `bg`, beside the worker's own.
+- `ForRemoval` leaves out a `claude attach` process, which is a terminal showing the
+  worker. It does so whether or not the worker still runs: reset and `niwa watch discard`
+  stop the worker and read again, and the terminal may outlive it for a moment.
+
+`Attached` decides the second. It reads that one process's own arguments, and says yes only
+when the process runs Claude Code, its first argument is exactly `attach` and its second is
+exactly the short id of the session's job. Anything else, arguments that can't be read
+included, counts as a holder. It doesn't use the wake pass's `pgrep` search
+(`attachProcessFound`), which matches anywhere in a command line. There a false match only
+delays a wake, and here it would let force delete a folder. `internal/removal` already
+reads the first two words of a command line (`readProcCommand`), and `Attached` needs a
+third. It never prints them.
 
 A command that acts on a folder has to know its sessions. Most have a session mapping. A
 session `niwa watch` staged for a document has none, and only its staged record names it.
@@ -365,9 +373,11 @@ Some staged records don't give an id:
 - A record whose folder is gone isn't asked about.
 - Any other record with no session id makes its folder can't tell, so a `niwa watch` pass
   leaves it. `niwa watch discard` still removes such a review once Claude Code lists no
-  session in its folder and no process works there, as it does today. A person names the
-  review and confirms, so discard goes on and says before its question that niwa can't tell
-  whether a program working elsewhere has the session open. For a document's record the way
+  session in its folder and no process works there, as it does today. A person
+  names the review, so discard goes on. Before it removes anything or asks its question, it
+  prints on standard error that niwa can't tell whether a program working elsewhere has the
+  session open. It sets the new fact on its removal `Unit` to not held for this case only,
+  since `checkLiveness` would otherwise keep the review. For a document's record the way
   out is `niwa destroy --force`.
 - A record that can't be read or decoded, or whose instance path is missing, relative or
   can't be resolved, may name any folder. So may one in a record folder that can't be
@@ -516,8 +526,8 @@ One read goes like this.
 
 `Of` then answers: a live `bg` record for the session gives `no`. Otherwise a
 holder gives `yes`, a bad record that could be this session's gives `unknown`, and
-the rest is `no`. `ForRemoval` skips the first of these, and any `claude attach` for the
-session.
+the rest is `no`. `ForRemoval` skips the first of these, and leaves out a `claude attach`
+for the session.
 
 **Where each path asks.** "Again" is a new read right before the change. The reap, trim,
 destroy, reset, cleanup, retire, watch discard, review discard and worktree sweep rows ask
@@ -651,7 +661,9 @@ that `cleanup` and `reset` already use.
   start a background session in that folder too. A process is niwa's own worker when its
   live `bg` record names one of this instance's sessions. Any other `bg` record refuses. A Claude
   Code process with no record that descends from the worker is that worker's too. The
-  worker's own parent isn't: it can be process 1, and everything descends from that. One check stays stricter: `claudeProcessIn`, which reset runs after its
+  worker's own parent isn't: it can be process 1, and everything descends from that. If a
+  worker's parent is a Claude Code process with no record that works in the folder, force
+  refuses and names it. Check D looks for that. One check stays stricter: `claudeProcessIn`, which reset runs after its
   stop, still counts a worker that hasn't exited. A helper registered with `niwa helper`,
   or any other program that isn't Claude Code, doesn't block a forced removal of a session that reads not held. A terminal
   running `claude attach` in the folder does count, even one a person opened through niwa:
@@ -661,6 +673,8 @@ that `cleanup` and `reset` already use.
   worker included, or the listing fails. For a running session the refusal says to run
   `niwa stop` first. Otherwise they go ahead. For reset this takes the place of
   `sessionProcess`, which would refuse on the very record that made the session undecided.
+  Where `sessionProcess` still runs, it leaves out a process `Attached` says yes to, unless
+  that process works in the folder.
 - Before the first delete of an undecided session, they print this on standard error,
   one block a session, so a JSON document on standard output stays whole:
 
@@ -681,8 +695,8 @@ sessions. A reap makes one more for each removal, and any other removal or a tri
 most two. A wake makes at most four more for each attempt, so waking eight sessions
 adds 32 reads, or about 50 ms at that median. On macOS an unusable record that names
 no session adds one `lsof` run over that one process, stopped after two seconds, in
-which case niwa can't tell where it works. A removal runs one `pgrep` when a session has another
-record beside its live worker's. Nothing else in the read runs a program. When
+which case niwa can't tell where it works. A removal reads the arguments of each process
+whose record makes it a holder, which starts no program. Nothing else in the read runs a program. When
 they are changed, `niwa watch open` reads once more before it attaches, and `niwa watch
 decide` once more before each round of kills and before it records.
 
@@ -707,12 +721,13 @@ and `outside_test.go`, which compares a whole row before and after a takeover an
 | 8 | A grant change on a held session starts a copy today | Nothing: the change is the same | none needed |
 | 9 | `sessions/` exists wherever a background session has run, and an empty `jobs/` stays when the last entry goes | Reads can't tell there, and keeps folders | C, step 4 |
 | 10 | Every `.json` file Claude Code keeps in `sessions/` is named `<number>.json` | One file with another name makes every Claude Code session undecided, which stops every cleanup, wake and retask on the machine | A, step 5, and C, step 4 |
-| 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | none needed |
+| 11 | A `claude attach` process writes no record, or one under its own process id | Force refuses until that terminal is closed | D, a person |
+| 12 | A worker's parent process doesn't work in the session's folder, or isn't Claude Code | Force refuses a running session, and names that process | D |
 
 ### Checks by Hand
 
 Each check starts at least one real Claude Code session on your account, and takes
-about ten minutes. Repeat Checks A and B for a new Claude Code release. You need `jq`, and
+about ten minutes. Repeat Checks A, B and D for a new Claude Code release. You need `jq`, and
 Claude Code's folder in its usual place, `~/.claude`. Use
 a workspace with nothing in it you'd miss: today's niwa may delete the
 session's folder or copy the conversation while another program has it. In Checks A and
@@ -779,7 +794,8 @@ nothing has the session open when its folder is deleted.
 3. In the first terminal, do step 4 of Check A. On Linux, also run
    `awk '{print $22}' /proc/PID/stat`. **Pass:** `kind` is `interactive`,
    `entrypoint` is `cli`, and `procStart` equals the time from `ps` or, on Linux, the
-   number from `awk`. Write down which.
+   number from `awk`. Write down which. Then run the `ls` line with `grep` from step 5 of
+   Check A. **Pass:** it prints nothing that ends in `.json`.
 4. Type `/exit` in the second terminal, wait ten seconds and run the `ps` line.
    **Pass:** it prints nothing.
 5. Run `niwa destroy <instance name>` from the workspace's root folder. If you stop
@@ -807,6 +823,18 @@ for each instance left. Do steps 1 to 3 of Check A with the new niwa, then:
    **Pass:** it prints nothing that ends in `.json`.
 5. Run `niwa reap`. **Pass:** the folder of `hold-check` is gone. If step 3 proved
    nothing, run `niwa destroy <instance name>` for each instance that is left instead.
+
+**Check D: the finished second step, on a Mac and on Linux**
+
+1. Do step 1 of Check A with the name `hold-live`, and the first part of step 2 with
+   `hold.live` in the `jq` line. Don't stop the session.
+2. Open a second terminal, stay in your home folder, and run `claude attach <short id>`.
+   The short id is the first eight characters of the session id. Leave it open.
+3. In the first terminal, run `niwa destroy --force <instance name>` from the workspace's
+   root folder. **Pass:** the instance folder is gone. **Fail:** it refuses. Report the
+   process it names.
+4. Close the second terminal. Run `claude stop <short id>` and then `claude rm <short id>`.
+   If step 3 refused, run `niwa destroy <instance name>` too.
 
 ## Implementation Approach
 
@@ -901,8 +929,9 @@ record can make niwa keep a folder or refuse a wake. It can't make niwa delete,
 start or stop anything, since a record never turns another check's "keep" into a
 "remove". niwa's gate already refuses a dispatched worker's writes to that folder. A
 process that wanted a session removed would have to delete the holder's
-record or write a live `bg` one, and a process with those rights can delete the
-folder itself. On this point niwa is no weaker than it is today.
+record, change it, or stand in for a `claude attach`, and a process with those rights can
+delete the folder itself. A forged live `bg` record doesn't free a session for removal. It
+can make other commands take the session for running. On this point niwa is no weaker than it is today.
 
 **Reading them safely.** Each file is opened without following a symlink or blocking
 on a pipe, must be a regular file owned by the user, and is read up to 64 KiB. The
@@ -935,7 +964,7 @@ them.
   session's job entry was deleted since. The record then reads as one whose session never
   started.
 - A review's record has no session id, its job entry was deleted, and a person runs
-  `niwa watch discard` on it. The command says before its question that it can't tell.
+  `niwa watch discard` on it. The command says that it can't tell before it removes anything.
 - niwa or the holder runs in a container with its own process numbers, or the holder
   is on another machine.
 - A damaged record names no session, its process works in one instance, and the
