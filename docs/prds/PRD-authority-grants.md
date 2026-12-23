@@ -659,9 +659,10 @@ the wrong shape for a team's rule about who decides.
   workspace both ways); the authority settings resolve narrowest-wins
   across workspace, machine and dispatch, and the machine can only narrow
   them. Note: that permission-mode order now ends in a limit (issue #1681).
-  The result is held within the dispatcher's own launch mode, so a nested
-  dispatch's argv can differ from what R30 describes. The mode still doesn't
-  depend on the level or the grant. See
+  The result is held within the dispatcher's own launch mode, so the argv of
+  a dispatch that has a dispatcher, or whose caller niwa can't rule out as
+  one, can differ from what R30 describes. The mode still doesn't depend on
+  the level or the grant. See
   [the guide](../guides/dispatch-permission-mode.md#held-within-the-dispatchers-mode).
 - **R30. Nothing changes for workspaces that set nothing.** With no
   `[authority]` table, no machine authority keys and no authority flags, a

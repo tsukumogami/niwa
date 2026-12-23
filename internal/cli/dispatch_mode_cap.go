@@ -168,7 +168,7 @@ func (c *modeCap) why(wanted string) string {
 	case wayOut != "":
 		return fmt.Sprintf("%s. A session can't change this for itself; %s", strings.Join(modes, "; "), wayOut)
 	case unknown:
-		return fmt.Sprintf("%s. A session can't change this for itself; a person has to: %s, or dispatch the calling session's work again so that its mode is recorded",
+		return fmt.Sprintf("%s. A session can't change this for itself; a person has to: %s, or dispatch the calling session's work again so that its mode is recorded (only a Claude Code session has one)",
 			strings.Join(modes, "; "), terminal)
 	}
 	return fmt.Sprintf("%s. A session can't change this for itself; a person can %s", strings.Join(modes, "; "), terminal)

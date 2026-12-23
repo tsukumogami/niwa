@@ -149,8 +149,8 @@ and what a person can do about it. The causes include:
   look in.
 
 The usual way out is to run the dispatch from a terminal outside any agent
-session, or to dispatch the calling session's work again so its mode is
-recorded.
+session, or to dispatch the calling session's work again, to Claude Code, so
+its mode is recorded.
 
 ### Scheduled jobs
 
@@ -176,8 +176,8 @@ any source niwa passes none. Two cases still have one:
 
 - a dispatch run from inside a dispatched instance, or tied to one with
   `--parent-from`, is held to that instance's mode, whoever runs it;
-- a chat that another agent session started, or that runs under a different
-  agent, counts as `default`.
+- a chat that holds a variable from another agent session that started it, or
+  that runs under a different agent, counts as `default`.
 
 ### What the limit doesn't reach
 
@@ -349,8 +349,9 @@ A niwa older than this limit let a session start a worker in any mode.
   mode, or dispatch the worker yourself from a terminal at the workspace root.
 - With no mode from any source, a worker started by a dispatched session, or by
   a caller niwa can't rule out as one, such as one with no terminal, now starts
-  in `default` rather than in the mode your own Claude Code settings name,
-  `plan` included. A dispatcher in `bypassPermissions` changes nothing.
+  in `default`, or in the dispatcher's mode when `default` isn't within it,
+  rather than in the mode your own Claude Code settings name, `plan` included.
+  A dispatcher in `bypassPermissions` changes nothing.
 - Scheduled jobs and other callers with no controlling terminal get workers in
   `default` when the setting is wider. See [Scheduled jobs](#scheduled-jobs).
 - A session dispatched in `auto` or `dontAsk` now has that mode on record. If a

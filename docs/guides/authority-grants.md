@@ -516,9 +516,10 @@ The worker's permission mode is limited beside these two, by the mode each
 dispatcher was last launched with, read from its launch record. A wider
 `--permission-mode` is refused, a wider setting is narrowed, and a dispatcher
 whose mode niwa can't read counts as `default`. The mode still doesn't depend
-on the level or the grant. One caller is treated differently: a chat niwa
-can't tie to a dispatch passes on no authority, but its worker's mode isn't
-limited, and dispatch says so. See [Held within the dispatcher's
+on the level or the grant. One caller is treated differently: a chat that
+shows no sign of a dispatch passes on no authority, but its worker's mode
+isn't limited, and for a background or Codex chat dispatch says so. See [Held
+within the dispatcher's
 mode](dispatch-permission-mode.md#held-within-the-dispatchers-mode).
 
 Roles are capped by name, beside the grant. A dispatched session can give a
