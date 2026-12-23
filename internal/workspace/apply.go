@@ -1065,10 +1065,11 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// too, so a re-applied instance picks up newly declared plugins before its next
 	// Claude session enumerates skills. Best-effort; see Create for the
 	// rationale, and for why leave_user_config skips it. The pre-warm writes
-	// the plugins' versions into the instance's settings.local.json, a file
-	// provisioning recorded, so that file is watched across it and its new hash
-	// recorded below. A failure before the state is saved loses the hash with
-	// the rest of the run.
+	// the plugins' versions into the instance's settings.local.json, so that
+	// file is watched across it and its new hash recorded below. It is watched
+	// with no record of it too: that is how an instance whose record an earlier
+	// apply dropped gets one again. A failure before the state is saved loses
+	// the hash with the rest of the run.
 	var prewarmed *ManagedFile
 	if a.PrewarmDeclaredPlugins != nil && !result.leaveUserConfig {
 		var watch *prewarmWatch

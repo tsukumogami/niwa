@@ -31,7 +31,6 @@ func TestApply_AnInstanceWithoutARecordIsFreed(t *testing.T) {
 			w := newSettingsRecordWorkspace(t)
 			w.addMarketplaceRepo(t)
 			configDir := filepath.Join(w.root, config.ConfigDir)
-			w.config(t, "v1.0.0")
 			path := filepath.Join(configDir, config.ConfigFile)
 			writeTestFile(t, filepath.Join(configDir, "hooks", "check.sh"), "#!/bin/sh\nexit 0\n")
 			writeTestFile(t, path, `[workspace]

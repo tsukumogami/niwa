@@ -226,8 +226,9 @@ func readProvisionedFile(path string) (data []byte, st *FileStat, ok bool, err e
 //
 // settings.local.json alone can get a new hash, since the apply's own plugin
 // pre-warm writes every new plugin version into it. prewarmed is that file's
-// new record, or nil when niwa can't account for all the file holds. It is
-// non-nil only right after a pre-warm, in one of two cases (prewarmWatch):
+// new record, or nil when niwa can't account for all the file holds, or when
+// the pipeline produced the file (watchPrewarm). It is non-nil only right
+// after a pre-warm, in one of two cases (prewarmWatch):
 //
 //   - The file held its recorded bytes right before the pre-warm, and holds
 //     those settings plus what the pre-warm writes for the plugins and
@@ -274,9 +275,9 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 		carried[path] = true
 		result.exemptPaths = append(result.exemptPaths, mf.Path)
 		if st, ok := provisionedFileUnchanged(path, mf.ContentHash); ok {
-			// The bytes are the ones provisioning recorded, so the size and
-			// time they are read at now go with them: a file written again
-			// with the same bytes keeps passing the rule's first look.
+			// The bytes are the recorded ones, so the size and time they
+			// are read at now go with them: a file written again with the
+			// same bytes keeps passing the rule's first look.
 			if mf.Stat != nil {
 				mf.Stat = st
 			}
@@ -286,7 +287,7 @@ func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result 
 			}
 		}
 	}
-	if prewarmed != nil && !produced[prewarmed.Path] {
+	if prewarmed != nil {
 		result.managedFiles = append(result.managedFiles, *prewarmed)
 	}
 }

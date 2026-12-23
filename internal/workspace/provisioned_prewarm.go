@@ -188,6 +188,10 @@ func keysAreUnique(dec *json.Decoder) bool {
 // enabled, every declared GitHub marketplace's source, and nothing else. A
 // directory marketplace may be missing, since the pre-warm skips one Claude
 // Code already has registered.
+//
+// A GitHub marketplace is looked for under its repository's name, the name
+// niwa's own settings.json gives it. If Claude Code files one under another
+// name, the file isn't recognized and the instance is kept.
 func generatedByPrewarm(after, declared map[string]any) bool {
 	if len(after) == 0 {
 		return false

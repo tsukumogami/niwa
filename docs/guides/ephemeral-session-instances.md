@@ -448,7 +448,9 @@ and records the new hash, size and time in one of two cases:
   those settings plus only what the pre-warm writes: the plugins and
   marketplaces the workspace declares.
 - The file holds exactly the plugins and marketplaces the workspace
-  declares, and nothing else, whatever was recorded before.
+  declares, and nothing else, whatever was recorded before. Only a
+  marketplace in a directory may be missing, since the pre-warm skips one
+  Claude Code already has registered.
 
 The second case frees an instance that lost its record to an earlier apply:
 run `niwa apply` in it, and the rule stops keeping it on the file. An apply
@@ -470,7 +472,11 @@ file keeps the instance, and `niwa apply` doesn't free it:
 - an old ref on a marketplace the workspace now declares without one;
 - a marketplace that is served from a clone inside the instance rather than
   from the workspace's managed copy, since a session could have changed the
-  name it gives itself.
+  name it gives itself;
+- a GitHub marketplace under a name other than its repository's.
+
+So does a declared plugin or GitHub marketplace that is missing from the file
+because its install or clone failed, until an apply installs it.
 
 If niwa can't record every file (the record is
 bounded in time and in file count), it warns that the rule will keep the

@@ -269,6 +269,31 @@ func TestApplyPrewarm_AFailedOrStoppedApplyRecordsNothing(t *testing.T) {
 	}
 }
 
+// A settings file the pipeline produced already has the pipeline's record, so
+// the pre-warm adds no second one.
+func TestWatchPrewarm_AProducedFileIsLeftToThePipeline(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSettings(t, path, generatedV2)
+	declared, ok := decodeSettings([]byte(generatedV2))
+	if !ok {
+		t.Fatal("the generated settings don't parse")
+	}
+	for _, produced := range []bool{false, true} {
+		result := &pipelineResult{prewarmDeclared: declared}
+		if produced {
+			result.managedFiles = []ManagedFile{{Path: path, ContentHash: HashBytes([]byte(generatedV2))}}
+		}
+		carryProvisionedFiles(root, &InstanceState{}, result, watchPrewarm(root, &InstanceState{}, result).written())
+		if len(result.managedFiles) != 1 || result.managedFiles[0].Provisioned == produced {
+			t.Errorf("produced %v: got %d records, want one, the pipeline's only when it produced the file", produced, len(result.managedFiles))
+		}
+	}
+}
+
 func TestMarketplaceExplained(t *testing.T) {
 	entry := func(source map[string]any, more ...any) map[string]any {
 		m := map[string]any{"source": source}
