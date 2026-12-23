@@ -50,6 +50,10 @@ var dispatchPathFiles = []string{
 	"dispatch_settings.go",
 	"dispatch_spill.go",
 	"session_records.go",
+	"../removalpass/dispatch.go",
+	"../removalpass/dispatch_env.go",
+	"../removalpass/dispatch_lineage.go",
+	"../removalpass/session_records.go",
 }
 
 // The two files that sit beside the dispatch path and are deliberately not
@@ -510,11 +514,11 @@ var excusedAgentNamingFiles = map[string]string{
 	// doing its job: each is agent-specific code in this package that no
 	// earlier check looked at. Each is excused on a declaration rather than on
 	// convenience, and each excusal is a claim a reader can check.
-	"instance_from_hook.go": "serves the session-start hook behind EphemeralSessions (row 17), declared AgentCannotReceive for the other agent, and reads the context document only that agent's session would load",
-	"destroy_session.go":    "removes, at destroy, the background session one agent's harness lists in its agents view, through that agent's own listing and rm verbs; the other agent's harness has no such listing or verb, so its mappings are skipped at run time rather than routed through a declaration (the ephemeral provisioning that writes most of these mappings is EphemeralSessions, row 17, AgentCannotReceive for the other agent)",
-	"destroy_root.go":       "lists, for a workspace destroy's judgment of a directory with no managed-files record, the context file names provisioning writes at a root or group level for either agent (RootContextFileName in internal/agent gives each its own); both names are counted as generated output and neither is a delivery to make",
-	"repo_resolve.go":       "skips one agent's own directory when enumerating a workspace's repositories; the name is a directory to ignore rather than a delivery to make, and ignoring one that is not there costs nothing",
-	"watch.go":              "the review continuation is that agent's harness surface throughout -- RemoteControl (row 20) is declared NoSuchConcept for the other, and the sensitive-location guard reasons about that agent's own home directory",
+	"instance_from_hook.go":             "serves the session-start hook behind EphemeralSessions (row 17), declared AgentCannotReceive for the other agent, and reads the context document only that agent's session would load",
+	"../removalpass/destroy_session.go": "removes, at destroy, the background session one agent's harness lists in its agents view, through that agent's own listing and rm verbs; the other agent's harness has no such listing or verb, so its mappings are skipped at run time rather than routed through a declaration (the ephemeral provisioning that writes most of these mappings is EphemeralSessions, row 17, AgentCannotReceive for the other agent)",
+	"destroy_root.go":                   "lists, for a workspace destroy's judgment of a directory with no managed-files record, the context file names provisioning writes at a root or group level for either agent (RootContextFileName in internal/agent gives each its own); both names are counted as generated output and neither is a delivery to make",
+	"repo_resolve.go":                   "skips one agent's own directory when enumerating a workspace's repositories; the name is a directory to ignore rather than a delivery to make, and ignoring one that is not there costs nothing",
+	"watch.go":                          "the review continuation is that agent's harness surface throughout -- RemoteControl (row 20) is declared NoSuchConcept for the other, and the sensitive-location guard reasons about that agent's own home directory",
 	// Split out of watch.go with the continuation it holds, so it carries
 	// the same reason.
 	"watch_continue.go": "the review continuation's pre-wake gate re-reads and verifies the project settings file that agent's harness loads from the review instance, under the same RemoteControl (row 20) declaration as watch.go",
@@ -528,12 +532,16 @@ var excusedAgentNamingFiles = map[string]string{
 
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.
-	"launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",
+	"../removalpass/launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",
 
 	// Kept to its own file so the excusal covers the activity read and not
 	// the rest of the session facts.
 	"session_activity.go":     "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
 	"session_last_message.go": "reads a session's last message from the transcript one agent's harness writes, at the same path session_activity.go reads (DispatchLaunch, row 22); niwa knows no transcript for the other agent, so its sessions read agent-unsupported rather than being routed through a declaration",
+
+	// The part of job_state.go the removal pass runs, under its second
+	// declaration.
+	"../removalpass/job_state.go": "reads the same job-state file for the reaper's liveness rule and its deleted-session reading, for a session that agent launched (DispatchLaunch, row 22)",
 
 	"../sessionlist/job_state.go": "reads the same job-state file for the listing: the name a session has now, and whether its entry is gone, which only that agent's job entry records (DispatchLaunch, row 22); the other agent keeps no such name or entry, so its rows leave current_name out",
 	"../sessionlist/activity.go":  "reads the activity of a listed session from the same origin labels, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent's sessions read agent-unsupported",
@@ -569,11 +577,9 @@ var excusedAgentNamingFiles = map[string]string{
 // (the two scans above fail it). Any other file that does must be excused with
 // a reason. A new file naming an agent fails on arrival whatever it is called.
 //
-// The packages the session listing was moved to are held to the same rule.
+// The packages of engineDirs are held to the same rule.
 func TestNoUnreviewedAgentNamingInThisPackage(t *testing.T) {
-	files := sourceFiles(t, ".")
-	files = append(files, sourceFiles(t, "../sessionlist")...)
-	files = append(files, sourceFiles(t, "../enginebase")...)
+	files := commandSources(t)
 
 	var offenders []dispatchViolation
 	scanned := 0
@@ -677,12 +683,10 @@ func reentryFieldViolations(pf parsedDispatchFile) []dispatchViolation {
 // The rule ranges over every non-test .go file in the package rather than over
 // a list. A list is the same failure one level up: a file nobody remembered to
 // add is a file the rule never reads, which is the silent omission this exists
-// to close. The packages the session listing was moved to are read too, since
-// the listing holds an agent's launch description.
+// to close. The packages of engineDirs are read too, since the listing holds an
+// agent's launch description.
 func TestOnlyTheReentryFileReadsTheReentryFields(t *testing.T) {
-	files := sourceFiles(t, ".")
-	files = append(files, sourceFiles(t, "../sessionlist")...)
-	files = append(files, sourceFiles(t, "../enginebase")...)
+	files := commandSources(t)
 	var violations []dispatchViolation
 	scanned := 0
 	for _, name := range files {

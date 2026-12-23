@@ -2,8 +2,9 @@ package cli
 
 import (
 	"bytes"
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestOnReap_OutputIsLabelledWithItsSession: each line the on-reap command

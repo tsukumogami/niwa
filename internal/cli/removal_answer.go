@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+
 	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 

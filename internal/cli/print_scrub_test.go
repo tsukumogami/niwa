@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // printScrubFiles are the files on the reap and pass path whose print sites
@@ -28,13 +29,21 @@ var printScrubFiles = []string{
 	"pass_act.go",
 	"reap.go",
 	"removal_gate.go",
-	"on_reap.go",
 	"instance_lock.go",
 	"verdicts.go",
 	"launch_records.go",
 	"reap_worktrees.go",
-	"scrub_writer.go",
 	"instance_from_hook.go",
+	filepath.Join("..", "removalpass", "pass.go"),
+	filepath.Join("..", "removalpass", "pass_act.go"),
+	filepath.Join("..", "removalpass", "reap.go"),
+	filepath.Join("..", "removalpass", "removal_gate.go"),
+	filepath.Join("..", "removalpass", "on_reap.go"),
+	filepath.Join("..", "removalpass", "instance_lock.go"),
+	filepath.Join("..", "removalpass", "verdicts.go"),
+	filepath.Join("..", "removalpass", "launch_records.go"),
+	filepath.Join("..", "removalpass", "scrub_writer.go"),
+	filepath.Join("..", "instancelock", "instance_lock.go"),
 	filepath.Join("..", "sessionlist", "state.go"),
 	filepath.Join("..", "worktree", "session_lifecycle.go"),
 }
@@ -64,18 +73,23 @@ type printAllow struct {
 
 var printScrubAllow = []printAllow{
 	{
-		file: "reap.go", fn: "reportSparedInstances", what: "the answer word",
-		args: []string{"keptWord(key.answer)"},
+		file: "reap.go", fn: "commandStderr.Write", what: "the bytes a print handed it",
+		args: []string{"p"},
+		why:  "it is standard error itself, for a pass to write to; this check covers the prints that reach it",
+	},
+	{
+		file: "removalpass/reap.go", fn: "ReportSparedInstances", what: "the answer word",
+		args: []string{"KeptWord(key.answer)"},
 		why:  "one of two fixed words niwa chose",
 	},
 	{
-		file: "reap.go", fn: "settleStoredMapping", what: "the answer word",
-		args: []string{"keptWord(clidoc.AnswerHeld)"},
+		file: "removalpass/reap.go", fn: "SettleStoredMapping", what: "the answer word",
+		args: []string{"KeptWord(clidoc.AnswerHeld)"},
 		why:  "one of two fixed words niwa chose",
 	},
 	{
 		file: "reap_worktrees.go", fn: "sweepHookWorktreesIn", what: "the answer word",
-		args: []string{"keptWord(clidoc.AnswerHeld)", "keptWord(clidoc.AnswerCouldNotCheck)"},
+		args: []string{"removalpass.KeptWord(clidoc.AnswerHeld)", "removalpass.KeptWord(clidoc.AnswerCouldNotCheck)"},
 		why:  "one of two fixed words niwa chose",
 	},
 	{
@@ -99,7 +113,7 @@ var printScrubAllow = []printAllow{
 		why:  "a count niwa computed; the dispatch line it returns is printed by dispatch, from counts and a size formatSize built from one",
 	},
 	{
-		file: "reap.go", fn: "reportSparedInstances", what: "the spared line's count and overflow",
+		file: "removalpass/reap.go", fn: "ReportSparedInstances", what: "the spared line's count and overflow",
 		args: []string{"len(names)", "suffix"},
 		why:  `a count, and " and N more" built from one`,
 	},
@@ -109,24 +123,24 @@ var printScrubAllow = []printAllow{
 		why:  "a count niwa computed",
 	},
 	{
-		file: "on_reap.go", fn: "onReapStep.warnNext", what: "what finishes the removal",
+		file: "removalpass/on_reap.go", fn: "OnReapStep.warnNext", what: "what finishes the removal",
 		args: []string{"next"},
 		why:  "onReapFailedNext builds it from niwa's own words and two counts niwa keeps",
 	},
 	{
-		file: "on_reap.go", fn: "onReapStep.run", what: "the secrets warning line",
+		file: "removalpass/on_reap.go", fn: "OnReapStep.Run", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
 			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
 	},
 	{
-		file: "removal_gate.go", fn: "removalGate.checkEnded", what: "the secrets warning line",
+		file: "removalpass/removal_gate.go", fn: "RemovalGate.CheckEnded", what: "the secrets warning line",
 		args: []string{"line"},
 		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
 			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
 	},
 	{
-		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",
+		file: "removalpass/removal_gate.go", fn: "RemovalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
 		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
@@ -134,7 +148,7 @@ var printScrubAllow = []printAllow{
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",
-		args: []string{"u.verdictLabel()", "c.Name", "pc.Class", "notice"},
+		args: []string{"u.VerdictLabel()", "c.Name", "pc.Class", "notice"},
 		why:  "each is one of removal's own Kind, CheckName, Class or Notice values",
 	},
 	{
@@ -144,7 +158,7 @@ var printScrubAllow = []printAllow{
 			"and passes every string from the unit or the over command (reason, note, mark fields) through removal.ScrubEvidence as it builds it",
 	},
 	{
-		file: "verdicts.go", fn: "printVerdictsJSON", what: "the niwa.verdicts/v1 document",
+		file: "removalpass/verdicts.go", fn: "PrintVerdictsJSON", what: "the niwa.verdicts/v1 document",
 		args: []string{"doc"},
 		why:  "the document holds niwa's own values and unit-sourced fields each passed through removal.ScrubEvidence as it is built above the encode",
 	},
@@ -168,7 +182,7 @@ var printScrubAllow = []printAllow{
 			"encoding/json escapes every control character in it",
 	},
 	{
-		file: "scrub_writer.go", fn: "scrubLineWriter.emit", what: "the line's label",
+		file: "removalpass/scrub_writer.go", fn: "ScrubLineWriter.emit", what: "the line's label",
 		args: []string{"s.prefix"},
 		why: "niwa's own label; its one setter, onReapStep.exec, builds it from fixed words and the session id " +
 			"passed through scrubOnReapText",
@@ -179,7 +193,7 @@ var printScrubAllow = []printAllow{
 		why:  "a constant name, and a key validReapKey checked holds only letters, digits, '_' and '-'",
 	},
 	{
-		file: "state.go", fn: "ReapIdleGrace", what: "the below-floor warning's floor",
+		file: "sessionlist/state.go", fn: "ReapIdleGrace", what: "the below-floor warning's floor",
 		args: []string{"floor"},
 		why:  "a time.Duration niwa sets, ReapIdleGraceFloor; the given value is passed through removal.ScrubEvidence",
 	},
@@ -205,7 +219,7 @@ type printScrubResult struct {
 	unused []printAllow
 }
 
-// checkPrintScrub checks every print call in files (by base name) against
+// checkPrintScrub checks every print call in files (keyed by path) against
 // the rule: each argument it prints is a literal, a call to
 // scrub.ScrubEvidence (or removal.ScrubEvidence, its forwarder) or to one of
 // wrappers that calls it, or an argument allow lists for that file and
@@ -220,7 +234,7 @@ func checkPrintScrub(files map[string]*ast.File, allow []printAllow, wrappers []
 	for _, f := range files {
 		for _, d := range f.Decls {
 			if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil {
-				decls[fd.Name.Name] = fd
+				decls[passName(fd.Name)] = fd
 			}
 		}
 	}
@@ -241,8 +255,7 @@ func checkPrintScrub(files map[string]*ast.File, allow []printAllow, wrappers []
 		if isScrubEvidence(call) {
 			return true
 		}
-		id, ok := call.Fun.(*ast.Ident)
-		return ok && scrubbing[id.Name]
+		return scrubbing[passName(call.Fun)]
 	}
 	used := make([]bool, len(allow))
 	allowed := func(file, fn, arg string) bool {
@@ -397,7 +410,7 @@ func funcName(fd *ast.FuncDecl) string {
 	return types.ExprString(t) + "." + fd.Name.Name
 }
 
-// parsePrintScrubFiles parses printScrubFiles, keyed by base name.
+// parsePrintScrubFiles parses printScrubFiles, keyed by path, without the leading ../.
 func parsePrintScrubFiles(t *testing.T) map[string]*ast.File {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -407,7 +420,7 @@ func parsePrintScrubFiles(t *testing.T) map[string]*ast.File {
 		if err != nil {
 			t.Fatal(err)
 		}
-		files[filepath.Base(p)] = f
+		files[strings.TrimPrefix(filepath.ToSlash(p), "../")] = f
 	}
 	return files
 }
@@ -449,19 +462,19 @@ func TestPrintScrubCheckCatchesAnUnscrubbedPrint(t *testing.T) {
 	}
 
 	t.Run("a new unscrubbed print in pass.go", func(t *testing.T) {
-		src, err := os.ReadFile("pass.go")
+		src, err := os.ReadFile("../removalpass/pass.go")
 		if err != nil {
 			t.Fatal(err)
 		}
 		added := string(src) + `
-func reportSomethingNew(w io.Writer, t passUnit) {
-	fmt.Fprintf(w, "niwa: kept %s: %s\n", removal.ScrubEvidence(reapTargetName(t.reapTarget), 80), t.InstancePath)
+func reportSomethingNew(w io.Writer, t PassUnit) {
+	fmt.Fprintf(w, "niwa: kept %s: %s\n", removal.ScrubEvidence(reapTargetName(t.ReapTarget), 80), t.InstancePath)
 }
 `
 		files := parsePrintScrubFiles(t)
-		files["pass.go"] = parse(t, "pass.go", added)
+		files["removalpass/pass.go"] = parse(t, "pass.go", added)
 		res := checkPrintScrub(files, printScrubAllow, printScrubWrappers)
-		want := []printViolation{{"pass.go", "reportSomethingNew", "fmt.Fprintf", "t.InstancePath"}}
+		want := []printViolation{{"removalpass/pass.go", "reportSomethingNew", "fmt.Fprintf", "t.InstancePath"}}
 		if !slices.Equal(res.violations, want) || len(res.badWrappers) != 0 || len(res.unused) != 0 {
 			t.Fatalf("check found %+v; want exactly %+v", res, want)
 		}

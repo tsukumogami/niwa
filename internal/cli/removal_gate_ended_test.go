@@ -341,17 +341,14 @@ func TestRemovalGateEnded_ALiveSessionIsRefusedBeforeTheGate(t *testing.T) {
 }
 
 // Only reap, retire, cleanup and destroy may tell the gate the sessions
-// ended. This pins the call sites: outside the gate's own file, checkEnded and
+// ended. This pins the call sites: outside the gate's own file, CheckEnded and
 // askEnded are called from actReap, cleanupInstance and removalpass.PreflightKept alone;
-// tellsEnded is set only where reap and retire build their steps, and byName,
+// TellsEnded is set only where reap and retire build their steps, and ByName,
 // which lets a stopped session count, only where retire does. Every other step
-// reaches the gate through check or ask, which pass it empty.
+// reaches the gate through Check or Ask, which pass it empty.
 func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 	fset := token.NewFileSet()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	files := commandSources(t)
 	var enders, tellers, named []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
@@ -369,16 +366,16 @@ func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "checkEnded" || sel.Sel.Name == "askEnded") {
-						if name != "removal_gate.go" {
+					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CheckEnded" || sel.Sel.Name == "askEnded") {
+						if name != "../removalpass/removal_gate.go" {
 							enders = append(enders, name+":"+fn.Name.Name)
 						}
 					}
 				case *ast.KeyValueExpr:
-					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "tellsEnded" {
+					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "TellsEnded" {
 						tellers = append(tellers, name+":"+fn.Name.Name)
 					}
-					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "byName" {
+					if k, ok := x.Key.(*ast.Ident); ok && k.Name == "ByName" {
 						named = append(named, name+":"+fn.Name.Name)
 					}
 				}
@@ -386,13 +383,13 @@ func TestRemovalGateEnded_OnlyTheFourRemovalsCanSayOne(t *testing.T) {
 			})
 		}
 	}
-	if want := []string{"cleanup.go:cleanupInstance", "destroy_preflight.go:preflightKept", "pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
+	if want := []string{"cleanup.go:cleanupInstance", "../removalpass/destroy_preflight.go:PreflightKept", "../removalpass/pass_act.go:actReap"}; strings.Join(enders, " ") != strings.Join(want, " ") {
 		t.Errorf("checkEnded/askEnded called from %v; want %v", enders, want)
 	}
 	if want := []string{"pass_marked.go:reapOneUnit"}; strings.Join(named, " ") != strings.Join(want, " ") {
 		t.Errorf("byName set in %v; want retire's reapOneUnit alone", named)
 	}
-	if want := []string{"pass.go:passRun", "pass_marked.go:reapOneUnit"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
+	if want := []string{"pass_marked.go:reapOneUnit", "../removalpass/pass.go:Run"}; strings.Join(tellers, " ") != strings.Join(want, " ") {
 		t.Errorf("tellsEnded set in %v; want reap's pass and retire's reapOneUnit alone", tellers)
 	}
 }

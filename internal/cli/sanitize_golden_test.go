@@ -1,9 +1,10 @@
 package cli
 
 import (
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // sanitizeGoldenCases pins what removalpass.SanitizeRemovalGateText and

@@ -1,12 +1,13 @@
 package cli
 
 import (
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // TestReapVerdictOnlyLineRemovesNothing pins what the gate's command gate

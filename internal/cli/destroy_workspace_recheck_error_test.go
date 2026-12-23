@@ -2,11 +2,12 @@ package cli
 
 import (
 	"fmt"
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa destroy --workspace runs every worktree's configuration re-check and

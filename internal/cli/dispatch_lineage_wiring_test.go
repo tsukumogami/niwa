@@ -370,6 +370,11 @@ func TestLaunchSettingsEnvHasOneWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	engine, err := filepath.Glob(filepath.Join(packageDir, "..", "removalpass", "*.go"))
+	if err != nil || len(engine) == 0 {
+		t.Fatalf("removalpass's files are %v: %v", engine, err)
+	}
+	files = append(files, engine...)
 	var writers []string
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

@@ -2,11 +2,12 @@ package cli
 
 import (
 	"encoding/json"
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // A session niwa dispatched without a grant can run `niwa dispatch` from the

@@ -1479,7 +1479,7 @@ func TestOnReap_CallSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"newOnReapStep(", "reapWorkspace(", "reapWorkspacePass(", "reapOpportunistically(", "reapBeforeDispatch(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
+	for _, path := range []string{"NewOnReapStep(", "removalpass.Run(", "reapWorkspace(", "reapWorkspacePass(", "reapOpportunistically(", "reapBeforeDispatch(", "removeOwningSessions(", "pruneStagedRecords(", "reapDiscardedReview("} {
 		if strings.Contains(string(reset), path) {
 			t.Errorf("reset.go calls %s, which can run the on-reap command", path)
 		}
@@ -1492,21 +1492,13 @@ func TestOnReap_CallSites(t *testing.T) {
 	// the command for it as the prune would. retire.go runs it for the
 	// stopped sessions of a unit it marked over and a check kept, without
 	// settling their mappings.
-	want := map[string]bool{"retire.go": true, "on_reap.go": true, "pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true, "watch_discard.go": true}
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	want := map[string]bool{"retire.go": true, "../removalpass/on_reap.go": true, "../removalpass/pass.go": true, "pass_marked.go": true, "destroy_session.go": true, "watch.go": true, "watch_open.go": true, "watch_discard.go": true}
+	for _, name := range commandSources(t) {
 		data, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		uses := strings.Contains(string(data), "newOnReapStep(")
+		uses := strings.Contains(string(data), "NewOnReapStep(")
 		if uses != want[name] {
 			t.Errorf("%s: reaches the on-reap runner = %v, want %v", name, uses, want[name])
 		}

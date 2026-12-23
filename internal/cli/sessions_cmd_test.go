@@ -652,7 +652,7 @@ func TestSessionsOnlyLooks(t *testing.T) {
 // probe the workspace commands use, which each keep one definition, and calls
 // nothing that writes, locks or restores a refresh.
 func TestSessionsReusesTheWorkspaceListingsParts(t *testing.T) {
-	const engine, base = "../sessionlist", "../enginebase"
+	const engine = "../sessionlist"
 	command := callsIn(t, "sessions_cmd.go")
 	for _, name := range []string{"sessionlist.List", "sessionlist.Encode"} {
 		if len(command[name]) == 0 {
@@ -692,15 +692,13 @@ func TestSessionsReusesTheWorkspaceListingsParts(t *testing.T) {
 	}
 
 	defs := map[string]int{"func LoadRegistry(": 0, "func GroupRegistryRoots(": 0, "func ProbeWorkspaceRoot(": 0}
-	for _, dir := range []string{".", engine, base} {
-		for _, file := range sourceFiles(t, dir) {
-			src, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for fn := range defs {
-				defs[fn] += strings.Count(strings.ToLower(string(src)), strings.ToLower(fn))
-			}
+	for _, file := range commandSources(t) {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for fn := range defs {
+			defs[fn] += strings.Count(strings.ToLower(string(src)), strings.ToLower(fn))
 		}
 	}
 	for fn, n := range defs {

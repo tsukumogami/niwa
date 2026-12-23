@@ -2,11 +2,12 @@ package cli
 
 import (
 	"context"
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // niwa destroy --workspace goes through the same scan and order as an

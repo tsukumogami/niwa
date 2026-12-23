@@ -6,7 +6,9 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -227,23 +229,23 @@ func TestRemovalActivityKeepsOnlyAKnownTime(t *testing.T) {
 // indirectly. Destroy, cleanup and reset must reach none of them, so every
 // use outside the reader itself is listed below.
 var factReaders = map[string]bool{
-	"sessionlist.ModeFact":       true,
-	"sessionlist.Hold":           true,
-	"sessionlist.Activity":       true,
-	"sessionlist.LastPersonTurn": true,
-	"buildSessionFacts":          true,
-	"unitSessionFacts":           true,
-	"unitSessionFactsFunc":       true,
-	"keptByRule":                 true,
-	"judgeByRule":                true,
-	"passRun":                    true,
-	"runPass":                    true,
-	"runPassFunc":                true,
-	"reapWorkspaceResolved":      true,
-	"reapWorkspacePass":          true,
-	"reapOpportunistically":      true,
-	"reapBeforeDispatch":         true,
-	"reapBackstop":               true,
+	"sessionlist.ModeFact":             true,
+	"sessionlist.Hold":                 true,
+	"sessionlist.Activity":             true,
+	"sessionlist.LastPersonTurn":       true,
+	"buildSessionFacts":                true,
+	"removalpass.UnitSessionFacts":     true,
+	"removalpass.UnitSessionFactsFunc": true,
+	"keptByRule":                       true,
+	"judgeByRule":                      true,
+	"removalpass.Run":                  true,
+	"runPass":                          true,
+	"runPassFunc":                      true,
+	"reapWorkspaceResolved":            true,
+	"reapWorkspacePass":                true,
+	"reapOpportunistically":            true,
+	"reapBeforeDispatch":               true,
+	"reapBackstop":                     true,
 }
 
 // factReaderUses is every use of a fact reader outside the reader itself,
@@ -251,70 +253,62 @@ var factReaders = map[string]bool{
 // user. A new use has to be added here on purpose, which is the point:
 // destroy and reset must never start reading the facts that keep a unit.
 var factReaderUses = map[string]string{
-	"removal_facts.go:unitSessionFacts:sessionlist.ModeFact":         "the removal rule's facts for the pass and the cleanups",
-	"removal_facts.go:unitSessionFacts:sessionlist.Hold":             "the removal rule's facts for the pass and the cleanups",
-	"removal_facts.go:unitSessionFacts:sessionlist.LastPersonTurn":   "the removal rule's facts for the pass and the cleanups",
-	"sessionlist/activity.go:Activity:sessionlist.LastPersonTurn":    "the activity document is the person-turn read's answer",
-	"wake_hooks.go:wakePersonTurnOf:sessionlist.LastPersonTurn":      "the wake pass restarts its count and holds a quiet period at a person's turn",
-	"removal_facts.go:unitSessionFactsFunc:unitSessionFacts":         "the seam a test uses to cut the facts read short",
-	"pass_act.go:takeUnit:unitSessionFactsFunc":                      "the reap pass judges each unit with its sessions' facts",
-	"pass_act.go:rereadFacts:unitSessionFactsFunc":                   "the reap pass reads the facts again before it removes",
-	"pass_act.go:reread:unitSessionFactsFunc":                        "a reap on a mark reads the mark again, voided by session activity",
-	"pass_over.go:askStoppedUnit:unitSessionFactsFunc":               "the over question's mark is voided by session activity",
-	"pass_trim.go:trimStoppedUnit:unitSessionFactsFunc":              "the trim judges a stopped unit with its sessions' facts",
-	"reap.go:reapWorkspace:runPass":                                  "the reap pass",
-	"reap.go:reapWorkspacePass:runPass":                              "the reap pass",
-	"reap.go:reapWorkspaceResolved:reapWorkspacePass":                "the reap pass",
-	"reap.go:runPass:passRun":                                        "the reap pass, with the command's own streams",
-	"reap.go:runPassFunc:runPass":                                    "niwa reap --verdict-only's preview",
-	"reap.go:runReapVerdicts:runPassFunc":                            "niwa reap --verdict-only's preview",
-	"reap.go:runReap:reapWorkspacePass":                              "niwa reap",
-	"reap.go:reapOpportunistically:reapWorkspaceResolved":            "the reap a create or watch runs first",
-	"reap.go:reapBeforeDispatch:reapWorkspacePass":                   "the reap a dispatch runs first",
-	"admission_wayout.go:wayOutBlock:runPass":                        "the admission refusal's preview of what a reap would free",
-	"create.go:runCreate:reapOpportunistically":                      "niwa create reaps first",
-	"dispatch.go:runDispatch:reapBeforeDispatch":                     "niwa dispatch reaps first",
-	"watch.go:stageReview:reapOpportunistically":                     "a watch stage reaps first",
-	"rollback_rule.go:judgeByRule:unitSessionFactsFunc":              "the cleanups judge a unit with its sessions' facts",
-	"rollback_rule.go:keptByRule:judgeByRule":                        "the cleanups judge a unit with its sessions' facts",
-	"watch_discard.go:ruleKeeps:judgeByRule":                         "a watch discard keeps a unit in use, before it stops the session and again before the destroy",
-	"dispatch.go:runDispatch:keptByRule":                             "a failed dispatch's rollback keeps a unit in use",
-	"watch.go:discardStagedRecord:keptByRule":                        "a watch pass's discard keeps a unit in use",
-	"watch.go:stageReview:keptByRule":                                "a watch stage that fails keeps a unit in use",
-	"watch_documents.go:Stage:reapOpportunistically":                 "a watch document stage reaps first, as a review stage does",
-	"watch_documents.go:Stage:keptByRule":                            "a watch document stage that fails keeps a unit in use",
-	"session_facts.go:buildSessionFacts:sessionlist.ModeFact":        "the facts document niwa session facts prints",
-	"session_facts.go:buildSessionFacts:sessionlist.Hold":            "the facts document niwa session facts prints",
-	"session_facts.go:buildSessionFacts:sessionlist.Activity":        "the facts document niwa session facts prints",
-	"session_facts.go:sessionFactsCommand:buildSessionFacts":         "niwa session facts",
-	"session_facts.go:reviewFactsCommand:sessionlist.Activity":       "the facts document niwa sessions <target> prints for a staged review",
-	"sessionlist/rows.go:ListWorkspaceSessions:sessionlist.Hold":     "niwa sessions rows",
-	"sessionlist/rows.go:ListWorkspaceSessions:sessionlist.ModeFact": "niwa sessions rows",
-	"sessionlist/rows.go:ListWorkspaceSessions:sessionlist.Activity": "niwa sessions rows",
-	"observe.go:observerFacts:buildSessionFacts":                     "the observer's per-session record",
-	"answers_mode.go:modeOwnFacts:sessionlist.ModeFact":              "the workspace mode command's request carries niwa's own record",
-	"answers_mode.go:modeOwnFacts:sessionlist.Activity":              "the workspace mode command's request carries a person's activity",
-	"stop.go:stopCommand:sessionlist.Hold":                           "niwa stop reports a wait record it leaves in place",
-	"resume.go:runResume:sessionlist.Hold":                           "niwa resume reports a wait record",
+	"removalpass/removal_facts.go:UnitSessionFacts:sessionlist.ModeFact":             "the removal rule's facts for the pass and the cleanups",
+	"removalpass/removal_facts.go:UnitSessionFacts:sessionlist.Hold":                 "the removal rule's facts for the pass and the cleanups",
+	"removalpass/removal_facts.go:UnitSessionFacts:sessionlist.LastPersonTurn":       "the removal rule's facts for the pass and the cleanups",
+	"sessionlist/activity.go:Activity:sessionlist.LastPersonTurn":                    "the activity document is the person-turn read's answer",
+	"wake_hooks.go:wakePersonTurnOf:sessionlist.LastPersonTurn":                      "the wake pass restarts its count and holds a quiet period at a person's turn",
+	"removalpass/removal_facts.go:UnitSessionFactsFunc:removalpass.UnitSessionFacts": "the seam a test uses to cut the facts read short",
+	"removalpass/pass_act.go:TakeUnit:removalpass.UnitSessionFactsFunc":              "the reap pass judges each unit with its sessions' facts",
+	"removalpass/pass_act.go:rereadFacts:removalpass.UnitSessionFactsFunc":           "the reap pass reads the facts again before it removes",
+	"removalpass/pass_act.go:reread:removalpass.UnitSessionFactsFunc":                "a reap on a mark reads the mark again, voided by session activity",
+	"removalpass/pass_over.go:askStoppedUnit:removalpass.UnitSessionFactsFunc":       "the over question's mark is voided by session activity",
+	"removalpass/pass_trim.go:trimStoppedUnit:removalpass.UnitSessionFactsFunc":      "the trim judges a stopped unit with its sessions' facts",
+	"reap.go:reapWorkspace:runPass":                                                  "the reap pass",
+	"reap.go:reapWorkspacePass:runPass":                                              "the reap pass",
+	"reap.go:reapWorkspaceResolved:reapWorkspacePass":                                "the reap pass",
+	"reap.go:runPass:removalpass.Run":                                                "the reap pass, with the command's own streams",
+	"reap.go:runPassFunc:runPass":                                                    "niwa reap --verdict-only's preview",
+	"reap.go:runReapVerdicts:runPassFunc":                                            "niwa reap --verdict-only's preview",
+	"reap.go:runReap:reapWorkspacePass":                                              "niwa reap",
+	"reap.go:reapOpportunistically:reapWorkspaceResolved":                            "the reap a create or watch runs first",
+	"reap.go:reapBeforeDispatch:reapWorkspacePass":                                   "the reap a dispatch runs first",
+	"admission_wayout.go:wayOutBlock:runPass":                                        "the admission refusal's preview of what a reap would free",
+	"create.go:runCreate:reapOpportunistically":                                      "niwa create reaps first",
+	"dispatch.go:runDispatch:reapBeforeDispatch":                                     "niwa dispatch reaps first",
+	"watch.go:stageReview:reapOpportunistically":                                     "a watch stage reaps first",
+	"rollback_rule.go:judgeByRule:removalpass.UnitSessionFactsFunc":                  "the cleanups judge a unit with its sessions' facts",
+	"rollback_rule.go:keptByRule:judgeByRule":                                        "the cleanups judge a unit with its sessions' facts",
+	"watch_discard.go:ruleKeeps:judgeByRule":                                         "a watch discard keeps a unit in use, before it stops the session and again before the destroy",
+	"dispatch.go:runDispatch:keptByRule":                                             "a failed dispatch's rollback keeps a unit in use",
+	"watch.go:discardStagedRecord:keptByRule":                                        "a watch pass's discard keeps a unit in use",
+	"watch.go:stageReview:keptByRule":                                                "a watch stage that fails keeps a unit in use",
+	"watch_documents.go:Stage:reapOpportunistically":                                 "a watch document stage reaps first, as a review stage does",
+	"watch_documents.go:Stage:keptByRule":                                            "a watch document stage that fails keeps a unit in use",
+	"session_facts.go:buildSessionFacts:sessionlist.ModeFact":                        "the facts document niwa session facts prints",
+	"session_facts.go:buildSessionFacts:sessionlist.Hold":                            "the facts document niwa session facts prints",
+	"session_facts.go:buildSessionFacts:sessionlist.Activity":                        "the facts document niwa session facts prints",
+	"session_facts.go:sessionFactsCommand:buildSessionFacts":                         "niwa session facts",
+	"session_facts.go:reviewFactsCommand:sessionlist.Activity":                       "the facts document niwa sessions <target> prints for a staged review",
+	"sessionlist/rows.go:ListWorkspaceSessions:sessionlist.Hold":                     "niwa sessions rows",
+	"sessionlist/rows.go:ListWorkspaceSessions:sessionlist.ModeFact":                 "niwa sessions rows",
+	"sessionlist/rows.go:ListWorkspaceSessions:sessionlist.Activity":                 "niwa sessions rows",
+	"observe.go:observerFacts:buildSessionFacts":                                     "the observer's per-session record",
+	"answers_mode.go:modeOwnFacts:sessionlist.ModeFact":                              "the workspace mode command's request carries niwa's own record",
+	"answers_mode.go:modeOwnFacts:sessionlist.Activity":                              "the workspace mode command's request carries a person's activity",
+	"stop.go:stopCommand:sessionlist.Hold":                                           "niwa stop reports a wait record it leaves in place",
+	"resume.go:runResume:sessionlist.Hold":                                           "niwa resume reports a wait record",
 }
 
-// listingPackage is the package that reads the listing's facts, and holds the
-// readers this package calls as its own.
-const listingPackage = "sessionlist"
+// readerPackages are the engine packages that define fact readers. A reader
+// of one is listed with its package's name, which its own files leave out.
+var readerPackages = []string{"removalpass", "sessionlist"}
 
-// Every use of a fact reader in the package's and the listing's non-test code, in a function
-// body or a package-level declaration, is on the list above, and every
-// entry on the list is still used.
+// Every use of a fact reader in the non-test code of the package and its
+// engines, in a function body or a package-level declaration, is on the list
+// above, and every entry on the list is still used.
 func TestSessionFactReadersHaveOnlyKnownCallers(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	listing, err := filepath.Glob(filepath.Join("..", listingPackage, "*.go"))
-	if err != nil || len(listing) == 0 {
-		t.Fatalf("the listing's files are %v: %v", listing, err)
-	}
-	uses := factReaderUsesIn(t, append(files, listing...))
+	uses := factReaderUsesIn(t, commandSources(t))
 	for _, key := range bypassReaderEntries(factReaderUses) {
 		t.Errorf("factReaderUses lists %s; destroy, reset and cleanup must never read the facts that keep a unit", key)
 	}
@@ -344,7 +338,7 @@ func bypassReaderEntries(uses map[string]string) []string {
 			found = append(found, key)
 			continue
 		}
-		file, fn := strings.ToLower(parts[0]), strings.ToLower(parts[1])
+		file, fn := strings.ToLower(path.Base(parts[0])), strings.ToLower(parts[1])
 		for _, bypass := range []string{"destroy", "reset", "cleanup"} {
 			if strings.HasPrefix(file, bypass) || strings.Contains(fn, bypass) {
 				found = append(found, key)
@@ -357,18 +351,19 @@ func bypassReaderEntries(uses map[string]string) []string {
 
 func TestBypassReaderEntriesNamesTheFunctionNotOnlyTheFile(t *testing.T) {
 	uses := map[string]string{
-		"instance_remove.go:runDestroy:unitSessionFactsFunc": "",
-		"apply.go:resetStale:keptByRule":                     "",
-		"cleanup.go:runCleanup:sessionlist.Hold":             "",
-		"main.go:CleanupAll:sessionlist.ModeFact":            "",
-		"pass_act.go:takeUnit:unitSessionFactsFunc":          "",
+		"instance_remove.go:runDestroy:removalpass.UnitSessionFactsFunc":    "",
+		"apply.go:resetStale:keptByRule":                                    "",
+		"cleanup.go:runCleanup:sessionlist.Hold":                            "",
+		"main.go:CleanupAll:sessionlist.ModeFact":                           "",
+		"removalpass/destroy.go:Scan:sessionlist.ModeFact":                  "",
+		"removalpass/pass_act.go:TakeUnit:removalpass.UnitSessionFactsFunc": "",
 	}
 	got := map[string]bool{}
 	for _, k := range bypassReaderEntries(uses) {
 		got[k] = true
 	}
 	for k := range uses {
-		want := k != "pass_act.go:takeUnit:unitSessionFactsFunc"
+		want := k != "removalpass/pass_act.go:TakeUnit:removalpass.UnitSessionFactsFunc"
 		if got[k] != want {
 			t.Errorf("bypassReaderEntries on %s: reported %v, want %v", k, got[k], want)
 		}
@@ -383,8 +378,8 @@ func TestSessionFactReadersGuardFindsAStrayCaller(t *testing.T) {
 		stray + ":destroyLike:sessionlist.Hold",
 		stray + ":resetLike:sessionlist.Activity",
 		stray + ":resetLike:buildSessionFacts",
-		stray + ":closureLike:unitSessionFacts",
-		stray + ":cleanupLike:unitSessionFactsFunc",
+		stray + ":closureLike:removalpass.UnitSessionFacts",
+		stray + ":cleanupLike:removalpass.UnitSessionFactsFunc",
 		stray + ":cleanupLike:runPass",
 		stray + ":passLike:reapWorkspaceResolved",
 		stray + ":passLike:reapOpportunistically",
@@ -401,8 +396,8 @@ func TestSessionFactReadersGuardFindsAStrayCaller(t *testing.T) {
 }
 
 // factReaderUsesIn is every use of a fact reader in files, as
-// "file:user:reader", outside the reader's own declaration. A file of the
-// listing's package is named with its directory, and its readers as this
+// "file:user:reader", outside the reader's own declaration. A file of an
+// engine's package is named with its directory, and its readers as this
 // package names them.
 func factReaderUsesIn(t *testing.T, files []string) map[string]bool {
 	t.Helper()
@@ -410,32 +405,39 @@ func factReaderUsesIn(t *testing.T, files []string) map[string]bool {
 	uses := map[string]bool{}
 	var check func(file, user string, node ast.Node)
 	check = func(file, user string, node ast.Node) {
-		listing := strings.HasPrefix(file, listingPackage+"/")
+		// own is the package of readerPackages that file is of, if any.
+		own := path.Dir(file)
+		if !slices.Contains(readerPackages, own) {
+			own = ""
+		}
 		ast.Inspect(node, func(n ast.Node) bool {
 			name := ""
 			switch n := n.(type) {
 			case *ast.SelectorExpr:
-				if listing {
-					// Another package's name, or a field: a reader is
-					// called by its bare name here.
+				if pkg, ok := n.X.(*ast.Ident); ok && slices.Contains(readerPackages, pkg.Name) {
+					name = pkg.Name + "." + n.Sel.Name
+				}
+				if own != "" {
+					// The selected name is another package's, or a field:
+					// a reader of own is called by its bare name here.
+					if factReaders[name] {
+						uses[file+":"+user+":"+name] = true
+					}
 					check(file, user, n.X)
 					return false
 				}
-				if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == listingPackage {
-					name = listingPackage + "." + n.Sel.Name
-				}
 			case *ast.KeyValueExpr:
-				if _, ok := n.Key.(*ast.Ident); ok && listing {
+				if _, ok := n.Key.(*ast.Ident); ok && own != "" {
 					check(file, user, n.Value)
 					return false
 				}
 			case *ast.Ident:
 				name = n.Name
-				if listing {
-					name = listingPackage + "." + name
+				if own != "" {
+					name = own + "." + name
 				}
 			}
-			if factReaders[name] && name != user && name != listingPackage+"."+user {
+			if factReaders[name] && name != user && name != own+"."+user {
 				uses[file+":"+user+":"+name] = true
 			}
 			return true

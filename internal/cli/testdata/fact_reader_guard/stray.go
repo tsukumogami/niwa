@@ -16,12 +16,12 @@ func (destroyer) resetLike(c any) {
 }
 
 func closureLike() {
-	f := func() { _, _ = unitSessionFacts(nil, "", "", "", nil) }
+	f := func() { _, _ = removalpass.UnitSessionFacts(nil, "", "", "", nil) }
 	f()
 }
 
 func (destroyer) cleanupLike() {
-	_, _ = unitSessionFactsFunc(nil, "", "", "", nil)
+	_, _ = removalpass.UnitSessionFactsFunc(nil, "", "", "", nil)
 	_, _ = runPass(nil, "", 0, nil)
 }
 

@@ -16,8 +16,8 @@ type removalCaller struct {
 	why   string
 }
 
-// removalCallers names every non-test function in this package that calls a
-// removal isRemovalCall matches, as "<file>:<function>".
+// removalCallers names every non-test function in this package or in one of
+// engineDirs that calls a removal isRemovalCall matches, as "<file>:<function>".
 //
 // A new removal path has to be added here on purpose, which is the moment to
 // decide whether it asks the pre-removal gate. Each entry says which way it
@@ -25,11 +25,11 @@ type removalCaller struct {
 var removalCallers = map[string]removalCaller{
 	// Gated: niwa removes these on its own judgment that nothing needs them,
 	// so the workspace's command gets the last word.
-	"pass_act.go:actReap": {true,
+	"../removalpass/pass_act.go:actReap": {true,
 		"the reap removes a unit in place, after the flip, after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found, with the step reapOneUnit is given (retire) for one named unit; a unit on its mark treats a refusal as a disagreement with the mark"},
 	// Ungated: it finishes a directory a removal already began that holds
 	// nothing but an empty .niwa/, so no work is judged and none can be lost.
-	"pass_act.go:finishLeftover": {false,
+	"../removalpass/pass_act.go:finishLeftover": {false,
 		"the reap finishes a half-removed directory holding only an empty .niwa/ (the marker and every entry already gone), under its lock; nothing is judged, nothing a person made is there to remove"},
 	"watch.go:discardStagedRecord": {true,
 		"a pass's discard of a staged review asks with step watch-discard before it destroys the instance; a kept review keeps its instance and its record"},
@@ -73,12 +73,11 @@ var removalCallers = map[string]removalCaller{
 }
 
 // TestRemovalCallers_EveryCallerIsAccountedFor fails when a non-test function
-// in this package, or in the session listing's, which only reads, calls a
-// removal isRemovalCall matches and isn't named in
-// removalCallers, when a named one no longer does, or when one marked gated
+// in this package or in one of engineDirs calls a removal isRemovalCall
+// matches and isn't named in removalCallers, when a named one no longer does, or when one marked gated
 // no longer reaches the gate.
 func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
-	files := append(sourceFiles(t, "."), sourceFiles(t, "../sessionlist")...)
+	files := commandSources(t)
 	fset := token.NewFileSet()
 	// The first removal and the first gate ask in each function, by position,
 	// so a gated entry is held to asking before it removes.
@@ -170,7 +169,7 @@ func isGateCall(fun ast.Expr) bool {
 		return f.Name == "destroyPreflight" || f.Name == "refuseStillNeeded" || f.Name == "checkReset"
 	case *ast.SelectorExpr:
 		switch f.Sel.Name {
-		case "ask", "check", "askEnded", "checkEnded":
+		case "Ask", "Check", "askEnded", "CheckEnded":
 		default:
 			return false
 		}
@@ -191,10 +190,10 @@ func isGateCall(fun ast.Expr) bool {
 // removals they and niwa destroy reach: workspace.DestroyInstance and
 // workspace.DestroyWorkspace.
 func isRemovalCall(fun ast.Expr) bool {
-	switch f := fun.(type) {
-	case *ast.Ident:
-		return f.Name == "destroyInstanceFunc" || f.Name == "removeInstanceFunc"
-	case *ast.SelectorExpr:
+	if name := passName(fun); name == "destroyInstanceFunc" || name == "removeInstanceFunc" {
+		return true
+	}
+	if f, ok := fun.(*ast.SelectorExpr); ok {
 		pkg, ok := f.X.(*ast.Ident)
 		if !ok {
 			return false

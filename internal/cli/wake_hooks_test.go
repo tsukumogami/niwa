@@ -568,7 +568,7 @@ func TestWakeRetaskKind(t *testing.T) {
 func cliSources(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, f := range append(sourceFiles(t, "."), sourceFiles(t, "../sessionlist")...) {
+	for _, f := range commandSources(t) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -601,7 +601,7 @@ func TestWakeDeliversOnlyThroughRetaskCore(t *testing.T) {
 	}
 	around := regexp.MustCompile(`\b(retaskWakeFunc|realRetaskWake|defaultRetaskDeliverer|resumeWakeDeliverer|resumeWakeArgs|\.Deliver\(|exec\.Command|os/exec|syscall\.Exec)`)
 	src := cliSources(t)
-	for _, name := range []string{"wake.go", "wake_hooks.go", "answers_waits.go"} {
+	for _, name := range []string{"wake.go", "wake_hooks.go", "../removalpass/answers_waits.go"} {
 		body, ok := src[name]
 		if !ok {
 			t.Fatalf("%s is missing", name)

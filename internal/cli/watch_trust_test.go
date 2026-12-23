@@ -19,8 +19,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// resolveAskPostureCallers names every non-test function in this package
-// that calls resolveAskPosture, as "<file>:<function>", with why it may.
+// resolveAskPostureCallers names every non-test function in this package or in
+// one of engineDirs that calls resolveAskPosture, as "<file>:<function>", with why it may.
 // resolveAskPosture seeds Claude trust for the instance root, so a new caller
 // has to be added here on purpose.
 var resolveAskPostureCallers = map[string]string{
@@ -35,16 +35,9 @@ var resolveAskPostureCallers = map[string]string{
 // resolveAskPosture and isn't in resolveAskPostureCallers, or when a listed
 // one no longer does.
 func TestResolveAskPostureCallers(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	fset := token.NewFileSet()
 	found := map[string]bool{}
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, name := range commandSources(t) {
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)

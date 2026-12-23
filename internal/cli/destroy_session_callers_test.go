@@ -72,8 +72,8 @@ func checkOldContract(t *testing.T, pos token.Position, fn string, call *ast.Cal
 		t.Errorf("%s: %s's git invoker is not worktree.StdGitInvoker{}", pos, fn)
 	}
 	rem := call.Args[5]
-	if id, ok := rem.(*ast.Ident); ok && (id.Name == "nil" || id.Name == "worktreeRemover") {
-		t.Errorf("%s: %s passes %s as its remover; it keeps the discarded git worktree remove, not the rmtree.go remover", pos, fn, id.Name)
+	if name := passName(rem); name == "nil" || name == "worktreeRemover" {
+		t.Errorf("%s: %s passes %s as its remover; it keeps the discarded git worktree remove, not the rmtree.go remover", pos, fn, name)
 	}
 	if sel, ok := rem.(*ast.SelectorExpr); ok {
 		if id, ok := sel.X.(*ast.Ident); ok && id.Name == "removal" {

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"github.com/tsukumogami/niwa/internal/removalpass"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -9,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/removalpass"
 )
 
 // These tests cover the wait for a stopped worker's own process. Claude Code

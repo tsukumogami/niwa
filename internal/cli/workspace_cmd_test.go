@@ -653,14 +653,12 @@ func TestWorkspaceCommandsOnlyLook(t *testing.T) {
 	}
 
 	defs := 0
-	for _, dir := range []string{".", "../sessionlist"} {
-		for _, file := range sourceFiles(t, dir) {
-			src, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defs += strings.Count(strings.ToLower(string(src)), "func probeworkspaceroot(")
+	for _, file := range commandSources(t) {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
 		}
+		defs += strings.Count(strings.ToLower(string(src)), "func probeworkspaceroot(")
 	}
 	if defs != 1 {
 		t.Errorf("ProbeWorkspaceRoot has %d definitions, want 1", defs)

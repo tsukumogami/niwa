@@ -158,12 +158,12 @@ func TestDestroyForge_GitHubTokenStillWins(t *testing.T) {
 // removal environment, never from resolveGitHubToken, which runs gh from
 // the raw PATH.
 func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
-	// The instance destroy builds its forge in destroy.go; the whole-workspace
+	// The instance destroy builds its forge in removalpass's destroy.go; the whole-workspace
 	// scan (and the scan of an unlisted directory) in destroyScanOptions, in
 	// destroy_root.go.
 	fset := token.NewFileSet()
 	calls := 0
-	for _, name := range []string{"destroy.go", "destroy_root.go"} {
+	for _, name := range []string{"../removalpass/destroy.go", "destroy_root.go"} {
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -173,7 +173,7 @@ func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 			if !ok {
 				return true
 			}
-			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "newDestroyForge" {
+			if passName(call.Fun) != "newDestroyForge" {
 				return true
 			}
 			calls++
@@ -184,10 +184,10 @@ func TestDestroyForge_BothScansTakeTheTokenFromTheScanEnv(t *testing.T) {
 		})
 	}
 	if calls != 2 {
-		t.Errorf("destroy.go and destroy_root.go call newDestroyForge %d times, want 2", calls)
+		t.Errorf("removalpass/destroy.go and destroy_root.go call newDestroyForge %d times, want 2", calls)
 	}
 
-	for _, name := range []string{"destroy.go", "destroy_root.go", "destroy_forge.go"} {
+	for _, name := range []string{"destroy.go", "destroy_root.go", "../removalpass/destroy.go", "../removalpass/destroy_forge.go"} {
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)
