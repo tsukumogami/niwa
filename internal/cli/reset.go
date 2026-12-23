@@ -45,10 +45,10 @@ non-zero for it, uncommitted changes, commits no remote has, stashes and the
 other items the removal rule keeps an instance for, and any check that
 couldn't run. The refusal names each one and the command that forces.
 
---force skips that check and deletes what the instance holds. It ends each
-session running in the instance first, as niwa stop does, and deletes nothing
-until they have exited: when one can't be ended, or Claude Code's sessions
-can't be listed, it refuses. It also refuses in a session running in the
+--force skips that check and deletes what the instance holds. It first ends
+each session the check would name as running, as niwa stop does, and deletes
+nothing until they have exited: when one can't be ended, or Claude Code's
+sessions can't be listed to find them, it refuses. It also refuses in a session running in the
 instance, which it would end along with itself.
 
 Before anything else, reset places its caller as niwa destroy does, and

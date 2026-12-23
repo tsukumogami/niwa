@@ -161,6 +161,8 @@ func TestReset_ForceRefusesInTheInstancesOwnSession(t *testing.T) {
 	if len(f.log) != 0 {
 		t.Errorf("the session was stopped anyway: %v", f.log)
 	}
+	assertInstancesExist(t, f.root, "held")
+	assertResetDeletes(t, f.root, "free")
 	// The same call from another session ends it.
 	if err := endResetSessions(context.Background(), os.Stderr, f.root, filepath.Join(f.root, "held"),
 		attribution.Attribution{Kind: attribution.Agent, Session: otherSID}); err != nil {

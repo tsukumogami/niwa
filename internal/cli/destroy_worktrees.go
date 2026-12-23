@@ -23,7 +23,7 @@ import (
 type destroyWorktrees struct {
 	instance string
 	force    bool
-	// verb is the command a stop names; destroy's when unset.
+	// verb is the command a refusal names; destroy's when unset.
 	verb   instanceVerb
 	env    *removal.Env
 	found  []removal.Worktree
@@ -125,7 +125,7 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 	for i := len(d.found) - 1; i >= 0; i-- {
 		w := d.found[i]
 		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, reason), configAnswer(key))
+			return nil, withAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().past, w.Rel, reason), configAnswer(key))
 		}
 		nested := d.nestedRemoved(w)
 		var paths []string
@@ -135,7 +135,7 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 		if err := removal.CheckWorktreeHolding(d.instance, w.WorkTree, w.AdminDir, paths); err != nil {
 			if removal.WalkChanged(err) {
 				// The walk's open or read failed: nothing was found.
-				return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, err), clidoc.AnswerCouldNotCheck)
+				return nil, withAnswer(fmt.Errorf("nothing was %s: worktree %s: %s", d.wording().past, w.Rel, err), clidoc.AnswerCouldNotCheck)
 			}
 			d.leave[w.Rel] = true
 			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Kind: workspace.LossScanError, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
@@ -318,13 +318,17 @@ func removeStepAnswer(err error) string {
 	return clidoc.AnswerCouldNotCheck
 }
 
+// wording is the command a refusal names: verb, or destroy when it is unset.
+func (d *destroyWorktrees) wording() instanceVerb {
+	if d.verb == (instanceVerb{}) {
+		return verbDestroy
+	}
+	return d.verb
+}
+
 // stop is the error that stops the command before worktree w goes.
 func (d *destroyWorktrees) stop(w removal.Worktree, why string) error {
-	cmd := d.verb.cmd
-	if cmd == "" {
-		cmd = verbDestroy.cmd
-	}
-	return fmt.Errorf("%s stopped before worktree %s was removed: %s; the instance and its sessions were kept", cmd, w.Rel, why)
+	return fmt.Errorf("%s stopped before worktree %s was removed: %s; the instance and its sessions were kept", d.wording().cmd, w.Rel, why)
 }
 
 // unlisted is every entry of now that listed doesn't hold.

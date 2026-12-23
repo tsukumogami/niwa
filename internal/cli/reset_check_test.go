@@ -20,8 +20,10 @@ import (
 // removal pass's command builder. A repository the check can't read refuses
 // the reset just as a dirty one does.
 //
-// The workspaces here have a local-only config, so a reset whose check
-// passes stops at the local-only refusal and never destroys the instance.
+// Every workspace here has two instances cloned from one remote: alpha, which
+// a test changes, and free, its twin with nothing holding it. A refusal of
+// alpha counts only because the same command then deletes free. A reset that
+// goes ahead stops at the seam between its destroy and its create.
 // Every repository, driver and marker file is under t.TempDir().
 
 // setResetRepos records repos, by name, in the instance's state file.
@@ -53,16 +55,31 @@ func resetCheckRepo(t *testing.T, dir string) {
 }
 
 // resetCheckInstance is destroyScanInstance with the clone recorded as the
-// instance's one cloned repository, app, and reset's --force off. It returns
-// the root, the instance and the clone.
+// instance's one cloned repository, app, a second instance, free, cloned the
+// same way, and reset's --force off. It returns the root, alpha and its clone.
 func resetCheckInstance(t *testing.T, seed func(repo string)) (root, inst, clone string) {
 	t.Helper()
 	root, clone = destroyScanInstance(t, seed)
 	inst = filepath.Join(root, "alpha")
 	setResetRepos(t, inst, map[string]bool{"app": true})
-	prevForce := resetForce
+	remote := strings.TrimSpace(passGitOut(t, clone, "remote", "get-url", "origin"))
+	free := filepath.Join(root, "free")
+	passGit(t, root, "clone", "-q", remote, filepath.Join(free, "app"))
+	state, err := workspace.LoadState(inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.InstanceName, state.Root = "free", free
+	if err := workspace.SaveState(free, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".niwa", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevForce, prevSeam := resetForce, resetBetweenDestroyAndCreate
+	t.Cleanup(func() { resetForce, resetBetweenDestroyAndCreate = prevForce, prevSeam })
 	resetForce = false
-	t.Cleanup(func() { resetForce = prevForce })
+	resetBetweenDestroyAndCreate = func(string) error { return errResetSeam }
 	return root, inst, clone
 }
 
@@ -90,26 +107,32 @@ func runResetCheck(t *testing.T) (error, string) {
 	return err, stderr.String()
 }
 
-// assertResetRefused checks that the reset stopped at its removal check,
-// before the local-only refusal, and that its output names each of
-// want.
+// assertResetRefused checks that the reset of alpha stopped at its removal
+// check, that its output names each of want, and that the same command deletes
+// free.
 func assertResetRefused(t *testing.T, root string, err error, stderr string, want ...string) {
 	t.Helper()
 	assertResetRefusedNamed(t, root, "alpha", err, stderr, want...)
+	assertResetDeletes(t, root, "free")
 }
 
+// assertResetRefusedNamed is the refusal's half of assertResetRefused, for any
+// instance; the caller resets its twin.
 func assertResetRefusedNamed(t *testing.T, root, name string, err error, stderr string, want ...string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("an unforced reset went ahead; want it refused\nstderr:\n%s", stderr)
 	}
-	if strings.Contains(err.Error(), "local-only") || errors.Is(err, errResetSeam) {
+	if errors.Is(err, errResetSeam) {
 		t.Fatalf("the reset passed its removal check: %v\nstderr:\n%s", err, stderr)
 	}
 	if !strings.Contains(err.Error(), "--force") {
 		t.Errorf("the refusal does not point at --force: %v", err)
 	}
 	out := err.Error() + "\n" + stderr
+	if !strings.Contains(out, "nothing was reset") || strings.Contains(out, "nothing was destroyed") {
+		t.Errorf("the refusal isn't worded for reset:\n%s", out)
+	}
 	for _, w := range want {
 		if !strings.Contains(out, w) {
 			t.Errorf("reset output does not name %q:\n%s", w, out)
@@ -118,12 +141,15 @@ func assertResetRefusedNamed(t *testing.T, root, name string, err error, stderr 
 	assertInstancesExist(t, root, name)
 }
 
-// assertResetChecked checks that the reset passed its removal check and
-// stopped at the local-only refusal.
-func assertResetChecked(t *testing.T, err error, stderr string) {
+// assertResetChecked checks that the reset of alpha passed its removal check
+// and deleted it.
+func assertResetChecked(t *testing.T, root string, err error, stderr string) {
 	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "local-only") {
-		t.Fatalf("want the check to pass and the local-only refusal to stop the reset; got %v\nstderr:\n%s", err, stderr)
+	if !errors.Is(err, errResetSeam) {
+		t.Fatalf("want the check to pass and the reset to delete alpha; got %v\nstderr:\n%s", err, stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "alpha")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("alpha is still there after its reset: %v", err)
 	}
 	if stderr != "" {
 		t.Errorf("a passing check printed:\n%s", stderr)
@@ -168,7 +194,7 @@ func TestResetCheck_AStateNameLeavingTheInstanceIsNeverRead(t *testing.T) {
 	err, stderr := runResetCheck(t)
 	assertNoMarker(t, marker)
 	assertNoGitCallNaming(t, log, "/outside")
-	assertResetChecked(t, err, stderr)
+	assertResetChecked(t, root, err, stderr)
 	if _, err := os.Stat(filepath.Join(root, "outside", "README")); err != nil {
 		t.Errorf("the repository outside the instance was touched: %v", err)
 	}
@@ -201,11 +227,26 @@ func TestResetCheck_AProgramKeyInAnInstanceRepoIsRefusedNamingTheKey(t *testing.
 	assertResetRefused(t, root, err, stderr, "core.fsmonitor", "app")
 }
 
-func TestResetCheck_ACleanInstancePassesTheCheck(t *testing.T) {
-	resetCheckInstance(t, nil)
+// A linked worktree whose own configuration names a program is refused by the
+// worktrees' part of the scan, which is worded for reset too.
+func TestResetCheck_AProgramKeyInALinkedWorktreeIsRefusedNamingTheKey(t *testing.T) {
+	root, inst, clone := resetCheckInstance(t, nil)
+	wt := filepath.Join(inst, ".niwa", "worktrees", "wt")
+	passGit(t, clone, "worktree", "add", "-q", "--detach", wt)
+	marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
+	passGit(t, clone, "config", "extensions.worktreeConfig", "true")
+	passGit(t, wt, "config", "--worktree", "core.fsmonitor", markerScript(t, marker))
 
 	err, stderr := runResetCheck(t)
-	assertResetChecked(t, err, stderr)
+	assertNoMarker(t, marker)
+	assertResetRefused(t, root, err, stderr, "nothing was reset: worktree .niwa/worktrees/wt", "core.fsmonitor")
+}
+
+func TestResetCheck_ACleanInstancePassesTheCheck(t *testing.T) {
+	root, _, _ := resetCheckInstance(t, nil)
+
+	err, stderr := runResetCheck(t)
+	assertResetChecked(t, root, err, stderr)
 }
 
 func TestResetCheck_AnUntrackedFileIsListedAsUncommitted(t *testing.T) {
@@ -243,15 +284,15 @@ func TestResetCheck_ASubmoduleMovedToAnotherCommitIsListed(t *testing.T) {
 }
 
 func TestResetCheck_ANotClonedOrMissingRepoIsSkipped(t *testing.T) {
-	_, inst, _ := resetCheckInstance(t, nil)
+	root, inst, _ := resetCheckInstance(t, nil)
 	setResetRepos(t, inst, map[string]bool{"app": true, "gone": true, "later": false})
 
 	err, stderr := runResetCheck(t)
-	assertResetChecked(t, err, stderr)
+	assertResetChecked(t, root, err, stderr)
 }
 
 func TestResetCheck_ATrackedFileRenamedInCaseOnDiskIsNotAChange(t *testing.T) {
-	_, _, clone := resetCheckInstance(t, func(src string) {
+	root, _, clone := resetCheckInstance(t, func(src string) {
 		writeTestFile(t, filepath.Join(src, "Readme.md"), "readme\n")
 		passGit(t, src, "add", "Readme.md")
 	})
@@ -267,7 +308,7 @@ func TestResetCheck_ATrackedFileRenamedInCaseOnDiskIsNotAChange(t *testing.T) {
 	}
 
 	err, stderr := runResetCheck(t)
-	assertResetChecked(t, err, stderr)
+	assertResetChecked(t, root, err, stderr)
 }
 
 func TestResetCheck_AFileBesideACaseTwinIsStillAChange(t *testing.T) {
@@ -342,7 +383,7 @@ func TestResetCheck_ARemovedSubmoduleWorkTreeIsListed(t *testing.T) {
 // An uninitialized submodule is an empty directory at the gitlink's path,
 // with no store under the superproject's .git/modules: nothing to lose.
 func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
-	_, _, clone := resetCheckInstance(t, nil)
+	root, _, clone := resetCheckInstance(t, nil)
 	sub := addResetSubmodule(t, clone)
 	passGit(t, clone, "push", "-q", "origin", "main")
 	for _, p := range []string{sub, filepath.Join(clone, ".git", "modules", "sub")} {
@@ -355,7 +396,7 @@ func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
 	}
 
 	err, stderr := runResetCheck(t)
-	assertResetChecked(t, err, stderr)
+	assertResetChecked(t, root, err, stderr)
 }
 
 // What a changed submodule pointer alone does: reset answers as destroy does.
