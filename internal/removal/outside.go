@@ -525,9 +525,9 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		if isDir && skip[path] {
 			return filepath.SkipDir
 		}
-		if d.Name() == ".git" {
+		if isGitEntry(d.Name()) {
 			// Judged by the repository check, or kept by one of the
-			// walk's rules.
+			// walk's rules; a .git in another letter case always is.
 			if isDir {
 				return filepath.SkipDir
 			}
@@ -768,9 +768,9 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 		if isDir && skip[path] {
 			return filepath.SkipDir
 		}
-		if d.Name() == ".git" {
+		if isGitEntry(d.Name()) {
 			// Judged by the repository check, or kept by one of the
-			// walk's rules.
+			// walk's rules; a .git in another letter case always is.
 			if isDir {
 				return filepath.SkipDir
 			}

@@ -378,7 +378,7 @@ func CheckDiscardPath(p string) error {
 	// letter like the long s, which has no lower case of its own.
 	rel = strings.ToLower(strings.ToUpper(rel))
 	for _, part := range strings.Split(rel, "/") {
-		if strings.EqualFold(part, ".git") {
+		if isGitEntry(part) {
 			return &ownFileError{p, "in a git directory"}
 		}
 	}
@@ -562,7 +562,7 @@ func ListDiscard(base Base, p string) ([]DiscardFile, error) {
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" {
+			if isGitEntry(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -620,6 +620,8 @@ type discardReleaser struct {
 	files   map[string]bool
 	deleted map[string]bool
 	dirs    map[string]bool
+	// variantDirs caches holdsGitVariant's answer for each directory.
+	variantDirs map[string]bool
 }
 
 // discardRead is the evaluation's one read of the discard record, made on
@@ -635,7 +637,7 @@ func (s *evalState) discardRead(u Unit, p Policy) *DiscardRead {
 		s.discard = &r
 		if r.Record != nil {
 			s.releaser = &discardReleaser{base: base, rec: r.Record,
-				files: map[string]bool{}, deleted: map[string]bool{}, dirs: map[string]bool{}}
+				files: map[string]bool{}, deleted: map[string]bool{}, dirs: map[string]bool{}, variantDirs: map[string]bool{}}
 		}
 	}
 	return s.discard
@@ -701,11 +703,60 @@ func (in discardsIn) loose(p string, isDir bool) bool {
 // can take it. Anything else there (a link, a file with a second link, a
 // device) stays unique.
 func (in discardsIn) file(p string) bool {
-	if !in.covers(p) || !in.r.movable(p) {
+	if !in.covers(p) || in.r.besideGitVariant(p) || !in.r.movable(p) {
 		return false
 	}
 	in.r.add(in.r.files, p)
 	return true
+}
+
+// besideGitVariant reports whether p is a .git entry in another letter case,
+// or a directory on the way to it holds one (gitentry.go). Such a path is
+// never released: with .git there the walk would judge the directory as a
+// repository of its own, and git, which on Linux doesn't see the variant,
+// lists the files under it one by one. A directory that can't be listed
+// counts as holding one. Only p's ancestors are listed here: when p is a
+// directory, what is inside it is checked by dir()'s own walk.
+func (r *discardReleaser) besideGitVariant(p string) bool {
+	// A job path keeps its prefix on every ancestor, so each one resolves
+	// to the job directory as the recorded path did; the prefix itself is
+	// not a directory to list.
+	rel, isJob := strings.CutPrefix(p, jobPrefix)
+	prefix := ""
+	if isJob {
+		prefix = jobPrefix
+	}
+	parts := strings.Split(rel, "/")
+	if gitEntryOf(parts[len(parts)-1]) == gitEntryVariant {
+		return true
+	}
+	for i := 1; i < len(parts); i++ {
+		if r.holdsGitVariant(prefix + strings.Join(parts[:i], "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsGitVariant reports whether the directory at dir, a rule's name, holds
+// a .git entry in another letter case by its listing, or can't be listed.
+func (r *discardReleaser) holdsGitVariant(dir string) bool {
+	r.mu.Lock()
+	held, ok := r.variantDirs[dir]
+	r.mu.Unlock()
+	if ok {
+		return held
+	}
+	held = true
+	if at, err := ResolveRecorded(r.base, dir); err == nil {
+		if entries, err := os.ReadDir(at); err == nil {
+			held = slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return gitEntryOf(e.Name()) == gitEntryVariant })
+		}
+	}
+	r.mu.Lock()
+	r.variantDirs[dir] = held
+	r.mu.Unlock()
+	return held
 }
 
 // dir releases the unique directory at p, whole or not at all: the record
@@ -713,7 +764,7 @@ func (in discardsIn) file(p string) bool {
 // the move can take. One holding a git directory stays unique.
 func (in discardsIn) dir(p string) bool {
 	p = strings.TrimSuffix(p, "/")
-	if !in.covers(p) {
+	if !in.covers(p) || in.r.besideGitVariant(p) {
 		return false
 	}
 	r := in.r
@@ -726,7 +777,7 @@ func (in discardsIn) dir(p string) bool {
 		if err != nil {
 			return err
 		}
-		if d.Name() == ".git" {
+		if isGitEntry(d.Name()) {
 			return errors.New("a git directory")
 		}
 		if d.IsDir() {

@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/removal/removaltest"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -626,5 +627,42 @@ func TestNewConfirmCode(t *testing.T) {
 		if !strings.ContainsRune(confirmAlphabet, r) {
 			t.Fatalf("code %q holds %q, outside the alphabet", a, r)
 		}
+	}
+}
+
+// An instance holding a clone whose .git is stored in another letter case
+// can't have its branches read, so retire writes no mark, removes nothing and
+// ends no session, and says what to do next.
+func TestRetire_AGitEntryInAnotherCaseRefusesAndWritesNoMark(t *testing.T) {
+	f := newRetireFixture(t, true)
+	log := f.onReapLogged(t, 0)
+	removaltest.RespellGit(t, filepath.Join(f.inst, "tools", "app"))
+
+	_, _, err := f.run(t, "test-ws-pass")
+	want := `niwa: error: cannot retire "test-ws-pass": ` + "it holds a git entry not spelled .git: tools/app/.GIT; no mark was written. " +
+		"Rename it to .git, or remove it if it isn't a repository, then run niwa retire again: " +
+		"renaming alone doesn't retire the instance, and once renamed the clone is checked like any other"
+	if err == nil || err.Error() != want {
+		t.Errorf("retire = %v; want %q", err, want)
+	}
+	f.unmarked(t)
+	if got := readLog(t, log); got != "" {
+		t.Errorf("the on-reap command ran: %q; want the session left alone", got)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, passSessionID); err != nil {
+		t.Errorf("the mapping is gone: %v", err)
+	}
+	doc, _ := f.refusal(t, "test-ws-pass")
+	if doc.Reason != clidoc.ReasonFailed || !strings.Contains(doc.Detail, "tools/app/.GIT") {
+		t.Errorf("refusal %+v; want failed, naming the entry", doc)
+	}
+	f.unmarked(t)
+
+	// Renamed, it is retired like any other once retire runs again.
+	if err := os.Rename(filepath.Join(f.inst, "tools", "app", ".GIT"), filepath.Join(f.inst, "tools", "app", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+		t.Fatalf("retire after the rename = %v, output %q; want the unit removed", err, out)
 	}
 }
