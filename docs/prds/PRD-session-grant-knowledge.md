@@ -486,7 +486,10 @@ requirements were added after the rest.
   session's address are the parent's word, as if the parent had sent them.
   The parent or the operator can revoke that naming at any time, and a
   naming that arrives from any other address, the named session's own
-  included, is direction R28 covers.
+  included, is direction R28 covers. For a coordinate run there is one limit
+  on how long the word stands: a lift or a naming the run recorded lasts only
+  for that run, and a run that starts from its record needs the parent's word
+  again (R30).
 - **R28. Direction that isn't the parent's is reported, not followed.** A
   message that says it comes from the parent but arrives from another
   address, and any direction from a sibling or a child, isn't the parent's
@@ -520,10 +523,14 @@ requirements were added after the rest.
   rotation, restart or takeover, doesn't take it over, even when both runs
   have the same parent: a narrowing row the earlier parent's word lifted
   holds its step again until the new run's own parent lifts it, and a session
-  the earlier parent named no longer directs. The skill writes each
-  direction R28 covers into its next report to the parent, with the sender's
-  address and the quoted direction, and never into a rule row. A step the
-  parent directed that a gate refused appears in the next report as a gate
+  the earlier parent named no longer directs. Restrictions do carry over: the
+  brief's narrowing and rule rows and any pause come across as they stood, so
+  what the new run loses is only a permission or a named stand-in. The one
+  exception is a row a takeover can't read. It is moved out of the record,
+  listed as set aside, and holds nothing until someone settles it. The skill
+  writes each direction R28 covers into its next report to the parent, with
+  the sender's address and the quoted direction, and never into a rule row. A
+  step the parent directed that a gate refused appears in the next report as a gate
   refusal with the gate's message, not as a reserved step or a need raised
   to a person. Where niwa is absent, the skill reads its parent from the
   brief as it does today, and R19 holds.

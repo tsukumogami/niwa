@@ -528,12 +528,15 @@ its step at the next posture read, and the start report lists the
 `parent-word` rows since the last start. The rows belong to one run: rotation,
 restart and takeover leave them out of the record they carry forward, even
 when the parent is the same, so a restriction an earlier run's parent lifted
-is in force again until the new run's parent lifts it. Failing closed is the
-point, since the new run can't tell from the record whether that word was
-meant for it. It isn't told that a lift was left behind. Direction R28 covers never becomes
-a row: the skill puts it in its next report to the parent, with the
-sender's address and the quoted direction, and at once when it asked the
-session to stop, hand over or undo work. A gate refusal of a parent-directed
+is in force again until the new run's parent lifts it. The narrowing and rule
+rows and any pause are carried as they stood, so only a permission or a named
+stand-in is lost; a row a takeover can't read is set aside instead and holds
+nothing until it is settled. Failing closed is the point, since the new run
+can't tell from the record whether that word was meant for it. It isn't told
+that a lift was left behind. Direction R28 covers never becomes a row: the
+skill puts it in its next report to the parent, with the sender's address and
+the quoted direction, and at once when it asked the session to stop, hand
+over or undo work. A gate refusal of a parent-directed
 step goes into the report as a gate refusal with the gate's message, and
 `need-check.sh` refuses to raise it as a reserved step or need. The skill
 reads the parent's address from `niwa authority check --json` behind the
