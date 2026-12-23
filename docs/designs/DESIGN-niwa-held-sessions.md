@@ -344,8 +344,9 @@ that take one session ask about that session.
 
 Some staged records don't give an id:
 
-- A document record whose session never started (`Launched` unset and no job entry in its
-  folder) has no session, so nothing is asked and the next pass clears it up as today.
+- A document record whose session never started (`Launched` unset, and the job entries
+  can be read and none is in its folder) has no session, so nothing is asked and the next
+  pass clears it up as today.
 - A record whose folder is gone isn't asked about.
 - Any other record with no session id makes its folder can't tell.
 - A record that can't be read or decoded, or whose instance path is missing, relative or
@@ -353,10 +354,13 @@ Some staged records don't give an id:
   listed. Each folder is then can't tell when no mapping and no good record names it, and
   its name is one a dispatch or a `niwa watch` pass gives.
 
-The last two have the cause `staged-record-unusable`. The text names the record's
-handle, or says that the staged records can't be listed. It says that `niwa destroy
---force` removes the folder when nothing works in it, after which `niwa watch discard`
-removes a review's record.
+A session mapping that can't be used is treated the same way: when `UnreadMayName` gives a
+reason for a folder, the folder is can't tell. Forced reset still refuses there, as today.
+
+These have the cause `niwa-record-unusable`. The text names the record, or says that the
+records can't be listed. It says to repair the record, or to move its file away once its
+session is known to be finished. `--force` gets past it for one folder and doesn't clear
+the record.
 
 Today's lookup of a session's second id, `ResumedRunningID`, can't be used for this: it returns
 the first id when a read fails, when two records disagree and when the tie to the
@@ -392,7 +396,7 @@ that names no session.
 
 `cause` appears with `unknown` and is one of `records-missing`,
 `records-unreadable`, `record-unusable`, `job-entry-unreadable`,
-`staged-record-unusable` and `system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
+`niwa-record-unusable` and `system-unsupported`. For `record-unusable`, `record_pid` names the process, so a
 person knows where to look. That number may belong to an unrelated process by now, so
 the text calls it a Claude Code process only when `callerplace.RunsClaude` says it is
 one. Otherwise it says to check what the process is before ending it. The guide says

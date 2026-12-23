@@ -113,8 +113,8 @@ People who move between niwa and a desktop program are affected now.
 ### Telling a hold
 
 - **R1. One answer.** For a Claude Code session that a session mapping or a
-  `niwa watch` staged record names, niwa answers not held, held or can't tell. Every command and pass below uses that
-  one answer. A session of another agent isn't asked about.
+  `niwa watch` staged record names, niwa answers not held, held or can't tell. Every
+  command and pass below uses that one answer. A session of another agent isn't asked about.
 - **R2. What counts.** Any live process other than niwa's own background worker
   that has the conversation open is a holder, whether a host program or a plain
   terminal. A holder counts with or without the session's Claude Code job entry,
@@ -137,8 +137,8 @@ People who move between niwa and a desktop program are affected now.
   that has ended affects none. A record file whose name isn't a process id can't be
   tied to a process, so it counts as one niwa can't use for as long as it's there:
   it makes undecided the session it names, or every Claude Code session when it names
-  none. A staged record that niwa can't use makes undecided each instance that nothing
-  else names and that a dispatch or `niwa watch` could have made.
+  none. A staged record or session mapping that niwa can't use makes undecided each
+  instance that nothing else names and that it could name.
 - **R6. What niwa says about a holder.** It gives the process id, whether it
   looks like a terminal or a host program, the entry point Claude Code recorded,
   when the process started, and the name of the program that started it. A part
@@ -298,8 +298,12 @@ decided.
 - [ ] **AC36.** A staged record that can't be decoded, or has no usable instance path,
   makes `niwa reap` and `niwa destroy` keep an instance only it could name, and changes
   nothing for an instance a mapping or a good record names. A document staging cut short
-  before its session started is still cleared by the next `niwa watch` pass. In an
-  instance with one running session and one held one, the instance is kept. (R1, R5, R10)
+  before its session started is still cleared by the next `niwa watch` pass. On an
+  instance only a damaged session mapping could name, `niwa destroy --force` refuses
+  while any process works there, and otherwise says what it can't tell and goes ahead. In
+  an instance with one running session, and one held by a process working outside it,
+  `niwa destroy --force` and `niwa reset --force` refuse with `open-elsewhere`, and the
+  running session isn't stopped. (R1, R5, R10, R12)
 - [ ] **AC7.** A record whose process id now belongs to a different process is
   ignored when the record is older than that process. When the record is newer, or
   the system can't say when the process started, the state is `unknown`. (R4, R5)
