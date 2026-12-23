@@ -1717,7 +1717,9 @@ Bash gets past it.
   session's job directory, which only destroy deletes, doesn't refuse it. And
   a repository whose only change is the commit it records for a submodule that
   isn't checked out no longer refuses: the check doesn't read that pointer, for
-  destroy either. A checked-out submodule is judged as a repository of its own.
+  destroy either. A checked-out submodule is judged as a repository of its own,
+  and one whose git directory is under the parent's `.git/modules`, as git sets
+  it up, keeps the instance even when it is clean and pushed.
   A file that only your global excludes ignore counts as untracked work. A
   `.DS_Store` matched by `~/.config/git/ignore` or by a global
   `core.excludesFile` is the usual case: the check's git doesn't read global

@@ -320,9 +320,14 @@ func TestResetCheck_AFileBesideACaseTwinIsStillAChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(clone, "new.txt"), "never committed\n")
+	want := "app: untracked files: new.txt"
+	if _, err := os.Lstat(filepath.Join(clone, "Readme.md")); err != nil {
+		// The file system is case-sensitive, so the renamed file is a new one.
+		want = "app: untracked files: README.md, new.txt"
+	}
 
 	err, stderr := runResetCheck(t)
-	assertResetRefused(t, root, err, stderr, "app: untracked files: new.txt")
+	assertResetRefused(t, root, err, stderr, want)
 }
 
 func TestResetCheck_ContentChangedUnderACaseTwinNameIsAChange(t *testing.T) {
@@ -400,15 +405,18 @@ func TestResetCheck_AnUninitializedSubmodulePasses(t *testing.T) {
 }
 
 // What a changed submodule pointer alone does: reset answers as destroy does.
-// A checked-out submodule keeps the instance even with everything pushed, and
-// a pointer staged for a submodule that isn't checked out doesn't.
+// A checked-out submodule keeps the instance even with everything pushed,
+// whether or not its pointer changed, and a pointer staged for a submodule
+// that isn't checked out doesn't.
 func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		moved      bool
 		checkedOut bool
 	}{
-		{"checked out", true},
-		{"not checked out", false},
+		{"checked out", true, true},
+		{"checked out and unchanged", false, true},
+		{"not checked out", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := resetPair(t)
@@ -416,11 +424,15 @@ func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing
 			app := filepath.Join(held, "app")
 			sub := addResetSubmodule(t, app)
 			passGit(t, app, "push", "-q", "origin", "main")
-			writeTestFile(t, filepath.Join(sub, "more.txt"), "more\n")
-			passGit(t, sub, "add", "more.txt")
-			passGit(t, sub, "commit", "-q", "-m", "more")
-			passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/more")
-			passGit(t, app, "add", "sub")
+			wantStatus := ""
+			if tc.moved {
+				writeTestFile(t, filepath.Join(sub, "more.txt"), "more\n")
+				passGit(t, sub, "add", "more.txt")
+				passGit(t, sub, "commit", "-q", "-m", "more")
+				passGit(t, sub, "push", "-q", "origin", "HEAD:refs/heads/more")
+				passGit(t, app, "add", "sub")
+				wantStatus = "M  sub\n"
+			}
 			if !tc.checkedOut {
 				for _, p := range []string{sub, filepath.Join(app, ".git", "modules")} {
 					if err := os.RemoveAll(p); err != nil {
@@ -431,8 +443,8 @@ func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing
 					t.Fatal(err)
 				}
 			}
-			if out := passGitOut(t, app, "status", "--porcelain"); out != "M  sub\n" {
-				t.Fatalf("status = %q, want only the staged pointer", out)
+			if out := passGitOut(t, app, "status", "--porcelain"); out != wantStatus {
+				t.Fatalf("status = %q, want %q", out, wantStatus)
 			}
 
 			worktrees := newDestroyWorktrees(context.Background(), root, held, false)
@@ -443,7 +455,7 @@ func TestResetCheck_AChangedSubmodulePointerIsJudgedAsDestroyJudgesIt(t *testing
 			}
 			if tc.checkedOut {
 				err, stderr := runResetCheckNamed(t, "held")
-				assertResetRefusedNamed(t, root, "held", err, stderr, "app/sub")
+				assertResetRefusedNamed(t, root, "held", err, stderr, "app/sub: configured work tree is not the one the walk found")
 			} else {
 				assertResetDeletes(t, root, "held")
 			}
