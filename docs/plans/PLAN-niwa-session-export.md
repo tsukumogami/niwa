@@ -17,21 +17,28 @@ Active
 
 ## Scope Summary
 
-niwa gains two importable packages, the module root and `formats`, with a
-compatibility promise for exactly those import paths. A Go program outside
-niwa's repository can list a workspace's sessions and launch records, ask the
-removal verdict for an instance, read the authority a session holds, take the
-instance lock niwa's own commands take, and learn its own standing, with the
-same answers the commands give. Two checks come with it: one builds the
-outside program as it stood at the last release against each change and
-compares the exported names, refusing a break unless it is declared and
-carried in the release notes; the other holds what niwa writes for each
-published format to the published definition of its version.
+niwa gains one importable package, the module root, with a compatibility
+promise for exactly that import path. A Go program outside niwa's repository
+can list the sessions of the registered workspaces, read a workspace's launch
+records, ask the removal verdict for an instance, read the authority a
+session holds, take the instance lock niwa's own commands take, and learn its
+own standing, with the same answers the commands give. Two checks come with
+it: one builds the outside program as it stood at the last release against
+the code under check and compares the exported names, refusing a break unless
+it is declared; the other holds what niwa writes for each published format to
+the published definition of its version. The definitions are files under
+`formats/`, and no Go reader for them is exported.
 
 The requirements and their acceptance criteria are in
 `docs/prds/PRD-niwa-session-export.md`; the approach is in
 `docs/designs/DESIGN-niwa-session-export.md`. Everything under `test/` is
 outside the promise and outside this plan.
+
+This plan's pull request delivers the library, both checks and the
+release-notes check as commands and tests that pass in a clone. Running them
+from the repository's workflows is a second pull request, described under
+[Follow-up Pull Request](#follow-up-pull-request). No step here depends on
+it.
 
 ## Decomposition Strategy
 
@@ -43,7 +50,7 @@ program against the checkout and reports that no earlier release holds one,
 and the format check validates the session-state file niwa writes against
 its published definition. Each later step adds one behaviour to that path:
 the lock and the verdict, authority and launch records, the caller's
-standing, the refusal of an undeclared break, the release-notes gate, the
+standing, the refusal of an undeclared break, the release-notes check, the
 remaining formats and their failure cases, the did-not-run rule, and the
 guide. The engines move out of the command package in the step whose
 behaviour first needs them, each move checked against the commands' recorded
@@ -54,36 +61,39 @@ the one before it reaches its terminal.
 
 ## Steps
 
-### Step 1: an outside program lists a workspace's sessions through the niwa module and gets what niwa sessions --json prints
+### Step 1: an outside program lists the registered workspaces' sessions through the niwa module and gets what niwa sessions --json prints
 
-**Goal**: A Go program in a module of its own, outside niwa's packages, calls the exported sessions listing on a fixture workspace holding a running and a stopped session and prints the document `niwa sessions --json` prints for it; the compatibility command builds that program against the checkout and the format check validates the session-state file niwa writes; the new workflow runs the first and niwa's test jobs run the second.
+**Goal**: A Go program in a module of its own, outside niwa's packages, calls the exported sessions listing on a fixture workspace holding a running and a stopped session and writes the document `niwa sessions --json` prints. The library reads niwa's registry itself, so the document carries each workspace's registered names. The compatibility command builds that program against the checkout, and the format check validates the session-state file niwa writes. This is the largest move of the plan: the listing and what it reaches is about 84 declarations and 1,080 lines of the command package, including seams other commands share and tests replace.
 
 **Acceptance Criteria**:
 
-- [ ] On a fixture workspace that is the only registered one and holds a running and a stopped dispatched session in separate instances, the outside program, given the workspace root, prints output byte for byte equal to what `niwa sessions --json` prints, with both sessions listed, and exits 0.
+- [ ] The tests' registry holds the fixture workspace, with a running and a stopped dispatched session in separate instances, under two names, and a second workspace beside it. The outside program, asking for every workspace, prints output byte for byte equal to what `niwa sessions --json` prints on the unchanged fixture, with both workspaces, both names and both sessions listed, and exits 0.
+- [ ] Asked for the fixture workspace by its root, the program prints the command's document with the second workspace's entry and sessions removed, which differs from the command's whole output. With the second workspace taken out of the registry, the two are byte for byte equal. Asked for a root that isn't registered, it gets an error whose reason is `workspace-unknown`. The doc comment of the call that writes the document states when it equals the command's.
+- [ ] With the registry file unreadable, and separately with one that doesn't parse, the program gets an error whose reason equals the reason in `niwa sessions --json`'s output.
 - [ ] On the same fixture, `niwa sessions --json`, `niwa authority check --json` and `niwa reap --verdict-only --json` print and exit as recorded before the sessions listing left the command package (times, process ids and temporary paths replaced by placeholders), and `go test ./...` passes with no expected command output changed.
-- [ ] `go run ./compat/check compatibility`, with `CI=true` and no earlier release holding an outside program, builds and vets the checkout's outside program for `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64` with no `replace` directive, prints `compat-consumer-build: did not run: no-earlier-release` and exits 0 because that pair is on the committed list of declared cases. A compile error in the outside program makes it exit non-zero.
+- [ ] Each seam the listing shares with other commands (the home directory, the session-state read, the dispatch launch lookup) is defined once, in the package that owns it after the move, and the command package and its tests reach it there. No moved package names `os.Stdout`, `os.Stderr` or `os.Exit`, held by a source test; the idle-grace warning, which today goes to a package variable defaulting to standard error, goes to a writer its caller passes.
+- [ ] When the fixture's session records can't be read, the outside program's standard error stays empty, its standard output holds only the document it wrote itself, and the warning `niwa sessions --json` prints to standard error comes back in the result's `Warnings`.
+- [ ] `go run ./compat/check compatibility`, with `CI=true` and no earlier release holding an outside program, serves the checkout to the outside program as a module version, with no `replace` directive and no Go workspace file, builds and vets it for `linux/amd64`, `linux/arm64`, `darwin/amd64` and `darwin/arm64`, prints `compat-last-release: did not run: no-earlier-release` and exits 0 because that pair is on the committed list of declared cases. A compile error in the outside program makes it exit non-zero.
 - [ ] With that pair taken off the declared list, the same command prints the same line and exits non-zero when `CI` is set, and exits 0 when `CI` is unset.
-- [ ] The outside program builds with `CGO_ENABLED=0`, and a test passes only when the modules its build compiles packages from are all on the committed allowed list and niwa's command package is not compiled. Importing a module outside the list into the listing's code makes that test fail and name the module.
-- [ ] When the fixture's session records can't be read, the outside program's standard error stays empty, its standard output holds only the document it wrote itself, and the warning `niwa sessions --json` prints to standard error comes back to the program in the result's warnings.
-- [ ] The format check has niwa's own writer produce a session-state file for a dispatched session, and the file passes against the published definition of the version it states, which the definitions index lists as written.
-- [ ] Given a copy of that file with one required member removed, the format check's validation fails and names the format, the version and the member.
-- [ ] A pull request shows a library checks run that fetches full history and tags and runs the compatibility command, with no step under a condition, and a failure turns the run red; the same pull request's test jobs run the format check's tests, and a failure there turns them red.
-- [ ] niwa's guides include a library page that names the one call that exists so far (the sessions listing), how to run the two checks, and what the compatibility and format checks do not yet cover.
+- [ ] The outside program builds with `CGO_ENABLED=0`, and a test passes only when the modules its build compiles packages from are all on the committed allowed list, which holds module paths and no versions, and niwa's command package is not compiled. Importing a module outside the list into the listing's code makes that test fail and name the module.
+- [ ] The format check has niwa's own writer produce a session-state file for a dispatched session, and the file passes against the published definition of the version it states, which the definitions index lists as written. Given a copy with one required member removed, validation fails and names the format, the version and the member.
+- [ ] niwa's guides include a library page that names the one call that exists so far (the sessions listing), how to run the two checks by hand, and what the compatibility and format checks do not yet cover.
 
-**Check**: Run `go test -count=1 -v -run OutsideProgramSessions ./...` and see the test run, not skip: it builds the fixture workspace, builds the outside program against the checkout, runs that program and `niwa sessions --json` on the unchanged fixture, and reports the two outputs equal byte for byte. Then run `CI=true go run ./compat/check compatibility` and see the outside program build against the checkout, the line `compat-consumer-build: did not run: no-earlier-release` saying the comparison with the last release did not run because no earlier release holds an outside program, and exit status 0. Then run `go test -count=1 -v ./internal/formatcheck/` and see the session-state file niwa wrote pass against its definition and the copy with a required member removed rejected.
+**Check**: Run `go test -count=1 -v -run OutsideProgramSessions ./...` and see the test run, not skip: it builds the fixture workspace and registry, builds the outside program against the checkout, runs that program and `niwa sessions --json` on the unchanged fixture, reports the two outputs equal byte for byte, and reports the listing narrowed to one workspace as the command's document without the other. Then run `CI=true go run ./compat/check compatibility` and see the outside program build against the checkout, the line `compat-last-release: did not run: no-earlier-release`, and exit status 0. Then run `go test -count=1 -v ./internal/formatcheck/` and see the session-state file niwa wrote pass against its definition and the copy with a required member removed rejected.
 
 **Dependencies**: None
 
-**Files**: `compat/check/`, `compat/consumer/`, `compat/did-not-run.txt`, `internal/checkrun/`, `internal/enginebase/`, `internal/sessionlist/`, `internal/cli/`, `internal/formatdef/`, `internal/formatcheck/`, `formats/`, `sessions.go`, `.github/workflows/library-checks.yml`, `docs/guides/library.md`
+**Files**: `compat/check/`, `compat/consumer/`, `compat/did-not-run.txt`, `internal/checkrun/`, `internal/enginebase/`, `internal/sessionlist/`, `internal/cli/`, `internal/formatdef/`, `internal/formatcheck/`, `formats/`, `sessions.go`, `errors.go`, `doc.go`, `docs/guides/library.md`
 
 ### Step 2: the outside program takes an instance's lock and prints its removal verdict, and is refused by name while niwa resume holds the instance
 
-**Goal**: The outside program takes the lock niwa's own commands take on one instance, asks the removal verdict under it and prints what `niwa reap --verdict-only --json` prints. While `niwa resume` holds the instance, the attempt is refused with an error naming the holder.
+**Goal**: The outside program names an instance by the absolute path of its root, takes the lock niwa's own commands take on it, asks the removal verdict under that lock and prints what `niwa reap --verdict-only --json` prints. While `niwa resume` holds the instance, the attempt is refused with an error naming the holder. This is the first exported code that reaches the removal pass, so the test hooks that pass consults stop answering to a build tag alone in the same step.
 
 **Acceptance Criteria**:
 
-- [ ] On the fixture workspace, for the instance niwa keeps and for the instance niwa would remove, the outside program's verdict output, asked while it holds that instance's lock, is byte for byte what `niwa reap --verdict-only --json <instance>` prints when no one holds the lock.
+- [ ] On the fixture workspace, for the instance niwa keeps and for the instance niwa would remove, the outside program's verdict output, asked by the instance's root path while it holds that instance's lock, is byte for byte what `niwa reap --verdict-only --json <instance>` prints when no one holds the lock.
+- [ ] The verdict call and the lock call each refuse a relative path, a directory inside an instance, a workspace root and a path where no instance is, with an error whose reason is `not-instance-root`, before any file of the workspace is read beyond finding the instance, any program is started or any lock file is created. The same instance named through a symlinked root takes the same lock the commands take.
+- [ ] The outside program built with the `niwa_functional` tag, and run with the variables that make the functional build's removal read run a named command, prints the same verdict and that command does not run. niwa's own functional build still runs it.
 - [ ] For each fixture instance, `niwa reap --verdict-only --json` prints the same document with the same exit status as the output recorded before this step, the existing tests of the removal commands and the lock pass with no expected output changed, and the outside program's verdict call, asked without a lock while another holder has it, gives the document the command gives then.
 - [ ] While `niwa resume` holds an instance, the outside program's lock attempt exits non-zero and prints the holder line `niwa resume (pid N)` with that command's process id; the program tells this refusal from other failures by matching `ErrLockHeld`, and reads the holder from `LockHeldError`.
 - [ ] While the outside program holds a fixture instance's lock, `niwa resume` and `niwa destroy` on that instance are each refused, the instance is still there afterwards, each message names the outside program's holder name and process id, and a second copy of the program is refused with the same holder. After `Release`, and separately after the holding process is killed, the same niwa command proceeds.
@@ -91,50 +101,88 @@ the one before it reaches its terminal.
 - [ ] Asking the verdict with a lock taken on the other instance, or with a lock already released, returns an error and no verdict, and the fixture's configured verdict command does not run.
 - [ ] With a token and a terminal escape sequence planted in the error output of a child the verdict read starts, neither appears in any returned document, field, warning or error message. The warnings the command prints to standard error are in the result's `Warnings`, and the outside program's standard output and standard error hold only what it wrote itself.
 - [ ] Cancelling the context while the fixture's configured verdict command is sleeping makes the call return an error and no verdict, and neither that command nor a process it started is still running afterwards.
-- [ ] In a test that runs the lock as built for a platform without one, `LockInstance` returns an error matching `ErrLockUnsupported` and no lock, and the verdict is not reported as taken under a lock; with the lock directory unwritable it returns another error and no lock. The outside program still compiles for `windows/amd64`.
+- [ ] In a test that calls the lock with the implementation niwa has for a platform without one, `LockInstance` returns an error matching `ErrLockUnsupported` and no lock; with the lock directory unwritable it returns another error and no lock.
 - [ ] A niwa version stated anywhere in a verdict, the mark of a `[session.over]` answer included, is the same from the outside program built against a given niwa module version as from the niwa binary of that version, shown with a version that is neither empty nor the development default on both sides.
+- [ ] A reason in the verdict is a struct niwa constructs, and the outside program reads its fields by name, so a field added to it later changes nothing the program compiles.
 
 **Check**: On the fixture workspace only, with the outside program and `niwa` built from the checkout: for one instance, run the outside program's verdict and `niwa reap --verdict-only --json <instance>`, each into its own file, and `cmp` the two files, which reports no difference. Then, with the fixture's stand-in agent set to stay running at launch, start `niwa resume` on the stopped session and, while it is still running, run the outside program's lock attempt on that session's instance: it exits non-zero and prints the holder line naming `niwa resume` and the process id of the command just started.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/instancelock/`, `internal/removalpass/`, `internal/enginebase/`, `internal/filelock/`, `internal/cli/`, `lock.go`, `verdict.go`, `errors.go`, `compat/consumer/`
+**Files**: `internal/instancelock/`, `internal/removalpass/`, `internal/enginebase/`, `internal/filelock/`, `internal/testhook/`, `internal/workspace/`, `internal/cli/`, `lock.go`, `verdict.go`, `errors.go`, `compat/consumer/`
 
 ### Step 3: a session's authority and the workspace's launch records come back through the library as the commands answer them
 
-The outside program prints a session's authority, equal to `niwa authority check --json` for the same directory, session and points, and the launch records, with no field carrying the caller key; all three read commands print what they printed before on the fixture.
+The outside program prints a session's authority, equal to `niwa authority check --json` pointed at the same instance's root for the same session and points, with the same `not-instance-root` refusal as the verdict and the lock, and the launch records, with no field carrying the caller key and unreadable records listed beside them; all three read commands print what they printed before on the fixture.
 
 ### Step 4: a caller's claim to be a person can only narrow the standing the library works out
 
-Run from inside an agent session and told its caller is a person, the library answers with the session's standing, and no environment variable changes that outside niwa's functional test build.
+Run from inside an agent session and told its caller is a person, the library answers with the session's standing. A standing a claim narrowed carries one evidence value used for nothing else and names no session, and a test over every standing and every claim shows the rule that lets a listed command run with no terminal never turns a narrowed one into a person. The code that places the caller drops its build-tagged test hook here, so no tag or environment variable a host sets changes the answer.
 
 ### Step 5: renaming an exported function fails the compatibility check by name unless the change is declared breaking
 
-With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, passes once declared in the ledger, and an added struct field or function and anything under `test/` never fails it.
+With an earlier release holding the outside program, a rename fails naming the function and the promise even when the outside program is edited to match, and passes once the ledger declares it. A declaration is live until a release holds that exact line, one naming a type covers its fields and methods, breaking the name again needs a new sentence, and shipped lines can be deleted freely. An added struct field or function, a raised Go version, a raised dependency and anything under `test/` never fail the check. The tests build throwaway repositories with release tags of their own.
 
-### Step 6: a release stops when its notes leave out a declared break
+### Step 6: the release-notes check refuses draft notes that leave out a declared break
 
-Preparing a release whose draft notes lack a declared break under "Breaking changes" stops before the tag, and passes once the notes carry it, as it does for a raised Go version the notes don't state; the library checks are required on the release commit.
+`go run ./compat/check release-notes --notes <file>`, given the draft notes for a range with a declared break, exits non-zero naming each declared name missing under "Breaking changes", and exits 0 once the notes carry it; missing or empty notes fail when a break is declared and pass when none is. The command and its tests are this step; running it ahead of a tag is the follow-up pull request's.
 
-### Step 7: writing a published format with an unpublished version, or changing it under an old version, fails the release check by name
+### Step 7: writing a published format with an unpublished version, or changing it under an old version, fails the format check by name
 
-For the session-state file, the session mapping and the lineage entry, a changed field with a version no definition is published for fails naming the format and version, the same change under the old version fails as incompatible, both pass once the definition is published and its reader takes the file, an edited or deleted released definition fails, and a command refuses to overwrite a file of a later version.
+For the session-state file, the session mapping and the lineage entry, a changed field with a version no definition is published for fails naming the format and version, the same change under the old version fails as incompatible, both pass once the definition is published and niwa's own reader takes the file, and `go run ./compat/check formats-frozen` fails on an edited or deleted definition an earlier release holds. The mapping's definition describes the file as niwa writes it today, with no version member; no file niwa writes and nothing a command does on meeting one changes.
 
 ### Step 8: a check that could not run says so and fails in CI unless that case is declared
 
-Every condition under which a library check or test can't run prints its check and condition, never counts as a pass, and fails under CI unless the pair is declared; no test of the new packages skips any other way.
+Each of the four conditions (no earlier release, a release that can't be fetched, a missing program, no pseudo-terminal) prints its check and condition, never counts as a pass, and fails with CI's environment set unless the pair is declared; a run with no history to compare against fails once an earlier release held the outside program; no test of the new packages skips any other way. One test per condition on the one helper, and no more machinery than that.
 
 ### Step 9: niwa's guides say what the promise covers, what it leaves out, and which files stay published formats
 
-A reader of niwa's guides finds the two covered packages, what a compatible change is (an added struct field among them), what is outside the promise (`internal/`, `test/`, other languages use the commands), and the session-state file, the session mapping and the lineage entry named as published formats with a version.
+A reader of niwa's guides finds the one covered package, what a compatible change is (an added struct field among them), what is outside the promise (`internal/`, `test/`, other languages use the commands), and the session-state file, the session mapping and the lineage entry named as published formats with a version. A contributor finds how to add a field, a function and a format version, how to declare a break, and how to run each check by hand. The page says the workflow wiring comes in a follow-up pull request, not that it is there.
 
 ## Implementation Sequence
 
 The steps run in order in one pull request. Steps 2, 4 and 7 each need only
-step 1 and touch different packages; step 3 follows 2, step 5 follows 3,
-step 6 follows 5, step 8 waits for 4, 5 and 7, and step 9 comes last.
+step 1 and touch different packages; step 3 follows 2, whose instance-path
+rule it uses, step 5 follows 3 and 4, so the promise it enforces covers all
+six answers, step 6 follows 5, step 8 waits for 4, 5 and 7, and step 9 comes
+last.
+
+No step touches a path the repository's verification map reserves for an
+attended check: `.github/`, `scripts/`, `install.sh`, `.goreleaser.yaml` and
+`test/live/`. No step's criterion depends on a workflow run. This pull
+request is complete, and green, without the follow-up.
 
 The pull request records its review round with shirabe's
 `skills/coordinate/scripts/review-round.sh record`: at least three seats,
 each with Seat, Model, Run and Verdict, every verdict a pass, at the commit
 reported ready, and never in the pull request body.
+
+## Follow-up Pull Request
+
+A second, small pull request wires the checks this plan builds into the
+repository's workflows. Every path it touches outside the guide is one the
+verification map reserves for an attended check, so it stays a **draft**
+until a person has done that verification. It isn't a step of this plan, and
+nothing in the steps waits for it.
+
+Until it merges, no workflow runs the compatibility check, the comparison of
+the published definitions with the last release, or the release-notes check;
+a person runs them by hand. niwa's existing test jobs already run the
+checks' own tests and the format tests that need no history, since those are
+ordinary Go tests.
+
+It holds:
+
+- a library-checks workflow under `.github/workflows/` that runs
+  `compat/check compatibility` and `compat/check formats-frozen`;
+- a job in the release preparation workflow, ahead of the job that tags, that
+  writes the draft release's notes to a file and runs
+  `compat/check release-notes` on it;
+- the library checks added to the checks required on the release commit;
+- the library guide's sentence on where the checks run.
+
+It is done when:
+
+- [ ] A pull request that changes only the outside program, one that changes only a published definition and one that changes only a check's own files each show the library checks run, with full history and tags fetched and no step or job under a condition, and a failing check turns the run red.
+- [ ] Preparing a release whose draft notes leave out a declared break stops before the tag exists, and goes ahead once the notes list it under "Breaking changes".
+- [ ] The library checks are among the checks a release requires on its commit, and niwa's existing test that every required check is a real job that can run passes.
