@@ -345,7 +345,7 @@ func TestStagedRemains_EveryJudgmentWithoutAPreludeKeepsTheInstance(t *testing.T
 		stage(t, inst)
 		cc := newClaudeCalls(root)
 		defer cc.close()
-		_, _, err := checkReset(context.Background(), io.Discard, root, inst, cc)
+		err := checkReset(context.Background(), io.Discard, root, inst, cc)
 		if err == nil || !strings.Contains(err.Error(), "niwa destroy alpha") {
 			t.Fatalf("err %v; want a refusal naming niwa destroy alpha", err)
 		}

@@ -192,6 +192,12 @@ func (s agentSignals) agentBinary(info ProcInfo) string {
 	return ""
 }
 
+// RunsClaude reports whether info is a process running Claude Code, by the
+// signs the walk knows its binary by.
+func RunsClaude(info ProcInfo) bool {
+	return agentSignals{binaries: map[string]bool{"claude": true}, installDirs: agentInstallDirs}.agentBinary(info) == "claude"
+}
+
 // walkAncestry reads self, then each ancestor up to the first process with
 // no parent. self itself isn't classified: its own environment is the
 // caller's to change, and the caller reads it directly.

@@ -126,20 +126,14 @@ func runReset(cmd *cobra.Command, args []string) error {
 	defer cc.close()
 	ctx = withClaudeCalls(ctx, cc)
 
-	var (
-		worktrees *destroyWorktrees
-		work      instanceWork
-	)
 	if !resetForce {
 		// An unreadable marker names its own way out, which is by hand.
 		if err := markerUnreadableError(instanceDir); err != nil {
 			return err
 		}
-		worktrees, work, err = checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc)
-		if err != nil {
+		if err := checkReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, cc); err != nil {
 			return resetRefused(instanceDir, err)
 		}
-		defer worktrees.close()
 	}
 
 	// Load state before destroying to capture the instance name.
@@ -197,16 +191,21 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	// The last step before the first removal, once nothing else can refuse.
 	// Forced, the sessions running in the instance are ended. Unforced, the
-	// reconcile above may have taken a while, so the linked worktrees and the
-	// running sessions are read again (not the clones' own work, which was
-	// judged once, above), then the removal record of what a release let go is
-	// written, as destroy writes it.
+	// reconcile above may have taken a while, so the work is judged again, all
+	// of it, and this judgment is the one the deletion rests on. Then the
+	// linked worktrees and the running sessions are read once more, and the
+	// removal record of what a release let go is written, as destroy does.
 	var record string
 	if resetForce {
 		if err := endResetSessions(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir, place); err != nil {
 			return err
 		}
 	} else {
+		worktrees, work, err := judgeReset(ctx, cmd.ErrOrStderr(), workspaceRoot, instanceDir)
+		if err != nil {
+			return resetRefused(instanceDir, err)
+		}
+		defer worktrees.close()
 		restoreMarker, err := beginRemoval(instanceDir, func() error {
 			return recheckReset(ctx, workspaceRoot, instanceDir, worktrees)
 		})

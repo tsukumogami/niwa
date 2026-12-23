@@ -1726,15 +1726,25 @@ Bash gets past it.
   configuration, so it doesn't read that file either. To clear it, add the
   pattern to the repository's own `.git/info/exclude` (or its `.gitignore`)
   or delete the file.
+  The check runs before reset refreshes the workspace config, and the work is
+  judged again after the refresh, so a commit, a file or a worktree made
+  meanwhile keeps the instance too.
   `niwa reset --force` skips the check and deletes what the instance holds.
-  Unlike `niwa destroy --force`, which leaves a running session in place, it
-  first ends each session the unforced check would name as running, as
-  `niwa stop` does, and deletes nothing until that session's process has
-  exited. Those are the Claude Code sessions niwa has recorded for the instance
-  and, when it has recorded one, any other rooted there. It refuses, with the instance untouched, when a
-  session can't be ended or Claude Code's sessions can't be listed, and when it's run from the
-  instance's own session, which it would end along with itself. A Codex
-  session isn't seen by either form, as with destroy.
+  Unlike `niwa destroy --force`, it keeps no record of the work it deletes.
+  Also unlike it, reset doesn't leave a running session in place: it first ends
+  each session the unforced check would name as running, as `niwa stop` does,
+  and deletes nothing until that session's process has exited. Those are the
+  Claude Code sessions niwa has recorded for the instance and, when it has
+  recorded one, any other rooted there. Claude Code can stop listing a session
+  before its process is gone, so for such an instance both forms of reset also
+  read the running processes, and refuse, naming the pid, while a `claude`
+  process has its working directory there. A program a session started and left
+  running, such as a background shell, doesn't count.
+  `niwa reset --force` refuses, with the instance untouched, when a session
+  can't be ended, when Claude Code's sessions or the running processes can't be
+  listed, and when it's run from the instance's own session, which it would end
+  along with itself. A Codex session isn't seen by either form, as with
+  destroy.
   `niwa worktree from-hook` (its `WorktreeRemove` and `SubagentStop`
   teardowns, the cleanup after a failed create and the baseline it reads at
   create), `niwa worktree destroy` and `niwa apply`'s check that a clone

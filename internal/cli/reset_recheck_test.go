@@ -165,3 +165,58 @@ func TestReset_ForceRunAgainKeepsTheInstanceWhileTheProcessRuns(t *testing.T) {
 		})
 	}
 }
+
+// Reset can't say no process is left when it can't list them.
+func TestReset_AProcessListingThatFailsKeepsTheInstance(t *testing.T) {
+	for _, forced := range []bool{true, false} {
+		t.Run(fmt.Sprintf("force=%v", forced), func(t *testing.T) {
+			f := newResetStop(t)
+			f.stopped = true
+			resetForce = forced
+			prev := listProcessesFunc
+			t.Cleanup(func() { listProcessesFunc = prev })
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Err: errors.New("lsof failed")}
+			}
+			f.assertForcedKeeps(t, "lsof failed")
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return &removal.Listing{} }
+			assertResetDeletes(t, f.root, "held")
+		})
+	}
+}
+
+// A session's process that is there when the work is judged can commit and
+// exit before reset looks again, and nothing would show the commit was made.
+// So the processes are read before the work is judged, not only after.
+func TestReset_AProcessThatCommitsAndExitsAfterTheCheckKeepsTheInstance(t *testing.T) {
+	const wtRel = ".niwa/worktrees/wt"
+	f := newResetStop(t)
+	f.stopped = true
+	resetForce = false
+	held := filepath.Join(f.root, "held")
+	passGit(t, filepath.Join(held, "app"), "worktree", "add", "-q", "--detach", filepath.Join(held, wtRel))
+	var pid int
+	end := func() {}
+	duringRefresh(t, func() error {
+		pid, end = startClaudeProcess(t, held)
+		return nil
+	})
+	prev := atFlipFunc
+	t.Cleanup(func() { atFlipFunc = prev })
+	atFlipFunc = func(dir string) {
+		commitUnpushed(t, filepath.Join(held, wtRel))
+		end()
+	}
+	err, stderr := runResetCheckNamed(t, "held")
+	if err == nil || errors.Is(err, errResetSeam) {
+		t.Fatalf("the reset passed its check (%v)\nstderr:\n%s", err, stderr)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("pid %d", pid)) {
+		t.Errorf("err = %v, want it to name pid %d", err, pid)
+	}
+	end()
+	atFlipFunc = prev
+	duringRefresh(t, func() error { return nil })
+	// The same command resets it once the process is gone.
+	assertResetDeletes(t, f.root, "held")
+}

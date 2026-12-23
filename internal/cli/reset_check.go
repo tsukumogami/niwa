@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -23,17 +27,39 @@ import (
 // changed submodule pointer with nothing else to lose is let go, as destroy
 // lets it go; the submodule's own repository is judged like any other.
 //
-// It runs under the instance's lock, which the caller holds. The worktrees it
-// returns are the ones it judged, for the caller to read again right before
-// it deletes; the caller closes them.
-func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *claudeCalls) (*destroyWorktrees, instanceWork, error) {
+// It runs under the instance's lock, which the caller holds, before reset
+// refreshes the config, so an instance that must be kept is refused with
+// nothing changed. What the refresh gives time for is judged again after it
+// (judgeReset), so the work found here is not returned.
+func checkReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string, cc *claudeCalls) error {
 	// A removal that stopped leaves staged remains reset doesn't finish: the
 	// instance is kept, naming the command that does.
 	if reason := stagedRemainsReason(instanceDir); reason != "" {
-		return nil, instanceWork{}, withAnswer(fmt.Errorf("nothing was reset: %s", reason), clidoc.AnswerCouldNotCheck)
+		return withAnswer(fmt.Errorf("nothing was reset: %s", reason), clidoc.AnswerCouldNotCheck)
 	}
 	if err := refuseStillNeeded(w, verbReset, workspaceRoot, instanceDir, listClaudeSessionsOnce(cc), false); err != nil {
-		return nil, instanceWork{}, err
+		return err
+	}
+	worktrees, _, err := judgeReset(ctx, w, workspaceRoot, instanceDir)
+	if err != nil {
+		return err
+	}
+	worktrees.close()
+	return nil
+}
+
+// judgeReset judges the work in the instance for an unforced reset, with a
+// fresh reading of its worktrees and repositories. The worktrees it returns
+// are the ones it judged, for the caller to read again right before it
+// deletes; the caller closes them.
+//
+// It first refuses while a Claude Code process works in the instance. One that
+// is there now could commit after its repository is judged and exit before the
+// last read (recheckReset), and nothing would show it. For the same reason an
+// unforced reset never waits for a process: the judgment would age meanwhile.
+func judgeReset(ctx context.Context, w io.Writer, workspaceRoot, instanceDir string) (*destroyWorktrees, instanceWork, error) {
+	if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, 0); err != nil {
+		return nil, instanceWork{}, answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
 	worktrees.verb = verbReset
@@ -72,14 +98,73 @@ func sessionsRunningIn(ctx context.Context, workspaceRoot, instanceDir string) (
 }
 
 // recheckReset is what an unforced reset reads again after the flip to
-// removing and before its first removal: the worktrees it judged, and whether
-// a session runs in the instance now.
+// removing and before its first removal: the worktrees it judged, whether a
+// session runs in the instance now, and whether a stopped one's process still
+// does.
 func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktrees *destroyWorktrees) error {
 	if err := worktrees.recheck(ctx); err != nil {
 		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	if _, items := sessionsRunningIn(ctx, workspaceRoot, instanceDir); len(items) > 0 {
 		return withAnswer(fmt.Errorf("nothing was reset: %s", items[0].Reason), items[0].Answer)
+	}
+	if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, 0); err != nil {
+		return answerOr(fmt.Errorf("nothing was reset: %w", err), clidoc.AnswerCouldNotCheck)
+	}
+	return nil
+}
+
+// checkClaudeExited is an error when a Claude Code process works in the
+// instance, or when the processes can't be listed. It looks again every
+// retaskSettlePoll until wait has passed; with no wait it looks once.
+//
+// Claude Code's session listing drops a stopped session's pid and status while
+// its process may still be writing, so the listing alone can't say that
+// nothing of a session is left: a reset run again after a stop that didn't
+// settle would find no running session. The process is found by what the
+// system shows of it: it runs the claude program, and its working directory is
+// in the instance. A process the session started and left behind, such as a
+// background shell, isn't one.
+//
+// Like the listing of running sessions (instanceSessions), it reads nothing
+// for an instance no Claude session is mapped to.
+func checkClaudeExited(ctx context.Context, workspaceRoot, instanceDir string, wait time.Duration) error {
+	mappings, _, err := workspace.ReadSessionStore(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("could not read the session store (%w)", err)
+	}
+	if len(claudeOwners(mappings, []string{filepath.Clean(instanceDir)})) == 0 {
+		return nil
+	}
+	env := removal.NewProcessEnv(os.Getenv("PATH"), workspaceRoot)
+	deadline := time.Now().Add(wait)
+	for {
+		procs := listProcessesFunc(ctx, env)
+		if procs == nil {
+			return errors.New("could not list the running processes to check that no session's process is left in the instance")
+		}
+		if procs.Err != nil {
+			return fmt.Errorf("could not list the running processes to check that no session's process is left in the instance (%w)", procs.Err)
+		}
+		err := claudeProcessIn(procs, instanceDir)
+		if err == nil || !time.Now().Before(deadline) || retaskSleep(ctx, retaskSettlePoll) != nil {
+			return err
+		}
+	}
+}
+
+// claudeProcessIn is an error naming the first listed process that runs Claude
+// Code with its working directory in the instance. A process there that can't
+// be read counts, since it can't be told from a session's.
+func claudeProcessIn(procs *removal.Listing, instanceDir string) error {
+	for _, p := range procs.CwdWithin(instanceDir) {
+		info, err := callerplace.ReadProc(p.PID)
+		if err != nil {
+			return withAnswer(fmt.Errorf("could not read what process %d, working in the instance, runs (%w)", p.PID, err), clidoc.AnswerCouldNotCheck)
+		}
+		if callerplace.RunsClaude(info) {
+			return withAnswer(fmt.Errorf("a Claude Code process (pid %d) is still running in the instance", p.PID), clidoc.AnswerHeld)
+		}
 	}
 	return nil
 }
@@ -89,7 +174,9 @@ func recheckReset(ctx context.Context, workspaceRoot, instanceDir string, worktr
 // for a forced reset that is about to delete it: a session left running would
 // work on in a directory that is gone. Each is stopped as niwa stop stops one, and the stop
 // counts once Claude Code's listing shows it and the session's process has
-// exited. The caller holds the instance's lock.
+// exited. Whether or not one was listed as running, no Claude Code process may
+// be left in the instance (checkClaudeExited). The caller holds the
+// instance's lock.
 //
 // Any reading or stop that fails is an error, and the caller deletes nothing.
 // So is a running session that is the caller's own, since ending it would end
@@ -106,8 +193,14 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 			return refuse(errors.New(it.Reason))
 		}
 	}
-	if len(running) == 0 {
+	left := func() error {
+		if err := checkClaudeExited(ctx, workspaceRoot, instanceDir, retaskSettleBound); err != nil {
+			return refuse(err)
+		}
 		return nil
+	}
+	if len(running) == 0 {
+		return left()
 	}
 	own, err := resetCallerInside(workspaceRoot, instanceDir, running, place)
 	if err != nil {
@@ -128,7 +221,7 @@ func endResetSessions(ctx context.Context, w io.Writer, workspaceRoot, instanceD
 		}
 		fmt.Fprintf(w, "niwa: --force ended session %s (short id %s), which was running in %s\n", c.SessionID, c.ShortID, sanitizeRemovalGateText(name, 80))
 	}
-	return nil
+	return left()
 }
 
 // resetCallerInside reports whether the caller is one of the instance's
